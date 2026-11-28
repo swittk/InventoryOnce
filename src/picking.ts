@@ -1064,16 +1064,18 @@ interface InventoryPolicyMovementRemainderInput {
 interface InventoryPolicyTransferTrialInput extends InventoryPolicyMovementRemainderInput {
   /** Final destination evidence for this proposed witness selection. */
   readonly destinations: InventoryPolicyTransferDestinations;
+  /** Exact unwitnessed amount when the first pick already resolved it. */
+  readonly reportedRemainder?: InventoryMeasurementVector;
 }
 
 /** Check one trial's grouped credits at the exact destination rows this transfer would publish. */
-function inventoryPolicyTransferTrialFits({
-  catalog, item, report, lines, destinations,
+export function inventoryPolicyTransferTrialFits({
+  catalog, item, report, lines, destinations, reportedRemainder,
 }: InventoryPolicyTransferTrialInput): boolean {
   const { balancesByPositionId, placementNodeId, unwitnessedPositionId } = destinations;
   /** Keep the genuine remainder at its original exact arrival while trying alternate witnesses. */
   let remainder = unwitnessedPositionId === undefined
-    ? undefined : inventoryPolicyMovementRemainder({ catalog, item, report, lines });
+    ? undefined : reportedRemainder ?? inventoryPolicyMovementRemainder({ catalog, item, report, lines });
   if (unwitnessedPositionId !== undefined && remainder === undefined) return false;
   try {
     for (const line of lines) {

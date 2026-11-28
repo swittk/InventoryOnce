@@ -131,16 +131,25 @@ function threeAxisPickingFixture(canonical: boolean, policy: InventoryDeficitPol
 
 describe("indexed stock planning and availability", () => {
   it.each([
-    { canonical: false, debtPieces: "1", expectedLot: "new" },
-    { canonical: true, debtPieces: "1", expectedLot: "new" },
-    { canonical: false, debtPieces: "2", expectedLot: "old" },
-    { canonical: true, debtPieces: "2", expectedLot: "old" },
-  ])("chooses the first lot whose single-request batch can settle the destination (canonical=$canonical, debt=$debtPieces)", async ({
-    canonical, debtPieces, expectedLot,
+    { canonical: false, debtPieces: "1", expectedLot: "new", otherRequest: "absent" },
+    { canonical: true, debtPieces: "1", expectedLot: "new", otherRequest: "absent" },
+    { canonical: false, debtPieces: "2", expectedLot: "old", otherRequest: "absent" },
+    { canonical: true, debtPieces: "2", expectedLot: "old", otherRequest: "absent" },
+    { canonical: false, debtPieces: "1", expectedLot: "new", otherRequest: "before" },
+    { canonical: true, debtPieces: "1", expectedLot: "new", otherRequest: "before" },
+    { canonical: false, debtPieces: "1", expectedLot: "new", otherRequest: "after" },
+    { canonical: true, debtPieces: "1", expectedLot: "new", otherRequest: "after" },
+  ])("chooses a lot that settles the destination for an isolated revision (canonical=$canonical, debt=$debtPieces, other=$otherRequest)", async ({
+    canonical, debtPieces, expectedLot, otherRequest,
   }) => {
     const backing = createInMemoryInventoryDurableStorage();
     const storage = canonical ? canonicalForwardingStorage(backing) : backing;
-    const inventory = createTestInventory(storage, measuredItemCatalog("pieces"), clockAt(time3), InventoryDeficitPolicy.Record);
+    const measuredCatalog = measuredItemCatalog("pieces");
+    const otherItem = defineScalarInventoryItem({ itemId: "other", revisionId: "other-v1", axisId: "pieces", unit: "piece" });
+    const catalog = otherRequest === "absent" ? measuredCatalog : extendInventoryCatalog({
+      catalog: measuredCatalog, itemRevisions: [otherItem], activeItemRevisionIds: { [otherItem.itemId]: otherItem.revisionId },
+    });
+    const inventory = createTestInventory(storage, catalog, clockAt(time3), InventoryDeficitPolicy.Record);
     /** Required weight posted with the reported number of pieces. */
     const measured = (pieces: string, weight: string) =>
       measuredStockAmount(pieces, "piece", [{ axisId: "weight", value: weight, unit: "kg" }]);
@@ -154,22 +163,42 @@ describe("indexed stock planning and availability", () => {
         to: { itemId: "measured", placementNodeId: "source", lotId },
       });
     }
-    const command = {
-      operationId: "measured-batch", occurredAtEpochMs: time2, toPlacementNodeId: "destination",
-      requests: [{
-        requestId: "pick", groupId: "shipment",
-        selector: inventoryStockSelector("measured", { placementNodeIds: ["source"] }),
-        method: InventoryAllocationMethod.Fifo, amount: measured("1", "5"),
-      }],
-    };
-    const result = await inventory.stock.transferManyByPolicy(command);
-    expect(result.allocations).toMatchObject([{
+    const weighedRequest = {
       requestId: "pick", groupId: "shipment",
-      lines: [{ position: { lotId: expectedLot }, allocatedPrimary: parseQuantity("1", "piece") }],
-    }]);
-    expect(result.event.positiveLayerProvenanceTransfers?.map(({ from }) => from.lotId)).toEqual([expectedLot]);
+      selector: inventoryStockSelector("measured", { placementNodeIds: ["source"] }),
+      method: InventoryAllocationMethod.Fifo, amount: measured("1", "5"),
+    };
+    const independentRequest = {
+      requestId: "other", groupId: "shipment",
+      selector: inventoryStockSelector(otherItem.itemId, { placementNodeIds: ["source"] }),
+      method: InventoryAllocationMethod.Fifo, amount: stockAmount("1", "piece"),
+    };
+    const requests = [weighedRequest];
+    if (otherRequest !== "absent") {
+      await inventory.stock.receive({
+        operationId: "receive-other", occurredAtEpochMs: time1, amount: independentRequest.amount,
+        to: { itemId: otherItem.itemId, placementNodeId: "source" },
+      });
+      if (otherRequest === "before") requests.unshift(independentRequest);
+      else requests.push(independentRequest);
+    }
+    const command = {
+      operationId: "measured-batch", occurredAtEpochMs: time2, toPlacementNodeId: "destination", requests,
+    };
+    const readWorld = vi.spyOn(backing, "readWorld");
+    const result = await inventory.stock.transferManyByPolicy(command);
+    expect(result.allocations.map(({ requestId, groupId }) => ({ requestId, groupId }))).toEqual(
+      requests.map(({ requestId, groupId }) => ({ requestId, groupId }))
+    );
+    expect(result.allocations.find(({ requestId }) => requestId === "pick")?.lines).toMatchObject(
+      [{ position: { lotId: expectedLot }, allocatedPrimary: parseQuantity("1", "piece") }]
+    );
+    expect(result.event.positiveLayerProvenanceTransfers).toHaveLength(requests.length);
+    expect(result.event.positiveLayerProvenanceTransfers?.find(({ from }) => from.itemId === "measured")?.from.lotId)
+      .toBe(expectedLot);
     expect(result.event.unwitnessedStockMovements).toBeUndefined();
     expect(await inventory.stock.transferManyByPolicy(command)).toEqual({ ...result, replayed: true });
+    if (!canonical) expect(readWorld).not.toHaveBeenCalled();
   });
 
   it.each([false, true].flatMap(

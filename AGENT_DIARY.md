@@ -2333,3 +2333,7 @@ A standalone recorded transfer checks the combined exact destination effects. Wh
 A transfer batch with one request can check its final destination through the same picker as a standalone transfer. It retains the per-request batch receipt and its genuine reported remainder. A batch with later requests keeps its ordered working balances, since its first credit may only become legal after the next request.
 
 Reservation preparation reuses the measured claim axis it already read and gathers the common scale while collecting claims and remaining capacity. A deficit-adjusted row retains its original axis quantity for alignment. The restricted arithmetic and search bound still apply to the same quantities. The movement constructor and catalogue already reject an unwitnessed posting that requires a known lot, so they own that rejection without a separate lookup.
+
+### 2026-11-29 — Isolated item revisions in ordered transfers
+
+A different immutable item revision cannot settle a credit on the current request's exact row. An isolated revision checks its published destinations with the same selection logic as an ordinary transfer. Requests sharing a revision keep their ordered working balances. The planner retains each request's witnesses and unwitnessed amount so the batch creates one combined event with its original receipt order.
