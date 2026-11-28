@@ -1,7 +1,7 @@
 {
   "counts": {
-    "callables": 4794,
-    "edges": 14329,
+    "callables": 4797,
+    "edges": 14347,
     "publicEntries": 632,
     "publicEntriesWithTargets": 632,
     "publicEntriesWithWitnesses": 632,
@@ -16875,9 +16875,9 @@
           "column": 1,
           "file": "src/picking.ts",
           "hasBody": true,
-          "id": "src/picking.ts:80548:inventoryAmountForPrimaryAllocation",
+          "id": "src/picking.ts:80974:inventoryAmountForPrimaryAllocation",
           "kind": "FunctionDeclaration",
-          "line": 1700,
+          "line": 1707,
           "name": "inventoryAmountForPrimaryAllocation"
         }
       ],
@@ -16888,9 +16888,9 @@
             "column": 1,
             "file": "src/picking.ts",
             "hasBody": true,
-            "id": "src/picking.ts:80548:inventoryAmountForPrimaryAllocation",
+            "id": "src/picking.ts:80974:inventoryAmountForPrimaryAllocation",
             "kind": "FunctionDeclaration",
-            "line": 1700,
+            "line": 1707,
             "name": "inventoryAmountForPrimaryAllocation"
           },
           "witness": {
@@ -16968,9 +16968,9 @@
                 "column": 1,
                 "file": "src/picking.ts",
                 "hasBody": true,
-                "id": "src/picking.ts:80548:inventoryAmountForPrimaryAllocation",
+                "id": "src/picking.ts:80974:inventoryAmountForPrimaryAllocation",
                 "kind": "FunctionDeclaration",
-                "line": 1700,
+                "line": 1707,
                 "name": "inventoryAmountForPrimaryAllocation",
                 "reason": "resolved-call"
               }
@@ -29193,9 +29193,9 @@
           "column": 1,
           "file": "src/picking.ts",
           "hasBody": true,
-          "id": "src/picking.ts:80548:inventoryAmountForPrimaryAllocation",
+          "id": "src/picking.ts:80974:inventoryAmountForPrimaryAllocation",
           "kind": "FunctionDeclaration",
-          "line": 1700,
+          "line": 1707,
           "name": "inventoryAmountForPrimaryAllocation"
         }
       ],
@@ -29206,9 +29206,9 @@
             "column": 1,
             "file": "src/picking.ts",
             "hasBody": true,
-            "id": "src/picking.ts:80548:inventoryAmountForPrimaryAllocation",
+            "id": "src/picking.ts:80974:inventoryAmountForPrimaryAllocation",
             "kind": "FunctionDeclaration",
-            "line": 1700,
+            "line": 1707,
             "name": "inventoryAmountForPrimaryAllocation"
           },
           "witness": {
@@ -29286,9 +29286,9 @@
                 "column": 1,
                 "file": "src/picking.ts",
                 "hasBody": true,
-                "id": "src/picking.ts:80548:inventoryAmountForPrimaryAllocation",
+                "id": "src/picking.ts:80974:inventoryAmountForPrimaryAllocation",
                 "kind": "FunctionDeclaration",
-                "line": 1700,
+                "line": 1707,
                 "name": "inventoryAmountForPrimaryAllocation",
                 "reason": "resolved-call"
               }
@@ -49543,5 +49543,5 @@
     }
   },
   "schemaVersion": 1,
-  "surfaceSha256": "1a573d7e1a3af6737b0cce7d2fecce4da4ecbfc9558efc98bd3ad86366b131f3"
+  "surfaceSha256": "d9413fd8bec646b8b09c47aa8f4d38d372c1cf1807fec1e295f6308b4d3d4b81"
 }

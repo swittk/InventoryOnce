@@ -3,8 +3,8 @@
     "authorityMethods": 14,
     "callAndConstructSignatures": 632,
     "classMethods": 115,
-    "compilerCallGraphCallables": 4794,
-    "compilerCallGraphEdges": 14329,
+    "compilerCallGraphCallables": 4797,
+    "compilerCallGraphEdges": 14347,
     "compilerCallGraphTestRoots": 62,
     "compilerCallGraphUnresolvedApis": 0,
     "compilerCallGraphWitnessedApis": 632,
@@ -19777,7 +19777,7 @@
           "path": "src/facade.ts"
         },
         {
-          "occurrences": 80,
+          "occurrences": 81,
           "path": "src/fungibility.ts"
         },
         {
@@ -19801,7 +19801,7 @@
           "path": "src/model.ts"
         },
         {
-          "occurrences": 135,
+          "occurrences": 142,
           "path": "src/picking.ts"
         },
         {
@@ -34876,9 +34876,9 @@
               "column": 1,
               "file": "src/picking.ts",
               "hasBody": true,
-              "id": "src/picking.ts:80548:inventoryAmountForPrimaryAllocation",
+              "id": "src/picking.ts:80974:inventoryAmountForPrimaryAllocation",
               "kind": "FunctionDeclaration",
-              "line": 1700,
+              "line": 1707,
               "name": "inventoryAmountForPrimaryAllocation",
               "reason": "resolved-call"
             }
@@ -34887,9 +34887,9 @@
             "column": 1,
             "file": "src/picking.ts",
             "hasBody": true,
-            "id": "src/picking.ts:80548:inventoryAmountForPrimaryAllocation",
+            "id": "src/picking.ts:80974:inventoryAmountForPrimaryAllocation",
             "kind": "FunctionDeclaration",
-            "line": 1700,
+            "line": 1707,
             "name": "inventoryAmountForPrimaryAllocation"
           },
           "test": "test/fungibility.test.ts"
@@ -34912,9 +34912,9 @@
           "column": 1,
           "file": "src/picking.ts",
           "hasBody": true,
-          "id": "src/picking.ts:80548:inventoryAmountForPrimaryAllocation",
+          "id": "src/picking.ts:80974:inventoryAmountForPrimaryAllocation",
           "kind": "FunctionDeclaration",
-          "line": 1700,
+          "line": 1707,
           "name": "inventoryAmountForPrimaryAllocation"
         }
       ],
@@ -42381,7 +42381,7 @@
           "path": "src/fungibility.ts"
         },
         {
-          "occurrences": 3,
+          "occurrences": 2,
           "path": "src/picking.ts"
         },
         {
@@ -58536,9 +58536,9 @@
               "column": 1,
               "file": "src/picking.ts",
               "hasBody": true,
-              "id": "src/picking.ts:80548:inventoryAmountForPrimaryAllocation",
+              "id": "src/picking.ts:80974:inventoryAmountForPrimaryAllocation",
               "kind": "FunctionDeclaration",
-              "line": 1700,
+              "line": 1707,
               "name": "inventoryAmountForPrimaryAllocation",
               "reason": "resolved-call"
             }
@@ -58547,9 +58547,9 @@
             "column": 1,
             "file": "src/picking.ts",
             "hasBody": true,
-            "id": "src/picking.ts:80548:inventoryAmountForPrimaryAllocation",
+            "id": "src/picking.ts:80974:inventoryAmountForPrimaryAllocation",
             "kind": "FunctionDeclaration",
-            "line": 1700,
+            "line": 1707,
             "name": "inventoryAmountForPrimaryAllocation"
           },
           "test": "test/fungibility.test.ts"
@@ -58572,9 +58572,9 @@
           "column": 1,
           "file": "src/picking.ts",
           "hasBody": true,
-          "id": "src/picking.ts:80548:inventoryAmountForPrimaryAllocation",
+          "id": "src/picking.ts:80974:inventoryAmountForPrimaryAllocation",
           "kind": "FunctionDeclaration",
-          "line": 1700,
+          "line": 1707,
           "name": "inventoryAmountForPrimaryAllocation"
         }
       ],
@@ -77681,7 +77681,7 @@
           "path": "src/facade.ts"
         },
         {
-          "occurrences": 10,
+          "occurrences": 9,
           "path": "src/fungibility.ts"
         },
         {
@@ -78967,7 +78967,7 @@
           "path": "src/facade.ts"
         },
         {
-          "occurrences": 5,
+          "occurrences": 4,
           "path": "src/fungibility.ts"
         },
         {
@@ -94183,7 +94183,7 @@
           "path": "src/facade.ts"
         },
         {
-          "occurrences": 10,
+          "occurrences": 9,
           "path": "src/fungibility.ts"
         },
         {
@@ -102024,5 +102024,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "1a573d7e1a3af6737b0cce7d2fecce4da4ecbfc9558efc98bd3ad86366b131f3"
+  "surfaceSha256": "d9413fd8bec646b8b09c47aa8f4d38d372c1cf1807fec1e295f6308b4d3d4b81"
 }

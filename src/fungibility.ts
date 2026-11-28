@@ -441,6 +441,20 @@ function planInventoryFungibilityAllocationWithHolds({
   const toPlacementNodeId = reservationEffect.toPlacementNodeId;
   /** Resolve the destination's ancestors once if the pool can move an embodied node. */
   let transferDestinationAncestors: ReadonlySet<string> | undefined;
+  /** A transfer cannot move its selected carrier into the carrier's own subtree. */
+  const canTransferPosition = toPlacementNodeId === undefined
+    ? undefined
+    : /** Check the carrier's identity against the destination's ancestors. */
+      (position: InventoryStockPositionKey): boolean => {
+        if (position.serialId === undefined) return true;
+        const carrierNodeId = inventorySparseRecordValue(
+          world.projection.placementNodeIdByEmbodiedSerialIdentity,
+          inventorySerialIdentity(position.itemId, position.serialId),
+        );
+        if (carrierNodeId === undefined) return true;
+        transferDestinationAncestors ??= new Set(inventoryPlacementAncestry(world.projection.placement, toPlacementNodeId));
+        return !transferDestinationAncestors.has(carrierNodeId);
+      };
   /** One timed snapshot indexed by member revision for preparation and feasibility. */
   const claimsByRevision = new Map<string, InventoryReservation[]>();
   /** Whether a transfer trial needs to account for claims scoped by placement ancestry. */
@@ -494,6 +508,7 @@ function planInventoryFungibilityAllocationWithHolds({
       reservationAtEpochMs,
       allowExpiredLots,
       allowAllocatedStock,
+      ...(canTransferPosition === undefined ? {} : { canSelectPosition: canTransferPosition }),
     });
     expiredStockWasExcluded =
       expiredStockWasExcluded || deficitAdjusted.expiredStockWasExcluded;
@@ -501,24 +516,9 @@ function planInventoryFungibilityAllocationWithHolds({
       unallocatedReservationsPresent ||
       candidateResult.unallocatedReservationsPresent;
     selectedIndependentHold ||= candidateResult.selectedIndependentHold;
-    /** Carrier rows that cannot move to this destination, even for an unprotected recording. */
-    let cyclicCarrierCandidates: Set<FungibilityMemberStock["candidates"][number]> | undefined;
+    memberStock.push({ member, candidates: deficitAdjusted.candidates });
     // Convert each eligible row separately. The sum is needed only by the common-basis allocator.
     for (const source of deficitAdjusted.candidates) {
-      if (toPlacementNodeId !== undefined && source.position.serialId !== undefined) {
-        const carrierNodeId = inventorySparseRecordValue(
-          world.projection.placementNodeIdByEmbodiedSerialIdentity,
-          inventorySerialIdentity(source.position.itemId, source.position.serialId),
-        );
-        if (carrierNodeId !== undefined) {
-          transferDestinationAncestors ??= new Set(inventoryPlacementAncestry(world.projection.placement, toPlacementNodeId));
-          // The stock still backs claims where it sits, but this transfer cannot move it into its own subtree.
-          if (transferDestinationAncestors.has(carrierNodeId)) {
-            (cyclicCarrierCandidates ??= new Set()).add(source);
-            continue;
-          }
-        }
-      }
       const identity = inventoryStockPositionIdentity(source.position);
       const position = world.projection.positions[identity];
       if (position === undefined) {
@@ -542,16 +542,6 @@ function planInventoryFungibilityAllocationWithHolds({
       });
       discardedIncrementCapacity ||= discardedCapacity;
     }
-    const excluded = cyclicCarrierCandidates;
-    memberStock.push({
-      member,
-      candidates: excluded === undefined
-        ? deficitAdjusted.candidates
-        : deficitAdjusted.candidates.filter(
-            /** Exclude physically impossible transfer rows from raw-capacity diagnostics too. */
-            (source) => !excluded.has(source),
-          ),
-    });
   }
 
   /** Cache claim shortage baselines by the revision sets tried during allocation. */

@@ -1794,6 +1794,85 @@ describe("derived pool summaries and exact member movements", () => {
     );
   });
 
+  it.each([
+    { canonical: false, limitation: "hold" },
+    { canonical: true, limitation: "hold" },
+    { canonical: false, limitation: "expiry" },
+    { canonical: true, limitation: "expiry" },
+  ])("reports the legal transfer shortfall when a carrier cannot move ($canonical, $limitation)", async ({
+    canonical, limitation,
+  }) => {
+    const carrier = defineInventoryItem({
+      ...oldBrand(), reservationAxisId: "weight",
+      independentAxes: [{
+        axisId: "weight", unit: unitCode("kg"),
+        role: InventoryMeasurementAxisRole.Independent,
+        requirement: InventoryMeasurementRequirement.Required,
+      }],
+    });
+    const substitute = newBrand();
+    const pool = defineScalarInventoryFungibilityPool({
+      poolId: "pool", revisionId: "pool-v1", basisUnit: "equivalent",
+      members: [{ item: carrier }, { item: substitute }],
+    });
+    const catalog = defineInventoryCatalog({
+      itemRevisions: [carrier, substitute],
+      activeItemRevisionIds: { [carrier.itemId]: carrier.revisionId, [substitute.itemId]: substitute.revisionId },
+      fungibilityRevisions: [pool], activeFungibilityRevisionIds: { [pool.poolId]: pool.revisionId },
+    });
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({
+      catalog, storage: canonical ? canonicalForwardingStorage(backing) : backing, clock: clockAt(time3),
+    });
+    const source = {
+      itemId: carrier.itemId, itemRevisionId: carrier.revisionId, placementNodeId: "store", serialId: "cart", lotId: "carrier-lot",
+    };
+    await inventory.stock.receive({
+      operationId: "receive-carrier", occurredAtEpochMs: time0, to: source,
+      amount: measuredStockAmount("1", "piece", [{ axisId: "weight", value: "5", unit: "kg" }]),
+      ...(limitation === "expiry" ? { lot: { expiresAtEpochMs: time1 } } : {}),
+    });
+    await inventory.placement.define({
+      operationId: "define-cart", occurredAtEpochMs: time0 + 1, nodeId: "CART",
+      placementNode: { acceptsPlacement: true, embodiedBy: { itemId: carrier.itemId, serialId: "cart" } },
+    });
+    await inventory.stock.receive({
+      operationId: "receive-substitute", occurredAtEpochMs: time0 + 2,
+      to: { itemId: substitute.itemId, placementNodeId: "store" }, amount: stockAmount("1", "piece"),
+    });
+    if (limitation === "hold") {
+      const quantity = parseQuantity("5", "kg");
+      await inventory.reservations.reserve({
+        operationId: "hold", reservationId: "carrier-hold", createdAtEpochMs: time1, itemRevisionId: carrier.revisionId,
+        selector: { itemId: carrier.itemId, placementNodeIds: ["store"] }, requested: quantity,
+      });
+      await inventory.reservations.allocate({
+        operationId: "allocate", occurredAtEpochMs: time1, reservationId: "carrier-hold", allocations: [{ position: source, quantity }],
+      });
+    }
+    const request = {
+      fungibilityRevisionId: pool.revisionId, requested: parseQuantity("2", "equivalent"),
+      atEpochMs: time2, method: InventoryAllocationMethod.Fifo, scope: { placementNodeIds: ["store"] },
+    };
+    const intoCarrier = await inventory.fungibility.plan({
+      ...request, reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Transfer, toPlacementNodeId: "CART" },
+    });
+    expect(intoCarrier.lines).toEqual([]);
+    expect(intoCarrier.shortfall).toEqual(request.requested);
+    expect(intoCarrier.expiredStockWasExcluded).toBe(false);
+    const one = await inventory.fungibility.plan({
+      ...request, requested: parseQuantity("1", "equivalent"),
+      reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Transfer, toPlacementNodeId: "CART" },
+    });
+    expect(one.lines.map(({ position }) => position.itemId)).toEqual([substitute.itemId]);
+    expect(one.shortfall.amountMinor).toBe(0);
+    const outside = inventory.fungibility.plan({
+      ...request, reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Transfer, toPlacementNodeId: "room" },
+    });
+    if (limitation === "hold") await expect(outside).rejects.toThrow("independent axis");
+    else await expect(outside).resolves.toMatchObject({ expiredStockWasExcluded: true });
+  });
+
   it("preserves a broad claim when fungible stock moves into another eligible location", async () => {
     const catalog = fungibilityCatalog();
     const inventory = createInventoryOnce({

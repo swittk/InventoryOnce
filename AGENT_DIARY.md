@@ -2293,3 +2293,7 @@ An explicit historical anchor preserves the tie order while earlier related ordi
 ## 2026-11-28 — carrier transfer eligibility
 
 A pool transfer can target a node inside a carrier while moving different stock into it. The allocator excludes the carrier itself from that move before searching. Its contents and contribution to claim feasibility stay in place. Once a transfer encounters an embodied candidate, it reuses the destination's ancestor set for the remaining candidates.
+
+## 2026-11-28 — transfer pick diagnostics
+
+Policy preparation uses the same destination eligibility for candidate selection, expiry reporting, and independent-axis hold diagnostics. The signed stock pool still pays recorded deficits and backs claims even when a particular transfer cannot pick from it.

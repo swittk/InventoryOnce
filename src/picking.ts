@@ -873,22 +873,29 @@ type PrepareInventoryPolicyAllocationPoolInput = Pick<
   PlanWorkingInventoryAllocationInput,
   "catalog" | "pool" | "selection" | "method" | "atEpochMs" | "reservationAtEpochMs" |
   "allowExpiredLots" | "allowAllocatedStock" | "reservationId"
->;
+> & {
+  /** Optional physical constraints on picks that do not change the signed pool. */
+  readonly canSelectPosition?: (position: InventoryStockPositionKey) => boolean;
+};
 
 /** Prepare eligible working rows without constructing a request for their combined capacity. */
 export function prepareInventoryPolicyAllocationPool({
   catalog, pool, selection, method, atEpochMs, reservationAtEpochMs = atEpochMs,
-  allowExpiredLots = false, allowAllocatedStock = false, reservationId,
+  allowExpiredLots = false, allowAllocatedStock = false, reservationId, canSelectPosition,
 }: PrepareInventoryPolicyAllocationPoolInput) {
   // The signed pool has already applied the subtree constraint.
   const { withinPlacementNodeIds: _withinPlacementNodeIds, ...stockSelector } = selection.selector;
+  /** Apply the same pick constraints to hold and expiry diagnostics as to the final candidates. */
+  const matchesPick = (position: InventoryStockPositionKey): boolean =>
+    inventoryStockPositionMatchesNormalizedSelector(position, stockSelector) &&
+    (canSelectPosition?.(position) ?? true);
   const candidateResult = createPolicyAllocationCandidates({
-    catalog, pool, item: selection.item, stockSelector, reservationAtEpochMs, allowAllocatedStock,
+    catalog, pool, item: selection.item, matchesPick, reservationAtEpochMs, allowAllocatedStock,
     stockAtEpochMs: atEpochMs, allowExpiredLots,
     ...(reservationId === undefined ? {} : { reservationId }),
   });
   const deficitAdjusted = applyPolicyAllocationDeficitBurden({
-    selector: stockSelector, item: selection.item, method, atEpochMs, allowExpiredLots,
+    matchesPick, item: selection.item, method, atEpochMs, allowExpiredLots,
     rowsById: candidateResult.rowsById, poolCandidates: candidateResult.candidates,
   });
   return { candidateResult, deficitAdjusted };
@@ -1122,8 +1129,8 @@ interface DeficitAdjustedPolicyAllocationCandidates {
 interface ApplyPolicyAllocationDeficitBurdenInput {
   /** All signed rows already admitted to the affected placement pools. */
   readonly rowsById: ReadonlyMap<string, InventoryPolicyWorkingRow>;
-  /** Direct stock constraints applied after the signed pool pays its deficit once. */
-  readonly selector: InventoryStockSelector;
+  /** Pick constraints applied after the signed pool pays its deficit once. */
+  readonly matchesPick: (position: InventoryStockPositionKey) => boolean;
   /** Exact item revision/primary axis. */
   readonly item: InventoryItemDefinitionRevision;
   /** FIFO/FEFO order used to burden positive rows deterministically. */
@@ -1143,7 +1150,7 @@ interface ApplyPolicyAllocationDeficitBurdenInput {
  */
 function applyPolicyAllocationDeficitBurden({
   rowsById,
-  selector,
+  matchesPick,
   item,
   method,
   atEpochMs,
@@ -1156,7 +1163,7 @@ function applyPolicyAllocationDeficitBurden({
   for (const [positionId, row] of rowsById) {
     const signed = inventoryPolicyPositionMeasurement(row.position, item.primaryAxis.axisId, item.primaryAxis.unit);
     if (signed.amountMinor < 0n) deficits.push({ position: row.position.key, signed });
-    if (inventoryStockPositionMatchesNormalizedSelector(row.position.key, selector)) {
+    if (matchesPick(row.position.key)) {
       selectedIds.add(positionId);
     }
   }
@@ -1232,8 +1239,8 @@ interface CreatePolicyAllocationCandidatesInput {
   readonly pool: InventoryPolicyWorkingPool;
   /** Exact item revision and reservation axis policy. */
   readonly item: InventoryItemDefinitionRevision;
-  /** Direct stock constraints for the requested candidates within the signed pool. */
-  readonly stockSelector: InventoryStockSelector;
+  /** Pick constraints for the requested candidates within the signed pool. */
+  readonly matchesPick: (position: InventoryStockPositionKey) => boolean;
   /** Claim-book authority time used to reconstruct active reservations. */
   readonly reservationAtEpochMs: number;
   /** Physical authority time used to exclude expired stock. */
@@ -1335,7 +1342,7 @@ function createPolicyAllocationCandidates({
   catalog,
   pool,
   item,
-  stockSelector,
+  matchesPick,
   reservationAtEpochMs,
   stockAtEpochMs,
   allowExpiredLots,
@@ -1352,7 +1359,7 @@ function createPolicyAllocationCandidates({
     reservations: pool.reservations,
     positions: rowsById,
     item,
-    stockSelector,
+    matchesPick,
     atEpochMs: reservationAtEpochMs,
     stockAtEpochMs,
     allowExpiredLots,
@@ -1449,8 +1456,8 @@ interface CreateExactPrimaryReservationSummaryInput {
   readonly positions: ReadonlyMap<string, InventoryPolicyWorkingRow>;
   /** Exact item revision whose primary candidates are being planned. */
   readonly item: InventoryItemDefinitionRevision;
-  /** Direct stock constraints that determine whether an independent-axis hold can block the pick. */
-  readonly stockSelector: InventoryStockSelector;
+  /** Pick constraints that determine whether an independent-axis hold can block the pick. */
+  readonly matchesPick: (position: InventoryStockPositionKey) => boolean;
   /** Claim-book authority time used to decide whether each row still protects stock. */
   readonly atEpochMs: number;
   /** Physical authority time used to exclude expired stock. */
@@ -1527,7 +1534,7 @@ function createExactPrimaryReservationSummary({
   reservations,
   positions,
   item,
-  stockSelector,
+  matchesPick,
   atEpochMs,
   stockAtEpochMs,
   allowExpiredLots,
@@ -1577,7 +1584,7 @@ function createExactPrimaryReservationSummary({
         // A binding on a different axis gives no exact primary quantity. Withhold the entire row.
         whollyWithheldPositions.add(positionIdentity);
         reservedPrimaryByPositionIdentity.set(positionIdentity, onHand);
-        selectedIndependentHold ||= inventoryStockPositionMatchesNormalizedSelector(row.position.key, stockSelector);
+        selectedIndependentHold ||= matchesPick(row.position.key);
         continue;
       }
       addReservedPrimaryQuantity(reservedPrimaryByPositionIdentity, positionIdentity, allocation.quantity);
