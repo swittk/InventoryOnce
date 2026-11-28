@@ -25,6 +25,7 @@ import {
   InventoryStorageWriteStage,
 } from "../src/storage-api.js";
 import { inventoryReservationsAt } from "../src/reservations.js";
+import { allocateInventoryReservation } from "../src/kernel.js";
 import { inventoryStockPositionIdentity } from "../src/model.js";
 import { projectInventoryEvents } from "../src/projection.js";
 import { replayEffectiveStockAge } from "../src/stock-age.js";
@@ -74,16 +75,7 @@ function createExactPackageReservationFixture(canonical: boolean) {
     packagingRevisions: [packaging],
   });
   const backing = createInMemoryInventoryDurableStorage();
-  const storage = canonical ? new Proxy(backing, {
-    /** Exercise the same operations with a canonical adapter lacking optional native capabilities. */
-    get(target, property) {
-      if (property === "commitSegmentedStockEvent" || property === "queryInventoryEventsByResourceKeys") {
-        return undefined;
-      }
-      const member = Reflect.get(target, property);
-      return typeof member === "function" ? member.bind(target) : member;
-    },
-  }) : backing;
+  const storage = canonical ? canonicalForwardingStorage(backing) : backing;
   const inventory = createInventoryOnce({
     catalog, storage, clock: { nowEpochMs: () => time3 }, deficitPolicy: InventoryDeficitPolicy.Record,
   });
@@ -94,6 +86,101 @@ function createExactPackageReservationFixture(canonical: boolean) {
 }
 
 describe("broad reservations and physical truth", () => {
+  it.each([false, true])("admits separately storable claims with a wider feasibility total (canonical: %s)", async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+    for (const [bin, value] of [["large", "9007199254740991"], ["fraction", "0.1"]] as const) {
+      await inventory.stock.receive({
+        operationId: `supply-${bin}`, occurredAtEpochMs: time0, to: loosePosition(bin), amount: stockAmount(value, "piece"),
+      });
+    }
+    /** Reserve only one bin so each exact quantity has independent backing. */
+    function reserve(id: string, bin: string, value: string) {
+      return inventory.reservations.reserve({
+        operationId: `reserve-${id}`, reservationId: id, itemRevisionId: "item-a-v2",
+        selector: { itemId: "item-a", placementNodeIds: [bin] }, requested: parseQuantity(value, "piece"), createdAtEpochMs: time1,
+      });
+    }
+    await reserve("large", "large", "9007199254740991");
+    const small = await reserve("fraction", "fraction", "0.1");
+    expect(small.reservation.status).toBe(InventoryReservationStatus.Active);
+    const allocations = [{ position: { ...loosePosition("fraction"), itemRevisionId: "item-a-v2" }, quantity: parseQuantity("0.1", "piece") }];
+    const allocated = await inventory.reservations.allocate({
+      operationId: "bind-fraction", reservationId: "fraction", occurredAtEpochMs: time1, allocations,
+    });
+    expect(allocated.reservation.allocations).toEqual(allocations);
+    await expect(reserve("overbooked", "fraction", "0.1")).rejects.toThrow("cannot all be fulfilled simultaneously");
+    await expect(inventory.read.reservationFeasibility()).rejects.toThrow("requested quantity exceeds the safe integer storage range");
+  });
+
+  it.each([
+    { canonical: false, splitPosition: false }, { canonical: true, splitPosition: false },
+    { canonical: false, splitPosition: true }, { canonical: true, splitPosition: true },
+  ])("binds an exact final total with a wider intermediate sum ($canonical, $splitPosition)", async ({ canonical, splitPosition }) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+    const quantities = ["9007199254740990", "0.1", "0.9"];
+    const positions = ["A", "B", "C"].map(
+      /** Give each allocation an exact key with a stable position order. */
+      (node) => ({ ...loosePosition(node), itemRevisionId: "item-a-v2" })
+    );
+    if (splitPosition) {
+      await inventory.stock.receive({
+        operationId: "stock", occurredAtEpochMs: time0,
+        to: positions[0]!, amount: stockAmount("9007199254740991", "piece"),
+      });
+    } else {
+      for (const [index, position] of positions.entries()) {
+        await inventory.stock.receive({
+          operationId: `stock-${index}`, occurredAtEpochMs: time0,
+          to: position, amount: stockAmount(quantities[index]!, "piece"),
+        });
+      }
+    }
+    await inventory.reservations.reserve({
+      operationId: "reserve-sum", reservationId: "sum", itemRevisionId: "item-a-v2",
+      selector: { itemId: "item-a" }, requested: parseQuantity("9007199254740991", "piece"), createdAtEpochMs: time1,
+    });
+    const allocations = positions.map(
+      /** Bind every row completely without narrowing their temporary sum. */
+      (position, index) => ({ position: splitPosition ? positions[0]! : position, quantity: parseQuantity(quantities[index]!, "piece") })
+    );
+    const bound = await inventory.reservations.allocate({
+      operationId: "allocate-sum", reservationId: "sum", occurredAtEpochMs: time1, allocations,
+    });
+    expect(bound.reservation.allocations).toHaveLength(splitPosition ? 1 : 3);
+    expect((await inventory.read.reservationFeasibility()).status).toBe(InventoryReservationFeasibilityStatus.Feasible);
+  });
+
+  it("replays a kernel allocation after a later receipt changes its exact remainder", async () => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const catalog = createTabletCatalog();
+    const inventory = createTestInventory(backing, catalog);
+    const position = { ...loosePosition("store"), itemRevisionId: "item-a-v2" };
+    await inventory.stock.receive({ operationId: "supply", occurredAtEpochMs: time0, to: position, amount: stockAmount("1", "piece") });
+    await inventory.reservations.reserve({
+      operationId: "reserve-fraction", reservationId: "fraction", itemRevisionId: "item-a-v2",
+      selector: { itemId: "item-a" }, requested: parseQuantity("0.1", "piece"), createdAtEpochMs: time1,
+    });
+    const command = {
+      operationId: "allocate-fraction", reservationId: "fraction", occurredAtEpochMs: time1,
+      allocations: [{ position, quantity: parseQuantity("0.1", "piece") }],
+    };
+    const first = await inventory.reservations.allocate(command);
+    await inventory.stock.receive({
+      operationId: "top-up", occurredAtEpochMs: time2, to: position,
+      amount: stockAmount("9007199254740989", "piece"),
+    });
+    const { projection, reservations: book } = await backing.readWorld();
+    expect(allocateInventoryReservation({ ...command, catalog, projection, book })).toEqual({
+      book, reservation: first.reservation, replayed: true,
+    });
+    expect(() => allocateInventoryReservation({ ...command, catalog, projection, book, occurredAtEpochMs: time2 }))
+      .toThrow("changed intent");
+    expect(() => allocateInventoryReservation({ ...command, catalog, projection, book, operationId: "new-bind" }))
+      .toThrow("exact remaining balance");
+  });
+
   it.each([false, true])("consumes an exact claim with an unchanged wide group shortage (canonical: %s)", async (canonical) => {
     const backing = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
@@ -157,14 +244,7 @@ describe("broad reservations and physical truth", () => {
       itemRevisions: [item], activeItemRevisionIds: { measured: item.revisionId },
     });
     const backing = createInMemoryInventoryDurableStorage();
-    const storage = canonical ? new Proxy(backing, {
-      /** Use a canonical adapter without optional segmented stock capabilities. */
-      get(target, property) {
-        if (property === "commitSegmentedStockEvent" || property === "queryInventoryEventsByResourceKeys") return undefined;
-        const member = Reflect.get(target, property);
-        return typeof member === "function" ? member.bind(target) : member;
-      },
-    }) : backing;
+    const storage = canonical ? canonicalForwardingStorage(backing) : backing;
     const inventory = createInventoryOnce({ catalog, storage, clock: { nowEpochMs: () => time3 } });
     const source = { itemId: item.itemId, itemRevisionId: item.revisionId, placementNodeId: "store", lotId: "source" };
     const alternate = { ...source, lotId: "alternate" };
@@ -218,14 +298,7 @@ describe("broad reservations and physical truth", () => {
     const item = defineScalarInventoryItem({ itemId: "liquid", revisionId: "liquid-v1", axisId: "volume", unit: "L" });
     const catalog = defineInventoryCatalog({ itemRevisions: [item], activeItemRevisionIds: { liquid: item.revisionId } });
     const backing = createInMemoryInventoryDurableStorage();
-    const storage = canonical ? new Proxy(backing, {
-      /** Use a canonical adapter without optional segmented stock capabilities. */
-      get(target, property) {
-        if (property === "commitSegmentedStockEvent" || property === "queryInventoryEventsByResourceKeys") return undefined;
-        const member = Reflect.get(target, property);
-        return typeof member === "function" ? member.bind(target) : member;
-      },
-    }) : backing;
+    const storage = canonical ? canonicalForwardingStorage(backing) : backing;
     const inventory = createInventoryOnce({ catalog, storage, clock: { nowEpochMs: () => time3 } });
     const source = { itemId: item.itemId, itemRevisionId: item.revisionId, placementNodeId: "store", lotId: "source" };
     const extra = { ...source, lotId: "extra" };
@@ -2314,22 +2387,7 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
           for (const childBefore of [true, false]) {
             const backing = createInMemoryInventoryDurableStorage();
             const storage = canonical
-              ? new Proxy(backing, {
-                  /** Mask native segmented/indexed capabilities so counts exercise the canonical coordinator. */
-                  get(target, property) {
-                    if (
-                      property === "readSegmentedStockPool" ||
-                      property === "readPlacementSegment" ||
-                      property === "commitSegmentedPlacementChange" ||
-                      property === "queryInventoryEvents" ||
-                      property === "queryInventoryEventsByResourceKeys"
-                    ) {
-                      return undefined;
-                    }
-                    const member = Reflect.get(target, property);
-                    return typeof member === "function" ? member.bind(target) : member;
-                  },
-                })
+              ? canonicalForwardingStorage(backing)
               : backing;
             const inventory = createInventoryOnce({
               catalog,

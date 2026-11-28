@@ -440,6 +440,10 @@ describe("indexed retained event history", () => {
     expect(keys.has("dep:placement-definition:store")).toBe(true);
     expect(indexKeys.has(positionDep)).toBe(true);
     expect(indexKeys.has(lotDep)).toBe(true);
+    const exactPositionPosting = await storage.queryInventoryEventsByResourceKeys({
+      resourceKeys: [positionDep], limit: 100,
+    });
+    expect(exactPositionPosting.events.map(({ eventId }) => eventId)).toContain(correction.event.eventId);
 
     const laterIssue = await inventory.stock.issue({
       operationId: "override-key-later-issue",
@@ -461,7 +465,7 @@ describe("indexed retained event history", () => {
     expect(loaded).toBeDefined();
     expect(
       loaded!.some(
-        /** Confirm the zero-delta age override event is indexed under the destination position. */
+        /** Confirm the zero-delta age override participates in the issue's dependency closure. */
         (event) => event.eventId === correction.event.eventId,
       ),
     ).toBe(true);

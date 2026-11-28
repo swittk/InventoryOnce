@@ -242,7 +242,6 @@ import {
   type InventoryProjectionState,
 } from "./projection.js";
 import {
-  addQuantity,
   compareQuantity,
   quantity,
   quantityEq,
@@ -289,6 +288,7 @@ import {
   createInventoryReservation,
   expireInventoryReservation,
   markInventoryReservationConsumed,
+  normalizeReservationAllocations,
   refineInventoryReservation,
   releaseInventoryReservation,
   type InventoryReservation,
@@ -3412,6 +3412,10 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
         (assertion) => assertion.event
       ),
       assertionIds: omittedAssertionIds,
+      proposedAssertionIds: assertions.map(
+        /** Check each proposed identity through the forward-only assertion index. */
+        (assertion) => assertion.assertionId
+      ),
       afterEventIds: collectHistoricalAfterEventIds(assertions),
     });
     try {
@@ -3514,6 +3518,10 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
           (assertion) => assertion.event
         ),
         assertionIds: omittedAssertionIds,
+        proposedAssertionIds: assertions.map(
+          /** Check each proposed identity through the forward-only assertion index. */
+          (assertion) => assertion.assertionId
+        ),
         afterEventIds: collectHistoricalAfterEventIds(assertions),
       });
       return createInventoryHistoricalRepairEvent(
@@ -8196,9 +8204,7 @@ class InventoryOnceReservationsImplementation
     input: InventoryOnceAllocateReservationInput
   ): Promise<InventoryOnceReservationResult> {
     const internals = requireInventoryOnceInternals(this.owner);
-    const allocations = normalizeFacadeReservationAllocations(
-      input.allocations
-    );
+    const allocations = normalizeReservationAllocations(input.allocations);
     const fingerprint = inventoryIntentFingerprint([
       "reservation-allocate",
       input.reservationId,
@@ -8574,37 +8580,6 @@ function newReservationFacadeFingerprint(
   ]);
 }
 
-/** Merge duplicate exact allocation positions and return stable ordering for retries. */
-function normalizeFacadeReservationAllocations(
-  allocations: readonly InventoryReservationAllocation[]
-): readonly InventoryReservationAllocation[] {
-  if (allocations.length === 0) {
-    throw new Error(
-      "Reservation allocation needs at least one exact position."
-    );
-  }
-  const grouped = new Map<string, InventoryReservationAllocation>();
-  for (const allocation of allocations) {
-    if (allocation.quantity.amountMinor <= 0) {
-      throw new Error("Reservation allocation quantity must be positive.");
-    }
-    const identity = inventoryStockPositionIdentity(allocation.position);
-    const earlier = grouped.get(identity);
-    grouped.set(
-      identity,
-      earlier === undefined
-        ? allocation
-        : {
-            position: earlier.position,
-            quantity: addQuantity(earlier.quantity, allocation.quantity),
-          }
-    );
-  }
-  const normalized = [...grouped.values()];
-  normalized.sort(compareReservationAllocationLine);
-  return normalized;
-}
-
 /** Stable exact allocation fingerprint. */
 function reservationAllocationFingerprint(
   allocation: InventoryReservationAllocation
@@ -8613,14 +8588,6 @@ function reservationAllocationFingerprint(
     inventoryStockPositionIdentity(allocation.position),
     quantityFingerprint(allocation.quantity),
   ]);
-}
-
-/** Sort reservation allocations by exact position identity. */
-function compareReservationAllocationLine(
-  left: InventoryReservationAllocation,
-  right: InventoryReservationAllocation
-): number {
-  return compareInventoryIdentityText(inventoryStockPositionIdentity(left.position), inventoryStockPositionIdentity(right.position));
 }
 
 /** Stable exact quantity fingerprint. */

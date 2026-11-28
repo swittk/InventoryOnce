@@ -1795,6 +1795,70 @@ describe("derived pool summaries and exact member movements", () => {
   });
 
   it.each([
+    { canonical: false, allowExpiredStock: false, hasSubstitute: true },
+    { canonical: true, allowExpiredStock: false, hasSubstitute: true },
+    { canonical: false, allowExpiredStock: true, hasSubstitute: true },
+    { canonical: true, allowExpiredStock: true, hasSubstitute: true },
+    { canonical: false, allowExpiredStock: false, hasSubstitute: false },
+    { canonical: true, allowExpiredStock: false, hasSubstitute: false },
+  ])("plans cargo expiry at the transfer destination ($canonical, $allowExpiredStock, $hasSubstitute)", async ({
+    canonical, allowExpiredStock, hasSubstitute,
+  }) => {
+    const cargo = defineScalarInventoryItem({ itemId: "cargo", revisionId: "cargo-v1", axisId: "pieces", unit: "piece" });
+    const catalog = extendInventoryCatalog({
+      catalog: fungibilityCatalog(), itemRevisions: [cargo], activeItemRevisionIds: { cargo: cargo.revisionId },
+    });
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({
+      catalog, storage: canonical ? canonicalForwardingStorage(backing) : backing, clock: clockAt(time3),
+    });
+    const from = { itemId: "old-brand", placementNodeId: "store" };
+    const one = stockAmount("1", "piece");
+    await inventory.stock.receive({ operationId: "old-cart", occurredAtEpochMs: time0, to: from, amount: one });
+    await inventory.stock.individualize({
+      operationId: "embody-cart", occurredAtEpochMs: time0 + 1, from, amount: one,
+      serialId: "CART", asPlacementNode: { acceptsPlacement: true },
+    });
+    await inventory.stock.receive({
+      operationId: "cargo", occurredAtEpochMs: time0 + 2,
+      to: { itemId: cargo.itemId, placementNodeId: "CART" }, amount: one,
+    });
+    if (hasSubstitute) {
+      await inventory.stock.receive({
+        operationId: "substitute", occurredAtEpochMs: time0 + 3,
+        to: { itemId: "new-brand", placementNodeId: "store" }, amount: one,
+      });
+    }
+    await inventory.placement.define({
+      operationId: "expired-room", occurredAtEpochMs: time0, nodeId: "room",
+      placementNode: { openedAtEpochMs: time0, useByEpochMs: time2 },
+    });
+    await inventory.reservations.reserve({
+      operationId: "hold-cargo", reservationId: "cargo", itemRevisionId: cargo.revisionId,
+      selector: { itemId: cargo.itemId, placementNodeIds: ["CART"] },
+      requested: parseQuantity("1", "piece"), createdAtEpochMs: time1, allowExpiredStock,
+    });
+    const request = {
+      fungibilityRevisionId: "brand-pool-v1", requested: parseQuantity("1", "dose-equivalent"),
+      method: InventoryAllocationMethod.Fifo, scope: { placementNodeIds: ["store"] },
+    };
+    const preview = await inventory.fungibility.plan({
+      ...request, atEpochMs: time2,
+      reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Transfer, toPlacementNodeId: "room" },
+    });
+    const selected = hasSubstitute && !allowExpiredStock ? "new-brand" : "old-brand";
+    expect(preview.lines.map(({ position }) => position.itemId)).toEqual(hasSubstitute ? [selected] : []);
+    expect(preview.shortfall.amountMinor).toBe(hasSubstitute ? 0 : 1);
+    const moved = await inventory.fungibility.transfer({
+      ...request, operationId: "move", occurredAtEpochMs: time2, toPlacementNodeId: "room",
+    });
+    expect(moved.event.stockEffects.map(({ position }) => position.itemId)).toEqual([selected, selected]);
+    expect(await inventory.read.placementAncestry("CART")).toEqual(["CART", selected === "new-brand" ? "store" : "room"]);
+    expect((await inventory.read.reservationFeasibility()).status).toBe(hasSubstitute
+      ? InventoryReservationFeasibilityStatus.Feasible : InventoryReservationFeasibilityStatus.Shortage);
+  });
+
+  it.each([
     { canonical: false, limitation: "hold" },
     { canonical: true, limitation: "hold" },
     { canonical: false, limitation: "expiry" },
@@ -2333,10 +2397,12 @@ describe("derived pool summaries and exact member movements", () => {
   it.each([
     { canonical: false, withClaim: false, requestedPieces: 1 },
     { canonical: false, withClaim: false, requestedPieces: 2 },
+    { canonical: false, withClaim: false, requestedPieces: 9 },
     { canonical: false, withClaim: true, requestedPieces: 1 },
     { canonical: false, withClaim: true, requestedPieces: 2 },
     { canonical: true, withClaim: false, requestedPieces: 1 },
     { canonical: true, withClaim: false, requestedPieces: 2 },
+    { canonical: true, withClaim: false, requestedPieces: 9 },
     { canonical: true, withClaim: true, requestedPieces: 1 },
     { canonical: true, withClaim: true, requestedPieces: 2 },
   ])("skips picks with an unstorable movement or remainder (canonical setup=$canonical, claim=$withClaim, pieces=$requestedPieces)", async ({
@@ -2430,7 +2496,7 @@ describe("derived pool summaries and exact member movements", () => {
         lotId: "NEWER-LOOSE",
         placementNodeId: "store",
       },
-      amount: stockAmount("2", "piece"),
+      amount: stockAmount(String(Math.max(2, requestedPieces)), "piece"),
     });
 
     if (withClaim) {
@@ -2477,7 +2543,7 @@ describe("derived pool summaries and exact member movements", () => {
     }))[0]?.measurements.primary.quantity)
       .toEqual(parseQuantity("10", "piece"));
     const remainingLoose = await inventory.read.positions({ itemId: newerLoose.itemId });
-    expect(remainingLoose[0]?.measurements.primary.quantity.amountMinor ?? 0).toBe(2 - requestedPieces);
+    expect(remainingLoose[0]?.measurements.primary.quantity.amountMinor ?? 0).toBe(Math.max(2, requestedPieces) - requestedPieces);
     if (withClaim) {
       expect((await inventory.read.reservationFeasibility()).groups[0]?.shortage)
         .toEqual(parseQuantity("0", "piece"));

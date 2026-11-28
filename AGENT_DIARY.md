@@ -2297,3 +2297,9 @@ A pool transfer can target a node inside a carrier while moving different stock 
 ## 2026-11-28 — transfer pick diagnostics
 
 Policy preparation uses the same destination eligibility for candidate selection, expiry reporting, and independent-axis hold diagnostics. The signed stock pool still pays recorded deficits and backs claims even when a particular transfer cannot pick from it.
+
+## 2026-11-28 — assertion identity, inherited expiry, and exact allocation intent
+
+Indexed repair preview checks proposed assertion identities across stock pools through the same forward index used by the journal. Omission alone still pulls reverse-anchor dependencies. Historical replay reuses already satisfied anchor prerequisites, and the count prepass retains stable ancestor paths until a changed edge invalidates them.
+
+A pool transfer can preserve a direct cargo position while expiring it through the destination's use-by. Claim-protected selection checks the affected cargo revisions when the transfer would add expired ancestry. Physical recording can still proceed if it cannot find a claim-preserving pick. The allocation kernel compares normalized intent before checking live stock on a retry, and materializes exact position quantities only after grouped sums are complete. Admission checks the working feasibility result so separately storable claims can coexist even when their combined public report exceeds the quantity range.

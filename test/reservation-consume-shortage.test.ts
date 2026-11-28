@@ -187,13 +187,19 @@ describe("reservation consumption through an existing shortage", () => {
     });
     // Count the exact solver calls without substituting a fake result.
     const inspector = vi.spyOn(reservationSemantics, "inspectWorkingInventoryReservationFeasibility");
+    const publicInspector = vi.spyOn(reservationSemantics, "inspectInventoryReservationFeasibility");
+    const assertion = vi.spyOn(reservationSemantics, "assertInventoryReservationsFeasible");
     try {
       await inventory.reservations.consumeAllocated({
         reservationId: "c1", operationId: "consume-feasible:consume", occurredAtEpochMs: time2,
       });
       expect(inspector).toHaveBeenCalledTimes(1);
+      expect(publicInspector).not.toHaveBeenCalled();
+      expect(assertion).not.toHaveBeenCalled();
     } finally {
       inspector.mockRestore();
+      publicInspector.mockRestore();
+      assertion.mockRestore();
     }
   });
 

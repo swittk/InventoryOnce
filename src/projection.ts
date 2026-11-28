@@ -2080,6 +2080,10 @@ function countPlacementDependencies(
   const parentByNode = new Map<string, string>();
   const childrenByParent = new Map<string, Set<string>>();
   const lastEdgeEventIdByNode = new Map<string, string>();
+  /** Root membership of previously examined parent chains. */
+  const rootMembershipByNode = new Map<string, boolean>();
+  /** Active paths already retained all the way to an ancestor without a parent. */
+  const retainedAncestorPaths = new Set<string>();
   /** Per-serial position primary balances so embodied moves derive from the whole-event ending position. */
   const serialBalances = new Map<string, Map<string, InventoryEmbodiedPositionBalance>>();
 
@@ -2087,12 +2091,22 @@ function countPlacementDependencies(
   function isUnderRoot(nodeId: string): boolean {
     const seen = new Set<string>();
     let current: string | undefined = nodeId;
+    let underRoot = false;
     while (current !== undefined && !seen.has(current)) {
-      if (rootsSet.has(current)) return true;
+      if (rootsSet.has(current)) {
+        underRoot = true;
+        break;
+      }
+      const cached = rootMembershipByNode.get(current);
+      if (cached !== undefined) {
+        underRoot = cached;
+        break;
+      }
       seen.add(current);
       current = parentByNode.get(current);
     }
-    return false;
+    for (const node of seen) rootMembershipByNode.set(node, underRoot);
+    return underRoot;
   }
 
   /** Cached live ancestors above all counted roots; invalidated only when a chain edge changes. */
@@ -2142,10 +2156,9 @@ function countPlacementDependencies(
 
   /** Retain all upward ancestors and their defining edges for cycle validation. */
   function retainAncestors(startNodeId: string): void {
-    const seen = new Set<string>();
     let current: string | undefined = startNodeId;
-    while (current !== undefined && !seen.has(current)) {
-      seen.add(current);
+    while (current !== undefined && !retainedAncestorPaths.has(current)) {
+      retainedAncestorPaths.add(current);
       retainNodeEdge(current);
       current = parentByNode.get(current);
     }
@@ -2174,6 +2187,14 @@ function countPlacementDependencies(
       }
     }
     const previousParent = parentByNode.get(nodeId);
+    // A new edge version can change retained paths below an existing parent.
+    if ((childrenByParent.get(nodeId)?.size ?? 0) > 0) {
+      retainedAncestorPaths.clear();
+      if (previousParent !== toParentNodeId) rootMembershipByNode.clear();
+    } else {
+      retainedAncestorPaths.delete(nodeId);
+      if (previousParent !== toParentNodeId) rootMembershipByNode.delete(nodeId);
+    }
     if (previousParent !== undefined) {
       childrenByParent.get(previousParent)?.delete(nodeId);
     }

@@ -37,6 +37,33 @@ export const FORMAL_IMPLEMENTATION_TRACE_IDS = [
 ] as const;
 
 describe("late historical repair", () => {
+  it.each([false, true])("checks active assertion identity outside the touched stock pool (canonical: %s)", async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+    /** Build the same assertion identity for independent stock pools. */
+    function repair(operationId: string, bin: string): InventoryOnceHistoricalRepairInput {
+      return {
+        operationId, occurredAtEpochMs: time2, reason: "Record a missed receipt.",
+        assertions: [{ assertionId: "missed-receipt", assert: (plan) => plan.receive({
+          occurredAtEpochMs: time1, to: loosePosition(bin, { lotId: bin }), amount: stockAmount("1", "piece"),
+        }) }],
+      };
+    }
+    await inventory.stock.recordHistorical(repair("first", "A"));
+    const duplicate = repair("duplicate", "B");
+    await expect(inventory.stock.planHistorical(duplicate)).resolves.toMatchObject({
+      valid: false, conflict: { code: "duplicate-assertion" },
+    });
+    await expect(inventory.stock.recordHistorical(duplicate)).rejects.toThrow("already exists");
+    expect(await backing.readOperation("duplicate")).toBeUndefined();
+    await inventory.stock.recordHistorical({
+      operationId: "omit-first", occurredAtEpochMs: time3, reason: "Remove the misidentified receipt.",
+      assertions: [], omittedAssertionIds: ["missed-receipt"],
+    });
+    await expect(inventory.stock.planHistorical(duplicate)).resolves.toMatchObject({ valid: true });
+    expect((await inventory.stock.recordHistorical(duplicate)).replayed).toBe(false);
+  });
+
   it.each([
     { canonical: false, policy: InventoryDeficitPolicy.Reject },
     { canonical: true, policy: InventoryDeficitPolicy.Reject },
@@ -2249,19 +2276,7 @@ describe("late historical repair", () => {
     async (canonical) => {
       const backing = createInMemoryInventoryDurableStorage();
       const storage = canonical
-        ? new Proxy(backing, {
-            /** Force canonical full-history loading and canonical coordinator commits. */
-            get(target, property) {
-              if (
-                property === "queryInventoryEventsByResourceKeys" ||
-                property === "commitSegmentedStockEvent"
-              ) {
-                return undefined;
-              }
-              const member = Reflect.get(target, property);
-              return typeof member === "function" ? member.bind(target) : member;
-            },
-          })
+        ? canonicalForwardingStorage(backing)
         : backing;
       const inventory = createTestInventory(storage);
       const binA = loosePosition("anchor-bin-a");
@@ -2628,19 +2643,7 @@ describe("late historical repair", () => {
     async (canonical) => {
       const backing = createInMemoryInventoryDurableStorage();
       const storage = canonical
-        ? new Proxy(backing, {
-            /** Force canonical history loading and coordinator commits. */
-            get(target, property) {
-              if (
-                property === "queryInventoryEventsByResourceKeys" ||
-                property === "commitSegmentedStockEvent"
-              ) {
-                return undefined;
-              }
-              const member = Reflect.get(target, property);
-              return typeof member === "function" ? member.bind(target) : member;
-            },
-          })
+        ? canonicalForwardingStorage(backing)
         : backing;
       const inventory = createTestInventory(storage);
       const bin = loosePosition("reverse-namespace-bin");
@@ -2689,19 +2692,7 @@ describe("late historical repair", () => {
     async (canonical) => {
       const backing = createInMemoryInventoryDurableStorage();
       const storage = canonical
-        ? new Proxy(backing, {
-            /** Force canonical history loading and coordinator commits. */
-            get(target, property) {
-              if (
-                property === "queryInventoryEventsByResourceKeys" ||
-                property === "commitSegmentedStockEvent"
-              ) {
-                return undefined;
-              }
-              const member = Reflect.get(target, property);
-              return typeof member === "function" ? member.bind(target) : member;
-            },
-          })
+        ? canonicalForwardingStorage(backing)
         : backing;
       const inventory = createTestInventory(storage);
       const binA = loosePosition("anchor-ordinary-bin");
@@ -2776,19 +2767,7 @@ describe("late historical repair", () => {
     async (canonical) => {
       const backing = createInMemoryInventoryDurableStorage();
       const storage = canonical
-        ? new Proxy(backing, {
-            /** Force canonical history loading and coordinator commits. */
-            get(target, property) {
-              if (
-                property === "queryInventoryEventsByResourceKeys" ||
-                property === "commitSegmentedStockEvent"
-              ) {
-                return undefined;
-              }
-              const member = Reflect.get(target, property);
-              return typeof member === "function" ? member.bind(target) : member;
-            },
-          })
+        ? canonicalForwardingStorage(backing)
         : backing;
       const inventory = createTestInventory(storage);
       const binB = loosePosition("tuple-b-bin");
@@ -2866,19 +2845,7 @@ describe("late historical repair", () => {
     async (canonical) => {
       const backing = createInMemoryInventoryDurableStorage();
       const storage = canonical
-        ? new Proxy(backing, {
-            /** Force canonical history loading and coordinator commits. */
-            get(target, property) {
-              if (
-                property === "queryInventoryEventsByResourceKeys" ||
-                property === "commitSegmentedStockEvent"
-              ) {
-                return undefined;
-              }
-              const member = Reflect.get(target, property);
-              return typeof member === "function" ? member.bind(target) : member;
-            },
-          })
+        ? canonicalForwardingStorage(backing)
         : backing;
       const inventory = createTestInventory(storage);
       const posS = loosePosition("serial-prepass-bin", { serialId: "SN-STOP-SCAN" });
@@ -2952,19 +2919,7 @@ describe("late historical repair", () => {
     async (canonical) => {
       const backing = createInMemoryInventoryDurableStorage();
       const storage = canonical
-        ? new Proxy(backing, {
-            /** Force canonical history loading and coordinator commits. */
-            get(target, property) {
-              if (
-                property === "queryInventoryEventsByResourceKeys" ||
-                property === "commitSegmentedStockEvent"
-              ) {
-                return undefined;
-              }
-              const member = Reflect.get(target, property);
-              return typeof member === "function" ? member.bind(target) : member;
-            },
-          })
+        ? canonicalForwardingStorage(backing)
         : backing;
       const inventory = createTestInventory(storage);
       const posA = loosePosition("fund-A", { serialId: "SN-FUND" });
@@ -3044,19 +2999,7 @@ describe("late historical repair", () => {
     async (canonical) => {
       const backing = createInMemoryInventoryDurableStorage();
       const storage = canonical
-        ? new Proxy(backing, {
-            /** Force canonical history loading and coordinator commits. */
-            get(target, property) {
-              if (
-                property === "queryInventoryEventsByResourceKeys" ||
-                property === "commitSegmentedStockEvent"
-              ) {
-                return undefined;
-              }
-              const member = Reflect.get(target, property);
-              return typeof member === "function" ? member.bind(target) : member;
-            },
-          })
+        ? canonicalForwardingStorage(backing)
         : backing;
       const inventory = createTestInventory(storage);
       const anchor = await inventory.stock.receive({
@@ -3319,19 +3262,7 @@ describe("late historical repair", () => {
 
       // Under InventoryDeficitPolicy.Record as well, mixed same-time caller order must not record a fictitious deficit.
       const recordStorage = canonical
-        ? new Proxy(createInMemoryInventoryDurableStorage(), {
-            /** Force canonical history loading and coordinator commits. */
-            get(target, property) {
-              if (
-                property === "queryInventoryEventsByResourceKeys" ||
-                property === "commitSegmentedStockEvent"
-              ) {
-                return undefined;
-              }
-              const member = Reflect.get(target, property);
-              return typeof member === "function" ? member.bind(target) : member;
-            },
-          })
+        ? canonicalForwardingStorage(createInMemoryInventoryDurableStorage())
         : createInMemoryInventoryDurableStorage();
       const recordInventory = createTestInventory(
         recordStorage,
@@ -3525,19 +3456,7 @@ describe("late historical repair", () => {
 
       // Under Record mode, the same t100 anchored issue records a t100-t110 deficit rather than borrowing t110 free.
       const cutoffRecordStorage = canonical
-        ? new Proxy(createInMemoryInventoryDurableStorage(), {
-            /** Force canonical history loading and coordinator commits. */
-            get(target, property) {
-              if (
-                property === "queryInventoryEventsByResourceKeys" ||
-                property === "commitSegmentedStockEvent"
-              ) {
-                return undefined;
-              }
-              const member = Reflect.get(target, property);
-              return typeof member === "function" ? member.bind(target) : member;
-            },
-          })
+        ? canonicalForwardingStorage(createInMemoryInventoryDurableStorage())
         : createInMemoryInventoryDurableStorage();
       const cutoffRecordInventory = createTestInventory(
         cutoffRecordStorage,
@@ -3617,19 +3536,7 @@ describe("late historical repair", () => {
       // receive(X, t100, after: B) then issue(X, t100, after: A) must pull [B, receive(X)] ahead of the t110 barrier.
       const barrierX = loosePosition("anchor-barrier-x");
       const barrierRecordStorage = canonical
-        ? new Proxy(createInMemoryInventoryDurableStorage(), {
-            /** Force canonical history loading and coordinator commits. */
-            get(target, property) {
-              if (
-                property === "queryInventoryEventsByResourceKeys" ||
-                property === "commitSegmentedStockEvent"
-              ) {
-                return undefined;
-              }
-              const member = Reflect.get(target, property);
-              return typeof member === "function" ? member.bind(target) : member;
-            },
-          })
+        ? canonicalForwardingStorage(createInMemoryInventoryDurableStorage())
         : createInMemoryInventoryDurableStorage();
       for (const policy of [InventoryDeficitPolicy.Reject, InventoryDeficitPolicy.Record]) {
         const barrierStorage =
@@ -3759,19 +3666,7 @@ describe("late historical repair", () => {
     async (canonical) => {
       const backing = createInMemoryInventoryDurableStorage();
       const storage = canonical
-        ? new Proxy(backing, {
-            /** Force canonical history loading and coordinator commits. */
-            get(target, property) {
-              if (
-                property === "queryInventoryEventsByResourceKeys" ||
-                property === "commitSegmentedStockEvent"
-              ) {
-                return undefined;
-              }
-              const member = Reflect.get(target, property);
-              return typeof member === "function" ? member.bind(target) : member;
-            },
-          })
+        ? canonicalForwardingStorage(backing)
         : backing;
       const inventory = createTestInventory(storage);
       const oldPos = loosePosition("impact-old-bin");
@@ -3908,19 +3803,7 @@ describe("late historical repair", () => {
     async ({ canonical, sourceTime }) => {
       const backing = createInMemoryInventoryDurableStorage();
       const storage = canonical
-        ? new Proxy(backing, {
-            /** Force canonical full-history loading and coordinator commits. */
-            get(target, property) {
-              if (
-                property === "queryInventoryEventsByResourceKeys" ||
-                property === "commitSegmentedStockEvent"
-              ) {
-                return undefined;
-              }
-              const member = Reflect.get(target, property);
-              return typeof member === "function" ? member.bind(target) : member;
-            },
-          })
+        ? canonicalForwardingStorage(backing)
         : backing;
       const inventory = createTestInventory(storage);
       const binB = loosePosition("funded-bin-b", { serialId: "FUNDED-S1" });

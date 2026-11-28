@@ -1010,6 +1010,7 @@ describe("generic placement topology", () => {
     ).toHaveLength(1);
 
     const claim = await inventory.read.reservation("exact-carton-packages");
+    expect(claim?.allocations).toEqual([{ position: packagedPosition.key, quantity: parseQuantity("600", "piece") }]);
     const quarantined = await inventory.placement.changeContentsStatus({
       operationId: "quarantine-subtree",
       occurredAtEpochMs: time2,

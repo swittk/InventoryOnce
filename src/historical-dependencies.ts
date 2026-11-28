@@ -16,8 +16,10 @@ export interface LoadInventoryHistoricalDependenciesInput {
   readonly projection: InventoryProjectionState;
   /** Proposed/root assertions whose touched resources seed the closure. */
   readonly seedEvents: readonly InventoryEventDraft[];
-  /** Embedded historical assertion identities whose envelopes seed the closure. */
+  /** Omitted assertion identities whose envelopes and reverse anchors seed the closure. */
   readonly assertionIds?: readonly string[];
+  /** Proposed assertion identities whose active use must be checked across stock pools. */
+  readonly proposedAssertionIds?: readonly string[];
   /** Explicit anchor event identities whose containing envelopes seed the closure. */
   readonly afterEventIds?: readonly string[];
   /** Removed or corrected event identities whose reverse anchored dependents must also be loaded. */
@@ -34,6 +36,7 @@ export async function loadInventoryHistoricalDependencies({
   projection,
   seedEvents,
   assertionIds = [],
+  proposedAssertionIds = [],
   afterEventIds = [],
   reverseAnchorEventIds = [],
 }: LoadInventoryHistoricalDependenciesInput): Promise<
@@ -47,6 +50,9 @@ export async function loadInventoryHistoricalDependencies({
     for (const key of inventoryEventDependencyKeys(event)) pendingKeys.add(key);
   }
   for (const assertionId of assertionIds) {
+    pendingKeys.add("dep:assertion:" + assertionId);
+  }
+  for (const assertionId of proposedAssertionIds) {
     pendingKeys.add("dep:assertion:" + assertionId);
   }
   for (const afterEventId of afterEventIds) {

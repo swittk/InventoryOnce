@@ -137,7 +137,7 @@ export interface InventoryPolicyAllocationPlan {
   readonly lines: readonly InventoryPolicyAllocationLine[];
   /** Exact primary quantity not fulfilled. */
   readonly shortfall: Quantity;
-  /** Normal exact amount that can record this shortfall as an Issue, when nonzero. */
+  /** Exact issue amount for a scalar or package shortfall. Measured recording derives the remainder from the request and accepted witnesses. */
   readonly shortfallAmount?: InventoryAmount;
   /** Existing positive deficit magnitude burdening the selected direct-placement pools. */
   readonly recordedDeficit: Quantity;

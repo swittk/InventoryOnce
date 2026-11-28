@@ -881,6 +881,8 @@ function bringForwardHistoricalPredecessors({
       if (priorEventIds.has(anchorId)) break;
       const anchorIndex = eligibleIndexByEventId.get(anchorId);
       if (anchorIndex === undefined || seen.has(anchorIndex)) return undefined;
+      // Selected predecessors already admitted the entire required chain.
+      if (predecessors.has(anchorIndex)) break;
       seen.add(anchorIndex);
       chain.push(anchorIndex);
       anchorId = target[anchorIndex]!.afterEventId;

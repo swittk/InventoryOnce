@@ -29,10 +29,13 @@ import type { InventoryProjectionState } from "./projection.js";
 import { InventoryReservationFeasibilityLimitError } from "./reservation-feasibility-limit.js";
 import {
   MAXIMUM_STORED_QUANTITY_MINOR,
+  addExactQuantityDigits,
+  compareWorkingQuantities,
   inventoryQuantityChangeFitsStorage,
   materializeInventoryWorkingQuantity,
   quantityGreatestCommonDivisor,
   workingQuantityAtDecimals,
+  type ExactQuantityDigits,
   type InventoryWorkingQuantity,
 } from "./quantity-storage.js";
 import {
@@ -45,7 +48,6 @@ import {
 } from "./selectors.js";
 import { inventoryPositionIsExpiredAt } from "./usability.js";
 import {
-  addQuantity,
   compareQuantity,
   positiveQuantity,
   quantityEq,
@@ -330,14 +332,14 @@ export interface AssertInventoryReservationsFeasibleInput {
   readonly atEpochMs: number;
 }
 
-/** Throw unless all active claims have one simultaneous non-overlapping stock assignment. */
+/** Require a simultaneous assignment in working precision without materializing a public report. */
 export function assertInventoryReservationsFeasible({
   catalog,
   projection,
   book,
   atEpochMs,
 }: AssertInventoryReservationsFeasibleInput): void {
-  const report = inspectInventoryReservationFeasibility({
+  const report = inspectWorkingInventoryReservationFeasibility({
     catalog,
     projection,
     book,
@@ -346,7 +348,7 @@ export function assertInventoryReservationsFeasible({
   if (report.status === InventoryReservationFeasibilityStatus.Feasible) return;
   const shortReservationIds: string[] = [];
   for (const group of report.groups) {
-    if (group.shortage.amountMinor === 0) continue;
+    if (BigInt(group.shortage.amountMinor) === 0n) continue;
     for (const reservationId of group.reservationIds) shortReservationIds.push(reservationId);
   }
   shortReservationIds.sort();
@@ -635,22 +637,10 @@ export function allocateInventoryReservation(
     input.occurredAtEpochMs,
     "reservation allocation occurredAtEpochMs"
   );
-  const reservation = requireActiveReservation(
-    input.book,
-    input.reservationId,
-    input.occurredAtEpochMs
-  );
+  const reservation = requireReservation(input.book, input.reservationId);
   const item = input.catalog.itemRevision(reservation.itemRevisionId);
   const axis = input.catalog.measurementAxis(item, item.reservationAxisId);
-  const allocations = normalizeReservationAllocations(
-    input.catalog,
-    input.projection,
-    input.allocations,
-    reservation,
-    axis.axisId,
-    axis.unit,
-    input.occurredAtEpochMs
-  );
+  const allocations = normalizeReservationAllocations(input.allocations);
   const fingerprint = inventoryIntentFingerprint([
     input.reservationId,
     input.occurredAtEpochMs,
@@ -664,9 +654,26 @@ export function allocateInventoryReservation(
     fingerprint
   );
   if (replay !== undefined) return replay;
+  assertReservationActive(reservation, input.occurredAtEpochMs);
+  const total: ExactQuantityDigits = { minor: 0n, decimals: 0 };
+  for (const allocation of allocations) {
+    if (allocation.quantity.unit !== axis.unit) throw new Error(`Reservation allocation must use '${axis.unit}'.`);
+    addExactQuantityDigits(total, BigInt(allocation.quantity.amountMinor), allocation.quantity.decimals);
+  }
+  if (compareWorkingQuantities(
+    { amountMinor: total.minor, decimals: total.decimals, unit: axis.unit }, reservation.requested
+  ) !== 0) {
+    throw new Error("Reservation allocation total must exactly equal requested quantity.");
+  }
+  for (const allocation of allocations) {
+    assertPositionInsideSelector(allocation.position, reservation.selector, input.projection.placement);
+    assertReservationAllocationCanBecomeLegalIssue(
+      input.catalog, input.projection, allocation, reservation, axis.axisId, axis.unit, input.occurredAtEpochMs
+    );
+  }
   const value: InventoryReservation = {
     ...reservation,
-    allocations,
+    allocations: cloneInventoryRetainedData(allocations),
     lastChangedAtEpochMs: input.occurredAtEpochMs,
   };
   const nextBook = replaceReservationWithOperation(input.book, value, {
@@ -843,65 +850,48 @@ export function markInventoryReservationConsumed(
   return { book, reservation: value, replayed: false };
 }
 
-/** Normalize allocation lines, merge duplicate positions, and require exact requested total. */
-function normalizeReservationAllocations(
-  catalog: InventoryCatalog,
-  projection: InventoryProjectionState,
-  allocations: readonly InventoryReservationAllocation[],
-  reservation: InventoryReservation,
-  axisId: string,
-  unit: Quantity["unit"],
-  atEpochMs: number
+/** Combine lines for one position without narrowing its quantity until all lines have been read. */
+interface GroupedReservationAllocation {
+  /** First line and retained position key. */
+  readonly allocation: InventoryReservationAllocation;
+  /** Wider sum only when the input contains duplicate lines for the position. */
+  total?: ExactQuantityDigits;
+}
+
+/** Normalize allocation intent for the facade and kernel without reading any live state. */
+export function normalizeReservationAllocations(
+  allocations: readonly InventoryReservationAllocation[]
 ): readonly InventoryReservationAllocation[] {
   if (allocations.length === 0) {
     throw new Error(
       "Reservation allocation needs at least one exact position."
     );
   }
-  const grouped = new Map<string, InventoryReservationAllocation>();
+  const grouped = new Map<string, GroupedReservationAllocation>();
   for (const allocation of allocations) {
     positiveQuantity(allocation.quantity, "Reservation allocation quantity");
-    if (allocation.quantity.unit !== unit) {
-      throw new Error(`Reservation allocation must use '${unit}'.`);
-    }
-    assertPositionInsideSelector(
-      allocation.position,
-      reservation.selector,
-      projection.placement
-    );
     const identity = inventoryStockPositionIdentity(allocation.position);
     const earlier = grouped.get(identity);
-    grouped.set(
-      identity,
-      earlier === undefined
-        ? cloneInventoryRetainedData(allocation)
-        : {
-            position: earlier.position,
-            quantity: addQuantity(earlier.quantity, allocation.quantity),
-          }
-    );
+    if (earlier === undefined) {
+      grouped.set(identity, { allocation });
+    } else {
+      if (allocation.quantity.unit !== earlier.allocation.quantity.unit) throw new Error("Quantity units must match.");
+      const total = earlier.total ??= {
+        minor: BigInt(earlier.allocation.quantity.amountMinor), decimals: earlier.allocation.quantity.decimals,
+      };
+      addExactQuantityDigits(total, BigInt(allocation.quantity.amountMinor), allocation.quantity.decimals);
+    }
   }
-  const normalized = [...grouped.values()];
+  const normalized: InventoryReservationAllocation[] = [];
+  for (const { allocation, total } of grouped.values()) {
+    normalized.push(total === undefined ? allocation : {
+      position: allocation.position,
+      quantity: materializeInventoryWorkingQuantity(
+        { amountMinor: total.minor, decimals: total.decimals, unit: allocation.quantity.unit }, "Reservation allocation quantity"
+      ),
+    });
+  }
   normalized.sort(compareReservationAllocation);
-  let total = zeroQuantity(unit);
-  for (const allocation of normalized)
-    total = addQuantity(total, allocation.quantity);
-  if (!quantityEq(total, reservation.requested)) {
-    throw new Error(
-      "Reservation allocation total must exactly equal requested quantity."
-    );
-  }
-  for (const allocation of normalized) {
-    assertReservationAllocationCanBecomeLegalIssue(
-      catalog,
-      projection,
-      allocation,
-      reservation,
-      axisId,
-      unit,
-      atEpochMs
-    );
-  }
   return normalized;
 }
 
@@ -2790,9 +2780,21 @@ function requireActiveReservation(
   reservationId: string,
   atEpochMs: number
 ): InventoryReservation {
+  const reservation = requireReservation(book, reservationId);
+  assertReservationActive(reservation, atEpochMs);
+  return reservation;
+}
+
+/** Load one retained reservation independently of its current lifecycle status. */
+function requireReservation(book: InventoryReservationBook, reservationId: string): InventoryReservation {
   const reservation = inventorySparseRecordValue(book.reservations, reservationId);
   if (reservation === undefined)
     throw new Error("Unknown inventory reservation.");
+  return reservation;
+}
+
+/** Validate the current lifecycle only for a new allocation or status change. */
+function assertReservationActive(reservation: InventoryReservation, atEpochMs: number): void {
   if (reservation.status !== InventoryReservationStatus.Active) {
     throw new Error("Inventory reservation is no longer active.");
   }
@@ -2800,7 +2802,6 @@ function requireActiveReservation(
   if (!inventoryReservationIsActiveAt(reservation, atEpochMs)) {
     throw new Error("Inventory reservation is no longer active.");
   }
-  return reservation;
 }
 
 /** Stable exact quantity fingerprint. */
