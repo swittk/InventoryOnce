@@ -1,5 +1,5 @@
 import { inventoryEventWhereaboutsMembership } from "./whereabouts-membership.js";
-import { createInventoryRecordedMovement, type InventoryUnwitnessedMovementLine } from "./recorded-movement.js";
+import { assertInventoryUnwitnessedStockAllowsMissingLot, createInventoryRecordedMovement, type InventoryUnwitnessedMovementLine } from "./recorded-movement.js";
 import { stampInventoryReportedTransferReplay } from "./reported-transfer-replay.js";
 import { historicalWhereaboutsId } from "./stock-age.js";
 import {
@@ -178,7 +178,7 @@ import {
   InventoryFungibilityReservationEffectKind,
   inventoryFungibilityScopeIdentity,
   normalizeInventoryFungibilityScope,
-  planInventoryFungibilityAllocation,
+  planInventoryFungibilityPreview,
   planInventoryFungibilityRecordingAllocation,
   summarizeInventoryFungibility,
   type InventoryFungibilityAllocationLine,
@@ -2244,7 +2244,14 @@ async function commitInventorySegmentedHistoricalEventIfEligible(
   const world = await internals.storage.readWorld();
   assertInventoryCatalogRetainsSnapshot(internals.catalog, world.catalog);
   const recordedAtEpochMs = internals.clock.nowEpochMs();
-  const event = await planEvent(world, recordedAtEpochMs);
+  let event: InventoryEventDraft;
+  try {
+    event = await planEvent(world, recordedAtEpochMs);
+  } catch (error) {
+    // A concurrent publisher can make this operation's own assertion visible to the planner.
+    if (await internals.storage.readOperation(operationId) !== undefined) return undefined;
+    throw error;
+  }
   const committed = await internals.storage.commitSegmentedStockEvent({
     catalog: inventoryCatalogSnapshot(internals.catalog),
     operationId,
@@ -2863,7 +2870,7 @@ class InventoryOnceFungibilityImplementation
   ): Promise<InventoryFungibilityAllocationPlan> {
     const internals = requireInventoryOnceInternals(this.owner);
     const world = await internals.storage.readWorld();
-    return planInventoryFungibilityAllocation({
+    return planInventoryFungibilityPreview({
       catalog: inventoryCatalogForPublishedWorld(world, internals.catalog),
       world,
       fungibilityRevisionId: input.fungibilityRevisionId,
@@ -2883,7 +2890,7 @@ class InventoryOnceFungibilityImplementation
       ...(input.allowAllocatedStock === undefined
         ? {}
         : { allowAllocatedStock: input.allowAllocatedStock }),
-    });
+    }, internals.deficitPolicy);
   }
 
   /** Issue exact selected member items while retaining their real identities. */
@@ -3829,7 +3836,7 @@ async function commitInventoryFungibilityMovement(
           ? {}
           : { allowAllocatedStock: input.allowAllocatedStock }),
       };
-      const allocation = planInventoryFungibilityRecordingAllocation(planning);
+      const allocation = planInventoryFungibilityRecordingAllocation(planning, internals.deficitPolicy);
       assertFungibilityAllocationComplete(allocation);
       return {
         event: createFungibilityMovementEvent(
@@ -5857,6 +5864,10 @@ async function policyRecordedDeficit({
     item,
     unwitnessed
   );
+  if (unwitnessed && from.lotId === undefined) {
+    assertInventoryUnwitnessedStockAllowsMissingLot(item, kind === InventoryPolicyMovementKind.Transfer
+      ? InventoryEventKind.Transfer : InventoryEventKind.Scrap);
+  }
   // Infer only exact identity choices for a default unwitnessed shortage bucket.
   const defaultScope = unwitnessed && input.deficitPosition === undefined ? allocation.selector : undefined;
   const defaultOwnerId = inventorySingleSelectedDeficitIdentity(defaultScope?.owner);

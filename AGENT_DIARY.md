@@ -2303,3 +2303,9 @@ Policy preparation uses the same destination eligibility for candidate selection
 Indexed repair preview checks proposed assertion identities across stock pools through the same forward index used by the journal. Omission alone still pulls reverse-anchor dependencies. Historical replay reuses already satisfied anchor prerequisites, and the count prepass retains stable ancestor paths until a changed edge invalidates them.
 
 A pool transfer can preserve a direct cargo position while expiring it through the destination's use-by. Claim-protected selection checks the affected cargo revisions when the transfer would add expired ancestry. Physical recording can still proceed if it cannot find a claim-preserving pick. The allocation kernel compares normalized intent before checking live stock on a retry, and materializes exact position quantities only after grouped sums are complete. Admission checks the working feasibility result so separately storable claims can coexist even when their combined public report exceeds the quantity range.
+
+## 2026-11-28 — historical prerequisites and legal movements
+
+A replay entry can carry an explicit anchor whose physical time is later than the entry's own time. Keep both facts and check the actual anchor chain when deciding whether the entry can fund another assertion. A separate later stock event must not change how an anchored assertion treats an ordinary tied receipt. An exact retry that loses the native historical planning race uses the coordinator's retained operation and intent check.
+
+Fungibility rejects a destination balance with independent stock but no primary stock under either deficit policy. A count reconciliation that would contradict the current measured balance calls for a recount. Unwitnessed transfer and destruction cannot invent required lot identities. Independent stock components bound whole-package slack even when no loose stock is present.

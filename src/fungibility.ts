@@ -21,6 +21,7 @@ import {
 } from "./catalog.js";
 import { assertInventoryEpochMilliseconds } from "./events.js";
 import { compareInventoryIdentityText } from "./ordering.js";
+import { inventoryMeasurementsConflictingAxis } from "./measurement-balance.js";
 import {
   addInventoryMeasurements,
   inventoryMeasurementAt,
@@ -62,6 +63,7 @@ import {
 import { inventoryMeasurementChangeFitsStorage } from "./measurement-totals.js";
 import {
   findInventoryPositions,
+  InventoryDeficitPolicy,
   type InventoryProjectionState,
 } from "./projection.js";
 import { InventoryReservationFeasibilityLimitError } from "./reservation-feasibility-limit.js";
@@ -373,20 +375,29 @@ export function planInventoryFungibilityAllocation(
   return planInventoryFungibilityAllocationWithHolds(input, false);
 }
 
+/** Preview against the facade's configured publication rule without widening the pure planning API. */
+export function planInventoryFungibilityPreview(
+  input: PlanInventoryFungibilityAllocationInput,
+  deficitPolicy: InventoryDeficitPolicy,
+): InventoryFungibilityAllocationPlan {
+  return planInventoryFungibilityAllocationWithHolds(input, false, deficitPolicy);
+}
+
 /** Prefer a pick that preserves claim capacity before falling back to physical stock. */
 export function planInventoryFungibilityRecordingAllocation(
-  input: PlanInventoryFungibilityAllocationInput
+  input: PlanInventoryFungibilityAllocationInput,
+  deficitPolicy: InventoryDeficitPolicy,
 ): InventoryFungibilityAllocationPlan {
-  if (input.allowAllocatedStock) return planInventoryFungibilityAllocationWithHolds(input, true);
+  if (input.allowAllocatedStock) return planInventoryFungibilityAllocationWithHolds(input, true, deficitPolicy);
   try {
-    const preferred = planInventoryFungibilityAllocationWithHolds(input, true);
+    const preferred = planInventoryFungibilityAllocationWithHolds(input, true, deficitPolicy);
     if (preferred.shortfall.amountMinor === 0) return preferred;
   } catch (error) {
     // Either advisory search can run out of budget before it finds a claim-preserving pick.
     if (!(error instanceof InventoryReservationFeasibilityLimitError) &&
         !(error instanceof InventoryExactAllocationLimitError)) throw error;
   }
-  return planInventoryFungibilityAllocationWithHolds({ ...input, allowAllocatedStock: true }, true);
+  return planInventoryFungibilityAllocationWithHolds({ ...input, allowAllocatedStock: true }, true, deficitPolicy);
 }
 
 /** Plan against the same exact members while applying the recording-specific hold preference. */
@@ -404,7 +415,7 @@ function planInventoryFungibilityAllocationWithHolds({
   scope = {},
   allowExpiredLots = false,
   allowAllocatedStock = false,
-}: PlanInventoryFungibilityAllocationInput, recording: boolean): InventoryFungibilityAllocationPlan {
+}: PlanInventoryFungibilityAllocationInput, recording: boolean, deficitPolicy?: InventoryDeficitPolicy): InventoryFungibilityAllocationPlan {
   assertInventoryEpochMilliseconds(atEpochMs, "fungibility allocation authority time");
   assertInventoryEpochMilliseconds(
     reservationAtEpochMs,
@@ -594,7 +605,7 @@ function planInventoryFungibilityAllocationWithHolds({
       try {
         return preservesClaims || simulatesDestination
           ? fungibilityAllocationFitsProjection({
-              catalog, world, reservationAtEpochMs, reservationEffect, allocations,
+              catalog, world, reservationAtEpochMs, reservationEffect, deficitPolicy, allocations,
               evidenceByPosition, claimsByRevision, timedClaims: timedClaims ?? [], readEarlierShortages, preservesClaims,
               protectsPlacementClaims,
               expirySensitiveClaimRevisions,
@@ -857,6 +868,8 @@ interface FungibilityProjectionTrialInput {
   readonly reservationAtEpochMs: number;
   /** How selected stock changes physical claim capacity. */
   readonly reservationEffect: InventoryFungibilityReservationEffect;
+  /** Configured publication rule when planning on behalf of a facade. */
+  readonly deficitPolicy: InventoryDeficitPolicy | undefined;
   /** Complete candidate allocation being considered by the exact allocator. */
   readonly allocations: readonly InventoryAllocation[];
   /** Evidence tying each common-basis candidate to its real member position. */
@@ -889,6 +902,7 @@ function fungibilityAllocationFitsProjection({
   world,
   reservationAtEpochMs,
   reservationEffect,
+  deficitPolicy,
   allocations,
   evidenceByPosition,
   claimsByRevision,
@@ -955,22 +969,16 @@ function fungibilityAllocationFitsProjection({
     );
     if (inventoryMeasurementsAreZero(nextMeasurements)) {
       delete positions[identity];
-      removeFungibilitySimulationIndex(
-        positionIdsByItemId,
-        current.key.itemId,
-        identity
-      );
-      removeFungibilitySimulationIndex(
-        positionIdsByItemRevisionId,
-        current.key.itemRevisionId,
-        identity
-      );
-      if (current.key.placementNodeId !== undefined) {
+      if (preservesClaims) {
+        removeFungibilitySimulationIndex(positionIdsByItemId, current.key.itemId, identity);
         removeFungibilitySimulationIndex(
-          positionIdsByPlacementNodeId,
-          current.key.placementNodeId,
+          positionIdsByItemRevisionId,
+          current.key.itemRevisionId,
           identity
         );
+        if (current.key.placementNodeId !== undefined) {
+          removeFungibilitySimulationIndex(positionIdsByPlacementNodeId, current.key.placementNodeId, identity);
+        }
       }
     } else {
       positions[identity] = {
@@ -1002,14 +1010,15 @@ function fungibilityAllocationFitsProjection({
       const destinationMeasurements =
         destination?.measurements ??
         zeroInventoryMeasurements(movedMeasurements);
+      const nextDestination = addInventoryMeasurements(destinationMeasurements, movedMeasurements);
+      // Both deficit policies require a coherent signed balance on each exact destination.
+      if (inventoryMeasurementsConflictingAxis(nextDestination) !== undefined ||
+          (deficitPolicy === InventoryDeficitPolicy.Reject && nextDestination.primary.quantity.amountMinor < 0)) return false;
       positions[destinationIdentity] = {
         key: destinationKey,
-        measurements: addInventoryMeasurements(
-          destinationMeasurements,
-          movedMeasurements
-        ),
+        measurements: nextDestination,
       };
-      if (destination === undefined) {
+      if (preservesClaims && destination === undefined) {
         const toPlacementNodeId = destinationKey.placementNodeId;
         addFungibilitySimulationIndex(
           positionIdsByItemId,

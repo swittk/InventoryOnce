@@ -1,7 +1,6 @@
-import { assertInventoryAmountKind } from "./stock-amount-rules.js";
+import { findCommandItem } from "./stock-amount-rules.js";
 import { inventoryReportedTransferReplayMetadataKey } from "./reported-transfer-replay.js";
 import {
-  InventoryAmountKind,
   packageAmount,
   resolveInventoryAmount,
   type InventoryAmount,
@@ -2367,41 +2366,6 @@ export function inventoryEventIdForOperation(operationId: string): string {
   if (typeof operationId !== "string" || operationId.trim().length === 0)
     throw new Error("operationId must not be empty.");
   return `inventory:event:${encodeURIComponent(operationId)}`;
-}
-
-/** Resolve the exact item revision selected by package, explicit revision, or active catalogue. */
-function findCommandItem(
-  catalog: InventoryCatalog,
-  position: InventoryStockPositionInput,
-  amount: InventoryAmount,
-  explicitItemRevisionId: string | undefined
-): InventoryItemDefinitionRevision {
-  assertInventoryAmountKind(amount);
-  if (amount.kind === InventoryAmountKind.Package) {
-    const packaging = catalog.packagingRevision(amount.packagingRevisionId);
-    if (packaging.itemId !== position.itemId) {
-      throw new Error(
-        "Package amount belongs to a different item than the stock position."
-      );
-    }
-    if (
-      explicitItemRevisionId !== undefined &&
-      explicitItemRevisionId !== packaging.itemRevisionId
-    ) {
-      throw new Error(
-        "Explicit item revision differs from exact package revision."
-      );
-    }
-    return catalog.itemRevision(packaging.itemRevisionId);
-  }
-  const item =
-    explicitItemRevisionId === undefined
-      ? catalog.activeItem(position.itemId)
-      : catalog.itemRevision(explicitItemRevisionId);
-  if (item.itemId !== position.itemId) {
-    throw new Error("Selected item revision belongs to a different item.");
-  }
-  return item;
 }
 
 /** Reject kernel-owned transfer partitions from every ordinary public stock command. */

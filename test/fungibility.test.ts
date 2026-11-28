@@ -23,6 +23,7 @@ import {
   measuredStockAmount,
   packageAmount,
   parseQuantity,
+  planInventoryFungibilityAllocation,
   stockAmount,
   unitCode,
   type InventoryItemDefinitionRevision,
@@ -309,6 +310,54 @@ describe("revision-frozen mutual-fungibility catalogue", () => {
 });
 
 describe("derived pool summaries and exact member movements", () => {
+  it.each([
+    { canonical: false, deficitPolicy: InventoryDeficitPolicy.Reject, debtPieces: "1" },
+    { canonical: true, deficitPolicy: InventoryDeficitPolicy.Reject, debtPieces: "1" },
+    { canonical: false, deficitPolicy: InventoryDeficitPolicy.Record, debtPieces: "1" },
+    { canonical: true, deficitPolicy: InventoryDeficitPolicy.Record, debtPieces: "1" },
+    { canonical: false, deficitPolicy: InventoryDeficitPolicy.Reject, debtPieces: "2" },
+    { canonical: true, deficitPolicy: InventoryDeficitPolicy.Reject, debtPieces: "2" },
+    { canonical: false, deficitPolicy: InventoryDeficitPolicy.Record, debtPieces: "2" },
+    { canonical: true, deficitPolicy: InventoryDeficitPolicy.Record, debtPieces: "2" },
+  ])("picks a transfer destination whose measured balance can publish ($canonical, $deficitPolicy, $debtPieces)", async ({ canonical, deficitPolicy, debtPieces }) => {
+    const measured = defineInventoryItem({
+      ...oldBrand(),
+      independentAxes: [{ axisId: "weight", role: InventoryMeasurementAxisRole.Independent,
+        unit: unitCode("kg"), requirement: InventoryMeasurementRequirement.Required }],
+    });
+    const alternate = defineScalarInventoryItem({ itemId: "alternate", revisionId: "alternate-v1", axisId: "pieces", unit: "piece" });
+    const pool = defineScalarInventoryFungibilityPool({ poolId: "measured-pool", revisionId: "measured-pool-v1", basisUnit: "equivalent",
+      members: [{ item: measured }, { item: alternate }], });
+    const catalog = defineInventoryCatalog({ itemRevisions: [measured, alternate],
+      activeItemRevisionIds: { [measured.itemId]: measured.revisionId, [alternate.itemId]: alternate.revisionId },
+      fungibilityRevisions: [pool], activeFungibilityRevisionIds: { [pool.poolId]: pool.revisionId }, });
+    const backing = createInMemoryInventoryDurableStorage();
+    const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+    const recorder = createInventoryOnce({ catalog, storage, clock: clockAt(time3), deficitPolicy: InventoryDeficitPolicy.Record });
+    const inventory = createInventoryOnce({ catalog, storage, clock: clockAt(time3), deficitPolicy });
+    /** One weighed piece in a particular observed lot. */
+    const piece = (weight: string) => measuredStockAmount("1", "piece", [{ axisId: "weight", value: weight, unit: "kg" }]);
+    await recorder.stock.issue({ operationId: "destination-debt", occurredAtEpochMs: time0,
+      from: { itemId: measured.itemId, placementNodeId: "destination", lotId: "old" },
+      amount: measuredStockAmount(debtPieces, "piece", [{ axisId: "weight", value: "10", unit: "kg" }]), });
+    for (const [lotId, time] of [["old", time0], ["new", time1]] as const) {
+      await recorder.stock.receive({ operationId: `receive-${lotId}`, occurredAtEpochMs: time,
+        to: { itemId: measured.itemId, placementNodeId: "source", lotId }, amount: piece("5"), });
+    }
+    const request = { fungibilityRevisionId: pool.revisionId, requested: parseQuantity("1", "equivalent"),
+      method: InventoryAllocationMethod.Fifo, scope: { placementNodeIds: ["source"] }, };
+    const reservationEffect = { kind: InventoryFungibilityReservationEffectKind.Transfer, toPlacementNodeId: "destination" };
+    const purePlan = planInventoryFungibilityAllocation({ ...request, reservationEffect,
+      catalog, world: await inventory.read.world(), atEpochMs: time2, });
+    expect(purePlan.lines.map(({ position }) => position.lotId)).toEqual([debtPieces === "1" ? "new" : "old"]);
+    const plan = await inventory.fungibility.plan({ ...request, atEpochMs: time2, reservationEffect });
+    const expectedLot = debtPieces === "2" && deficitPolicy === InventoryDeficitPolicy.Record ? "old" : "new";
+    expect(plan.lines.map(({ position }) => position.lotId)).toEqual([expectedLot]);
+    const moved = await inventory.fungibility.transfer({ ...request, occurredAtEpochMs: time2,
+      operationId: "move", toPlacementNodeId: "destination", });
+    expect(moved.event.stockEffects.map(({ position }) => position.lotId)).toEqual([expectedLot, expectedLot]);
+  });
+
   it("orders summary members by locale-independent exact revision identity", async () => {
     const upper = defineScalarInventoryItem({
       itemId: "identity-upper",
@@ -2543,7 +2592,8 @@ describe("derived pool summaries and exact member movements", () => {
     }))[0]?.measurements.primary.quantity)
       .toEqual(parseQuantity("10", "piece"));
     const remainingLoose = await inventory.read.positions({ itemId: newerLoose.itemId });
-    expect(remainingLoose[0]?.measurements.primary.quantity.amountMinor ?? 0).toBe(Math.max(2, requestedPieces) - requestedPieces);
+    expect(remainingLoose.map(({ measurements }) => measurements.primary.quantity))
+      .toEqual(requestedPieces === 1 ? [parseQuantity("1", "piece")] : []);
     if (withClaim) {
       expect((await inventory.read.reservationFeasibility()).groups[0]?.shortage)
         .toEqual(parseQuantity("0", "piece"));

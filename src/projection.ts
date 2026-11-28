@@ -1014,7 +1014,9 @@ function applyInventoryCommittedEventInternal(
     // Keep the exact signed axes in the private cut while preserving serial and transfer-lifecycle checks.
     if (replayStockAge !== "occurrence-cut" || effect.position.serialId !== undefined ||
         normalizedEvent.transferLifecycle !== undefined) {
-      assertInventoryMeasurementsFollowPrimarySign(next, `Stock position ${identity}`);
+      assertInventoryMeasurementsFollowPrimarySign(next, normalizedEvent.kind === InventoryEventKind.CountAdjustment
+        ? `Count reconciliation requires a recount for stock position ${identity}: the resulting balance`
+        : `Stock position ${identity}`);
       // A verified correction may improve a previously recorded deficit without closing it.
       if (deficitPolicy === InventoryDeficitPolicy.Reject && normalizedEvent.kind !== InventoryEventKind.Correction &&
           normalizedEvent.kind !== InventoryEventKind.HistoricalRepair) {

@@ -4,7 +4,7 @@ This file is generated from the exact TypeScript surface plus the checked API, f
 
 Use the repository `.nvmrc` when one exists; otherwise run the assurance command with a Node version permitted by `package.json#engines`. Edit only checked source/manifests, run `pnpm assurance:generate` when generated evidence must change, then run `pnpm assurance --write-report`.
 
-Surface SHA-256: `3dd76a3f46affff8e2ea556b6ab0f259ba51e64789c8ba1077acf9a9da025ff1`
+Surface SHA-256: `e36ec77c9374d48226ec1a58dc8d4f210ee6fc5c024af1457abbb7a37ed6fac2`
 
 ## Mechanically covered surface
 
@@ -27,8 +27,8 @@ Surface SHA-256: `3dd76a3f46affff8e2ea556b6ab0f259ba51e64789c8ba1077acf9a9da025f
 - Explicit undefined-union fields: 11
 - Explicit nullable fields: 9
 - Public call/construct overload signatures: 632
-- Directly executed public APIs: 274
-- Public APIs exercised through tested internal call chains: 354
+- Directly executed public APIs: 276
+- Public APIs exercised through tested internal call chains: 352
 - Explicit-gap public APIs: 4
 - Unreferenced public APIs: 0
 - Explicit recursive type edges: 5

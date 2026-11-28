@@ -1735,7 +1735,7 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
       await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["a"] })
     )[0];
     if (position === undefined) throw new Error("Expected corrected count position.");
-    expect(position.measurements.primary.quantity.amountMinor).toBe(8);
+    expect(position.measurements.primary.quantity).toEqual(parseQuantity("8", "piece"));
     await inventory.counts.observe({
       operationId: "count-correction-cut-observe",
       countId: "count-correction-cut",
@@ -3046,7 +3046,7 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
     ).rejects.toThrow("Inventory reservations cannot all be fulfilled simultaneously");
   });
 
-  it.each(["none", "feasible", "short"] as const)("reports unreachable whole-pack slack with %s disjoint loose claims", async (disjointLoose) => {
+  it.each(["none", "feasible", "short", "whole-native", "whole-canonical"] as const)("reports unreachable whole-pack slack with %s disjoint claims", async (disjoint) => {
     const heavyItem = defineInventoryItem({
       itemId: "heavy-slab",
       revisionId: "heavy-slab-v1",
@@ -3097,14 +3097,23 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
       },
       heavyItem
     );
+    const twoKgPack = defineInventoryPackaging({
+      revisionId: "heavy-slab-2kg", itemId: heavyItem.itemId, itemRevisionId: heavyItem.revisionId,
+      packageUnit: unitCode("box"),
+      fixedContents: inventoryMeasurementVector(
+        { axisId: "pieces", quantity: parseQuantity("1", "piece") },
+        [{ axisId: "weight", quantity: parseQuantity("2", "kg") }],
+      ),
+    }, heavyItem);
     const catalog = defineInventoryCatalog({
       itemRevisions: [heavyItem],
       activeItemRevisionIds: { [heavyItem.itemId]: heavyItem.revisionId },
-      packagingRevisions: [tenKgPack, fourKgPack],
+      packagingRevisions: [tenKgPack, fourKgPack, twoKgPack],
     });
+    const backing = createInMemoryInventoryDurableStorage();
     const inventory = createInventoryOnce({
       catalog,
-      storage: createInMemoryInventoryDurableStorage(),
+      storage: disjoint === "whole-canonical" ? canonicalForwardingStorage(backing) : backing,
       clock: { nowEpochMs: () => time3 },
     });
     await inventory.stock.receive({
@@ -3141,14 +3150,16 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
         { axisId: "weight", value: "2", unit: "kg" },
       ]),
     });
-    const extra = disjointLoose === "none" ? 0 : 1;
-    const otherDemand = disjointLoose === "short" ? 5 : extra;
+    const otherWhole = disjoint === "whole-native" || disjoint === "whole-canonical";
+    const extra = disjoint === "none" ? 0 : otherWhole ? 2 : 1;
+    const otherDemand = disjoint === "short" ? 5 : extra;
     const otherPosition = { itemId: heavyItem.itemId, placementNodeId: "other-store" };
     if (otherDemand > 0) {
       await inventory.stock.receive({
         operationId: "slab-other-loose", occurredAtEpochMs: time0,
-        to: otherPosition,
-        amount: measuredStockAmount(String(otherDemand), "piece", [{ axisId: "weight", value: String(otherDemand), unit: "kg" }]),
+        to: otherWhole ? { ...otherPosition, packagingRevisionId: twoKgPack.revisionId } : otherPosition,
+        amount: otherWhole ? packageAmount(1, twoKgPack.revisionId) :
+          measuredStockAmount(String(otherDemand), "piece", [{ axisId: "weight", value: String(otherDemand), unit: "kg" }]),
       });
       await inventory.reservations.reserve({
         reservationId: "slab-other-claim", operationId: "slab-other-reserve", itemRevisionId: heavyItem.revisionId,
@@ -3189,7 +3200,7 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
       selector: { itemId: heavyItem.itemId, lotIds: ["SLAB-LOOSE"], placementNodeIds: ["slab-store"] },
       occurredAtEpochMs: time2,
     });
-    if (disjointLoose === "short") {
+    if (disjoint === "short") {
       // Ordinary stock movement can leave an unrelated loose claim short.
       await inventory.stock.issue({
         operationId: "slab-other-issue", occurredAtEpochMs: time2 + 1,

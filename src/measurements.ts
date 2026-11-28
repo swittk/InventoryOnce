@@ -1,4 +1,5 @@
 import { inventoryIntentFingerprint } from "./canonical.js";
+import { inventoryMeasurementsConflictingAxis } from "./measurement-balance.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import { compareWorkingQuantities } from "./quantity-storage.js";
 import {
@@ -373,24 +374,14 @@ export function assertInventoryMeasurementsFollowPrimarySign(
   value: InventoryMeasurementVector,
   label = "Inventory measurements",
 ): void {
-  const primaryZero = zeroQuantity(
-    value.primary.quantity.unit,
-    value.primary.quantity.decimals,
-  );
-  const primaryComparison = compareQuantity(value.primary.quantity, primaryZero);
-  for (const measured of value.independent) {
-    const comparison = compareQuantity(
-      measured.quantity,
-      zeroQuantity(measured.quantity.unit, measured.quantity.decimals),
-    );
-    if (primaryComparison === 0 && comparison !== 0) {
-      throw new Error(`${label} cannot retain axis '${measured.axisId}' when primary is zero.`);
-    }
-    if (primaryComparison > 0 && comparison < 0) {
-      throw new Error(`${label} axis '${measured.axisId}' cannot be negative while primary is positive.`);
-    }
-    if (primaryComparison < 0 && comparison > 0) {
-      throw new Error(`${label} axis '${measured.axisId}' cannot be positive while primary is negative.`);
-    }
+  const axisId = inventoryMeasurementsConflictingAxis(value);
+  if (axisId === undefined) return;
+  const primary = value.primary.quantity.amountMinor;
+  if (primary === 0) {
+    throw new Error(`${label} cannot retain axis '${axisId}' when primary is zero.`);
   }
+  if (primary > 0) {
+    throw new Error(`${label} axis '${axisId}' cannot be negative while primary is positive.`);
+  }
+  throw new Error(`${label} axis '${axisId}' cannot be positive while primary is negative.`);
 }

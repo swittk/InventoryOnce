@@ -2,11 +2,12 @@ import { InventoryAmountKind, type InventoryAmount } from "./amounts.js";
 import {
   InventoryCompositionOutputAmountKind,
   InventoryMeasurementRequirement,
+  type InventoryCatalog,
   type InventoryCompositionOutputDefinition,
   type InventoryItemDefinitionRevision,
   type InventoryPackagingDefinitionRevision,
 } from "./catalog.js";
-import type { InventoryStockPosition } from "./model.js";
+import type { InventoryStockPosition, InventoryStockPositionInput } from "./model.js";
 import { inventoryMeasurementAt } from "./measurements.js";
 import { parseQuantity, quantityEq, type Quantity } from "./quantity.js";
 
@@ -25,6 +26,32 @@ export function assertInventoryAmountKind(amount: InventoryAmount): void {
   ) {
     throw new Error("Inventory amount kind is invalid.");
   }
+}
+
+/** Resolve the item revision selected by a package, explicit revision, or active catalogue. */
+export function findCommandItem(
+  catalog: InventoryCatalog,
+  position: InventoryStockPositionInput,
+  amount: InventoryAmount,
+  explicitItemRevisionId: string | undefined,
+): InventoryItemDefinitionRevision {
+  assertInventoryAmountKind(amount);
+  if (amount.kind === InventoryAmountKind.Package) {
+    const packaging = catalog.packagingRevision(amount.packagingRevisionId);
+    if (packaging.itemId !== position.itemId) {
+      throw new Error("Package amount belongs to a different item than the stock position.");
+    }
+    if (explicitItemRevisionId !== undefined && explicitItemRevisionId !== packaging.itemRevisionId) {
+      throw new Error("Explicit item revision differs from exact package revision.");
+    }
+    return catalog.itemRevision(packaging.itemRevisionId);
+  }
+  const item = explicitItemRevisionId === undefined
+    ? catalog.activeItem(position.itemId) : catalog.itemRevision(explicitItemRevisionId);
+  if (item.itemId !== position.itemId) {
+    throw new Error("Selected item revision belongs to a different item.");
+  }
+  return item;
 }
 
 /** Reject malformed composition amount discriminators before normalized catalogue rows erase their input shape. */

@@ -37,6 +37,90 @@ export const FORMAL_IMPLEMENTATION_TRACE_IDS = [
 ] as const;
 
 describe("late historical repair", () => {
+  it("replays a native repair published after its initial operation lookup", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    const command: InventoryOnceHistoricalRepairInput = {
+      operationId: "raced-historical-repair", occurredAtEpochMs: time2, reason: "Record a missed receipt.",
+      assertions: [{ assertionId: "raced-receipt", assert: (plan) => plan.receive({
+        occurredAtEpochMs: time1, to: loosePosition("raced-receipt"), amount: stockAmount("1", "piece"),
+      }) }],
+    };
+    const readOperation = storage.readOperation.bind(storage);
+    const winner: { result?: Awaited<ReturnType<typeof inventory.stock.recordHistorical>> } = {};
+    vi.spyOn(storage, "readOperation").mockImplementationOnce(async (operationId) => {
+      const stale = await readOperation(operationId);
+      expect(stale).toBeUndefined();
+      winner.result = await inventory.stock.recordHistorical(command);
+      return stale;
+    });
+    const retry = await inventory.stock.recordHistorical(command);
+    expect(winner.result?.replayed).toBe(false);
+    expect(retry).toEqual({ ...winner.result, replayed: true });
+    expect((await inventory.read.positions({ itemId: "item-a" }))[0]?.measurements.primary.quantity)
+      .toEqual(parseQuantity("1", "piece"));
+  });
+
+  it.each([false, true])("preserves an explicit tie with or without a later receipt (canonical: %s)", async (canonical) => {
+    for (const barrier of [false, true]) {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+      const source = loosePosition("tied-stock");
+      const one = stockAmount("1", "piece");
+      const anchor = await inventory.stock.receive({
+        operationId: "anchor", occurredAtEpochMs: time1, to: loosePosition("tie-anchor"), amount: one,
+      });
+      if (barrier) await inventory.stock.receive({ operationId: "later", occurredAtEpochMs: time2, to: source, amount: one });
+      const equal = await inventory.stock.receive({ operationId: "equal", occurredAtEpochMs: time1, to: source, amount: one });
+      const repair: InventoryOnceHistoricalRepairInput = {
+        operationId: "tie-issue", occurredAtEpochMs: time3, reason: "Issue at the selected historical tie.",
+        assertions: [{ assertionId: "tie-issue", afterEventId: anchor.event.eventId, assert: (plan) => plan.issue({
+          occurredAtEpochMs: time1, from: source, amount: one,
+        }) }],
+      };
+      await expect(inventory.stock.planHistorical(repair)).resolves.toMatchObject({ valid: false });
+      await expect(inventory.stock.planHistorical({
+        ...repair, assertions: [{ ...repair.assertions[0]!, afterEventId: equal.event.eventId }],
+      })).resolves.toMatchObject({ valid: true });
+    }
+  });
+
+  it.each([false, true])("respects a receipt's prerequisite even when its cut has no later same-bin event (canonical: %s)", async (canonical) => {
+    for (const later of [false, true]) {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+      const one = stockAmount("1", "piece");
+      const source = loosePosition("stock");
+      const receiptAnchor = await inventory.stock.receive({
+        operationId: "receipt-anchor", occurredAtEpochMs: later ? time2 : time0, to: loosePosition("receipt-anchor"), amount: one,
+      });
+      const issueAnchor = await inventory.stock.receive({
+        operationId: "issue-anchor", occurredAtEpochMs: time1, to: loosePosition("issue-anchor"), amount: one,
+      });
+      await inventory.stock.recordHistorical({
+        operationId: "linked-receipt", occurredAtEpochMs: time3, reason: "Record a late receipt.",
+        assertions: [{ assertionId: "linked-receipt", afterEventId: receiptAnchor.event.eventId, assert: (plan) => plan.receive({
+          occurredAtEpochMs: time0, to: source, amount: one,
+        }) }],
+      });
+      const repair: InventoryOnceHistoricalRepairInput = {
+        operationId: "linked-issue", occurredAtEpochMs: time3, reason: "Record a late issue.",
+        assertions: [{ assertionId: "linked-issue", afterEventId: issueAnchor.event.eventId, assert: (plan) => plan.issue({
+          occurredAtEpochMs: time1, from: source, amount: one,
+        }) }],
+      };
+      const planned = await inventory.stock.planHistorical(repair);
+      expect(planned.valid).toBe(!later);
+      if (later) {
+        expect(planned).toMatchObject({ conflict: { code: "negative-stock" } });
+        await expect(inventory.stock.recordHistorical(repair)).rejects.toThrow();
+        expect(await backing.readOperation(repair.operationId)).toBeUndefined();
+      } else {
+        expect((await inventory.stock.recordHistorical(repair)).replayed).toBe(false);
+      }
+    }
+  });
+
   it.each([false, true])("checks active assertion identity outside the touched stock pool (canonical: %s)", async (canonical) => {
     const backing = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);

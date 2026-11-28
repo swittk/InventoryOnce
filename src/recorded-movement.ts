@@ -8,7 +8,7 @@ import {
 } from "./commands.js";
 import { inventoryMetadataFingerprint } from "./canonical.js";
 import { inventoryReportedTransferReplayMetadataKey } from "./reported-transfer-replay.js";
-import type { InventoryCatalog } from "./catalog.js";
+import { InventoryTrackingRequirement, type InventoryCatalog, type InventoryItemDefinitionRevision } from "./catalog.js";
 import {
   defineInventoryEvent,
   InventoryEventKind,
@@ -24,6 +24,7 @@ import {
   type InventoryMeasurementTotals,
 } from "./measurement-totals.js";
 import { inventoryStockPositionIdentity } from "./model.js";
+import { findCommandItem } from "./stock-amount-rules.js";
 
 /** Original posting plus working totals only when additional portions share its identity. */
 interface ReportedPosting {
@@ -99,6 +100,8 @@ export function createInventoryRecordedMovement({
   }
   for (const line of unknown) {
     const toPlacementNodeId = line.toPlacementNodeId;
+    const item = findCommandItem(catalog, line.from, line.amount, line.itemRevisionId);
+    if (line.from.lotId === undefined) assertInventoryUnwitnessedStockAllowsMissingLot(item, kind);
     const portion = toPlacementNodeId === undefined
       ? createInventoryScrapEvent({ ...partHeader, ...line, catalog })
       : createInventoryTransferEvent({ ...partHeader, ...line, catalog, toPlacementNodeId });
@@ -130,6 +133,16 @@ export function createInventoryRecordedMovement({
       unwitnessedStockMovements,
     },
   });
+}
+
+/** Explain why a lot-required revision cannot post an unwitnessed transfer or destruction. */
+export function assertInventoryUnwitnessedStockAllowsMissingLot(
+  item: InventoryItemDefinitionRevision,
+  kind: InventoryEventKind.Transfer | InventoryEventKind.Scrap,
+): void {
+  if (item.tracking.lot === InventoryTrackingRequirement.Required) {
+    throw new Error(`Inventory ${kind} cannot record an unwitnessed shortfall for lot-required item revision '${item.revisionId}'.`);
+  }
 }
 
 /** Accumulate same-direction portions without storing an intermediate posting. */

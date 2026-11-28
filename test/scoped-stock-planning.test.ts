@@ -130,6 +130,30 @@ function threeAxisPickingFixture(canonical: boolean, policy: InventoryDeficitPol
 }
 
 describe("indexed stock planning and availability", () => {
+  it.each([false, true])("names lot-required Record transfer shortfalls and still moves witnessed stock (canonical: %s)", async (canonical) => {
+    const item = defineScalarInventoryItem({ itemId: "lot-required", revisionId: "lot-required-v1", axisId: "pieces", unit: "piece",
+      tracking: { lot: InventoryTrackingRequirement.Required, serial: InventoryTrackingRequirement.Optional }, });
+    const catalog = defineInventoryCatalog({ itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId } });
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, catalog, clockAt(time3), InventoryDeficitPolicy.Record);
+    await inventory.stock.receive({ operationId: "lot-receipt", occurredAtEpochMs: time0,
+      to: { itemId: item.itemId, placementNodeId: "source", lotId: "witnessed" }, amount: stockAmount("1", "piece"), });
+    const command = { occurredAtEpochMs: time1, itemRevisionId: item.revisionId,
+      selector: { itemId: item.itemId, placementNodeIds: ["source"] }, method: InventoryAllocationMethod.Fifo,
+      toPlacementNodeId: "destination", };
+    const before = await backing.readWorld();
+    await expect(inventory.stock.transferByPolicy({ ...command, operationId: "short", amount: stockAmount("2", "piece") }))
+      .rejects.toThrow("unwitnessed shortfall for lot-required item revision");
+    await expect(inventory.stock.transfer({ operationId: "short-exact", occurredAtEpochMs: time1,
+      from: { itemId: item.itemId, placementNodeId: "source", lotId: "witnessed" },
+      toPlacementNodeId: "destination", amount: stockAmount("2", "piece"), }))
+      .rejects.toThrow("unwitnessed shortfall for lot-required item revision");
+    expect(await backing.readOperation("short")).toBeUndefined();
+    expect(await backing.readWorld()).toEqual(before);
+    const full = await inventory.stock.transferByPolicy({ ...command, operationId: "full", amount: stockAmount("1", "piece") });
+    expect(full.event.stockEffects.map(({ position }) => position.lotId)).toEqual(["witnessed", "witnessed"]);
+  });
+
   it.each([false, true])("chooses storable FIFO source and destination balances (canonical: %s)", async (canonical) => {
     const item = defineInventoryItem({
       ...defineScalarInventoryItem({ itemId: "precise", revisionId: "precise-v1", axisId: "pieces", unit: "piece" }),

@@ -21,6 +21,7 @@ import {
   unitCode,
 } from "../src/index.js";
 import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
+import { canonicalForwardingStorage } from "./test-fixtures.js";
 
 const occurredAtEpochMs = 1893456000000;
 const itemId = "measured-count-item";
@@ -101,6 +102,31 @@ function measuredShortageAmount(pieces: string, weight: string) {
 }
 
 describe("historical shortages on independently measured stock", () => {
+  it.each([false, true])("requires a recount when a late weight observation would make live axes disagree (canonical: %s)", async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({
+      catalog: defineInventoryCatalog({ itemRevisions: [measuredItem()], activeItemRevisionIds: { [itemId]: itemRevisionId } }),
+      storage: canonical ? canonicalForwardingStorage(backing) : backing,
+      clock: { nowEpochMs: () => occurredAtEpochMs + 10 }, deficitPolicy: InventoryDeficitPolicy.Record,
+    });
+    const position = { itemId, itemRevisionId, placementNodeId: "store" };
+    const selector = { itemId, placementNodeIds: ["store"] };
+    await inventory.stock.receive({ operationId: "received", occurredAtEpochMs, to: position, amount: measuredShortageAmount("2", "2") });
+    await inventory.counts.start({ operationId: "start", countId: "count", startedAtEpochMs: occurredAtEpochMs, selector });
+    await inventory.counts.observe({ operationId: "observe", countId: "count", observedAtEpochMs: occurredAtEpochMs + 1,
+      observations: [{ position, measurements: measuredVector("2", "1") }], });
+    await inventory.stock.issue({ operationId: "later", occurredAtEpochMs: occurredAtEpochMs + 2,
+      from: position, amount: measuredShortageAmount("1", "1.5"), });
+    const before = await backing.readWorld();
+    await expect(inventory.counts.reconcile({ operationId: "reconcile", countId: "count", completedAtEpochMs: occurredAtEpochMs + 3 }))
+      .rejects.toThrow(/requires a recount.*axis 'weight'/);
+    expect(await backing.readOperation("reconcile")).toBeUndefined();
+    expect(await backing.readWorld()).toEqual(before);
+    await inventory.counts.replaceAbsolute({ operationId: "recount", countId: "recount", itemRevisionId,
+      selector, observedMeasurements: measuredVector("1", "0.5"), occurredAtEpochMs: occurredAtEpochMs + 3, });
+    expect((await inventory.read.positions(selector))[0]?.measurements).toEqual(measuredVector("1", "0.5"));
+  });
+
   it("keeps an exact fixed-weight box claim fulfillable after identical stock merges", async () => {
     const item = defineInventoryItem({ ...measuredItem(), reservationAxisId: "weight" });
     const box = defineInventoryPackaging({

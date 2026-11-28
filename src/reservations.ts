@@ -1669,8 +1669,9 @@ function reservationGroupFeasibility(
         stockIncrement,
         smallestEligiblePack,
       });
-    } else if (requestedByReservation.length > 1) {
-      const componentBound = mixedStockComponentBound({
+    }
+    if (requestedByReservation.length > 1) {
+      const componentBound = independentStockComponentBound({
         requestedByReservation, edgeCapacityByReservation, divisibleCapacityByPosition, indivisibleGroups,
       });
       if (componentBound < fulfillableBound) fulfillableBound = componentBound;
@@ -1702,7 +1703,7 @@ interface ReservationStockComponent {
 }
 
 /** Eligible claim edges and stock capacities used to find independent slack bounds. */
-interface MixedStockComponentBoundInput {
+interface IndependentStockComponentBoundInput {
   /** Demand by claim index, including claims with no eligible stock. */
   readonly requestedByReservation: readonly bigint[];
   /** The eligible amount for each claim and stock position. */
@@ -1713,10 +1714,10 @@ interface MixedStockComponentBoundInput {
   readonly indivisibleGroups: readonly ReservationIndivisibleGroup[];
 }
 
-/** Bound disjoint whole-only claims without letting other components' loose stock fill their gaps. */
-function mixedStockComponentBound({
+/** Bound each independent claim component with only the stock it can actually use. */
+function independentStockComponentBound({
   requestedByReservation, edgeCapacityByReservation, divisibleCapacityByPosition, indivisibleGroups,
-}: MixedStockComponentBoundInput): bigint {
+}: IndependentStockComponentBoundInput): bigint {
   /** Path-compressed roots connect claims that can draw from the same stock position. */
   const parents = new Map<number, number>();
   /** Return the current component representative of a claim. */

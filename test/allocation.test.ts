@@ -26,6 +26,7 @@ import {
   unitCode,
 } from "../src/index.js";
 import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
+import { inventoryStockPositionIdentity } from "../src/model.js";
 import { allocateInventoryUpTo, allocateWorkingInventory, type InventoryAllocation } from "../src/allocation.js";
 import { quantityWholeMultipleCount } from "../src/quantity.js";
 import { time0, time1, time2, time3 } from "./test-fixtures.js";
@@ -111,7 +112,7 @@ describe("FIFO, FEFO, expiry, priority, and allocation increments", () => {
         row: [capacity, increment, first, second] as const,
       }));
       const candidates = candidateRows.map((entry) => entry.candidate);
-      const rowsByPosition = new Map(candidateRows.map((entry) => [entry.candidate.position, entry.row]));
+      const rowsByPosition = new Map(candidateRows.map((entry) => [inventoryStockPositionIdentity(entry.candidate.position), entry.row]));
       const input = {
         requested: parseQuantity(String(primary), "piece"), candidates,
         method: InventoryAllocationMethod.Fifo, nowEpochMs: time2,
@@ -119,7 +120,7 @@ describe("FIFO, FEFO, expiry, priority, and allocation increments", () => {
         acceptAllocations: (allocations: readonly InventoryAllocation[]) => {
           let total = 0, first = 0, second = 0;
           for (const { position, quantity } of allocations) {
-            const measured = rowsByPosition.get(position);
+            const measured = rowsByPosition.get(inventoryStockPositionIdentity(position));
             if (measured === undefined) throw new Error("Unknown oracle position.");
             const take = quantity.amountMinor;
             if (measured[1] > 1 && (measured[2] !== 0 || measured[3] !== 0) && take % measured[1] !== 0) return false;
