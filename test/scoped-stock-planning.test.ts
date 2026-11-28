@@ -274,6 +274,126 @@ describe("indexed stock planning and availability", () => {
     });
   });
 
+  it.each([false, true].flatMap(
+    /** Check direct and ordered transfers through both storage routes. */
+    (canonical) => ["later lot", "earlier lot", "explicit bucket in batch", "complete", "unused bucket", "impossible"].map(
+      /** Vary which exact arrival can settle the same reported movement. */
+      (scenario) => ({ canonical, scenario })
+    )
+  ))("checks a remainder first introduced by retry ($scenario, canonical=$canonical)", async ({ canonical, scenario }) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+    const base = measuredItemCatalog("pieces").activeItem("measured");
+    const unusedBucket = scenario === "unused bucket";
+    const complete = scenario === "complete" || unusedBucket;
+    const batch = scenario === "explicit bucket in batch";
+    const item = scenario === "complete" ? defineInventoryItem({
+      ...base, tracking: { ...base.tracking, lot: InventoryTrackingRequirement.Required },
+    }) : base;
+    const other = defineScalarInventoryItem({ itemId: "other", revisionId: "other-v1", axisId: "pieces", unit: "piece" });
+    const catalog = defineInventoryCatalog({
+      itemRevisions: batch ? [item, other] : [item], activeItemRevisionIds: batch
+        ? { measured: item.revisionId, other: other.revisionId } : { measured: item.revisionId },
+    });
+    const inventory = createTestInventory(storage, catalog, clockAt(time3), InventoryDeficitPolicy.Record);
+    /** Keep the witness and the reported weight independently visible. */
+    const measured = (pieces: string, weight: string) =>
+      measuredStockAmount(pieces, "piece", [{ axisId: "weight", value: weight, unit: "kg" }]);
+    const selectedOwner = unusedBucket ? { ownerId: "selected-owner" } : {};
+    const arrival = { itemId: item.itemId, placementNodeId: "destination", ...selectedOwner };
+    const departure = { itemId: item.itemId, placementNodeId: "source", ...selectedOwner };
+    const remainderOwner = batch ? { ownerId: "owner" } : {};
+    await inventory.stock.issue({
+      operationId: "labelled-debt", occurredAtEpochMs: time0,
+      from: { ...arrival, lotId: "old" }, amount: measured("2", "15"),
+    });
+    if (!complete) {
+      const debt = scenario === "earlier lot" ? "8" : scenario === "impossible" ? "6" : "5";
+      await inventory.stock.issue({
+        operationId: "unlabelled-debt", occurredAtEpochMs: time0,
+        from: { ...arrival, ...remainderOwner }, amount: measured("1", debt),
+      });
+    }
+    const unusedOwner = "unrelated-owner";
+    if (unusedBucket) {
+      await inventory.stock.issue({
+        operationId: "unrelated-debt", occurredAtEpochMs: time0,
+        from: { ...arrival, ownerId: unusedOwner }, amount: measured("1", "5"),
+      });
+    }
+    for (const [lotId, at, pieces, weight] of [
+      ["old", time0, "2", "10"], ["light", time1, "1", "2"],
+      ["later", time1 + 1, complete ? "2" : "1", complete ? "10" : "5"],
+    ] as const) {
+      await inventory.stock.receive({
+        operationId: `receive-${lotId}`, occurredAtEpochMs: at,
+        to: { ...departure, lotId }, amount: measured(pieces, weight),
+      });
+    }
+    if (batch) {
+      await inventory.stock.receive({
+        operationId: "receive-other", occurredAtEpochMs: time1,
+        to: { itemId: other.itemId, placementNodeId: "source" }, amount: stockAmount("1", "piece"),
+      });
+    }
+    const header = { operationId: "transfer", occurredAtEpochMs: time2, toPlacementNodeId: "destination" };
+    const request = {
+      selector: inventoryStockSelector(item.itemId, {
+        placementNodeIds: ["source"],
+        ...(unusedBucket ? { owner: { kind: InventoryOptionalIdentityConstraintKind.Allowed, valueIds: ["selected-owner"] } } : {}),
+      }),
+      method: InventoryAllocationMethod.Fifo, amount: measured("2", "10"),
+    };
+    /** Exercise the same measured choice with or without a separately transferable item. */
+    const transfer = () => batch ? inventory.stock.transferManyByPolicy({
+      ...header, requests: [
+        { ...request, requestId: "measured", deficitPosition: { ...departure, ...remainderOwner } },
+        { requestId: "other", selector: inventoryStockSelector(other.itemId, { placementNodeIds: ["source"] }),
+          method: InventoryAllocationMethod.Fifo, amount: stockAmount("1", "piece") },
+      ],
+    }) : inventory.stock.transferByPolicy({
+      ...header, ...request,
+      ...(unusedBucket ? { deficitPosition: { ...departure, ownerId: unusedOwner } } : {}),
+    });
+    const before = (await backing.readWorld()).revision;
+    const readWorld = vi.spyOn(backing, "readWorld");
+    const reader = backing.readPositionSegment();
+    const readExactPosition = vi.fn(reader.position);
+    if (unusedBucket && !canonical) {
+      vi.spyOn(backing, "readPositionSegment").mockReturnValue({ ...reader, position: readExactPosition });
+    }
+    if (scenario === "impossible") {
+      await expect(transfer()).rejects.toThrow("cannot store its measured lines");
+      expect((await backing.readWorld()).revision).toBe(before);
+      expect(await backing.readOperation(header.operationId)).toBeUndefined();
+      return;
+    }
+    const moved = await transfer();
+    expect(moved.event.positiveLayerProvenanceTransfers?.filter(({ from }) => from.itemId === item.itemId))
+      .toMatchObject([{ from: { lotId: scenario === "earlier lot" ? "light" : "later" } }]);
+    expect(moved.event.positiveLayerProvenanceTransfers).toHaveLength(batch ? 2 : 1);
+    if (complete) {
+      expect(moved.event.unwitnessedStockMovements).toBeUndefined();
+      if (!canonical && unusedBucket) {
+        expect(readExactPosition.mock.calls.map(([id]) => id)).not.toContain(inventoryStockPositionIdentity({
+          ...arrival, itemRevisionId: item.revisionId, ownerId: unusedOwner,
+        }));
+      }
+    } else {
+      expect(moved.event.unwitnessedStockMovements).toMatchObject([{
+        from: { ...departure, ...remainderOwner }, to: { ...arrival, ...remainderOwner },
+        measurements: {
+          primary: { quantity: parseQuantity("1", "piece") },
+          independent: [{ axisId: "weight", quantity: parseQuantity(scenario === "earlier lot" ? "8" : "5", "kg") }],
+        },
+      }]);
+      const positions = await inventory.read.positions({ itemId: item.itemId, placementNodeIds: ["destination"] });
+      expect(positions.every(({ key }) => key.lotId !== undefined)).toBe(true);
+    }
+    expect(await transfer()).toEqual({ ...moved, replayed: true });
+    if (!canonical) expect(readWorld).not.toHaveBeenCalled();
+  });
+
   it.each([false, true])("requires a lot on recorded transfer effects and moves witnessed stock (canonical: %s)", async (canonical) => {
     const item = defineScalarInventoryItem({ itemId: "lot-required", revisionId: "lot-required-v1", axisId: "pieces", unit: "piece",
       tracking: { lot: InventoryTrackingRequirement.Required, serial: InventoryTrackingRequirement.Optional }, });

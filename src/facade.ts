@@ -4649,6 +4649,7 @@ async function commitInventoryPolicyBatch(
         if (destination !== undefined && transferRequestCounts?.get(revisionId) === 1) {
           const pool = await source.pool(selection);
           const result = await planPolicyTransferSelection(source, { ...allocationInput, pool }, destination,
+            request.deficitPosition,
             /** Settle a shortage against the same published pool as the witnesses. */
             (allocation) => recordDeficit(request, allocation,
               /** Recover the settlement identity only when the report leaves a shortage. */
@@ -5652,7 +5653,7 @@ async function commitInventoryPolicyMovement(
       });
       const selected = destination === undefined
         ? await selectPolicyMovement(allocationInput, recordDeficit)
-        : await planPolicyTransferSelection(source, allocationInput, destination, recordDeficit);
+        : await planPolicyTransferSelection(source, allocationInput, destination, input.deficitPosition, recordDeficit);
       return createPolicyMovementEvent(
         internals.catalog, kind, input, selected.allocation.lines, toPlacementNodeId, selected.deficit
       );
@@ -5682,6 +5683,7 @@ async function planPolicyTransferSelection(
   source: InventoryPolicyStockSource,
   input: ScopedPolicyAllocationInput,
   toPlacementNodeId: string,
+  deficitPosition: InventoryStockPositionInput | undefined,
   recordDeficit: (allocation: InventoryWorkingPolicyAllocationPlan) => Promise<InventoryPolicyRecordedDeficit | undefined>,
 ): Promise<InventoryPolicyMovementSelection> {
   const first = await selectPolicyMovement(input, recordDeficit);
@@ -5701,7 +5703,8 @@ async function planPolicyTransferSelection(
   }
   for (const line of first.allocation.lines) await readDestination(line.position);
   const unwitnessed = first.deficit?.evidence;
-  const unwitnessedPositionId = unwitnessed === undefined ? undefined : await readDestination(unwitnessed.position);
+  /** The same arrival also applies if the retry first needs an unwitnessed remainder. */
+  let unwitnessedPositionId = unwitnessed === undefined ? undefined : await readDestination(unwitnessed.position);
   if (!hasBalance) return first;
   const transferDestinations = {
     /** Every witness and the unwitnessed part use the same destination placement. */
@@ -5720,6 +5723,19 @@ async function planPolicyTransferSelection(
     }),
   })) return first;
 
+  if (unwitnessedPositionId === undefined && input.allowMeasuredShortfall && input.amount.independent.length > 0) {
+    const packagingRevisionId = input.amount.kind === InventoryAmountKind.Package ? input.amount.packagingRevisionId : undefined;
+    const position = policyDeficitPositionKey({
+      explicit: deficitPosition, selector: first.allocation.selector, item, packagingRevisionId, unwitnessed: true,
+    });
+    // The first witness already proves ancestry for the request's one direct source.
+    // Only a bucket inside that same settlement scope can supply an arrival to this retry.
+    const { withinPlacementNodeIds: _within, ...direct } = policyDeficitSettlementSelector(first.allocation.selector);
+    if (typeof position !== "string" && inventoryStockPositionMatchesNormalizedSelector(position, direct)) {
+      const id = await readDestination(position);
+      if (balances.get(id) !== undefined) unwitnessedPositionId = id;
+    }
+  }
   // Read alternative destinations only when the ordinary pick cannot be stored.
   for (const row of input.pool.positions) {
     if (row.position.measurements.primary.quantity.amountMinor <= 0 ||
@@ -5728,7 +5744,13 @@ async function planPolicyTransferSelection(
           row.effectiveUseByEpochMs <= input.atEpochMs)) continue;
     await readDestination(row.position.key);
   }
-  return selectPolicyMovement({ ...input, transferDestinations }, recordDeficit);
+  return selectPolicyMovement({
+    ...input,
+    transferDestinations: {
+      ...transferDestinations,
+      ...(unwitnessedPositionId === undefined ? {} : { unwitnessedPositionId }),
+    },
+  }, recordDeficit);
 }
 
 /** Prefer stock free of exact holds, then use actual held stock if it covers more of the physical report. */
@@ -5930,40 +5952,13 @@ async function policyRecordedDeficit({
     );
   }
   const item = catalog.itemRevision(allocation.itemRevisionId);
-  const from = resolvePolicyDeficitPosition(
-    input.deficitPosition,
-    allocation.selector,
-    item,
-    unwitnessed
-  );
-  // Infer only exact identity choices for a default unwitnessed shortage bucket.
-  const defaultScope = unwitnessed && input.deficitPosition === undefined ? allocation.selector : undefined;
-  const defaultOwnerId = inventorySingleSelectedDeficitIdentity(defaultScope?.owner);
-  const defaultStatusId = inventorySingleSelectedDeficitIdentity(defaultScope?.status);
-  const defaultCustodianId = inventorySingleSelectedDeficitIdentity(defaultScope?.custodian);
-  const defaultDispositionAuthorityId = inventorySingleSelectedDeficitIdentity(defaultScope?.dispositionAuthority);
-  /** Exact selected dimension values available for the default bucket. */
-  const defaultDimensions: InventoryQualifiedDimension[] = [];
-  for (const dimension of defaultScope?.qualifiedDimensions ?? []) {
-    if (dimension.kind !== InventoryOptionalIdentityConstraintKind.Allowed || dimension.valueIds?.length !== 1) continue;
-    const valueId = dimension.valueIds[0];
-    if (valueId !== undefined) defaultDimensions.push({ dimensionId: dimension.dimensionId, valueId });
-  }
   const resolved = resolveInventoryAmount(catalog, item, amount);
-  const packagingRevisionId = resolved.packaging?.revisionId;
-  if (from.packagingRevisionId !== undefined && from.packagingRevisionId !== packagingRevisionId) {
-    throw new Error("Inventory policy deficit position packaging revision differs from its amount.");
-  }
-  const position = normalizeInventoryStockPositionKey({
-    ...from,
-    itemRevisionId: item.revisionId,
-    ...(defaultOwnerId === undefined ? {} : { ownerId: defaultOwnerId }),
-    ...(defaultStatusId === undefined ? {} : { statusId: defaultStatusId }),
-    ...(defaultCustodianId === undefined ? {} : { custodianId: defaultCustodianId }),
-    ...(defaultDispositionAuthorityId === undefined ? {} : { dispositionAuthorityId: defaultDispositionAuthorityId }),
-    ...(defaultDimensions.length === 0 ? {} : { qualifiedDimensions: defaultDimensions }),
-    ...(packagingRevisionId === undefined ? {} : { packagingRevisionId }),
+  const key = policyDeficitPositionKey({
+    explicit: input.deficitPosition, selector: allocation.selector, item,
+    packagingRevisionId: resolved.packaging?.revisionId, unwitnessed,
   });
+  if (typeof key === "string") throw new Error(key);
+  const position = normalizeInventoryStockPositionKey(key);
   assertPositionMatchesItem(item, position);
   const placementScope = inventoryRecordedDeficitPoolSelector(allocation.selector, item.revisionId);
   const ancestry = placementScope.withinPlacementNodeIds === undefined || position.placementNodeId === undefined
@@ -5972,8 +5967,7 @@ async function policyRecordedDeficit({
   if (!inventoryScopedStockMatches(position, placementScope, ancestry)) {
     throw new Error("Inventory policy deficit position is outside the selected placement scope or whereabouts.");
   }
-  // An unlabelled source cannot inherit the selected lot, but must preserve the other stock facts.
-  const { lot: _lot, lotIds: _lotIds, ...settlementScope } = allocation.selector;
+  const settlementScope = policyDeficitSettlementSelector(allocation.selector);
   const row = settlementRow(inventoryStockPositionIdentity(position));
   if (row !== undefined && inventoryPolicyPositionMeasurement(
     row.position, item.primaryAxis.axisId, item.primaryAxis.unit
@@ -6014,46 +6008,80 @@ async function policyRecordedDeficit({
   };
 }
 
+/** Omit the lot when checking the shortage bucket against the remaining selected stock facts. */
+function policyDeficitSettlementSelector(selector: InventoryStockSelector): InventoryStockSelector {
+  const { lot: _lot, lotIds: _lotIds, ...settlementScope } = selector;
+  return settlementScope;
+}
+
 /** Infer a shortage bucket identity only when the selector provides exactly one value. */
 function inventorySingleSelectedDeficitIdentity(constraint: InventoryOptionalIdentityConstraint | undefined): string | undefined {
   return constraint?.kind === InventoryOptionalIdentityConstraintKind.Allowed && constraint.valueIds?.length === 1
     ? constraint.valueIds[0] : undefined;
 }
 
-/** Resolve one unallocated deficit position without pretending it is a selected lot/serial identity. */
-function resolvePolicyDeficitPosition(
-  explicit: InventoryStockPositionInput | undefined,
-  selector: InventoryStockSelector,
-  item: InventoryItemDefinitionRevision,
-  unwitnessed: boolean
-): InventoryStockPositionInput {
-  const normalizedSelector = normalizeInventoryStockSelector(selector);
+/** Identity inputs shared by a trial arrival and a recorded source debit. */
+interface PolicyDeficitPositionKeyInput {
+  /** The exact bucket supplied by the command, if any. */
+  readonly explicit: InventoryStockPositionInput | undefined;
+  /** The resolved item, package, and stock scope. */
+  readonly selector: InventoryStockSelector;
+  /** Item revision frozen for the movement. */
+  readonly item: InventoryItemDefinitionRevision;
+  /** Exact packaging in the reported amount, if any. */
+  readonly packagingRevisionId: string | undefined;
+  /** A transfer or scrap remainder must remain unlabelled. */
+  readonly unwitnessed: boolean;
+}
+
+/** Derive the exact shortage bucket, returning why it cannot be identified for actual recording. */
+function policyDeficitPositionKey({
+  explicit, selector, item, packagingRevisionId, unwitnessed,
+}: PolicyDeficitPositionKeyInput): InventoryStockPositionKey | string {
   if (explicit !== undefined) {
     if (explicit.itemId !== item.itemId) {
-      throw new Error(
-        "Inventory policy deficit position belongs to another item."
-      );
+      return "Inventory policy deficit position belongs to another item.";
     }
     if (explicit.serialId !== undefined) {
-      throw new Error(
-        "Recorded inventory deficit cannot claim a physical serial."
-      );
+      return "Recorded inventory deficit cannot claim a physical serial.";
     }
-    return explicit;
+    if (explicit.packagingRevisionId !== undefined && explicit.packagingRevisionId !== packagingRevisionId) {
+      return "Inventory policy deficit position packaging revision differs from its amount.";
+    }
+    return {
+      ...explicit,
+      itemRevisionId: item.revisionId,
+      ...(packagingRevisionId === undefined ? {} : { packagingRevisionId }),
+    };
   }
-  if (normalizedSelector.placementNodeIds?.length !== 1) {
-    throw new Error(
-      "Record policy shortfall needs exactly one selected direct placement or an explicit deficitPosition."
-    );
-  }
-  const placementNodeId = normalizedSelector.placementNodeIds[0];
+  // An exact bucket cannot be inferred from several possible direct placements.
+  const placementNodeId = selector.placementNodeIds?.length === 1 ? selector.placementNodeIds[0] : undefined;
   if (placementNodeId === undefined) {
-    throw new Error("Inventory policy deficit lost its selected direct placement.");
+    return "Record policy shortfall needs exactly one selected direct placement or an explicit deficitPosition.";
+  }
+  const defaultScope = unwitnessed ? selector : undefined;
+  const ownerId = inventorySingleSelectedDeficitIdentity(defaultScope?.owner);
+  const statusId = inventorySingleSelectedDeficitIdentity(defaultScope?.status);
+  const custodianId = inventorySingleSelectedDeficitIdentity(defaultScope?.custodian);
+  const dispositionAuthorityId = inventorySingleSelectedDeficitIdentity(defaultScope?.dispositionAuthority);
+  /** The default bucket inherits only dimensions with one exact selected value. */
+  const qualifiedDimensions: InventoryQualifiedDimension[] = [];
+  for (const dimension of defaultScope?.qualifiedDimensions ?? []) {
+    if (dimension.kind !== InventoryOptionalIdentityConstraintKind.Allowed || dimension.valueIds?.length !== 1) continue;
+    const valueId = dimension.valueIds[0];
+    if (valueId !== undefined) qualifiedDimensions.push({ dimensionId: dimension.dimensionId, valueId });
   }
   return {
     itemId: item.itemId,
+    itemRevisionId: item.revisionId,
     placementNodeId,
     ...(unwitnessed ? {} : { lotId: INVENTORY_RECORDED_DEFICIT_LOT_ID }),
+    ...(packagingRevisionId === undefined ? {} : { packagingRevisionId }),
+    ...(ownerId === undefined ? {} : { ownerId }),
+    ...(statusId === undefined ? {} : { statusId }),
+    ...(custodianId === undefined ? {} : { custodianId }),
+    ...(dispositionAuthorityId === undefined ? {} : { dispositionAuthorityId }),
+    ...(qualifiedDimensions.length === 0 ? {} : { qualifiedDimensions }),
   };
 }
 

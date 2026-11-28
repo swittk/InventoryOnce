@@ -2337,3 +2337,7 @@ Reservation preparation reuses the measured claim axis it already read and gathe
 ### 2026-11-29 — Isolated item revisions in ordered transfers
 
 A different immutable item revision cannot settle a credit on the current request's exact row. An isolated revision checks its published destinations with the same selection logic as an ordinary transfer. Requests sharing a revision keep their ordered working balances. The planner retains each request's witnesses and unwitnessed amount so the batch creates one combined event with its original receipt order.
+
+### 2026-11-29 — Destination credit when retry leaves a remainder
+
+An alternate measured witness can leave a remainder even when the first pick covered the entire report. The transfer picker resolves that remainder's exact destination using the same shortage identity as recording and evaluates both credits together. A whole row whose separate destination cannot receive it does not prove that an increment blocks an otherwise recordable shortage.

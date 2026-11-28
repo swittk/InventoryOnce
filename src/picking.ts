@@ -278,7 +278,7 @@ interface InventoryPolicyTransferDestinations {
   readonly placementNodeId: string;
   /** Published balances keyed by exact destination position IDs. */
   readonly balancesByPositionId: ReadonlyMap<string, InventoryMeasurementVector | undefined>;
-  /** Exact arrival already resolved for the genuine unwitnessed part of the report. */
+  /** Exact arrival for any unwitnessed remainder left by the trial. */
   readonly unwitnessedPositionId?: string;
 }
 
@@ -423,6 +423,7 @@ export function planWorkingInventoryAllocation({
         });
         if (remainder !== undefined && measuredRemainderNeedsSplit({
           candidates: deficitAdjusted.candidates, rows: candidateResult.rowsById, lines, remainder,
+          ...(transferDestinations === undefined ? {} : { transferDestinations }),
         })) {
           allocated = { ...allocated, incrementBlockedStock: true };
         }
@@ -932,11 +933,13 @@ interface MeasuredRemainderNeedsSplitInput {
   readonly lines: readonly InventoryPolicyAllocationLine[];
   /** Exact measurements still to be explained by the physical report. */
   readonly remainder: InventoryMeasurementVector;
+  /** Published destination constraint when a physical transfer needs another pick. */
+  readonly transferDestinations?: InventoryPolicyTransferDestinations;
 }
 
 /** Detect when remaining eligible stock could cover the exact report only by splitting an increment. */
 function measuredRemainderNeedsSplit({
-  candidates, rows, lines, remainder,
+  candidates, rows, lines, remainder, transferDestinations,
 }: MeasuredRemainderNeedsSplitInput): boolean {
   /** Each exact position contributes at most one accepted witness. */
   const picked = new Map<string, Quantity>();
@@ -954,8 +957,7 @@ function measuredRemainderNeedsSplit({
     const row = rows.get(identity);
     if (row === undefined) continue;
     const onHand = inventoryPolicyPositionMeasurement(row.position, remainder.primary.axisId, primary.unit);
-    // Only fixed-content packages can contribute a partial witness from an increment-bound row.
-    // Their remaining packages have the same proportions as the row before the pick.
+    // Compare the remaining package ratio or the whole loose row without assigning weight to individual pieces.
     const compatible = remainder.independent.every(
       /** Cross-multiply exact digits without assigning weights to individual pieces. */
       ({ axisId, quantity }) => {
@@ -971,7 +973,16 @@ function measuredRemainderNeedsSplit({
         }) === 0;
       }
     );
-    if (compatible) return true;
+    if (!compatible) continue;
+    if (transferDestinations !== undefined && "measurements" in row.position &&
+        compareWorkingQuantities(increment, onHand) === 0) {
+      const intoId = inventoryStockPositionIdentity({ ...row.position.key, placementNodeId: transferDestinations.placementNodeId });
+      const balance = transferDestinations.balancesByPositionId.get(intoId);
+      // An isolated whole credit that cannot land is excluded by destination constraints even before considering a split.
+      if (intoId !== transferDestinations.unwitnessedPositionId && balance !== undefined &&
+          !inventoryDestinationBalanceIsStorable(balance, row.position.measurements)) continue;
+    }
+    return true;
   }
   return false;
 }
@@ -1073,10 +1084,13 @@ export function inventoryPolicyTransferTrialFits({
   catalog, item, report, lines, destinations, reportedRemainder,
 }: InventoryPolicyTransferTrialInput): boolean {
   const { balancesByPositionId, placementNodeId, unwitnessedPositionId } = destinations;
-  /** Keep the genuine remainder at its original exact arrival while trying alternate witnesses. */
-  let remainder = unwitnessedPositionId === undefined
-    ? undefined : reportedRemainder ?? inventoryPolicyMovementRemainder({ catalog, item, report, lines });
-  if (unwitnessedPositionId !== undefined && remainder === undefined) return false;
+  /** Credit the exact remainder only when this witness leaves something unwitnessed. */
+  let remainder: InventoryMeasurementVector | undefined;
+  if (unwitnessedPositionId !== undefined) {
+    const residual = reportedRemainder ?? inventoryPolicyMovementRemainder({ catalog, item, report, lines });
+    if (residual === undefined) return false;
+    if (residual.primary.quantity.amountMinor > 0) remainder = residual;
+  }
   try {
     for (const line of lines) {
       const id = inventoryStockPositionIdentity({ ...line.position, placementNodeId });
