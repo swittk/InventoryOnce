@@ -1037,9 +1037,17 @@ interface ReservationFeasibilityPosition {
   readonly stockSplit?: ReservationStockSplit;
 }
 
+/** Capacity prepared for aligning the reservation group's decimal scale. */
+interface ReservationPreparedFeasibilityPosition extends ReservationFeasibilityPosition {
+  /** Original exact axis quantity when a deficit reduced the available capacity. */
+  readonly beforeBurden?: Quantity;
+}
+
 /** One positive position participating in deterministic deficit burden before feasibility. */
 interface ReservationDeficitBurdenPosition
   extends ReservationFeasibilityPosition {
+  /** Exact measured stock before any deficit burden. */
+  readonly capacity: Quantity;
   /** True when at least one real reservation can use this exact position. */
   readonly reservationCandidate: boolean;
   /** Number of real reservations eligible for this position; lower means more constrained. */
@@ -1250,6 +1258,8 @@ function reservationGroupFeasibility(
   );
   const broadReservations: InventoryReservation[] = [];
   const candidatePositionIdentities = new Set<string>();
+  /** Common scale includes requested, allocated and remaining stock quantities. */
+  let decimals = 0;
   for (
     let reservationIndex = 0;
     reservationIndex < reservations.length;
@@ -1258,11 +1268,13 @@ function reservationGroupFeasibility(
     const reservation = reservations[reservationIndex];
     const allocations = allocationsByReservation[reservationIndex];
     if (reservation === undefined || allocations === undefined) continue;
+    decimals = Math.max(decimals, reservation.requested.decimals);
     if (allocations.length === 0) {
       broadReservations.push(reservation);
       continue;
     }
     for (const allocation of allocations) {
+      decimals = Math.max(decimals, allocation.quantity.decimals);
       const identity = inventoryStockPositionIdentity(allocation.position);
       const position = projection.positions[identity];
       if (
@@ -1392,7 +1404,10 @@ function reservationGroupFeasibility(
       })
     ),
   });
-  const positions: ReservationFeasibilityPosition[] = [];
+  /** Keep the original axis only when deficit attribution replaced its balance. */
+  const positions: ReservationPreparedFeasibilityPosition[] = [];
+  /** Track whether the broad solver will need a whole-stock bound. */
+  let hasWholeStock = false;
   for (const position of burdenPositions) {
     if (!position.reservationCandidate) continue;
     const capacity = burden?.capacityByPositionIdentity.get(position.identity);
@@ -1404,10 +1419,14 @@ function reservationGroupFeasibility(
     if (capacity.amountMinor <= 0n) {
       continue;
     }
+    // A fixed package increment can have more decimals than the materialized balance.
+    decimals = Math.max(decimals, capacity.decimals, position.indivisibleIncrement?.decimals ?? 0);
+    hasWholeStock ||= position.indivisibleIncrement !== undefined;
     positions.push({
       identity: position.identity,
       position: position.position,
       capacity,
+      ...(capacity === position.capacity ? {} : { beforeBurden: position.capacity }),
       ...(position.indivisibleIncrement === undefined
         ? {}
         : { indivisibleIncrement: position.indivisibleIncrement }),
@@ -1416,44 +1435,19 @@ function reservationGroupFeasibility(
         : { stockSplit: position.stockSplit }),
     });
   }
-  positions.sort(compareFeasibilityPosition);
   if (positions.length > MAXIMUM_RESERVATION_FEASIBILITY_POSITIONS) {
     throw new InventoryReservationFeasibilityLimitError(
       "Reservation feasibility group has too many stock rows; narrow or partition the scope."
     );
   }
 
-  let decimals = 0;
-  for (
-    let reservationIndex = 0;
-    reservationIndex < reservations.length;
-    reservationIndex += 1
-  ) {
-    const reservation = reservations[reservationIndex];
-    const allocations = allocationsByReservation[reservationIndex];
-    if (reservation === undefined || allocations === undefined) continue;
-    decimals = Math.max(decimals, reservation.requested.decimals);
-    for (const allocation of allocations) {
-      decimals = Math.max(decimals, allocation.quantity.decimals);
-    }
-  }
-  /** Track whether the broad solver will need a whole-stock bound. */
-  let hasWholeStock = false;
-  // A fixed package increment can have more decimals than the materialized balance.
-  for (const position of positions) {
-    decimals = Math.max(decimals, position.capacity.decimals, position.indivisibleIncrement?.decimals ?? 0);
-    hasWholeStock ||= position.indivisibleIncrement !== undefined;
-  }
   if (decimals > 0) {
     for (const [index, position] of positions.entries()) {
       if (position.indivisibleIncrement !== undefined) continue;
-      const row = projection.positions[position.identity];
-      if (row === undefined) continue;
-      // An explicit measured issue may choose the other axes. The claim freezes this one.
-      const physical = inventoryMeasurementAt(row.measurements, axis.axisId, axis.unit);
+      const physical = position.beforeBurden ?? position.capacity;
       if (physical.decimals >= decimals) continue;
       // An aligned integer within the safe digit range remains exactly divisible.
-      if (Number.isSafeInteger(physical.amountMinor * 10 ** (decimals - physical.decimals))) continue;
+      if (Number.isSafeInteger(Number(physical.amountMinor) * 10 ** (decimals - physical.decimals))) continue;
       const stockCount = quantityAtDecimals(physical, decimals);
       // At any finer scale at least one side would need to cancel its extra
       // digits to fit. As the total is on this grid, both sides stay on it.
@@ -1465,6 +1459,7 @@ function reservationGroupFeasibility(
       hasWholeStock = true;
     }
   }
+  positions.sort(compareFeasibilityPosition);
 
   if (broadReservations.length === 0) {
     return exactReservationGroupFeasibility({

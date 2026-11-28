@@ -130,6 +130,48 @@ function threeAxisPickingFixture(canonical: boolean, policy: InventoryDeficitPol
 }
 
 describe("indexed stock planning and availability", () => {
+  it.each([
+    { canonical: false, debtPieces: "1", expectedLot: "new" },
+    { canonical: true, debtPieces: "1", expectedLot: "new" },
+    { canonical: false, debtPieces: "2", expectedLot: "old" },
+    { canonical: true, debtPieces: "2", expectedLot: "old" },
+  ])("chooses the first lot whose single-request batch can settle the destination (canonical=$canonical, debt=$debtPieces)", async ({
+    canonical, debtPieces, expectedLot,
+  }) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+    const inventory = createTestInventory(storage, measuredItemCatalog("pieces"), clockAt(time3), InventoryDeficitPolicy.Record);
+    /** Required weight posted with the reported number of pieces. */
+    const measured = (pieces: string, weight: string) =>
+      measuredStockAmount(pieces, "piece", [{ axisId: "weight", value: weight, unit: "kg" }]);
+    await inventory.stock.issue({
+      operationId: "destination-debit", occurredAtEpochMs: time0,
+      from: { itemId: "measured", placementNodeId: "destination", lotId: "old" }, amount: measured(debtPieces, "10"),
+    });
+    for (const [lotId, at] of [["old", time0], ["new", time1]] as const) {
+      await inventory.stock.receive({
+        operationId: `receive-${lotId}`, occurredAtEpochMs: at, amount: measured("1", "5"),
+        to: { itemId: "measured", placementNodeId: "source", lotId },
+      });
+    }
+    const command = {
+      operationId: "measured-batch", occurredAtEpochMs: time2, toPlacementNodeId: "destination",
+      requests: [{
+        requestId: "pick", groupId: "shipment",
+        selector: inventoryStockSelector("measured", { placementNodeIds: ["source"] }),
+        method: InventoryAllocationMethod.Fifo, amount: measured("1", "5"),
+      }],
+    };
+    const result = await inventory.stock.transferManyByPolicy(command);
+    expect(result.allocations).toMatchObject([{
+      requestId: "pick", groupId: "shipment",
+      lines: [{ position: { lotId: expectedLot }, allocatedPrimary: parseQuantity("1", "piece") }],
+    }]);
+    expect(result.event.positiveLayerProvenanceTransfers?.map(({ from }) => from.lotId)).toEqual([expectedLot]);
+    expect(result.event.unwitnessedStockMovements).toBeUndefined();
+    expect(await inventory.stock.transferManyByPolicy(command)).toEqual({ ...result, replayed: true });
+  });
+
   it.each([false, true].flatMap(
     /** Compare the final effect under both publication paths. */
     (canonical) => ["single", "batch", "retry", "first credit alone"].map(
@@ -203,7 +245,7 @@ describe("indexed stock planning and availability", () => {
     });
   });
 
-  it.each([false, true])("names lot-required Record transfer shortfalls and still moves witnessed stock (canonical: %s)", async (canonical) => {
+  it.each([false, true])("requires a lot on recorded transfer effects and moves witnessed stock (canonical: %s)", async (canonical) => {
     const item = defineScalarInventoryItem({ itemId: "lot-required", revisionId: "lot-required-v1", axisId: "pieces", unit: "piece",
       tracking: { lot: InventoryTrackingRequirement.Required, serial: InventoryTrackingRequirement.Optional }, });
     const catalog = defineInventoryCatalog({ itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId } });
@@ -216,12 +258,13 @@ describe("indexed stock planning and availability", () => {
       toPlacementNodeId: "destination", };
     const before = await backing.readWorld();
     await expect(inventory.stock.transferByPolicy({ ...command, operationId: "short", amount: stockAmount("2", "piece") }))
-      .rejects.toThrow("unwitnessed shortfall for lot-required item revision");
+      .rejects.toThrow("Item requires lot identity.");
     await expect(inventory.stock.transfer({ operationId: "short-exact", occurredAtEpochMs: time1,
       from: { itemId: item.itemId, placementNodeId: "source", lotId: "witnessed" },
       toPlacementNodeId: "destination", amount: stockAmount("2", "piece"), }))
-      .rejects.toThrow("unwitnessed shortfall for lot-required item revision");
+      .rejects.toThrow("Item requires lot identity.");
     expect(await backing.readOperation("short")).toBeUndefined();
+    expect(await backing.readOperation("short-exact")).toBeUndefined();
     expect(await backing.readWorld()).toEqual(before);
     const full = await inventory.stock.transferByPolicy({ ...command, operationId: "full", amount: stockAmount("1", "piece") });
     expect(full.event.stockEffects.map(({ position }) => position.lotId)).toEqual(["witnessed", "witnessed"]);

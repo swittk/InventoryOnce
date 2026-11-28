@@ -1,5 +1,5 @@
 import { inventoryEventWhereaboutsMembership } from "./whereabouts-membership.js";
-import { assertInventoryUnwitnessedStockAllowsMissingLot, createInventoryRecordedMovement, type InventoryUnwitnessedMovementLine } from "./recorded-movement.js";
+import { createInventoryRecordedMovement, type InventoryUnwitnessedMovementLine } from "./recorded-movement.js";
 import { stampInventoryReportedTransferReplay } from "./reported-transfer-replay.js";
 import { historicalWhereaboutsId } from "./stock-age.js";
 import {
@@ -4583,6 +4583,23 @@ async function commitInventoryPolicyBatch(
         recordedAtEpochMs,
         `${kind} policy batch`
       );
+      /** A single transfer request already describes the final batch effect. */
+      const onlyTransferDestination = input.requests.length === 1 ? toPlacementNodeId?.trim() : undefined;
+      /** Resolve a genuine shortage from the current rows, including earlier batch effects. */
+      const recordDeficit = (
+        request: InventoryOncePolicyBatchRequest,
+        allocation: InventoryWorkingPolicyAllocationPlan,
+        currentRows: ReadonlyMap<string, InventoryPolicyWorkingRow>,
+      ) => policyRecordedDeficit({
+        catalog: internals.catalog,
+        kind,
+        deficitPolicy: internals.deficitPolicy,
+        input: policyMovementInputFromBatchRequest(input, request),
+        allocation,
+        /** Use the widened signed pool's current row and its retained expiry. */
+        settlementRow: (id) => currentRows.get(id),
+        ancestry: source.ancestry,
+      });
       /** The last request that can reuse each original signed stock pool. */
       const lastRequestIndexByPool = new Map<string, number>();
       /** Resolve each selection once and keep its widened pool identity for planning. */
@@ -4608,12 +4625,34 @@ async function commitInventoryPolicyBatch(
       const selectedLines: InventoryPolicyAllocationLine[] = [];
       const deficitLines: CreateInventoryIssueManyInput["lines"][number][] = [];
       for (const [index, { request, selection, poolSelector, poolId }] of preparedRequests.entries()) {
+        const allocationInput = {
+          catalog: internals.catalog,
+          selection, amount: request.amount, method: request.method,
+          allowMeasuredShortfall: internals.deficitPolicy === InventoryDeficitPolicy.Record,
+          atEpochMs: input.occurredAtEpochMs,
+          reservationAtEpochMs: recordedAtEpochMs,
+          ...(request.allowExpiredLots === undefined ? {} : { allowExpiredLots: request.allowExpiredLots }),
+        };
         const lastUse = lastRequestIndexByPool.get(poolId) === index;
         let initialPool = pools.get(poolId);
         if (initialPool === undefined) {
           const pool = await source.pool(selection);
           const rowsById = new Map<string, InventoryPolicyWorkingRow>();
           for (const row of pool.positions) rowsById.set(inventoryStockPositionIdentity(row.position.key), row);
+          // Only a complete event can judge the destination. Later requests in a batch may settle a prior credit.
+          if (onlyTransferDestination !== undefined) {
+            return planPolicyTransferEvent(source, { ...allocationInput, pool }, onlyTransferDestination,
+              /** Freeze the selected witness and its genuine remainder in the normal batch receipt. */
+              async (allocation) => {
+                const deficit = await recordDeficit(request, allocation, rowsById);
+                return createPolicyBatchMovementEvent(
+                  internals.catalog, kind, input,
+                  [policyBatchAllocation(request, allocation.lines, deficit?.evidence)],
+                  allocation.lines, deficit === undefined ? [] : [deficit.line], onlyTransferDestination
+                );
+              }
+            );
+          }
           initialPool = { pool, rowsById };
           if (!lastUse) pools.set(poolId, initialPool);
         } else if (lastUse) {
@@ -4624,24 +4663,8 @@ async function commitInventoryPolicyBatch(
           published: initialPool, changed, selector: poolSelector,
           addedDeficits: policyBatchDeficitCandidates(addedDeficits.get(revisionId), poolSelector.placementNodeIds),
         });
-        const allocation = planInventoryAllocationForRecording({
-          catalog: internals.catalog,
-          selection, pool, amount: request.amount, method: request.method,
-          allowMeasuredShortfall: internals.deficitPolicy === InventoryDeficitPolicy.Record,
-          atEpochMs: input.occurredAtEpochMs,
-          reservationAtEpochMs: recordedAtEpochMs,
-          ...(request.allowExpiredLots === undefined ? {} : { allowExpiredLots: request.allowExpiredLots }),
-        });
-        const deficit = await policyRecordedDeficit({
-          catalog: internals.catalog,
-          kind,
-          deficitPolicy: internals.deficitPolicy,
-          input: policyMovementInputFromBatchRequest(input, request),
-          allocation,
-          /** Use the widened signed pool's current row and its retained expiry. */
-          settlementRow: (id) => currentRows.get(id),
-          ancestry: source.ancestry,
-        });
+        const allocation = planInventoryAllocationForRecording({ ...allocationInput, pool });
+        const deficit = await recordDeficit(request, allocation, currentRows);
         allocations.push(
           policyBatchAllocation(request, allocation.lines, deficit?.evidence)
         );
@@ -5878,10 +5901,6 @@ async function policyRecordedDeficit({
     item,
     unwitnessed
   );
-  if (unwitnessed && from.lotId === undefined) {
-    assertInventoryUnwitnessedStockAllowsMissingLot(item, kind === InventoryPolicyMovementKind.Transfer
-      ? InventoryEventKind.Transfer : InventoryEventKind.Scrap);
-  }
   // Infer only exact identity choices for a default unwitnessed shortage bucket.
   const defaultScope = unwitnessed && input.deficitPosition === undefined ? allocation.selector : undefined;
   const defaultOwnerId = inventorySingleSelectedDeficitIdentity(defaultScope?.owner);

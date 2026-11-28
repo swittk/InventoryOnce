@@ -2327,3 +2327,9 @@ The ordinary carrier-selection experiment turned a topology rejection into a rec
 A fungibility counterfactual can relax physical increments while retaining the movement check. Otherwise an intact package rejected by its measured destination would look increment-blocked even when the whole package fit the request exactly. Package and disjoint-claim controls exercise genuine increments separately.
 
 A standalone recorded transfer checks the combined exact destination effects. When the first pick needs an alternate, its genuine remainder keeps the already resolved arrival identity. The retry tests the combined witness and remainder at that arrival. This keeps FIFO provenance when a destination debt is settled by both credits.
+
+### 2026-11-29 — Single-request batches and reservation preparation
+
+A transfer batch with one request can check its final destination through the same picker as a standalone transfer. It retains the per-request batch receipt and its genuine reported remainder. A batch with later requests keeps its ordered working balances, since its first credit may only become legal after the next request.
+
+Reservation preparation reuses the measured claim axis it already read and gathers the common scale while collecting claims and remaining capacity. A deficit-adjusted row retains its original axis quantity for alignment. The restricted arithmetic and search bound still apply to the same quantities. The movement constructor and catalogue already reject an unwitnessed posting that requires a known lot, so they own that rejection without a separate lookup.
