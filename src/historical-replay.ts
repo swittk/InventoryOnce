@@ -816,6 +816,26 @@ interface BringForwardHistoricalPredecessorsInput {
   readonly requiredAnchorEventId?: string;
 }
 
+/** The selected correction prefix required by one concrete dependent. */
+interface HistoricalFundingDemand {
+  /** In-slice event waiting for this funding. */
+  readonly dependentEventId: string;
+  /** Number of corrections needed from the group's time-ordered eligible prefix. */
+  readonly prefixLength: number;
+}
+
+/** Corrections supplying one exact position or clearing one exact serial identity. */
+interface HistoricalFundingGroup {
+  /** Physical-time order, with original index breaking ties. */
+  readonly candidates: readonly number[];
+  /** Selected eligible corrections in that same order. */
+  readonly selected: number[];
+  /** Non-correction dependents and their required prefix lengths. */
+  readonly demands: HistoricalFundingDemand[];
+  /** First candidate this group's demands have yet to examine. */
+  nextCandidate: number;
+}
+
 /** Move earlier related facts and their earlier predecessors ahead of the first later dependency. */
 function bringForwardHistoricalPredecessors({
   target,
@@ -858,12 +878,12 @@ function bringForwardHistoricalPredecessors({
           const positionId = inventoryStockPositionIdentity(effect.position);
           const indexes = supplyCorrectionIndexesByPosition.get(positionId);
           if (indexes === undefined) supplyCorrectionIndexesByPosition.set(positionId, [index]);
-          else indexes.push(index);
+          else if (indexes.at(-1) !== index) indexes.push(index);
         } else if (effect.position.serialId !== undefined && effect.measurementsDelta.primary.quantity.amountMinor < 0) {
           const serialId = inventorySerialIdentity(effect.position.itemId, effect.position.serialId);
           const indexes = removalCorrectionIndexesBySerial.get(serialId);
           if (indexes === undefined) removalCorrectionIndexesBySerial.set(serialId, [index]);
-          else indexes.push(index);
+          else if (indexes.at(-1) !== index) indexes.push(index);
         }
       }
       continue;
@@ -890,8 +910,9 @@ function bringForwardHistoricalPredecessors({
   for (const serialId of destinationSerialIds) {
     pendingRemovalDemand.push({ serialId, neededAtEpochMs: occurredAt });
   }
-  /** Explicit correction -> non-correction dependent edges when a correction funds a moved predecessor. */
-  const fundingPredecessorsByEventId = new Map<string, Set<string>>();
+  /** Build funding groups only for keys actually encountered during the closure. */
+  const supplyFunding = new Map<string, HistoricalFundingGroup>();
+  const removalFunding = new Map<string, HistoricalFundingGroup>();
   const predecessors = new Set<number>();
   /** Resolve an eligible anchor prerequisite chain, returning in-slice anchors or undefined if blocked. */
   function resolveAnchorChain(startIndex: number): number[] | undefined {
@@ -909,19 +930,6 @@ function bringForwardHistoricalPredecessors({
       anchorId = target[anchorIndex]!.afterEventId;
     }
     return chain;
-  }
-  /** Record an earlier correction prerequisite before a non-correction funded event. */
-  function recordFundingEdge(correctionIndex: number, dependentIndex: number | undefined): void {
-    if (dependentIndex === undefined) return;
-    const correctionEvent = target[correctionIndex]!.event;
-    const dependentEvent = target[dependentIndex]!.event;
-    if (dependentEvent.kind === InventoryEventKind.Correction) return;
-    let required = fundingPredecessorsByEventId.get(dependentEvent.eventId);
-    if (required === undefined) {
-      required = new Set<string>();
-      fundingPredecessorsByEventId.set(dependentEvent.eventId, required);
-    }
-    required.add(correctionEvent.eventId);
   }
   /** Select one predecessor and its anchor prerequisites, enqueueing newly reached resource keys and funding demands. */
   function selectPredecessor(index: number): void {
@@ -955,6 +963,43 @@ function bringForwardHistoricalPredecessors({
       }
     }
   }
+  /** Visit each candidate once per exact key and reuse its selected prefix for earlier cuts. */
+  function selectFunding(
+    groups: Map<string, HistoricalFundingGroup>,
+    key: string,
+    candidates: number[] | undefined,
+    neededAtEpochMs: number,
+    dependentIndex: number | undefined
+  ): void {
+    if (candidates === undefined) return;
+    let group = groups.get(key);
+    if (group === undefined) {
+      candidates.sort(
+        /** Compare physical time without changing the ready heap's stable event order. */
+        (left, right) => target[left]!.event.occurredAtEpochMs - target[right]!.event.occurredAtEpochMs || left - right
+      );
+      group = { candidates, selected: [], demands: [], nextCandidate: 0 };
+      groups.set(key, group);
+    }
+    while (group.nextCandidate < group.candidates.length) {
+      const index = group.candidates[group.nextCandidate]!;
+      if (target[index]!.event.occurredAtEpochMs > neededAtEpochMs) break;
+      group.nextCandidate += 1;
+      selectPredecessor(index);
+      if (predecessors.has(index)) group.selected.push(index);
+    }
+    const dependent = dependentIndex === undefined ? undefined : target[dependentIndex]!.event;
+    if (dependent === undefined || dependent.kind === InventoryEventKind.Correction) return;
+    let low = 0;
+    let high = group.selected.length;
+    while (low < high) {
+      const middle = low + ((high - low) >> 1);
+      const event = target[group.selected[middle]!]!.event;
+      if (event.occurredAtEpochMs <= neededAtEpochMs) low = middle + 1;
+      else high = middle;
+    }
+    if (low > 0) group.demands.push({ dependentEventId: dependent.eventId, prefixLength: low });
+  }
   if (requiredAnchorEventId !== undefined) {
     const requiredAnchorIndex = eligibleIndexByEventId.get(requiredAnchorEventId);
     if (requiredAnchorIndex !== undefined) selectPredecessor(requiredAnchorIndex);
@@ -968,19 +1013,13 @@ function bringForwardHistoricalPredecessors({
     }
     while (pendingSupplyDemand.length > 0) {
       const demand = pendingSupplyDemand.pop()!;
-      for (const index of supplyCorrectionIndexesByPosition.get(demand.positionId) ?? []) {
-        if (target[index]!.event.occurredAtEpochMs > demand.neededAtEpochMs) continue;
-        selectPredecessor(index);
-        if (predecessors.has(index)) recordFundingEdge(index, demand.dependentIndex);
-      }
+      selectFunding(supplyFunding, demand.positionId, supplyCorrectionIndexesByPosition.get(demand.positionId),
+        demand.neededAtEpochMs, demand.dependentIndex);
     }
     while (pendingRemovalDemand.length > 0) {
       const demand = pendingRemovalDemand.pop()!;
-      for (const index of removalCorrectionIndexesBySerial.get(demand.serialId) ?? []) {
-        if (target[index]!.event.occurredAtEpochMs > demand.neededAtEpochMs) continue;
-        selectPredecessor(index);
-        if (predecessors.has(index)) recordFundingEdge(index, demand.dependentIndex);
-      }
+      selectFunding(removalFunding, demand.serialId, removalCorrectionIndexesBySerial.get(demand.serialId),
+        demand.neededAtEpochMs, demand.dependentIndex);
     }
   }
   if (predecessors.size === 0) return 0;
@@ -999,7 +1038,7 @@ function bringForwardHistoricalPredecessors({
     (predecessors.has(index) ? earlier : remaining).push(target[index]!);
   }
   // Keep unrelated facts in their original order and avoid a variable-size splice argument list.
-  const ordered = orderHistoricalPredecessors(earlier, fundingPredecessorsByEventId);
+  const ordered = orderHistoricalPredecessors(earlier, target, [...supplyFunding.values(), ...removalFunding.values()]);
   let index = firstLater;
   for (const entry of ordered) target[index++] = entry;
   for (const entry of remaining) target[index++] = entry;
@@ -1069,7 +1108,8 @@ function popHistoricalReadyIndex(
 /** Order moved predecessors by occurrence time while retaining in-slice anchor and correction dependencies. */
 function orderHistoricalPredecessors(
   earlier: readonly InventoryHistoricalReplayEntry[],
-  fundingPredecessorsByEventId: ReadonlyMap<string, ReadonlySet<string>>
+  target: readonly InventoryHistoricalReplayEntry[],
+  fundingGroups: readonly HistoricalFundingGroup[]
 ): readonly InventoryHistoricalReplayEntry[] {
   const indexByEventId = new Map<string, number>();
   for (let index = 0; index < earlier.length; index += 1) {
@@ -1077,28 +1117,40 @@ function orderHistoricalPredecessors(
   }
   const dependentsByIndex = new Map<number, number[]>();
   const inDegree = new Array<number>(earlier.length).fill(0);
-  /** Only constraints with both ends in this slice require the ready heap. */
-  let hasOrderingConstraint = false;
+  /** Add one prerequisite edge among real events or internal funding prefixes. */
+  function addDependency(predecessorIndex: number, dependentIndex: number): void {
+    inDegree[dependentIndex] = inDegree[dependentIndex]! + 1;
+    const dependents = dependentsByIndex.get(predecessorIndex);
+    if (dependents === undefined) dependentsByIndex.set(predecessorIndex, [dependentIndex]);
+    else dependents.push(dependentIndex);
+  }
   for (let index = 0; index < earlier.length; index += 1) {
     const { afterEventId, event } = earlier[index]!;
-    const fundingIds = fundingPredecessorsByEventId.get(event.eventId);
-    const prerequisiteIds = [
-      afterEventId,
-      event.correction?.supersedesCorrectionEventId,
-      ...(fundingIds === undefined ? [] : fundingIds),
-    ];
-    for (const predecessorId of prerequisiteIds) {
+    for (const predecessorId of [afterEventId, event.correction?.supersedesCorrectionEventId]) {
       if (predecessorId === undefined) continue;
       const predecessorIndex = indexByEventId.get(predecessorId);
       if (predecessorIndex === undefined || predecessorIndex === index) continue;
-      hasOrderingConstraint = true;
-      inDegree[index] = (inDegree[index] ?? 0) + 1;
-      const dependents = dependentsByIndex.get(predecessorIndex);
-      if (dependents === undefined) dependentsByIndex.set(predecessorIndex, [index]);
-      else dependents.push(index);
+      addDependency(predecessorIndex, index);
     }
   }
-  if (!hasOrderingConstraint) {
+  for (const group of fundingGroups) {
+    let neededCorrections = 0;
+    for (const { prefixLength } of group.demands) neededCorrections = Math.max(neededCorrections, prefixLength);
+    const firstPrefix = inDegree.length;
+    for (let index = 0; index < neededCorrections; index += 1) {
+      const correction = target[group.selected[index]!]!.event;
+      const correctionIndex = indexByEventId.get(correction.eventId)!;
+      const prefix = firstPrefix + index;
+      inDegree.push(0);
+      // This prefix becomes ready once the preceding prefix and this correction finish.
+      if (index > 0) addDependency(prefix - 1, prefix);
+      addDependency(correctionIndex, prefix);
+    }
+    for (const { dependentEventId, prefixLength } of group.demands) {
+      addDependency(firstPrefix + prefixLength - 1, indexByEventId.get(dependentEventId)!);
+    }
+  }
+  if (dependentsByIndex.size === 0) {
     const sorted = [...earlier];
     sorted.sort(
       /** Keep the collected durable/anchor order for equal occurrences. */
@@ -1111,16 +1163,23 @@ function orderHistoricalPredecessors(
     if (inDegree[index] === 0) pushHistoricalReadyIndex(readyHeap, earlier, index);
   }
   const ordered: InventoryHistoricalReplayEntry[] = [];
+  /** Funding prefixes complete immediately. Only real events enter the physical-time heap. */
+  const settled: number[] = [];
   for (
     let chosenIndex = popHistoricalReadyIndex(readyHeap, earlier);
     chosenIndex !== undefined;
     chosenIndex = popHistoricalReadyIndex(readyHeap, earlier)
   ) {
     ordered.push(earlier[chosenIndex]!);
-    for (const dependentIndex of dependentsByIndex.get(chosenIndex) ?? []) {
-      const nextDegree = (inDegree[dependentIndex] ?? 0) - 1;
-      inDegree[dependentIndex] = nextDegree;
-      if (nextDegree === 0) pushHistoricalReadyIndex(readyHeap, earlier, dependentIndex);
+    settled.push(chosenIndex);
+    for (let index = settled.pop(); index !== undefined; index = settled.pop()) {
+      for (const dependentIndex of dependentsByIndex.get(index) ?? []) {
+        const nextDegree = inDegree[dependentIndex]! - 1;
+        inDegree[dependentIndex] = nextDegree;
+        if (nextDegree !== 0) continue;
+        if (dependentIndex < earlier.length) pushHistoricalReadyIndex(readyHeap, earlier, dependentIndex);
+        else settled.push(dependentIndex);
+      }
     }
   }
   if (ordered.length < earlier.length) {

@@ -2309,3 +2309,7 @@ A pool transfer can preserve a direct cargo position while expiring it through t
 A replay entry can carry an explicit anchor whose physical time is later than the entry's own time. Keep both facts and check the actual anchor chain when deciding whether the entry can fund another assertion. A separate later stock event must not change how an anchored assertion treats an ordinary tied receipt. An exact retry that loses the native historical planning race uses the coordinator's retained operation and intent check.
 
 Fungibility rejects a destination balance with independent stock but no primary stock under either deficit policy. A count reconciliation that would contradict the current measured balance calls for a recount. Unwitnessed transfer and destruction cannot invent required lot identities. Independent stock components bound whole-package slack even when no loose stock is present.
+
+## 2026-11-28 — shared correction funding prefixes
+
+A historical debit or serial arrival depends on the corrections eligible at its own occurrence cut. The replay closure visits each candidate once per funding key. Shared correction prefixes release the same dependent events as the original individual edges. Only actual events enter the physical-time ready heap.
