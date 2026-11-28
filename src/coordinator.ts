@@ -28,18 +28,19 @@ import {
 } from "./projection.js";
 import {
   assertInventoryReservationsFeasible,
-  inspectInventoryReservationFeasibility,
+  inspectWorkingInventoryReservationFeasibility,
   InventoryReservationFeasibilityStatus,
   InventoryReservationOperationKind,
   InventoryReservationStatus,
   type InventoryReservation,
   type InventoryReservationBook,
-  type InventoryReservationFeasibilityGroup,
+  type InventoryWorkingReservationFeasibilityGroup,
   type InventoryReservationBookResult,
 } from "./reservations.js";
 import { inventoryMeasurementAt } from "./measurements.js";
 import { inventoryStockPositionIdentity } from "./model.js";
-import { compareQuantity, negateQuantity, quantityEq } from "./quantity.js";
+import { compareWorkingQuantities } from "./quantity-storage.js";
+import { negateQuantity, quantityEq } from "./quantity.js";
 import { inventoryStockSelectorIdentity } from "./selectors.js";
 import { inventorySparseRecordValue } from "./sparse-record.js";
 import {
@@ -589,14 +590,14 @@ function inventoryReservationConsumptionDoesNotIncreaseShortage({
 }: InventoryReservationConsumptionShortageInput): boolean {
   // Most consumes leave every group feasible; calculate the prior max-flow only
   // when an existing shortage actually needs the non-worsening exception.
-  const after = inspectInventoryReservationFeasibility({
+  const after = inspectWorkingInventoryReservationFeasibility({
     catalog,
     projection,
     book: reservations,
     atEpochMs: recordedAtEpochMs,
   });
   if (after.status === InventoryReservationFeasibilityStatus.Feasible) return true;
-  const before = inspectInventoryReservationFeasibility({
+  const before = inspectWorkingInventoryReservationFeasibility({
     catalog,
     projection: baseWorld.projection,
     book: baseWorld.reservations,
@@ -606,7 +607,7 @@ function inventoryReservationConsumptionDoesNotIncreaseShortage({
   // identity locates its one prior group without a quadratic cross-group scan.
   const beforeByReservationId = new Map<
     string,
-    InventoryReservationFeasibilityGroup
+    InventoryWorkingReservationFeasibilityGroup
   >();
   for (const group of before.groups) {
     for (const reservationId of group.reservationIds) {
@@ -614,7 +615,7 @@ function inventoryReservationConsumptionDoesNotIncreaseShortage({
     }
   }
   for (const afterGroup of after.groups) {
-    if (afterGroup.shortage.amountMinor === 0) continue;
+    if (afterGroup.shortage.amountMinor === 0n) continue;
     const survivor = afterGroup.reservationIds[0];
     const beforeGroup = survivor === undefined
       ? undefined
@@ -626,7 +627,7 @@ function inventoryReservationConsumptionDoesNotIncreaseShortage({
         afterGroup,
         consumedReservationId
       ) ||
-      compareQuantity(afterGroup.shortage, beforeGroup.shortage) > 0
+      compareWorkingQuantities(afterGroup.shortage, beforeGroup.shortage) > 0
     ) {
       return false;
     }
@@ -636,8 +637,8 @@ function inventoryReservationConsumptionDoesNotIncreaseShortage({
 
 /** Match one surviving group to its unique pre-Consume membership and measurement identity. */
 function reservationFeasibilityGroupsMatchAfterConsumption(
-  before: InventoryReservationFeasibilityGroup,
-  after: InventoryReservationFeasibilityGroup,
+  before: InventoryWorkingReservationFeasibilityGroup,
+  after: InventoryWorkingReservationFeasibilityGroup,
   consumedReservationId: string
 ): boolean {
   if (

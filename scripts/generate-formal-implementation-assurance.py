@@ -203,7 +203,15 @@ def kernel_family(name,decl):
  if decl in {'src/allocation.ts','src/picking.ts'}: return 'allocation-helper'
  if decl == 'src/counts.ts': return 'count'
  if decl == 'src/corrections.ts': return 'correction'
- if decl == 'src/reservations.ts': return 'reservation'
+ # The kernel explicitly keeps its reservation API separate from working-digit helpers.
+ if decl == 'src/reservations.ts' or (decl == 'src/kernel.ts' and name in {
+  'allocateInventoryReservation', 'assertInventoryReservationsFeasible',
+  'createInventoryReservation', 'emptyInventoryReservationBook',
+  'expireInventoryReservation', 'inspectInventoryReservationFeasibility',
+  'inventoryReservationIsActiveAt', 'inventoryReservationsAt',
+  'markInventoryReservationConsumed', 'refineInventoryReservation',
+  'releaseInventoryReservation',
+ }): return 'reservation'
  if decl == 'src/placement.ts': return 'placement-command'
  if decl == 'src/traceability.ts': return 'traceability'
  if decl == 'src/composition.ts': return 'composition-open' if 'open' in low else 'catalog-definition'

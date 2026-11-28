@@ -32,7 +32,7 @@ import {
   type InventoryDurableStorage,
 } from "../src/storage-api.js";
 import { InventoryExactAllocationLimitError } from "../src/allocation.js";
-import { clockAt, time0, time1, time2, time3 } from "./test-fixtures.js";
+import { canonicalForwardingStorage, clockAt, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 /** Machine-audited bounded operation-family trace identities. */
 export const FORMAL_IMPLEMENTATION_TRACE_IDS = [
@@ -1719,6 +1719,60 @@ describe("derived pool summaries and exact member movements", () => {
     expect((await inventory.read.reservationFeasibility(time3)).groups[0]?.shortage).toEqual(parseQuantity("60001", "piece"));
   }, 15_000);
 
+  it.each([
+    { canonical: false, scope: "leaving", selected: "new-brand" },
+    { canonical: true, scope: "leaving", selected: "new-brand" },
+    { canonical: false, scope: "retained", selected: "old-brand" },
+    { canonical: true, scope: "physical-fallback", selected: "old-brand" },
+  ])("accounts for cargo outside the pool in a carrier transfer ($canonical, $scope)", async ({ canonical, scope, selected }) => {
+    const originalCatalog = fungibilityCatalog();
+    const cargo = defineScalarInventoryItem({ itemId: "cargo", revisionId: "cargo-v1", axisId: "pieces", unit: "piece" });
+    const catalog = extendInventoryCatalog({
+      catalog: originalCatalog, itemRevisions: [cargo], activeItemRevisionIds: { cargo: cargo.revisionId },
+    });
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({
+      catalog, storage: canonical ? canonicalForwardingStorage(backing) : backing, clock: clockAt(time3),
+    });
+    const from = { itemId: "old-brand", placementNodeId: "store" };
+    const one = stockAmount("1", "piece");
+    await inventory.stock.receive({ operationId: "carrier", occurredAtEpochMs: time0, to: from, amount: one });
+    await inventory.stock.individualize({
+      operationId: "embody", occurredAtEpochMs: time0 + 1, from, amount: one,
+      serialId: "CART", asPlacementNode: { acceptsPlacement: true },
+    });
+    await inventory.stock.receive({
+      operationId: "cargo", occurredAtEpochMs: time0 + 2, to: { itemId: cargo.itemId, placementNodeId: "CART" }, amount: one,
+    });
+    if (scope !== "physical-fallback") {
+      await inventory.stock.receive({
+        operationId: "substitute", occurredAtEpochMs: time0 + 3, to: { itemId: "new-brand", placementNodeId: "store" }, amount: one,
+      });
+    }
+    await inventory.reservations.reserve({
+      operationId: "hold-cargo", reservationId: "cargo", itemRevisionId: cargo.revisionId,
+      selector: { itemId: cargo.itemId, withinPlacementNodeIds: scope === "retained" ? ["store", "room"] : ["store"] },
+      requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+    });
+    const request = {
+      fungibilityRevisionId: "brand-pool-v1", requested: parseQuantity("1", "dose-equivalent"),
+      method: InventoryAllocationMethod.Fifo, scope: { placementNodeIds: ["store"] },
+    };
+    const plan = await inventory.fungibility.plan({
+      ...request, atEpochMs: time2,
+      reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Transfer, toPlacementNodeId: "room" },
+    });
+    expect(plan.lines.map(({ position }) => position.itemId)).toEqual(scope === "physical-fallback" ? [] : [selected]);
+    const moved = await inventory.fungibility.transfer({
+      ...request, operationId: "move", occurredAtEpochMs: time2, toPlacementNodeId: "room",
+    });
+    expect(moved.event.stockEffects.map(({ position }) => position.itemId)).toEqual([selected, selected]);
+    expect(await inventory.read.placementAncestry("CART")).toEqual(["CART", selected === "old-brand" ? "room" : "store"]);
+    expect((await inventory.read.reservationFeasibility()).status).toBe(
+      scope === "physical-fallback" ? InventoryReservationFeasibilityStatus.Shortage : InventoryReservationFeasibilityStatus.Feasible,
+    );
+  });
+
   it("preserves a broad claim when fungible stock moves into another eligible location", async () => {
     const catalog = fungibilityCatalog();
     const inventory = createInventoryOnce({
@@ -2185,7 +2239,7 @@ describe("derived pool summaries and exact member movements", () => {
     { canonical: true, withClaim: false, requestedPieces: 2 },
     { canonical: true, withClaim: true, requestedPieces: 1 },
     { canonical: true, withClaim: true, requestedPieces: 2 },
-  ])("skips picks with an unstorable movement or remainder (canonical=$canonical, claim=$withClaim, pieces=$requestedPieces)", async ({
+  ])("skips picks with an unstorable movement or remainder (canonical setup=$canonical, claim=$withClaim, pieces=$requestedPieces)", async ({
     canonical, withClaim, requestedPieces,
   }) => {
     const heavyItem = defineInventoryItem({
@@ -2252,15 +2306,9 @@ describe("derived pool summaries and exact member movements", () => {
       activeFungibilityRevisionIds: { [pool.poolId]: pool.revisionId },
     });
     const backing = createInMemoryInventoryDurableStorage();
-    const storage = canonical ? new Proxy(backing, {
-      /** Use canonical publication instead of the segmented commit capability. */
-      get(target, property) {
-        if (property === "commitSegmentedStockEvent") return undefined;
-        const value = Reflect.get(target, property);
-        return typeof value === "function" ? value.bind(target) : value;
-      },
-    }) : backing;
+    const storage = canonical ? canonicalForwardingStorage(backing) : backing;
     const inventory = createInventoryOnce({ catalog, storage, clock: clockAt(time3) });
+    const segmentedSetup = vi.spyOn(backing, "commitSegmentedStockEvent");
 
     await inventory.stock.receive({
       operationId: "heavy-older-packs",
@@ -2273,6 +2321,7 @@ describe("derived pool summaries and exact member movements", () => {
       },
       amount: packageAmount(10, heavyPack.revisionId),
     });
+    expect(segmentedSetup).toHaveBeenCalledTimes(canonical ? 0 : 1);
     await inventory.stock.receive({
       operationId: "heavy-newer-loose",
       occurredAtEpochMs: time1,

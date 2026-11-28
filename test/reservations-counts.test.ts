@@ -29,6 +29,7 @@ import { inventoryStockPositionIdentity } from "../src/model.js";
 import { projectInventoryEvents } from "../src/projection.js";
 import { replayEffectiveStockAge } from "../src/stock-age.js";
 import {
+  canonicalForwardingStorage,
   createTabletCatalog,
   createTestInventory,
   loosePosition,
@@ -93,6 +94,46 @@ function createExactPackageReservationFixture(canonical: boolean) {
 }
 
 describe("broad reservations and physical truth", () => {
+  it.each([false, true])("consumes an exact claim with an unchanged wide group shortage (canonical: %s)", async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+    const large = loosePosition("base");
+    const fraction = loosePosition("fraction");
+    const source = { ...loosePosition("consume"), itemRevisionId: "item-a-v2" };
+    const one = stockAmount("1", "piece");
+    await inventory.stock.receive({
+      operationId: "large-supply", occurredAtEpochMs: time0, to: large, amount: stockAmount("900719925474100", "piece"),
+    });
+    await inventory.stock.receive({ operationId: "fraction-supply", occurredAtEpochMs: time0, to: fraction, amount: one });
+    await inventory.stock.receive({ operationId: "consume-supply", occurredAtEpochMs: time0, to: source, amount: one });
+    await inventory.reservations.reserve({
+      operationId: "reserve-survivor", reservationId: "survivor", itemRevisionId: "item-a-v2", createdAtEpochMs: time1,
+      selector: { itemId: "item-a", placementNodeIds: ["base", "fraction"] }, requested: parseQuantity("900719925474101", "piece"),
+    });
+    await inventory.reservations.reserve({
+      operationId: "reserve-consume", reservationId: "consume", itemRevisionId: "item-a-v2", createdAtEpochMs: time1,
+      selector: { itemId: "item-a", placementNodeIds: ["consume"] }, requested: parseQuantity("1", "piece"),
+    });
+    await inventory.reservations.allocate({
+      operationId: "bind-consume", reservationId: "consume", occurredAtEpochMs: time1,
+      allocations: [{ position: source, quantity: parseQuantity("1", "piece") }],
+    });
+    await inventory.stock.issue({
+      operationId: "physical-loss", occurredAtEpochMs: time2, from: fraction, amount: stockAmount("0.9", "piece"),
+    });
+    const consume = {
+      operationId: "consume-now", reservationId: "consume", occurredAtEpochMs: time2,
+      fulfillment: [{ from: source, amount: one }],
+    };
+    const result = await inventory.reservations.consume(consume);
+    expect(result.reservation.status).toBe(InventoryReservationStatus.Consumed);
+    expect(await inventory.reservations.consume(consume)).toEqual({ ...result, replayed: true });
+    expect(await inventory.read.reservation("survivor")).toMatchObject({ status: InventoryReservationStatus.Active });
+    expect(await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["fraction"] })).toMatchObject([
+      { measurements: { primary: { quantity: parseQuantity("0.1", "piece") } } },
+    ]);
+  });
+
   it.each([
     { canonical: false, primaryClaim: false },
     { canonical: false, primaryClaim: true },
@@ -3174,11 +3215,11 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
     if (fixture !== "rebound") {
       await inventory.placement.move({ operationId: "binding-A", occurredAtEpochMs: time0 + 3, nodeId: "A", into: "R" });
       await inventory.placement.move({ operationId: "binding-X", occurredAtEpochMs: time0 + 4, nodeId: "X", into: "A" });
-      await inventory.stock.transfer({
-        operationId: "binding-move-S", occurredAtEpochMs: time0 + 5,
-        from: { itemId: carrier.itemId, placementNodeId: "R", serialId: "S" }, toPlacementNodeId: "outside", amount: one,
-      });
     }
+    await inventory.stock.transfer({
+      operationId: "binding-move-S", occurredAtEpochMs: time0 + 5,
+      from: { itemId: carrier.itemId, placementNodeId: "R", serialId: "S" }, toPlacementNodeId: "outside", amount: one,
+    });
     await inventory.placement.move({ operationId: "binding-Y", occurredAtEpochMs: time0 + 6, nodeId: "Y", into: "X" });
     const observed = { itemId: cargo.itemId, itemRevisionId: cargo.revisionId, placementNodeId: "Y" };
     await inventory.stock.receive({ operationId: "binding-cargo", occurredAtEpochMs: time0 + 7, to: observed, amount: one });

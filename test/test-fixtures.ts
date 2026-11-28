@@ -73,6 +73,32 @@ export function clockAt(recordedAtEpochMs = time3): InventoryClock {
   };
 }
 
+/** Build a strongly typed canonical storage forwarder without segmented planning or commit methods. */
+export function canonicalForwardingStorage(
+  backing: InventoryDurableStorage
+): InventoryDurableStorage {
+  return {
+    guarantee: backing.guarantee,
+    readWorld: () => backing.readWorld(),
+    readOperation: (operationId) => backing.readOperation(operationId),
+    listApplyingOperations: (input) => backing.listApplyingOperations(input),
+    listApplyingMigrationManifests: (input) => backing.listApplyingMigrationManifests(input),
+    begin: (input) => backing.begin(input),
+    readMigrationManifest: (migrationId) => backing.readMigrationManifest(migrationId),
+    beginMigrationManifest: (input) => backing.beginMigrationManifest(input),
+    writeMigrationWorld: (migrationId) => backing.writeMigrationWorld(migrationId),
+    completeMigrationManifest: (migrationId) => backing.completeMigrationManifest(migrationId),
+    abortMigrationManifest: (migrationId) => backing.abortMigrationManifest(migrationId),
+    writeEvent: (operationId) => backing.writeEvent(operationId),
+    writeProjection: (operationId) => backing.writeProjection(operationId),
+    writeReservations: (operationId) => backing.writeReservations(operationId),
+    writeCounts: (operationId) => backing.writeCounts(operationId),
+    writeReceipt: (operationId) => backing.writeReceipt(operationId),
+    complete: (operationId) => backing.complete(operationId),
+    abort: (operationId) => backing.abort(operationId),
+  };
+}
+
 /** Build one façade over a caller-supplied or fresh durable reference adapter. */
 export function createTestInventory(
   storage: InventoryDurableStorage = createInMemoryInventoryDurableStorage(),

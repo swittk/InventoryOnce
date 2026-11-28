@@ -31,6 +31,7 @@ import {
   type InventoryMeasurementVector,
 } from "./measurements.js";
 import {
+  inventorySerialIdentity,
   inventoryStockPositionIdentity,
   normalizeInventoryStockPositionKey,
   type InventoryStockPosition,
@@ -50,7 +51,13 @@ import {
   inventoryStockPoolRowsFromProjection,
   prepareInventoryPolicyAllocationPool,
 } from "./picking.js";
-import { type InventoryPlacementState } from "./placement.js";
+import {
+  applyInventoryPlacementChanges,
+  inventoryPlacementAncestry,
+  inventoryPlacementParentNodeId,
+  type InventoryPlacementChange,
+  type InventoryPlacementState,
+} from "./placement.js";
 import { inventoryMeasurementChangeFitsStorage } from "./measurement-totals.js";
 import {
   findInventoryPositions,
@@ -59,7 +66,8 @@ import {
 import { InventoryReservationFeasibilityLimitError } from "./reservation-feasibility-limit.js";
 import {
   InventoryReservationFeasibilityStatus,
-  inspectInventoryReservationFeasibility,
+  inspectWorkingInventoryReservationFeasibility,
+  inventoryReservationIsActiveAt,
   inventoryReservationsAt,
   type InventoryReservation,
   type InventoryReservationBook,
@@ -428,10 +436,14 @@ function planInventoryFungibilityAllocationWithHolds({
   let unallocatedReservationsPresent = false;
   /** A selected member may require explicit lines if unheld stock cannot fill the request. */
   let selectedIndependentHold = false;
+  /** A transfer also needs to materialize its destination balance. */
+  const simulatesDestination = reservationEffect.kind === InventoryFungibilityReservationEffectKind.Transfer;
   /** One timed snapshot indexed by member revision for preparation and feasibility. */
   const claimsByRevision = new Map<string, InventoryReservation[]>();
+  /** Whether a transfer trial needs to account for claims scoped by placement ancestry. */
+  let protectsPlacementClaims = false;
   /** Defer claim reconstruction until a member actually needs preparation. */
-  let indexedClaims = false;
+  let timedClaims: readonly InventoryReservation[] | undefined;
 
   for (const member of definition.members) {
     const item = catalog.itemRevision(member.itemRevisionId);
@@ -455,15 +467,19 @@ function planInventoryFungibilityAllocationWithHolds({
           inventoryStockPositionMatchesNormalizedSelector(position.key, directSelector)
       )) continue;
     }
-    if (!indexedClaims) {
-      indexedClaims = true;
+    if (timedClaims === undefined) {
+      timedClaims = inventoryReservationsAt(world.reservations, reservationAtEpochMs);
       const memberRevisionIds = new Set<string>();
       for (const poolMember of definition.members) memberRevisionIds.add(poolMember.itemRevisionId);
-      for (const reservation of inventoryReservationsAt(world.reservations, reservationAtEpochMs)) {
-        if (!memberRevisionIds.has(reservation.itemRevisionId)) continue;
-        const claims = claimsByRevision.get(reservation.itemRevisionId);
-        if (claims === undefined) claimsByRevision.set(reservation.itemRevisionId, [reservation]);
-        else claims.push(reservation);
+      for (const reservation of timedClaims) {
+        if (memberRevisionIds.has(reservation.itemRevisionId)) {
+          const claims = claimsByRevision.get(reservation.itemRevisionId);
+          if (claims === undefined) claimsByRevision.set(reservation.itemRevisionId, [reservation]);
+          else claims.push(reservation);
+        }
+        protectsPlacementClaims ||= simulatesDestination && !allowAllocatedStock &&
+          reservation.selector.withinPlacementNodeIds !== undefined &&
+          inventoryReservationIsActiveAt(reservation, reservationAtEpochMs);
       }
     }
     const { candidateResult, deficitAdjusted } = prepareInventoryPolicyAllocationPool({
@@ -511,17 +527,17 @@ function planInventoryFungibilityAllocationWithHolds({
   }
 
   /** Cache claim shortage baselines by the revision sets tried during allocation. */
-  const earlierShortagesByRevisionSet = new Map<string, ReadonlyMap<string, Quantity>>();
+  const earlierShortagesByRevisionSet = new Map<string, ReadonlyMap<string, InventoryWorkingQuantity>>();
   /** Find shortages in the same revision scope, claim book, and authority time as the trial. */
   const readEarlierShortages = (
     itemRevisionIds: ReadonlySet<string>,
     book: InventoryReservationBook
-  ): ReadonlyMap<string, Quantity> => {
+  ): ReadonlyMap<string, InventoryWorkingQuantity> => {
     const revisionSetKey = JSON.stringify([...itemRevisionIds].sort());
     const cached = earlierShortagesByRevisionSet.get(revisionSetKey);
     if (cached !== undefined) return cached;
-    const earlierShortages = new Map<string, Quantity>();
-    const before = inspectInventoryReservationFeasibility({
+    const earlierShortages = new Map<string, InventoryWorkingQuantity>();
+    const before = inspectWorkingInventoryReservationFeasibility({
       catalog, projection: world.projection, book, atEpochMs: reservationAtEpochMs,
     });
     for (const group of before.groups) {
@@ -532,9 +548,7 @@ function planInventoryFungibilityAllocationWithHolds({
     return earlierShortages;
   };
   /** Track claims only when this plan needs to preserve their current capacity. */
-  const preservesClaims = !allowAllocatedStock && claimsByRevision.size > 0;
-  /** A transfer also needs to materialize its destination balance. */
-  const simulatesDestination = reservationEffect.kind === InventoryFungibilityReservationEffectKind.Transfer;
+  const preservesClaims = !allowAllocatedStock && (claimsByRevision.size > 0 || protectsPlacementClaims);
   /** Test a trial before publication, rejecting only expected exact storage-range failures. */
   const createAcceptAllocations = (allowMeasuredSplitForAdvisory: boolean) =>
     /** Keep legal source and destination balances and, when requested, existing claim capacity. */
@@ -543,7 +557,8 @@ function planInventoryFungibilityAllocationWithHolds({
         return preservesClaims || simulatesDestination
           ? fungibilityAllocationFitsProjection({
               catalog, world, reservationAtEpochMs, reservationEffect, allocations,
-              evidenceByPosition, claimsByRevision, readEarlierShortages, preservesClaims,
+              evidenceByPosition, claimsByRevision, timedClaims: timedClaims ?? [], readEarlierShortages, preservesClaims,
+              protectsPlacementClaims,
               allowMeasuredSplitForAdvisory,
             })
           : fungibilityIssueBalancesAreStorable({ catalog, allocations, evidenceByPosition });
@@ -812,13 +827,17 @@ interface FungibilityProjectionTrialInput {
   >;
   /** Claim rows indexed by exact member revision at the trial's reservation authority time. */
   readonly claimsByRevision: ReadonlyMap<string, readonly InventoryReservation[]>;
+  /** Same timed claim rows before filtering by member or affected ancestor. */
+  readonly timedClaims: readonly InventoryReservation[];
   /** Baseline at the same authority time and within the same changed revisions. */
   readonly readEarlierShortages: (
     itemRevisionIds: ReadonlySet<string>,
     book: InventoryReservationBook
-  ) => ReadonlyMap<string, Quantity>;
+  ) => ReadonlyMap<string, InventoryWorkingQuantity>;
   /** Whether to check claim capacity after the physical movement is found to be storable. */
   readonly preservesClaims: boolean;
+  /** Whether a carrier move can cross an active subtree claim's roots. */
+  readonly protectsPlacementClaims: boolean;
   /** Whether advisory increment counterfactuals may deduct primary quantity on unfixed measured splits when claims remain unaffected. */
   readonly allowMeasuredSplitForAdvisory?: boolean;
 }
@@ -832,8 +851,10 @@ function fungibilityAllocationFitsProjection({
   allocations,
   evidenceByPosition,
   claimsByRevision,
+  timedClaims,
   readEarlierShortages,
   preservesClaims,
+  protectsPlacementClaims,
   allowMeasuredSplitForAdvisory = false,
 }: FungibilityProjectionTrialInput): boolean {
   const positions = createFungibilitySparseRecordOverlay(
@@ -850,6 +871,8 @@ function fungibilityAllocationFitsProjection({
   );
   /** Only these revisions can gain or lose capacity in this allocation trial. */
   const changedItemRevisionIds = new Set<string>();
+  /** Direct edges derived from selected embodied carriers, without changing their contents' stock rows. */
+  const carrierChanges: InventoryPlacementChange[] = [];
   for (const allocation of allocations) {
     const identity = inventoryStockPositionIdentity(allocation.position);
     const evidence = evidenceByPosition.get(identity);
@@ -914,6 +937,23 @@ function fungibilityAllocationFitsProjection({
       };
     }
     if (destinationKey !== undefined) {
+      if (protectsPlacementClaims && current.key.serialId !== undefined) {
+        const nodeId = inventorySparseRecordValue(
+          world.projection.placementNodeIdByEmbodiedSerialIdentity,
+          inventorySerialIdentity(current.key.itemId, current.key.serialId),
+        );
+        const toParentNodeId = destinationKey.placementNodeId;
+        if (nodeId !== undefined && toParentNodeId !== undefined) {
+          const fromParentNodeId = inventoryPlacementParentNodeId(world.projection.placement, nodeId);
+          if (fromParentNodeId !== toParentNodeId) {
+            carrierChanges.push({
+              nodeId,
+              ...(fromParentNodeId === undefined ? {} : { fromParentNodeId }),
+              toParentNodeId,
+            });
+          }
+        }
+      }
       const destinationIdentity =
         inventoryStockPositionIdentity(destinationKey);
       const destination = positions[destinationIdentity];
@@ -950,18 +990,36 @@ function fungibilityAllocationFitsProjection({
     }
   }
   if (!preservesClaims) return true;
+  const placement = carrierChanges.length === 0
+    ? world.projection.placement
+    : applyFungibilityCarrierPlacementTrial(world.projection, carrierChanges);
+  if (placement !== world.projection.placement) {
+    addFungibilityPlacementClaimRevisions({
+      before: world.projection.placement, after: placement, carrierChanges,
+      timedClaims, reservationAtEpochMs, changedItemRevisionIds,
+    });
+  }
   const projection: InventoryProjectionState = {
     ...world.projection,
+    placement,
     positions,
     positionIdsByItemId,
     positionIdsByItemRevisionId,
     positionIdsByPlacementNodeId,
   };
-  /** Use the same resolved claim rows before and after, restricted to the stock revisions that moved. */
+  /** Use the same resolved claim rows before and after, limited to stock or ancestry affected by the move. */
   const reservations = createInventorySparseRecord<InventoryReservation>();
-  for (const revisionId of changedItemRevisionIds) {
-    for (const reservation of claimsByRevision.get(revisionId) ?? []) {
-      setInventorySparseRecordValue(reservations, reservation.reservationId, reservation);
+  if (carrierChanges.length === 0) {
+    for (const revisionId of changedItemRevisionIds) {
+      for (const reservation of claimsByRevision.get(revisionId) ?? []) {
+        setInventorySparseRecordValue(reservations, reservation.reservationId, reservation);
+      }
+    }
+  } else {
+    for (const reservation of timedClaims) {
+      if (changedItemRevisionIds.has(reservation.itemRevisionId)) {
+        setInventorySparseRecordValue(reservations, reservation.reservationId, reservation);
+      }
     }
   }
   const book: InventoryReservationBook = {
@@ -969,19 +1027,84 @@ function fungibilityAllocationFitsProjection({
     /** The rows already reflect their lifecycle history at the comparison time. */
     operations: createInventorySparseRecord(),
   };
-  const after = inspectInventoryReservationFeasibility({
+  const after = inspectWorkingInventoryReservationFeasibility({
     catalog, projection, book, atEpochMs: reservationAtEpochMs,
   });
   if (after.status === InventoryReservationFeasibilityStatus.Feasible) return true;
   const before = readEarlierShortages(changedItemRevisionIds, book);
   // Group membership is unchanged because the claim book and time stay fixed.
   for (const group of after.groups) {
-    if (group.shortage.amountMinor === 0) continue;
+    if (group.shortage.amountMinor === 0n) continue;
     const first = group.reservationIds[0];
     const earlier = first === undefined ? undefined : before.get(first);
-    if (earlier === undefined || compareQuantity(group.shortage, earlier) > 0) return false;
+    if (earlier === undefined || compareWorkingQuantities(group.shortage, earlier) > 0) return false;
   }
   return true;
+}
+
+/** Apply only the carrier edges to a private indexed placement trial. */
+function applyFungibilityCarrierPlacementTrial(
+  projection: InventoryProjectionState,
+  changes: readonly InventoryPlacementChange[],
+): InventoryPlacementState {
+  return applyInventoryPlacementChanges({
+    state: {
+      relationByNodeId: createFungibilitySparseRecordOverlay(projection.placement.relationByNodeId),
+      childNodeIdsByParentNodeId: createFungibilitySparseRecordOverlay(projection.placement.childNodeIdsByParentNodeId),
+    },
+    eventId: "fungibility-placement-trial",
+    changes,
+    mutatePrivateBatch: true,
+    /** Resolve the same parent placement policy used by the committed reducer. */
+    acceptsPlacement: (nodeId) => {
+      const parent = inventorySparseRecordValue(projection.placementNodes, nodeId);
+      return parent?.retiredByEventId === undefined && parent?.definition.acceptsPlacement !== false;
+    },
+  });
+}
+
+/** Exact placements and claims needed to identify which revision groups changed scope. */
+interface FungibilityPlacementClaimRevisionInput {
+  /** Published placement forest before the trial. */
+  readonly before: InventoryPlacementState;
+  /** Private placement forest after moving the selected carrier edges. */
+  readonly after: InventoryPlacementState;
+  /** Carrier edges changed by the trial. */
+  readonly carrierChanges: readonly InventoryPlacementChange[];
+  /** Timed claim rows for both member and cargo item revisions. */
+  readonly timedClaims: readonly InventoryReservation[];
+  /** Authority time for deciding which claims are still active. */
+  readonly reservationAtEpochMs: number;
+  /** Groups already affected by edited stock rows, extended by ancestry effects. */
+  readonly changedItemRevisionIds: Set<string>;
+}
+
+/** Find claim groups whose scoped ancestors change without walking or rewriting carrier contents. */
+function addFungibilityPlacementClaimRevisions({
+  before,
+  after,
+  carrierChanges,
+  timedClaims,
+  reservationAtEpochMs,
+  changedItemRevisionIds,
+}: FungibilityPlacementClaimRevisionInput): void {
+  const changedAncestors = new Set<string>();
+  for (const { nodeId } of carrierChanges) {
+    const earlier = new Set(inventoryPlacementAncestry(before, nodeId));
+    for (const ancestor of inventoryPlacementAncestry(after, nodeId)) {
+      if (!earlier.delete(ancestor)) changedAncestors.add(ancestor);
+    }
+    for (const ancestor of earlier) changedAncestors.add(ancestor);
+  }
+  if (changedAncestors.size === 0) return;
+  for (const reservation of timedClaims) {
+    if (!inventoryReservationIsActiveAt(reservation, reservationAtEpochMs)) continue;
+    for (const root of reservation.selector.withinPlacementNodeIds ?? []) {
+      if (!changedAncestors.has(root)) continue;
+      changedItemRevisionIds.add(reservation.itemRevisionId);
+      break;
+    }
+  }
 }
 
 /** Inputs for resolving exact or advisory-split measurements moved in a trial pick. */

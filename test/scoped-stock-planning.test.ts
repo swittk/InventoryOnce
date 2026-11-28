@@ -41,6 +41,7 @@ import { projectInventoryEvents } from "../src/projection.js";
 import { InMemoryInventorySegmentedPlacementStore } from "../src/segmented-placement.js";
 import { replayEffectiveStockAge } from "../src/stock-age.js";
 import {
+  canonicalForwardingStorage,
   clockAt,
   createTabletCatalog,
   createTestInventory,
@@ -105,32 +106,6 @@ function measuredItemCatalog(
   return defineInventoryCatalog({
     itemRevisions: [item], activeItemRevisionIds: { measured: item.revisionId },
   });
-}
-
-/** Build a strongly typed canonical storage forwarder without segmented planning or commit methods. */
-function canonicalForwardingStorage(
-  backing: InventoryDurableStorage
-): InventoryDurableStorage {
-  return {
-    guarantee: backing.guarantee,
-    readWorld: () => backing.readWorld(),
-    readOperation: (operationId) => backing.readOperation(operationId),
-    listApplyingOperations: (input) => backing.listApplyingOperations(input),
-    listApplyingMigrationManifests: (input) => backing.listApplyingMigrationManifests(input),
-    begin: (input) => backing.begin(input),
-    readMigrationManifest: (migrationId) => backing.readMigrationManifest(migrationId),
-    beginMigrationManifest: (input) => backing.beginMigrationManifest(input),
-    writeMigrationWorld: (migrationId) => backing.writeMigrationWorld(migrationId),
-    completeMigrationManifest: (migrationId) => backing.completeMigrationManifest(migrationId),
-    abortMigrationManifest: (migrationId) => backing.abortMigrationManifest(migrationId),
-    writeEvent: (operationId) => backing.writeEvent(operationId),
-    writeProjection: (operationId) => backing.writeProjection(operationId),
-    writeReservations: (operationId) => backing.writeReservations(operationId),
-    writeCounts: (operationId) => backing.writeCounts(operationId),
-    writeReceipt: (operationId) => backing.writeReceipt(operationId),
-    complete: (operationId) => backing.complete(operationId),
-    abort: (operationId) => backing.abort(operationId),
-  };
 }
 
 /** Prepare either segmented storage or a strongly typed canonical-only adapter. */
@@ -221,7 +196,26 @@ describe("indexed stock planning and availability", () => {
           const result = kind === "issue"
             ? await inventory.stock.issueByPolicy(command)
             : await inventory.stock.transferByPolicy({ ...command, toPlacementNodeId: "destination" });
-          expect(result.event.stockEffects.every((effect) => effect.position.lotId === expected)).toBe(true);
+          const volume = count === 1 ? "1.500000000000005" : "3.000000000000010";
+          const selectedPosition = expected === "new" ? young : old;
+          const debit = {
+            position: selectedPosition,
+            evidence: expect.objectContaining({ packageCount: String(count) }),
+            measurementsDelta: inventoryMeasurementVector({
+              axisId: "pieces", quantity: parseQuantity(`-${count}`, "piece"),
+            }, [{ axisId: "volume", quantity: parseQuantity(`-${volume}`, "L") }]),
+          };
+          const credit = {
+            position: { ...selectedPosition, placementNodeId: "destination" },
+            evidence: expect.objectContaining({ packageCount: String(count) }),
+            measurementsDelta: inventoryMeasurementVector({
+              axisId: "pieces", quantity: parseQuantity(String(count), "piece"),
+            }, [{ axisId: "volume", quantity: parseQuantity(volume, "L") }]),
+          };
+          expect(result.event.stockEffects).toHaveLength(kind === "issue" ? 1 : 2);
+          expect(result.event.stockEffects).toEqual(expect.arrayContaining(
+            (kind === "issue" ? [debit] : [debit, credit]).map((effect) => expect.objectContaining(effect)),
+          ));
           expect(result.event.unwitnessedStockMovements).toBeUndefined();
           if (!canonical && kind === "transfer") {
             const destinations = readPosition.mock.calls.map(([id]) => id).filter((id) => id.includes("destination"));

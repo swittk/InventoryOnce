@@ -185,8 +185,8 @@ describe("reservation consumption through an existing shortage", () => {
       allocations: [{ position: { ...loosePosition("u1"), itemRevisionId: "item-a-v2" },
         quantity: parseQuantity("1", "piece") }],
     });
-    // Count the real imported inspector, not a fake return or a wall-clock threshold.
-    const inspector = vi.spyOn(reservationSemantics, "inspectInventoryReservationFeasibility");
+    // Count the exact solver calls without substituting a fake result.
+    const inspector = vi.spyOn(reservationSemantics, "inspectWorkingInventoryReservationFeasibility");
     try {
       await inventory.reservations.consumeAllocated({
         reservationId: "c1", operationId: "consume-feasible:consume", occurredAtEpochMs: time2,

@@ -19,8 +19,9 @@ import {
 import { createInventoryHistoricalRepairEvent } from "../src/historical-repair.js";
 import { commitInventoryEvent } from "../src/events.js";
 import { createInventoryCorrectionEvent } from "../src/corrections.js";
-import { replayInventoryHistoricalScenario } from "../src/historical-replay.js";
+import { expandInventoryCountRepairAssertions, replayInventoryHistoricalScenario } from "../src/historical-replay.js";
 import {
+  canonicalForwardingStorage,
   createTabletCatalog,
   createTestInventory,
   loosePosition,
@@ -36,6 +37,36 @@ export const FORMAL_IMPLEMENTATION_TRACE_IDS = [
 ] as const;
 
 describe("late historical repair", () => {
+  it.each([
+    { canonical: false, policy: InventoryDeficitPolicy.Reject },
+    { canonical: true, policy: InventoryDeficitPolicy.Reject },
+    { canonical: false, policy: InventoryDeficitPolicy.Record },
+    { canonical: true, policy: InventoryDeficitPolicy.Record },
+  ])("uses late-recorded earlier stock after a same-time anchor ($canonical, $policy)", async ({ canonical, policy }) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, undefined, undefined, policy);
+    const source = loosePosition("funding");
+    const one = stockAmount("1", "piece");
+    const anchor = await inventory.stock.receive({
+      operationId: "same-time-anchor", occurredAtEpochMs: time1, to: loosePosition("anchor"), amount: one,
+    });
+    await inventory.stock.receive({
+      operationId: "late-recorded-funding", occurredAtEpochMs: time0, to: source, amount: one,
+    });
+    const repair: InventoryOnceHistoricalRepairInput = {
+      operationId: "same-time-anchored-issue", occurredAtEpochMs: time2, reason: "Backfill the funded issue.",
+      assertions: [{
+        assertionId: "issue", afterEventId: anchor.event.eventId,
+        /** Issue at the anchor's time with stock that physically arrived earlier. */
+        assert: (plans) => plans.issue({ occurredAtEpochMs: time1, from: source, amount: one }),
+      }],
+    };
+    expect(await inventory.stock.planHistorical(repair)).toMatchObject({ valid: true, impact: { deficits: [] } });
+    const recorded = await inventory.stock.recordHistorical(repair);
+    expect(recorded.event.historicalImpact?.deficits).toEqual([]);
+    expect(await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["funding"] })).toEqual([]);
+  });
+
   it("retains a settling transfer when correction omits its last positive source layer", async () => {
     const inventory = createTestInventory(undefined, undefined, undefined, InventoryDeficitPolicy.Record);
     const lotId = "SETTLING-LOT";
@@ -1517,9 +1548,8 @@ describe("late historical repair", () => {
     { canonical: false, relayed: false }, { canonical: true, relayed: false },
     { canonical: false, relayed: true }, { canonical: true, relayed: true },
   ])("uses backdated receipts before an unanchored issue (canonical: $canonical, relayed: $relayed)", async ({ canonical, relayed }) => {
-    const storage = canonical
-      ? createInMemoryInventoryDurableStorage({ failpoint: () => undefined })
-      : createInMemoryInventoryDurableStorage();
+    const backing = createInMemoryInventoryDurableStorage();
+    const storage = canonical ? canonicalForwardingStorage(backing) : backing;
     const inventory = createTestInventory(storage);
     const position = loosePosition("backdated-bin", { lotId: "BACKDATED" });
     const one = stockAmount("1", "piece");
@@ -2413,16 +2443,7 @@ describe("late historical repair", () => {
     "rejects omitting an embedded historical assertion whose effective event is still an active anchor (canonical=%s)",
     async (canonical) => {
       const backing = createInMemoryInventoryDurableStorage();
-      const storage = canonical
-        ? new Proxy(backing, {
-            /** Force canonical full-history loading and publication paths. */
-            get(target, property) {
-              if (property === "queryInventoryEventsByResourceKeys") return undefined;
-              const member = Reflect.get(target, property);
-              return typeof member === "function" ? member.bind(target) : member;
-            },
-          })
-        : backing;
+      const storage = canonical ? canonicalForwardingStorage(backing) : backing;
       const inventory = createTestInventory(storage);
       const one = stockAmount("1", "piece");
       const firstRepair = await inventory.stock.recordHistorical({
@@ -3625,7 +3646,7 @@ describe("late historical repair", () => {
           to: loosePosition(`barrier-a-bin-${policy}`),
           amount: stockAmount("1", "piece"),
         });
-        await barrierInventory.stock.receive({
+        const laterReceipt = await barrierInventory.stock.receive({
           operationId: `barrier-rx-t110-${policy}`,
           occurredAtEpochMs: time0 + 110,
           to: barrierX,
@@ -3670,6 +3691,12 @@ describe("late historical repair", () => {
         expect(barrierPlanned.impact.deficits).toEqual([]);
         const barrierRecorded = await barrierInventory.stock.recordHistorical(barrierBundle);
         expect(barrierRecorded.event.historicalImpact?.deficits).toEqual([]);
+        const retained = (await barrierInventory.read.events()).events;
+        const childIds = barrierRecorded.event.historicalRepair?.assertions.map(({ event }) => event.eventId);
+        if (childIds === undefined) throw new Error("Expected retained barrier assertions.");
+        const barrierIds = new Set([...childIds, laterReceipt.event.eventId]);
+        const order = expandInventoryCountRepairAssertions(retained).map(({ eventId }) => eventId);
+        expect(order.filter((eventId) => barrierIds.has(eventId))).toEqual([...childIds, laterReceipt.event.eventId]);
       }
 
       // Contrasting negative control: if the funding receipt is anchored after a future (t120) event B_late,
@@ -3851,6 +3878,7 @@ describe("late historical repair", () => {
         },
       ],
     });
+    expect(recorded.event.historicalRepair?.assertions[0]?.event.operationId).toBe(collidingOperationId);
     expect(recorded.event.historicalImpact?.deficits).toEqual([]);
     const placed = await inventory.read.positions({
       itemId: "item-a",

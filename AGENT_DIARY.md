@@ -2285,3 +2285,7 @@ A standalone policy preview checks the exact source balance left by each candida
 ## 2026-11-28 — exact remainder on the reserved measurement axis
 
 An exact claim freezes one axis even when the issue measures other axes separately. Loose stock now checks the reserved axis before admitting or binding the claim. Loose rows still use continuous flow when their aligned digits fit. Higher precision rows use the existing bounded split arithmetic, with the physical balance separate from the capacity after deficit attribution.
+
+## 2026-11-28 — physical anchor funding and carrier-scoped claims
+
+An explicit historical anchor preserves the tie order while earlier related ordinary facts still precede the assertion. A later receipt remains ineligible to fund an earlier serialized movement. Claim-protected pool transfers simulate the selected carrier's direct edge and compare claims on the affected ancestors, including cargo outside the pool. Ordinary recording can still move the carrier when no claim-preserving pick exists. Reservation consumption compares exact working shortages before any public quantity conversion, so an unstorable group total cannot prevent a claim from being consumed when surviving shortages do not increase.

@@ -1399,6 +1399,17 @@ describe("detached and missing stock whereabouts", () => {
       ],
     });
     expect(reclassified.event.stockEffects).toHaveLength(4);
+    const outputWeights = new Map<string, ReturnType<typeof parseQuantity>>();
+    for (const effect of reclassified.event.stockEffects) {
+      const lotId = effect.position.lotId;
+      const weight = effect.measurementsDelta.independent.find(({ axisId }) => axisId === "weight")?.quantity;
+      if (lotId !== undefined && weight !== undefined && weight.amountMinor > 0) outputWeights.set(lotId, weight);
+    }
+    expect(outputWeights).toEqual(new Map([
+      ["split-a", parseQuantity("9", "kg")],
+      ["split-b", parseQuantity("0.123456789012345", "kg")],
+      ["split-c", parseQuantity("0.876543210987655", "kg")],
+    ]));
   });
 
   it("retains explicit zero optional measurement presence across detached cohort reclassifyMany", async () => {

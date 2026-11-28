@@ -99,7 +99,40 @@ export * from "./usability.js";
 /** Exact finite-decimal quantity arithmetic. */
 export * from "./quantity.js";
 /** Broad scoped reservation state machine and feasibility solver. */
-export * from "./reservations.js";
+export {
+  allocateInventoryReservation,
+  assertInventoryReservationsFeasible,
+  createInventoryReservation,
+  emptyInventoryReservationBook,
+  expireInventoryReservation,
+  inspectInventoryReservationFeasibility,
+  inventoryReservationIsActiveAt,
+  inventoryReservationsAt,
+  InventoryReservationFeasibilityStatus,
+  InventoryReservationOperationKind,
+  InventoryReservationStatus,
+  markInventoryReservationConsumed,
+  MAXIMUM_RESERVATION_FEASIBILITY_EDGES,
+  MAXIMUM_RESERVATION_FEASIBILITY_POSITIONS,
+  MAXIMUM_RESERVATION_FEASIBILITY_RESERVATIONS,
+  MAXIMUM_RESERVATION_FEASIBILITY_STATES,
+  refineInventoryReservation,
+  releaseInventoryReservation,
+  type AllocateInventoryReservationInput,
+  type AssertInventoryReservationsFeasibleInput,
+  type CloseInventoryReservationInput,
+  type CreateInventoryReservationInput,
+  type InventoryReservation,
+  type InventoryReservationAllocation,
+  type InventoryReservationBook,
+  type InventoryReservationBookResult,
+  type InventoryReservationFeasibilityGroup,
+  type InventoryReservationFeasibilityReport,
+  type InventoryReservationOperation,
+  type MarkInventoryReservationConsumedInput,
+  type NewInventoryReservation,
+  type RefineInventoryReservationInput,
+} from "./reservations.js";
 /** Broad stock selector normalization/matching/subset rules. */
 export * from "./selectors.js";
 /** Generic direct-parent placement forest and topology helpers. */

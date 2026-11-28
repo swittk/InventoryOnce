@@ -630,7 +630,7 @@ function isEarlierHistoricalCorrection(
       isHistoricalSerialRemovalCorrection(event, destinationSerialIds));
 }
 
-/** Insert after an explicit anchor or between the earlier and later facts using the same resources. */
+/** Insert after an explicit anchor and earlier related facts, before later conflicting facts. */
 function insertHistoricalAssertion(
   target: InventoryHistoricalReplayEntry[],
   pending: InventoryPendingHistoricalAssertion,
@@ -706,6 +706,15 @@ function insertHistoricalAssertion(
       }
       // Occurrence-cut replay retains corrections as separate executable facts.
       if (isEarlierHistoricalCorrection(nextEntry.event, correctionBounds)) {
+        insertionIndex = scanIndex;
+        continue;
+      }
+      // An explicit anchor orders the tie. Stock recorded later can still have arrived earlier.
+      if (
+        nextEntry.event.kind !== InventoryEventKind.Correction &&
+        nextEntry.event.occurredAtEpochMs < occurredAt &&
+        eventSharesHistoricalDependency(nextEntry.event, dependencies)
+      ) {
         insertionIndex = scanIndex;
         continue;
       }

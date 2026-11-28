@@ -357,13 +357,53 @@ export function assertInventoryReservationsFeasible({
   );
 }
 
-/** Return exact group shortages instead of hiding physical loss behind a thrown feasibility check. */
+/** Materialize exact group feasibility for reads using the public stored-quantity contract. */
 export function inspectInventoryReservationFeasibility({
   catalog,
   projection,
   book,
   atEpochMs,
 }: AssertInventoryReservationsFeasibleInput): InventoryReservationFeasibilityReport {
+  const working = inspectWorkingInventoryReservationFeasibility({ catalog, projection, book, atEpochMs });
+  const groups: InventoryReservationFeasibilityGroup[] = [];
+  for (const group of working.groups) {
+    const shortage = materializeInventoryWorkingQuantity(group.shortage, "Reservation feasibility shortage");
+    groups.push({
+      itemId: group.itemId,
+      axisId: group.axisId,
+      reservationIds: group.reservationIds,
+      requested: materializeInventoryWorkingQuantity(group.requested, "Reservation feasibility requested quantity"),
+      fulfillable: materializeInventoryWorkingQuantity(group.fulfillable, "Reservation feasibility fulfillable quantity"),
+      shortage,
+    });
+  }
+  return { atEpochMs, status: working.status, groups };
+}
+
+/** Feasibility group used for exact internal comparisons before public quantity materialization. */
+export interface InventoryWorkingReservationFeasibilityGroup extends Omit<
+  InventoryReservationFeasibilityGroup, "requested" | "fulfillable" | "shortage"
+> {
+  /** Exact total claim demand. */
+  readonly requested: InventoryWorkingQuantity;
+  /** Exact simultaneous fulfillment capacity. */
+  readonly fulfillable: InventoryWorkingQuantity;
+  /** Exact unmet demand used by operation planners. */
+  readonly shortage: InventoryWorkingQuantity;
+}
+
+/** Evaluate claim feasibility in working digits even when a group total cannot fit a public quantity. */
+export function inspectWorkingInventoryReservationFeasibility({
+  catalog,
+  projection,
+  book,
+  atEpochMs,
+}: AssertInventoryReservationsFeasibleInput): {
+  /** Whether every competing group is fully covered. */
+  readonly status: InventoryReservationFeasibilityStatus;
+  /** Exact groups before conversion for read-side callers. */
+  readonly groups: readonly InventoryWorkingReservationFeasibilityGroup[];
+} {
   assertInventoryEpochMilliseconds(atEpochMs, "reservation feasibility time");
   const activeReservations: InventoryReservation[] = [];
   for (const reservation of inventoryReservationsAt(book, atEpochMs)) {
@@ -372,7 +412,7 @@ export function inspectInventoryReservationFeasibility({
     }
   }
   const groups = groupReservationsByCompetingAxis(catalog, activeReservations);
-  const results: InventoryReservationFeasibilityGroup[] = [];
+  const results: InventoryWorkingReservationFeasibilityGroup[] = [];
   let status = InventoryReservationFeasibilityStatus.Feasible;
   for (const reservations of groups.values()) {
     const first = reservations[0];
@@ -385,12 +425,12 @@ export function inspectInventoryReservationFeasibility({
       reservations,
       atEpochMs
     );
-    const shortage = materializeInventoryWorkingQuantity({
+    const shortage = {
       amountMinor: feasibility.requestedMinor - feasibility.fulfillableMinor,
       decimals: feasibility.decimals,
       unit: axis.unit,
-    }, "Reservation feasibility shortage");
-    if (shortage.amountMinor > 0) {
+    };
+    if (shortage.amountMinor > 0n) {
       status = InventoryReservationFeasibilityStatus.Shortage;
     }
     const reservationIds: string[] = [];
@@ -401,21 +441,21 @@ export function inspectInventoryReservationFeasibility({
       itemId: item.itemId,
       axisId: axis.axisId,
       reservationIds,
-      requested: materializeInventoryWorkingQuantity({
+      requested: {
         amountMinor: feasibility.requestedMinor,
         decimals: feasibility.decimals,
         unit: axis.unit,
-      }, "Reservation feasibility requested quantity"),
-      fulfillable: materializeInventoryWorkingQuantity({
+      },
+      fulfillable: {
         amountMinor: feasibility.fulfillableMinor,
         decimals: feasibility.decimals,
         unit: axis.unit,
-      }, "Reservation feasibility fulfillable quantity"),
+      },
       shortage,
     });
   }
   results.sort(compareReservationFeasibilityGroup);
-  return { atEpochMs, status, groups: results };
+  return { status, groups: results };
 }
 
 /** Rebuild every reservation row as it existed at one lifecycle occurrence time. */
@@ -2820,10 +2860,10 @@ function compareFeasibilityPosition(
   return compareInventoryIdentityText(left.identity, right.identity);
 }
 
-/** Sort read-side feasibility groups by stable item/axis/unit identity. */
+/** Sort feasibility groups by stable item/axis/unit identity. */
 function compareReservationFeasibilityGroup(
-  left: InventoryReservationFeasibilityGroup,
-  right: InventoryReservationFeasibilityGroup
+  left: InventoryWorkingReservationFeasibilityGroup,
+  right: InventoryWorkingReservationFeasibilityGroup
 ): number {
   return compareInventoryIdentityText([left.itemId, left.axisId, left.requested.unit]
     .join("|"), [right.itemId, right.axisId, right.requested.unit].join("|"));
