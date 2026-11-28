@@ -438,6 +438,9 @@ function planInventoryFungibilityAllocationWithHolds({
   let selectedIndependentHold = false;
   /** A transfer also needs to materialize its destination balance. */
   const simulatesDestination = reservationEffect.kind === InventoryFungibilityReservationEffectKind.Transfer;
+  const toPlacementNodeId = reservationEffect.toPlacementNodeId;
+  /** Resolve the destination's ancestors once if the pool can move an embodied node. */
+  let transferDestinationAncestors: ReadonlySet<string> | undefined;
   /** One timed snapshot indexed by member revision for preparation and feasibility. */
   const claimsByRevision = new Map<string, InventoryReservation[]>();
   /** Whether a transfer trial needs to account for claims scoped by placement ancestry. */
@@ -498,9 +501,24 @@ function planInventoryFungibilityAllocationWithHolds({
       unallocatedReservationsPresent ||
       candidateResult.unallocatedReservationsPresent;
     selectedIndependentHold ||= candidateResult.selectedIndependentHold;
-    memberStock.push({ member, candidates: deficitAdjusted.candidates });
+    /** Carrier rows that cannot move to this destination, even for an unprotected recording. */
+    let cyclicCarrierCandidates: Set<FungibilityMemberStock["candidates"][number]> | undefined;
     // Convert each eligible row separately. The sum is needed only by the common-basis allocator.
     for (const source of deficitAdjusted.candidates) {
+      if (toPlacementNodeId !== undefined && source.position.serialId !== undefined) {
+        const carrierNodeId = inventorySparseRecordValue(
+          world.projection.placementNodeIdByEmbodiedSerialIdentity,
+          inventorySerialIdentity(source.position.itemId, source.position.serialId),
+        );
+        if (carrierNodeId !== undefined) {
+          transferDestinationAncestors ??= new Set(inventoryPlacementAncestry(world.projection.placement, toPlacementNodeId));
+          // The stock still backs claims where it sits, but this transfer cannot move it into its own subtree.
+          if (transferDestinationAncestors.has(carrierNodeId)) {
+            (cyclicCarrierCandidates ??= new Set()).add(source);
+            continue;
+          }
+        }
+      }
       const identity = inventoryStockPositionIdentity(source.position);
       const position = world.projection.positions[identity];
       if (position === undefined) {
@@ -524,6 +542,16 @@ function planInventoryFungibilityAllocationWithHolds({
       });
       discardedIncrementCapacity ||= discardedCapacity;
     }
+    const excluded = cyclicCarrierCandidates;
+    memberStock.push({
+      member,
+      candidates: excluded === undefined
+        ? deficitAdjusted.candidates
+        : deficitAdjusted.candidates.filter(
+            /** Exclude physically impossible transfer rows from raw-capacity diagnostics too. */
+            (source) => !excluded.has(source),
+          ),
+    });
   }
 
   /** Cache claim shortage baselines by the revision sets tried during allocation. */

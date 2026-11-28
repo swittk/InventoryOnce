@@ -3,8 +3,8 @@
     "authorityMethods": 14,
     "callAndConstructSignatures": 632,
     "classMethods": 115,
-    "compilerCallGraphCallables": 4793,
-    "compilerCallGraphEdges": 14323,
+    "compilerCallGraphCallables": 4794,
+    "compilerCallGraphEdges": 14329,
     "compilerCallGraphTestRoots": 62,
     "compilerCallGraphUnresolvedApis": 0,
     "compilerCallGraphWitnessedApis": 632,
@@ -19777,7 +19777,7 @@
           "path": "src/facade.ts"
         },
         {
-          "occurrences": 77,
+          "occurrences": 80,
           "path": "src/fungibility.ts"
         },
         {
@@ -40055,7 +40055,7 @@
           "path": "src/facade.ts"
         },
         {
-          "occurrences": 3,
+          "occurrences": 4,
           "path": "src/fungibility.ts"
         },
         {
@@ -41978,7 +41978,7 @@
           "path": "src/facade.ts"
         },
         {
-          "occurrences": 2,
+          "occurrences": 3,
           "path": "src/fungibility.ts"
         },
         {
@@ -77681,7 +77681,7 @@
           "path": "src/facade.ts"
         },
         {
-          "occurrences": 8,
+          "occurrences": 10,
           "path": "src/fungibility.ts"
         },
         {
@@ -78967,7 +78967,7 @@
           "path": "src/facade.ts"
         },
         {
-          "occurrences": 2,
+          "occurrences": 5,
           "path": "src/fungibility.ts"
         },
         {
@@ -83647,7 +83647,7 @@
           "path": "src/facade.ts"
         },
         {
-          "occurrences": 26,
+          "occurrences": 28,
           "path": "src/fungibility.ts"
         },
         {
@@ -94183,7 +94183,7 @@
           "path": "src/facade.ts"
         },
         {
-          "occurrences": 8,
+          "occurrences": 10,
           "path": "src/fungibility.ts"
         },
         {

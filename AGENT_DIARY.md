@@ -2289,3 +2289,7 @@ An exact claim freezes one axis even when the issue measures other axes separate
 ## 2026-11-28 — physical anchor funding and carrier-scoped claims
 
 An explicit historical anchor preserves the tie order while earlier related ordinary facts still precede the assertion. A later receipt remains ineligible to fund an earlier serialized movement. Claim-protected pool transfers simulate the selected carrier's direct edge and compare claims on the affected ancestors, including cargo outside the pool. Ordinary recording can still move the carrier when no claim-preserving pick exists. Reservation consumption compares exact working shortages before any public quantity conversion, so an unstorable group total cannot prevent a claim from being consumed when surviving shortages do not increase.
+
+## 2026-11-28 — carrier transfer eligibility
+
+A pool transfer can target a node inside a carrier while moving different stock into it. The allocator excludes the carrier itself from that move before searching. Its contents and contribution to claim feasibility stay in place. Once a transfer encounters an embodied candidate, it reuses the destination's ancestor set for the remaining candidates.

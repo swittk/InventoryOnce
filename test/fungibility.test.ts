@@ -1724,7 +1724,13 @@ describe("derived pool summaries and exact member movements", () => {
     { canonical: true, scope: "leaving", selected: "new-brand" },
     { canonical: false, scope: "retained", selected: "old-brand" },
     { canonical: true, scope: "physical-fallback", selected: "old-brand" },
-  ])("accounts for cargo outside the pool in a carrier transfer ($canonical, $scope)", async ({ canonical, scope, selected }) => {
+    { canonical: false, scope: "self", selected: "new-brand" },
+    { canonical: true, scope: "self", selected: "new-brand" },
+    { canonical: false, scope: "bare-descendant", selected: "new-brand" },
+    { canonical: true, scope: "bare-descendant", selected: "new-brand" },
+    { canonical: false, scope: "only-carrier", selected: undefined },
+    { canonical: true, scope: "only-carrier", selected: undefined },
+  ])("plans physically possible carrier transfers and accounts for cargo claims ($canonical, $scope)", async ({ canonical, scope, selected }) => {
     const originalCatalog = fungibilityCatalog();
     const cargo = defineScalarInventoryItem({ itemId: "cargo", revisionId: "cargo-v1", axisId: "pieces", unit: "piece" });
     const catalog = extendInventoryCatalog({
@@ -1744,30 +1750,45 @@ describe("derived pool summaries and exact member movements", () => {
     await inventory.stock.receive({
       operationId: "cargo", occurredAtEpochMs: time0 + 2, to: { itemId: cargo.itemId, placementNodeId: "CART" }, amount: one,
     });
-    if (scope !== "physical-fallback") {
+    const toPlacementNodeId = scope === "self" || scope === "only-carrier"
+      ? "CART" : scope === "bare-descendant" ? "DRAWER" : "room";
+    if (scope === "bare-descendant") {
+      await inventory.placement.move({
+        operationId: "place-drawer", occurredAtEpochMs: time0 + 2, nodeId: "DRAWER", into: "CART",
+      });
+    }
+    if (scope !== "physical-fallback" && scope !== "only-carrier") {
       await inventory.stock.receive({
         operationId: "substitute", occurredAtEpochMs: time0 + 3, to: { itemId: "new-brand", placementNodeId: "store" }, amount: one,
       });
     }
-    await inventory.reservations.reserve({
-      operationId: "hold-cargo", reservationId: "cargo", itemRevisionId: cargo.revisionId,
-      selector: { itemId: cargo.itemId, withinPlacementNodeIds: scope === "retained" ? ["store", "room"] : ["store"] },
-      requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
-    });
+    if (scope !== "bare-descendant" && scope !== "only-carrier") {
+      await inventory.reservations.reserve({
+        operationId: "hold-cargo", reservationId: "cargo", itemRevisionId: cargo.revisionId,
+        selector: { itemId: cargo.itemId, withinPlacementNodeIds: scope === "retained" ? ["store", "room"] : ["store"] },
+        requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+      });
+    }
     const request = {
       fungibilityRevisionId: "brand-pool-v1", requested: parseQuantity("1", "dose-equivalent"),
       method: InventoryAllocationMethod.Fifo, scope: { placementNodeIds: ["store"] },
     };
     const plan = await inventory.fungibility.plan({
       ...request, atEpochMs: time2,
-      reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Transfer, toPlacementNodeId: "room" },
+      reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Transfer, toPlacementNodeId },
     });
-    expect(plan.lines.map(({ position }) => position.itemId)).toEqual(scope === "physical-fallback" ? [] : [selected]);
-    const moved = await inventory.fungibility.transfer({
-      ...request, operationId: "move", occurredAtEpochMs: time2, toPlacementNodeId: "room",
-    });
+    expect(plan.lines.map(({ position }) => position.itemId)).toEqual(scope === "physical-fallback" || selected === undefined ? [] : [selected]);
+    const command = { ...request, operationId: "move", occurredAtEpochMs: time2, toPlacementNodeId };
+    if (selected === undefined) {
+      expect(plan.shortfall).toEqual(request.requested);
+      await expect(inventory.fungibility.transfer(command)).rejects.toThrow("insufficient eligible stock");
+      expect(await backing.readOperation("move")).toBeUndefined();
+      return;
+    }
+    const moved = await inventory.fungibility.transfer(command);
     expect(moved.event.stockEffects.map(({ position }) => position.itemId)).toEqual([selected, selected]);
-    expect(await inventory.read.placementAncestry("CART")).toEqual(["CART", selected === "old-brand" ? "room" : "store"]);
+    expect(await inventory.fungibility.transfer(command)).toEqual({ ...moved, replayed: true });
+    expect(await inventory.read.placementAncestry("CART")).toEqual(["CART", selected === "old-brand" ? toPlacementNodeId : "store"]);
     expect((await inventory.read.reservationFeasibility()).status).toBe(
       scope === "physical-fallback" ? InventoryReservationFeasibilityStatus.Shortage : InventoryReservationFeasibilityStatus.Feasible,
     );
