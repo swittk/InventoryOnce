@@ -582,7 +582,7 @@ export interface InventorySegmentedStockHead {
 
 /** An indexed read of one exact revision's complete requested physical pools. */
 export interface ReadInventorySegmentedStockPoolInput {
-  /** Broadened selector covering every signed row in the requested pools. */
+  /** Broadened selector for every signed row in the pools of the one itemRevisionId. */
   readonly selector: InventoryStockSelector;
   /** Exact retained item revision addressed by the pool selector. */
   readonly itemRevisionId: string;

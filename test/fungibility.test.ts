@@ -310,6 +310,48 @@ describe("revision-frozen mutual-fungibility catalogue", () => {
 });
 
 describe("derived pool summaries and exact member movements", () => {
+  it.each([false, true])("keeps a nonempty carrier eligible for transfer and skips it for scrap (canonical=%s)", async (canonical) => {
+    for (const contents of ["stock", "child", "empty"] as const) {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createInventoryOnce({
+        catalog: fungibilityCatalog(), storage: canonical ? canonicalForwardingStorage(backing) : backing, clock: clockAt(time3),
+      });
+      const one = stockAmount("1", "piece");
+      for (const [serialId, occurredAtEpochMs] of [["older", time0], ["newer", time1]] as const) {
+        await inventory.stock.receive({
+          operationId: `receive-${serialId}`, occurredAtEpochMs,
+          to: { itemId: "old-brand", placementNodeId: "store", serialId }, amount: one,
+        });
+        await inventory.placement.define({
+          operationId: `define-${serialId}`, occurredAtEpochMs: occurredAtEpochMs + 1, nodeId: serialId,
+          placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "old-brand", serialId } },
+        });
+      }
+      if (contents === "stock") {
+        await inventory.stock.receive({
+          operationId: "receive-cargo", occurredAtEpochMs: time1 + 2,
+          to: { itemId: "new-brand", placementNodeId: "older" }, amount: one,
+        });
+      }
+      if (contents === "child") {
+        await inventory.placement.move({ operationId: "move-child", occurredAtEpochMs: time1 + 2, nodeId: "child", into: "older" });
+      }
+      const request = {
+        fungibilityRevisionId: "brand-pool-v1", requested: parseQuantity("1", "dose-equivalent"),
+        method: InventoryAllocationMethod.Fifo, scope: { placementNodeIds: ["store"] },
+      };
+      const transfer = await inventory.fungibility.plan({
+        ...request, atEpochMs: time2,
+        reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Transfer, toPlacementNodeId: "room" },
+      });
+      expect(transfer.lines.map(({ position }) => position.serialId)).toEqual(["older"]);
+      const scrap = await inventory.fungibility.scrap({
+        ...request, operationId: "scrap-carrier", occurredAtEpochMs: time2, reason: "Discard a damaged carrier.",
+      });
+      expect(scrap.event.stockEffects.map(({ position }) => position.serialId)).toEqual([contents === "empty" ? "older" : "newer"]);
+    }
+  });
+
   it.each([
     { canonical: false, deficitPolicy: InventoryDeficitPolicy.Reject, debtPieces: "1" },
     { canonical: true, deficitPolicy: InventoryDeficitPolicy.Reject, debtPieces: "1" },
@@ -1030,6 +1072,10 @@ describe("derived pool summaries and exact member movements", () => {
     await inventory.stock.receive({
       operationId: "receive-second-three-piece-box", occurredAtEpochMs: time1,
       to: { itemId: older.itemId, placementNodeId: "store" }, amount: packageAmount(1, pack.revisionId),
+    });
+    expect(await inventory.fungibility.plan({ ...plan, requested: wantOne })).toMatchObject({
+      lines: [{ itemRevisionId: newer.revisionId, memberQuantity: parseQuantity("2", "piece") }],
+      shortfall: parseQuantity("0", "equivalent"), incrementBlockedStock: true,
     });
     expect(await inventory.fungibility.plan({ ...plan, requested: parseQuantity("3", "equivalent") })).toMatchObject({
       lines: [{ amount: packageAmount(2, pack.revisionId), memberQuantity: parseQuantity("6", "piece") }],
@@ -1897,7 +1943,7 @@ describe("derived pool summaries and exact member movements", () => {
     });
     const selected = hasSubstitute && !allowExpiredStock ? "new-brand" : "old-brand";
     expect(preview.lines.map(({ position }) => position.itemId)).toEqual(hasSubstitute ? [selected] : []);
-    expect(preview.shortfall.amountMinor).toBe(hasSubstitute ? 0 : 1);
+    expect(preview.shortfall).toEqual(hasSubstitute ? parseQuantity("0", "dose-equivalent") : request.requested);
     const moved = await inventory.fungibility.transfer({
       ...request, operationId: "move", occurredAtEpochMs: time2, toPlacementNodeId: "room",
     });

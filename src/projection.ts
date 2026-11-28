@@ -52,6 +52,7 @@ import {
   type InventoryPlacementChange,
   type InventoryPlacementState,
 } from "./placement.js";
+import { inventoryPlacementHasContents } from "./placement-contents.js";
 import {
   compareQuantity,
   parseQuantity,
@@ -1525,15 +1526,7 @@ function reconcileInventoryPlacementEmbodiments({
           `Placement node '${nodeId}' cannot be embodied without one live serialized resource.`
         );
       }
-      const directPositionIds =
-        inventorySparseRecordValue(positionIdsByPlacementNodeId, nodeId) ?? [];
-      // Recorded negative positions are contents too; the index holds every live row.
-      const childNodeIds =
-        inventorySparseRecordValue(
-          nextPlacement.childNodeIdsByParentNodeId,
-          nodeId
-        ) ?? [];
-      if (directPositionIds.length > 0 || childNodeIds.length > 0) {
+      if (inventoryPlacementHasContents(nextPlacement, positionIdsByPlacementNodeId, nodeId)) {
         throw new Error(
           `Embodied placement node '${nodeId}' must be empty before its unique resource can leave or become generic.`
         );
@@ -2142,12 +2135,12 @@ function countPlacementDependencies(
     }
   }
 
-  /** Retain all current live descendants and their defining edges when a detached node re-enters roots. */
+  /** Retain current descendant edges when their subtree enters roots. The entering edge is retained by the move. */
   function retainDescendants(startNodeId: string): void {
     const pending = [startNodeId];
     const seen = new Set<string>([startNodeId]);
     for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
-      retainNodeEdge(current);
+      if (current !== startNodeId) retainNodeEdge(current);
       for (const childId of childrenByParent.get(current) ?? []) {
         if (seen.has(childId)) continue;
         seen.add(childId);

@@ -60,6 +60,7 @@ import {
   type InventoryPlacementChange,
   type InventoryPlacementState,
 } from "./placement.js";
+import { inventoryPlacementHasContents } from "./placement-contents.js";
 import { inventoryMeasurementChangeFitsStorage } from "./measurement-totals.js";
 import {
   findInventoryPositions,
@@ -441,6 +442,8 @@ function planInventoryFungibilityAllocationWithHolds({
   let expiredStockWasExcluded = false;
   // Remember whether any member was blocked by intact package or serial increments.
   let incrementBlockedStock = false;
+  /** Earliest row whose physical increment could displace a later completed pick. */
+  let firstIndivisibleSource: InventoryWorkingAllocationCandidate | undefined;
   /** Member stock left over after enforcing the combined pool and physical increments. */
   let discardedIncrementCapacity = false;
   /** Reuse the scoped member capacity only if a shortfall needs an increment diagnosis. */
@@ -456,20 +459,22 @@ function planInventoryFungibilityAllocationWithHolds({
   let transferDestinationAncestors: ReadonlySet<string> | undefined;
   /** Claim revisions that might lose usable cargo at this transfer's destination. */
   const expirySensitiveClaimRevisions = new Set<string>();
-  /** A transfer cannot move its selected carrier into the carrier's own subtree. */
-  const canTransferPosition = toPlacementNodeId === undefined
-    ? undefined
-    : /** Check the carrier's identity against the destination's ancestors. */
-      (position: InventoryStockPositionKey): boolean => {
-        if (position.serialId === undefined) return true;
-        const carrierNodeId = inventorySparseRecordValue(
-          world.projection.placementNodeIdByEmbodiedSerialIdentity,
-          inventorySerialIdentity(position.itemId, position.serialId),
-        );
-        if (carrierNodeId === undefined) return true;
-        transferDestinationAncestors ??= new Set(inventoryPlacementAncestry(world.projection.placement, toPlacementNodeId));
-        return !transferDestinationAncestors.has(carrierNodeId);
-      };
+  /** A carrier can leave only empty, or move with its contents to a legal destination. */
+  const canSelectPosition = (position: InventoryStockPositionKey): boolean => {
+    if (position.serialId === undefined) return true;
+    const carrierNodeId = inventorySparseRecordValue(
+      world.projection.placementNodeIdByEmbodiedSerialIdentity,
+      inventorySerialIdentity(position.itemId, position.serialId),
+    );
+    if (carrierNodeId === undefined) return true;
+    if (toPlacementNodeId === undefined) {
+      return !inventoryPlacementHasContents(
+        world.projection.placement, world.projection.positionIdsByPlacementNodeId, carrierNodeId
+      );
+    }
+    transferDestinationAncestors ??= new Set(inventoryPlacementAncestry(world.projection.placement, toPlacementNodeId));
+    return !transferDestinationAncestors.has(carrierNodeId);
+  };
   /** One timed snapshot indexed by member revision for preparation and feasibility. */
   const claimsByRevision = new Map<string, InventoryReservation[]>();
   /** Whether a transfer trial needs to account for claims affected by placement ancestry. */
@@ -539,7 +544,7 @@ function planInventoryFungibilityAllocationWithHolds({
       reservationAtEpochMs,
       allowExpiredLots,
       allowAllocatedStock,
-      ...(canTransferPosition === undefined ? {} : { canSelectPosition: canTransferPosition }),
+      canSelectPosition,
     });
     expiredStockWasExcluded =
       expiredStockWasExcluded || deficitAdjusted.expiredStockWasExcluded;
@@ -562,6 +567,7 @@ function planInventoryFungibilityAllocationWithHolds({
       const capacity = inventoryAllocationCandidateCapacity(source);
       incrementBlockedStock ||= capacity.incrementBlockedStock;
       if (capacity.quantity.amountMinor === 0) continue;
+      const previousCandidateCount = candidates.length;
       const discardedCapacity = addFungibilityCandidate({
         catalog,
         position,
@@ -571,6 +577,10 @@ function planInventoryFungibilityAllocationWithHolds({
         memberAvailable: capacity.quantity,
         candidates,
       });
+      if (source.allocationIncrement !== undefined && candidates.length > previousCandidateCount &&
+          (firstIndivisibleSource === undefined || compareWorkingAllocationCandidates(source, firstIndivisibleSource, method) < 0)) {
+        firstIndivisibleSource = source;
+      }
       discardedIncrementCapacity ||= discardedCapacity;
     }
   }
@@ -598,20 +608,23 @@ function planInventoryFungibilityAllocationWithHolds({
   };
   /** Track claims only when this plan needs to preserve their current capacity. */
   const preservesClaims = !allowAllocatedStock && (claimsByRevision.size > 0 || protectsPlacementClaims);
+  /** Only a physically valid exact pick can establish that claims prevented allocation. */
+  let exactPickRejectedByClaims = false;
   /** Test a trial before publication, rejecting only expected exact storage-range failures. */
   const createAcceptAllocations = (allowMeasuredSplitForAdvisory: boolean) =>
     /** Keep legal source and destination balances and, when requested, existing claim capacity. */
     (allocations: readonly InventoryAllocation[]): boolean => {
       try {
-        return preservesClaims || simulatesDestination
-          ? fungibilityAllocationFitsProjection({
-              catalog, world, reservationAtEpochMs, reservationEffect, deficitPolicy, allocations,
-              evidenceByPosition, claimsByRevision, timedClaims: timedClaims ?? [], readEarlierShortages, preservesClaims,
-              protectsPlacementClaims,
-              expirySensitiveClaimRevisions,
-              allowMeasuredSplitForAdvisory,
-            })
-          : fungibilityIssueBalancesAreStorable({ catalog, allocations, evidenceByPosition });
+        if (!preservesClaims && !simulatesDestination) {
+          return fungibilityIssueBalancesAreStorable({ catalog, allocations, evidenceByPosition });
+        }
+        const fit = fungibilityAllocationFitsProjection({
+          catalog, world, reservationAtEpochMs, reservationEffect, deficitPolicy, allocations,
+          evidenceByPosition, claimsByRevision, timedClaims: timedClaims ?? [], readEarlierShortages, preservesClaims,
+          protectsPlacementClaims, expirySensitiveClaimRevisions, allowMeasuredSplitForAdvisory,
+        });
+        if (!allowMeasuredSplitForAdvisory && fit === "claims-blocked") exactPickRejectedByClaims = true;
+        return fit === "fits";
       } catch (error) {
         if (error instanceof InventoryQuantityRepresentationError) return false;
         throw error;
@@ -666,15 +679,24 @@ function planInventoryFungibilityAllocationWithHolds({
   const completedDiagnostic = {
     requested, method, atEpochMs, memberStock, candidates,
     allocations: allocated.allocations, acceptAllocations,
-    unallocatedReservationsPresent,
+    honorsBroadClaims: preservesClaims && unallocatedReservationsPresent,
   };
+  /** A full-capacity indivisible row can still force the legal pick to a later row. */
+  const lastAllocation = allocated.allocations.at(-1);
+  const lastSource = firstIndivisibleSource === undefined || lastAllocation === undefined
+    ? undefined
+    : evidenceByPosition.get(inventoryStockPositionIdentity(lastAllocation.position))?.source;
+  const anIndivisibleSourceCouldDisplace =
+    firstIndivisibleSource !== undefined && lastSource !== undefined &&
+    compareWorkingAllocationCandidates(firstIndivisibleSource, lastSource, method) < 0;
   const incrementBlockage = allocated.shortfall.amountMinor === 0
     ? allocated.incrementBlockedStock ||
       (discardedIncrementCapacity && discardedCapacityImprovesFungibilityPlan(completedDiagnostic)) ||
-      (incrementBlockedStock && discardedCapacityImprovesFungibilityPlan({
+      ((incrementBlockedStock || anIndivisibleSourceCouldDisplace) && discardedCapacityImprovesFungibilityPlan({
         ...completedDiagnostic,
         acceptAllocations: acceptAdvisoryAllocations,
         checkPhysicalIncrements: true,
+        requireSkippedWholeRow: !incrementBlockedStock,
       }))
     : (incrementBlockedStock || allocated.incrementBlockedStock || discardedIncrementCapacity) &&
       !allocated.allocationConstraintBlockedStock &&
@@ -687,8 +709,7 @@ function planInventoryFungibilityAllocationWithHolds({
     shortfall: allocated.shortfall,
     expiredStockWasExcluded,
     incrementBlockedStock: incrementBlockage,
-    allocationConstraintBlockedStock:
-      allocated.allocationConstraintBlockedStock,
+    allocationConstraintBlockedStock: allocated.allocationConstraintBlockedStock && exactPickRejectedByClaims,
     unallocatedReservationsPresent,
   };
 }
@@ -718,15 +739,17 @@ interface FungibilityIncrementDiagnosticInput {
   /** The original claim-preservation condition. */
   readonly acceptAllocations: (allocations: readonly InventoryAllocation[]) => boolean;
   /** Whether any unallocated broad claim requires running the full claim predicate during diagnostic trials. */
-  readonly unallocatedReservationsPresent: boolean;
+  readonly honorsBroadClaims: boolean;
   /** Whether to also test relaxing row-local indivisible remainders when earlier rows were blocked. */
   readonly checkPhysicalIncrements?: boolean;
+  /** A complete pick with no discarded capacity needs a provably skipped whole candidate. */
+  readonly requireSkippedWholeRow?: boolean;
 }
 
 /** Prove that a discarded fraction admits an earlier complete plan in policy order. */
 function discardedCapacityImprovesFungibilityPlan({
   requested, method, atEpochMs, memberStock, candidates, allocations, acceptAllocations,
-  unallocatedReservationsPresent, checkPhysicalIncrements = false,
+  honorsBroadClaims, checkPhysicalIncrements = false, requireSkippedWholeRow = false,
 }: FungibilityIncrementDiagnosticInput): boolean {
   const last = allocations.at(-1);
   if (last === undefined) return false;
@@ -735,21 +758,31 @@ function discardedCapacityImprovesFungibilityPlan({
   for (const candidate of candidates) rawByPosition.set(candidate.position, candidate);
   const lastCandidate = rawByPosition.get(last.position);
   if (lastCandidate === undefined) return false;
-  /** Whether earlier relaxed capacity could improve on the last accepted pick. */
-  let earlierCapacityIncreased = false;
+  /** Preserve the actual picks while relaxing only omitted whole rows in the complete-plan check. */
+  const pickedPositions = requireSkippedWholeRow
+    ? new Set(allocations.map(
+        /** Match the chosen positions to the original candidate objects. */
+        (allocation) => allocation.position
+      ))
+    : undefined;
+  /** Whether an earlier row can offer more choices after relaxation. */
+  let earlierRowRelaxed = false;
   for (const { member, candidates: sources } of memberStock) {
     for (const source of sources) {
+      const legal = rawByPosition.get(source.position);
+      if (pickedPositions !== undefined && (legal === undefined || source.allocationIncrement === undefined ||
+          pickedPositions.has(source.position))) continue;
       const raw = representableFungibilityDiagnosticCandidate(source, member, checkPhysicalIncrements);
       if (raw === undefined) continue;
-      const legal = rawByPosition.get(source.position);
       rawByPosition.set(source.position, raw);
       if (compareWorkingAllocationCandidates(raw, lastCandidate, method) <= 0 &&
-          (legal === undefined || compareWorkingQuantities(raw.available, legal.available) > 0)) earlierCapacityIncreased = true;
+          (legal === undefined || compareWorkingQuantities(raw.available, legal.available) > 0 ||
+           (checkPhysicalIncrements && source.allocationIncrement !== undefined))) earlierRowRelaxed = true;
     }
   }
-  if (!earlierCapacityIncreased) return false;
+  if (!earlierRowRelaxed) return false;
   // Relaxed physical trials without broad claims only test the earlier raw capacity.
-  const diagnosticAccept = checkPhysicalIncrements && !unallocatedReservationsPresent
+  const diagnosticAccept = checkPhysicalIncrements && !honorsBroadClaims
     ? undefined
     : acceptAllocations;
   const diagnostic: Parameters<typeof allocateWorkingInventory>[0] = {
@@ -896,6 +929,9 @@ interface FungibilityProjectionTrialInput {
   readonly allowMeasuredSplitForAdvisory?: boolean;
 }
 
+/** Distinguish an illegal physical movement from a legal movement that worsens claim capacity. */
+type FungibilityTrialFit = "physical-rejection" | "claims-blocked" | "fits";
+
 /** Check exact source and destination balances before comparing any existing claim shortage. */
 function fungibilityAllocationFitsProjection({
   catalog,
@@ -912,7 +948,7 @@ function fungibilityAllocationFitsProjection({
   protectsPlacementClaims,
   expirySensitiveClaimRevisions,
   allowMeasuredSplitForAdvisory = false,
-}: FungibilityProjectionTrialInput): boolean {
+}: FungibilityProjectionTrialInput): FungibilityTrialFit {
   const positions = createFungibilitySparseRecordOverlay(
     world.projection.positions
   );
@@ -938,7 +974,7 @@ function fungibilityAllocationFitsProjection({
       );
     }
     const current = positions[identity];
-    if (current === undefined) return false;
+    if (current === undefined) return "physical-rejection";
     changedItemRevisionIds.add(current.key.itemRevisionId);
     const memberQuantity = convertQuantityByReferenceExact(
       allocation.quantity,
@@ -962,7 +998,7 @@ function fungibilityAllocationFitsProjection({
       placement: world.projection.placement,
       allowMeasuredSplitForAdvisory,
     });
-    if (movedMeasurements === undefined) return false;
+    if (movedMeasurements === undefined) return "physical-rejection";
     const nextMeasurements = subtractInventoryMeasurements(
       current.measurements,
       movedMeasurements
@@ -1013,7 +1049,9 @@ function fungibilityAllocationFitsProjection({
       const nextDestination = addInventoryMeasurements(destinationMeasurements, movedMeasurements);
       // Both deficit policies require a coherent signed balance on each exact destination.
       if (inventoryMeasurementsConflictingAxis(nextDestination) !== undefined ||
-          (deficitPolicy === InventoryDeficitPolicy.Reject && nextDestination.primary.quantity.amountMinor < 0)) return false;
+          (deficitPolicy === InventoryDeficitPolicy.Reject && nextDestination.primary.quantity.amountMinor < 0)) {
+        return "physical-rejection";
+      }
       positions[destinationIdentity] = {
         key: destinationKey,
         measurements: nextDestination,
@@ -1040,7 +1078,7 @@ function fungibilityAllocationFitsProjection({
       }
     }
   }
-  if (!preservesClaims) return true;
+  if (!preservesClaims) return "fits";
   const placement = carrierChanges.length === 0
     ? world.projection.placement
     : applyFungibilityCarrierPlacementTrial(world.projection, carrierChanges);
@@ -1081,16 +1119,16 @@ function fungibilityAllocationFitsProjection({
   const after = inspectWorkingInventoryReservationFeasibility({
     catalog, projection, book, atEpochMs: reservationAtEpochMs,
   });
-  if (after.status === InventoryReservationFeasibilityStatus.Feasible) return true;
+  if (after.status === InventoryReservationFeasibilityStatus.Feasible) return "fits";
   const before = readEarlierShortages(changedItemRevisionIds, book);
   // Group membership is unchanged because the claim book and time stay fixed.
   for (const group of after.groups) {
     if (group.shortage.amountMinor === 0n) continue;
     const first = group.reservationIds[0];
     const earlier = first === undefined ? undefined : before.get(first);
-    if (earlier === undefined || compareWorkingQuantities(group.shortage, earlier) > 0) return false;
+    if (earlier === undefined || compareWorkingQuantities(group.shortage, earlier) > 0) return "claims-blocked";
   }
-  return true;
+  return "fits";
 }
 
 /** Apply only the carrier edges to a private indexed placement trial. */
@@ -1281,9 +1319,10 @@ function resolveFungibilityReservationTrialMeasurements({
       memberQuantity, packaging.fixedContents.primary.quantity
     );
     if (splitsPackage || hasUnfixedIndependentMeasuredContents(position, item, packaging)) {
-      // An unfixed-axis claim needs exact split measurements even during an advisory trial.
+      // A claim that can use this package must still see intact rows in the capacity trial.
+      // A loose unfixed-axis claim needs exact split measurements, even for advice.
       if (
-        item.reservationAxisId !== item.primaryAxis.axisId &&
+        (splitsPackage || item.reservationAxisId !== item.primaryAxis.axisId) &&
         fungibilityClaimsTouchPosition(
           claimsForRevision, positionKey, positionIdentity, destinationKey, placement
         )

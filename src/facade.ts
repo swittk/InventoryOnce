@@ -190,10 +190,10 @@ import {
 } from "./fungibility.js";
 import {
   addInventoryMeasurementTotals,
-  inventoryMeasurementChangeFitsStorage,
   materializeInventoryMeasurementTotals,
   type InventoryMeasurementTotals,
 } from "./measurement-totals.js";
+import { inventoryDestinationBalanceIsStorable } from "./measurement-balance.js";
 import {
   addInventoryMeasurements,
   inventoryMeasurementAt,
@@ -5644,7 +5644,7 @@ async function planPolicyTransferAllocation(
     const balance = await readDestination(line.position);
     if (balance === undefined) continue;
     const movement = resolveInventoryAmount(input.catalog, input.selection.item, line.amount).measurements;
-    if (!inventoryMeasurementChangeFitsStorage(balance, movement, 1)) fits = false;
+    if (!inventoryDestinationBalanceIsStorable(balance, movement)) fits = false;
   }
   if (fits) return first;
 

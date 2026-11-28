@@ -1141,8 +1141,8 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
   ])("reconciles a retained child move from $earlierParent while counting $countLocation", async ({ earlierParent, countLocation }) => {
     for (const policy of [InventoryDeficitPolicy.Record, InventoryDeficitPolicy.Reject]) {
       for (const canonical of [false, true]) {
-        const storage = createInMemoryInventoryDurableStorage(canonical ? { failpoint: () => undefined } : {});
-        const inventory = createTestInventory(storage, undefined, undefined, policy);
+        const backing = createInMemoryInventoryDurableStorage();
+        const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, undefined, undefined, policy);
         for (const location of ["child", "unrelated"]) await inventory.stock.receive({
           operationId: `receive-${location}`, occurredAtEpochMs: time0,
           to: loosePosition(location), amount: stockAmount("2", "piece"),
@@ -1792,8 +1792,7 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
     expect(replaced.count.status).toBe(InventoryCountStatus.Completed);
     expect(
       replaced.event?.stockEffects[0]?.measurementsDelta.primary.quantity
-        .amountMinor
-    ).toBe(-3);
+    ).toEqual(parseQuantity("-3", "piece"));
     expect(replaced.count.selector.lot?.kind).toBe(
       InventoryOptionalIdentityConstraintKind.Absent
     );
@@ -2526,7 +2525,7 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
     }
   });
 
-  it("keeps count prepass work independent of root count across disjoint placement moves", async () => {
+  it("reconciles many disjoint counted roots across placement moves", async () => {
     const inventory = createTestInventory();
     const roots = Array.from({ length: 2401 }, (_, index) => `scale-root-${index}`);
     await inventory.stock.receive({
@@ -2788,6 +2787,38 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
       completedAtEpochMs: time2 + 1,
     });
     expect(leavingCount.event).toBeUndefined();
+  });
+
+  it.each([false, true])("retains descendants when a backdated subtree enters a count root (canonical=%s)", async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+    const position = loosePosition("B");
+    await inventory.placement.move({ operationId: "entry-old-child", occurredAtEpochMs: time0, nodeId: "B", into: "X" });
+    await inventory.stock.receive({
+      operationId: "entry-stock", occurredAtEpochMs: time0 + 1, to: position, amount: stockAmount("1", "piece"),
+    });
+    await inventory.placement.unplace({ operationId: "entry-unplace-child", occurredAtEpochMs: time2 + 20, nodeId: "B" });
+    await inventory.placement.move({ operationId: "entry-outside-edge", occurredAtEpochMs: time1, nodeId: "X", into: "B" });
+    await inventory.placement.move({ operationId: "entry-into-root", occurredAtEpochMs: time1 + 1, nodeId: "X", into: "R" });
+    await inventory.placement.move({ operationId: "entry-return", occurredAtEpochMs: time3, nodeId: "B", into: "X" });
+    await inventory.counts.start({
+      countId: "entry-count", operationId: "entry-start", startedAtEpochMs: time2,
+      selector: { itemId: "item-a", withinPlacementNodeIds: ["R"] },
+    });
+    await inventory.counts.observe({
+      countId: "entry-count", operationId: "entry-observe", observedAtEpochMs: time2,
+      observations: [{
+        position: { ...position, itemRevisionId: "item-a-v2" },
+        measurements: {
+          primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") },
+          independent: [],
+        },
+      }],
+    });
+    const reconciled = await inventory.counts.reconcile({
+      countId: "entry-count", operationId: "entry-reconcile", completedAtEpochMs: time2 + 1,
+    });
+    expect(reconciled.event).toBeUndefined();
   });
 
   it("excludes out-of-scope embodied carrier moves when an unrelated backdated transfer moves X into former child B", async () => {

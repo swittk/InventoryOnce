@@ -612,6 +612,17 @@ function historicalEntryOccurredBy(entry: InventoryHistoricalReplayEntry, occurr
     (entry.latestAnchor === undefined || entry.latestAnchor.occurredAtEpochMs <= occurredAt);
 }
 
+/** Identify an ordinary fact whose position around the explicit anchor controls a physical tie. */
+function isOrdinaryHistoricalTie(
+  entry: InventoryHistoricalReplayEntry,
+  occurredAt: number,
+  embeddedEvents: ReadonlySet<InventoryEventDraft | InventoryCommittedEvent>
+): boolean {
+  return entry.event.occurredAtEpochMs === occurredAt &&
+    entry.event.kind !== InventoryEventKind.Correction &&
+    !embeddedEvents.has(entry.event);
+}
+
 /** True when an entry sharing stock or topology is blocked by a later physical fact. */
 function isLaterConflictingHistoricalEntry(
   entry: InventoryHistoricalReplayEntry,
@@ -697,6 +708,7 @@ function insertHistoricalAssertion(
             destinationSerialIds,
             anchoredTieAssertions: embeddedEvents,
             requiredAnchorEventId: assertion.afterEventId,
+            ordinaryTieBeforeIndex: insertionIndex,
           });
           insertionIndex = target.findIndex(
             /** Re-locate the anchor after bringing it ahead of the strictly later resource conflict. */
@@ -720,6 +732,8 @@ function insertHistoricalAssertion(
         insertionIndex = scanIndex;
         continue;
       }
+      const ordinaryTieBlocksInsertion = isOrdinaryHistoricalTie(nextEntry, occurredAt, embeddedEvents) &&
+        eventSharesHistoricalDependency(nextEntry.event, dependencies);
       // An explicit anchor orders the tie. Stock recorded later can still have arrived earlier.
       if (
         nextEntry.event.kind !== InventoryEventKind.Correction &&
@@ -730,7 +744,8 @@ function insertHistoricalAssertion(
         insertionIndex = scanIndex;
         continue;
       }
-      if (isLaterConflictingHistoricalEntry(nextEntry, occurredAt, dependencies)) {
+      if (ordinaryTieBlocksInsertion || isLaterConflictingHistoricalEntry(nextEntry, occurredAt, dependencies)) {
+        // Pull strictly earlier facts ahead of this boundary instead of carrying the tied fact across it.
         const predecessors = bringForwardHistoricalPredecessors({
           target,
           firstLater: scanIndex,
@@ -814,6 +829,8 @@ interface BringForwardHistoricalPredecessorsInput {
   readonly anchoredTieAssertions?: ReadonlySet<InventoryEventDraft | InventoryCommittedEvent>;
   /** Explicit anchor event identity that must be included when moving left-side conflicts. */
   readonly requiredAnchorEventId?: string;
+  /** Original anchor index, before which relevant ordinary ties retain their precedence. */
+  readonly ordinaryTieBeforeIndex?: number;
 }
 
 /** The selected correction prefix required by one concrete dependent. */
@@ -846,6 +863,7 @@ function bringForwardHistoricalPredecessors({
   destinationSerialIds,
   anchoredTieAssertions,
   requiredAnchorEventId,
+  ordinaryTieBeforeIndex,
 }: BringForwardHistoricalPredecessorsInput): number {
   /** Events already ordered before the insertion slice satisfy anchor prerequisites immediately. */
   const priorEventIds = new Set<string>();
@@ -888,9 +906,10 @@ function bringForwardHistoricalPredecessors({
       }
       continue;
     }
-    // A tied ordinary fact can move as a named prerequisite, but cannot independently outrank an explicit tie.
-    if (anchoredTieAssertions !== undefined && event.occurredAtEpochMs === occurredAt &&
-        !anchoredTieAssertions.has(event) && event.kind !== InventoryEventKind.Correction) continue;
+    // Ordinary ties already ahead of the explicit anchor stay eligible when moving that anchor.
+    if (anchoredTieAssertions !== undefined &&
+        (ordinaryTieBeforeIndex === undefined || index >= ordinaryTieBeforeIndex) &&
+        isOrdinaryHistoricalTie(entry, occurredAt, anchoredTieAssertions)) continue;
     for (const key of keys) {
       const indexes = indexesByKey.get(key);
       if (indexes === undefined) indexesByKey.set(key, [index]);
@@ -1034,11 +1053,25 @@ function bringForwardHistoricalPredecessors({
   }
   const earlier: InventoryHistoricalReplayEntry[] = [];
   const remaining: InventoryHistoricalReplayEntry[] = [];
+  /** Selected ordinary facts that must still precede the moved explicit anchor. */
+  const ordinaryTiesBeforeAnchor: string[] = [];
   for (let index = firstLater; index < target.length; index += 1) {
-    (predecessors.has(index) ? earlier : remaining).push(target[index]!);
+    const entry = target[index]!;
+    if (!predecessors.has(index)) {
+      remaining.push(entry);
+      continue;
+    }
+    earlier.push(entry);
+    if (ordinaryTieBeforeIndex !== undefined && index < ordinaryTieBeforeIndex &&
+        anchoredTieAssertions !== undefined && isOrdinaryHistoricalTie(entry, occurredAt, anchoredTieAssertions)) {
+      ordinaryTiesBeforeAnchor.push(entry.event.eventId);
+    }
   }
   // Keep unrelated facts in their original order and avoid a variable-size splice argument list.
-  const ordered = orderHistoricalPredecessors(earlier, target, [...supplyFunding.values(), ...removalFunding.values()]);
+  const ordered = orderHistoricalPredecessors(
+    earlier, target, [...supplyFunding.values(), ...removalFunding.values()],
+    requiredAnchorEventId, ordinaryTiesBeforeAnchor
+  );
   let index = firstLater;
   for (const entry of ordered) target[index++] = entry;
   for (const entry of remaining) target[index++] = entry;
@@ -1109,7 +1142,9 @@ function popHistoricalReadyIndex(
 function orderHistoricalPredecessors(
   earlier: readonly InventoryHistoricalReplayEntry[],
   target: readonly InventoryHistoricalReplayEntry[],
-  fundingGroups: readonly HistoricalFundingGroup[]
+  fundingGroups: readonly HistoricalFundingGroup[],
+  requiredAnchorEventId: string | undefined,
+  ordinaryTiesBeforeAnchor: readonly string[]
 ): readonly InventoryHistoricalReplayEntry[] {
   const indexByEventId = new Map<string, number>();
   for (let index = 0; index < earlier.length; index += 1) {
@@ -1132,6 +1167,10 @@ function orderHistoricalPredecessors(
       if (predecessorIndex === undefined || predecessorIndex === index) continue;
       addDependency(predecessorIndex, index);
     }
+  }
+  const anchorIndex = requiredAnchorEventId === undefined ? undefined : indexByEventId.get(requiredAnchorEventId);
+  if (anchorIndex !== undefined) {
+    for (const eventId of ordinaryTiesBeforeAnchor) addDependency(indexByEventId.get(eventId)!, anchorIndex);
   }
   for (const group of fundingGroups) {
     let neededCorrections = 0;

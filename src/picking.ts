@@ -39,6 +39,7 @@ import {
   type InventoryMeasurementVector,
 } from "./measurements.js";
 import { inventoryMeasurementChangeFitsStorage, type InventoryMeasurementTotals } from "./measurement-totals.js";
+import { inventoryDestinationBalanceIsStorable } from "./measurement-balance.js";
 import {
   inventoryStockPositionIdentity,
   type InventoryStockPosition,
@@ -1016,7 +1017,7 @@ function inventoryPolicyAllocationLines({
       } else {
         const movement = resolveInventoryAmount(catalog, item, amount).measurements;
         if (source !== undefined && !inventoryMeasurementChangeFitsStorage(source, movement, -1)) return undefined;
-        if (destination !== undefined && !inventoryMeasurementChangeFitsStorage(destination, movement, 1)) return undefined;
+        if (destination !== undefined && !inventoryDestinationBalanceIsStorable(destination, movement)) return undefined;
       }
     }
     lines.push({

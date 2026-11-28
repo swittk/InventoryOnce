@@ -2495,6 +2495,30 @@ describe("indexed stock planning and availability", () => {
     expect(storage.readSegmentedStockHead()).toEqual(before);
   }, 15_000);
 
+  it.each([false, true])("picks around a measured destination that cannot accept the exact credit (canonical: %s)", async (canonical) => {
+    const catalog = measuredItemCatalog("pieces");
+    const item = catalog.activeItem("measured");
+    const inventory = createTestInventory(policyPickingStorage(canonical), catalog, clockAt(time3), InventoryDeficitPolicy.Record);
+    /** Author one physical piece with its independent weight. */
+    const amount = (pieces: string, kg: string) => measuredStockAmount(pieces, "piece", [{ axisId: "weight", value: kg, unit: "kg" }]);
+    const older = { itemId: item.itemId, placementNodeId: "source", lotId: "old" };
+    const newer = { ...older, lotId: "new" };
+    const destination = { ...older, placementNodeId: "destination" };
+    await inventory.stock.issue({ operationId: "record-debt", occurredAtEpochMs: time0, from: destination, amount: amount("1", "10") });
+    await inventory.stock.receive({ operationId: "receive-old", occurredAtEpochMs: time0 + 1, to: older, amount: amount("1", "5") });
+    await inventory.stock.receive({ operationId: "receive-new", occurredAtEpochMs: time1, to: newer, amount: amount("1", "5") });
+    const request = {
+      occurredAtEpochMs: time2, toPlacementNodeId: "destination",
+      selector: { itemId: item.itemId, placementNodeIds: ["source"] },
+      method: InventoryAllocationMethod.Fifo, amount: amount("1", "5"),
+    };
+    const moved = await inventory.stock.transferByPolicy({ ...request, operationId: "legal-pick" });
+    expect(moved.event.stockEffects.map(({ position }) => position.lotId)).toEqual(["new", "new"]);
+    await inventory.stock.issue({ operationId: "more-debt", occurredAtEpochMs: time2, from: destination, amount: amount("1", "0") });
+    const partial = await inventory.stock.transferByPolicy({ ...request, operationId: "partial-settlement" });
+    expect(partial.event.stockEffects.map(({ position }) => position.lotId)).toEqual(["old", "old"]);
+  });
+
   it.each([false, true])("reconciles a count beside a mixed-sign occurrence cut (canonical: %s)", async (canonical) => {
     const measured = measuredItemCatalog("pieces").activeItem("measured");
     const counted = defineScalarInventoryItem({ itemId: "counted", revisionId: "counted-v1", axisId: "pieces", unit: "piece" });
