@@ -5576,6 +5576,7 @@ async function commitInventoryPolicyMovement(
         internals.catalog, input.selector, input.amount, input.itemRevisionId
       );
       const pool = await source.pool(selection);
+      const destination = toPlacementNodeId?.trim();
       const allocationInput: StandalonePolicyAllocationInput = {
         catalog: internals.catalog,
         selection, pool, amount: input.amount, method: input.method,
@@ -5590,25 +5591,28 @@ async function commitInventoryPolicyMovement(
           ? {}
           : { allowAllocatedStock: input.allowAllocatedStock }),
       };
-      const allocation = toPlacementNodeId === undefined
-        ? planInventoryAllocationForRecording(allocationInput)
-        : await planPolicyTransferAllocation(source, allocationInput, toPlacementNodeId.trim());
-      const deficit = await policyRecordedDeficit({
-        catalog: internals.catalog,
-        kind,
-        deficitPolicy: internals.deficitPolicy,
-        input,
-        allocation,
-        /** The widened signed pool includes any existing row at the accepted settlement position. */
-        settlementRow: (id) => pool.positions.find(
-          /** Match the exact signed position, including dimensions omitted by the widened selector. */
-          (row) => inventoryStockPositionIdentity(row.position.key) === id
-        ),
-        ancestry: source.ancestry,
-      });
-      return createPolicyMovementEvent(
-        internals.catalog, kind, input, allocation.lines, toPlacementNodeId, deficit
-      );
+      /** Build one event from the witnesses and any genuine reported remainder together. */
+      const buildEvent = async (allocation: InventoryWorkingPolicyAllocationPlan): Promise<InventoryEventDraft> => {
+        const deficit = await policyRecordedDeficit({
+          catalog: internals.catalog,
+          kind,
+          deficitPolicy: internals.deficitPolicy,
+          input,
+          allocation,
+          /** The widened signed pool includes any existing row at the accepted settlement position. */
+          settlementRow: (id) => pool.positions.find(
+            /** Match the exact signed position, including dimensions omitted by the widened selector. */
+            (row) => inventoryStockPositionIdentity(row.position.key) === id
+          ),
+          ancestry: source.ancestry,
+        });
+        return createPolicyMovementEvent(
+          internals.catalog, kind, input, allocation.lines, toPlacementNodeId, deficit
+        );
+      };
+      return destination === undefined
+        ? buildEvent(planInventoryAllocationForRecording(allocationInput))
+        : planPolicyTransferEvent(source, allocationInput, destination, buildEvent);
     },
   });
   const deficit = inventoryPolicyDeficitFromEvent(
@@ -5621,30 +5625,30 @@ async function commitInventoryPolicyMovement(
   };
 }
 
-/** Plan one transfer with scoped destination evidence only for the rows it might use. */
-async function planPolicyTransferAllocation(
+/** Plan a transfer against the final exact effects, including its reported remainder. */
+async function planPolicyTransferEvent(
   source: InventoryPolicyStockSource,
   input: StandalonePolicyAllocationInput,
   toPlacementNodeId: string,
-): Promise<InventoryWorkingPolicyAllocationPlan> {
-  const first = planInventoryAllocationForRecording(input);
-  /** Cache absent destinations as well as current vectors in this attempt. */
-  const destinations = new Map<string, InventoryMeasurementVector | undefined>();
-  /** Read the one current position this exact source would credit. */
-  async function readDestination(from: InventoryStockPositionKey): Promise<InventoryMeasurementVector | undefined> {
-    const fromId = inventoryStockPositionIdentity(from);
-    if (!destinations.has(fromId)) {
-      const intoId = inventoryStockPositionIdentity({ ...from, placementNodeId: toPlacementNodeId });
-      destinations.set(fromId, (await source.position(intoId))?.measurements);
+  buildEvent: (allocation: InventoryWorkingPolicyAllocationPlan) => Promise<InventoryEventDraft>,
+): Promise<InventoryEventDraft> {
+  const first = await buildEvent(planInventoryAllocationForRecording(input));
+  /** Cache absent rows and published balances for the exact destination identities read here. */
+  const balances = new Map<string, InventoryMeasurementVector | undefined>();
+  /** Read one destination at the same planning fence. */
+  async function readDestination(into: InventoryStockPositionKey): Promise<InventoryMeasurementVector | undefined> {
+    const intoId = inventoryStockPositionIdentity(into);
+    if (!balances.has(intoId)) {
+      balances.set(intoId, (await source.position(intoId))?.measurements);
     }
-    return destinations.get(fromId);
+    return balances.get(intoId);
   }
   let fits = true;
-  for (const line of first.lines) {
-    const balance = await readDestination(line.position);
+  for (const effect of first.stockEffects) {
+    if (effect.position.placementNodeId !== toPlacementNodeId) continue;
+    const balance = await readDestination(effect.position);
     if (balance === undefined) continue;
-    const movement = resolveInventoryAmount(input.catalog, input.selection.item, line.amount).measurements;
-    if (!inventoryDestinationBalanceIsStorable(balance, movement)) fits = false;
+    if (!inventoryDestinationBalanceIsStorable(balance, effect.measurementsDelta)) fits = false;
   }
   if (fits) return first;
 
@@ -5654,9 +5658,19 @@ async function planPolicyTransferAllocation(
         !inventoryScopedStockMatches(row.position.key, input.selection.selector, row.ancestry) ||
         (input.allowExpiredLots !== true && row.effectiveUseByEpochMs !== undefined &&
           row.effectiveUseByEpochMs <= input.atEpochMs)) continue;
-    await readDestination(row.position.key);
+    await readDestination({ ...row.position.key, placementNodeId: toPlacementNodeId });
   }
-  return planInventoryAllocationForRecording({ ...input, destinationBalances: destinations });
+  const unwitnessed = first.unwitnessedStockMovements?.[0]?.to;
+  return buildEvent(planInventoryAllocationForRecording({
+    ...input,
+    transferDestinations: {
+      /** Every accepted witness uses the same observed destination. */
+      placementNodeId: toPlacementNodeId,
+      /** Exact published balances already read for this trial. */
+      balancesByPositionId: balances,
+      ...(unwitnessed === undefined ? {} : { unwitnessedPositionId: inventoryStockPositionIdentity(unwitnessed) }),
+    },
+  }));
 }
 
 /** Prefer stock free of exact holds, then use actual held stock if it covers more of the physical report. */

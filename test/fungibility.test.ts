@@ -400,6 +400,64 @@ describe("derived pool summaries and exact member movements", () => {
     expect(moved.event.stockEffects.map(({ position }) => position.lotId)).toEqual([expectedLot, expectedLot]);
   });
 
+  it.each([false, true])("does not mistake a destination balance rejection for a package increment (canonical=%s)", async (canonical) => {
+    const item = defineInventoryItem({
+      ...oldBrand(),
+      independentAxes: [{
+        axisId: "weight", role: InventoryMeasurementAxisRole.Independent, unit: unitCode("kg"),
+        requirement: InventoryMeasurementRequirement.Required,
+      }],
+    });
+    const substitute = newBrand();
+    const pack = defineInventoryPackaging({
+      revisionId: "weighed-three-pack", itemId: item.itemId, itemRevisionId: item.revisionId,
+      packageUnit: unitCode("box"),
+      fixedContents: inventoryMeasurementVector({ axisId: "pieces", quantity: parseQuantity("3", "piece") }),
+    }, item);
+    const pool = defineScalarInventoryFungibilityPool({
+      poolId: "weighed-three-pack-pool", revisionId: "weighed-three-pack-pool-v1", basisUnit: "equivalent",
+      members: [{ item }, { item: substitute }],
+    });
+    const catalog = defineInventoryCatalog({
+      itemRevisions: [item, substitute], activeItemRevisionIds: { [item.itemId]: item.revisionId, [substitute.itemId]: substitute.revisionId },
+      packagingRevisions: [pack], fungibilityRevisions: [pool], activeFungibilityRevisionIds: { [pool.poolId]: pool.revisionId },
+    });
+    const backing = createInMemoryInventoryDurableStorage();
+    const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+    const inventory = createInventoryOnce({ catalog, storage, clock: clockAt(time3), deficitPolicy: InventoryDeficitPolicy.Record });
+    /** Weight of one intact three-piece package. */
+    const weighedPack = (weight: string) => packageAmount(1, pack.revisionId, [{ axisId: "weight", value: weight, unit: "kg" }]);
+    await inventory.stock.issue({
+      operationId: "destination-debt", occurredAtEpochMs: time0, amount: weighedPack("20"),
+      from: { itemId: item.itemId, lotId: "old", placementNodeId: "destination" },
+    });
+    await inventory.stock.receive({
+      operationId: "receive-old", occurredAtEpochMs: time0, amount: weighedPack("15"),
+      to: { itemId: item.itemId, lotId: "old", placementNodeId: "source" },
+    });
+    await inventory.stock.receive({
+      operationId: "receive-new", occurredAtEpochMs: time1, amount: weighedPack("20"),
+      to: { itemId: item.itemId, lotId: "new", placementNodeId: "source" },
+    });
+    const request = {
+      fungibilityRevisionId: pool.revisionId, requested: parseQuantity("3", "equivalent"),
+      method: InventoryAllocationMethod.Fifo, scope: { placementNodeIds: ["source"] },
+    };
+    const planned = await inventory.fungibility.plan({
+      ...request, atEpochMs: time2,
+      reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Transfer, toPlacementNodeId: "destination" },
+    });
+    expect(planned).toMatchObject({
+      lines: [{ position: { lotId: "new" } }],
+      incrementBlockedStock: false,
+      allocationConstraintBlockedStock: false,
+    });
+    const moved = await inventory.fungibility.transfer({
+      ...request, operationId: "move", occurredAtEpochMs: time2, toPlacementNodeId: "destination",
+    });
+    expect(moved.event.stockEffects.map(({ position }) => position.lotId)).toEqual(["new", "new"]);
+  });
+
   it("orders summary members by locale-independent exact revision identity", async () => {
     const upper = defineScalarInventoryItem({
       itemId: "identity-upper",

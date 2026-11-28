@@ -2319,3 +2319,11 @@ A historical debit or serial arrival depends on the corrections eligible at its 
 Explicit historical anchors retain the side of ordinary tied stock when a later conflict forces replay to move earlier facts. A count that gains a subtree retains its descendants and the entering edge. The subtree's old incoming edge is relevant only when another part of the count needs it.
 
 A depletion pick uses the same direct-contents check as carrier retirement. Measured transfer trials use the publication sign rule for destination balances. Fungibility reports claim blockage only for a legal physical pick rejected by claim feasibility. For a completed pick, an older skipped whole row can explain why FIFO selected later stock even if that older row exposed its full capacity.
+
+### 2026-11-28 — Transfer destination trials and increment diagnostics
+
+The ordinary carrier-selection experiment turned a topology rejection into a recorded deficit when the only carrier was loaded. The carrier and reservation selection changes were set aside to preserve the existing shortage and binding contracts. Ordered issue can also empty a carrier within its own unpublished event.
+
+A fungibility counterfactual can relax physical increments while retaining the movement check. Otherwise an intact package rejected by its measured destination would look increment-blocked even when the whole package fit the request exactly. Package and disjoint-claim controls exercise genuine increments separately.
+
+A standalone recorded transfer checks the combined exact destination effects. When the first pick needs an alternate, its genuine remainder keeps the already resolved arrival identity. The retry tests the combined witness and remainder at that arrival. This keeps FIFO provenance when a destination debt is settled by both credits.

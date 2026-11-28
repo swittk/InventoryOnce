@@ -615,7 +615,7 @@ function planInventoryFungibilityAllocationWithHolds({
     /** Keep legal source and destination balances and, when requested, existing claim capacity. */
     (allocations: readonly InventoryAllocation[]): boolean => {
       try {
-        if (!preservesClaims && !simulatesDestination) {
+        if (!allowMeasuredSplitForAdvisory && !preservesClaims && !simulatesDestination) {
           return fungibilityIssueBalancesAreStorable({ catalog, allocations, evidenceByPosition });
         }
         const fit = fungibilityAllocationFitsProjection({
@@ -631,10 +631,8 @@ function planInventoryFungibilityAllocationWithHolds({
       }
     };
   const acceptAllocations = createAcceptAllocations(false);
-  /** Only broad claims need a simulated advisory split when testing physical increments. */
-  const acceptAdvisoryAllocations = preservesClaims
-    ? createAcceptAllocations(true)
-    : acceptAllocations;
+  /** Relax physical increments while still checking exact movements and any affected claims. */
+  const acceptAdvisoryAllocations = createAcceptAllocations(true);
   const allocated = allocateWorkingInventory({
     requested,
     candidates,
@@ -679,7 +677,6 @@ function planInventoryFungibilityAllocationWithHolds({
   const completedDiagnostic = {
     requested, method, atEpochMs, memberStock, candidates,
     allocations: allocated.allocations, acceptAllocations,
-    honorsBroadClaims: preservesClaims && unallocatedReservationsPresent,
   };
   /** A full-capacity indivisible row can still force the legal pick to a later row. */
   const lastAllocation = allocated.allocations.at(-1);
@@ -736,10 +733,8 @@ interface FungibilityIncrementDiagnosticInput {
   readonly candidates: readonly InventoryWorkingAllocationCandidate[];
   /** The accepted complete allocation. */
   readonly allocations: readonly InventoryAllocation[];
-  /** The original claim-preservation condition. */
+  /** Trial predicate preserving every constraint except the one this counterfactual relaxes. */
   readonly acceptAllocations: (allocations: readonly InventoryAllocation[]) => boolean;
-  /** Whether any unallocated broad claim requires running the full claim predicate during diagnostic trials. */
-  readonly honorsBroadClaims: boolean;
   /** Whether to also test relaxing row-local indivisible remainders when earlier rows were blocked. */
   readonly checkPhysicalIncrements?: boolean;
   /** A complete pick with no discarded capacity needs a provably skipped whole candidate. */
@@ -749,7 +744,7 @@ interface FungibilityIncrementDiagnosticInput {
 /** Prove that a discarded fraction admits an earlier complete plan in policy order. */
 function discardedCapacityImprovesFungibilityPlan({
   requested, method, atEpochMs, memberStock, candidates, allocations, acceptAllocations,
-  honorsBroadClaims, checkPhysicalIncrements = false, requireSkippedWholeRow = false,
+  checkPhysicalIncrements = false, requireSkippedWholeRow = false,
 }: FungibilityIncrementDiagnosticInput): boolean {
   const last = allocations.at(-1);
   if (last === undefined) return false;
@@ -781,13 +776,9 @@ function discardedCapacityImprovesFungibilityPlan({
     }
   }
   if (!earlierRowRelaxed) return false;
-  // Relaxed physical trials without broad claims only test the earlier raw capacity.
-  const diagnosticAccept = checkPhysicalIncrements && !honorsBroadClaims
-    ? undefined
-    : acceptAllocations;
   const diagnostic: Parameters<typeof allocateWorkingInventory>[0] = {
     requested, candidates: [...rawByPosition.values()], method, nowEpochMs: atEpochMs, allowExpired: true, assessIncrementBlockage: false,
-    ...(diagnosticAccept === undefined ? {} : { acceptAllocations: diagnosticAccept }),
+    acceptAllocations,
   };
   try {
     const alternate = allocateWorkingInventory(diagnostic);

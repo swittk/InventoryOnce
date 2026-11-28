@@ -130,6 +130,79 @@ function threeAxisPickingFixture(canonical: boolean, policy: InventoryDeficitPol
 }
 
 describe("indexed stock planning and availability", () => {
+  it.each([false, true].flatMap(
+    /** Compare the final effect under both publication paths. */
+    (canonical) => ["single", "batch", "retry", "first credit alone"].map(
+      /** Keep the complete reports and genuinely invalid isolated credit distinct. */
+      (report) => ({ canonical, report })
+    )
+  ))("checks the measured destination after the $report report (canonical=$canonical)", async ({ canonical, report }) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+    const inventory = createTestInventory(storage, measuredItemCatalog("pieces"), clockAt(time3), InventoryDeficitPolicy.Record);
+    /** Required weight posted with the reported number of pieces. */
+    const measured = (pieces: string, weight: string) =>
+      measuredStockAmount(pieces, "piece", [{ axisId: "weight", value: weight, unit: "kg" }]);
+    await inventory.stock.issue({
+      operationId: "prior-deficit", occurredAtEpochMs: time0,
+      from: { itemId: "measured", placementNodeId: "destination" }, amount: measured("1", "10"),
+    });
+    await inventory.stock.receive({
+      operationId: "receive-witness", occurredAtEpochMs: time1,
+      to: { itemId: "measured", placementNodeId: "source" }, amount: measured("1", "5"),
+    });
+    if (report === "retry") {
+      await inventory.stock.issue({
+        operationId: "old-deficit", occurredAtEpochMs: time0, amount: measured("1", "10"),
+        from: { itemId: "measured", placementNodeId: "destination", lotId: "old" },
+      });
+      for (const lotId of ["old", "new"]) {
+        await inventory.stock.receive({
+          operationId: `receive-${lotId}`, occurredAtEpochMs: time1 + (lotId === "old" ? 1 : 2),
+          to: { itemId: "measured", placementNodeId: "source", lotId }, amount: measured("1", "5"),
+        });
+      }
+    }
+    const header = { operationId: "transfer-report", occurredAtEpochMs: time2, toPlacementNodeId: "destination" };
+    const rule = {
+      selector: inventoryStockSelector("measured", { placementNodeIds: ["source"] }),
+      method: InventoryAllocationMethod.Fifo,
+    };
+    if (report === "first credit alone") {
+      const before = backing.readSegmentedStockHead();
+      await expect(inventory.stock.transferByPolicy({ ...header, ...rule, amount: measured("1", "5") }))
+        .rejects.toThrow("cannot store its measured lines");
+      expect(backing.readSegmentedStockHead()).toEqual(before);
+      expect(await backing.readOperation(header.operationId)).toBeUndefined();
+      return;
+    }
+    const result = report === "batch"
+      ? await inventory.stock.transferManyByPolicy({
+          ...header,
+          requests: [
+            { ...rule, requestId: "witness", amount: measured("1", "5") },
+            { ...rule, requestId: "unwitnessed", amount: measured("1", "10") },
+          ],
+        })
+      : await inventory.stock.transferByPolicy({
+          ...header, ...rule, amount: report === "retry" ? measured("3", "25") : measured("2", "15"),
+        });
+    expect(new Set(result.event.positiveLayerProvenanceTransfers?.map(({ from }) => from.lotId)))
+      .toEqual(new Set(report === "retry" ? [undefined, "new"] : [undefined]));
+    expect(result.event.unwitnessedStockMovements).toMatchObject([{
+      measurements: {
+        primary: { quantity: parseQuantity("1", "piece") },
+        independent: [{ axisId: "weight", quantity: parseQuantity(report === "retry" ? "15" : "10", "kg") }],
+      },
+    }]);
+    const destinations = await inventory.read.positions({ itemId: "measured", placementNodeIds: ["destination"] });
+    const destination = destinations.find(({ key }) => key.lotId === undefined);
+    expect(destination?.measurements).toMatchObject({
+      primary: { quantity: parseQuantity("1", "piece") },
+      independent: [{ axisId: "weight", quantity: parseQuantity(report === "retry" ? "10" : "5", "kg") }],
+    });
+  });
+
   it.each([false, true])("names lot-required Record transfer shortfalls and still moves witnessed stock (canonical: %s)", async (canonical) => {
     const item = defineScalarInventoryItem({ itemId: "lot-required", revisionId: "lot-required-v1", axisId: "pieces", unit: "piece",
       tracking: { lot: InventoryTrackingRequirement.Required, serial: InventoryTrackingRequirement.Optional }, });

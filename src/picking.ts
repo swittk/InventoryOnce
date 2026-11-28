@@ -38,7 +38,12 @@ import {
   inventoryMeasurementAt,
   type InventoryMeasurementVector,
 } from "./measurements.js";
-import { inventoryMeasurementChangeFitsStorage, type InventoryMeasurementTotals } from "./measurement-totals.js";
+import {
+  addInventoryMeasurementTotals,
+  inventoryMeasurementChangeFitsStorage,
+  materializeInventoryMeasurementTotals,
+  type InventoryMeasurementTotals,
+} from "./measurement-totals.js";
 import { inventoryDestinationBalanceIsStorable } from "./measurement-balance.js";
 import {
   inventoryStockPositionIdentity,
@@ -263,8 +268,18 @@ export interface PlanWorkingInventoryAllocationInput extends Omit<PlanInventoryA
   readonly allowMeasuredShortfall?: boolean;
   /** Check the publishable source remainder for a standalone movement or preview. */
   readonly checkSourceBalance?: true;
-  /** Transfer destination vectors indexed by their exact source IDs for this selection. */
-  readonly destinationBalances?: ReadonlyMap<string, InventoryMeasurementVector | undefined>;
+  /** Final destination evidence needed when the first physical pick cannot be stored. */
+  readonly transferDestinations?: InventoryPolicyTransferDestinations;
+}
+
+/** Destination evidence for retrying one physical transfer without changing its report. */
+interface InventoryPolicyTransferDestinations {
+  /** Common destination placement for every witness and any recorded remainder. */
+  readonly placementNodeId: string;
+  /** Published balances keyed by exact destination position IDs. */
+  readonly balancesByPositionId: ReadonlyMap<string, InventoryMeasurementVector | undefined>;
+  /** Exact arrival already resolved for the genuine unwitnessed part of the report. */
+  readonly unwitnessedPositionId?: string;
 }
 
 /** Internal picker result before a caller asks for separately materialized deficit totals. */
@@ -299,7 +314,7 @@ export function planWorkingInventoryAllocation({
   recordingAttempt,
   allowMeasuredShortfall = false,
   checkSourceBalance,
-  destinationBalances,
+  transferDestinations,
   reservationAtEpochMs = atEpochMs,
 }: PlanWorkingInventoryAllocationInput): InventoryWorkingPolicyAllocationPlan {
   assertInventoryEpochMilliseconds(atEpochMs, "inventory allocation authority time");
@@ -335,16 +350,21 @@ export function planWorkingInventoryAllocation({
     if (!validateReportedAxes || !(error instanceof InventoryExactAllocationLimitError)) throw error;
   }
   /** The exact current witnesses at each selected quantity. */
-  const buildLines = (allocations: readonly InventoryAllocation[]): InventoryPolicyAllocationLine[] | undefined =>
-    inventoryPolicyAllocationLines({
+  const buildLines = (allocations: readonly InventoryAllocation[]): InventoryPolicyAllocationLine[] | undefined => {
+    const lines = inventoryPolicyAllocationLines({
       catalog,
       item: selected.item,
       allocations,
       candidates: deficitAdjusted.byPositionIdentity,
       rows: candidateResult.rowsById,
       checkSourceBalance: checkSourceBalance === true,
-      destinationBalances,
     });
+    if (lines !== undefined && transferDestinations !== undefined &&
+        !inventoryPolicyTransferTrialFits({
+          catalog, item: selected.item, report: resolved.measurements, lines, destinations: transferDestinations,
+        })) return undefined;
+    return lines;
+  };
   let lines = allocated === undefined ? undefined : buildLines(allocated.allocations);
   if (lines === undefined || validateReportedAxes) {
     /** Check all selected axes before accepting a trial as immutable movement evidence. */
@@ -981,13 +1001,11 @@ interface InventoryPolicyAllocationLinesInput {
   readonly rows: ReadonlyMap<string, InventoryPolicyWorkingRow>;
   /** Whether a selected source is part of a standalone publishable movement. */
   readonly checkSourceBalance: boolean;
-  /** Current destination vectors keyed by the selected source identity. */
-  readonly destinationBalances: ReadonlyMap<string, InventoryMeasurementVector | undefined> | undefined;
 }
 
 /** Materialize exact movement lines from allocations and the frozen source rows. */
 function inventoryPolicyAllocationLines({
-  catalog, item, allocations, candidates, rows, checkSourceBalance, destinationBalances,
+  catalog, item, allocations, candidates, rows, checkSourceBalance,
 }: InventoryPolicyAllocationLinesInput): InventoryPolicyAllocationLine[] | undefined {
   // Final allocation lines assembled from the reviewed candidate/result pairing.
   const lines: InventoryPolicyAllocationLine[] = [];
@@ -1009,15 +1027,12 @@ function inventoryPolicyAllocationLines({
     // A whole working row can have an independent axis that cannot be used in a durable line.
     if (amount === undefined) return undefined;
     const source = checkSourceBalance && "measurements" in currentPosition ? currentPosition.measurements : undefined;
-    const destination = destinationBalances?.get(positionId);
-    if (source !== undefined || destination !== undefined) {
+    if (source !== undefined) {
       if (item.independentAxes.length === 0) {
-        if (source !== undefined && !inventoryQuantityChangeFitsStorage(source.primary.quantity, allocation.quantity, -1)) return undefined;
-        if (destination !== undefined && !inventoryQuantityChangeFitsStorage(destination.primary.quantity, allocation.quantity, 1)) return undefined;
+        if (!inventoryQuantityChangeFitsStorage(source.primary.quantity, allocation.quantity, -1)) return undefined;
       } else {
         const movement = resolveInventoryAmount(catalog, item, amount).measurements;
-        if (source !== undefined && !inventoryMeasurementChangeFitsStorage(source, movement, -1)) return undefined;
-        if (destination !== undefined && !inventoryDestinationBalanceIsStorable(destination, movement)) return undefined;
+        if (!inventoryMeasurementChangeFitsStorage(source, movement, -1)) return undefined;
       }
     }
     lines.push({
@@ -1043,6 +1058,47 @@ interface InventoryPolicyMovementRemainderInput {
   readonly report: InventoryMeasurementVector;
   /** Picked witnesses whose measurements reduce the report. */
   readonly lines: readonly InventoryPolicyAllocationLine[];
+}
+
+/** One witness trial together with its reported and published destination evidence. */
+interface InventoryPolicyTransferTrialInput extends InventoryPolicyMovementRemainderInput {
+  /** Final destination evidence for this proposed witness selection. */
+  readonly destinations: InventoryPolicyTransferDestinations;
+}
+
+/** Check one trial's grouped credits at the exact destination rows this transfer would publish. */
+function inventoryPolicyTransferTrialFits({
+  catalog, item, report, lines, destinations,
+}: InventoryPolicyTransferTrialInput): boolean {
+  const { balancesByPositionId, placementNodeId, unwitnessedPositionId } = destinations;
+  /** Keep the genuine remainder at its original exact arrival while trying alternate witnesses. */
+  let remainder = unwitnessedPositionId === undefined
+    ? undefined : inventoryPolicyMovementRemainder({ catalog, item, report, lines });
+  if (unwitnessedPositionId !== undefined && remainder === undefined) return false;
+  try {
+    for (const line of lines) {
+      const id = inventoryStockPositionIdentity({ ...line.position, placementNodeId });
+      const balance = balancesByPositionId.get(id);
+      if (id === unwitnessedPositionId && remainder !== undefined) {
+        // Combine both positive credits in working precision before testing the final signed balance.
+        const credit: InventoryMeasurementTotals = new Map();
+        addInventoryMeasurementTotals(credit, resolveInventoryAmount(catalog, item, line.amount).measurements);
+        addInventoryMeasurementTotals(credit, remainder);
+        const arrival = materializeInventoryMeasurementTotals(credit, report.primary.axisId);
+        if (balance !== undefined && !inventoryDestinationBalanceIsStorable(balance, arrival)) return false;
+        remainder = undefined;
+      } else if (balance !== undefined) {
+        const movement = resolveInventoryAmount(catalog, item, line.amount).measurements;
+        if (!inventoryDestinationBalanceIsStorable(balance, movement)) return false;
+      }
+    }
+    if (remainder === undefined || unwitnessedPositionId === undefined) return true;
+    const balance = balancesByPositionId.get(unwitnessedPositionId);
+    return balance === undefined || inventoryDestinationBalanceIsStorable(balance, remainder);
+  } catch (error) {
+    if (error instanceof InventoryQuantityRepresentationError) return false;
+    throw error;
+  }
 }
 
 /** Return the exact report remainder when the selected witnesses fit every reported axis. */
