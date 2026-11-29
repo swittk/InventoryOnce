@@ -1,5 +1,6 @@
 import { inventoryMeasurement, inventoryMeasurementVector, type InventoryMeasurement, type InventoryMeasurementVector } from "./measurements.js";
 import type { Quantity } from "./quantity.js";
+import { compareInventoryIdentityText } from "./ordering.js";
 import {
   addExactQuantityDigits,
   inventoryQuantityChangeFitsStorage,
@@ -24,13 +25,16 @@ export function inventoryMeasurementChangeFitsStorage(
   sign: 1 | -1
 ): boolean {
   if (!inventoryQuantityChangeFitsStorage(balance.primary.quantity, change.primary.quantity, sign)) return false;
+  /** Both vectors retain canonical axis order, so each balance axis is visited once. */
+  let balanceIndex = 0;
   for (const { axisId, quantity } of change.independent) {
-    // A previously absent axis gains only the already storable change.
-    for (const current of balance.independent) {
-      if (current.axisId !== axisId) continue;
-      if (!inventoryQuantityChangeFitsStorage(current.quantity, quantity, sign)) return false;
-      break;
+    let current = balance.independent[balanceIndex];
+    while (current !== undefined && compareInventoryIdentityText(current.axisId, axisId) < 0) {
+      current = balance.independent[++balanceIndex];
     }
+    // A previously absent axis gains only the already storable change.
+    if (current?.axisId === axisId &&
+      !inventoryQuantityChangeFitsStorage(current.quantity, quantity, sign)) return false;
   }
   return true;
 }

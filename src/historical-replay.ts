@@ -454,12 +454,12 @@ function effectiveInventoryHistoryEvents({
   }
   const pending = [...active.values()];
   pending.sort(comparePendingHistoricalAssertion);
-  /** Upper bound on the physical time of base entries and any anchor used by a prior insertion. */
-  let latestBaseOccurrenceAt = -Infinity;
+  /** Greatest effective occurrence already merged, including corrected anchors. */
+  let latestMergedOccurrenceAt = -Infinity;
   const merged: InventoryHistoricalReplayEntry[] = base.map(
     /** Preserve each retained assertion's durable evidence time. */
     (event) => {
-      latestBaseOccurrenceAt = Math.max(latestBaseOccurrenceAt, event.occurredAtEpochMs);
+      latestMergedOccurrenceAt = Math.max(latestMergedOccurrenceAt, event.occurredAtEpochMs);
       return { event, recordedAtEpochMs: event.recordedAtEpochMs, effectiveOccurredAtEpochMs: event.occurredAtEpochMs };
     }
   );
@@ -471,15 +471,17 @@ function effectiveInventoryHistoryEvents({
   );
   for (const entry of pending) {
     const { assertion, recordedAtEpochMs } = entry;
-    // Pending assertions are sorted by occurrence. Once even the base and all anchors have
-    // occurred, a normal tail cannot be blocked by a later fact or a correction at the tail.
+    // Pending assertions are sorted by authored occurrence. A later unanchored assertion
+    // can append only past every effective time already merged.
     if (assertion.afterEventId === undefined &&
-        assertion.event.occurredAtEpochMs >= latestBaseOccurrenceAt &&
+        assertion.event.occurredAtEpochMs >= latestMergedOccurrenceAt &&
         merged.at(-1)?.event.kind !== InventoryEventKind.Correction) {
       merged.push({ event: assertion.event, recordedAtEpochMs, effectiveOccurredAtEpochMs: assertion.event.occurredAtEpochMs });
+      latestMergedOccurrenceAt = assertion.event.occurredAtEpochMs;
       continue;
     }
-    insertHistoricalAssertion({ target: merged, pending: entry, embeddedEvents, correctionByRoot });
+    latestMergedOccurrenceAt = Math.max(latestMergedOccurrenceAt,
+      insertHistoricalAssertion({ target: merged, pending: entry, embeddedEvents, correctionByRoot }));
   }
   const usedOperationIds = new Set<string>();
   for (const entry of merged) {
@@ -695,10 +697,10 @@ interface InsertHistoricalAssertionInput {
   readonly correctionByRoot: ReadonlyMap<string, InventoryEventDraft | null>;
 }
 
-/** Insert after an explicit anchor and earlier related facts, before later conflicting facts. */
+/** Insert after required earlier facts and return its effective occurrence for the shared tail bound. */
 function insertHistoricalAssertion({
   target, pending, embeddedEvents, correctionByRoot,
-}: InsertHistoricalAssertionInput): void {
+}: InsertHistoricalAssertionInput): number {
   const assertion = pending.assertion;
   const dependencies = new Set(inventoryEventDependencyKeys(assertion.event));
   const { sourcePositionIds, destinationSerialIds } =
@@ -834,6 +836,7 @@ function insertHistoricalAssertion({
     ...(assertion.afterEventId === undefined ? {} : { afterEventId: assertion.afterEventId }),
     effectiveOccurredAtEpochMs,
   });
+  return effectiveOccurredAtEpochMs;
 }
 
 /** Pending exact position supply request for pulling earlier funding corrections. */

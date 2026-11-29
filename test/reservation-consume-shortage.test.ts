@@ -239,6 +239,8 @@ describe("reservation consumption through an existing shortage", () => {
         : inventory.reservations.consumeAllocated(command);
       const consumed = await consume();
       expect(consumed.reservation.status).toBe(InventoryReservationStatus.Consumed);
+      expect(consumed.event?.stockEffects).toHaveLength(1);
+      expect(consumed.event?.stockEffects[0]?.position).toEqual(source);
       const delta = consumed.event?.stockEffects[0]?.measurementsDelta;
       expect(delta?.primary.quantity).toEqual(parseQuantity(String(-2 * pieces), "piece"));
       if (shape !== "scalar") {

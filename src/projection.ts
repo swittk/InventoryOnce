@@ -2247,9 +2247,10 @@ function countPlacementDependencies(
       children.add(nodeId);
       childrenByParent.set(toParentNodeId, children);
     }
-    // Only a missing current child link invalidates subtree completeness. Moving an intact
-    // subtree out and back leaves its internal links valid; stop once an ancestor is already dirty.
-    if (toParentNodeId !== undefined && !retainedAttachedNodes.has(nodeId)) {
+    // A complete parent needs both the incoming child edge and all of that child's internal links.
+    // An intact returning subtree retains both; stop once an ancestor is already incomplete.
+    if (toParentNodeId !== undefined &&
+        (!retainedAttachedNodes.has(nodeId) || !retainedDescendantSubtrees.has(nodeId))) {
       let ancestor: string | undefined = toParentNodeId;
       while (ancestor !== undefined && retainedDescendantSubtrees.delete(ancestor)) {
         ancestor = parentByNode.get(ancestor);

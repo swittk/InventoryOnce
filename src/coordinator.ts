@@ -305,7 +305,14 @@ function createDurableOperationPlan({
     logicalPlan.event === undefined
       ? undefined
       : commitInventoryEvent(
-          stampInventoryOperationReplay(logicalPlan.event, intentFingerprint, receipt),
+          // An existing kernel fact has no originating durable receipt. Leave its
+          // intent intact for the reducer's comparison; stamp only a new fact.
+          inventorySparseRecordValue(
+            world.projection.eventIdByOperationId,
+            logicalPlan.event.operationId
+          ) === undefined
+            ? stampInventoryOperationReplay(logicalPlan.event, intentFingerprint, receipt)
+            : logicalPlan.event,
           recordedAtEpochMs,
           world.projection.lastRecordSequence + 1
         );

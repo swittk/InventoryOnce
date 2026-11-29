@@ -3171,10 +3171,35 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
     }
   });
 
+  it.each([false, true].flatMap((canonical) => [false, true].map((nestedRoot) => ({ canonical, nestedRoot }))))(
+    "restores missing descendants of a retained incoming child (canonical=$canonical, nestedRoot=$nestedRoot)", async ({ canonical, nestedRoot }) => {
+      const backing = createInMemoryInventoryDurableStorage();
+      const catalog = createTabletCatalog();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, catalog);
+      await inventory.stock.receive({ operationId: "seed-child", occurredAtEpochMs: time0,
+        to: loosePosition("Y"), amount: stockAmount("1", "piece") });
+      const moves = [{ nodeId: "V", into: "R" }, { nodeId: "V", into: "outside" }, { nodeId: "Y", into: "U" },
+        ...(nestedRoot ? [{ nodeId: "K", into: "U" }] : []), { nodeId: "U", into: "V" }, { nodeId: "V", into: "R" }];
+      for (const [index, move] of moves.entries()) await inventory.placement.move({
+        operationId: `move-${index}`, occurredAtEpochMs: time0 + index + 1, ...move });
+      const selector = { itemId: "item-a", withinPlacementNodeIds: nestedRoot ? ["R", "K"] : ["R"] };
+      const measurements = { primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") }, independent: [] };
+      expect((await inventory.read.positions(selector)).map(({ key, measurements: actual }) => ({ node: key.placementNodeId, measurements: actual })))
+        .toEqual([{ node: "Y", measurements }]);
+      await inventory.counts.start({ operationId: "start", countId: "nested-root", selector, startedAtEpochMs: time1 });
+      await inventory.counts.observe({ operationId: "observe", countId: "nested-root", observedAtEpochMs: time1,
+        observations: [{ position: { ...loosePosition("Y"), itemRevisionId: catalog.activeItem("item-a").revisionId }, measurements }] });
+      const command = { operationId: "reconcile", countId: "nested-root", completedAtEpochMs: time2 };
+      const result = await inventory.counts.reconcile(command);
+      expect(result.event).toBeUndefined();
+      expect((await inventory.counts.reconcile(command)).receipt).toEqual(result.receipt);
+    });
+
   it.each([false, true].flatMap((canonical) => [false, true].map((changedOutside) => ({ canonical, changedOutside }))))(
     "reuses retained subtree links while preserving outside changes (canonical=$canonical, changed=$changedOutside)", async ({ canonical, changedOutside }) => {
       const backing = createInMemoryInventoryDurableStorage();
-      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+      const catalog = createTabletCatalog();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, catalog);
       const crate = "return-crate", root = "return-root";
       for (let index = 0; index < 120; index += 1) await inventory.placement.move({
         operationId: `child-${index}`, occurredAtEpochMs: time0, nodeId: `return-child-${index}`, into: crate,
@@ -3197,10 +3222,21 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
       }
       const selector = { itemId: "item-a", withinPlacementNodeIds: [root] };
       const rows = await inventory.read.positions(selector);
-      expect(rows.reduce((total, row) => total + row.measurements.primary.quantity.amountMinor, 0)).toBe(changedOutside ? 3 : 1);
+      const expected = [
+        { placementNodeId: "return-child-0", amount: "1" },
+        ...(changedOutside ? [{ placementNodeId: "return-new", amount: "2" }] : []),
+      ].map(({ placementNodeId, amount }) => ({
+        position: { itemId: "item-a", itemRevisionId: catalog.activeItem("item-a").revisionId, placementNodeId },
+        measurements: inventoryMeasurementVector({
+          axisId: "pieces", quantity: parseQuantity(amount, "piece"),
+        }),
+      }));
+      expect(rows).toHaveLength(expected.length);
+      expect(rows.map(({ key, measurements }) => ({ position: key, measurements })))
+        .toEqual(expect.arrayContaining(expected));
       await inventory.counts.start({ operationId: "start", countId: "cut", selector, startedAtEpochMs: time1 });
       await inventory.counts.observe({ operationId: "observe", countId: "cut", observedAtEpochMs: time1,
-        observations: rows.map(({ key, measurements }) => ({ position: key, measurements })) });
+        observations: expected });
       expect((await inventory.counts.reconcile({ operationId: "reconcile", countId: "cut", completedAtEpochMs: time2 })).event).toBeUndefined();
     });
 

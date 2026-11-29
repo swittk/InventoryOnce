@@ -335,8 +335,6 @@ export function summarizeInventoryPhysicalAvailability({
   /** Held quantities for selected usable and expired rows. */
   const usableHeld: ExactQuantityDigits = { minor: 0n, decimals: 0 };
   const expiredHeld: ExactQuantityDigits = { minor: 0n, decimals: 0 };
-  /** Complete signed rows in the pool's exact identity order for deficit attribution. */
-  const poolPositions: InventoryStockPosition[] = [];
   /** Filtered physical rows to report after pool-wide deficit attribution. */
   const positions: InventoryStockPosition[] = [];
   /** Presence and expiry evidence for every exact row in the pool. */
@@ -347,7 +345,6 @@ export function summarizeInventoryPhysicalAvailability({
   const { withinPlacementNodeIds: _withinPlacementNodeIds, ...stockSelector } = selector;
   for (const row of pool.positions) {
     const { position } = row;
-    poolPositions.push(position);
     hasRecordedDeficit ||= inventoryPositionIsDeficit(position);
     useBy.set(inventoryStockPositionIdentity(position.key), row.effectiveUseByEpochMs);
     if (inventoryStockPositionMatchesNormalizedSelector(position.key, stockSelector)) positions.push(position);
@@ -423,9 +420,12 @@ export function summarizeInventoryPhysicalAvailability({
   /** Liability attributed to usable stock in the selected pool. */
   let usableDeficit = zero;
   if (hasRecordedDeficit) {
+    /** Complete signed rows in pool order, needed only for deficit attribution. */
+    const poolPositions: InventoryStockPosition[] = [];
     /** Exact usable capacity in the entire direct-placement pool before narrowing the read. */
     const positiveCapacityLines: InventoryWorkingDeficitCapacityLine[] = [];
-    for (const position of poolPositions) {
+    for (const { position } of pool.positions) {
+      poolPositions.push(position);
       if (inventoryPositionIsDeficit(position)) continue;
       if (
         position.key.transferId !== undefined ||

@@ -2647,6 +2647,31 @@ describe("late historical repair", () => {
     }
   });
 
+  it.each([false, true])("orders an unanchored receipt before a later effective anchored issue in count replay (canonical=%s)", async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+    const one = stockAmount("1", "piece"), anchorPosition = loosePosition("tail-anchor"), source = loosePosition("tail-source", { serialId: "tail-serial" });
+    const anchor = await inventory.stock.receive({ operationId: "anchor", occurredAtEpochMs: time0 + 10, to: anchorPosition, amount: one });
+    await inventory.stock.correct({ operationId: "retime-anchor", occurredAtEpochMs: time0 + 20, correctsEventId: anchor.event.eventId,
+      reason: "The anchor physically occurred later.", replaceWith: (plans) => plans.receive({ occurredAtEpochMs: time0 + 100, to: anchorPosition, amount: one }) });
+    const repaired = await inventory.stock.recordHistorical({ operationId: "late-facts", occurredAtEpochMs: time2, reason: "The arrival preceded the anchored departure.",
+      assertions: [{ assertionId: "departure", afterEventId: anchor.event.eventId,
+        assert: (plans) => plans.issue({ occurredAtEpochMs: time0 + 10, from: source, amount: one }) },
+      { assertionId: "arrival", assert: (plans) => plans.receive({ occurredAtEpochMs: time0 + 50, to: source, amount: one }) }] });
+    const assertions = repaired.event.historicalRepair?.assertions ?? [];
+    const departure = assertions.find(({ assertionId }) => assertionId === "departure"), arrival = assertions.find(({ assertionId }) => assertionId === "arrival");
+    if (departure === undefined || arrival === undefined) throw new Error("The historical fixture lost an assertion.");
+    const world = await inventory.read.world();
+    const expanded = expandInventoryCountRepairAssertions(Object.values(world.projection.events).sort((a, b) => a.recordSequence - b.recordSequence), new Map());
+    const order = expanded.map(({ eventId }) => eventId);
+    expect(order.indexOf(arrival.event.eventId)).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf(arrival.event.eventId)).toBeLessThan(order.indexOf(departure.event.eventId));
+    const selector = { itemId: "item-a", placementNodeIds: ["tail-source"] };
+    await inventory.counts.start({ operationId: "start", countId: "tail", selector, startedAtEpochMs: time0 + 100 });
+    await inventory.counts.observe({ operationId: "observe", countId: "tail", observedAtEpochMs: time0 + 100, observations: [] });
+    expect((await inventory.counts.reconcile({ operationId: "reconcile", countId: "tail", completedAtEpochMs: time2 })).event).toBeUndefined();
+  });
+
   it.each([false, true])("compares corrected anchor deficit intervals by effective chronology (canonical=%s)", async (canonical) => {
     const backing = createInMemoryInventoryDurableStorage();
     const storage = canonical ? canonicalForwardingStorage(backing) : backing;
@@ -4186,7 +4211,9 @@ describe("late historical repair", () => {
         const order = expandInventoryCountRepairAssertions(retained, new Map()).map(({ eventId }) => eventId);
         expect(order.filter((eventId) => barrierIds.includes(eventId))).toEqual(barrierIds);
         expect(order.indexOf(barrierAnchorB.event.eventId)).toBeLessThan(order.indexOf(receive.event.eventId));
-        expect(order.indexOf(barrierAnchorA.event.eventId)).toBeLessThan(order.indexOf(issue.event.eventId));
+        expect(order).toContain(barrierAnchorA.event.eventId);
+    expect(order).toContain(barrierAnchorB.event.eventId);
+    expect(order.indexOf(barrierAnchorA.event.eventId)).toBeLessThan(order.indexOf(issue.event.eventId));
       }
 
       // Contrasting negative control: if the funding receipt is anchored after a future (t120) event B_late,

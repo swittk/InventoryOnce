@@ -13,6 +13,9 @@ import {
   InventoryStorageWriteStage,
 } from "../src/storage.js";
 import {
+  canonicalForwardingStorage,
+  clockAt,
+  createTabletCatalog,
   createTestInventory,
   loosePosition,
   time0,
@@ -27,7 +30,17 @@ import {
   type InventoryStockPosition,
 } from "../src/model.js";
 import { parseQuantity } from "../src/quantity.js";
-import { InventoryDeficitPolicy } from "../src/projection.js";
+import { InventoryDeficitPolicy, projectInventoryEvents } from "../src/projection.js";
+import { inventoryCatalogSnapshot } from "../src/catalog.js";
+import { commitInventoryEvent } from "../src/events.js";
+import {
+  createInventoryReceiptEvent,
+  createInventoryReceiptManyEvent,
+  createInventoryIssueEvent,
+  createInventoryTransferEvent,
+  createInventoryTransferManyEvent,
+} from "../src/kernel.js";
+import { emptyInventoryWorldState } from "../src/world.js";
 
 /** Build one exact positive stock row for segmented-store tests. */
 function segmentedPosition(input: {
@@ -369,6 +382,121 @@ describe("segmented inventory position store", () => {
     await expectSegmentMatchesPublishedWorld(storage);
   });
 
+  /** Exact current-kernel facts include completed lot/serial transfers with no remaining source. */
+  const kernelRetryCases = [
+    { kind: "receive", tracking: "plain" },
+    { kind: "issue", tracking: "plain" },
+    { kind: "transfer", tracking: "lot" },
+    { kind: "transfer", tracking: "serial" },
+    { kind: "transferMany", tracking: "lot" },
+    { kind: "transferMany", tracking: "serial" },
+  ] as const;
+  for (const canonical of [false, true]) {
+    for (const policy of [InventoryDeficitPolicy.Reject, InventoryDeficitPolicy.Record]) {
+      for (const { kind, tracking } of kernelRetryCases) {
+        it("records a present receipt for an unchanged kernel fact: " + kind + "/" + tracking + ", policy=" + policy + ", canonical=" + canonical, async () => {
+          const catalog = createTabletCatalog();
+          const position = {
+            itemId: "item-a",
+            itemRevisionId: catalog.activeItem("item-a").revisionId,
+            placementNodeId: "kernel-source",
+            ...(tracking === "serial" ? { serialId: "KERNEL-S" } : tracking === "lot" ? { lotId: "KERNEL-L" } : {}),
+          };
+          const sources = kind === "transferMany" ? [
+            position,
+            { ...position, placementNodeId: "kernel-other-source", ...(tracking === "serial" ? { serialId: "KERNEL-T" } : {}) },
+          ] : [position];
+          /** Keep the batch's exact routes disjoint. */
+          const destination = (index: number) => index === 0 ? "kernel-destination" : "kernel-other-destination";
+          const target = {
+            catalog, operationId: "kernel-target", occurredAtEpochMs: time1, amount: stockAmount("1", "piece"),
+          };
+          const targetDraft = kind === "receive"
+            ? createInventoryReceiptEvent({ ...target, to: position })
+            : kind === "issue"
+              ? createInventoryIssueEvent({ ...target, from: position })
+              : kind === "transfer"
+                ? createInventoryTransferEvent({ ...target, from: position, toPlacementNodeId: destination(0) })
+                : createInventoryTransferManyEvent({
+                  catalog, operationId: target.operationId, occurredAtEpochMs: time1,
+                  lines: sources.map((from, index) => ({ from, toPlacementNodeId: destination(index), amount: target.amount })),
+                });
+          const seed = kind === "transferMany"
+            ? createInventoryReceiptManyEvent({
+              catalog, operationId: "kernel-seed", occurredAtEpochMs: time0,
+              lines: sources.map((to) => ({ to, amount: stockAmount("1", "piece") })),
+            })
+            : createInventoryReceiptEvent({
+              catalog, operationId: "kernel-seed", occurredAtEpochMs: time0, to: position, amount: stockAmount("1", "piece"),
+            });
+          const events = [
+            seed,
+            targetDraft,
+            createInventoryReceiptEvent({
+              catalog, operationId: "kernel-later", occurredAtEpochMs: time2,
+              to: { itemId: position.itemId, placementNodeId: "unrelated" },
+              itemRevisionId: position.itemRevisionId,
+              amount: stockAmount("1", "piece"),
+            }),
+          ].map((event, index) => commitInventoryEvent(event, time3, index + 1));
+          const initialWorld = {
+            ...emptyInventoryWorldState(), revision: 3, catalog: inventoryCatalogSnapshot(catalog),
+            projection: projectInventoryEvents({ catalog, events, deficitPolicy: policy }),
+          };
+          const backing = createInMemoryInventoryDurableStorage({ initialWorld });
+          const inventory = createTestInventory(
+            canonical ? canonicalForwardingStorage(backing) : backing, catalog, clockAt(time3), policy
+          );
+          /** Retry with the same intent or a valid changed amount/destination. */
+          const retry = (changed: boolean) => {
+            const command = { operationId: target.operationId, occurredAtEpochMs: time1 };
+            if (kind === "receive") return inventory.stock.receive({ ...command, to: position, amount: stockAmount(changed ? "2" : "1", "piece") });
+            if (kind === "issue") return inventory.stock.issue({ ...command, from: position, amount: stockAmount(changed ? "2" : "1", "piece") });
+            if (kind === "transfer") return inventory.stock.transfer({
+              ...command, from: position, toPlacementNodeId: changed ? "changed-destination" : destination(0), amount: target.amount,
+            });
+            return inventory.stock.transferMany({
+              ...command,
+              lines: sources.map((from, index) => ({
+                from, toPlacementNodeId: changed && index === 0 ? "changed-destination" : destination(index), amount: target.amount,
+              })),
+            });
+          };
+          await expect(retry(true)).rejects.toThrow("changed intent");
+          expect(await backing.readWorld()).toEqual(initialWorld);
+          expect(await backing.readOperation(target.operationId)).toBeUndefined();
+
+          const first = await retry(false);
+          expect(first.replayed).toBe(false);
+          expect(first.receipt).toEqual({
+            operationId: target.operationId, eventId: targetDraft.eventId, recordedAtEpochMs: time3, worldRevision: 4,
+          });
+          expect(first.event).toEqual(events[1]);
+          const published = await backing.readWorld();
+          expect(published.revision).toBe(4);
+          expect(published.projection).toEqual(initialWorld.projection);
+          await expectSegmentMatchesPublishedWorld(backing);
+
+          const repeated = await retry(false);
+          expect(repeated.replayed).toBe(true);
+          expect(repeated.receipt).toEqual(first.receipt);
+          expect(repeated.event).toEqual(first.event);
+          expect(await backing.readWorld()).toEqual(published);
+          await expect(retry(true)).rejects.toThrow("changed intent");
+          expect(await backing.readWorld()).toEqual(published);
+          if (tracking === "serial" && policy === InventoryDeficitPolicy.Record) {
+            await expect(inventory.stock.transfer({
+              operationId: "new-unbacked-serial", occurredAtEpochMs: time2,
+              from: position, toPlacementNodeId: "changed-destination", amount: target.amount,
+            })).rejects.toThrow("Unwitnessed transfer cannot claim a serial identity");
+            expect(await backing.readWorld()).toEqual(published);
+            expect(await backing.readOperation("new-unbacked-serial")).toBeUndefined();
+          }
+        });
+      }
+    }
+  }
+
   it("keeps the adapter segmented mirror exact across normal stock lifecycle publication", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
@@ -519,9 +647,10 @@ describe("segmented inventory position store", () => {
     }
   });
 
-  it("commits exact transfer without whole-world planning and lazily catches canonical world up", async () => {
+  it.each([InventoryDeficitPolicy.Reject, InventoryDeficitPolicy.Record])(
+    "commits exact transfer without whole-world planning and lazily catches canonical world up (policy=%s)", async (policy) => {
     const storage = createInMemoryInventoryDurableStorage();
-    const inventory = createTestInventory(storage);
+    const inventory = createTestInventory(storage, undefined, undefined, policy);
     await inventory.stock.receive({
       operationId: "segmented-fast-receive",
       occurredAtEpochMs: time0,
@@ -529,6 +658,7 @@ describe("segmented inventory position store", () => {
       amount: stockAmount("3", "piece"),
     });
 
+    const eventQuery = vi.spyOn(storage, "queryInventoryEventsByResourceKeys");
     const realReadWorld = storage.readWorld.bind(storage);
     Object.defineProperty(storage, "readWorld", {
       configurable: true,
@@ -561,6 +691,10 @@ describe("segmented inventory position store", () => {
       })
     ).rejects.toThrow("changed intent");
 
+    expect(eventQuery).toHaveBeenCalledTimes(policy === InventoryDeficitPolicy.Record ? 1 : 0);
+    if (policy === InventoryDeficitPolicy.Record) {
+      expect(eventQuery).toHaveBeenCalledWith({ resourceKeys: ["event:" + first.event.eventId], limit: 1 });
+    }
     Object.defineProperty(storage, "readWorld", {
       configurable: true,
       value: realReadWorld,

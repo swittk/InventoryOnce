@@ -1691,11 +1691,18 @@ export interface InventoryOnceStockApi {
   markMissing(
     input: InventoryOnceMarkMissingInput
   ): Promise<InventoryOnceEventResult>;
-  /** Move unchanged stock to another direct placement while preserving every other dimension. */
+  /**
+   * Move stock to another direct placement, preserving every other dimension when fully witnessed.
+   * Under Record, an unwitnessed shortage portion omits its optional lot; the witnessed portion retains it.
+   */
   transfer(
     input: InventoryOnceTransferInput
   ): Promise<InventoryOnceEventResult>;
-  /** Move several exact positions as one conserved immutable transfer fact. */
+  /**
+   * Move several exact positions as one conserved immutable transfer fact.
+   * Fully witnessed portions preserve every non-placement dimension; under Record,
+   * unwitnessed shortage portions omit their optional lot.
+   */
   transferMany(
     input: InventoryOnceTransferManyInput
   ): Promise<InventoryOnceEventResult>;
@@ -3060,7 +3067,10 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
     );
   }
 
-  /** Move unchanged stock to another direct placement while preserving every other dimension. */
+  /**
+   * Move stock to another direct placement, preserving every other dimension when fully witnessed.
+   * Under Record, an unwitnessed shortage portion omits its optional lot; the witnessed portion retains it.
+   */
   async transfer(
     input: InventoryOnceTransferInput
   ): Promise<InventoryOnceEventResult> {
@@ -3074,7 +3084,11 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
     );
   }
 
-  /** Move several exact stock positions atomically while preserving every non-placement dimension. */
+  /**
+   * Move several exact positions as one conserved immutable transfer fact.
+   * Fully witnessed portions preserve every non-placement dimension; under Record,
+   * unwitnessed shortage portions omit their optional lot.
+   */
   async transferMany(
     input: InventoryOnceTransferManyInput
   ): Promise<InventoryOnceEventResult> {
@@ -4139,6 +4153,7 @@ async function commitInventoryReportedExactTransfer(
     internals,
     operationId: event.operationId,
     intentFingerprint,
+    requestedEvent: event,
     /** Partition Record reports against the same fenced source used by other scoped movements. */
     plan: async (source) => planRecordedExactTransfer({ catalog: internals.catalog, event, readPosition: source.position }),
   });
@@ -4353,6 +4368,8 @@ interface CommitInventoryScopedMovementInput {
   readonly operationId: string;
   /** Frozen command intent before any adapter await. */
   readonly intentFingerprint: string;
+  /** Exact normalized command before current-stock planning may rewrite its postings. */
+  readonly requestedEvent?: InventoryEventDraft;
   /** Plan one event from the signed view at this publication fence. */
   plan(source: InventoryPolicyStockSource, recordedAtEpochMs: number): Promise<InventoryEventDraft>;
 }
@@ -4362,17 +4379,32 @@ async function commitInventoryScopedMovement({
   internals,
   operationId,
   intentFingerprint,
+  requestedEvent,
   plan,
 }: CommitInventoryScopedMovementInput): Promise<InventoryOnceEventResult> {
   const { storage, catalog, clock, deficitPolicy } = internals;
   const catalogSnapshot = inventoryCatalogSnapshot(catalog);
+  /** Exact state-dependent commands need the existing event index before reading current stock. */
+  const requestedEventQuery = requestedEvent !== undefined && inventoryStorageSupportsEventQuery(storage)
+    ? storage : undefined;
   // Indexed reads can remain available when writes use the canonical coordinator.
   if (inventoryStorageSupportsSegmentedStockEventCommit(storage) &&
-      inventoryStorageSupportsSegmentedStockPlanning(storage)) {
-    /** Replay from the scoped receipt, or use the canonical path when it holds the event. */
+      inventoryStorageSupportsSegmentedStockPlanning(storage) &&
+      (requestedEvent === undefined || requestedEventQuery !== undefined)) {
+    /** Replay from the scoped receipt, or use the canonical path for a retained fact without one. */
     const readScopedReplay = async (): Promise<InventoryOnceEventResult | null | undefined> => {
       const existing = await storage.readOperation(operationId);
-      if (existing === undefined) return undefined;
+      if (existing === undefined) {
+        if (requestedEvent !== undefined && requestedEventQuery !== undefined) {
+          // A current kernel fact must reach the reducer before today's stock is partitioned.
+          const retained = await requestedEventQuery.queryInventoryEventsByResourceKeys({
+            resourceKeys: ["event:" + requestedEvent.eventId],
+            limit: 1,
+          });
+          if (retained.events.length !== 0) return null;
+        }
+        return undefined;
+      }
       if (existing.intentFingerprint !== intentFingerprint) {
         throw new Error("Inventory operationId was retried with changed intent.");
       }
@@ -4449,9 +4481,12 @@ async function commitInventoryScopedMovement({
     intentFingerprint,
     clock,
     deficitPolicy,
-    /** Plan against the coordinator's own coherent canonical snapshot. */
+    /** Compare an existing exact fact before planning new effects from current stock. */
     plan: async ({ world, recordedAtEpochMs }) => ({
-      event: await plan(canonicalPolicyStockSource(world, recordedAtEpochMs), recordedAtEpochMs),
+      event: requestedEvent !== undefined &&
+        inventorySparseRecordValue(world.projection.eventIdByOperationId, operationId) !== undefined
+          ? requestedEvent
+          : await plan(canonicalPolicyStockSource(world, recordedAtEpochMs), recordedAtEpochMs),
     }),
   }));
 }
@@ -7963,7 +7998,6 @@ function planInventoryDirectContentsMove(
   for (const row of facts.positions) {
     if (row.measurements.primary.quantity.amountMinor > 0) positions.push(row);
   }
-  positions.sort(comparePlacementContentsPosition);
   if (positions.length === 0 && placementChanges.length === 0) {
     throw new Error(`Inventory placement node '${input.nodeId}' has no direct contents to move.`);
   }
@@ -8016,7 +8050,6 @@ function inventoryDirectPositivePositionsAtNode(
     if (position.measurements.primary.quantity.amountMinor <= 0) continue;
     result.push(position);
   }
-  result.sort(comparePlacementContentsPosition);
   return result;
 }
 

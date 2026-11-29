@@ -1311,22 +1311,6 @@ export function createInventoryReclassificationManyEvent(
   }
   const sourceEntries = [...groupedSources.entries()];
   const destinationEntries = [...groupedDestinations.entries()];
-  assertInventoryReclassificationManyPreservesWhereabouts(
-    sourceEntries.map(
-      /** Project one grouped source into lifecycle-conservation evidence. */
-      ([, line]) => ({
-        position: line.position,
-        measurements: groupedInventoryMovementMeasurements(line),
-      })
-    ),
-    destinationEntries.map(
-      /** Project one grouped destination into lifecycle-conservation evidence. */
-      ([, line]) => ({
-        position: line.position,
-        measurements: groupedInventoryMovementMeasurements(line),
-      })
-    )
-  );
   sourceEntries.sort(compareGroupedInventoryMovementEntry);
   destinationEntries.sort(compareGroupedInventoryMovementEntry);
   const stockEffects: InventoryStockEffect[] = [];
@@ -1352,6 +1336,8 @@ export function createInventoryReclassificationManyEvent(
       measurements: amount.measurements,
     });
   }
+  // The same final vectors supply cohort conservation, stock effects and provenance.
+  assertInventoryReclassificationManyPreservesWhereabouts(provenanceSources, provenanceDestinations);
   return withPositiveLayerProvenanceTransfers(
     input.catalog,
     createMovementEvent(
