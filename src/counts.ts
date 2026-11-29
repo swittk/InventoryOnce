@@ -272,7 +272,7 @@ export interface ObserveInventoryCountInput {
   readonly observations: readonly InventoryCountObservationLine[];
 }
 
-/** Record one complete count observation without yet changing inventory truth. */
+/** Record exact count rows for reconciliation against the physical observation cut. */
 export function observeInventoryCount(
   input: ObserveInventoryCountInput
 ): InventoryCountBookResult {
@@ -282,8 +282,7 @@ export function observeInventoryCount(
   const observations = normalizeCountObservations(
     input.catalog,
     count,
-    input.observations,
-    input.projection.placement
+    input.observations
   );
   const normalizedInput: ObserveInventoryCountInput = {
     ...input,
@@ -418,6 +417,10 @@ export function createInventoryCountReconciliationPlan(
   }
   const observedByPosition = new Map<string, InventoryCountObservationLine>();
   for (const observation of count.observations) {
+    // Placement can change after the count, and a movement can be durably recorded later.
+    if (count.selector.withinPlacementNodeIds !== undefined) {
+      assertPositionInsideSelector(observation.position, count.selector, expectedProjection.placement);
+    }
     observedByPosition.set(
       inventoryStockPositionIdentity(observation.position),
       observation
@@ -666,21 +669,18 @@ export function abandonInventoryCount(
   return { book, count: value, replayed: false };
 }
 
-/** Validate, deduplicate, and sort complete observation rows. */
+/** Validate static row scope and measurements, deduplicate, and sort complete observations. */
 function normalizeCountObservations(
   catalog: InventoryCatalog,
   count: InventoryCount,
-  observations: readonly InventoryCountObservationLine[],
-  placement: InventoryProjectionState["placement"]
+  observations: readonly InventoryCountObservationLine[]
 ): readonly InventoryCountObservationLine[] {
+  /** Subtree membership is checked at reconciliation using the same cut as the expected stock. */
+  const { withinPlacementNodeIds: _within, ...directSelector } = count.selector;
   const normalized: InventoryCountObservationLine[] = [];
   const seenPositions = new Set<string>();
   for (const observation of observations) {
-    assertPositionInsideSelector(
-      observation.position,
-      count.selector,
-      placement
-    );
+    assertPositionInsideSelector(observation.position, directSelector);
     const item = catalog.itemRevision(observation.position.itemRevisionId);
     if (item.revisionId !== count.itemRevisionId) {
       throw new Error(

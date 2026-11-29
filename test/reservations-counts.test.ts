@@ -1370,6 +1370,58 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
     expect(await inventory.read.positions({ itemId: serial.itemId, placementNodeIds: ["destination"] })).toHaveLength(1);
   });
 
+  it.each([false, true].flatMap(
+    /** Exercise the three timing cases with both storage routes. */
+    (canonical) => ["left after count", "entered after count", "entered before count and recorded later"].map(
+      /** Retain the topology timing case alongside the adapter. */
+      (scenario) => ({ canonical, scenario }),
+    ),
+  ))("checks count membership at observation time ($scenario, canonical=$canonical)", async ({ canonical, scenario }) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+    const inventory = createTestInventory(storage);
+    const position = { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "cart", lotId: "observed" };
+    const amount = parseQuantity("1", "piece");
+    const leaves = scenario === "left after count";
+    const recordLate = scenario === "entered before count and recorded later";
+    await inventory.placement.move({
+      operationId: "initial-parent", occurredAtEpochMs: time0, nodeId: "cart", into: leaves ? "ward" : "store",
+    });
+    await inventory.stock.receive({
+      operationId: "stock", occurredAtEpochMs: time0, to: position, amount: stockAmount("1", "piece"),
+    });
+    await inventory.counts.start({
+      operationId: "start", countId: "count", startedAtEpochMs: time1,
+      selector: { itemId: position.itemId, withinPlacementNodeIds: ["ward"] },
+    });
+    const move = {
+      operationId: "move-cart", nodeId: "cart", into: leaves ? "store" : "ward",
+      occurredAtEpochMs: recordLate ? time2 - 1 : time2 + 1,
+    };
+    if (!recordLate) await inventory.placement.move(move);
+    const observation = {
+      operationId: "observe", countId: "count", observedAtEpochMs: time2,
+      observations: [{ position, measurements: inventoryMeasurementVector({ axisId: "pieces", quantity: amount }) }],
+    };
+    expect((await inventory.counts.observe(observation)).count.status).toBe(InventoryCountStatus.Observed);
+    if (recordLate) await inventory.placement.move(move);
+    expect((await inventory.counts.observe(observation)).replayed).toBe(true);
+
+    const reconcile = { operationId: "reconcile", countId: "count", completedAtEpochMs: time3 };
+    const revision = (await backing.readWorld()).revision;
+    if (scenario === "entered after count") {
+      await expect(inventory.counts.reconcile(reconcile)).rejects.toThrow("outside the declared selector");
+      expect(await backing.readOperation(reconcile.operationId)).toBeUndefined();
+      expect((await backing.readWorld()).revision).toBe(revision);
+    } else {
+      expect((await inventory.counts.reconcile(reconcile)).event).toBeUndefined();
+      expect((await inventory.counts.reconcile(reconcile)).replayed).toBe(true);
+    }
+    expect(await inventory.read.positions({ itemId: position.itemId, placementNodeIds: ["cart"] })).toMatchObject([
+      { measurements: { primary: { quantity: amount } } },
+    ]);
+  });
+
   it("uses an embodied carrier's route to reconstruct the observed subtree", async () => {
     const carrier = defineScalarInventoryItem({
       itemId: "carrier", revisionId: "carrier-v1", axisId: "pieces", unit: "piece",

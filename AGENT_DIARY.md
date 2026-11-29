@@ -2359,3 +2359,7 @@ A recorded deficit belongs to its physical pool. Lots free only at occurrence or
 ### 2026-11-29 — Partial credits at a direct source's final transfer
 
 A transfer request names one direct source. Its last request for an item revision can finish an untouched labelled route with a partial pick because no later request at that source can add to the credit. Earlier requests still use the full-row rule. The final request is tracked by revision and direct source so differing subtree selectors cannot hide a later request. A route already changed in the batch and unlabelled credits still settle in the final event.
+
+### 2026-11-29 — Placement scope of physical counts
+
+Count observations apply static row filters when recorded. Subtree membership uses the occurrence projection already built by reconciliation, since current topology can include a later move and a physically earlier move can arrive after the observation. An out-of-scope observed row cannot contribute a discrepancy. This keeps the retained observation sequence and retries at their original boundaries.
