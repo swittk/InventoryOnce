@@ -1408,11 +1408,12 @@ function reservationGroupFeasibility(
     unit: axis.unit,
     placementNodeIds,
     lines: burdenPositions.map(
-      /** Non-candidate rows back deficit first; candidate order remains deterministic. */
+      /** Attribute debt exactly when a measured binding can use part of the remaining weight. */
       (position) => ({
         position: position.position,
         capacity: position.capacity,
-        ...(position.indivisibleIncrement === undefined
+        ...(position.indivisibleIncrement === undefined ||
+          position.frozenWeightOnly === true || position.frozenWeightClaims !== undefined
           ? {}
           : { allocationIncrement: position.indivisibleIncrement }),
       })
@@ -1433,8 +1434,10 @@ function reservationGroupFeasibility(
     if (capacity.amountMinor <= 0n) {
       continue;
     }
-    // Prospective picks and deficit burden use the row's measured total. A frozen split has its own weight.
-    const increment = position.frozenWeightOnly === true ? undefined : position.indivisibleIncrement;
+    const burdened = capacity !== position.capacity;
+    // Debt can leave weight for a frozen split while preventing a prospective draw of the intact row.
+    const frozenWeightOnly = position.frozenWeightOnly === true || (burdened && position.frozenWeightClaims !== undefined);
+    const increment = frozenWeightOnly ? undefined : position.indivisibleIncrement;
     // A fixed package increment can have more decimals than the materialized balance.
     decimals = Math.max(decimals, capacity.decimals, increment?.decimals ?? 0);
     hasWholeStock ||= increment !== undefined;
@@ -1442,9 +1445,9 @@ function reservationGroupFeasibility(
       identity: position.identity,
       position: position.position,
       capacity,
-      ...(position.frozenWeightOnly === true ? { frozenWeightOnly: true } : {}),
-      ...(position.frozenWeightClaims === undefined ? {} : { frozenWeightClaims: position.frozenWeightClaims }),
-      ...(capacity === position.capacity ? {} : { beforeBurden: position.capacity }),
+      ...(frozenWeightOnly ? { frozenWeightOnly: true }
+        : position.frozenWeightClaims === undefined ? {} : { frozenWeightClaims: position.frozenWeightClaims }),
+      ...(burdened ? { beforeBurden: position.capacity } : {}),
       ...(increment === undefined ? {} : { indivisibleIncrement: increment }),
       ...(position.stockSplit === undefined
         ? {}

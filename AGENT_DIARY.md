@@ -2397,3 +2397,7 @@ An overlapping selector does not erase a catch-weight binding. If a prospective 
 ### 2026-11-29 — Bound whole draws over catch-weight claims
 
 For rows that can honor a frozen weight or move whole, begin the fulfillment ceiling with the frozen weights and the other stock. An intact draw only adds the difference between its row weight and the frozen weight it replaces. The best gain per unit of whole draw times all prospective demand bounds the extra assignment within the existing state limit.
+
+### 2026-11-29 — Charge catch-weight debt before choosing an increment
+
+The direct placement pool charges signed debt against exact weight when a replenished row can still honor a frozen binding. A partially burdened row can cover the retained weight while its prospective whole draw is unavailable. Rows that require a fixed increment continue to charge debt under that increment.

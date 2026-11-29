@@ -259,6 +259,70 @@ describe("broad reservations and physical truth", () => {
     });
   });
 
+  it.each([
+    [false, "frozen"], [true, "frozen"],
+    [false, "whole-conflict"], [true, "whole-conflict"],
+    [false, "separate-whole"], [true, "separate-whole"],
+    [false, "full-deficit"], [true, "full-deficit"],
+  ] as const)("charges catch-weight debt before selecting whole or measured draws (%s, %s)", async (canonical, scenario) => {
+    const { item, box } = createCatchWeightBox();
+    const catalog = defineInventoryCatalog({
+      itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId }, packagingRevisions: [box],
+    });
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(
+      canonical ? canonicalForwardingStorage(backing) : backing, catalog, undefined, InventoryDeficitPolicy.Record
+    );
+    const position = {
+      itemId: item.itemId, itemRevisionId: item.revisionId, placementNodeId: "store", lotId: "held", packagingRevisionId: box.revisionId,
+    };
+    const boundWeight = parseQuantity("3", "kg");
+    const heldBox = packageAmount(1, box.revisionId, [{ axisId: "weight", value: "3", unit: "kg" }]);
+    await inventory.stock.receive({ operationId: "receive", occurredAtEpochMs: time0, to: position, amount: heldBox });
+    await inventory.reservations.reserve({
+      operationId: "reserve-held", reservationId: "held", itemRevisionId: item.revisionId,
+      createdAtEpochMs: time1, requested: boundWeight, selector: { itemId: item.itemId, lotIds: ["held"] },
+    });
+    await inventory.reservations.allocate({
+      operationId: "bind", reservationId: "held", occurredAtEpochMs: time1, allocations: [{ position, quantity: boundWeight }],
+    });
+
+    const hasBroad = scenario === "whole-conflict" || scenario === "separate-whole";
+    if (hasBroad) {
+      const separate = { ...position, placementNodeId: "separate", lotId: "alternate" };
+      const wholeBox = packageAmount(1, box.revisionId, [{ axisId: "weight", value: "7", unit: "kg" }]);
+      await inventory.stock.receive({ operationId: "receive-alternate", occurredAtEpochMs: time1, to: separate, amount: wholeBox });
+      await inventory.reservations.reserve({
+        operationId: "reserve-broad", reservationId: "broad", itemRevisionId: item.revisionId,
+        createdAtEpochMs: time1, requested: parseQuantity("7", "kg"),
+        selector: { itemId: item.itemId, placementNodeIds: ["store", "separate"] },
+      });
+      if (scenario === "whole-conflict") {
+        await inventory.stock.issue({ operationId: "issue-alternate", occurredAtEpochMs: time2, from: separate, amount: wholeBox });
+      }
+    }
+    await inventory.stock.receive({
+      operationId: "replenish", occurredAtEpochMs: time2, to: position,
+      amount: packageAmount(1, box.revisionId, [{ axisId: "weight", value: "4", unit: "kg" }]),
+    });
+    const fullDeficit = scenario === "full-deficit";
+    await inventory.stock.issue({
+      operationId: "record-debt", occurredAtEpochMs: time3,
+      from: { itemId: item.itemId, placementNodeId: "store", lotId: "missing" },
+      amount: measuredStockAmount("1", "piece", [{ axisId: "weight", value: fullDeficit ? "7" : "1", unit: "kg" }]),
+    });
+    expect((await inventory.read.reservationFeasibility()).groups[0]).toMatchObject({
+      fulfillable: parseQuantity(fullDeficit ? "0" : scenario === "separate-whole" ? "10" : "3", "kg"),
+      shortage: parseQuantity(fullDeficit ? "3" : scenario === "whole-conflict" ? "7" : "0", "kg"),
+    });
+    const consumed = await inventory.reservations.consume({
+      operationId: "consume", reservationId: "held", occurredAtEpochMs: time3, fulfillment: [{ from: position, amount: heldBox }],
+    });
+    expect(consumed.reservation.status).toBe(InventoryReservationStatus.Consumed);
+    const [remaining] = await inventory.read.positions({ itemId: item.itemId, lotIds: ["held"] });
+    expect(remaining?.measurements.independent[0]?.quantity).toEqual(parseQuantity("4", "kg"));
+  });
+
   it.each([false, true])("admits separately storable claims with a wider feasibility total (canonical: %s)", async (canonical) => {
     const backing = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
