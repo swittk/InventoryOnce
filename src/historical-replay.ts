@@ -35,6 +35,12 @@ import type { InventoryCatalog } from "./catalog.js";
 import { inventoryEventDependencyKeys } from "./event-query.js";
 import { inventorySparseRecordValue } from "./sparse-record.js";
 import { replayEffectiveStockAge } from "./stock-age.js";
+import {
+  addInventoryMeasurementTotals,
+  inventoryMeasurementTotalsAreZero,
+  materializeInventoryMeasurementTotals,
+  type InventoryMeasurementTotals,
+} from "./measurement-totals.js";
 
 /** Machine-readable reason one proposed historical scenario cannot become inventory truth. */
 export type InventoryHistoricalReplayConflictCode =
@@ -290,9 +296,10 @@ export function replayInventoryHistoricalScenario({
   };
 }
 
-/** Expand repairs into physical facts before the count selects events by occurrence. */
+/** Expand repairs and retain anchor-constrained occurrence boundaries for the count cut. */
 export function expandInventoryCountRepairAssertions(
-  ordered: readonly InventoryCommittedEvent[]
+  ordered: readonly InventoryCommittedEvent[],
+  occurrenceByEventId: Map<string, number>,
 ): readonly InventoryCommittedEvent[] {
   if (!ordered.some(
     /** Skip assertion expansion for histories without a repair envelope. */
@@ -302,6 +309,7 @@ export function expandInventoryCountRepairAssertions(
   return effectiveInventoryHistoryEvents({
     ordered,
     retainCorrections: true,
+    occurrenceByEventId,
   });
 }
 
@@ -327,7 +335,7 @@ function effectiveInventoryHistoryEvents({
   readonly retainCorrections?: boolean;
   /** Capture original operation identities only when the reducer needs a private alias. */
   readonly originalOperationIds?: Map<string, string>;
-  /** Capture only anchor-delayed occurrence boundaries needed by deficit reporting. */
+  /** Capture only anchor-delayed occurrence boundaries needed by occurrence-time readers. */
   readonly occurrenceByEventId?: Map<string, number>;
 }): readonly InventoryCommittedEvent[] {
   const active = new Map<string, InventoryPendingHistoricalAssertion>();
@@ -1499,17 +1507,8 @@ function inventoryHistoricalDeficitIntervals(
   events: readonly InventoryCommittedEvent[],
   occurrenceByEventId: ReadonlyMap<string, number>
 ): readonly InventoryHistoricalDeficitInterval[] {
-  const balances = new Map<
-    string,
-    {
-      /** Item revision governing this signed balance. */
-      readonly itemRevisionId: string;
-      /** Exact stock bucket whose balance is accumulated. */
-      readonly position: InventoryCommittedEvent["stockEffects"][number]["position"];
-      /** Current signed measurements at this replay point. */
-      measurements: InventoryMeasurementVector;
-    }
-  >();
+  /** Private chronological prefixes can be wider than any retained or final stock balance. */
+  const balances = new Map<string, InventoryMeasurementTotals>();
   const open = new Map<
     string,
     {
@@ -1539,28 +1538,17 @@ function inventoryHistoricalDeficitIntervals(
     const occurredAtEpochMs = occurrenceByEventId.get(event.eventId) ?? event.occurredAtEpochMs;
     for (const effect of event.stockEffects) {
       const identity = inventoryStockPositionIdentity(effect.position);
-      const earlier = balances.get(identity);
-      const next = addInventoryMeasurements(
-        earlier?.measurements ?? zeroInventoryMeasurements(effect.measurementsDelta),
-        effect.measurementsDelta
-      );
-      if (inventoryMeasurementsAreZero(next)) balances.delete(identity);
-      else {
-        balances.set(identity, {
-          itemRevisionId: effect.itemRevisionId,
-          position: effect.position,
-          measurements: next,
-        });
-      }
-      const primary = next.primary.quantity;
-      const negative =
-        compareQuantity(
-          primary,
-          zeroQuantity(primary.unit, primary.decimals)
-        ) < 0;
+      const next: InventoryMeasurementTotals = balances.get(identity) ?? new Map();
+      addInventoryMeasurementTotals(next, effect.measurementsDelta);
+      if (inventoryMeasurementTotalsAreZero(next)) balances.delete(identity);
+      else balances.set(identity, next);
+      // Accumulating this effect establishes the primary axis even when all balances cancel.
+      const negative = next.get(effect.measurementsDelta.primary.axisId)!.minor < 0n;
       const current = open.get(identity);
       if (negative) {
-        const magnitude = negateInventoryMeasurements(next);
+        const magnitude = negateInventoryMeasurements(
+          materializeInventoryMeasurementTotals(next, effect.measurementsDelta.primary.axisId)
+        );
         if (current === undefined) {
           open.set(identity, {
             itemRevisionId: effect.itemRevisionId,

@@ -1,6 +1,6 @@
 import { inventoryEventWhereaboutsMembership } from "./whereabouts-membership.js";
 import { createInventoryRecordedMovement, type InventoryUnwitnessedMovementLine } from "./recorded-movement.js";
-import { stampInventoryReportedTransferReplay } from "./reported-transfer-replay.js";
+import { stampInventoryMovementReplay } from "./movement-replay.js";
 import { historicalWhereaboutsId } from "./stock-age.js";
 import {
   inventoryScopedStockMatches,
@@ -192,6 +192,7 @@ import {
 import {
   addInventoryMeasurementTotals,
   inventoryMeasurementTotalsFitStorage,
+  inventoryMeasurementTotalsAreZero,
   inventoryMeasurementTotalsFromVector,
   materializeInventoryMeasurementTotals,
   type InventoryMeasurementTotals,
@@ -4142,13 +4143,10 @@ async function commitInventoryReportedExactTransfer(
     internals,
     operationId: event.operationId,
     intentFingerprint,
-    /** Retain replay evidence for either policy and partition only Record reports. */
-    plan: async (source, _recordedAtEpochMs, nextWorldRevision) => {
-      const planned = internals.deficitPolicy === InventoryDeficitPolicy.Record
-        ? await planRecordedExactTransfer({ catalog: internals.catalog, event, readPosition: source.position })
-        : event;
-      return stampInventoryReportedTransferReplay(planned, intentFingerprint, nextWorldRevision);
-    },
+    /** Partition Record reports against the same fenced source used by other scoped movements. */
+    plan: async (source) => internals.deficitPolicy === InventoryDeficitPolicy.Record
+      ? planRecordedExactTransfer({ catalog: internals.catalog, event, readPosition: source.position })
+      : event,
   });
 }
 
@@ -4361,8 +4359,8 @@ interface CommitInventoryScopedMovementInput {
   readonly operationId: string;
   /** Frozen command intent before any adapter await. */
   readonly intentFingerprint: string;
-  /** Plan one event from one signed view and its next publication revision. */
-  plan(source: InventoryPolicyStockSource, recordedAtEpochMs: number, nextWorldRevision: number): Promise<InventoryEventDraft>;
+  /** Plan one event from the signed view at this publication fence. */
+  plan(source: InventoryPolicyStockSource, recordedAtEpochMs: number): Promise<InventoryEventDraft>;
 }
 
 /** Commit a scoped event through the existing segmented fence or canonical coordinator. */
@@ -4404,7 +4402,9 @@ async function commitInventoryScopedMovement({
             "Inventory command uses unpublished catalogue revisions; publish the retained inventory catalogue first."
           );
         }
-        event = await plan(source, recordedAtEpochMs, head.worldRevision + 1);
+        event = stampInventoryMovementReplay(
+          await plan(source, recordedAtEpochMs), intentFingerprint, head.worldRevision + 1
+        );
       } catch (error) {
         // The matching operation can publish before this head read, including before a catalogue update.
         const concurrent = await readScopedReplay();
@@ -4459,7 +4459,10 @@ async function commitInventoryScopedMovement({
     deficitPolicy,
     /** Plan against the coordinator's own coherent canonical snapshot. */
     plan: async ({ world, recordedAtEpochMs }) => ({
-      event: await plan(canonicalPolicyStockSource(world, recordedAtEpochMs), recordedAtEpochMs, world.revision + 1),
+      event: stampInventoryMovementReplay(
+        await plan(canonicalPolicyStockSource(world, recordedAtEpochMs), recordedAtEpochMs),
+        intentFingerprint, world.revision + 1
+      ),
     }),
   }));
 }
@@ -4668,8 +4671,41 @@ async function commitInventoryPolicyBatch(
         const changed = new Map<string, InventoryPolicyWorkingPosition>();
         /** Newly negative rows absent from the published pools, grouped by revision and placement. */
         const addedDeficits = new Map<string, PolicyBatchDeficitRows>();
+        /** Retain only peer credits when reconsidering one request in the existing bounded retry. */
+        let destinationPeerCredits: Map<string, InventoryMeasurementTotals> | undefined;
+        if (retry !== undefined && first !== undefined && destination !== undefined) {
+          destinationPeerCredits = new Map();
+          for (const effect of first.event.stockEffects) {
+            if (effect.position.placementNodeId === destination) {
+              destinationPeerCredits.set(inventoryStockPositionIdentity(effect.position),
+                inventoryMeasurementTotalsFromVector(effect.measurementsDelta));
+            }
+          }
+          const retried = first.allocations[retry.requestIndex]!;
+          const item = preparedRequests[retry.requestIndex]!.selection.item;
+          for (const line of [...retried.lines, ...(retried.deficit === undefined ? [] : [retried.deficit])]) {
+            const id = inventoryStockPositionIdentity({ ...line.position, placementNodeId: destination });
+            // Every first-pass arrival belongs to the grouped event built from these same lines.
+            addInventoryMeasurementTotals(destinationPeerCredits.get(id)!, resolveInventoryAmount(internals.catalog, item, line.amount).measurements, -1n);
+          }
+        }
+        /** Combine the fenced destination with the other requests' exact credits for this retry. */
+        async function readDestinationAfterPeers(id: string): Promise<InventoryMeasurementVector | undefined> {
+          const balance = await readBatchDestinationBalance(id);
+          const credits = destinationPeerCredits?.get(id);
+          if (credits === undefined || inventoryMeasurementTotalsAreZero(credits)) return balance;
+          const totals: InventoryMeasurementTotals = new Map();
+          for (const [axisId, total] of credits) totals.set(axisId, { ...total });
+          if (balance !== undefined) addInventoryMeasurementTotals(totals, balance);
+          // The retained credit carries the item's primary axis even when the destination was absent.
+          const primaryAxisId = balance?.primary.axisId ?? preparedRequests[retry!.requestIndex]!.selection.item.primaryAxis.axisId;
+          return materializeInventoryMeasurementTotals(totals, primaryAxisId);
+        }
+        /** Separate receipt evidence for each ordered request. */
         const allocations: InventoryOncePolicyBatchAllocation[] = [];
+        /** Witnessed postings combined into the atomic movement event. */
         const selectedLines: InventoryPolicyAllocationLine[] = [];
+        /** Genuine shortfall postings combined with the witnessed movement. */
         const deficitLines: CreateInventoryIssueManyInput["lines"][number][] = [];
         /** Retain the receipt and movement lines in request order for the one combined event. */
         const appendSelection = (request: InventoryOncePolicyBatchRequest, { allocation, deficit }: InventoryPolicyMovementSelection): void => {
@@ -4706,7 +4742,9 @@ async function commitInventoryPolicyBatch(
           const lastUse = lastRequestIndexByPool.get(poolId) === index;
           let initialPool = pools.get(poolId);
           if (initialPool === undefined) {
-            const pool = retry === undefined ? await source.pool(selection) : await readRetryPool(poolId, selection);
+            const pool = retryPools?.get(poolId) ?? await source.pool(selection);
+            // Hand contributor-probe snapshots to this pass; its last-use map now owns their lifetime.
+            retryPools?.delete(poolId);
             const rowsById = new Map<string, InventoryPolicyWorkingRow>();
             for (const row of pool.positions) rowsById.set(inventoryStockPositionIdentity(row.position.key), row);
             initialPool = { pool, rowsById };
@@ -4742,7 +4780,7 @@ async function commitInventoryPolicyBatch(
               request.deficitPosition, recordAgainstWorkingRows, {
                 rowsById: currentRows,
                 readPublishedBalance: readBatchDestinationBalance,
-                ...(requestRetry?.endpoint === "destination" ? { retry: requestRetry } : {}),
+                ...(requestRetry === undefined ? {} : { readRetainedBalance: readDestinationAfterPeers }),
                 finalAtSource: lastTransferAtSource?.get(transferSource) === index,
               })
             : await selectPolicyMovement(workingInput, recordAgainstWorkingRows);
@@ -4924,7 +4962,8 @@ function policyBatchSourceRowIsEligible(
 ): boolean {
   return row.position.measurements.primary.quantity.amountMinor > 0 &&
     (request.allowExpiredLots === true || row.effectiveUseByEpochMs === undefined || row.effectiveUseByEpochMs > atEpochMs) &&
-    inventoryScopedStockMatches(row.position.key, selection.selector, row.ancestry);
+    inventoryScopedStockMatches(row.position.key, selection.selector,
+      selection.selector.withinPlacementNodeIds === undefined ? [] : row.ancestry);
 }
 
 /** Plan and per-request evidence from one pass over the ordered batch. */
@@ -5959,8 +5998,8 @@ interface PolicyBatchTransferSelection {
   readonly finalAtSource: boolean;
   /** Reuse exact published balance reads across the same ordered batch. */
   readonly readPublishedBalance: (id: string) => Promise<InventoryMeasurementVector | undefined>;
-  /** A failed grouped destination and the exact balance retained by other requests there. */
-  readonly retry?: PolicyBatchBalanceRetry;
+  /** During a retry, read the destination after all other requests' first-pass credits. */
+  readonly readRetainedBalance?: (id: string) => Promise<InventoryMeasurementVector | undefined>;
 }
 
 /** Select a transfer against destination credits that are final before building one event. */
@@ -5982,12 +6021,12 @@ async function planPolicyTransferSelection(
   /** Direct transfer keeps the exact source identity except for its placement. */
   async function readDestination(from: InventoryStockPositionKey, picked?: Quantity): Promise<string | undefined> {
     // The final draft will include all credits to a shared unlabelled row.
-    if (batch !== undefined && batch.retry === undefined && from.lotId === undefined) return undefined;
+    if (batch !== undefined && batch.readRetainedBalance === undefined && from.lotId === undefined) return undefined;
     const intoId = inventoryStockPositionIdentity({ ...from, placementNodeId: toPlacementNodeId });
-    if (batch?.retry?.positionId === intoId) {
-      balances.set(intoId, batch.retry.retainedBalance);
+    if (batch?.readRetainedBalance !== undefined) {
+      if (!balances.has(intoId)) balances.set(intoId, await batch.readRetainedBalance(intoId));
       finalBatchCredits?.set(intoId, null);
-      hasBalance = true;
+      hasBalance ||= balances.get(intoId) !== undefined;
       return intoId;
     }
     let wholePrimary: Quantity | null | undefined;
@@ -6013,8 +6052,7 @@ async function planPolicyTransferSelection(
   const unwitnessed = first.deficit?.evidence;
   /** Read an unwitnessed arrival only when its final balance is part of this trial. */
   async function readRemainderDestination(from: InventoryStockPositionKey): Promise<string | undefined> {
-    if (batch !== undefined && (batch.retry === undefined || batch.retry.positionId !==
-        inventoryStockPositionIdentity({ ...from, placementNodeId: toPlacementNodeId }))) return undefined;
+    if (batch !== undefined && batch.readRetainedBalance === undefined) return undefined;
     return readDestination(from);
   }
   /** The same arrival also applies if the retry first needs an unwitnessed remainder. */
@@ -6043,7 +6081,7 @@ async function planPolicyTransferSelection(
   })) return first;
 
   if (unwitnessedPositionId === undefined && input.allowMeasuredShortfall &&
-      (batch?.retry !== undefined || (batch === undefined && input.amount.independent.length > 0))) {
+      (batch?.readRetainedBalance !== undefined || (batch === undefined && input.amount.independent.length > 0))) {
     const packagingRevisionId = input.amount.kind === InventoryAmountKind.Package ? input.amount.packagingRevisionId : undefined;
     const position = policyDeficitPositionKey({
       explicit: deficitPosition, selector: first.allocation.selector, item, packagingRevisionId, unwitnessed: true,
@@ -6060,7 +6098,8 @@ async function planPolicyTransferSelection(
   // The scoped pool and its ordered overlay already enforce the ancestry constraint.
   const { withinPlacementNodeIds: _within, ...direct } = input.selection.selector;
   for (const row of input.pool.positions) {
-    if (!("measurements" in row.position) || row.position.measurements.primary.quantity.amountMinor <= 0 ||
+    const primary = inventoryPolicyPositionMeasurement(row.position, item.primaryAxis.axisId, item.primaryAxis.unit);
+    if (primary.amountMinor <= 0 ||
         !inventoryStockPositionMatchesNormalizedSelector(row.position.key, direct) ||
         (input.allowExpiredLots !== true && row.effectiveUseByEpochMs !== undefined &&
           row.effectiveUseByEpochMs <= input.atEpochMs)) continue;

@@ -1295,10 +1295,27 @@ describe("derived pool summaries and exact member movements", () => {
           requested: parseQuantity("2", "piece"),
         });
       }
-      const plan = await inventory.fungibility.plan(request);
-      expect(plan.lines.map(({ position }) => position.lotId)).toEqual(["loose"]);
-      expect(plan.shortfall.amountMinor).toBe(0);
-      expect(plan.incrementBlockedStock).toBe(blocked);
+      await checkDiagnostic(blocked);
+    }
+    for (const lotId of ["first", "second"]) {
+      await inventory.reservations.allocate({
+        operationId: `allocate-${lotId}`, reservationId: `hold-${lotId}`, occurredAtEpochMs: time2,
+        allocations: [{
+          position: { itemId: item.itemId, itemRevisionId: item.revisionId, placementNodeId: "store", lotId, packagingRevisionId: pack.revisionId },
+          quantity: parseQuantity("2", "piece"),
+        }],
+      });
+    }
+    await checkDiagnostic(false);
+
+    /** The same override controls both the actual pick and its hypothetical increment diagnosis. */
+    async function checkDiagnostic(blocked: boolean): Promise<void> {
+      for (const allowAllocatedStock of [false, true]) {
+        const plan = await inventory.fungibility.plan({ ...request, allowAllocatedStock });
+        expect(plan.lines.map(({ position }) => position.lotId)).toEqual(["loose"]);
+        expect(plan.shortfall).toEqual(parseQuantity("0", "dose-equivalent"));
+        expect(plan.incrementBlockedStock).toBe(allowAllocatedStock || blocked);
+      }
     }
   });
 

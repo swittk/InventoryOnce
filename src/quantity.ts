@@ -363,7 +363,7 @@ function powerOfTen(power: number): bigint {
   return 10n ** BigInt(power);
 }
 
-/** Return one bigint as a public safe integer or fail instead of losing digits. */
+/** Return exact public digits or throw InventoryQuantityRepresentationError when storage cannot hold them. */
 export function safeNumber(value: bigint, label: string): number {
   const converted = Number(value);
   if (!Number.isSafeInteger(converted)) {

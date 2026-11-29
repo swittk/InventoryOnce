@@ -418,7 +418,9 @@ export function summarizeInventoryPhysicalAvailability({
   let burdenCapacityByPositionIdentity:
     | ReadonlyMap<string, InventoryWorkingQuantity>
     | undefined;
+  /** Full recorded liability, including debt with no usable stock to absorb it. */
   let deficit = zero;
+  /** Liability attributed to usable stock in the selected pool. */
   let usableDeficit = zero;
   if (hasRecordedDeficit) {
     /** Exact usable capacity in the entire direct-placement pool before narrowing the read. */

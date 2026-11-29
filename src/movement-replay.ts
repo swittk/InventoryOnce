@@ -1,10 +1,10 @@
 import type { InventoryEventDraft } from "./events.js";
 
-/** Reserved journal metadata carrying the original reported transfer intent and receipt revision. */
-export const inventoryReportedTransferReplayMetadataKey = "inventoryOnceReportedTransferReplay";
+/** Reserved journal metadata carrying a planned movement's original intent and receipt revision. */
+export const inventoryMovementReplayMetadataKey = "inventoryOnceMovementReplay";
 
-/** Retain the original report identity and exact publication revision on a plain transfer draft. */
-export function stampInventoryReportedTransferReplay(
+/** Retain the original movement intent and exact publication revision on its planned event. */
+export function stampInventoryMovementReplay(
   event: InventoryEventDraft,
   intentFingerprint: string,
   worldRevision: number,
@@ -13,7 +13,7 @@ export function stampInventoryReportedTransferReplay(
     ...event,
     metadata: {
       ...event.metadata,
-      [inventoryReportedTransferReplayMetadataKey]: {
+      [inventoryMovementReplayMetadataKey]: {
         /** Original operation input identity used to reject changed retries. */
         intentFingerprint,
         /** Published world revision restored in the durable receipt. */

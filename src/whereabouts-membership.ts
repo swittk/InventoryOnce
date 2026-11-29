@@ -6,6 +6,7 @@ export function inventoryEventWhereaboutsMembership(
   event: InventoryEventDraft,
   correctedRoot?: InventoryEventDraft
 ): readonly string[] {
+  /** Cohorts in retained lifecycle evidence; replacement-only query matches do not add membership. */
   const result = new Set<string>();
   addDirectInventoryWhereaboutsIds(result, event);
   for (const whereaboutsId of event.historicalImpact?.whereaboutsIds ?? []) result.add(whereaboutsId);

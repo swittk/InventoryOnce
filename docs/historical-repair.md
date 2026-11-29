@@ -91,6 +91,7 @@ Every assertion has a stable `assertionId`. A later repair may remove an earlier
 - When several assertions share one physical time, earlier durable repair envelopes replay first and assertions inside one atomic bundle retain caller order.
 - `afterEventId` may anchor an assertion after one exact retained/effective event when same-time ordering must be explicit.
 - A missing anchor rejects; InventoryOnce never invents causality.
+- Occurrence-time counts include an assertion only after its timestamp and its explicit anchor prerequisites. Retained timestamps remain unchanged.
 
 ## What replay does and does not reinterpret
 

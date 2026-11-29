@@ -1,5 +1,5 @@
 import { findCommandItem } from "./stock-amount-rules.js";
-import { inventoryReportedTransferReplayMetadataKey } from "./reported-transfer-replay.js";
+import { inventoryMovementReplayMetadataKey } from "./movement-replay.js";
 import {
   packageAmount,
   resolveInventoryAmount,
@@ -2183,8 +2183,8 @@ function movementEventDraft(
   catalogSnapshot?: InventoryCatalogSnapshot,
   placementChanges: readonly InventoryPlacementChange[] = []
 ): InventoryEventDraft {
-  if (kind === InventoryEventKind.Transfer && header.metadata?.[inventoryReportedTransferReplayMetadataKey] !== undefined) {
-    throw new Error(`Inventory metadata key '${inventoryReportedTransferReplayMetadataKey}' is reserved for transfer replay.`);
+  if (header.metadata?.[inventoryMovementReplayMetadataKey] !== undefined) {
+    throw new Error(`Inventory metadata key '${inventoryMovementReplayMetadataKey}' is reserved for movement replay.`);
   }
   return {
     eventId: inventoryEventIdForOperation(header.operationId),

@@ -4456,6 +4456,92 @@ describe("indexed stock planning and availability", () => {
     }
   });
 
+  it.each([false, true])("replays scoped movement receipts after a published-world reopen (canonical=%s)", async (canonical) => {
+    for (const form of ["issue", "transfer", "batch-issue", "batch-transfer", "scrap", "contents"] as const) {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+      const source = loosePosition("source");
+      const amount = stockAmount("1", "piece");
+      const scope = { itemId: "item-a", placementNodeIds: ["source"] };
+      await inventory.stock.receive({ operationId: "seed", occurredAtEpochMs: time0, to: source, amount });
+      if (form === "contents") {
+        await inventory.placement.move({ operationId: "child", occurredAtEpochMs: time0, nodeId: "child", into: "source" });
+      }
+      await inventory.counts.start({ operationId: "start", countId: "closed", startedAtEpochMs: time0, selector: scope });
+      await inventory.counts.abandon({
+        operationId: "abandon", countId: "closed", occurredAtEpochMs: time0, reason: "Finish count work.",
+      });
+      /** The shared publication path retains each public command's original intent before selection. */
+      const move = (target: ReturnType<typeof createTestInventory>, reason = "Record the physical movement.") => {
+        const header = { operationId: "move", occurredAtEpochMs: time1, reason };
+        const request = { selector: scope, amount, method: InventoryAllocationMethod.Fifo };
+        if (form === "issue") return target.stock.issueByPolicy({ ...header, ...request });
+        if (form === "transfer") return target.stock.transferByPolicy({ ...header, ...request, toPlacementNodeId: "destination" });
+        if (form === "scrap") return target.stock.scrapByPolicy({ ...header, ...request });
+        if (form === "batch-issue") return target.stock.issueManyByPolicy({ ...header, requests: [{ requestId: "one", ...request }] });
+        if (form === "batch-transfer") {
+          return target.stock.transferManyByPolicy({ ...header, toPlacementNodeId: "destination", requests: [{ requestId: "one", ...request }] });
+        }
+        return target.placement.moveContents({ ...header, nodeId: "source", into: "destination" });
+      };
+      const moved = await move(inventory);
+      expect(moved.receipt.worldRevision).toBeGreaterThan(moved.event.recordSequence);
+      await inventory.stock.receive({ operationId: "later", occurredAtEpochMs: time2, to: loosePosition("unrelated"), amount });
+      const world = await inventory.read.world();
+      expect(world.revision).toBeGreaterThan(moved.receipt.worldRevision);
+      for (const deficitPolicy of [InventoryDeficitPolicy.Reject, InventoryDeficitPolicy.Record]) {
+        const cold = createInMemoryInventoryDurableStorage({ initialWorld: world });
+        const reopened = createTestInventory(canonical ? canonicalForwardingStorage(cold) : cold, undefined, clockAt(time3), deficitPolicy);
+        const wholeWorld = canonical ? undefined : vi.spyOn(cold, "readWorld").mockRejectedValue(new Error("whole world"));
+        try {
+          expect((await cold.readOperation("move"))?.receipt).toEqual(moved.receipt);
+          expect(await move(reopened)).toEqual({ ...moved, replayed: true });
+          await expect(move(reopened, "Changed intent.")).rejects.toThrow("changed intent");
+          if (wholeWorld !== undefined) expect(wholeWorld).not.toHaveBeenCalled();
+        } finally {
+          wholeWorld?.mockRestore();
+        }
+        expect((await reopened.read.world()).revision).toBe(world.revision);
+      }
+    }
+  });
+
+  it.each([false, true])("checks peer destination credits when a batch retry uses an earlier source (canonical=%s)", async (canonical) => {
+    for (const policy of [InventoryDeficitPolicy.Reject, InventoryDeficitPolicy.Record]) {
+      for (const middleRoom of [1, 2]) {
+        const backing = createInMemoryInventoryDurableStorage();
+        const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, undefined, undefined, policy);
+        for (const [index, lotId] of ["L", "M", "N"].entries()) {
+          await inventory.stock.receive({
+            operationId: `source-${lotId}`, occurredAtEpochMs: time0 + index,
+            to: loosePosition("source", { lotId }), amount: stockAmount("2", "piece"),
+          });
+        }
+        for (const [lotId, room] of [["L", 1], ["M", middleRoom]] as const) {
+          await inventory.stock.receive({
+            operationId: `destination-${lotId}`, occurredAtEpochMs: time1,
+            to: loosePosition("destination", { lotId }), amount: stockAmount(String(Number.MAX_SAFE_INTEGER - room), "piece"),
+          });
+        }
+        /** Pin the first two requests while allowing the final one to use the next legal FIFO lot. */
+        const request = (requestId: string, lotIds?: readonly string[]): InventoryOncePolicyBatchRequest => ({
+          requestId, selector: { itemId: "item-a", placementNodeIds: ["source"], ...(lotIds === undefined ? {} : { lotIds }) },
+          amount: stockAmount("1", "piece"), method: InventoryAllocationMethod.Fifo,
+        });
+        const result = await inventory.stock.transferManyByPolicy({
+          operationId: "grouped-destination", occurredAtEpochMs: time2, toPlacementNodeId: "destination",
+          requests: [request("L", ["L"]), request("M", ["M"]), request("any")],
+        });
+        expect(result.allocations.flatMap(({ lines }) => lines.map(({ position }) => position.lotId)))
+          .toEqual(["L", "M", middleRoom === 1 ? "N" : "M"]);
+        for (const lotId of ["L", "M"]) {
+          const [row] = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["destination"], lotIds: [lotId] });
+          expect(row?.measurements.primary.quantity).toEqual(parseQuantity(String(Number.MAX_SAFE_INTEGER), "piece"));
+        }
+      }
+    }
+  });
+
   it.each([false, true])("replays a Reject-mode exact transfer from the journal under either deficit policy (canonical=%s)", async (canonical) => {
     const storage = createInMemoryInventoryDurableStorage(canonical ? { failpoint: () => undefined } : undefined);
     const inventory = createTestInventory(storage, undefined, undefined, InventoryDeficitPolicy.Reject);

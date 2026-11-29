@@ -499,7 +499,7 @@ export function createInventoryCountReconciliationPlan(
   };
 }
 
-/** Replay every fact that physically occurred by the observation, including late durable rows. */
+/** Replay facts whose physical time and explicit prerequisites fall within the observation cut. */
 function projectInventoryEventsAtOrBefore(
   catalog: InventoryCatalog,
   events: readonly InventoryCommittedEvent[],
@@ -507,14 +507,16 @@ function projectInventoryEventsAtOrBefore(
   observedAtEpochMs: number,
   selector: InventoryStockSelector
 ): InventoryProjectionState {
-  const ordered = expandInventoryCountRepairAssertions(inventoryEventsInRecordSequence(events));
+  /** Reuse the replay owner's explicit-anchor boundaries without rewriting retained timestamps. */
+  const occurrenceByEventId = new Map<string, number>();
+  const ordered = expandInventoryCountRepairAssertions(inventoryEventsInRecordSequence(events), occurrenceByEventId);
   // Retain every ordered event by identity so required correction predecessors can be recovered.
   const eventById = new Map<string, InventoryCommittedEvent>();
   // Track events participating in the observed-at replay, including predecessor evidence added below.
   const includedEventIds = new Set<string>();
   for (const event of ordered) {
     eventById.set(event.eventId, event);
-    if (event.occurredAtEpochMs <= observedAtEpochMs) includedEventIds.add(event.eventId);
+    if ((occurrenceByEventId.get(event.eventId) ?? event.occurredAtEpochMs) <= observedAtEpochMs) includedEventIds.add(event.eventId);
   }
   for (const event of ordered) {
     if (!includedEventIds.has(event.eventId)) continue;

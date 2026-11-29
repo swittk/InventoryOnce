@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   InventoryDeficitPolicy,
+  InventoryReservationStatus,
   InventoryEventKind,
   InventoryMeasurementAxisRole,
   InventoryMeasurementRequirement,
@@ -197,6 +198,7 @@ describe("historical shortages on independently measured stock", () => {
       operationId: "consume-one-box", reservationId: "one-box", occurredAtEpochMs: occurredAtEpochMs + 2,
       fulfillment: [{ from: position, amount: packageAmount(1, box.revisionId) }],
     });
+    expect((await inventory.read.reservation("one-box"))?.status).toBe(InventoryReservationStatus.Consumed);
     const remaining = await inventory.read.positions(selector);
     expect(remaining).toHaveLength(1);
     expect(remaining[0]?.measurements).toEqual(measuredVector("1", "3"));

@@ -687,9 +687,9 @@ function planInventoryFungibilityAllocationWithHolds({
       ((incrementBlockedStock || anIndivisibleSourceCouldDisplace) && discardedCapacityImprovesFungibilityPlan({
         ...completedDiagnostic,
         acceptAllocations: createAcceptAllocations(true),
-        /** A package used by a live claim must stay intact even in the advisory trial. */
+        /** A package protected for a live claim stays intact in the advisory trial too. */
         canRelaxPhysicalIncrement(position) {
-          if (position.packagingRevisionId === undefined) return true;
+          if (!preservesClaims || position.packagingRevisionId === undefined) return true;
           const claims = claimsByRevision.get(position.itemRevisionId);
           return claims === undefined || !fungibilityClaimsTouchPosition(
             claims, position, inventoryStockPositionIdentity(position),
@@ -989,7 +989,7 @@ function fungibilityAllocationFitsProjection({
       currentMeasurements: current.measurements,
       destinationKey,
       memberQuantity,
-      claimsForRevision: claimsByRevision.get(current.key.itemRevisionId) ?? [],
+      claimsForRevision: preservesClaims ? (claimsByRevision.get(current.key.itemRevisionId) ?? []) : [],
       placement: world.projection.placement,
       allowMeasuredSplitForAdvisory,
     });
@@ -1231,7 +1231,7 @@ interface FungibilityReservationTrialMeasurementInput {
   readonly destinationKey: InventoryStockPositionKey | undefined;
   /** Member primary quantity being moved in this trial allocation line. */
   readonly memberQuantity: Quantity;
-  /** Active claims indexed to the moved position's exact item revision. */
+  /** Claims protected by this trial at the moved position's exact item revision. */
   readonly claimsForRevision: readonly InventoryReservation[];
   /** Placement graph used when matching subtree-scoped claim selectors. */
   readonly placement: InventoryPlacementState;

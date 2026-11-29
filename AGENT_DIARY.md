@@ -2449,3 +2449,23 @@ Historical replay entries now retain the earliest occurrence consistent with the
 ### 2026-11-29 — Temporal deficit accounting preserves durable state replay
 
 The existing interval calculator now reads effective events in occurrence order, keeping replay order for equal times. Late-recorded earlier receipts therefore fund the physical issue time instead of forming backward audit intervals. Ordinary and unanchored historical issues expose the same shortage when their supply is delayed; an explicit anchor remains an ordering constraint. Stock and graph projection keep their existing durable dependencies, including correction predecessors and provenance validation. No retained timestamp or quantity changes.
+
+
+### 2026-11-29 — Count ancestry work regression
+
+The selected-root scale regression now bounds membership probes during the real reconciliation call, alongside the unchanged count result. This catches the former full-root ancestry rebuild while preserving the disjoint-move control.
+
+
+### 2026-11-29 — Count cuts share explicit-anchor occurrence
+
+Count expansion now carries the historical replay owner's existing occurrence boundary into the observation cutoff. A receipt, issue, transfer, or placement assertion cannot affect an earlier count while its explicit prerequisite still lies after that observation. Retained timestamps, correction predecessor handling, and ordinary count replay remain unchanged. Both storage routes cover transitive anchors before and at the boundary without creating spurious adjustments.
+
+### 2026-11-29 — Shared movement receipt retention and bounded destination retry
+
+The scoped publication owner now stamps original intent and exact receipt revision for policy movements, ordered batches and direct contents moves. Reopening their published journal therefore returns the original receipt before consulting changed stock. The existing transfer-only helper became the shared movement helper; its former name and metadata format were replaced rather than aliased. Both storage routes and the unfenced exact-transfer publisher use this authority.
+
+A transfer retry now reads each proposed destination after the other requests' credits, including sources already represented by working rows. The same movement admissibility check chooses a later lot only when needed. Contributor-probe pools are handed to the pass's existing last-use cache, and direct-only retry eligibility avoids materializing unused ancestry. There is still one bounded retry.
+
+### 2026-11-29 — Diagnostic eligibility and temporary historical totals
+
+Fungibility increment advice now uses the existing claim-protection decision for both package relaxation and trial measurements. Allowing allocated stock changes advisory eligibility without making a split package executable. The chronological deficit accumulator now reuses exact measurement totals and materializes only negative audit evidence; private positive prefixes no longer impose durable storage limits. Public quantity limits and bounded selection are unchanged.

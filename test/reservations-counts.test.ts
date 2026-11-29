@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createInventoryOnce,
   defineInventoryCatalog,
@@ -356,21 +356,22 @@ describe("broad reservations and physical truth", () => {
   ])("binds an exact final total with a wider intermediate sum ($canonical, $splitPosition)", async ({ canonical, splitPosition }) => {
     const backing = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
-    const quantities = ["9007199254740990", "0.1", "0.9"];
-    const positions = ["A", "B", "C"].map(
-      /** Give each allocation an exact key with a stable position order. */
-      (node) => ({ ...loosePosition(node), itemRevisionId: "item-a-v2" })
-    );
+    const firstPosition = { ...loosePosition("A"), itemRevisionId: "item-a-v2" };
+    const rows = [
+      { position: firstPosition, quantity: "9007199254740990" },
+      { position: { ...loosePosition("B"), itemRevisionId: "item-a-v2" }, quantity: "0.1" },
+      { position: { ...loosePosition("C"), itemRevisionId: "item-a-v2" }, quantity: "0.9" },
+    ];
     if (splitPosition) {
       await inventory.stock.receive({
         operationId: "stock", occurredAtEpochMs: time0,
-        to: positions[0]!, amount: stockAmount("9007199254740991", "piece"),
+        to: firstPosition, amount: stockAmount("9007199254740991", "piece"),
       });
     } else {
-      for (const [index, position] of positions.entries()) {
+      for (const [index, { position, quantity }] of rows.entries()) {
         await inventory.stock.receive({
           operationId: `stock-${index}`, occurredAtEpochMs: time0,
-          to: position, amount: stockAmount(quantities[index]!, "piece"),
+          to: position, amount: stockAmount(quantity, "piece"),
         });
       }
     }
@@ -378,14 +379,16 @@ describe("broad reservations and physical truth", () => {
       operationId: "reserve-sum", reservationId: "sum", itemRevisionId: "item-a-v2",
       selector: { itemId: "item-a" }, requested: parseQuantity("9007199254740991", "piece"), createdAtEpochMs: time1,
     });
-    const allocations = positions.map(
+    const allocations = rows.map(
       /** Bind every row completely without narrowing their temporary sum. */
-      (position, index) => ({ position: splitPosition ? positions[0]! : position, quantity: parseQuantity(quantities[index]!, "piece") })
+      ({ position, quantity }) => ({ position: splitPosition ? firstPosition : position, quantity: parseQuantity(quantity, "piece") })
     );
     const bound = await inventory.reservations.allocate({
       operationId: "allocate-sum", reservationId: "sum", occurredAtEpochMs: time1, allocations,
     });
-    expect(bound.reservation.allocations).toHaveLength(splitPosition ? 1 : 3);
+    expect(bound.reservation.allocations).toEqual(splitPosition
+      ? [{ position: firstPosition, quantity: parseQuantity("9007199254740991", "piece") }]
+      : allocations);
     expect((await inventory.read.reservationFeasibility()).status).toBe(InventoryReservationFeasibilityStatus.Feasible);
   });
 
@@ -2045,6 +2048,75 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
     expect((await inventory.read.count("cut"))?.status).toBe(InventoryCountStatus.Completed);
   });
 
+  it.each([
+    [false, "receive"], [true, "receive"], [false, "issue"], [true, "issue"],
+    [false, "transfer"], [true, "transfer"], [false, "placement"], [true, "placement"],
+  ] as const)("uses anchor-constrained occurrence for a count cut (canonical=%s, movement=%s)", async (canonical, movement) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+    const source = loosePosition("count-anchor-source");
+    const destination = loosePosition("count-anchor-destination");
+    const one = stockAmount("1", "piece");
+    if (movement !== "receive") {
+      await inventory.stock.receive({ operationId: "seed", occurredAtEpochMs: time0 + 10, to: source, amount: one });
+    }
+    if (movement === "placement") {
+      await inventory.placement.move({
+        operationId: "initial-place", occurredAtEpochMs: time0 + 10, nodeId: "count-anchor-source", into: "inside",
+      });
+    }
+    const root = await inventory.stock.receive({
+      operationId: "anchor", occurredAtEpochMs: time0 + 40, to: loosePosition("count-anchor-root"), amount: one,
+    });
+    const bridge = await inventory.stock.recordHistorical({
+      operationId: "bridge", occurredAtEpochMs: time2, reason: "Retain the first explicit prerequisite.",
+      assertions: [{ assertionId: "bridge", afterEventId: root.event.eventId,
+        assert: (plans) => plans.receive({ occurredAtEpochMs: time0 + 20, to: loosePosition("count-anchor-bridge"), amount: one }) }],
+    });
+    const bridgeEventId = bridge.event.historicalRepair?.assertions[0]?.event.eventId;
+    if (bridgeEventId === undefined) throw new Error("Expected the retained bridge assertion.");
+    const repaired = await inventory.stock.recordHistorical({
+      operationId: "movement", occurredAtEpochMs: time2, reason: "Retain the movement after both prerequisites.",
+      assertions: [{ assertionId: "movement", afterEventId: bridgeEventId, assert: (plans) => {
+        if (movement === "receive") return plans.receive({ occurredAtEpochMs: time0 + 25, to: source, amount: one });
+        if (movement === "issue") return plans.issue({ occurredAtEpochMs: time0 + 25, from: source, amount: one });
+        if (movement === "transfer") {
+          return plans.transfer({ occurredAtEpochMs: time0 + 25, from: source, toPlacementNodeId: "count-anchor-destination", amount: one });
+        }
+        return plans.placement({ occurredAtEpochMs: time0 + 25, nodeId: "count-anchor-source", toParentNodeId: "outside" });
+      } }],
+    });
+    const projection = (await inventory.read.world()).projection;
+    for (const cut of [30, 40]) {
+      const countId = `count-${cut}`;
+      const occurredAtEpochMs = time0 + cut;
+      const afterMovement = cut >= 40;
+      const observedPosition = movement === "receive" ? (afterMovement ? source : undefined)
+        : movement === "transfer" ? (afterMovement ? destination : source)
+        : afterMovement ? undefined : source;
+      await inventory.counts.start({
+        countId, operationId: `${countId}:start`, startedAtEpochMs: occurredAtEpochMs,
+        selector: { itemId: "item-a", ...(movement === "placement"
+          ? { withinPlacementNodeIds: ["inside"] }
+          : { placementNodeIds: ["count-anchor-source", "count-anchor-destination"] }) },
+      });
+      await inventory.counts.observe({
+        countId, operationId: `${countId}:observe`, observedAtEpochMs: occurredAtEpochMs,
+        observations: observedPosition === undefined ? [] : [{
+          position: { ...observedPosition, itemRevisionId: "item-a-v2" },
+          measurements: inventoryMeasurementVector({ axisId: "pieces", quantity: parseQuantity("1", "piece") }),
+        }],
+      });
+      const input = { countId, operationId: `${countId}:reconcile`, completedAtEpochMs: time3 };
+      const result = await inventory.counts.reconcile(input);
+      expect(result.event).toBeUndefined();
+      expect(result.count.status).toBe(InventoryCountStatus.Completed);
+      expect((await inventory.counts.reconcile(input)).replayed).toBe(true);
+    }
+    expect((await inventory.read.world()).projection).toEqual(projection);
+    expect(repaired.event.historicalRepair?.assertions[0]?.event.occurredAtEpochMs).toBe(time0 + 25);
+  });
+
   it.each([false, true])("replays an anchored serial repair after the corrected receipt (canonical=%s)", async (canonical) => {
     const backing = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
@@ -2958,14 +3030,16 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
 
   it.each([false, true])("reconciles many counted roots across placement moves (moving roots=%s)", async (movingRoots) => {
     const inventory = createTestInventory();
-    const roots = Array.from({ length: 2401 }, (_, index) => `scale-root-${index}`);
+    const rootPrefix = "scale-root-";
+    const roots = Array.from({ length: 2401 }, (_, index) => `${rootPrefix}${index}`);
+    const moveCount = 600;
     await inventory.stock.receive({
       operationId: "scale-roots-seed",
       occurredAtEpochMs: time0,
       to: loosePosition(roots[0]!),
       amount: stockAmount("1", "piece"),
     });
-    for (let index = 0; index < 600; index += 1) {
+    for (let index = 0; index < moveCount; index += 1) {
       await inventory.placement.move({
         operationId: `scale-disjoint-move-${index}`,
         occurredAtEpochMs: time0 + index + 1,
@@ -2993,12 +3067,27 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
         },
       ],
     });
-    const reconciled = await inventory.counts.reconcile({
-      countId: "scale-roots-count",
-      operationId: "scale-roots-reconcile",
-      completedAtEpochMs: time1 + 1,
-    });
-    expect(reconciled.event).toBeUndefined();
+    // Measure selected-root membership work during real reconciliation, independently of wall time.
+    // Rebuilding all root paths after each selected-root move exceeds this linear work bound.
+    let rootMembershipChecks = 0;
+    const originalHas = Set.prototype.has;
+    const membershipProbe = vi.spyOn(Set.prototype, "has").mockImplementation(
+      function (this: Set<unknown>, key: unknown): boolean {
+        if (typeof key === "string" && key.startsWith(rootPrefix)) rootMembershipChecks += 1;
+        return originalHas.call(this, key);
+      }
+    );
+    try {
+      const reconciled = await inventory.counts.reconcile({
+        countId: "scale-roots-count",
+        operationId: "scale-roots-reconcile",
+        completedAtEpochMs: time1 + 1,
+      });
+      expect(reconciled.event).toBeUndefined();
+    } finally {
+      membershipProbe.mockRestore();
+    }
+    expect(rootMembershipChecks).toBeLessThan(roots.length * 4 + moveCount * 12);
   });
 
   it("retains unplacement of a node whose former parent later re-enters the counted subtree", async () => {

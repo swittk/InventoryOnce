@@ -194,9 +194,10 @@ describe("reservation consumption through an existing shortage", () => {
       const storage = canonical ? canonicalForwardingStorage(backing) : backing;
       const catalog = shape === "scalar" ? createTabletCatalog() : measuredCatalog;
       const inventory = createTestInventory(storage, catalog, undefined, InventoryDeficitPolicy.Record);
+      const sourceNodeId = "source";
       const source = shape === "scalar"
-        ? { ...loosePosition("source"), itemRevisionId: "item-a-v2" }
-        : { itemId: item.itemId, itemRevisionId: item.revisionId, placementNodeId: "source",
+        ? { ...loosePosition(sourceNodeId), itemRevisionId: "item-a-v2" }
+        : { itemId: item.itemId, itemRevisionId: item.revisionId, placementNodeId: sourceNodeId,
           ...(shape === "fixed" ? { packagingRevisionId: packaging.revisionId } : {}) };
       /** Build the reported amount using the scenario's physical unit. */
       const amount = (count: number) => {
@@ -210,7 +211,7 @@ describe("reservation consumption through an existing shortage", () => {
       const requested = parseQuantity(String(2 * pieces), "piece");
       await inventory.reservations.reserve({
         reservationId, operationId: "reserve", itemRevisionId: source.itemRevisionId,
-        selector: { itemId: source.itemId, placementNodeIds: [source.placementNodeId!] }, requested, createdAtEpochMs: time1,
+        selector: { itemId: source.itemId, placementNodeIds: [sourceNodeId] }, requested, createdAtEpochMs: time1,
       });
       await inventory.reservations.allocate({
         reservationId, operationId: "allocate", occurredAtEpochMs: time1,
@@ -240,9 +241,12 @@ describe("reservation consumption through an existing shortage", () => {
       expect(consumed.reservation.status).toBe(InventoryReservationStatus.Consumed);
       const delta = consumed.event?.stockEffects[0]?.measurementsDelta;
       expect(delta?.primary.quantity).toEqual(parseQuantity(String(-2 * pieces), "piece"));
-      if (shape === "fixed") expect(delta?.independent[0]?.quantity).toEqual(parseQuantity("-2.50", "kg"));
-      const [signed] = await inventory.read.positions({ itemId: source.itemId, placementNodeIds: ["source"] });
-      expect(signed?.measurements.primary.quantity.amountMinor ?? 0).toBe((remaining - 2) * pieces);
+      if (shape !== "scalar") {
+        expect(delta?.independent[0]?.quantity).toEqual(parseQuantity(shape === "fixed" ? "-2.50" : "-2", "kg"));
+      }
+      const [signed] = await inventory.read.positions({ itemId: source.itemId, placementNodeIds: [sourceNodeId] });
+      if (remaining === 2) expect(signed).toBeUndefined();
+      else expect(signed?.measurements.primary.quantity).toEqual(parseQuantity(String((remaining - 2) * pieces), "piece"));
       expect(await consume()).toEqual({ ...consumed, replayed: true });
       expect((await inventory.read.world()).revision).toBe(before + 1);
     }

@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   InventoryAllocationMethod,
+  defineInventoryCatalog,
+  defineScalarInventoryItem,
   InventoryDeficitPolicy,
   InventoryEventKind,
   InventoryWhereaboutsAction,
@@ -2572,6 +2574,31 @@ describe("late historical repair", () => {
     }
   });
 
+  it.each([false, true])("keeps chronological prefixes exact without storing temporary positive totals (canonical=%s)", async (canonical) => {
+    const item = defineScalarInventoryItem({ itemId: "weight", revisionId: "weight-v1", axisId: "weight", unit: "kg" });
+    const catalog = defineInventoryCatalog({ itemRevisions: [item], activeItemRevisionIds: { weight: item.revisionId } });
+    for (const policy of [InventoryDeficitPolicy.Reject, InventoryDeficitPolicy.Record]) {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, catalog, undefined, policy);
+      const source = { itemId: item.itemId, placementNodeId: "store" };
+      const amount = stockAmount("5.000000000000001", "kg");
+      await inventory.stock.receive({ operationId: "first", occurredAtEpochMs: time0 + 10, to: source, amount });
+      await inventory.stock.issue({ operationId: "issue", occurredAtEpochMs: time0 + 30, from: source, amount });
+      const duplicate = await inventory.stock.receive({ operationId: "duplicate", occurredAtEpochMs: time0 + 20, to: source, amount });
+      const input: Parameters<typeof inventory.stock.correct>[0] = {
+        operationId: "omit-duplicate", occurredAtEpochMs: time2, correctsEventId: duplicate.event.eventId,
+        reason: "The second receipt was duplicated.",
+        replaceWith: (plans) => plans.omit(),
+      };
+      expect(await inventory.stock.planCorrection(input)).toMatchObject({ valid: true, impact: { deficits: [] } });
+      const corrected = await inventory.stock.correct(input);
+      expect(corrected.event.historicalImpact?.deficits).toEqual([]);
+      expect(await inventory.read.positions({ itemId: item.itemId })).toEqual([]);
+      expect(await inventory.stock.correct(input)).toEqual({ ...corrected, replayed: true });
+      expect((await inventory.read.world()).projection.events[duplicate.event.eventId]).toEqual(duplicate.event);
+    }
+  });
+
   it.each([false, true])("compares corrected anchor deficit intervals by effective chronology (canonical=%s)", async (canonical) => {
     const backing = createInMemoryInventoryDurableStorage();
     const storage = canonical ? canonicalForwardingStorage(backing) : backing;
@@ -4076,7 +4103,7 @@ describe("late historical repair", () => {
         const issue = assertions.find(({ assertionId }) => assertionId === "barrier-iss-after-a");
         if (receive === undefined || issue === undefined) throw new Error("Expected the retained barrier receipt and issue.");
         const barrierIds = [receive.event.eventId, issue.event.eventId, laterReceipt.event.eventId];
-        const order = expandInventoryCountRepairAssertions(retained).map(({ eventId }) => eventId);
+        const order = expandInventoryCountRepairAssertions(retained, new Map()).map(({ eventId }) => eventId);
         expect(order.filter((eventId) => barrierIds.includes(eventId))).toEqual(barrierIds);
       }
 
