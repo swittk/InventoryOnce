@@ -85,6 +85,23 @@ function createExactPackageReservationFixture(canonical: boolean) {
   return { inventory, item, packaging, boxPosition, loosePosition, selector };
 }
 
+/** Define a catch-weight box whose package count is fixed and whose weight is measured. */
+function createCatchWeightBox() {
+  const item = defineInventoryItem({
+    ...defineScalarInventoryItem({ itemId: "catch-weight", revisionId: "catch-weight-v1", axisId: "pieces", unit: "piece" }),
+    reservationAxisId: "weight",
+    independentAxes: [{
+      axisId: "weight", role: InventoryMeasurementAxisRole.Independent,
+      unit: unitCode("kg"), requirement: InventoryMeasurementRequirement.Required,
+    }],
+  });
+  const box = defineInventoryPackaging({
+    itemId: item.itemId, itemRevisionId: item.revisionId, revisionId: "catch-box", packageUnit: unitCode("box"),
+    fixedContents: inventoryMeasurementVector({ axisId: "pieces", quantity: parseQuantity("1", "piece") }),
+  }, item);
+  return { item, box };
+}
+
 describe("broad reservations and physical truth", () => {
   it.each([
     { canonical: false, scenario: "replenished" }, { canonical: true, scenario: "replenished" },
@@ -95,18 +112,7 @@ describe("broad reservations and physical truth", () => {
     { canonical: false, scenario: "whole-row-choice" }, { canonical: true, scenario: "whole-row-choice" },
     { canonical: false, scenario: "whole-row-conflict" }, { canonical: true, scenario: "whole-row-conflict" },
   ])("retains the original catch-weight bound through same-row receipts ($canonical, $scenario)", async ({ canonical, scenario }) => {
-    const item = defineInventoryItem({
-      ...defineScalarInventoryItem({ itemId: "catch-weight", revisionId: "catch-weight-v1", axisId: "pieces", unit: "piece" }),
-      reservationAxisId: "weight",
-      independentAxes: [{
-        axisId: "weight", role: InventoryMeasurementAxisRole.Independent,
-        unit: unitCode("kg"), requirement: InventoryMeasurementRequirement.Required,
-      }],
-    });
-    const box = defineInventoryPackaging({
-      itemId: item.itemId, itemRevisionId: item.revisionId, revisionId: "catch-box", packageUnit: unitCode("box"),
-      fixedContents: inventoryMeasurementVector({ axisId: "pieces", quantity: parseQuantity("1", "piece") }),
-    }, item);
+    const { item, box } = createCatchWeightBox();
     const other = defineScalarInventoryItem({ itemId: "other", revisionId: "other-v1", axisId: "pieces", unit: "piece" });
     const catalog = defineInventoryCatalog({
       itemRevisions: [item, other], activeItemRevisionIds: { [item.itemId]: item.revisionId, other: other.revisionId },
@@ -207,6 +213,50 @@ describe("broad reservations and physical truth", () => {
       });
       expect(broad.reservation.status).toBe(InventoryReservationStatus.Consumed);
     }
+  });
+
+  it.each([false, true])("bounds overlapping catch-weight draws after an alternate lot is issued (%s)", async (canonical) => {
+    const { item, box } = createCatchWeightBox();
+    const catalog = defineInventoryCatalog({
+      itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId }, packagingRevisions: [box],
+    });
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, catalog);
+    const scope = { itemId: item.itemId, placementNodeIds: ["store"] };
+    const storedBox = { itemId: item.itemId, itemRevisionId: item.revisionId, placementNodeId: "store", packagingRevisionId: box.revisionId };
+    const measured = packageAmount(1, box.revisionId, [{ axisId: "weight", value: "3", unit: "kg" }]);
+    const firstWeight = parseQuantity("3", "kg");
+    const lots = Array.from({ length: 20 }, (_, index) => `lot-${index}`);
+    for (const lotId of lots) {
+      const position = { ...storedBox, lotId };
+      await inventory.stock.receive({ operationId: `receive-${lotId}`, occurredAtEpochMs: time0, to: position, amount: measured });
+      await inventory.reservations.reserve({
+        operationId: `reserve-${lotId}`, reservationId: lotId, itemRevisionId: item.revisionId,
+        createdAtEpochMs: time1, requested: firstWeight, selector: { ...scope, lotIds: [lotId] },
+      });
+      await inventory.reservations.allocate({
+        operationId: `bind-${lotId}`, reservationId: lotId, occurredAtEpochMs: time1,
+        allocations: [{ position, quantity: firstWeight }],
+      });
+    }
+    const alternate = { ...storedBox, lotId: "alternate" };
+    const alternateAmount = packageAmount(1, box.revisionId, [{ axisId: "weight", value: "60", unit: "kg" }]);
+    await inventory.stock.receive({ operationId: "receive-alternate", occurredAtEpochMs: time1, to: alternate, amount: alternateAmount });
+    await inventory.reservations.reserve({
+      operationId: "reserve-broad", reservationId: "broad", itemRevisionId: item.revisionId,
+      createdAtEpochMs: time1, requested: parseQuantity("60", "kg"), selector: scope,
+    });
+    for (const lotId of lots) {
+      await inventory.stock.receive({
+        operationId: `replenish-${lotId}`, occurredAtEpochMs: time2, to: { ...storedBox, lotId }, amount: measured,
+      });
+    }
+    expect((await inventory.read.reservationFeasibility()).status).toBe(InventoryReservationFeasibilityStatus.Feasible);
+    await inventory.stock.issue({ operationId: "issue-alternate", occurredAtEpochMs: time3, from: alternate, amount: alternateAmount });
+    // Each 6 kg draw uses one 3 kg reservation's row, so ten draws can add at most 30 kg.
+    expect((await inventory.read.reservationFeasibility()).groups[0]).toMatchObject({
+      requested: parseQuantity("120", "kg"), fulfillable: parseQuantity("90", "kg"), shortage: parseQuantity("30", "kg"),
+    });
   });
 
   it.each([false, true])("admits separately storable claims with a wider feasibility total (canonical: %s)", async (canonical) => {

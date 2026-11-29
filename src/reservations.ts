@@ -1693,6 +1693,14 @@ function reservationGroupFeasibility(
       if (componentBound < fulfillableBound) fulfillableBound = componentBound;
     }
   } else if (hasCompetingFrozenWeights && fulfillableBound > 0n) {
+    let prospectiveDemand = 0n;
+    for (const claim of broadReservations) {
+      prospectiveDemand += quantityAtDecimals(claim.requested, decimals);
+    }
+    const mixedBound = mixedWeightFulfillmentBound(
+      indivisibleGroups, edgeCapacityByReservation, totalCapacity, prospectiveDemand
+    );
+    if (mixedBound < fulfillableBound) fulfillableBound = mixedBound;
     // The flow can relax the two choices while keeping both behind one physical row capacity.
     fulfillableBound = maximumBoundedReservationFulfillmentFlow({
       positions, requestedByReservation, edgeCapacityByReservation, wholeIncrementByReservation,
@@ -1712,6 +1720,38 @@ function reservationGroupFeasibility(
       fulfillableBound
     ),
   };
+}
+
+/** Bound the extra fulfillment possible when whole draws replace frozen weights. */
+function mixedWeightFulfillmentBound(
+  groups: readonly ReservationIndivisibleGroup[],
+  edges: readonly (readonly bigint[])[],
+  totalCapacity: bigint,
+  prospectiveDemand: bigint
+): bigint {
+  /** Count every other row in full, but only the frozen ceilings on each competing row. */
+  let capacityWithoutWholeDraws = totalCapacity;
+  /** Best extra fulfillment per unit of whole draw, kept as an exact fraction. */
+  let bestGain = 0n;
+  let bestWholeWeight = 1n;
+  for (const group of groups) {
+    if (group.frozenWeightClaims === undefined) continue;
+    const weight = group.capacityMinor * group.count;
+    let frozenWeight = 0n;
+    for (const claimIndex of group.frozenWeightClaims) {
+      frozenWeight += edges[claimIndex]?.[group.positionIndex] ?? 0n;
+    }
+    if (frozenWeight >= weight) continue;
+    const gain = weight - frozenWeight;
+    capacityWithoutWholeDraws -= gain;
+    if (gain * bestWholeWeight > bestGain * weight) {
+      bestGain = gain;
+      bestWholeWeight = weight;
+    }
+  }
+  // A frozen claim taking the whole row offers no gain over its own ceiling.
+  // Every gain therefore spends prospective demand, even when its full weight fits no other row.
+  return capacityWithoutWholeDraws + prospectiveDemand * bestGain / bestWholeWeight;
 }
 
 /** A connected set of claims that can use the same stock rows. */

@@ -2393,3 +2393,7 @@ A fungibility preview only uses claims active at its chosen authority time. Movi
 ### 2026-11-29 — Whole-row choices beside retained measured bindings
 
 An overlapping selector does not erase a catch-weight binding. If a prospective claim can draw the full replenished row, the same bounded assignment can use either that whole row or the original measured binding. The two choices share one physical capacity, including when no alternative lot remains. A prospective amount below the full unfixed row cannot use that row as a divisible quantity.
+
+### 2026-11-29 — Bound whole draws over catch-weight claims
+
+For rows that can honor a frozen weight or move whole, begin the fulfillment ceiling with the frozen weights and the other stock. An intact draw only adds the difference between its row weight and the frozen weight it replaces. The best gain per unit of whole draw times all prospective demand bounds the extra assignment within the existing state limit.
