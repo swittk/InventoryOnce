@@ -320,8 +320,8 @@ interface InventoryPolicyTransferDestinations {
   readonly placementNodeId: string;
   /** Published balances keyed by exact destination position IDs. */
   readonly balancesByPositionId: ReadonlyMap<string, InventoryMeasurementVector | undefined>;
-  /** If present, only a full credit of one of these unused labelled routes is final. */
-  readonly finalBatchCredits?: ReadonlyMap<string, Quantity>;
+  /** Unused labelled routes and their required full credit, or null when any amount is final. */
+  readonly finalBatchCredits?: ReadonlyMap<string, Quantity | null>;
   /** Exact arrival for any unwitnessed remainder left by the trial. */
   readonly unwitnessedPositionId?: string;
 }
@@ -1234,7 +1234,7 @@ export function inventoryPolicyTransferTrialFits({
       const balance = balancesByPositionId.get(id);
       if (finalBatchCredits !== undefined) {
         const whole = finalBatchCredits.get(id);
-        if (whole === undefined || compareWorkingQuantities(line.allocatedPrimary, whole) !== 0) continue;
+        if (whole === undefined || (whole !== null && compareWorkingQuantities(line.allocatedPrimary, whole) !== 0)) continue;
       }
       if (id === unwitnessedPositionId && remainder !== undefined) {
         // Combine both positive credits in working precision before testing the final signed balance.

@@ -2355,3 +2355,7 @@ A fully picked labelled row that an earlier request has not changed gives its de
 ### 2026-11-29 — Signed stock shared across reservation times
 
 A recorded deficit belongs to its physical pool. Lots free only at occurrence or only at publication can back the same deficit independently. When an ordinary two-cut binding is short, the same picker can spend each cut's extra capacity before reducing the stock free at both times. Any uncovered amount still reduces shared stock in policy order using its allocation increments. A complete ordinary pick keeps its original order, including the stock left for competing broad claims. The exact reservation checks at occurrence and publication continue to validate the one binding.
+
+### 2026-11-29 — Partial credits at a direct source's final transfer
+
+A transfer request names one direct source. Its last request for an item revision can finish an untouched labelled route with a partial pick because no later request at that source can add to the credit. Earlier requests still use the full-row rule. The final request is tracked by revision and direct source so differing subtree selectors cannot hide a later request. A route already changed in the batch and unlabelled credits still settle in the final event.

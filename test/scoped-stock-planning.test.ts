@@ -302,15 +302,19 @@ describe("indexed stock planning and availability", () => {
 
   it.each([false, true].flatMap(
     /** Check the already final labelled credit under both publication paths. */
-    (canonical) => ["invalid first", "coherent first", "both broad", "reversed", "optional source", "optional destination"].map(
+    (canonical) => ["invalid first", "coherent first", "both broad", "reversed", "optional source", "optional destination",
+      "partial final", "partial reversed", "partial coherent"].map(
       /** Vary the request order and whether the oldest lot can land. */
       (scenario) => ({ canonical, scenario })
     )
   ))("selects legal final routes in a same-revision transfer ($scenario, canonical=$canonical)", async ({ canonical, scenario }) => {
     const backing = createInMemoryInventoryDurableStorage();
     const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+    /** The partial witness and the second request use distinct direct source placements. */
+    const partial = scenario.startsWith("partial ");
+    const coherent = scenario === "coherent first" || scenario === "partial coherent";
     /** A primary-only report can transfer optional weight or encounter it only at the destination. */
-    const optionalWeight = scenario === "optional source" || scenario === "optional destination";
+    const optionalWeight = partial || scenario === "optional source" || scenario === "optional destination";
     const catalog = measuredItemCatalog("pieces", optionalWeight
       ? InventoryMeasurementRequirement.Optional : InventoryMeasurementRequirement.Required);
     const inventory = createTestInventory(storage, catalog, clockAt(time3), InventoryDeficitPolicy.Record);
@@ -320,13 +324,15 @@ describe("indexed stock planning and availability", () => {
     await inventory.stock.issue({
       operationId: "old-arrival-debt", occurredAtEpochMs: time0,
       from: { itemId: "measured", placementNodeId: "destination", lotId: "old" },
-      amount: measured(scenario === "coherent first" ? "2" : "1", "10"),
+      amount: measured(coherent ? "2" : "1", "10"),
     });
     for (const [index, lotId] of ["old", "clean", "other", "outside"].entries()) {
       await inventory.stock.receive({
         operationId: `receive-${lotId}`, occurredAtEpochMs: time1 + index,
-        to: { itemId: "measured", placementNodeId: lotId === "outside" ? "outside" : "source", lotId },
-        amount: lotId === "old" && scenario === "optional destination" ? stockAmount("1", "piece") : measured("1", "5"),
+        to: { itemId: "measured", lotId,
+          placementNodeId: lotId === "outside" ? "outside" : partial && lotId === "other" ? "second-source" : "source" },
+        amount: lotId === "old" && (partial || scenario === "optional destination")
+          ? stockAmount(partial ? "2" : "1", "piece") : measured("1", "5"),
       });
     }
     const placementNodeIds = ["source"];
@@ -339,9 +345,12 @@ describe("indexed stock planning and availability", () => {
     };
     const second = {
       ...first, requestId: "second",
-      selector: inventoryStockSelector("measured", { placementNodeIds, ...(bothBroad ? {} : { lotIds: ["other"] }), }),
+      selector: inventoryStockSelector("measured", {
+        placementNodeIds: partial ? ["second-source"] : placementNodeIds,
+        ...(bothBroad ? {} : { lotIds: ["other"] }),
+      }),
     };
-    const reversed = scenario === "reversed";
+    const reversed = scenario === "reversed" || scenario === "partial reversed";
     const requests = reversed ? [second, first] : [first, second];
     const command = { operationId: "ship", occurredAtEpochMs: time2, toPlacementNodeId: "destination", requests };
     const reader = backing.readPositionSegment();
@@ -349,7 +358,7 @@ describe("indexed stock planning and availability", () => {
     const readWorld = vi.spyOn(backing, "readWorld");
     vi.spyOn(backing, "readPositionSegment").mockReturnValue({ ...reader, position: readDestination });
     const result = await inventory.stock.transferManyByPolicy(command);
-    const firstLot = scenario === "coherent first" ? "old" : "clean";
+    const firstLot = coherent ? "old" : "clean";
     const expected = reversed ? ["other", firstLot] : [firstLot, "other"];
     expect(result.allocations.map(({ requestId, lines }) => [requestId, lines.map(({ position }) => position.lotId)]))
       .toEqual(requests.map(({ requestId }, index) => [requestId, [expected[index]]]));
@@ -359,12 +368,52 @@ describe("indexed stock planning and availability", () => {
     if (!canonical) {
       expect(readWorld).not.toHaveBeenCalled();
       expect(new Set(readDestination.mock.calls.map(([id]) => id))).toEqual(new Set(
-        (scenario === "coherent first" ? ["old", "other"] : ["old", "clean", "other"]).map(
+        (coherent ? ["old", "other"] : ["old", "clean", "other"]).map(
           /** Only exact destinations of admitted source lots can be read. */
           (lotId) => inventoryStockPositionIdentity({ itemId: "measured", itemRevisionId: "measured-v1", placementNodeId: "destination", lotId })
         )
       ));
     }
+  });
+
+  it.each([false, true])("settles two partial credits from the same direct source (canonical=%s)", async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+    const measured = measuredItemCatalog("pieces").activeItem("measured");
+    const box = defineInventoryPackaging({
+      itemId: measured.itemId, itemRevisionId: measured.revisionId, revisionId: "precise-box", packageUnit: unitCode("box"),
+      fixedContents: inventoryMeasurementVector({ axisId: "pieces", quantity: parseQuantity("1", "piece") }, [
+        { axisId: "weight", quantity: parseQuantity("1.500000000000005", "kg") },
+      ]),
+    }, measured);
+    const catalog = defineInventoryCatalog({
+      itemRevisions: [measured], activeItemRevisionIds: { measured: measured.revisionId }, packagingRevisions: [box],
+    });
+    const inventory = createTestInventory(storage, catalog, clockAt(time3), InventoryDeficitPolicy.Reject);
+    const source = { itemId: measured.itemId, itemRevisionId: measured.revisionId, lotId: "shared",
+      placementNodeId: "source", packagingRevisionId: box.revisionId };
+    const destination = { ...source, placementNodeId: "destination" };
+    await inventory.stock.receive({ operationId: "source", occurredAtEpochMs: time0, to: source, amount: packageAmount(2, box.revisionId) });
+    await inventory.stock.receive({ operationId: "destination", occurredAtEpochMs: time0, to: destination, amount: packageAmount(10, box.revisionId) });
+    await inventory.placement.move({ operationId: "place-source", occurredAtEpochMs: time1, nodeId: "source", into: "room" });
+    const selector = { itemId: measured.itemId, placementNodeIds: ["source"] };
+    const first = { requestId: "first", selector, amount: packageAmount(1, box.revisionId), method: InventoryAllocationMethod.Fifo };
+    const command = {
+      operationId: "transfer", occurredAtEpochMs: time2, toPlacementNodeId: "destination",
+      requests: [
+        first,
+        { ...first, requestId: "second", selector: { ...selector, withinPlacementNodeIds: ["room"] } },
+      ],
+    };
+    const result = await inventory.stock.transferManyByPolicy(command);
+    expect(result.allocations.map(({ lines }) => lines.map(({ position }) => position.lotId))).toEqual([["shared"], ["shared"]]);
+    expect(result.event.positiveLayerProvenanceTransfers).toHaveLength(1);
+    expect(await inventory.read.positions({ itemId: measured.itemId, placementNodeIds: ["destination"] })).toMatchObject([
+      { measurements: inventoryMeasurementVector({ axisId: "pieces", quantity: parseQuantity("12", "piece") }, [
+        { axisId: "weight", quantity: parseQuantity("18.00000000000006", "kg") },
+      ]) },
+    ]);
+    expect(await inventory.stock.transferManyByPolicy(command)).toEqual({ ...result, replayed: true });
   });
 
   it.each([false, true].flatMap(
