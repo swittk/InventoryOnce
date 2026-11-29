@@ -393,8 +393,14 @@ describe("FIFO, FEFO, expiry, priority, and allocation increments", () => {
       },
     });
     const ordinary = allocateInventory(input);
-    expect(accepted.allocations).toEqual(ordinary.allocations);
-    expect(accepted.shortfall.amountMinor).toBe(0);
+    const expected = [
+      { position: candidates[0]?.position, quantity: parseQuantity("2.000", "kg") },
+      { position: candidates[1]?.position, quantity: parseQuantity("1.000", "kg") },
+    ];
+    expect(accepted.allocations).toEqual(expected);
+    expect(ordinary.allocations).toEqual(expected);
+    expect(accepted.shortfall).toEqual(parseQuantity("0.000", "kg"));
+    expect(ordinary.shortfall).toEqual(parseQuantity("0.000", "kg"));
     expect(tried).toEqual([[
       { position: candidates[0]?.position, quantity: parseQuantity("2.000", "kg") },
       { position: candidates[1]?.position, quantity: parseQuantity("1.000", "kg") },

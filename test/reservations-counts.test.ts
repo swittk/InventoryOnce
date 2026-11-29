@@ -354,11 +354,15 @@ describe("broad reservations and physical truth", () => {
   });
 
   it.each([
-    { canonical: false, demand: "59", requested: "119", fulfillable: "87", shortage: "32" },
-    { canonical: true, demand: "59", requested: "119", fulfillable: "87", shortage: "32" },
-    { canonical: false, demand: "60", requested: "120", fulfillable: "90", shortage: "30" },
-    { canonical: true, demand: "60", requested: "120", fulfillable: "90", shortage: "30" },
-  ])("bounds overlapping catch-weight draws after an alternate lot is issued ($canonical, $demand kg)", async ({ canonical, demand, requested, fulfillable, shortage }) => {
+    { canonical: false, loose: false, demand: "59", requested: "119", fulfillable: "87", shortage: "32" },
+    { canonical: true, loose: false, demand: "59", requested: "119", fulfillable: "87", shortage: "32" },
+    { canonical: false, loose: false, demand: "60", requested: "120", fulfillable: "90", shortage: "30" },
+    { canonical: true, loose: false, demand: "60", requested: "120", fulfillable: "90", shortage: "30" },
+    { canonical: false, loose: true, demand: "59", requested: "119", fulfillable: "88", shortage: "31" },
+    { canonical: true, loose: true, demand: "59", requested: "119", fulfillable: "88", shortage: "31" },
+    { canonical: false, loose: true, demand: "60", requested: "120", fulfillable: "90", shortage: "30" },
+    { canonical: true, loose: true, demand: "60", requested: "120", fulfillable: "90", shortage: "30" },
+  ])("bounds overlapping catch-weight draws after an alternate lot is issued ($canonical, $demand kg, loose=$loose)", async ({ canonical, loose, demand, requested, fulfillable, shortage }) => {
     const { item, box } = createCatchWeightBox();
     const catalog = defineInventoryCatalog({
       itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId }, packagingRevisions: [box],
@@ -394,9 +398,17 @@ describe("broad reservations and physical truth", () => {
         operationId: `replenish-${lotId}`, occurredAtEpochMs: time2, to: { ...storedBox, lotId }, amount: measured,
       });
     }
+    if (loose) {
+      await inventory.stock.receive({
+        operationId: "receive-loose", occurredAtEpochMs: time2,
+        to: { itemId: item.itemId, placementNodeId: "store", lotId: "loose" },
+        amount: measuredStockAmount("1", "piece", [{ axisId: "weight", value: "1", unit: "kg" }]),
+      });
+    }
     expect((await inventory.read.reservationFeasibility()).status).toBe(InventoryReservationFeasibilityStatus.Feasible);
     await inventory.stock.issue({ operationId: "issue-alternate", occurredAtEpochMs: time3, from: alternate, amount: alternateAmount });
-    // Each whole 6 kg draw displaces one frozen 3 kg claim; 59 kg can use nine draws and 60 kg can use ten.
+    // Each whole 6 kg draw displaces one frozen 3 kg claim; one loose kg cannot make a tenth draw fit 59 kg.
+    // At 60 kg the best whole-row selection already fills the broad request, leaving the loose kg unused.
     expect((await inventory.read.reservationFeasibility()).groups[0]).toMatchObject({
       requested: parseQuantity(requested, "kg"), fulfillable: parseQuantity(fulfillable, "kg"), shortage: parseQuantity(shortage, "kg"),
     });
@@ -2173,8 +2185,8 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
       operationId: "receive", occurredAtEpochMs: time0 + 3, to: loosePosition("holder"), amount: stockAmount("1", "piece"),
     });
     await inventory.placement.move({ operationId: "leave", occurredAtEpochMs: time1, nodeId: "tray", into: "outside" });
-    // Publication detached the bin first. Its physical time is after the observation cut.
-    await inventory.placement.unplace({ operationId: "detach", occurredAtEpochMs: time3, nodeId: "bin" });
+    // Detach while outside before reversing holder/bin ancestry; both roots see a valid physical sequence.
+    await inventory.placement.unplace({ operationId: "detach", occurredAtEpochMs: time1, nodeId: "bin" });
     await inventory.placement.move({ operationId: "move-holder", occurredAtEpochMs: time1 + 1, nodeId: "holder", into: "bin" });
     await inventory.placement.move({ operationId: "move-bin", occurredAtEpochMs: time1 + 2, nodeId: "bin", into: "tray" });
     await inventory.placement.move({ operationId: "return", occurredAtEpochMs: time2, nodeId: "tray", into: "root" });
@@ -2189,6 +2201,14 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
     const result = await inventory.counts.reconcile({ operationId: "reconcile", countId: "cut", completedAtEpochMs: time3 });
     expect(result.event).toBeUndefined();
     expect((await inventory.read.count("cut"))?.status).toBe(InventoryCountStatus.Completed);
+    // The inner root distinguishes restored holder -> bin ancestry from any root-level shortcut.
+    await inventory.counts.start({ operationId: "bin-start", countId: "bin-cut", startedAtEpochMs: time2,
+      selector: { itemId: "item-a", withinPlacementNodeIds: ["bin"] } });
+    await inventory.counts.observe({ operationId: "bin-observe", countId: "bin-cut", observedAtEpochMs: time2,
+      observations: [{ position: position.key, measurements: position.measurements }] });
+    expect((await inventory.counts.reconcile({ operationId: "bin-reconcile", countId: "bin-cut",
+      completedAtEpochMs: time3 })).event).toBeUndefined();
+    expect((await inventory.read.count("bin-cut"))?.status).toBe(InventoryCountStatus.Completed);
   });
 
   it.each([
@@ -3357,6 +3377,15 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
     // Measure selected-root membership work during real reconciliation, independently of wall time.
     // Rebuilding all root paths after each selected-root move exceeds this linear work bound.
     let rootMembershipChecks = 0;
+    let rootMapReads = 0;
+    const originalGet = Map.prototype.get;
+    // Include parent-edge lookups: an ancestry walk can repeat without visiting a root Set.
+    const parentReadProbe = vi.spyOn(Map.prototype, "get").mockImplementation(
+      function<K, V>(this: Map<K, V>, key: K): V | undefined {
+        if (typeof key === "string" && key.startsWith(rootPrefix)) rootMapReads += 1;
+        return originalGet.call(this, key);
+      }
+    );
     const originalHas = Set.prototype.has;
     const membershipProbe = vi.spyOn(Set.prototype, "has").mockImplementation(
       function<T>(this: Set<T>, key: T): boolean {
@@ -3373,8 +3402,12 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
       expect(reconciled.event).toBeUndefined();
     } finally {
       membershipProbe.mockRestore();
+      parentReadProbe.mockRestore();
     }
+    expect(rootMembershipChecks).toBeGreaterThan(0);
     expect(rootMembershipChecks).toBeLessThan(roots.length * 4 + moveCount * 12);
+    expect(rootMapReads).toBeGreaterThan(0);
+    expect(rootMapReads).toBeLessThan(roots.length * 12 + moveCount * 20);
   });
 
   it("retains unplacement of a node whose former parent later re-enters the counted subtree", async () => {

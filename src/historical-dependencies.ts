@@ -46,6 +46,8 @@ export async function loadInventoryHistoricalDependencies({
   const pendingKeys = new Set<string>();
   const omittedAssertionIds = new Set<string>(assertionIds);
   const reverseTargets = new Set<string>(reverseAnchorEventIds);
+  const followReverseAnchors = reverseAnchorEventIds.length !== 0 || assertionIds.length !== 0;
+  const dependentEventIdsByAnchor = new Map<string, Set<string>>();
   for (const event of seedEvents) {
     for (const key of inventoryEventDependencyKeys(event)) pendingKeys.add(key);
   }
@@ -67,6 +69,29 @@ export async function loadInventoryHistoricalDependencies({
   /** Enqueue one dependency key unless it was already queried in this closure walk. */
   function enqueueKey(key: string): void {
     if (!queriedKeys.has(key)) pendingKeys.add(key);
+  }
+  /** Close already-loaded reverse edges while querying each reached target for other envelopes. */
+  function includeReverseTarget(eventId: string): void {
+    const pendingEventIds = [eventId];
+    while (pendingEventIds.length !== 0) {
+      const nextEventId = pendingEventIds.pop();
+      if (nextEventId === undefined || reverseTargets.has(nextEventId)) continue;
+      reverseTargets.add(nextEventId);
+      enqueueKey("dep:anchored-to:" + nextEventId);
+      for (const dependentEventId of dependentEventIdsByAnchor.get(nextEventId) ?? []) {
+        pendingEventIds.push(dependentEventId);
+      }
+    }
+  }
+  /** Index an envelope edge once and immediately follow it if its anchor is already reached. */
+  function indexReverseEdge(anchorEventId: string, dependentEventId: string): void {
+    let dependents = dependentEventIdsByAnchor.get(anchorEventId);
+    if (dependents === undefined) {
+      dependents = new Set<string>();
+      dependentEventIdsByAnchor.set(anchorEventId, dependents);
+    }
+    dependents.add(dependentEventId);
+    if (reverseTargets.has(anchorEventId)) includeReverseTarget(dependentEventId);
   }
   while (pendingKeys.size !== 0) {
     const batch = [...pendingKeys].filter(
@@ -94,30 +119,21 @@ export async function loadInventoryHistoricalDependencies({
           for (const key of inventoryEventDependencyKeys(event)) {
             enqueueKey(key);
           }
-        }
-        // Revisit reverse edges even when a stock query loaded this envelope before its anchor changed.
-        // Only omitted/corrected anchors and their dependents propagate; ordinary forward reads stay scoped.
-        for (const assertion of event.historicalRepair?.assertions ?? []) {
-          if (
-            omittedAssertionIds.has(assertion.assertionId) ||
-            (assertion.afterEventId !== undefined && reverseTargets.has(assertion.afterEventId))
-          ) {
-            reverseTargets.add(assertion.event.eventId);
-            enqueueKey("dep:anchored-to:" + assertion.event.eventId);
-          }
-        }
-        if (
-          event.correction !== undefined &&
-          reverseTargets.has(event.correction.correctsEventId)
-        ) {
-          reverseTargets.add(event.eventId);
-          enqueueKey("dep:anchored-to:" + event.eventId);
-          if (
-            event.correctionReplacement !== undefined &&
-            event.correctionReplacement !== null
-          ) {
-            reverseTargets.add(event.correctionReplacement.eventId);
-            enqueueKey("dep:anchored-to:" + event.correctionReplacement.eventId);
+          if (followReverseAnchors) {
+            for (const assertion of event.historicalRepair?.assertions ?? []) {
+              if (assertion.afterEventId !== undefined) {
+                indexReverseEdge(assertion.afterEventId, assertion.event.eventId);
+              }
+              if (omittedAssertionIds.has(assertion.assertionId)) {
+                includeReverseTarget(assertion.event.eventId);
+              }
+            }
+            if (event.correction !== undefined) {
+              indexReverseEdge(event.correction.correctsEventId, event.eventId);
+              if (event.correctionReplacement !== undefined && event.correctionReplacement !== null) {
+                indexReverseEdge(event.correction.correctsEventId, event.correctionReplacement.eventId);
+              }
+            }
           }
         }
       }

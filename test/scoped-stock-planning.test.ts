@@ -5530,6 +5530,62 @@ describe("indexed stock planning and availability", () => {
     }
   });
 
+
+  it.each([false, true])("skips expired exact postings without losing earlier authority-time holds (canonical=%s)", async (canonical) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    let now = time0;
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage, undefined,
+      { nowEpochMs: () => now });
+    await inventory.stock.receive({ operationId: "expiry-stock", occurredAtEpochMs: now,
+      to: loosePosition("store"), amount: stockAmount("3", "piece") });
+    /** Bind each real claim at the authority clock, leaving logical expiry distinct from durable closure. */
+    async function bind(id: string, expiresAtEpochMs?: number) {
+      await inventory.reservations.reserve({ operationId: "reserve-" + id, reservationId: id,
+        itemRevisionId: "item-a-v2", selector, requested: parseQuantity("1", "piece"), createdAtEpochMs: now,
+        ...(expiresAtEpochMs === undefined ? {} : { expiresAtEpochMs }) });
+      await inventory.reservations.allocateByPolicy({ operationId: "bind-" + id, reservationId: id,
+        occurredAtEpochMs: now, method: InventoryAllocationMethod.Fifo });
+    }
+    for (let index = 0; index < 48; index += 1) {
+      now += 10;
+      await bind("expired-hold-" + index, now + 5);
+    }
+    now += 10;
+    const liveAt = now;
+    await bind("active-late", liveAt + 40);
+    await bind("active-early", liveAt + 20);
+    await bind("active-forever");
+    const snapshot = await storage.readWorld();
+    const request = { selector, itemRevisionId: "item-a-v2", exactHoldsOnly: true };
+    for (const indexed of [storage, createInMemoryInventoryDurableStorage({ initialWorld: snapshot })]) {
+      const fullWorld = vi.spyOn(indexed, "readWorld").mockImplementation(async () => {
+        throw new Error("Exact hold lookup must stay on the scoped index.");
+      });
+      try {
+        const beforeExpiry = indexed.readSegmentedStockPool({ ...request, reservationAtEpochMs: liveAt + 10 });
+        expect(beforeExpiry.reservations.map(({ reservationId }) => reservationId).sort())
+          .toEqual(["active-early", "active-forever", "active-late"]);
+        expect(indexed.readSegmentedStockPool({ ...request, reservationAtEpochMs: liveAt + 20 })
+          .reservations.map(({ reservationId }) => reservationId).sort()).toEqual(["active-forever", "active-late"]);
+        expect(indexed.readSegmentedStockPool({ ...request, reservationAtEpochMs: liveAt + 40 })
+          .reservations.map(({ reservationId }) => reservationId)).toEqual(["active-forever"]);
+        expect(indexed.readSegmentedStockPool({ ...request, reservationAtEpochMs: liveAt + 10 }))
+          .toEqual(beforeExpiry);
+        expect(indexed.readSegmentedStockPool({ ...request, reservationAtEpochMs: liveAt - 9 })
+          .reservations.map(({ reservationId }) => reservationId)).toEqual(["expired-hold-47"]);
+        expect(fullWorld).not.toHaveBeenCalled();
+      } finally {
+        fullWorld.mockRestore();
+      }
+    }
+    now = liveAt + 50;
+    await inventory.reservations.release({ operationId: "close-forever", reservationId: "active-forever", occurredAtEpochMs: now });
+    expect(storage.readSegmentedStockPool({ ...request, reservationAtEpochMs: now }).reservations).toEqual([]);
+    expect(storage.readSegmentedStockPool({ ...request, reservationAtEpochMs: liveAt + 10 })
+      .reservations.map(({ reservationId }) => reservationId).sort()).toEqual(["active-early", "active-forever", "active-late"]);
+    expect((await inventory.read.reservation("active-early"))?.status).toBe(InventoryReservationStatus.Active);
+  });
+
   it("publishes immutable pool claims and returns only local exact holds at historical times", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);

@@ -676,13 +676,13 @@ describe("segmented inventory position store", () => {
     } as const;
     const first = await inventory.stock.transfer(move);
     expect(first.replayed).toBe(false);
-    expect(storage.readPositionSegment().positionsByPlacement("a")[0]?.measurements.primary.quantity.amountMinor).toBe(2);
-    expect(storage.readPositionSegment().positionsByPlacement("b")[0]?.measurements.primary.quantity.amountMinor).toBe(1);
+    expect(storage.readPositionSegment().positionsByPlacement("a")[0]?.measurements.primary.quantity).toEqual(parseQuantity("2", "piece"));
+    expect(storage.readPositionSegment().positionsByPlacement("b")[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
 
     const replay = await inventory.stock.transfer(move);
     expect(replay.replayed).toBe(true);
-    expect(storage.readPositionSegment().positionsByPlacement("a")[0]?.measurements.primary.quantity.amountMinor).toBe(2);
-    expect(storage.readPositionSegment().positionsByPlacement("b")[0]?.measurements.primary.quantity.amountMinor).toBe(1);
+    expect(storage.readPositionSegment().positionsByPlacement("a")[0]?.measurements.primary.quantity).toEqual(parseQuantity("2", "piece"));
+    expect(storage.readPositionSegment().positionsByPlacement("b")[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
 
     await expect(
       inventory.stock.transfer({

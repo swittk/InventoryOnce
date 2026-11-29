@@ -18,10 +18,18 @@ interface InventoryStockClaimsForPoolInput {
   readonly exactHoldsOnly: boolean;
 }
 
+/** Exact position claims grouped by expiry, with a sorted key list for authority-time reads. */
+interface InventoryExactClaimPostings {
+  /** Increasing expiry instants; non-expiring claims use the final Infinity bucket. */
+  readonly expiries: number[];
+  /** Claims sharing one expiry, keyed by their durable reservation identity. */
+  readonly byExpiry: Map<number, Map<string, InventoryReservation>>;
+}
+
 /** Index current exact bindings for stock picking while retaining scoped historical claim lookup. */
 export class InventoryStockClaimIndex {
-  /** Current active exact claims grouped by the positions they bind. */
-  private readonly exact = new Map<string, Map<string, InventoryReservation>>();
+  /** Current exact bindings grouped by position and expiry without discarding past authority-time evidence. */
+  private readonly exact = new Map<string, InventoryExactClaimPostings>();
   /** Current broad claims grouped by their frozen revision. */
   private readonly broad = new Map<string, Map<string, InventoryReservation>>();
   /** Two longest-lived current broad claims per revision, enough to exclude one own claim. */
@@ -77,6 +85,7 @@ export class InventoryStockClaimIndex {
           if (!exactHoldsOnly) reservations.push(reservation);
           continue;
         }
+        if (reservation.expiresAtEpochMs !== undefined && reservation.expiresAtEpochMs <= atEpochMs) continue;
         for (const allocation of reservation.allocations) {
           if (!positionIds.has(inventoryStockPositionIdentity(allocation.position))) continue;
           reservations.push(reservation);
@@ -92,10 +101,15 @@ export class InventoryStockClaimIndex {
       }
     }
     for (const position of positions) {
-      for (const [id, reservation] of this.exact.get(inventoryStockPositionIdentity(position.key)) ?? []) {
-        // The selector can reach positions from several revisions, but this claim read addresses one.
-        if (reservation.itemRevisionId !== revisionId) continue;
-        reservations.set(id, reservation);
+      // The selector can reach several revisions, but this claim read addresses one exact revision.
+      if (position.key.itemRevisionId !== revisionId) continue;
+      const postings = this.exact.get(inventoryStockPositionIdentity(position.key));
+      if (postings === undefined) continue;
+      for (let index = firstInventoryClaimExpiryAfter(postings.expiries, atEpochMs); index < postings.expiries.length; index += 1) {
+        // Index writes keep each sorted expiry key and its nonempty bucket together.
+        for (const [id, reservation] of postings.byExpiry.get(postings.expiries[index]!)!) {
+          reservations.set(id, reservation);
+        }
       }
     }
     return [...reservations.values()];
@@ -140,13 +154,36 @@ export class InventoryStockClaimIndex {
       updateStockClaimMembership(this.broad, reservation.itemRevisionId, reservation, add);
       return;
     }
+    const expiry = reservation.expiresAtEpochMs ?? Infinity;
     for (const allocation of reservation.allocations) {
-      updateStockClaimMembership(this.exact, inventoryStockPositionIdentity(allocation.position), reservation, add);
+      const positionId = inventoryStockPositionIdentity(allocation.position);
+      let postings = this.exact.get(positionId);
+      if (postings === undefined) {
+        if (!add) continue;
+        postings = { expiries: [], byExpiry: new Map() };
+        this.exact.set(positionId, postings);
+      }
+      let bucket = postings.byExpiry.get(expiry);
+      if (add) {
+        if (bucket === undefined) {
+          bucket = new Map();
+          postings.byExpiry.set(expiry, bucket);
+          postings.expiries.splice(firstInventoryClaimExpiryAfter(postings.expiries, expiry), 0, expiry);
+        }
+        bucket.set(reservation.reservationId, reservation);
+      } else if (bucket !== undefined) {
+        bucket.delete(reservation.reservationId);
+        if (bucket.size === 0) {
+          postings.byExpiry.delete(expiry);
+          postings.expiries.splice(firstInventoryClaimExpiryAfter(postings.expiries, expiry) - 1, 1);
+          if (postings.expiries.length === 0) this.exact.delete(positionId);
+        }
+      }
     }
   }
 }
 
-/** Update one exact posting and retire the empty index key on claim closure. */
+/** Update one broad-claim posting and retire its empty revision key on closure. */
 function updateStockClaimMembership(
   index: Map<string, Map<string, InventoryReservation>>,
   key: string,
@@ -161,4 +198,17 @@ function updateStockClaimMembership(
     existing.delete(reservation.reservationId);
     if (existing.size === 0) index.delete(key);
   }
+}
+
+
+/** Find the first expiry strictly after a query time, also the insertion boundary for a new expiry. */
+function firstInventoryClaimExpiryAfter(expiries: readonly number[], atEpochMs: number): number {
+  let low = 0;
+  let high = expiries.length;
+  while (low < high) {
+    const middle = low + Math.floor((high - low) / 2);
+    if (expiries[middle]! <= atEpochMs) low = middle + 1;
+    else high = middle;
+  }
+  return low;
 }

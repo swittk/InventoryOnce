@@ -1,3 +1,4 @@
+import { InventoryQuantityRepresentationError } from "../src/quantity-storage.js";
 import { describe, expect, it } from "vitest";
 import {
   InventoryAllocationMethod,
@@ -78,6 +79,7 @@ describe("quantity storage bounds", () => {
     const largest = parseQuantity("9007199254740991", "kg");
     expect(subtractQuantity(largest, parseQuantity("1.0", "kg"))).toEqual(parseQuantity("9007199254740990", "kg"));
     expect(() => subtractQuantity(largest, parseQuantity("0.1", "kg"))).toThrow("safe integer storage range");
+    expect(() => subtractQuantity(largest, parseQuantity("0.1", "kg"))).toThrow(InventoryQuantityRepresentationError);
   });
 });
 

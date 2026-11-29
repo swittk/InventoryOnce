@@ -55,6 +55,8 @@ describe("adapter-native standalone topology events", () => {
       });
       expect(moved.event.stockEffects).toEqual([]);
       expect(storage.readPlacementSegment().parentNodeId("CART")).toBe("ROOM");
+      expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["CART"] }))[0]?.measurements.primary.quantity)
+        .toEqual(parseQuantity("2", "piece"));
       expect(readWorld).not.toHaveBeenCalled();
     } finally {
       readWorld.mockRestore();

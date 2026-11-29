@@ -4,14 +4,14 @@
     "callableFields": 12,
     "callbackArgumentFields": 428,
     "callbackResultFields": 453,
-    "fields": 2885,
+    "fields": 2887,
     "inputFields": 2389,
     "nullableFields": 9,
     "optionalFields": 1158,
-    "outputFields": 1144,
+    "outputFields": 1146,
     "recursiveTypeReferences": 5,
     "truncatedTypes": 0,
-    "types": 483,
+    "types": 484,
     "undefinedFields": 11
   },
   "entries": {
@@ -27843,6 +27843,52 @@
       "gaps": [],
       "optional": false,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
+    },
+    "InventoryExactClaimPostings.byExpiry": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "abstract-semantic",
+      "declaration": "src/stock-claim-index.ts",
+      "directions": [
+        "output"
+      ],
+      "discoveredType": "Map<number, Map<string, InventoryReservation>>",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "InventoryOperation",
+        "PublishedHeadCAS"
+      ],
+      "gaps": [],
+      "optional": false,
+      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
+    },
+    "InventoryExactClaimPostings.expiries": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "abstract-semantic",
+      "declaration": "src/stock-claim-index.ts",
+      "directions": [
+        "output"
+      ],
+      "discoveredType": "number[]",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "InventoryOperation",
+        "PublishedHeadCAS"
+      ],
+      "gaps": [],
+      "optional": false,
+      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
     "InventoryFungibilityAllocationLine.amount": {
       "allowsNull": false,
@@ -58417,7 +58463,7 @@
       "directions": [
         "output"
       ],
-      "discoveredType": "Map<string, Map<string, InventoryReservation>>",
+      "discoveredType": "Map<string, InventoryExactClaimPostings>",
       "executableEvidence": [
         "test/formal-implementation-refinement.test.ts",
         "test/formal-implementation-conformance.test.ts"
@@ -69083,5 +69129,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "0a405fd99c5a4834cc3a8d11d755c722345ddf5ebcb105bc3a3365ee70810180"
+  "surfaceSha256": "b1716ccebfed93ba97b58e7759237fd970cdf1f4d45963adad10da9d372b4f02"
 }

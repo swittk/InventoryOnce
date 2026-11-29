@@ -1700,16 +1700,26 @@ function reservationGroupFeasibility(
     }
   } else if (hasCompetingFrozenWeights && fulfillableBound > 0n) {
     let prospectiveDemand = 0n;
+    let prospectiveWholeDemand = 0n;
+    // Loose capacity beyond every allocated edge must share prospective demand with whole draws.
+    let prospectiveLooseCapacity = divisibleCapacity;
     for (const [index, allocations] of allocationsByReservation.entries()) {
-      if (allocations.length > 0) continue;
-      let demand = requestedByReservation[index] ?? 0n;
+      if (allocations.length > 0) {
+        prospectiveLooseCapacity -= divisibleCapacityByReservation[index] ?? 0n;
+        continue;
+      }
+      const demand = requestedByReservation[index] ?? 0n;
       const increment = wholeIncrementByReservation[index] ?? 0n;
-      // Without an eligible divisible edge, every draw spends a multiple of this existing claim increment.
-      if (increment > 0n && (divisibleCapacityByReservation[index] ?? 0n) === 0n) demand -= demand % increment;
       prospectiveDemand += demand;
+      // The gain above frozen ceilings can spend only legal whole-row increments.
+      prospectiveWholeDemand += increment === 0n ? 0n : demand - demand % increment;
     }
+    if (prospectiveLooseCapacity < 0n) prospectiveLooseCapacity = 0n;
+    const sharedDemand = prospectiveDemand > prospectiveLooseCapacity
+      ? prospectiveDemand - prospectiveLooseCapacity : 0n;
+    const wholeGainBudget = prospectiveWholeDemand < sharedDemand ? prospectiveWholeDemand : sharedDemand;
     const mixedBound = mixedWeightFulfillmentBound(
-      indivisibleGroups, edgeCapacityByReservation, totalCapacity, prospectiveDemand
+      indivisibleGroups, edgeCapacityByReservation, totalCapacity, wholeGainBudget
     );
     if (mixedBound < fulfillableBound) fulfillableBound = mixedBound;
     // The flow can relax the two choices while keeping both behind one physical row capacity.
@@ -1738,7 +1748,7 @@ function mixedWeightFulfillmentBound(
   groups: readonly ReservationIndivisibleGroup[],
   edges: readonly (readonly bigint[])[],
   totalCapacity: bigint,
-  prospectiveDemand: bigint
+  wholeGainBudget: bigint
 ): bigint {
   /** Count every other row in full, but only the frozen ceilings on each competing row. */
   let capacityWithoutWholeDraws = totalCapacity;
@@ -1761,8 +1771,8 @@ function mixedWeightFulfillmentBound(
     }
   }
   // A frozen claim taking the whole row offers no gain over its own ceiling.
-  // Every gain therefore spends prospective demand, even when its full weight fits no other row.
-  return capacityWithoutWholeDraws + prospectiveDemand * bestGain / bestWholeWeight;
+  // The caller bounds that whole-row budget by legal increments and demand shared with loose stock.
+  return capacityWithoutWholeDraws + wholeGainBudget * bestGain / bestWholeWeight;
 }
 
 /** A connected set of claims that can use the same stock rows. */

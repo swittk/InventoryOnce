@@ -439,6 +439,56 @@ describe("derived pool summaries and exact member movements", () => {
     expect(moved.event.stockEffects.map(({ position }) => position.lotId)).toEqual([expectedLot, expectedLot]);
   });
 
+  it.each([false, true].flatMap((canonical) =>
+    [InventoryDeficitPolicy.Record, InventoryDeficitPolicy.Reject].flatMap((policy) =>
+      [false, true].map((destinationDebt) => ({ canonical, policy, destinationDebt })))))(
+    "attributes a whole-row shortfall only after destination admission (canonical=$canonical, policy=$policy, debt=$destinationDebt)",
+    async ({ canonical, policy, destinationDebt }) => {
+      const item = defineInventoryItem({
+        ...oldBrand(),
+        independentAxes: [{ axisId: "weight", role: InventoryMeasurementAxisRole.Independent,
+          unit: unitCode("kg"), requirement: InventoryMeasurementRequirement.Required }],
+      });
+      const substitute = newBrand();
+      const pool = defineScalarInventoryFungibilityPool({
+        poolId: "shortfall-pool", revisionId: "shortfall-pool-v1", basisUnit: "equivalent",
+        members: [{ item }, { item: substitute }],
+      });
+      const catalog = defineInventoryCatalog({
+        itemRevisions: [item, substitute], activeItemRevisionIds: { [item.itemId]: item.revisionId, [substitute.itemId]: substitute.revisionId },
+        fungibilityRevisions: [pool], activeFungibilityRevisionIds: { [pool.poolId]: pool.revisionId },
+      });
+      const backing = createInMemoryInventoryDurableStorage();
+      const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+      const recorder = createInventoryOnce({ catalog, storage, clock: clockAt(time3), deficitPolicy: InventoryDeficitPolicy.Record });
+      const inventory = createInventoryOnce({ catalog, storage, clock: clockAt(time3), deficitPolicy: policy });
+      const amount = measuredStockAmount("2", "piece", [{ axisId: "weight", value: "2", unit: "kg" }]);
+      if (destinationDebt) {
+        await recorder.stock.issue({ operationId: "shortfall-debt", occurredAtEpochMs: time0,
+          from: { itemId: item.itemId, placementNodeId: "destination", lotId: "weighed" }, amount });
+      }
+      await recorder.stock.receive({ operationId: "shortfall-stock", occurredAtEpochMs: time0,
+        to: { itemId: item.itemId, placementNodeId: "source", lotId: "weighed" }, amount });
+      const request = { fungibilityRevisionId: pool.revisionId, requested: parseQuantity("1", "equivalent"),
+        method: InventoryAllocationMethod.Fifo, scope: { placementNodeIds: ["source"] } };
+      const before = await backing.readWorld();
+      const plan = await inventory.fungibility.plan({ ...request, atEpochMs: time2,
+        reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Transfer, toPlacementNodeId: "destination" } });
+      expect(plan.lines).toEqual([]);
+      expect(plan.shortfall).toEqual(parseQuantity("1", "equivalent"));
+      expect(plan.incrementBlockedStock).toBe(!destinationDebt || policy === InventoryDeficitPolicy.Record);
+      await expect(inventory.fungibility.transfer({ ...request, operationId: "shortfall-transfer",
+        occurredAtEpochMs: time2, toPlacementNodeId: "destination" })).rejects.toThrow();
+      expect(await backing.readWorld()).toEqual(before);
+      // The known intact row can publish at either destination without inventing a partial weight.
+      const complete = await inventory.fungibility.transfer({ ...request, requested: parseQuantity("2", "equivalent"),
+        operationId: "whole-transfer", occurredAtEpochMs: time2, toPlacementNodeId: "destination" });
+      expect(Object.fromEntries(complete.event.stockEffects.map((effect) =>
+        [effect.position.placementNodeId, effect.measurementsDelta.primary.quantity])))
+        .toEqual({ source: parseQuantity("-2", "piece"), destination: parseQuantity("2", "piece") });
+    }
+  );
+
   it.each([false, true])("does not mistake a destination balance rejection for a package increment (canonical=%s)", async (canonical) => {
     const item = defineInventoryItem({
       ...oldBrand(),
