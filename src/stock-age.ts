@@ -21,12 +21,22 @@ export function assertInventoryStockAgeOverride(start: number | undefined, posit
     : `Correction cannot assign positive-layer provenance to non-positive position ${positionId}.`);
 }
 
+/** Published position evidence needed to preserve conserved FIFO starts. */
+interface CaptureConservedPositiveLayerStartsInput {
+  /** Validated movement whose exact routes conserve source age. */
+  readonly event: InventoryCommittedEvent;
+  /** Read a retained positive layer start before the event changes any position. */
+  readonly positiveLayerStart: (positionId: string) => number | undefined;
+  /** Distinguish an unknown positive destination from an empty or signed-debt destination. */
+  readonly positionIsPositive: (positionId: string) => boolean;
+  /** Filtered replay policy, absent for an ordinary live commit. */
+  readonly replay?: InventoryStockAgeReplay;
+}
+
 /** Capture FIFO age before a conserved movement changes source/destination positions. */
-export function captureConservedPositiveLayerStarts(
-  event: InventoryCommittedEvent,
-  positiveLayerStart: (positionId: string) => number | undefined,
-  replay?: InventoryStockAgeReplay
-): Map<string, number> {
+export function captureConservedPositiveLayerStarts({
+  event, positiveLayerStart, positionIsPositive, replay,
+}: CaptureConservedPositiveLayerStartsInput): Map<string, number> {
   /** Candidate arrival ages include deficit settlements; publishers retain layers only for final positive rows. */
   const result = new Map<string, number>();
   for (const transfer of event.positiveLayerProvenanceTransfers ?? []) {
@@ -41,6 +51,8 @@ export function captureConservedPositiveLayerStarts(
       );
     }
     const destinationStartedAtEpochMs = positiveLayerStart(destinationId);
+    // A top-up cannot establish the earlier start of already-positive stock with unknown age.
+    if (destinationStartedAtEpochMs === undefined && positionIsPositive(destinationId)) continue;
     result.set(
       destinationId,
       destinationStartedAtEpochMs === undefined ||

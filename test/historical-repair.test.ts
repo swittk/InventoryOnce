@@ -7,6 +7,7 @@ import {
   InventoryDeficitPolicy,
   InventoryEventKind,
   InventoryWhereaboutsAction,
+  InventoryStockWhereaboutsState,
   inventoryCatalogSnapshot,
   parseQuantity,
   stockAmount,
@@ -47,6 +48,83 @@ function requiredReplaySequence(sequences: ReadonlyMap<string, number>, identity
 }
 
 describe("late historical repair", () => {
+
+  it.each([false, true].flatMap((canonical) => [
+    { canonical, anchor: "first", amount: 1, valid: true },
+    { canonical, anchor: "first", amount: 2, valid: false },
+    { canonical, anchor: "blocker", amount: 66, valid: true },
+  ]))(
+    "bounds tied anchor-chain work without admitting blocked supplies (canonical=$canonical, anchor=$anchor, amount=$amount)",
+    async ({ canonical, anchor, amount, valid }) => {
+      const backing = createInMemoryInventoryDurableStorage();
+      const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+      const inventory = createTestInventory(storage);
+      const position = loosePosition("anchor-chain");
+      const one = stockAmount("1", "piece");
+      const first = await inventory.stock.receive({
+        operationId: "anchor-first", occurredAtEpochMs: time0, to: position, amount: one,
+      });
+      const blocker = await inventory.stock.receive({
+        operationId: "anchor-blocker", occurredAtEpochMs: time0, to: position, amount: one,
+      });
+      const count = 64;
+      const specifications = Array.from({ length: count }, (_, index):
+        InventoryOnceHistoricalRepairInput["assertions"][number] => ({
+        assertionId: `chain-${index}`,
+        assert: (plans) => plans.receive({ occurredAtEpochMs: time0, to: position, amount: one }),
+      }));
+      const seed = await inventory.stock.planHistorical({
+        operationId: "anchor-chain", occurredAtEpochMs: time1,
+        reason: "Obtain the public identities for a tied receipt chain.", assertions: specifications,
+      });
+      expect(seed.valid).toBe(true);
+      if (!seed.valid) throw new Error("Expected a valid receipt-chain plan.");
+      const generated = seed.event.historicalRepair?.assertions;
+      if (generated === undefined) throw new Error("Expected planned historical assertions.");
+      const ids = new Map(generated.map((assertion) => [assertion.assertionId, assertion.event.eventId]));
+      expect(ids.size).toBe(count);
+      await inventory.stock.recordHistorical({
+        operationId: "anchor-chain", occurredAtEpochMs: time1,
+        reason: "Retain a receipt chain anchored after the later ordinary tie.",
+        assertions: specifications.map((assertion, index) => ({
+          ...assertion,
+          afterEventId: index === 0 ? blocker.event.eventId : ids.get(`chain-${index - 1}`)!,
+        })),
+      });
+      const before = await storage.readWorld();
+      const chainIds = new Set(ids.values());
+      const originalGet = Map.prototype.get;
+      let chainLookups = 0;
+      const counter = vi.spyOn(Map.prototype, "get").mockImplementation(function (
+        this: Map<unknown, unknown>, key: unknown
+      ): unknown {
+        if (typeof key === "string" && chainIds.has(key)) chainLookups += 1;
+        return originalGet.call(this, key);
+      });
+      try {
+        const planned = await inventory.stock.planHistorical({
+          operationId: "anchor-probe", occurredAtEpochMs: time2,
+          reason: "Preserve the exact ordinary anchor boundary.",
+          assertions: [{
+            assertionId: "probe",
+            afterEventId: anchor === "first" ? first.event.eventId : blocker.event.eventId,
+            assert: (plans) => plans.issue({
+              occurredAtEpochMs: time0, from: position, amount: stockAmount(String(amount), "piece"),
+            }),
+          }],
+        });
+        expect(planned.valid).toBe(valid);
+        if (!planned.valid) expect(planned.conflict.code).toBe("negative-stock");
+      } finally {
+        counter.mockRestore();
+      }
+      expect(await storage.readWorld()).toEqual(before);
+      console.info(JSON.stringify({ canonical, anchor, amount, chainLookups, count }));
+      expect(chainLookups).toBeGreaterThan(0);
+      expect(chainLookups).toBeLessThanOrEqual(40 * count);
+    },
+  );
+
 
   it.each([false, true].flatMap((canonical) => [false, true].map((published) => ({ canonical, published }))))(
     "recovers a published historical retry across catalogue retention (canonical=$canonical, published=$published)",
@@ -3562,7 +3640,7 @@ describe("late historical repair", () => {
             afterEventId: ordinaryA.event.eventId,
             assert: (plans) =>
               plans.issue({
-                occurredAtEpochMs: time2 + 5,
+                occurredAtEpochMs: time1,
                 from: binA,
                 amount: stockAmount("1", "piece"),
               }),
@@ -3648,7 +3726,7 @@ describe("late historical repair", () => {
             afterEventId: eventAId,
             assert: (plans) =>
               plans.issue({
-                occurredAtEpochMs: time2 + 1,
+                occurredAtEpochMs: time1 + 1,
                 from: binA,
                 amount: stockAmount("1", "piece"),
               }),
@@ -3656,6 +3734,7 @@ describe("late historical repair", () => {
         ],
       });
       expect(anchored.event.historicalRepair?.assertions).toHaveLength(1);
+      expect(anchored.event.historicalRepair?.assertions[0]?.afterEventId).toBe(eventAId);
       const liveB = await inventory.read.positions({
         itemId: "item-a",
         placementNodeIds: ["tuple-b-bin"],
@@ -4733,7 +4812,20 @@ describe("late historical repair", () => {
     )?.event.stockEffects.find(
       (effect) => effect.position.whereaboutsId !== undefined && effect.measurementsDelta.primary.quantity.amountMinor > 0
     )?.position.whereaboutsId;
-    if (ordinaryId === undefined || historicalId === undefined) throw new Error("Expected both distinct detach cohort identities.");
+    const missingId = recorded.event.historicalRepair?.assertions.find(
+      (assertion) => assertion.assertionId === "hist-missing"
+    )?.event.stockEffects.find(
+      (effect) => effect.position.whereaboutsId !== undefined && effect.measurementsDelta.primary.quantity.amountMinor > 0
+    )?.position.whereaboutsId;
+    if (ordinaryId === undefined || historicalId === undefined || missingId === undefined) {
+      throw new Error("Expected the ordinary, historical detach, and historical missing cohort identities.");
+    }
+    expect(ids).toEqual(new Set([ordinaryId, missingId]));
+    const missingCohort = whereabouts.find((entry) => entry.whereaboutsId === missingId);
+    expect(missingCohort?.resolved).toBe(false);
+    expect(missingCohort?.currentPositions).toHaveLength(1);
+    expect(missingCohort?.currentPositions[0]?.key.whereaboutsState).toBe(InventoryStockWhereaboutsState.Missing);
+    expect(missingCohort?.currentPositions[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
     expect(ordinaryId).not.toBe(historicalId);
     expect(ids.has(historicalId)).toBe(false);
     const ordinaryCohort = whereabouts.find((entry) => entry.whereaboutsId === ordinaryId);

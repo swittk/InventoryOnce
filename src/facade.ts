@@ -4505,7 +4505,7 @@ interface PolicyPoolAfterPriorRequestsInput {
   readonly published: PolicyBatchPoolView;
   /** All exact rows changed by earlier requests in the batch. */
   readonly changed: ReadonlyMap<string, InventoryPolicyWorkingPosition>;
-  /** Newly introduced deficit candidates for this revision and direct placement constraint. */
+  /** Newly introduced deficit candidates for this revision and placement scope. */
   readonly addedDeficits: Iterable<[string, PolicyBatchDeficitRow]>;
   /** Signed pool selector used to admit new rows. */
   readonly selector: InventoryStockSelector;
@@ -4543,25 +4543,38 @@ interface PolicyBatchDeficitRow extends InventoryPolicyWorkingRow {
   readonly ancestry: readonly string[];
 }
 
-/** Newly introduced batch deficits grouped by exact position and direct placement. */
+/** Newly introduced batch deficits indexed by exact position, direct placement and ancestry. */
 interface PolicyBatchDeficitRows {
   /** All rows for one revision, including stock without a direct placement. */
   readonly all: Map<string, PolicyBatchDeficitRow>;
   /** Direct nodes with new rows, for pools that name one or more exact nodes. */
   readonly byPlacement: Map<string, Map<string, PolicyBatchDeficitRow>>;
+  /** Exact row identities below each direct or ancestor node, for subtree pools. */
+  readonly byAncestor: Map<string, Set<string>>;
 }
 
 /** Select candidate deficits without walking earlier requests from other bins. */
 function* policyBatchDeficitCandidates(
   deficits: PolicyBatchDeficitRows | undefined,
-  placementNodeIds: readonly string[] | undefined
+  { placementNodeIds, withinPlacementNodeIds }: InventoryStockSelector
 ): IterableIterator<[string, PolicyBatchDeficitRow]> {
   if (deficits === undefined) return;
-  if (placementNodeIds === undefined) {
+  if (placementNodeIds !== undefined) {
+    for (const nodeId of placementNodeIds) yield* deficits.byPlacement.get(nodeId)?.entries() ?? [];
+    return;
+  }
+  if (withinPlacementNodeIds === undefined) {
     yield* deficits.all.entries();
     return;
   }
-  for (const nodeId of placementNodeIds) yield* deficits.byPlacement.get(nodeId)?.entries() ?? [];
+  const selected = new Set<string>();
+  for (const nodeId of withinPlacementNodeIds) {
+    for (const id of deficits.byAncestor.get(nodeId) ?? []) {
+      if (selected.has(id)) continue;
+      selected.add(id);
+      yield [id, deficits.all.get(id)!];
+    }
+  }
 }
 
 /** Apply a debit to one unpublished row. All individual axes stay exact until commit. */
@@ -4675,7 +4688,7 @@ async function commitInventoryPolicyBatch(
         if (!destinationBalances.has(id)) destinationBalances.set(id, (await source.position(id))?.measurements);
         return destinationBalances.get(id);
       }
-      /** Reuse scoped pool snapshots only when the first pass needs a retry. */
+      /** Reuse one fenced pool snapshot across the rare contributor trials. */
       let retryPools: Map<string, InventoryScopedStockPool> | undefined;
       /** Read the same fenced pool for alternative-source eligibility and the retry. */
       async function readRetryPool(poolId: string, selection: ResolvedAllocationSelection): Promise<InventoryScopedStockPool> {
@@ -4750,7 +4763,7 @@ async function commitInventoryPolicyBatch(
           const revisionId = selection.item.revisionId;
           // A different revision cannot settle either endpoint, so the published source remainder is final.
           if (requestCountsByRevision.get(revisionId) === 1) {
-            const pool = await source.pool(selection);
+            const pool = retry === undefined ? await source.pool(selection) : await readRetryPool(poolId, selection);
             const standaloneInput: ScopedPolicyAllocationInput = { ...allocationInput, pool, checkSourceBalance: true };
             /** Settle a shortage against the same published pool as the witnesses. */
             const recordAgainstPublishedPool = (allocation: InventoryWorkingPolicyAllocationPlan) => recordDeficit(
@@ -4767,9 +4780,7 @@ async function commitInventoryPolicyBatch(
           const lastUse = lastRequestIndexByPool.get(poolId) === index;
           let initialPool = pools.get(poolId);
           if (initialPool === undefined) {
-            const pool = retryPools?.get(poolId) ?? await source.pool(selection);
-            // Hand contributor-probe snapshots to this pass; its last-use map now owns their lifetime.
-            retryPools?.delete(poolId);
+            const pool = retry === undefined ? await source.pool(selection) : await readRetryPool(poolId, selection);
             const rowsById = new Map<string, InventoryPolicyWorkingRow>();
             for (const row of pool.positions) rowsById.set(inventoryStockPositionIdentity(row.position.key), row);
             initialPool = { pool, rowsById };
@@ -4779,7 +4790,7 @@ async function commitInventoryPolicyBatch(
           }
           const { pool, rowsById: currentRows } = policyPoolAfterPriorRequests({
             published: initialPool, changed, selector: poolSelector,
-            addedDeficits: policyBatchDeficitCandidates(addedDeficits.get(revisionId), poolSelector.placementNodeIds),
+            addedDeficits: policyBatchDeficitCandidates(addedDeficits.get(revisionId), poolSelector),
           });
           /** Use the exact row after the earlier requests changed it. */
           const recordAgainstWorkingRows = (allocation: InventoryWorkingPolicyAllocationPlan) =>
@@ -4838,7 +4849,7 @@ async function commitInventoryPolicyBatch(
             const existingDeficit = revisionDeficits?.all.get(id);
             if (prior === undefined || existingDeficit !== undefined) {
               if (revisionDeficits === undefined) {
-                revisionDeficits = { all: new Map(), byPlacement: new Map() };
+                revisionDeficits = { all: new Map(), byPlacement: new Map(), byAncestor: new Map() };
                 addedDeficits.set(revisionId, revisionDeficits);
               }
               const nodeId = position.placementNodeId;
@@ -4849,6 +4860,13 @@ async function commitInventoryPolicyBatch(
                 ancestry: existingDeficit?.ancestry ?? (nodeId === undefined ? [] : await source.ancestry(nodeId)),
               };
               revisionDeficits.all.set(id, deficitRow);
+              if (existingDeficit === undefined) {
+                for (const ancestorId of deficitRow.ancestry) {
+                  let ids = revisionDeficits.byAncestor.get(ancestorId);
+                  if (ids === undefined) revisionDeficits.byAncestor.set(ancestorId, ids = new Set());
+                  ids.add(id);
+                }
+              }
               if (nodeId !== undefined) {
                 let placementDeficits = revisionDeficits.byPlacement.get(nodeId);
                 if (placementDeficits === undefined) {
@@ -4883,7 +4901,7 @@ async function commitInventoryPolicyBatch(
         }
         addExactQuantityDigits(prefix, BigInt(quantity.amountMinor), quantity.decimals);
       }
-      const retry = await findPolicyBatchBalanceRetry({
+      const retries = policyBatchBalanceRetries({
         catalog: internals.catalog, destination, requestCountsByRevision, first, readBatchDestinationBalance,
         allowDestinationDeficit: internals.deficitPolicy === InventoryDeficitPolicy.Record,
         /** Reconsider a contribution only when an eligible witness or permitted remainder can change that endpoint. */
@@ -4930,7 +4948,20 @@ async function commitInventoryPolicyBatch(
           return false;
         },
       });
-      return retry === undefined ? first.event : (await planRequests(retry, first)).event;
+      /** Preserve the failure if every source contributor's existing constrained trial is unusable. */
+      let failedSourceTrial: InventoryPolicyTrialUnstorableError | undefined;
+      for await (const retry of retries) {
+        try {
+          return (await planRequests(retry, first)).event;
+        } catch (error) {
+          if (retry.endpoint !== "source" || !(error instanceof InventoryPolicyTrialUnstorableError)) throw error;
+          // A pinned witness can contribute to the bad row without being able to repair it.
+          // Continue this same descending contributor walk; search-limit and unrelated errors still propagate.
+          failedSourceTrial = error;
+        }
+      }
+      if (failedSourceTrial !== undefined) throw failedSourceTrial;
+      return first.event;
     },
   });
   const allocations = inventoryPolicyBatchAllocationsFromEvent(
@@ -5022,7 +5053,7 @@ interface PolicyBatchMovementPlan {
 }
 
 /** Inputs for locating an unstorable grouped balance in one movement batch. */
-interface FindPolicyBatchBalanceRetryInput {
+interface PolicyBatchBalanceRetriesInput {
   /** Retained item and amount rules for the contributing request. */
   readonly catalog: InventoryCatalog;
   /** Shared destination when the first event draft is a transfer. */
@@ -5039,10 +5070,10 @@ interface FindPolicyBatchBalanceRetryInput {
   readonly hasAlternativePosting: (requestIndex: number, failedPositionId: string, destination: string | undefined) => Promise<boolean>;
 }
 
-/** Use the final grouped effects before reconsidering one contributing request. */
-async function findPolicyBatchBalanceRetry({
+/** Offer one-contributor trials for the first failed grouped balance, keeping earlier policy choices preferred. */
+async function* policyBatchBalanceRetries({
   catalog, destination, requestCountsByRevision, first, readBatchDestinationBalance, allowDestinationDeficit, hasAlternativePosting,
-}: FindPolicyBatchBalanceRetryInput): Promise<PolicyBatchBalanceRetry | undefined> {
+}: PolicyBatchBalanceRetriesInput): AsyncGenerator<PolicyBatchBalanceRetry, void, void> {
   for (const { position, measurementsDelta } of first.event.stockEffects) {
     if ((requestCountsByRevision.get(position.itemRevisionId) ?? 0) < 2) continue;
     const positionId = inventoryStockPositionIdentity(position);
@@ -5094,11 +5125,11 @@ async function findPolicyBatchBalanceRetry({
       const endpoint = arrival === undefined ? "source" : "destination";
       if ((endpoint === "destination" || lines.length === 0 || (deficit === undefined && line !== undefined && lines.length === 1)) &&
           !(await hasAlternativePosting(requestIndex, positionId, arrival))) continue;
-      return { requestIndex, positionId, retainedBalance, endpoint };
+      yield { requestIndex, positionId, retainedBalance, endpoint };
     }
-    return undefined;
+    return;
   }
-  return undefined;
+  return;
 }
 
 /** Validate batch intent and report whether any request names a deficit position. */

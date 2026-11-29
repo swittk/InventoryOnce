@@ -2,7 +2,7 @@ import { assertInventoryEpochMilliseconds } from "./events.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import { inventoryLotIdentity, inventorySerialIdentity, type InventoryStockPosition, type InventoryStockPositionKey } from "./model.js";
 import type { InventoryProjectionState } from "./projection.js";
-import type { InventoryReservation } from "./reservations.js";
+import type { InventoryReservation, InventoryReservationAllocation } from "./reservations.js";
 import { inventorySparseRecordValue } from "./sparse-record.js";
 import { inventoryLotAndPlacementUseBy } from "./usability.js";
 import {
@@ -24,13 +24,26 @@ export interface InventoryScopedStockPosition {
   readonly embodiedPlacementNodeId?: string;
 }
 
+/**
+ * Lifecycle and exact-hold evidence for a scoped stock read, not a complete reservation.
+ * Allocations may include only positions in the pool. An empty list denotes a genuine
+ * broad claim; an exact claim with no matching allocation must be omitted.
+ * Full retained reservations also satisfy this read contract.
+ */
+export interface InventoryScopedReservationEvidence extends Pick<InventoryReservation,
+  "reservationId" | "itemRevisionId" | "status" | "createdAtEpochMs" |
+  "expiresAtEpochMs" | "statusAtEpochMs" | "lastChangedAtEpochMs"> {
+  /** Retained exact holds relevant to this pool, or an empty list for a broad claim. */
+  readonly allocations: readonly InventoryReservationAllocation[];
+}
+
 /** Signed stock and claim evidence for one selected revision's physical pools. */
 export interface InventoryScopedStockPool {
   /** Exact rows in deterministic position-identity order. */
   readonly positions: readonly InventoryScopedStockPosition[];
   /** Exact holds and broad claim evidence. Current indexed reads keep up to two broad representatives
    * per revision to detect another claim. Check each claim's activity at the requested time. */
-  readonly reservations: readonly InventoryReservation[];
+  readonly reservations: readonly InventoryScopedReservationEvidence[];
 }
 
 /** One captured placement path node shared by all stock below it. */

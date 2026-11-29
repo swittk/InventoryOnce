@@ -509,7 +509,7 @@ function currentInventoryReservationsAt(
 
 /** Return whether this retained reservation row reduced availability at this authority time. */
 export function inventoryReservationIsActiveAt(
-  reservation: InventoryReservation,
+  reservation: Pick<InventoryReservation, "status" | "createdAtEpochMs" | "expiresAtEpochMs" | "statusAtEpochMs">,
   atEpochMs: number
 ): boolean {
   assertInventoryEpochMilliseconds(atEpochMs, "reservation query atEpochMs");

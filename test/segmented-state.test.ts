@@ -171,6 +171,55 @@ describe("segmented inventory position store", () => {
     expect(segment.revision()).toBe(2);
   });
 
+  it.each(["unknown", "known-earlier", "known-later", "empty", "source-unknown"])(
+    "preserves seeded destination FIFO evidence during a conserved arrival (%s)",
+    async (kind) => {
+      const inventory = createTestInventory();
+      const source = loosePosition("age-source");
+      const destination = loosePosition("age-destination");
+      await inventory.stock.receive({
+        operationId: "age-source", occurredAtEpochMs: time0 + 20, to: source, amount: stockAmount("2", "piece"),
+      });
+      if (kind !== "empty") await inventory.stock.receive({
+        operationId: "age-destination", occurredAtEpochMs: kind === "known-later" ? time0 + 25 : time0 + 10,
+        to: destination, amount: stockAmount("1", "piece"),
+      });
+      const world = await inventory.read.world();
+      const sourceId = inventoryStockPositionIdentity({ ...source, itemRevisionId: "item-a-v2" });
+      const destinationId = inventoryStockPositionIdentity({ ...destination, itemRevisionId: "item-a-v2" });
+      const positiveLayerStarts = { ...world.projection.positiveLayerStartedAtEpochMsByPositionId };
+      if (kind === "unknown") delete positiveLayerStarts[destinationId];
+      if (kind === "source-unknown") delete positiveLayerStarts[sourceId];
+      const seed = {
+        revision: world.revision, positions: Object.values(world.projection.positions), positiveLayerStarts,
+      };
+      const before = structuredClone(seed);
+      const segment = createInMemoryInventorySegmentedPositionStore(seed);
+      const { event } = await inventory.stock.transfer({
+        operationId: "age-transfer", occurredAtEpochMs: time1,
+        from: source, toPlacementNodeId: "age-destination", amount: stockAmount("1", "piece"),
+      });
+      const input = {
+        expectedRevision: world.revision, nextRevision: world.revision + 1, event,
+        deficitPolicy: InventoryDeficitPolicy.Reject,
+      };
+      if (kind === "source-unknown") {
+        expect(() => segment.applyStockEffects(input)).toThrow(/Conserved FIFO provenance source/);
+        expect(segment.revision()).toBe(world.revision);
+        expect(segment.position(sourceId)?.measurements.primary.quantity).toEqual(parseQuantity("2", "piece"));
+        expect(segment.position(destinationId)?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
+      } else {
+        segment.applyStockEffects(input);
+        expect(segment.position(destinationId)?.measurements.primary.quantity)
+          .toEqual(parseQuantity(kind === "empty" ? "1" : "2", "piece"));
+        expect(segment.positiveLayerStart(destinationId))
+          .toBe(kind === "unknown" ? undefined : kind === "known-earlier" ? time0 + 10 : time0 + 20);
+        expect(segment.positiveLayerStart(sourceId)).toBe(time0 + 20);
+      }
+      expect(seed).toEqual(before);
+    },
+  );
+
   it("keeps the FIFO start unknown when a receipt tops up an already-positive seeded row", async () => {
     const inventory = createTestInventory();
     const to = loosePosition("seeded-age");

@@ -1984,6 +1984,91 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
     ]);
   });
 
+  it.each([false, true].flatMap((canonical) => [
+    { canonical, name: "departed-root", binding: true, initial: "R", tailAt: 25, cut: 28, direct: false, duplicateAt: undefined },
+    { canonical, name: "never-in-root", binding: true, initial: "outside", tailAt: 25, cut: 28, direct: false, duplicateAt: undefined },
+    { canonical, name: "unbound", binding: false, initial: "R", tailAt: 25, cut: 28, direct: false, duplicateAt: undefined },
+    { canonical, name: "chronological-tail", binding: true, initial: "R", tailAt: 35, cut: 28, direct: false, duplicateAt: undefined },
+    { canonical, name: "complete-cut", binding: true, initial: "R", tailAt: 25, cut: 40, direct: false, duplicateAt: undefined },
+    { canonical, name: "direct-scope", binding: true, initial: "R", tailAt: 25, cut: 28, direct: true, duplicateAt: undefined },
+    { canonical, name: "equal-outside", binding: true, initial: "R", tailAt: 25, cut: 28, direct: false, duplicateAt: 26 },
+    { canonical, name: "equal-after-cut", binding: true, initial: "R", tailAt: 25, cut: 28, direct: false, duplicateAt: 40 },
+    { canonical, name: "equal-before-tail", binding: true, initial: "R", tailAt: 25, cut: 28, direct: false, duplicateAt: 24 },
+    { canonical, name: "equal-chronological-tail", binding: true, initial: "R", tailAt: 35, cut: 28, direct: false, duplicateAt: 26 },
+  ]))(
+    "keeps a departed carrier's outside tail out of an unrelated count (canonical=$canonical, $name)",
+    async ({ canonical, binding, initial, tailAt, cut, direct, duplicateAt }) => {
+      const carrier = defineScalarInventoryItem({
+        itemId: "carrier", revisionId: "carrier-v1", axisId: "pieces", unit: "piece",
+      });
+      const other = defineScalarInventoryItem({
+        itemId: "other", revisionId: "other-v1", axisId: "pieces", unit: "piece",
+      });
+      const catalog = defineInventoryCatalog({
+        itemRevisions: [carrier, other], activeItemRevisionIds: { carrier: carrier.revisionId, other: other.revisionId },
+      });
+      const backing = createInMemoryInventoryDurableStorage();
+      const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+      const inventory = createTestInventory(storage, catalog, undefined, InventoryDeficitPolicy.Record);
+      const one = stockAmount("1", "piece");
+      const two = parseQuantity("2", "piece");
+      const otherPosition = { itemId: "other", itemRevisionId: "other-v1", placementNodeId: "R" };
+      const carrierPosition = { itemId: "carrier", placementNodeId: initial, serialId: "S" };
+      await inventory.stock.receive({
+        operationId: "other-receipt", occurredAtEpochMs: time0 + 5, to: otherPosition, amount: stockAmount("2", "piece"),
+      });
+      await inventory.stock.receive({
+        operationId: "carrier-receipt", occurredAtEpochMs: time0 + 10, to: carrierPosition, amount: one,
+      });
+      if (binding) await inventory.placement.define({
+        operationId: "embody", occurredAtEpochMs: time0 + 12, nodeId: "carrier-node",
+        placementNode: { embodiedBy: { itemId: "carrier", serialId: "S" } },
+      });
+      await inventory.stock.transfer({
+        operationId: "carrier-leave", occurredAtEpochMs: time0 + 20,
+        from: carrierPosition, toPlacementNodeId: "A", amount: one,
+      });
+      await inventory.stock.transfer({
+        operationId: "carrier-funding", occurredAtEpochMs: time0 + 30,
+        from: { ...carrierPosition, placementNodeId: "A" }, toPlacementNodeId: "B", amount: one,
+      });
+      await inventory.stock.transfer({
+        operationId: "carrier-tail", occurredAtEpochMs: time0 + tailAt,
+        from: { ...carrierPosition, placementNodeId: "B" }, toPlacementNodeId: "C", amount: one,
+      });
+      if (duplicateAt !== undefined) {
+        const duplicate = await inventory.placement.define({
+          operationId: "equal-embodiment", occurredAtEpochMs: time0 + duplicateAt, nodeId: "carrier-node",
+          placementNode: { embodiedBy: { itemId: "carrier", serialId: "S" } },
+        });
+        expect(duplicate.event.stockEffects).toEqual([]);
+        expect(duplicate.event.placementChanges ?? []).toEqual([]);
+      }
+      const beforeCarrier = await inventory.read.positions({ itemId: "carrier", serialIds: ["S"] });
+      const beforeOther = await inventory.read.positions({ itemId: "other" });
+      expect(beforeCarrier).toHaveLength(1);
+      expect(beforeCarrier[0]?.key.placementNodeId).toBe("C");
+      await inventory.counts.start({
+        operationId: "other-count-start", countId: "other-count", itemRevisionId: "other-v1",
+        selector: { itemId: "other", ...(direct ? { placementNodeIds: ["R"] } : { withinPlacementNodeIds: ["R"] }) },
+        startedAtEpochMs: time0 + cut,
+      });
+      await inventory.counts.observe({
+        operationId: "other-count-observe", countId: "other-count", observedAtEpochMs: time0 + cut,
+        observations: [{
+          position: otherPosition, measurements: { primary: { axisId: "pieces", quantity: two }, independent: [] },
+        }],
+      });
+      const command = { operationId: "other-count-complete", countId: "other-count", completedAtEpochMs: time1 };
+      const result = await inventory.counts.reconcile(command);
+      expect(result.count.status).toBe(InventoryCountStatus.Completed);
+      expect(result.event).toBeUndefined();
+      expect(await inventory.read.positions({ itemId: "carrier", serialIds: ["S"] })).toEqual(beforeCarrier);
+      expect(await inventory.read.positions({ itemId: "other" })).toEqual(beforeOther);
+      expect((await inventory.counts.reconcile(command)).replayed).toBe(true);
+    },
+  );
+
   it("uses an embodied carrier's route to reconstruct the observed subtree", async () => {
     const carrier = defineScalarInventoryItem({
       itemId: "carrier", revisionId: "carrier-v1", axisId: "pieces", unit: "piece",

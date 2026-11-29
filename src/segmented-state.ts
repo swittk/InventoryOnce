@@ -815,11 +815,13 @@ export class InMemoryInventorySegmentedPositionStore
       );
     }
 
-    const positiveLayerStarts = captureConservedPositiveLayerStarts(
-      input.event,
+    const positiveLayerStarts = captureConservedPositiveLayerStarts({
+      event: input.event,
       /** Read only the affected source and destination ages at the current revision. */
-      (positionId) => this.positiveLayerStarts.get(positionId)
-    );
+      positiveLayerStart: (positionId) => this.positiveLayerStarts.get(positionId),
+      /** Preserve the unknown start of a seeded positive destination. */
+      positionIsPositive: (positionId) => (this.positions.get(positionId)?.measurements.primary.quantity.amountMinor ?? 0) > 0,
+    });
     for (const [positionId, position] of nextRows) {
       const positive = position !== undefined && position.measurements.primary.quantity.amountMinor > 0;
       const serialId = position?.key.serialId;

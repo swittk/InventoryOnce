@@ -41,6 +41,7 @@ import { inventoryStockPositionIdentity } from "../src/model.js";
 import { projectInventoryEvents } from "../src/projection.js";
 import { InMemoryInventorySegmentedPlacementStore } from "../src/segmented-placement.js";
 import { replayEffectiveStockAge } from "../src/stock-age.js";
+import * as stockScope from "../src/stock-scope.js";
 import {
   canonicalForwardingStorage,
   clockAt,
@@ -2429,6 +2430,64 @@ describe("indexed stock planning and availability", () => {
       const reservation = await inventory.read.reservation("weight");
       expect(reservation?.status).toBe(InventoryReservationStatus.Active);
       expect(reservation?.allocations).toEqual([{ position: heldRow.key, quantity }]);
+    }
+  );
+
+  it.each([false, true].flatMap((canonical) =>
+    ["direct", "subtree", "overlapping roots"].map((scope) => ({ canonical, scope }))))(
+    "indexes batch deficit candidates by the selected placement scope (canonical=$canonical, scope=$scope)",
+    async ({ canonical, scope }) => {
+      const count = 96;
+      const backing = createInMemoryInventoryDurableStorage();
+      const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+      const inventory = createTestInventory(storage, undefined, undefined, InventoryDeficitPolicy.Record);
+      const requests: InventoryOncePolicyBatchRequest[] = [];
+      for (let index = 0; index < count; index += 1) {
+        const child = `deficit-child-${index}`;
+        const root = `deficit-root-${index}`;
+        await inventory.placement.move({
+          operationId: `place-${index}`, occurredAtEpochMs: time0, nodeId: child, into: root,
+        });
+        requests.push({
+          requestId: `report-${index}`, method: InventoryAllocationMethod.Fifo,
+          selector: { itemId: "item-a", ...(scope === "direct" ? { placementNodeIds: [child] } :
+            { withinPlacementNodeIds: scope === "subtree" ? [root] : [root, child] }) },
+          deficitPosition: loosePosition(child), amount: stockAmount("1", "piece"),
+        });
+      }
+      // Revisiting the first bucket must include its earlier deficit exactly once, even under overlapping roots.
+      requests.push({ ...requests[0]!, requestId: "repeat-first" });
+      const command = { operationId: "report-disjoint-subtrees", occurredAtEpochMs: time1, requests };
+      const matches = vi.spyOn(stockScope, "inventoryScopedStockMatches");
+      let scopeVisits = 0;
+      let result: Awaited<ReturnType<typeof inventory.stock.issueManyByPolicy>>;
+      try {
+        result = await inventory.stock.issueManyByPolicy(command);
+        scopeVisits = matches.mock.calls.length;
+      } finally {
+        matches.mockRestore();
+      }
+      console.log(JSON.stringify({ case: "batch-deficit-scope", canonical, scope, requests: requests.length, scopeVisits }));
+      expect(scopeVisits).toBeGreaterThan(0);
+      expect(scopeVisits).toBeLessThanOrEqual(requests.length * 12);
+      expect(result.allocations).toHaveLength(requests.length);
+      for (const allocation of result.allocations) {
+        expect(allocation.lines).toEqual([]);
+        expect(allocation.deficit?.primary).toEqual(parseQuantity("1", "piece"));
+      }
+      const rows = await inventory.read.positions({ itemId: "item-a" });
+      expect(rows).toHaveLength(count);
+      const actual = new Map(rows.map(({ key, measurements }) => [key.placementNodeId, measurements]));
+      const expected = new Map<string, ReturnType<typeof inventoryMeasurementVector>>();
+      for (let index = 0; index < count; index += 1) {
+        expected.set(`deficit-child-${index}`, inventoryMeasurementVector({
+          axisId: "pieces", quantity: parseQuantity(index === 0 ? "-2" : "-1", "piece"),
+        }));
+      }
+      expect(actual).toEqual(expected);
+      const after = await inventory.read.world();
+      expect(await inventory.stock.issueManyByPolicy(command)).toEqual({ ...result, replayed: true });
+      expect(await inventory.read.world()).toEqual(after);
     }
   );
 
@@ -5664,6 +5723,180 @@ describe("indexed stock planning and availability", () => {
     expect(storage.readSegmentedStockPool({ ...request, reservationAtEpochMs: liveAt + 10 })
       .reservations.map(({ reservationId }) => reservationId).sort()).toEqual(["active-early", "active-forever", "active-late"]);
     expect((await inventory.read.reservation("active-early"))?.status).toBe(InventoryReservationStatus.Active);
+  });
+
+  it.each([false, true].flatMap((canonical) => [
+    "earlier-alternative", "forced-c", "forced-e", "funded", "first-only", "same-witness",
+  ].map((scenario) => ({ canonical, scenario }))))(
+    "continues source-balance retry past an unrepairable contributor (canonical=$canonical, $scenario)",
+    async ({ canonical, scenario }) => {
+      const baseCatalog = measuredItemCatalog("pieces");
+      const item = baseCatalog.itemRevision("measured-v1");
+      const box = defineInventoryPackaging({
+        itemId: item.itemId, itemRevisionId: item.revisionId, revisionId: "fixed-box",
+        packageUnit: unitCode("box"),
+        fixedContents: inventoryMeasurementVector(
+          { axisId: "pieces", quantity: parseQuantity("1", "piece") },
+          [{ axisId: "weight", quantity: parseQuantity("1", "kg") }],
+        ),
+      }, item);
+      const catalog = extendInventoryCatalog({ catalog: baseCatalog, packagingRevisions: [box] });
+      const backing = createInMemoryInventoryDurableStorage();
+      const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+      const inventory = createTestInventory(storage, catalog, undefined, InventoryDeficitPolicy.Record);
+      const settlement = { itemId: "measured", placementNodeId: "source" };
+      const amount = (pieces: string, weight: string) => measuredStockAmount(
+        pieces, "piece", [{ axisId: "weight", value: weight, unit: "kg" }],
+      );
+      await inventory.stock.receive({
+        operationId: "receive-c", occurredAtEpochMs: time0,
+        to: { ...settlement, lotId: "c" }, amount: amount("1", "1"),
+      });
+      await inventory.stock.receive({
+        operationId: "receive-d", occurredAtEpochMs: time0 + 1,
+        to: { ...settlement, lotId: "d" },
+        amount: scenario === "same-witness" ? packageAmount(3, "fixed-box") : amount("1", "1"),
+      });
+      await inventory.stock.receive({
+        operationId: "receive-settlement", occurredAtEpochMs: time1,
+        to: settlement, amount: amount("3", scenario === "funded" ? "6" : "4.5"),
+      });
+      await inventory.stock.receive({
+        operationId: "receive-e", occurredAtEpochMs: time1 + 1,
+        to: { ...settlement, lotId: "e" }, amount: amount("1", "3"),
+      });
+      const command = {
+        operationId: "contributor-retry", occurredAtEpochMs: time2, toPlacementNodeId: "out",
+        requests: [{
+          requestId: "earlier", method: InventoryAllocationMethod.Fifo,
+          selector: {
+            itemId: "measured", placementNodeIds: ["source"],
+            lotIds: scenario === "forced-c" ? ["c"] : scenario === "forced-e" ? ["e"] : ["c", "e"],
+          },
+          deficitPosition: settlement, amount: amount("2", "5"),
+        }, ...(scenario === "first-only" ? [] : [{
+          requestId: "latest", method: InventoryAllocationMethod.Fifo,
+          selector: { itemId: "measured", placementNodeIds: ["source"], lotIds: ["d"] },
+          deficitPosition: settlement,
+          amount: scenario === "same-witness" ? amount("4", "4") : amount("2", "2"),
+        }])],
+      };
+      const before = await storage.readWorld();
+      if (scenario === "forced-c") {
+        await expect(inventory.stock.transferManyByPolicy(command)).rejects.toThrow(/cannot store its measured lines/);
+        expect(await storage.readWorld()).toEqual(before);
+        expect(await storage.readOperation(command.operationId)).toBeUndefined();
+        return;
+      }
+      const result = await inventory.stock.transferManyByPolicy(command);
+      const useEarlierAlternative = scenario === "earlier-alternative" || scenario === "forced-e";
+      expect(result.allocations[0]?.lines.map((line) => line.position.lotId))
+        .toEqual([useEarlierAlternative ? "e" : "c"]);
+      if (scenario !== "first-only") {
+        expect(result.allocations[1]?.lines).toHaveLength(1);
+        expect(result.allocations[1]?.lines[0]?.position.lotId).toBe("d");
+        expect(result.allocations[1]?.lines[0]?.allocatedPrimary).toEqual(parseQuantity("1", "piece"));
+      }
+      const source = (await inventory.read.positions({ itemId: "measured", placementNodeIds: ["source"] }))
+        .find((row) => row.key.lotId === undefined);
+      const expected = scenario === "same-witness" ? ["-1", "-2.5"] :
+        scenario === "first-only" ? ["2", "0.5"] : scenario === "funded" ? ["1", "1"] : ["1", "1.5"];
+      expect(source?.measurements).toEqual(inventoryMeasurementVector(
+        { axisId: "pieces", quantity: parseQuantity(expected[0]!, "piece") },
+        [{ axisId: "weight", quantity: parseQuantity(expected[1]!, "kg") }],
+      ));
+      const after = await storage.readWorld();
+      expect((await inventory.stock.transferManyByPolicy(command)).replayed).toBe(true);
+      expect(await storage.readWorld()).toEqual(after);
+    },
+  );
+
+  it.each([8, 32])("bounds scoped reads to matching lines of a %s-position exact claim", async (allocationCount) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const catalog = createTabletCatalog();
+    const inventory = createTestInventory(storage, catalog);
+    const allocations = [];
+    const unrelated = new Set<string>();
+    for (let index = 0; index < allocationCount; index += 1) {
+      const position = { ...loosePosition(`claim-bin-${index}`), itemRevisionId: "item-a-v2" };
+      await inventory.stock.receive({
+        operationId: `claim-stock-${index}`, occurredAtEpochMs: time0,
+        to: position, amount: stockAmount("2", "piece"),
+      });
+      allocations.push({ position, quantity: parseQuantity("1", "piece") });
+      if (index !== 0) unrelated.add(inventoryStockPositionIdentity(position));
+    }
+    await inventory.reservations.reserve({
+      operationId: "wide-reserve", reservationId: "wide", itemRevisionId: "item-a-v2",
+      selector: { itemId: "item-a" }, requested: parseQuantity(String(allocationCount), "piece"),
+      createdAtEpochMs: time1,
+    });
+    await inventory.reservations.allocate({
+      operationId: "wide-allocate", reservationId: "wide", allocations, occurredAtEpochMs: time1 + 1,
+    });
+    const full = await inventory.read.reservation("wide");
+    const selected = { itemId: "item-a", placementNodeIds: ["claim-bin-0"] };
+    const request = {
+      selector: selected, itemRevisionId: "item-a-v2", reservationAtEpochMs: time2, exactHoldsOnly: true,
+    };
+    const pool = storage.readSegmentedStockPool(request);
+    let unrelatedVisits = 0;
+    const originalGet = Map.prototype.get;
+    const originalHas = Map.prototype.has;
+    const gets = vi.spyOn(Map.prototype, "get").mockImplementation(function (
+      this: Map<unknown, unknown>, key: unknown
+    ): unknown {
+      if (typeof key === "string" && unrelated.has(key)) unrelatedVisits += 1;
+      return originalGet.call(this, key);
+    });
+    const checks = vi.spyOn(Map.prototype, "has").mockImplementation(function (
+      this: Map<unknown, unknown>, key: unknown
+    ): boolean {
+      if (typeof key === "string" && unrelated.has(key)) unrelatedVisits += 1;
+      return originalHas.call(this, key);
+    });
+    try {
+      const physical = await readInventoryScopedStockAvailability({
+        storage, catalog, selector: selected, itemRevisionId: "item-a-v2", atEpochMs: time2,
+      });
+      expect(physical.exactlyAllocatedUsable).toEqual(parseQuantity("1", "piece"));
+      expect(physical.unallocatedUsablePhysical).toEqual(parseQuantity("1", "piece"));
+      const plan = await inventory.read.planAllocation({
+        selector: selected, amount: stockAmount("1", "piece"),
+        method: InventoryAllocationMethod.Fifo, atEpochMs: time2,
+      });
+      expect(plan.lines).toHaveLength(1);
+      expect(plan.lines[0]?.position.placementNodeId).toBe("claim-bin-0");
+      expect(plan.shortfall).toEqual(parseQuantity("0", "piece"));
+    } finally {
+      gets.mockRestore();
+      checks.mockRestore();
+    }
+    console.info(JSON.stringify({ allocationCount, unrelatedVisits }));
+    expect(unrelatedVisits).toBe(0);
+    expect(pool.reservations).toHaveLength(1);
+    expect(pool.reservations[0]?.allocations).toEqual([allocations[0]]);
+    expect(full?.allocations).toHaveLength(allocationCount);
+    expect(await inventory.read.reservation("wide")).toEqual(full);
+    const twoPositions = storage.readSegmentedStockPool({
+      ...request, selector: { itemId: "item-a", placementNodeIds: ["claim-bin-0", "claim-bin-1"] },
+    });
+    expect(twoPositions.reservations).toHaveLength(1);
+    expect(twoPositions.reservations[0]?.allocations).toEqual(allocations.slice(0, 2));
+    expect(storage.readSegmentedStockPool({
+      ...request, selector: { itemId: "item-a", placementNodeIds: ["no-stock"] }, exactHoldsOnly: false,
+    }).reservations).toEqual([]);
+    const own = await inventory.read.planAllocation({
+      selector: selected, reservationId: "wide", amount: stockAmount("2", "piece"),
+      method: InventoryAllocationMethod.Fifo, atEpochMs: time2,
+    });
+    expect(own.shortfall).toEqual(parseQuantity("0", "piece"));
+    await inventory.reservations.release({
+      operationId: "wide-release", reservationId: "wide", occurredAtEpochMs: time3,
+    });
+    expect(storage.readSegmentedStockPool({ ...request, reservationAtEpochMs: time3 }).reservations).toEqual([]);
+    expect(storage.readSegmentedStockPool(request).reservations[0]?.allocations).toEqual([allocations[0]]);
+    expect(pool.reservations[0]?.status).toBe(InventoryReservationStatus.Active);
   });
 
   it("publishes immutable pool claims and returns only local exact holds at historical times", async () => {

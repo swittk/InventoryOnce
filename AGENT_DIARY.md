@@ -2607,3 +2607,25 @@ Type checks and all 944 focused family tests pass. Full package, executable conf
 Historical deficit intervals now open and remain open while any exact accumulated measurement is negative. The existing chronological pass and per-axis maximum owner retain independent shortages after the primary count recovers, including later weight peaks before final settlement. Historical-impact normalization admits nonnegative shortage vectors with zero primary and a positive independent axis; physical stock normalization remains unchanged.
 
 Twelve public correction cases cover both storage routes, Record and Reject policies, funded opposing controls, independent-only opening, primary recovery before weight, and a later independent-axis peak. Six reproduced the inherited defect before correction. All twelve pass with exact start/end event identities, plan purity, atomic rejection, final measured stock, and idempotent retry checks. The complete focused family has 969 passing tests, and the unchanged external opening and closure reproductions pass all twelve observations on the built candidate. Complete qualification and the full-review loop continue before merge readiness.
+
+
+## 2026-11-30 — Scoped evidence and historical prerequisite consolidation
+
+Current exact-hold postings now retain their matching allocation, and scoped readers return an explicit lifecycle-and-hold evidence type. The complete reservation book remains the authority for requested totals, binding, feasibility, consumption, and retries. The two wide-claim controls previously visited 14 and 62 unrelated allocations during availability and picking; both now visit zero while preserving complete claims, historical activity, multiple selected bindings, and own-claim exclusion.
+
+Ordered policy batches index newly introduced deficits by their captured placement ancestry. A 97-request control across 96 independent subtrees drops from 4,753 scope checks to 98, preserving direct and overlapping-root selection. Final-balance retry now continues the existing descending contributor walk when the shared picker proves a source-constrained trial unusable. Ordinary measured c/e and pinned d controls cover the defect, forced rejection, funded FIFO order, idempotency, and a quantity adjustment on the same package witness. Search-limit failures still propagate, and ordinary batches keep their original pass.
+
+Historical predecessor walks remember failed chains only for one fixed insertion boundary. Six native/canonical controls preserve earlier-anchor rejection and later-anchor funding while bounding repeated work. Subtree-count dependency collection bounds each live carrier at the last retained topology or definition fact; an irrelevant backdated outside tail no longer blocks an unrelated count. Twenty-four focused controls preserve carrier routes, corrections, rebindings, and descendant restoration.
+
+Conserved FIFO capture distinguishes an already-positive seeded destination of unknown age from an empty destination. Five seed controls preserve unknown age, earlier/later known age, empty arrival age, and rejection when the conserved source lacks required provenance. This is the existing seeded-store contract, not support for fabricated reducer records.
+
+Existing historical identity tests now assert exact anchor/cohort evidence. A proposed before-provider timestamp for an embedded assertion was not a valid same-time-anchor control; the tuple test instead uses the provider's physical timestamp and checks its retained anchor identity. Full package, formal, conformance, installed, and bounded-performance qualification follows this consolidated source before publication.
+
+### Equal carrier definitions after departure
+
+An independent opposing control found that an identical carrier definition outside the counted component could unnecessarily extend the live binding prefix. Equal metadata now relies on an actual derived edge change to extend that dependency. Eight additional native/canonical controls cover definitions outside, after the count cut, before the tail's physical time, and with chronological funding. Four controls reproduced the residual before this correction; all eight and the related carrier controls pass afterward.
+
+
+### Transient scoped evidence ownership
+
+Scoped claim reads return a fresh evidence shell and allocation list. Neither is retained by the claim index or reservation book, so they do not need runtime freezing. The selected allocation entries remain immutable retained facts, and the read contract stays readonly. The extra shell and list freezes were removed without replacement copying or validation.

@@ -2,9 +2,11 @@ import { inventoryStockPositionIdentity, type InventoryStockPosition } from "./m
 import {
   InventoryReservationStatus,
   type InventoryReservation,
+  type InventoryReservationAllocation,
   type InventoryReservationBook,
   type InventoryReservationOperation,
 } from "./reservations.js";
+import type { InventoryScopedReservationEvidence } from "./stock-scope.js";
 
 /** Claim evidence requested for one signed stock pool. */
 interface InventoryStockClaimsForPoolInput {
@@ -18,12 +20,28 @@ interface InventoryStockClaimsForPoolInput {
   readonly exactHoldsOnly: boolean;
 }
 
+/** One exact binding retained at its position posting. */
+interface InventoryExactClaimPosting {
+  /** Immutable full lifecycle row; complete claim authority stays in the reservation book. */
+  readonly reservation: InventoryReservation;
+  /** The single normalized allocation belonging to this position. */
+  readonly allocation: InventoryReservationAllocation;
+}
+
+/** Matching postings collected once for one scoped claim result. */
+interface InventorySelectedClaimPostings {
+  /** Immutable lifecycle facts shared by this claim's postings. */
+  readonly reservation: InventoryReservation;
+  /** Only allocations encountered through the requested position indexes. */
+  readonly allocations: InventoryReservationAllocation[];
+}
+
 /** Exact position claims grouped by expiry, with a sorted key list for authority-time reads. */
 interface InventoryExactClaimPostings {
   /** Increasing expiry instants; non-expiring claims use the final Infinity bucket. */
   readonly expiries: number[];
   /** Claims sharing one expiry, keyed by their durable reservation identity. */
-  readonly byExpiry: Map<number, Map<string, InventoryReservation>>;
+  readonly byExpiry: Map<number, Map<string, InventoryExactClaimPosting>>;
 }
 
 /** Index current exact bindings for stock picking while retaining scoped historical claim lookup. */
@@ -61,7 +79,7 @@ export class InventoryStockClaimIndex {
   /** Resolve the relevant exact holds and revision-wide broad indicator at the queried time. */
   forPool({
     revisionId, positions, atEpochMs, exactHoldsOnly,
-  }: InventoryStockClaimsForPoolInput): readonly InventoryReservation[] {
+  }: InventoryStockClaimsForPoolInput): readonly InventoryScopedReservationEvidence[] {
     // Without positions, no exact hold can match. Broad claims can still matter in an empty pool.
     if (exactHoldsOnly && positions.length === 0) return [];
     if (atEpochMs < (this.latestByRevision.get(revisionId) ?? -Infinity)) {
@@ -78,7 +96,7 @@ export class InventoryStockClaimIndex {
       for (const position of positions) {
         positionIds.add(inventoryStockPositionIdentity(position.key));
       }
-      const reservations: InventoryReservation[] = [];
+      const reservations: InventoryScopedReservationEvidence[] = [];
       for (const { reservationAfter: reservation } of latest.values()) {
         if (reservation.status !== InventoryReservationStatus.Active) continue;
         if (reservation.allocations.length === 0) {
@@ -86,20 +104,18 @@ export class InventoryStockClaimIndex {
           continue;
         }
         if (reservation.expiresAtEpochMs !== undefined && reservation.expiresAtEpochMs <= atEpochMs) continue;
+        const allocations: InventoryReservationAllocation[] = [];
         for (const allocation of reservation.allocations) {
-          if (!positionIds.has(inventoryStockPositionIdentity(allocation.position))) continue;
-          reservations.push(reservation);
-          break;
+          if (positionIds.has(inventoryStockPositionIdentity(allocation.position))) allocations.push(allocation);
         }
+        if (allocations.length > 0) reservations.push(scopedReservationEvidence(reservation, allocations));
       }
       return reservations;
     }
-    const reservations = new Map<string, InventoryReservation>();
-    if (!exactHoldsOnly) {
-      for (const reservation of this.broadLeaders.get(revisionId) ?? []) {
-        reservations.set(reservation.reservationId, reservation);
-      }
-    }
+    const reservations: InventoryScopedReservationEvidence[] = exactHoldsOnly
+      ? [] : [...(this.broadLeaders.get(revisionId) ?? [])];
+    /** Aggregate matching bindings once per claim without revisiting its other allocations. */
+    const selected = new Map<string, InventorySelectedClaimPostings>();
     for (const position of positions) {
       // The selector can reach several revisions, but this claim read addresses one exact revision.
       if (position.key.itemRevisionId !== revisionId) continue;
@@ -107,12 +123,17 @@ export class InventoryStockClaimIndex {
       if (postings === undefined) continue;
       for (let index = firstInventoryClaimExpiryAfter(postings.expiries, atEpochMs); index < postings.expiries.length; index += 1) {
         // Index writes keep each sorted expiry key and its nonempty bucket together.
-        for (const [id, reservation] of postings.byExpiry.get(postings.expiries[index]!)!) {
-          reservations.set(id, reservation);
+        for (const [id, { reservation, allocation }] of postings.byExpiry.get(postings.expiries[index]!)!) {
+          const claim = selected.get(id);
+          if (claim === undefined) selected.set(id, { reservation, allocations: [allocation] });
+          else claim.allocations.push(allocation);
         }
       }
     }
-    return [...reservations.values()];
+    for (const { reservation, allocations } of selected.values()) {
+      reservations.push(scopedReservationEvidence(reservation, allocations));
+    }
+    return reservations;
   }
 
   /** Retain the two furthest expiries to answer a broad-presence query without unrelated claim reads. */
@@ -170,7 +191,7 @@ export class InventoryStockClaimIndex {
           postings.byExpiry.set(expiry, bucket);
           postings.expiries.splice(firstInventoryClaimExpiryAfter(postings.expiries, expiry), 0, expiry);
         }
-        bucket.set(reservation.reservationId, reservation);
+        bucket.set(reservation.reservationId, { reservation, allocation });
       } else if (bucket !== undefined) {
         bucket.delete(reservation.reservationId);
         if (bucket.size === 0) {
@@ -181,6 +202,23 @@ export class InventoryStockClaimIndex {
       }
     }
   }
+}
+
+/** Publish lifecycle evidence and matched immutable holds without claiming to be a full reservation. */
+function scopedReservationEvidence(
+  reservation: InventoryReservation,
+  allocations: InventoryReservationAllocation[],
+): InventoryScopedReservationEvidence {
+  return {
+    reservationId: reservation.reservationId,
+    itemRevisionId: reservation.itemRevisionId,
+    status: reservation.status,
+    createdAtEpochMs: reservation.createdAtEpochMs,
+    lastChangedAtEpochMs: reservation.lastChangedAtEpochMs,
+    ...(reservation.expiresAtEpochMs === undefined ? {} : { expiresAtEpochMs: reservation.expiresAtEpochMs }),
+    ...(reservation.statusAtEpochMs === undefined ? {} : { statusAtEpochMs: reservation.statusAtEpochMs }),
+    allocations,
+  };
 }
 
 /** Update one broad-claim posting and retire its empty revision key on closure. */

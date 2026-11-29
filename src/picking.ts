@@ -68,6 +68,7 @@ import {
 import {
   inventoryStockPoolRowReader,
   type InventoryScopedStockPool,
+  type InventoryScopedReservationEvidence,
   type InventoryScopedStockPosition,
 } from "./stock-scope.js";
 import {
@@ -1485,7 +1486,7 @@ interface CreatePolicyAllocationCandidatesInput {
   /** Complete scoped signed stock keyed by exact position identity. */
   readonly rowsById: ReadonlyMap<string, InventoryPolicyWorkingRow>;
   /** Relevant claim rows reconstructed at the chosen authority time. */
-  readonly reservations: readonly InventoryReservation[];
+  readonly reservations: readonly InventoryScopedReservationEvidence[];
   /** Exact item revision and reservation axis policy. */
   readonly item: InventoryItemDefinitionRevision;
   /** Pick constraints for the requested candidates within the signed pool. */
@@ -1696,7 +1697,7 @@ interface CreateExactPrimaryReservationSummaryInput {
   /** Retained catalogue used to resolve fixed package contents on independent reservation axes. */
   readonly catalog: InventoryCatalog;
   /** Reservation rows reconstructed at the claim-book authority time. */
-  readonly reservations: readonly InventoryReservation[];
+  readonly reservations: readonly InventoryScopedReservationEvidence[];
   /** Exact signed rows of this selected pool, keyed by position. */
   readonly positions: ReadonlyMap<string, InventoryPolicyWorkingRow>;
   /** Exact item revision whose primary candidates are being planned. */

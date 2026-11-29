@@ -973,12 +973,14 @@ function applyInventoryCommittedEventInternal(
   const touchedPositionIdsBySerialIdentity = new Map<string, Set<string>>();
   /** Conserved moves carry the oldest current source/destination layer into the destination. */
   const conservedPositiveLayerStartByDestinationId =
-    captureConservedPositiveLayerStarts(
-      stockEvent,
+    captureConservedPositiveLayerStarts({
+      event: stockEvent,
       /** Read a FIFO start from the published state before applying any effect. */
-      (positionId) => state.positiveLayerStartedAtEpochMsByPositionId[positionId],
-      replayStockAge
-    );
+      positiveLayerStart: (positionId) => state.positiveLayerStartedAtEpochMsByPositionId[positionId],
+      /** Unknown age on an existing positive row cannot become known through a conserved top-up. */
+      positionIsPositive: (positionId) => (state.positions[positionId]?.measurements.primary.quantity.amountMinor ?? 0) > 0,
+      ...(replayStockAge === undefined ? {} : { replay: replayStockAge }),
+    });
   for (const effect of stockEvent.stockEffects) {
     /** Embodied serial stock must still have a positive instance after a move. */
     let embodiedNodeId: string | undefined;
@@ -2065,6 +2067,8 @@ function countPlacementDependencies(
   const nodesBySerial = new Map<string, Set<string>>();
   /** Current serial binding per node identity so updates never leak stale carrier bindings. */
   const serialByNodeId = new Map<string, string>();
+  /** Last retained topology or definition fact needing each current carrier binding. */
+  const bindingRequiredThroughByNode = new Map<string, number>();
   /** Earlier carrier bindings needed only through the correction that removes them. */
   const releasedBindingsByNode = new Map<string, Map<string, number>>();
   /** The first defining root remains the owner even when a correction omits the node. */
@@ -2156,8 +2160,14 @@ function countPlacementDependencies(
     }
   }
 
+  /** Bound carrier replay to the fact that actually needs its placement. */
+  function needCurrentBinding(nodeId: string, sequence: number): void {
+    if (serialByNodeId.has(nodeId)) bindingRequiredThroughByNode.set(nodeId, sequence);
+  }
+
   /** Bring an outside link into the retained graph at the event that needs it. */
-  function restorePlacementLink(eventId: string, nodeId: string, parentId: string): void {
+  function restorePlacementLink(eventId: string, nodeId: string, parentId: string, sequence: number): void {
+    needCurrentBinding(nodeId, sequence);
     if (retainedAttachedNodes.has(nodeId)) return;
     let returning = returningPlacementChanges.get(eventId);
     if (returning === undefined) returningPlacementChanges.set(eventId, returning = new Map());
@@ -2166,16 +2176,17 @@ function countPlacementDependencies(
   }
 
   /** Restore missing outside child links at entry, reusing subtrees whose internal links remain retained. */
-  function retainDescendants(eventId: string, startNodeId: string): void {
+  function retainDescendants(eventId: string, startNodeId: string, sequence: number): void {
     const pending = [startNodeId];
     const seen = new Set<string>([startNodeId]);
     for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
       nodeIds.add(current);
+      needCurrentBinding(current, sequence);
       if (retainedDescendantSubtrees.has(current)) continue;
       retainedDescendantSubtrees.add(current);
       for (const childId of childrenByParent.get(current) ?? []) {
         if (seen.has(childId)) continue;
-        restorePlacementLink(eventId, childId, current);
+        restorePlacementLink(eventId, childId, current, sequence);
         seen.add(childId);
         pending.push(childId);
       }
@@ -2183,19 +2194,20 @@ function countPlacementDependencies(
   }
 
   /** Restore the active upward chain without replaying transitions that happened outside the scope. */
-  function retainAncestors(eventId: string, startNodeId: string): void {
+  function retainAncestors(eventId: string, startNodeId: string, sequence: number): void {
     let current: string | undefined = startNodeId;
     while (current !== undefined && !retainedAncestorPaths.has(current)) {
       retainedAncestorPaths.add(current);
       nodeIds.add(current);
+      needCurrentBinding(current, sequence);
       const parent = parentByNode.get(current);
-      if (parent !== undefined) restorePlacementLink(eventId, current, parent);
+      if (parent !== undefined) restorePlacementLink(eventId, current, parent, sequence);
       current = parent;
     }
   }
 
   /** Process one topological edge change (explicit or embodied serial stock move) in cut order. */
-  function applyEdge(eventId: string, nodeId: string, toParentNodeId: string | undefined): void {
+  function applyEdge(eventId: string, nodeId: string, toParentNodeId: string | undefined, sequence: number): void {
     const wasUnderRoot = isUnderRoot(nodeId);
     const toUnderRoot = toParentNodeId !== undefined && isUnderRoot(toParentNodeId);
     const rootUses = liveRootUses.get(nodeId);
@@ -2205,11 +2217,12 @@ function countPlacementDependencies(
       placementEventIds.add(eventId);
       retainedPlacementEdgeKeys.add(edgeKey);
       nodeIds.add(nodeId);
+      needCurrentBinding(nodeId, sequence);
       // A direct change later in the event supersedes a link pulled by an earlier entry in that event.
       returningPlacementChanges.get(eventId)?.delete(nodeId);
-      if (!wasUnderRoot && toUnderRoot) retainDescendants(eventId, nodeId);
+      if (!wasUnderRoot && toUnderRoot) retainDescendants(eventId, nodeId, sequence);
       if (toParentNodeId !== undefined && (toUnderRoot || touchesAncestor)) {
-        retainAncestors(eventId, toParentNodeId);
+        retainAncestors(eventId, toParentNodeId, sequence);
         retainedAttachedNodes.add(nodeId);
       } else {
         // Leaving a retained parent for outside/unplaced detaches in the scoped graph without linking outside subtrees.
@@ -2275,6 +2288,7 @@ function countPlacementDependencies(
   function releaseBinding(nodeId: string, serialId: string, through: number): void {
     nodesBySerial.get(serialId)?.delete(nodeId);
     serialByNodeId.delete(nodeId);
+    bindingRequiredThroughByNode.delete(nodeId);
     const previous = releasedBindingsByNode.get(nodeId);
     if (previous === undefined) releasedBindingsByNode.set(nodeId, new Map([[serialId, through]]));
     else previous.set(serialId, through);
@@ -2282,7 +2296,7 @@ function countPlacementDependencies(
 
   for (const event of events) {
     for (const { nodeId, toParentNodeId } of event.placementChanges ?? []) {
-      applyEdge(event.eventId, nodeId, toParentNodeId);
+      applyEdge(event.eventId, nodeId, toParentNodeId, event.recordSequence);
     }
     if (futureEmbodiedSerials.size > 0) {
       const touchedSerials = new Set<string>();
@@ -2309,6 +2323,7 @@ function countPlacementDependencies(
           definitionRootByNodeId.set(definition.nodeId, assertedRoot);
         } else if (owningRoot !== assertedRoot) {
           // An equal definition from another root can reconcile the active binding but cannot replace it.
+          // Equal metadata has no new placement requirement; an actual derived edge below still extends its prefix.
           if (previousSerial !== undefined) touchedSerials.add(previousSerial);
           continue;
         }
@@ -2327,6 +2342,7 @@ function countPlacementDependencies(
           releaseBinding(definition.nodeId, previousSerial, event.recordSequence);
         }
         serialByNodeId.set(definition.nodeId, serialId);
+        bindingRequiredThroughByNode.set(definition.nodeId, event.recordSequence);
         embodiedNodeIds.push(definition.nodeId);
         const nodes = nodesBySerial.get(serialId) ?? new Set<string>();
         nodes.add(definition.nodeId);
@@ -2365,7 +2381,7 @@ function countPlacementDependencies(
         const desiredParent = desiredEmbodiedParent(serialId);
         for (const nodeId of nodesBySerial.get(serialId) ?? []) {
           if (parentByNode.get(nodeId) !== desiredParent) {
-            applyEdge(event.eventId, nodeId, desiredParent);
+            applyEdge(event.eventId, nodeId, desiredParent, event.recordSequence);
           }
         }
       }
@@ -2377,7 +2393,10 @@ function countPlacementDependencies(
       if (sequence > (embodiedSerialThrough.get(identity) ?? 0)) embodiedSerialThrough.set(identity, sequence);
     }
     const current = serialByNodeId.get(nodeId);
-    if (current !== undefined) embodiedSerialThrough.set(current, Infinity);
+    if (current !== undefined) {
+      const through = bindingRequiredThroughByNode.get(nodeId)!;
+      if (through > (embodiedSerialThrough.get(current) ?? 0)) embodiedSerialThrough.set(current, through);
+    }
   }
   return {
     roots,

@@ -84,3 +84,22 @@ A full unfiltered warehouse audit, export, or canonical rebuild is allowed to be
 ## Same-time historical assertions
 
 Historical replay orders assertions by physical occurrence time, then durable repair-envelope order, then caller order inside one atomic bundle. This preserves append-only evidence order and lets a same-time `markMissing` followed by `place(outputOf(...))` remain deterministic without sorting user intent by arbitrary assertion identity. Explicit `afterEventId` remains the fail-closed escape hatch when one retained event must be the exact ordering anchor.
+
+
+## Scoped stock and claim evidence
+
+An indexed stock pool carries exact positions and `InventoryScopedReservationEvidence`. Exact-hold evidence contains only allocations matched through the selected position postings. Its allocation list is not the reservation's complete binding and must not be used to compare against the requested claim total. Complete reservation lookup, feasibility, consumption, revision, and retry authority remain in the reservation book. Canonical readers may supply complete retained rows through the same narrower read contract. An empty allocation list means a genuine broad claim; an exact claim with no matching positions is omitted.
+
+Current exact-hold reads visit selected positions and their matching, unexpired allocation postings. Historical claim reads retain their revision-local lifecycle reconstruction. Multiple selected bindings of one claim are accumulated once, and unrelated bindings are not repeatedly filtered by availability or picking.
+
+Ordered batches index newly reported deficits by direct placement and the already captured ancestry of that placement. Subtree requests therefore inspect their own prior deficits. If final measured balances require a retry, the existing picker tries one contributing request at a time, latest first. An unusable source-balance trial advances to the next contributor without repeating the contributor scan or changing the ordinary first pass. Fenced pool snapshots are shared across those rare trials. This does not introduce a complete multi-request assignment search; typed resource-limit errors remain failures.
+
+## Scoped historical prerequisites
+
+A predecessor walk remembers blocked anchor chains only within its fixed insertion boundary and eligibility map. Missing or cyclic prerequisites cannot become eligible during that walk; a later insertion starts with fresh evidence. Ordinary tie boundaries and eligible funding remain unchanged.
+
+A subtree count retains a live carrier's stock history through the definition or topology fact that needs it. Departure from the counted component does not make every later outside movement a count dependency. Restored ancestors and descendants carry the prefix required at their return, and related serial provenance remains strict.
+
+## Seeded FIFO evidence
+
+The segmented position-store seed may retain positive stock with unknown age. A receipt or conserved arrival that tops up that stock cannot infer its earlier origin. Conserved sources still require known age; an empty destination receives the source age, and a destination with a known age retains the older source or destination start.

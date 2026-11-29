@@ -822,6 +822,8 @@ function bringForwardHistoricalPredecessors({
   const reached = new Set(dependencies);
   const pendingKeys = [...reached];
   const predecessors = new Set<number>();
+  /** Failed chains remain blocked within this fixed insertion boundary and eligibility map. */
+  const blockedIndexes = new Set<number>();
   /** Resolve an eligible anchor prerequisite chain, returning in-slice anchors or undefined if blocked. */
   function resolveAnchorChain(startIndex: number): number[] | undefined {
     const chain: number[] = [];
@@ -830,7 +832,10 @@ function bringForwardHistoricalPredecessors({
     while (anchorId !== undefined) {
       if (priorEventIds.has(anchorId)) break;
       const anchorIndex = eligibleIndexByEventId.get(anchorId);
-      if (anchorIndex === undefined || seen.has(anchorIndex)) return undefined;
+      if (anchorIndex === undefined || seen.has(anchorIndex) || blockedIndexes.has(anchorIndex)) {
+        for (const blockedIndex of seen) blockedIndexes.add(blockedIndex);
+        return undefined;
+      }
       // Selected predecessors already admitted the entire required chain.
       if (predecessors.has(anchorIndex)) break;
       seen.add(anchorIndex);
@@ -841,7 +846,7 @@ function bringForwardHistoricalPredecessors({
   }
   /** Select one predecessor and its anchor prerequisites, enqueueing newly reached resource keys. */
   function selectPredecessor(index: number): void {
-    if (predecessors.has(index)) return;
+    if (predecessors.has(index) || blockedIndexes.has(index)) return;
     const anchorChain = resolveAnchorChain(index);
     if (anchorChain === undefined) return;
     const batch = [index, ...anchorChain];
