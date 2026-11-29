@@ -81,7 +81,21 @@ describe("FIFO, FEFO, expiry, priority, and allocation increments", () => {
       /** Exhaust every small integer assignment independently of the production pruning rules. */
       const enumerate = (partial: boolean, relaxed: boolean, constrained = true) => {
         let best: { picks: number[]; total: number } | undefined;
-        const visit = (index: number, picks: number[], total: number, first: number, second: number): void => {
+        /** Exact prefix accumulated by the small independent enumeration oracle. */
+        interface EnumerationPrefix {
+          /** Next candidate row to assign. */
+          readonly index: number;
+          /** Assigned primary amounts in FIFO order. */
+          readonly picks: number[];
+          /** Sum of assigned primary amounts. */
+          readonly total: number;
+          /** Sum on the first independent measurement axis. */
+          readonly first: number;
+          /** Sum on the second independent measurement axis. */
+          readonly second: number;
+        }
+        /** Extend one prefix, keeping axis totals named throughout recursion. */
+        const visit = ({ index, picks, total, first, second }: EnumerationPrefix): void => {
           const row = rows[index];
           if (row === undefined) {
             const full = total === primary;
@@ -95,10 +109,13 @@ describe("FIFO, FEFO, expiry, priority, and allocation increments", () => {
           const step = relaxed && firstPerPiece === 0 && secondPerPiece === 0 ? 1 : increment;
           // Visiting amounts in descending order makes the first equal total the FIFO winner.
           for (let take = capacity - capacity % step; take >= 0; take -= step) {
-            visit(index + 1, [...picks, take], total + take, first + take * firstPerPiece, second + take * secondPerPiece);
+            visit({
+              index: index + 1, picks: [...picks, take], total: total + take,
+              first: first + take * firstPerPiece, second: second + take * secondPerPiece,
+            });
           }
         };
-        visit(0, [], 0, 0, 0);
+        visit({ index: 0, picks: [], total: 0, first: 0, second: 0 });
         return best;
       };
       const candidateRows = rows.map(([capacity, increment, first, second], index) => ({

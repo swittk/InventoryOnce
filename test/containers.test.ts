@@ -128,7 +128,9 @@ it("replays a contents move published between the operation lookup and head read
   const readOperation = storage.readOperation.bind(storage);
   vi.spyOn(storage, "readOperation").mockImplementationOnce(async (operationId) => {
     const prior = await readOperation(operationId);
+    // The one-shot mock is already consumed, so the nested move uses the real lookup.
     await inventory.placement.moveContents(command);
+    // Return the captured miss so the outer call must discover the winner after this lookup.
     return prior;
   });
   const readWorld = vi.spyOn(storage, "readWorld");

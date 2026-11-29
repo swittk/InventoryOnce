@@ -427,8 +427,9 @@ describe("indexed retained event history", () => {
     });
     expect(correction.event.stockEffects).toEqual([]);
     expect(correction.event.positiveLayerProvenanceOverrides).toHaveLength(1);
-    const overridePosition =
-      correction.event.positiveLayerProvenanceOverrides![0]!.position;
+    const override = correction.event.positiveLayerProvenanceOverrides?.[0];
+    if (override === undefined) throw new Error("Expected one retained provenance override.");
+    const overridePosition = override.position;
     expect(overridePosition.placementNodeId).toBe("override-other");
     const keys = new Set(inventoryEventDependencyKeys(correction.event));
     const indexKeys = new Set(inventoryEventDependencyIndexKeys(correction.event));
@@ -462,9 +463,9 @@ describe("indexed retained event history", () => {
       projection,
       seedEvents: [laterIssue.event],
     });
-    expect(loaded).toBeDefined();
+    if (loaded === undefined) throw new Error("Expected historical dependencies for the later issue.");
     expect(
-      loaded!.some(
+      loaded.some(
         /** Confirm the zero-delta age override participates in the issue's dependency closure. */
         (event) => event.eventId === correction.event.eventId,
       ),

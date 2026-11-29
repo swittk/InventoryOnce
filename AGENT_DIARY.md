@@ -2469,3 +2469,7 @@ A transfer retry now reads each proposed destination after the other requests' c
 ### 2026-11-29 — Diagnostic eligibility and temporary historical totals
 
 Fungibility increment advice now uses the existing claim-protection decision for both package relaxation and trial measurements. Allowing allocated stock changes advisory eligibility without making a split package executable. The chronological deficit accumulator now reuses exact measurement totals and materializes only negative audit evidence; private positive prefixes no longer impose durable storage limits. Public quantity limits and bounded selection are unchanged.
+
+### 2026-11-29 — Close retained review fixture findings
+
+A complete thread audit found earlier fixes whose discussions remained open and four deferred test clarity findings. The independent allocation oracle now names its recursive totals, historical and dependency fixtures narrow required values before use, and the contents-race fixture explains its captured stale lookup. Production semantics and test scenarios are unchanged.

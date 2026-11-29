@@ -38,6 +38,13 @@ export const FORMAL_IMPLEMENTATION_TRACE_IDS = [
   "TRACE-HISTORICAL-REPAIR-ATOMIC",
 ] as const;
 
+/** Read a required replay sequence and name the missing fixture identity on failure. */
+function requiredReplaySequence(sequences: ReadonlyMap<string, number>, identity: string): number {
+  const sequence = sequences.get(identity);
+  if (sequence === undefined) throw new Error(`Missing replay sequence for '${identity}'.`);
+  return sequence;
+}
+
 describe("late historical repair", () => {
   it("replays a native repair published after its initial operation lookup", async () => {
     const storage = createInMemoryInventoryDurableStorage();
@@ -114,8 +121,10 @@ describe("late historical repair", () => {
       await expect(inventory.stock.planHistorical(repair)).resolves.toMatchObject({ valid: false });
       await expect(inventory.stock.recordHistorical(repair)).rejects.toThrow();
       expect(await backing.readOperation(repair.operationId)).toBeUndefined();
+      const [assertion] = repair.assertions;
+      if (assertion === undefined) throw new Error("Expected the tied issue assertion.");
       await expect(inventory.stock.planHistorical({
-        ...repair, assertions: [{ ...repair.assertions[0]!, afterEventId: equal.event.eventId }],
+        ...repair, assertions: [{ ...assertion, afterEventId: equal.event.eventId }],
       })).resolves.toMatchObject({ valid: true });
     }
   });
@@ -2106,17 +2115,17 @@ describe("late historical repair", () => {
     const binASequenceById = new Map(
       binAReplay.effectiveEvents.map((event) => [event.eventId, event.recordSequence])
     );
-    expect(binASequenceByOp.get("seed-b-t100")!).toBeLessThan(
-      binASequenceById.get(anchoredReceiptA.eventId)!
+    expect(requiredReplaySequence(binASequenceByOp, "seed-b-t100")).toBeLessThan(
+      requiredReplaySequence(binASequenceById, anchoredReceiptA.eventId)
     );
-    expect(binASequenceById.get(anchoredReceiptA.eventId)!).toBeLessThan(
-      binASequenceByOp.get("issue-bin-a-t150")!
+    expect(requiredReplaySequence(binASequenceById, anchoredReceiptA.eventId)).toBeLessThan(
+      requiredReplaySequence(binASequenceByOp, "issue-bin-a-t150")
     );
-    expect(binASequenceByOp.get("issue-bin-a-t150")!).toBeLessThan(
-      binASequenceByOp.get("seed-a-t200")!
+    expect(requiredReplaySequence(binASequenceByOp, "issue-bin-a-t150")).toBeLessThan(
+      requiredReplaySequence(binASequenceByOp, "seed-a-t200")
     );
-    expect(binASequenceByOp.get("seed-b-t200")!).toBeLessThan(
-      binASequenceById.get(anchoredReceiptC.eventId)!
+    expect(requiredReplaySequence(binASequenceByOp, "seed-b-t200")).toBeLessThan(
+      requiredReplaySequence(binASequenceById, anchoredReceiptC.eventId)
     );
 
     // An anchored assertion whose anchor occurred AFTER time1 (time2) cannot move ahead of time1.
@@ -2226,11 +2235,11 @@ describe("late historical repair", () => {
     const sequenceByEventId = new Map(
       replay.effectiveEvents.map((event) => [event.eventId, event.recordSequence])
     );
-    expect(sequenceByOperationId.get("seed-b-t100")!).toBeLessThan(
-      sequenceByOperationId.get("seed-b-t200")!
+    expect(requiredReplaySequence(sequenceByOperationId, "seed-b-t100")).toBeLessThan(
+      requiredReplaySequence(sequenceByOperationId, "seed-b-t200")
     );
-    expect(sequenceByOperationId.get("seed-b-t200")!).toBeLessThan(
-      sequenceByEventId.get(anchoredReceiptC.eventId)!
+    expect(requiredReplaySequence(sequenceByOperationId, "seed-b-t200")).toBeLessThan(
+      requiredReplaySequence(sequenceByEventId, anchoredReceiptC.eventId)
     );
   });
 
@@ -2916,9 +2925,9 @@ describe("late historical repair", () => {
     });
     const generatedChildOperationId =
       repaired.event.historicalRepair?.assertions[0]?.event.operationId;
-    expect(generatedChildOperationId).toBeDefined();
+    if (generatedChildOperationId === undefined) throw new Error("Expected the historical receipt child operation ID.");
     await inventory.stock.receive({
-      operationId: generatedChildOperationId!,
+      operationId: generatedChildOperationId,
       occurredAtEpochMs: time2,
       to: bin,
       amount: stockAmount("2", "piece"),
@@ -3094,9 +3103,9 @@ describe("late historical repair", () => {
       if (!preview.valid) throw new Error("Expected valid initial repair preview.");
       const generatedChildOperationId =
         preview.event.historicalRepair?.assertions[0]?.event.operationId;
-      expect(generatedChildOperationId).toBeDefined();
+      if (generatedChildOperationId === undefined) throw new Error("Expected the historical receipt child operation ID.");
       await inventory.stock.receive({
-        operationId: generatedChildOperationId!,
+        operationId: generatedChildOperationId,
         occurredAtEpochMs: time1,
         to: bin,
         amount: stockAmount("2", "piece"),
@@ -3139,8 +3148,9 @@ describe("late historical repair", () => {
           },
         ],
       });
-      const embeddedEventId = embeddedRepair.event.historicalRepair?.assertions[0]?.event.eventId;
-      expect(embeddedEventId).toBeDefined();
+      const embeddedEvent = embeddedRepair.event.historicalRepair?.assertions[0]?.event;
+      if (embeddedEvent === undefined) throw new Error("Expected the embedded historical receipt.");
+      const embeddedEventId = embeddedEvent.eventId;
       const ordinaryA = await inventory.stock.receive({
         operationId: "repair:historical:receipt",
         occurredAtEpochMs: time2,
@@ -3169,7 +3179,7 @@ describe("late historical repair", () => {
       expect(planned.valid).toBe(true);
       await inventory.stock.recordHistorical(anchoredIssue);
       const adversarialSameOp = await inventory.stock.receive({
-        operationId: embeddedRepair.event.historicalRepair!.assertions[0]!.event.operationId,
+        operationId: embeddedEvent.operationId,
         occurredAtEpochMs: time2 + 15,
         to: binB,
         amount: stockAmount("2", "piece"),
@@ -3232,8 +3242,7 @@ describe("late historical repair", () => {
       });
       const eventBId = repairB.event.historicalRepair?.assertions[0]?.event.eventId;
       const eventAId = repairA.event.historicalRepair?.assertions[0]?.event.eventId;
-      expect(eventAId).toBeDefined();
-      expect(eventBId).toBeDefined();
+      if (eventAId === undefined || eventBId === undefined) throw new Error("Expected both historical tuple event IDs.");
       expect(eventAId).not.toBe(eventBId);
       const anchored = await inventory.stock.recordHistorical({
         operationId: "consume-tuple-a",
@@ -3242,7 +3251,7 @@ describe("late historical repair", () => {
         assertions: [
           {
             assertionId: "consume-a",
-            afterEventId: eventAId!,
+            afterEventId: eventAId,
             assert: (plans) =>
               plans.issue({
                 occurredAtEpochMs: time2 + 1,
@@ -3397,7 +3406,8 @@ describe("late historical repair", () => {
       operationId: "repair", occurredAtEpochMs: time2, reason: "The stock was detached.",
       assertions: [{ assertionId: "detached", assert: (plans) => plans.detach({ occurredAtEpochMs: time1, from: retained, amount }) }],
     });
-    const child = repair.event.historicalRepair!.assertions[0]!.event;
+    const child = repair.event.historicalRepair?.assertions[0]?.event;
+    if (child === undefined) throw new Error("Expected the retained detach assertion.");
     const ordinary = await inventory.stock.receive({
       operationId: child.operationId, occurredAtEpochMs: time2, to: omitted, amount,
     });
