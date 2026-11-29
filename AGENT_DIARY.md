@@ -2375,3 +2375,9 @@ Fungibility transfer preview uses the same stock placement admission as projecti
 ### 2026-11-29 — Combined destination credits in measured batches
 
 A measured batch can settle a destination with several witnessed credits and a genuine unlabelled remainder. The ordered planner checks the draft's final exact arrivals against the published balances at the same fence. A coherent draft retains its selected lines. When one combined arrival cannot be stored, the existing picker can reselect the last witnessed contributor against the credits already supplied by the other requests. This keeps the existing provenance collision rule and uses at most one fresh ordered pass before publication. A preferred pool with no storable destination witness can still use the normal held-stock fallback, retaining the shortage on that claim.
+
+### 2026-11-29 — Destination rows supplied only by a report remainder
+
+The same grouped credit can come entirely from an unwitnessed report. Use the last request whose removal leaves a publishable balance for the other requests, whether its contribution was a witness, a remainder, or both. The ordered planner checks these recorded contributions before its one retry. The picker can then change the measured witnesses and leave a different exact remainder while the other requests' credits stay in the destination trial.
+
+Fungibility recording uses a complete legal pick directly. Preview still reports whether an older intact row displaced the pick, and both paths keep diagnostics for actual shortfalls.

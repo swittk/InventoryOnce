@@ -4789,7 +4789,7 @@ async function commitInventoryPolicyBatch(
 
 /** An exact credit the planner can reconsider after checking the combined destination. */
 interface PolicyBatchDestinationRetry {
-  /** One witnessed request that contributed to the failed destination credit. */
+  /** One request that contributed a witness or a remainder to the failed destination credit. */
   readonly requestIndex: number;
   /** Full position identity after moving to the batch's common destination. */
   readonly positionId: string;
@@ -4819,7 +4819,7 @@ interface FindPolicyBatchDestinationRetryInput {
   readonly readBatchDestinationBalance: (id: string) => Promise<InventoryMeasurementVector | undefined>;
 }
 
-/** Use the final grouped effects before reconsidering one witnessed request. */
+/** Use the final grouped effects before reconsidering one contributing request. */
 async function findPolicyBatchDestinationRetry({
   catalog, destination, transferRequestCounts, first, readBatchDestinationBalance,
 }: FindPolicyBatchDestinationRetryInput): Promise<PolicyBatchDestinationRetry | undefined> {
@@ -4831,31 +4831,30 @@ async function findPolicyBatchDestinationRetry({
     const positionId = inventoryStockPositionIdentity(position);
     const balance = await readBatchDestinationBalance(positionId);
     if (balance === undefined || inventoryDestinationBalanceIsStorable(balance, measurementsDelta)) continue;
-    // Prefer changing the last witness for this row, leaving earlier choices intact.
+    // Start with the latest contributor so earlier selections keep their priority.
     for (let requestIndex = first.allocations.length - 1; requestIndex >= 0; requestIndex -= 1) {
       const { lines, deficit } = first.allocations[requestIndex]!;
       const line = lines.find(
         /** Match the actual destination including lot, owner and every other exact dimension. */
         ({ position: from }) => inventoryStockPositionIdentity({ ...from, placementNodeId: destination }) === positionId
       );
-      if (line === undefined) continue;
+      const remainderAmount = deficit !== undefined &&
+        inventoryStockPositionIdentity({ ...deficit.position, placementNodeId: destination }) === positionId
+        ? deficit.amount : undefined;
+      if (line === undefined && remainderAmount === undefined) continue;
       const totals = inventoryMeasurementTotalsFromVector(balance);
       addInventoryMeasurementTotals(totals, measurementsDelta);
-      addInventoryMeasurementTotals(totals, resolveInventoryAmount(catalog, item, line.amount).measurements, -1n);
-      if (deficit !== undefined &&
-          inventoryStockPositionIdentity({ ...deficit.position, placementNodeId: destination }) === positionId) {
-        addInventoryMeasurementTotals(totals, resolveInventoryAmount(catalog, item, deficit.amount).measurements, -1n);
+      for (const amount of [line?.amount, remainderAmount]) {
+        if (amount !== undefined) addInventoryMeasurementTotals(totals, resolveInventoryAmount(catalog, item, amount).measurements, -1n);
       }
       try {
         const retainedBalance = materializeInventoryMeasurementTotals(totals, measurementsDelta.primary.axisId);
-        // Only retry where leaving the row to the other requests is itself a legal choice.
-        if (inventoryMeasurementsConflictingAxis(retainedBalance) === undefined) {
-          return { requestIndex, positionId, retainedBalance };
-        }
+        // Choose a contribution whose removal can leave a publishable balance for the other requests.
+        if (inventoryMeasurementsConflictingAxis(retainedBalance) !== undefined) continue;
+        return { requestIndex, positionId, retainedBalance };
       } catch (error) {
         if (!(error instanceof InventoryQuantityRepresentationError)) throw error;
       }
-      return undefined;
     }
     return undefined;
   }

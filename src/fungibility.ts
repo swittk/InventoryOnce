@@ -635,8 +635,6 @@ function planInventoryFungibilityAllocationWithHolds({
       }
     };
   const acceptAllocations = createAcceptAllocations(false);
-  /** Relax physical increments while still checking exact movements and any affected claims. */
-  const acceptAdvisoryAllocations = createAcceptAllocations(true);
   const allocated = allocateWorkingInventory({
     requested,
     candidates,
@@ -678,30 +676,34 @@ function planInventoryFungibilityAllocationWithHolds({
         : { expiresAtEpochMs: evidence.source.expiresAtEpochMs }),
     });
   }
-  const completedDiagnostic = {
-    requested, method, atEpochMs, memberStock, candidates,
-    allocations: allocated.allocations, acceptAllocations,
-  };
-  /** A full-capacity indivisible row can still force the legal pick to a later row. */
-  const lastAllocation = allocated.allocations.at(-1);
-  const lastSource = firstIndivisibleSource === undefined || lastAllocation === undefined
-    ? undefined
-    : evidenceByPosition.get(inventoryStockPositionIdentity(lastAllocation.position))?.source;
-  const anIndivisibleSourceCouldDisplace =
-    firstIndivisibleSource !== undefined && lastSource !== undefined &&
-    compareWorkingAllocationCandidates(firstIndivisibleSource, lastSource, method) < 0;
-  const incrementBlockage = allocated.shortfall.amountMinor === 0
-    ? allocated.incrementBlockedStock ||
+  /** A recorded complete movement uses its accepted lines without a displacement diagnosis. */
+  let incrementBlockage = false;
+  if (allocated.shortfall.amountMinor !== 0) {
+    incrementBlockage = (incrementBlockedStock || allocated.incrementBlockedStock || discardedIncrementCapacity) &&
+      !allocated.allocationConstraintBlockedStock &&
+      fungibilityRawCapacityCoversRequest(requested, memberStock);
+  } else if (!recording) {
+    const completedDiagnostic = {
+      requested, method, atEpochMs, memberStock, candidates,
+      allocations: allocated.allocations, acceptAllocations,
+    };
+    /** A full-capacity indivisible row can still force the legal pick to a later row. */
+    const lastAllocation = allocated.allocations.at(-1);
+    const lastSource = firstIndivisibleSource === undefined || lastAllocation === undefined
+      ? undefined
+      : evidenceByPosition.get(inventoryStockPositionIdentity(lastAllocation.position))?.source;
+    const anIndivisibleSourceCouldDisplace =
+      firstIndivisibleSource !== undefined && lastSource !== undefined &&
+      compareWorkingAllocationCandidates(firstIndivisibleSource, lastSource, method) < 0;
+    incrementBlockage = allocated.incrementBlockedStock ||
       (discardedIncrementCapacity && discardedCapacityImprovesFungibilityPlan(completedDiagnostic)) ||
       ((incrementBlockedStock || anIndivisibleSourceCouldDisplace) && discardedCapacityImprovesFungibilityPlan({
         ...completedDiagnostic,
-        acceptAllocations: acceptAdvisoryAllocations,
+        acceptAllocations: createAcceptAllocations(true),
         checkPhysicalIncrements: true,
         requireSkippedWholeRow: !incrementBlockedStock,
-      }))
-    : (incrementBlockedStock || allocated.incrementBlockedStock || discardedIncrementCapacity) &&
-      !allocated.allocationConstraintBlockedStock &&
-      fungibilityRawCapacityCoversRequest(requested, memberStock);
+      }));
+  }
   return {
     definition,
     scope: normalizedScope,

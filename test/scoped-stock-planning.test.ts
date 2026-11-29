@@ -491,7 +491,7 @@ describe("indexed stock planning and availability", () => {
 
   it.each([false, true].flatMap(
     /** Exercise signed arrival selection through both storage routes. */
-    (canonical) => ["shared-route", "held-alternative", "unlabelled", "shared-lot-owners"].map(
+    (canonical) => ["shared-route", "held-alternative", "unlabelled", "shared-lot-owners", "earlier-contributor", "coherent-group"].map(
       /** Vary which exact dimensions distinguish the legal alternative. */
       (scenario) => ({ canonical, scenario })
     )
@@ -511,7 +511,7 @@ describe("indexed stock planning and availability", () => {
     const destination = { itemId: "measured", placementNodeId: "destination" };
     await inventory.stock.issue({
       operationId: "destination-debt", occurredAtEpochMs: time0, from: { ...destination, ...olderIdentity },
-      amount: measuredStockAmount("2", "piece", [{ axisId: "weight", value: "3", unit: "kg" }]),
+      amount: measuredStockAmount(scenario === "coherent-group" ? "4" : "2", "piece", [{ axisId: "weight", value: "3", unit: "kg" }]),
     });
     await inventory.stock.receive({
       operationId: "receive-old", occurredAtEpochMs: time0, to: { ...source, ...olderIdentity }, amount: stockAmount("4", "piece"),
@@ -548,9 +548,14 @@ describe("indexed stock planning and availability", () => {
     const firstPositions = moved.allocations[0]?.lines.map(({ position }) => [position.lotId, position.ownerId]);
     const old = [olderIdentity.lotId, olderIdentity.ownerId];
     const clean = [cleanIdentity.lotId, cleanIdentity.ownerId];
-    expect(firstPositions).toEqual(splitRequests ? [old] : [old, clean]);
-    expect(moved.allocations[1]?.lines.map(({ position }) => [position.lotId, position.ownerId])).toEqual([clean]);
-    expect(moved.event.positiveLayerProvenanceTransfers).toHaveLength(2);
+    const coherent = scenario === "coherent-group";
+    const earlierContributor = scenario === "earlier-contributor";
+    const expectedFirst = earlierContributor ? [clean] : splitRequests || coherent ? [old] : [old, clean];
+    expect(firstPositions).toEqual(expectedFirst);
+    expect(moved.allocations[1]?.lines.map(({ position }) => [position.lotId, position.ownerId])).toEqual([
+      earlierContributor || coherent ? old : clean,
+    ]);
+    expect(moved.event.positiveLayerProvenanceTransfers).toHaveLength(coherent ? 1 : 2);
     expect(moved.event.unwitnessedStockMovements).toBeUndefined();
     expect(await inventory.stock.transferManyByPolicy(command)).toEqual({ ...moved, replayed: true });
     if (!canonical) expect(readWorld).not.toHaveBeenCalled();
@@ -566,6 +571,67 @@ describe("indexed stock planning and availability", () => {
       primary: { axisId: "pieces", quantity: parseQuantity("-1", "piece") },
       independent: [{ axisId: "weight", quantity: parseQuantity("-3", "kg") }],
     });
+  });
+
+  it.each([
+    { canonical: false, debtWeight: "8", expectedLot: "clean" },
+    { canonical: true, debtWeight: "8", expectedLot: "clean" },
+    { canonical: false, debtWeight: "14", expectedLot: "old" },
+    { canonical: true, debtWeight: "14", expectedLot: "old" },
+  ])("settles a batch destination receiving only a report remainder ($debtWeight kg, canonical=$canonical)", async ({
+    canonical, debtWeight, expectedLot,
+  }) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+    const item = measuredItemCatalog("pieces", InventoryMeasurementRequirement.Optional).activeItem("measured");
+    const box = defineInventoryPackaging({
+      itemId: item.itemId, itemRevisionId: item.revisionId, revisionId: "box-v1", packageUnit: unitCode("box"),
+      fixedContents: inventoryMeasurementVector({ axisId: "pieces", quantity: parseQuantity("1", "piece") }),
+    }, item);
+    const catalog = defineInventoryCatalog({
+      itemRevisions: [item], activeItemRevisionIds: { measured: item.revisionId }, packagingRevisions: [box],
+    });
+    const inventory = createTestInventory(storage, catalog, clockAt(time3), InventoryDeficitPolicy.Record);
+    /** Keep the exact crate count and its independently reported total weight. */
+    const amount = (count: number, weight: string) =>
+      packageAmount(count, box.revisionId, [{ axisId: "weight", value: weight, unit: "kg" }]);
+    await inventory.stock.issue({
+      operationId: "destination-debt", occurredAtEpochMs: time0,
+      from: { itemId: item.itemId, placementNodeId: "destination" }, amount: amount(1, debtWeight),
+    });
+    for (const [lotId, placementNodeId, count, weight, occurredAtEpochMs] of [
+      ["old", "source", 2, "4", time0], ["clean", "source", 2, "10", time1], ["follower", "other", 1, "1", time1],
+    ] as const) {
+      await inventory.stock.receive({
+        operationId: `receive-${lotId}`, occurredAtEpochMs,
+        to: { itemId: item.itemId, lotId, placementNodeId }, amount: amount(count, weight),
+      });
+    }
+    const command = {
+      operationId: "move", occurredAtEpochMs: time2, toPlacementNodeId: "destination",
+      requests: [
+        { requestId: "report", selector: { itemId: item.itemId, placementNodeIds: ["source"] },
+          method: InventoryAllocationMethod.Fifo, amount: amount(3, "18") },
+        { requestId: "follower", selector: { itemId: item.itemId, placementNodeIds: ["other"] },
+          method: InventoryAllocationMethod.Fifo, amount: amount(1, "1") },
+      ],
+    };
+    const readWorld = vi.spyOn(backing, "readWorld");
+    const moved = await inventory.stock.transferManyByPolicy(command);
+    expect(moved.allocations.map(({ lines }) => lines.map(({ position }) => position.lotId))).toEqual([
+      [expectedLot], ["follower"],
+    ]);
+    expect(moved.event.unwitnessedStockMovements).toEqual([expect.objectContaining({
+      to: expect.objectContaining({ placementNodeId: "destination", packagingRevisionId: box.revisionId }),
+      measurements: {
+        primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") },
+        independent: [{ axisId: "weight", quantity: parseQuantity(debtWeight, "kg") }],
+      },
+    })]);
+    expect(await inventory.stock.transferManyByPolicy(command)).toEqual({ ...moved, replayed: true });
+    if (!canonical) expect(readWorld).not.toHaveBeenCalled();
+    const arrivals = await inventory.read.positions({ itemId: item.itemId, placementNodeIds: ["destination"] });
+    expect(arrivals.map(({ key }) => key.lotId).sort()).toEqual([expectedLot, "follower"].sort());
   });
 
   it.each([false, true].flatMap(
