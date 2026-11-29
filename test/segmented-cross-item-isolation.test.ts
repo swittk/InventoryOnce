@@ -83,14 +83,22 @@ describe("segmented writes with unrelated reservation/count scopes", () => {
           const segment = storage.readPositionSegment();
           return ["a-source", "b-source", "a-destination", "b-destination"].map(
             (nodeId) => segment.positionsByPlacement(nodeId).map(({ key, measurements }) => [
-              key.itemRevisionId, measurements.primary.quantity,
+              key, measurements.primary.quantity,
             ])
           );
         };
+        const segment = storage.readPositionSegment();
+        const keyA = segment.positionsByPlacement("a-source")[0]?.key;
+        const keyB = segment.positionsByPlacement("b-source")[0]?.key;
+        if (keyA === undefined || keyB === undefined) throw new Error("Expected both original transfer identities.");
         const moved = await inventory.stock.transferMany(command);
         expect(moved.replayed).toBe(false);
         const one = parseQuantity("1", "piece");
-        const expected = [[["item-a-v2", one]], [["item-b-v1", one]], [["item-a-v2", one]], [["item-b-v1", one]]];
+        const expected = [
+          [[keyA, one]], [[keyB, one]],
+          [[{ ...keyA, placementNodeId: "a-destination" }, one]],
+          [[{ ...keyB, placementNodeId: "b-destination" }, one]],
+        ];
         expect(rows()).toEqual(expected);
         expect(await inventory.stock.transferMany(command)).toEqual({ ...moved, replayed: true });
         expect(rows()).toEqual(expected);

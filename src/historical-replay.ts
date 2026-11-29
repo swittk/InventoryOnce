@@ -2,7 +2,6 @@ import { compareInventoryIdentityText } from "./ordering.js";
 import {
   InventoryEventKind,
   InventoryTraceabilityRelationAction,
-  commitInventoryEvent,
   inventoryEventIntentFingerprint,
   type InventoryCommittedEvent,
   type InventoryEventDraft,
@@ -21,6 +20,7 @@ import {
   type InventoryMeasurementVector,
 } from "./measurements.js";
 import {
+  inventoryLotIdentity,
   inventorySerialIdentity,
   inventoryStockPositionIdentity,
 } from "./model.js";
@@ -337,7 +337,19 @@ function effectiveInventoryHistoryEvents({
   const ordinary: InventoryCommittedEvent[] = [];
   /** Last current-format replacement (including explicit omitted-root null) by root event. */
   const correctionByRoot = new Map<string, InventoryEventDraft | null>();
+  /** First durable metadata owners remain authoritative even when their current definitions are omitted. */
+  const placementOwnerByNodeId = new Map<string, string>();
+  /** Lot masters use the same retained-root rule, independently of physical receipt order. */
+  const lotOwnerByIdentity = new Map<string, string>();
   for (const event of ordered) {
+    const rootEventId = event.correction?.correctsEventId ?? event.eventId;
+    for (const { nodeId } of event.placementNodeDefinitions ?? []) {
+      if (!placementOwnerByNodeId.has(nodeId)) placementOwnerByNodeId.set(nodeId, rootEventId);
+    }
+    for (const { itemId, lotId } of event.lotDefinitions ?? []) {
+      const identity = inventoryLotIdentity(itemId, lotId);
+      if (!lotOwnerByIdentity.has(identity)) lotOwnerByIdentity.set(identity, rootEventId);
+    }
     if (event.kind === InventoryEventKind.Correction) {
       const rootId = event.correction?.correctsEventId;
       if (rootId === undefined) {
@@ -399,6 +411,30 @@ function effectiveInventoryHistoryEvents({
       });
     }
   }
+  /** Remove non-owning metadata repeats only from contributions already admitted to durable history. */
+  function retainedMetadataContribution(event: InventoryEventDraft, rootEventId: string): InventoryEventDraft {
+    const placementNodeDefinitions = event.placementNodeDefinitions?.filter(
+      /** The first durable root keeps ownership through replacement and omission. */
+      ({ nodeId }) => {
+        const owner = placementOwnerByNodeId.get(nodeId);
+        return owner === undefined || owner === rootEventId;
+      }
+    );
+    const lotDefinitions = event.lotDefinitions?.filter(
+      /** Physical receipts cannot retake an existing lot master during effective replay. */
+      ({ itemId, lotId }) => {
+        const owner = lotOwnerByIdentity.get(inventoryLotIdentity(itemId, lotId));
+        return owner === undefined || owner === rootEventId;
+      }
+    );
+    if (placementNodeDefinitions?.length === event.placementNodeDefinitions?.length &&
+        lotDefinitions?.length === event.lotDefinitions?.length) return event;
+    return {
+      ...event,
+      ...(placementNodeDefinitions === undefined ? {} : { placementNodeDefinitions }),
+      ...(lotDefinitions === undefined ? {} : { lotDefinitions }),
+    };
+  }
   // The proposed correction replaces the same root meaning used by both replay and anchor resolution.
   if (rootReplacement !== undefined) {
     correctionByRoot.set(rootReplacement.rootEventId, rootReplacement.replacement ?? null);
@@ -408,13 +444,14 @@ function effectiveInventoryHistoryEvents({
   for (const event of ordinary) {
     if (rootReplacement?.rootEventId === event.eventId) replacedRootFound = true;
     const replacement = correctionByRoot.get(event.eventId);
-    if (replacement === undefined) {
-      base.push(event);
-      continue;
-    }
     if (replacement === null) continue;
-    base.push({
-      ...replacement,
+    // New proposals retain all metadata so ordinary ownership validation still rejects changed intent.
+    const contribution = replacement ?? event;
+    const effective = rootReplacement?.rootEventId === event.eventId
+      ? contribution
+      : retainedMetadataContribution(contribution, event.eventId);
+    base.push(effective === event ? event : {
+      ...effective,
       eventId: event.eventId,
       operationId: event.operationId,
       recordedAtEpochMs: event.recordedAtEpochMs,
@@ -434,6 +471,12 @@ function effectiveInventoryHistoryEvents({
         code: "invalid-history",
         message: `Historical repair omits unknown assertion '${assertionId}'.`,
       });
+    }
+  }
+  for (const [id, pending] of active) {
+    const event = retainedMetadataContribution(pending.assertion.event, pending.assertion.event.eventId);
+    if (event !== pending.assertion.event) {
+      active.set(id, { ...pending, assertion: { ...pending.assertion, event } });
     }
   }
   for (const pending of assertions) {
@@ -490,7 +533,7 @@ function effectiveInventoryHistoryEvents({
         occurrenceByEventId?.set(entry.event.eventId, entry.effectiveOccurredAtEpochMs);
       }
       if (!embeddedEvents.has(entry.event)) {
-        return commitInventoryEvent(entry.event, entry.recordedAtEpochMs, index + 1);
+        return { ...entry.event, recordedAtEpochMs: entry.recordedAtEpochMs, recordSequence: index + 1 };
       }
       let operationId = entry.event.operationId;
       if (usedOperationIds.has(operationId)) {
@@ -503,13 +546,7 @@ function effectiveInventoryHistoryEvents({
         }
       }
       usedOperationIds.add(operationId);
-      return commitInventoryEvent(
-        operationId === entry.event.operationId
-          ? entry.event
-          : { ...entry.event, operationId },
-        entry.recordedAtEpochMs,
-        index + 1
-      );
+      return { ...entry.event, operationId, recordedAtEpochMs: entry.recordedAtEpochMs, recordSequence: index + 1 };
     }
   );
 }
@@ -1013,26 +1050,27 @@ export function reconcileInventoryHistoricalGraphEvents(
       (redundantPlacement &&
         (event.placementNodeDefinitions?.length ?? 0) === 0) ||
       (event.kind === InventoryEventKind.Traceability &&
-        traceabilityChanges.length === 0)
+        traceabilityChanges.length === 0) ||
+      (event.kind === InventoryEventKind.PlacementNodeMetadata &&
+        (event.placementNodeDefinitions?.length ?? 0) === 0) ||
+      (event.kind === InventoryEventKind.LotMetadata &&
+        (event.lotDefinitions?.length ?? 0) === 0)
     ) {
+      // Empty metadata repeats remain available as anchors until insertion has resolved their boundaries.
       continue;
     }
     // A redundant move may still establish durable placement-node metadata.
     const kind = redundantPlacement
       ? InventoryEventKind.PlacementNodeMetadata
       : event.kind;
-    reconciled.push(
-      commitInventoryEvent(
-        {
-          ...event,
-          kind,
-          placementChanges,
-          traceabilityChanges,
-        },
-        event.recordedAtEpochMs,
-        nextSequence
-      )
-    );
+    // Replay views share immutable payloads; the projection owns validation and durable copies.
+    reconciled.push({
+      ...event,
+      kind,
+      placementChanges,
+      traceabilityChanges,
+      recordSequence: nextSequence,
+    });
     nextSequence += 1;
   }
   return reconciled;
@@ -1204,9 +1242,12 @@ function inventoryHistoricalDeficitIntervals(
       const negative = next.get(effect.measurementsDelta.primary.axisId)!.minor < 0n;
       const current = open.get(identity);
       if (negative) {
-        const magnitude = negateInventoryMeasurements(
-          materializeInventoryMeasurementTotals(next, effect.measurementsDelta.primary.axisId)
-        );
+        /** Shortage evidence records only each axis's missing magnitude, never a positive surplus. */
+        const shortage: InventoryMeasurementTotals = new Map();
+        for (const [axisId, total] of next) {
+          shortage.set(axisId, { ...total, minor: total.minor < 0n ? -total.minor : 0n });
+        }
+        const magnitude = materializeInventoryMeasurementTotals(shortage, effect.measurementsDelta.primary.axisId);
         if (current === undefined) {
           open.set(identity, {
             itemRevisionId: effect.itemRevisionId,

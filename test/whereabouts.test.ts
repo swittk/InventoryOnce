@@ -1246,6 +1246,14 @@ describe("detached and missing stock whereabouts", () => {
     expect(readWorldSpy).not.toHaveBeenCalled();
     expect(exactCurrent).toEqual(snapshot.whereabouts({ whereaboutsIds: targetIds }));
     expect(exactHistory).toEqual(snapshot.whereaboutsHistory({ whereaboutsIds: targetIds }));
+    expect(exactCurrent.map(({ whereaboutsId }) => whereaboutsId)).toEqual([directId]);
+    expect(exactCurrent[0]?.currentPositions).toHaveLength(2);
+    expect(exactCurrent[0]?.currentPositions.map(({ key, measurements }) => [key.whereaboutsState, measurements.primary.quantity]))
+      .toEqual(expect.arrayContaining([
+        [InventoryStockWhereaboutsState.Detached, parseQuantity("3", "piece")],
+        [InventoryStockWhereaboutsState.Missing, parseQuantity("1", "piece")],
+      ]));
+    expect(exactHistory.map(({ whereaboutsId }) => whereaboutsId).sort()).toEqual([...targetIds].sort());
     expect(exactOmittedHistory[0]?.history).toHaveLength(2);
     expect(exactOmittedHistory[0]?.history[1]?.actions).toEqual([
       InventoryWhereaboutsAction.HistoricallyRepaired,

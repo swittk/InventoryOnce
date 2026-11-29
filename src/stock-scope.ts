@@ -20,7 +20,7 @@ export interface InventoryScopedStockPosition {
   readonly layerStartedAtEpochMs?: number;
   /** Earliest use-by from the lot and current placement ancestry. */
   readonly effectiveUseByEpochMs?: number;
-  /** Live placement node embodied by this exact serial; absent only when the serial has no embodiment. */
+  /** Live placement node embodied by this exact serial; absent when its node is retired or no embodiment exists. */
   readonly embodiedPlacementNodeId?: string;
 }
 
@@ -90,9 +90,12 @@ export function inventoryStockPoolRowReader(
       : inventorySparseRecordValue(metadata.lots, inventoryLotIdentity(itemId, lotId))?.definition.expiresAtEpochMs;
     const effectiveUseByEpochMs = inventoryLotAndPlacementUseBy(lotExpires, placement?.useByEpochMs);
     const serialId = position.key.serialId;
-    const embodiedPlacementNodeId = serialId === undefined ? undefined : inventorySparseRecordValue(
+    const embodiedNodeId = serialId === undefined ? undefined : inventorySparseRecordValue(
       metadata.placementNodeIdByEmbodiedSerialIdentity, inventorySerialIdentity(itemId, serialId),
     );
+    // Serial bindings survive retirement, but only a live node can constrain current physical movement.
+    const embodiedNode = embodiedNodeId === undefined ? undefined : inventorySparseRecordValue(metadata.placementNodes, embodiedNodeId);
+    const embodiedPlacementNodeId = embodiedNode !== undefined && embodiedNode.retiredByEventId === undefined ? embodiedNodeId : undefined;
     return stockPoolRow(position, placement, layerStartedAtEpochMs, effectiveUseByEpochMs, embodiedPlacementNodeId);
   }
   return readRow;

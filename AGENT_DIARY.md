@@ -2584,3 +2584,19 @@ Historical insertion now uses the anchor-adjusted occurrence on both sides of th
 Fungibility diagnostics retain nonrepresentable and serial increment reasons without constructing an invalid fractional transfer. Complete-plan advice considers unused capacity in partially selected earlier rows; actual picks remain whole and exact. Movement tests check complete position identities and signed quantities independently of normalized journal ordering. Reservation search memoization retains only demands still reachable from the remaining groups or divisible flow, keeping the greatest prefix fulfillment and the existing exploration bound. Uniform-weight and retained-alternate controls remain covered.
 
 Type checks and all 944 focused family tests pass. Full package, executable conformance, cold formal, installed-package and bounded-work qualification follow on the frozen candidate before publication. No public API, package version, or executable serial-admission rule changes.
+
+
+## 2026-11-30 — Retained metadata ownership and exact replay evidence
+
+- Effective history retains the first durable owner of placement and lot metadata. Repeated definitions contribute no replacement metadata after the owner is omitted or corrected, while their retained event identities still resolve explicit historical anchors.
+- Standalone lot-definition omission now uses the same omitted-root representation as standalone placement metadata. Receipt roots keep their physical effects.
+- Historical shortage evidence records the missing magnitude of each axis independently. Signed chronological balances and the rejection of newly exposed deficits remain the replay authority.
+- Replay views share immutable event payloads and rebase their sequence and changed graph fields; projection remains responsible for validation and durable copies.
+- Native historical retry recovery includes catalogue retention, so a matching operation that publishes before a newer catalogue is read still replays through the coordinator.
+- Measured destination admission now covers both stored and batch-local source rows. Retired serial bindings remain historical identity but no longer appear as live placement embodiments in scoped stock.
+- Public regressions cover metadata omission/replacement/restoration, retained anchors, mixed-sign historical measurements, catalogue publication races, and sequential/batched measured reports on both storage routes. Exact cohort, transfer identity and pre-anchor count assertions strengthen existing opposing controls.
+
+
+### Retained physical contribution closure
+
+`retainedMetadataContribution` now applies the same first-owner rule to already-admitted ordinary facts, correction replacements and embedded historical assertions. Ownership is collected during the existing durable-order pass; effective replay preserves each fact's physical effects, identity and anchor boundary. New proposed replacements and assertions retain their metadata for the existing ownership checks. Sixteen public cases cover node and lot masters, both retained producers, repeated and omitted metadata, and both storage routes. Eight reproduced the remaining defect before the shared correction; all sixteen then passed, including rejection and unchanged-world controls for new wrong-owner proposals. Full qualification is rerun on this consolidated source.

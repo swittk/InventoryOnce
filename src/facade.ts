@@ -2260,13 +2260,13 @@ async function commitInventorySegmentedHistoricalEventIfEligible(
     return undefined;
   }
   const world = await internals.storage.readWorld();
-  assertInventoryCatalogRetainsSnapshot(internals.catalog, world.catalog);
   const recordedAtEpochMs = internals.clock.nowEpochMs();
   let event: InventoryEventDraft;
   try {
+    assertInventoryCatalogRetainsSnapshot(internals.catalog, world.catalog);
     event = await planEvent(world, recordedAtEpochMs);
   } catch (error) {
-    // A concurrent publisher can make this operation's own assertion visible to the planner.
+    // The matching operation may publish before either newer catalogue or assertion evidence is read.
     if (await internals.storage.readOperation(operationId) !== undefined) return undefined;
     throw error;
   }
@@ -8491,10 +8491,10 @@ class InventoryOnceLotsImplementation implements InventoryOnceLotsApi {
           input.lotId,
           nextDefinition
         );
-        const replacement: InventoryEventDraft = {
-          ...root,
-          lotDefinitions: replacementLotDefinitions,
-        };
+        const replacement: InventoryEventDraft | undefined =
+          root.kind === InventoryEventKind.LotMetadata && replacementLotDefinitions.length === 0
+            ? undefined
+            : { ...root, lotDefinitions: replacementLotDefinitions };
         return {
           event: createInventoryCorrectionEvent({
             catalog: internals.catalog,

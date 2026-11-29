@@ -261,6 +261,60 @@ describe("indexed stock planning and availability", () => {
     }
   });
 
+  it.each([false, true].flatMap((canonical) => [false, true].flatMap((batch) =>
+    [false, true].map((constrained) => ({ canonical, batch, constrained })))))(
+    "checks the destination of a working measured remainder (canonical=$canonical, batch=$batch, constrained=$constrained)",
+    async ({ canonical, batch, constrained }) => {
+      const backing = createInMemoryInventoryDurableStorage();
+      const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+      const catalog = measuredItemCatalog("pieces");
+      const inventory = createTestInventory(storage, catalog, undefined, InventoryDeficitPolicy.Record);
+      /** Exact physical measurements without assigning a weight to individual pieces. */
+      const amount = (pieces: string, weight: string) => measuredStockAmount(pieces, "piece", [{ axisId: "weight", value: weight, unit: "kg" }]);
+      const sourceA = { itemId: "measured", placementNodeId: "source", ownerId: "owner-a" };
+      const sourceB = { itemId: "measured", placementNodeId: "source", ownerId: "owner-b" };
+      await inventory.stock.receive({ operationId: "prefix", occurredAtEpochMs: time0,
+        to: { itemId: "measured", placementNodeId: "source", lotId: "prefix" }, amount: amount("2", "3") });
+      await inventory.stock.receive({ operationId: "first", occurredAtEpochMs: time0 + 1, to: sourceB, amount: amount("2", "2") });
+      await inventory.stock.receive({ operationId: "whole", occurredAtEpochMs: time0 + 2, to: sourceA, amount: amount("6", "6") });
+      await inventory.stock.issue({ operationId: "first-debt", occurredAtEpochMs: time1,
+        from: { ...sourceB, placementNodeId: "destination" }, amount: amount("3", "1") });
+      if (constrained) await inventory.stock.issue({ operationId: "whole-debt", occurredAtEpochMs: time1,
+        from: { ...sourceA, placementNodeId: "destination" }, amount: amount("4", "5") });
+      const prefix = { selector: { itemId: "measured", placementNodeIds: ["source"], lotIds: ["not-in-stock"] },
+        amount: amount("2", "2"), method: InventoryAllocationMethod.Fifo, deficitPosition: sourceA };
+      const later = { selector: { itemId: "measured", placementNodeIds: ["source"] },
+        amount: amount("4", "5"), method: InventoryAllocationMethod.Fifo,
+        deficitPosition: { itemId: "measured", placementNodeId: "source" } };
+      const header = { operationId: "physical-report", occurredAtEpochMs: time2, toPlacementNodeId: "destination" };
+      if (!batch) await inventory.stock.transferByPolicy({ ...header, operationId: "earlier-report", ...prefix });
+      /** The same reported movements either share one event or follow the already published prefix. */
+      const execute = (owner = inventory) => batch
+        ? owner.stock.transferManyByPolicy({ ...header, requests: [{ requestId: "earlier", ...prefix }, { requestId: "later", ...later }] })
+        : owner.stock.transferByPolicy({ ...header, ...later });
+      const before = await inventory.read.world();
+      if (!constrained) {
+        await expect(execute()).rejects.toThrow("increments cannot be split");
+        expect(await inventory.read.world()).toEqual(before);
+        return;
+      }
+      const result = await execute();
+      const unwitnessed = result.event.unwitnessedStockMovements ?? [];
+      expect(unwitnessed).toHaveLength(batch ? 2 : 1);
+      for (const movement of unwitnessed) expect(movement.measurements).toEqual(inventoryMeasurementVector(
+        { axisId: "pieces", quantity: parseQuantity("2", "piece") }, [{ axisId: "weight", quantity: parseQuantity("2", "kg") }],
+      ));
+      const rows = await inventory.read.positions({ itemId: "measured", placementNodeIds: ["source"], ownerIds: ["owner-a"] });
+      expect(rows.map(({ measurements }) => measurements)).toEqual([inventoryMeasurementVector(
+        { axisId: "pieces", quantity: parseQuantity("4", "piece") }, [{ axisId: "weight", quantity: parseQuantity("4", "kg") }],
+      )]);
+      const after = await inventory.read.world();
+      expect(await execute(createTestInventory(storage, catalog, undefined, InventoryDeficitPolicy.Record)))
+        .toEqual({ ...result, replayed: true });
+      expect(await inventory.read.world()).toEqual(after);
+    }
+  );
+
   it.each([false, true])("diagnoses a measured split against its proposed destination credit (canonical=%s)", async (canonical) => {
     for (const constrained of [false, true]) {
       const inventory = createTestInventory(policyPickingStorage(canonical), measuredItemCatalog("pieces"), undefined, InventoryDeficitPolicy.Record);
@@ -5381,6 +5435,32 @@ describe("indexed stock planning and availability", () => {
       fullPaths.mockRestore();
       parentReads.mockRestore();
     }
+  });
+
+  it.each([false, true])("reports only live serial embodiments in scoped stock (canonical=%s)", async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing,
+      undefined, undefined, InventoryDeficitPolicy.Record);
+    const serialId = "scoped-cabinet";
+    const one = stockAmount("1", "piece");
+    await inventory.stock.issue({ operationId: "old-deficit", occurredAtEpochMs: time0,
+      from: loosePosition("unknown", { serialId }), amount: one });
+    await inventory.stock.receive({ operationId: "known-cabinet", occurredAtEpochMs: time1,
+      to: loosePosition("store", { serialId }), amount: one });
+    await inventory.placement.define({ operationId: "embody", occurredAtEpochMs: time1,
+      nodeId: "cabinet-node", placementNode: { embodiedBy: { itemId: "item-a", serialId } } });
+    const request = { itemRevisionId: "item-a-v2", selector: inventoryStockSelector("item-a", { serialIds: [serialId] }),
+      reservationAtEpochMs: time3 };
+    const live = backing.readSegmentedStockPool(request);
+    expect(live.positions).toHaveLength(2);
+    expect(live.positions.every((row) => row.embodiedPlacementNodeId === "cabinet-node")).toBe(true);
+    await inventory.stock.scrap({ operationId: "retire", occurredAtEpochMs: time2,
+      from: loosePosition("store", { serialId }), amount: one, reason: "The known cabinet was scrapped." });
+    expect((await inventory.read.placementNode("cabinet-node"))?.retiredByEventId).toBeDefined();
+    const retired = backing.readSegmentedStockPool(request);
+    expect(retired.positions).toHaveLength(1);
+    expect(retired.positions[0]?.position.measurements.primary.quantity).toEqual(parseQuantity("-1", "piece"));
+    expect(retired.positions[0]?.embodiedPlacementNodeId).toBeUndefined();
   });
 
   it("matches canonical physical availability for holds, signed deficits and ancestor expiry", async () => {

@@ -214,8 +214,9 @@ describe("broad reservations and physical truth", () => {
       expect(repair.event.historicalRepair?.assertions[0]?.event.occurredAtEpochMs).toBe(time0 + 15);
     });
 
-  it.each([false, true].flatMap((canonical) => [false, true].map((barrier) => ({ canonical, barrier }))))(
-    "orders retained funding corrections by an assertion's effective anchor (canonical=$canonical, barrier=$barrier)", async ({ canonical, barrier }) => {
+  it.each([false, true].flatMap((canonical) => [false, true].flatMap((barrier) =>
+    [29, 30].map((cut) => ({ canonical, barrier, cut })))))(
+    "orders retained funding corrections by an assertion's effective anchor (canonical=$canonical, barrier=$barrier, cut=$cut)", async ({ canonical, barrier, cut }) => {
     const backing = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
     const one = stockAmount("1", "piece");
@@ -235,9 +236,9 @@ describe("broad reservations and physical truth", () => {
     const selector = { itemId: "item-a", placementNodeIds: ["c"] };
     const [row] = await inventory.read.positions(selector);
     if (row === undefined) throw new Error("Expected the anchored serial at C.");
-    await inventory.counts.start({ operationId: "start", countId: "cut", selector, startedAtEpochMs: time0 + 30 });
-    await inventory.counts.observe({ operationId: "observe", countId: "cut", observedAtEpochMs: time0 + 30,
-      observations: [{ position: row.key, measurements: row.measurements }] });
+    await inventory.counts.start({ operationId: "start", countId: "cut", selector, startedAtEpochMs: time0 + cut });
+    await inventory.counts.observe({ operationId: "observe", countId: "cut", observedAtEpochMs: time0 + cut,
+      observations: cut < 30 ? [] : [{ position: row.key, measurements: row.measurements }] });
     const result = await inventory.counts.reconcile({ operationId: "reconcile", countId: "cut", completedAtEpochMs: time3 });
     expect(result.event).toBeUndefined();
     expect(moved.event.historicalRepair?.assertions[0]?.event.occurredAtEpochMs).toBe(time0 + 10);
@@ -1359,6 +1360,135 @@ describe("broad reservations and physical truth", () => {
 });
 
 describe("snapshot, observation, and movement-safe count reconciliation", () => {
+
+  it.each([false, true].flatMap((canonical) => ["lot", "placement"].flatMap((kind) =>
+    ["repair", "replacement"].flatMap((producer) => [false, true].map((repeat) => ({ canonical, kind, producer, repeat }))))))(
+    "preserves metadata owners across retained physical contributions (canonical=$canonical, kind=$kind, producer=$producer, repeat=$repeat)",
+    async ({ canonical, kind, producer, repeat }) => {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+      const position = loosePosition("P", { lotId: "L" });
+      const one = stockAmount("1", "piece");
+      await inventory.placement.move({ operationId: "place", occurredAtEpochMs: time0, nodeId: "P", into: "R" });
+      const master = kind === "lot"
+        ? await inventory.lots.define({ operationId: "owner", occurredAtEpochMs: time0 + 1,
+          itemId: "item-a", lotId: "L", lot: { expiresAtEpochMs: time3 + 500 } })
+        : await inventory.placement.define({ operationId: "owner", occurredAtEpochMs: time0 + 1,
+          nodeId: "P", placementNode: { category: "shelf" } });
+      const definitions = kind === "lot" ? { lot: { expiresAtEpochMs: time3 + 500 } } : { placementNode: { category: "shelf" } };
+      const conflicting = kind === "lot" ? { lot: { expiresAtEpochMs: time3 + 700 } } : { placementNode: { category: "other-shelf" } };
+      const receipt = { occurredAtEpochMs: time0 + 3, to: position, amount: one, ...(repeat ? definitions : {}) };
+      if (producer === "repair") {
+        await inventory.stock.recordHistorical({ operationId: "retained", occurredAtEpochMs: time1, reason: "Record the earlier delivery.",
+          assertions: [{ assertionId: "receipt", assert: (plans) => plans.receive(receipt) }] });
+        const before = await inventory.read.world();
+        await expect(inventory.stock.recordHistorical({ operationId: "wrong-owner", occurredAtEpochMs: time1,
+          reason: "A physical receipt cannot change the existing metadata owner.",
+          assertions: [{ assertionId: "wrong-owner", assert: (plans) => plans.receive({ ...receipt, ...conflicting }) }],
+        })).rejects.toThrow();
+        expect(await inventory.read.world()).toEqual(before);
+      } else {
+        const original = await inventory.stock.receive({ operationId: "receipt", ...receipt });
+        await inventory.stock.correct({ operationId: "retained", occurredAtEpochMs: time1,
+          correctsEventId: original.event.eventId, reason: "Two pieces arrived.",
+          replaceWith: (plans) => plans.receive({ ...receipt, amount: stockAmount("2", "piece") }) });
+        const before = await inventory.read.world();
+        await expect(inventory.stock.correct({ operationId: "wrong-owner", occurredAtEpochMs: time1,
+          correctsEventId: original.event.eventId, reason: "A physical receipt cannot change the existing metadata owner.",
+          replaceWith: (plans) => plans.receive({ ...receipt, ...conflicting, amount: stockAmount("2", "piece") }),
+        })).rejects.toThrow();
+        expect(await inventory.read.world()).toEqual(before);
+      }
+      if (kind === "lot") {
+        await inventory.lots.correct({ operationId: "correct-owner", occurredAtEpochMs: time2,
+          itemId: "item-a", lotId: "L", lot: { expiresAtEpochMs: time3 + 600 }, reason: "Correct the retained expiry." });
+        expect(await inventory.read.lot("item-a", "L")).toMatchObject({
+          rootEventId: master.event.eventId, definition: { expiresAtEpochMs: time3 + 600 },
+        });
+      } else {
+        await inventory.placement.correct({ operationId: "correct-owner", occurredAtEpochMs: time2,
+          nodeId: "P", placementNode: { category: "corrected-shelf" }, reason: "Correct the retained category." });
+        expect(await inventory.read.placementNode("P")).toMatchObject({
+          rootEventId: master.event.eventId, definition: { category: "corrected-shelf" },
+        });
+      }
+      const selector = { itemId: "item-a", withinPlacementNodeIds: ["R"] };
+      const rows = await inventory.read.positions(selector);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.measurements.primary.quantity).toEqual(parseQuantity(producer === "repair" ? "1" : "2", "piece"));
+      await inventory.counts.start({ operationId: "start", countId: "retained-metadata", selector, startedAtEpochMs: time2 });
+      await inventory.counts.observe({ operationId: "observe", countId: "retained-metadata", observedAtEpochMs: time2,
+        observations: rows.map(({ key, measurements }) => ({ position: key, measurements })) });
+      expect((await inventory.counts.reconcile({ operationId: "reconcile", countId: "retained-metadata", completedAtEpochMs: time3 })).event).toBeUndefined();
+    }
+  );
+
+
+  it.each([false, true])("retains lot metadata ownership through replacement and restoration (canonical=%s)", async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+    const original = await inventory.lots.define({ operationId: "lot-owner", occurredAtEpochMs: time0,
+      itemId: "item-a", lotId: "L", lot: { expiresAtEpochMs: time2 } });
+    await inventory.lots.define({ operationId: "lot-duplicate", occurredAtEpochMs: time0 + 1,
+      itemId: "item-a", lotId: "L", lot: { expiresAtEpochMs: time2 } });
+    await inventory.lots.correct({ operationId: "lot-replacement", occurredAtEpochMs: time1,
+      itemId: "item-a", lotId: "L", lot: { expiresAtEpochMs: time3 }, reason: "The original expiry was mistaken." });
+    expect(await inventory.read.lot("item-a", "L")).toMatchObject({
+      rootEventId: original.event.eventId, definition: { expiresAtEpochMs: time3 },
+    });
+    await inventory.lots.correct({ operationId: "lot-omission", occurredAtEpochMs: time1 + 1,
+      itemId: "item-a", lotId: "L", reason: "Remove the metadata temporarily." });
+    expect(await inventory.read.lot("item-a", "L")).toBeUndefined();
+    await inventory.lots.correct({ operationId: "lot-restoration", occurredAtEpochMs: time1 + 2,
+      itemId: "item-a", lotId: "L", lot: { expiresAtEpochMs: time3 }, reason: "The expiry was confirmed." });
+    expect(await inventory.read.lot("item-a", "L")).toMatchObject({
+      rootEventId: original.event.eventId, definition: { expiresAtEpochMs: time3 },
+    });
+  });
+
+
+  it.each([false, true].flatMap((canonical) => ["omitted", "replaced", "unchanged"].map((mode) => ({ canonical, mode }))))(
+    "preserves the retained placement metadata owner during count replay (canonical=$canonical, mode=$mode)",
+    async ({ canonical, mode }) => {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+      await inventory.placement.move({ operationId: "place", occurredAtEpochMs: time0, nodeId: "P", into: "R" });
+      const owner = await inventory.placement.define({ operationId: "owner", occurredAtEpochMs: time0 + 1,
+        nodeId: "P", placementNode: { acceptsPlacement: false } });
+      const duplicate = await inventory.placement.define({ operationId: "duplicate", occurredAtEpochMs: time0 + 2,
+        nodeId: "P", placementNode: { acceptsPlacement: false } });
+      expect((await inventory.read.placementNode("P"))?.rootEventId).toBe(owner.event.eventId);
+      if (mode !== "unchanged") await inventory.placement.correct({
+        operationId: "correct-owner", occurredAtEpochMs: time1, nodeId: "P", reason: "Correct the original placement restriction.",
+        ...(mode === "replaced" ? { placementNode: { acceptsPlacement: true } } : {}),
+      });
+      const receive = { operationId: "receipt", occurredAtEpochMs: time2, to: loosePosition("P"), amount: stockAmount("1", "piece") };
+      if (mode === "unchanged") await expect(inventory.stock.receive(receive)).rejects.toThrow();
+      else {
+        await inventory.stock.receive(receive);
+        // A redundant metadata fact remains a valid anchor even though its replay contribution is empty.
+        expect(await inventory.stock.planHistorical({
+          operationId: "metadata-anchor-preview", occurredAtEpochMs: time2, reason: "Check the retained metadata anchor.",
+          assertions: [{ assertionId: "anchored", afterEventId: duplicate.event.eventId,
+            assert: (plans) => plans.receive({ occurredAtEpochMs: time0 + 1, to: loosePosition("P"), amount: stockAmount("1", "piece") }) }],
+        })).toMatchObject({ valid: true });
+      }
+      const current = await inventory.read.placementNode("P");
+      if (mode === "omitted") expect(current).toBeUndefined();
+      else expect(current).toMatchObject({ rootEventId: owner.event.eventId, definition: { acceptsPlacement: mode === "replaced" } });
+      const selector = { itemId: "item-a", withinPlacementNodeIds: ["R"] };
+      const rows = await inventory.read.positions(selector);
+      expect(rows).toHaveLength(mode === "unchanged" ? 0 : 1);
+      await inventory.counts.start({ operationId: "start", countId: "metadata-count", selector, startedAtEpochMs: time2 });
+      await inventory.counts.observe({ operationId: "observe", countId: "metadata-count", observedAtEpochMs: time2,
+        observations: rows.map(({ key, measurements }) => ({ position: key, measurements })) });
+      const command = { operationId: "reconcile", countId: "metadata-count", completedAtEpochMs: time3 };
+      expect((await inventory.counts.reconcile(command)).event).toBeUndefined();
+      expect((await inventory.counts.reconcile(command)).replayed).toBe(true);
+      expect(await inventory.read.positions(selector)).toEqual(rows);
+    }
+  );
+
   it.each([false, true])("leaves a subtree count open after a detached observation (canonical=%s)", async (canonical) => {
     const backing = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);

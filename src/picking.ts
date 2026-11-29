@@ -1130,8 +1130,7 @@ function measuredRemainderNeedsSplit({
       }
     );
     if (!compatible) continue;
-    if (transferDestinations !== undefined && "measurements" in row.position &&
-        compareWorkingQuantities(increment, onHand) === 0) {
+    if (transferDestinations !== undefined && compareWorkingQuantities(increment, onHand) === 0) {
       const intoId = inventoryStockPositionIdentity({ ...row.position.key, placementNodeId: transferDestinations.placementNodeId });
       const balance = transferDestinations.balancesByPositionId.get(intoId);
       // A split diagnoses increment blockage only if its exact remainder could land.

@@ -246,6 +246,49 @@ describe("historical shortages on independently measured stock", () => {
       .toEqual([mode === "omitted" ? measuredVector("3", "33") : measuredVector("2", "34")]);
   });
 
+  it.each([false, true].flatMap((canonical) => ["10", "1"].map((weight) => ({ canonical, weight }))))(
+    "reports only negative historical axes as shortage magnitudes (canonical=$canonical, weight=$weight)",
+    async ({ canonical, weight }) => {
+      const catalog = defineInventoryCatalog({
+        itemRevisions: [measuredItem()], activeItemRevisionIds: { [itemId]: itemRevisionId },
+      });
+      const backing = createInMemoryInventoryDurableStorage();
+      const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+      const clock = { nowEpochMs: () => occurredAtEpochMs + 100 };
+      const recorder = createInventoryOnce({ catalog, storage, clock, deficitPolicy: InventoryDeficitPolicy.Record });
+      const strict = createInventoryOnce({ catalog, storage, clock, deficitPolicy: InventoryDeficitPolicy.Reject });
+      const position = { itemId, placementNodeId: "chronological-measured" };
+      const first = await recorder.stock.receive({ operationId: "early", occurredAtEpochMs: occurredAtEpochMs + 10,
+        to: position, amount: measuredShortageAmount("3", "10") });
+      await recorder.stock.receive({ operationId: "later", occurredAtEpochMs: occurredAtEpochMs + 30,
+        to: position, amount: measuredShortageAmount("2", "2") });
+      await recorder.stock.issue({ operationId: "backdated", occurredAtEpochMs: occurredAtEpochMs + 20,
+        from: position, amount: measuredShortageAmount("2", "2") });
+      const correction: Parameters<typeof recorder.stock.correct>[0] = {
+        operationId: "correct-early", correctsEventId: first.event.eventId,
+        occurredAtEpochMs: occurredAtEpochMs + 40, reason: "Correct the measured receipt.",
+        replaceWith: (plans) => plans.receive({ occurredAtEpochMs: occurredAtEpochMs + 10,
+          to: position, amount: measuredShortageAmount("1", weight) }),
+      };
+      expect(await strict.stock.planCorrection(correction)).toMatchObject({
+        valid: false, conflict: { code: "negative-stock" },
+      });
+      await expect(strict.stock.correct(correction)).rejects.toThrow("negative stock interval");
+      const plan = await recorder.stock.planCorrection(correction);
+      expect(plan.valid).toBe(true);
+      if (!plan.valid) throw new Error(plan.conflict.message);
+      const expected = measuredVector("1", weight === "10" ? "0" : "1");
+      expect(plan.impact.deficits).toMatchObject([{
+        maximumDeficit: expected, startedAtEpochMs: occurredAtEpochMs + 20, endedAtEpochMs: occurredAtEpochMs + 30,
+      }]);
+      const committed = await recorder.stock.correct(correction);
+      expect(committed.event.historicalImpact?.deficits).toEqual(plan.impact.deficits);
+      expect((await recorder.read.positions({ itemId })).map(({ measurements }) => measurements))
+        .toEqual([measuredVector("1", weight)]);
+      expect(await recorder.stock.correct(correction)).toEqual({ ...committed, replayed: true });
+    }
+  );
+
   it("rejects a historical correction deepening weight despite an unchanged piece peak", async () => {
     const { recorder, strict } = measuredShortageFacades();
     const position = { itemId, placementNodeId: "measured-historical-bin" };

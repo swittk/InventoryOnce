@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   InventoryAllocationMethod,
   defineInventoryCatalog,
+  extendInventoryCatalog,
   defineScalarInventoryItem,
   InventoryDeficitPolicy,
   InventoryEventKind,
@@ -46,6 +47,43 @@ function requiredReplaySequence(sequences: ReadonlyMap<string, number>, identity
 }
 
 describe("late historical repair", () => {
+
+  it.each([false, true].flatMap((canonical) => [false, true].map((published) => ({ canonical, published }))))(
+    "recovers a published historical retry across catalogue retention (canonical=$canonical, published=$published)",
+    async ({ canonical, published }) => {
+      const backing = createInMemoryInventoryDurableStorage();
+      const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+      const catalog = createTabletCatalog();
+      const inventory = createTestInventory(storage, catalog);
+      await inventory.catalog.publish({ operationId: "initial-catalog", occurredAtEpochMs: time0 });
+      const extra = defineScalarInventoryItem({ itemId: "later", revisionId: "later-v1", axisId: "pieces", unit: "piece" });
+      const updated = createTestInventory(storage, extendInventoryCatalog({
+        catalog, itemRevisions: [extra], activeItemRevisionIds: { later: extra.revisionId },
+      }));
+      const command: InventoryOnceHistoricalRepairInput = {
+        operationId: "racing-repair", occurredAtEpochMs: time2, reason: "Record the earlier delivery.",
+        assertions: [{ assertionId: "earlier-delivery",
+          assert: (plans) => plans.receive({ occurredAtEpochMs: time1, to: loosePosition("repair"), amount: stockAmount("1", "piece") }) }],
+      };
+      const readOperation = storage.readOperation.bind(storage);
+      let committed: Awaited<ReturnType<typeof inventory.stock.recordHistorical>> | undefined;
+      vi.spyOn(storage, "readOperation").mockImplementationOnce(async (operationId) => {
+        const prior = await readOperation(operationId);
+        if (published) committed = await inventory.stock.recordHistorical(command);
+        await updated.catalog.publish({ operationId: "new-catalog", occurredAtEpochMs: time3 });
+        return prior;
+      });
+      if (published) {
+        expect(await inventory.stock.recordHistorical(command)).toEqual({ ...committed, replayed: true });
+        expect(committed).toBeDefined();
+        await expect(inventory.stock.recordHistorical({ ...command, reason: "Changed intent." })).rejects.toThrow("changed intent");
+      } else {
+        await expect(inventory.stock.recordHistorical(command)).rejects.toThrow("later-v1");
+        expect(await readOperation(command.operationId)).toBeUndefined();
+      }
+    }
+  );
+
 
   it.each([false, true].flatMap((canonical) =>
     [InventoryDeficitPolicy.Reject, InventoryDeficitPolicy.Record].flatMap((policy) =>
@@ -4633,7 +4671,7 @@ describe("late historical repair", () => {
       amount: stockAmount("3", "piece"),
     });
     const collidingOperationId = "inventory:historical-assertion:op:cohort-repair:hist-detach";
-    await inventory.stock.detach({
+    const ordinaryDetach = await inventory.stock.detach({
       operationId: collidingOperationId,
       occurredAtEpochMs: time1,
       from: src,
@@ -4687,9 +4725,18 @@ describe("late historical repair", () => {
     expect(whereabouts).toHaveLength(2);
     const ids = new Set(whereabouts.map((entry) => entry.whereaboutsId));
     expect(ids.size).toBe(2);
-    const ordinaryCohort = whereabouts.find(
-      (entry) => entry.originEvent?.operationId === collidingOperationId
-    );
+    const ordinaryId = ordinaryDetach.event.stockEffects.find(
+      (effect) => effect.position.whereaboutsId !== undefined && effect.measurementsDelta.primary.quantity.amountMinor > 0
+    )?.position.whereaboutsId;
+    const historicalId = recorded.event.historicalRepair?.assertions.find(
+      (assertion) => assertion.assertionId === "hist-detach"
+    )?.event.stockEffects.find(
+      (effect) => effect.position.whereaboutsId !== undefined && effect.measurementsDelta.primary.quantity.amountMinor > 0
+    )?.position.whereaboutsId;
+    if (ordinaryId === undefined || historicalId === undefined) throw new Error("Expected both distinct detach cohort identities.");
+    expect(ordinaryId).not.toBe(historicalId);
+    expect(ids.has(historicalId)).toBe(false);
+    const ordinaryCohort = whereabouts.find((entry) => entry.whereaboutsId === ordinaryId);
     expect(ordinaryCohort?.currentPositions[0]?.measurements.primary.quantity).toEqual(
       parseQuantity("1", "piece")
     );
