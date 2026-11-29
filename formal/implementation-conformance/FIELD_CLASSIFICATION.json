@@ -4,11 +4,11 @@
     "callableFields": 12,
     "callbackArgumentFields": 428,
     "callbackResultFields": 453,
-    "fields": 2884,
+    "fields": 2885,
     "inputFields": 2389,
     "nullableFields": 9,
-    "optionalFields": 1157,
-    "outputFields": 1143,
+    "optionalFields": 1158,
+    "outputFields": 1144,
     "recursiveTypeReferences": 5,
     "truncatedTypes": 0,
     "types": 483,
@@ -5520,7 +5520,7 @@
       "optional": true,
       "rationale": "Retained for audit, provenance, or explanation; it may participate in retry identity but does not alter conserved physical resources."
     },
-    "CreateInventoryDetachInput.__@historicalWhereaboutsId@5441": {
+    "CreateInventoryDetachInput.__@historicalWhereaboutsId@1352": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -7269,7 +7269,7 @@
       "optional": true,
       "rationale": "Retained for audit, provenance, or explanation; it may participate in retry identity but does not alter conserved physical resources."
     },
-    "CreateInventoryMarkMissingInput.__@historicalWhereaboutsId@5441": {
+    "CreateInventoryMarkMissingInput.__@historicalWhereaboutsId@1352": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -57644,6 +57644,29 @@
       "optional": true,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
+    "InventoryScopedStockPosition.embodiedPlacementNodeId": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "identity/retry-semantic",
+      "declaration": "src/stock-scope.ts",
+      "directions": [
+        "output"
+      ],
+      "discoveredType": "string",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "InventoryOperation",
+        "PublishedHeadCAS"
+      ],
+      "gaps": [],
+      "optional": true,
+      "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
+    },
     "InventoryScopedStockPosition.layerStartedAtEpochMs": {
       "allowsNull": false,
       "allowsUndefined": false,
@@ -69060,5 +69083,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "017d411b0570dc659fba0ff42bc696f4115ddb5957d71ef0004e81211d2258f7"
+  "surfaceSha256": "f41179ba2b1aa8a904af738f1d1c4251ad36104831519f85167e2ba6766e1d83"
 }

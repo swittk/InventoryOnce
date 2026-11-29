@@ -246,7 +246,14 @@ describe("reservation consumption through an existing shortage", () => {
       }
       const [signed] = await inventory.read.positions({ itemId: source.itemId, placementNodeIds: [sourceNodeId] });
       if (remaining === 2) expect(signed).toBeUndefined();
-      else expect(signed?.measurements.primary.quantity).toEqual(parseQuantity(String((remaining - 2) * pieces), "piece"));
+      else {
+        expect(signed?.measurements.primary.quantity).toEqual(parseQuantity(String((remaining - 2) * pieces), "piece"));
+        if (shape !== "scalar") {
+          expect(signed?.measurements.independent[0]?.quantity).toEqual(parseQuantity(
+            shape === "fixed" ? ((remaining - 2) * 1.25).toFixed(2) : String(remaining - 2), "kg"
+          ));
+        }
+      }
       expect(await consume()).toEqual({ ...consumed, replayed: true });
       expect((await inventory.read.world()).revision).toBe(before + 1);
     }

@@ -103,6 +103,60 @@ function createCatchWeightBox() {
 }
 
 describe("broad reservations and physical truth", () => {
+  it.each([false, true])("counts only usable catch-weight claim edges when attributing debt (canonical=%s)", async (canonical) => {
+    const { item, box } = createCatchWeightBox();
+    const catalog = defineInventoryCatalog({ itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId }, packagingRevisions: [box] });
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, catalog, undefined, InventoryDeficitPolicy.Record);
+    const position = { itemId: item.itemId, itemRevisionId: item.revisionId, placementNodeId: "store", lotId: "a", packagingRevisionId: box.revisionId };
+    const three = parseQuantity("3", "kg");
+    const amount = packageAmount(1, box.revisionId, [{ axisId: "weight", value: "3", unit: "kg" }]);
+    const scope = { itemId: item.itemId, placementNodeIds: ["store"] };
+    await inventory.stock.receive({ operationId: "a", occurredAtEpochMs: time0, to: position, amount });
+    await inventory.reservations.reserve({ operationId: "hold-a", reservationId: "a", itemRevisionId: item.revisionId,
+      createdAtEpochMs: time1, requested: three, selector: { ...scope, lotIds: ["a"] } });
+    await inventory.reservations.allocate({ operationId: "bind-a", reservationId: "a", occurredAtEpochMs: time1,
+      allocations: [{ position, quantity: three }] });
+    await inventory.stock.receive({ operationId: "replenish-a", occurredAtEpochMs: time2, to: position, amount });
+    await inventory.stock.receive({ operationId: "b", occurredAtEpochMs: time2,
+      to: { itemId: item.itemId, placementNodeId: "store", lotId: "b" },
+      amount: measuredStockAmount("1", "piece", [{ axisId: "weight", value: "3", unit: "kg" }]) });
+    await inventory.reservations.reserve({ operationId: "broad", reservationId: "broad", itemRevisionId: item.revisionId,
+      createdAtEpochMs: time2, requested: three, selector: { ...scope, lotIds: ["a", "b"] } });
+    await inventory.stock.issue({ operationId: "debt", occurredAtEpochMs: time3,
+      from: { itemId: item.itemId, placementNodeId: "store", lotId: "c" },
+      amount: measuredStockAmount("1", "piece", [{ axisId: "weight", value: "1", unit: "kg" }]) });
+    expect((await inventory.read.reservationFeasibility()).groups[0]).toMatchObject({
+      requested: parseQuantity("6", "kg"), fulfillable: parseQuantity("6", "kg"), shortage: parseQuantity("0", "kg"),
+    });
+  });
+
+  it.each([false, true])("orders retained funding corrections by an assertion's effective anchor (canonical=%s)", async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+    const one = stockAmount("1", "piece");
+    const root = await inventory.stock.receive({ operationId: "root", occurredAtEpochMs: time0,
+      to: loosePosition("a", { serialId: "S" }), amount: one });
+    const anchor = await inventory.stock.receive({ operationId: "anchor", occurredAtEpochMs: time0 + 30,
+      to: loosePosition("outside", { serialId: "T" }), amount: one });
+    await inventory.stock.correct({ operationId: "correct", occurredAtEpochMs: time0 + 20,
+      correctsEventId: root.event.eventId, reason: "Receipt belonged to B.",
+      replaceWith: (plans) => plans.receive({ occurredAtEpochMs: time0, to: loosePosition("b", { serialId: "S" }), amount: one }) });
+    const moved = await inventory.stock.recordHistorical({ operationId: "repair", occurredAtEpochMs: time2,
+      reason: "Movement is after its retained anchor.", assertions: [{ assertionId: "move", afterEventId: anchor.event.eventId,
+        assert: (plans) => plans.transfer({ occurredAtEpochMs: time0 + 10, from: loosePosition("b", { serialId: "S" }),
+          toPlacementNodeId: "c", amount: one }) }] });
+    const selector = { itemId: "item-a", placementNodeIds: ["c"] };
+    const [row] = await inventory.read.positions(selector);
+    if (row === undefined) throw new Error("Expected the anchored serial at C.");
+    await inventory.counts.start({ operationId: "start", countId: "cut", selector, startedAtEpochMs: time0 + 30 });
+    await inventory.counts.observe({ operationId: "observe", countId: "cut", observedAtEpochMs: time0 + 30,
+      observations: [{ position: row.key, measurements: row.measurements }] });
+    const result = await inventory.counts.reconcile({ operationId: "reconcile", countId: "cut", completedAtEpochMs: time3 });
+    expect(result.event).toBeUndefined();
+    expect(moved.event.historicalRepair?.assertions[0]?.event.occurredAtEpochMs).toBe(time0 + 10);
+  });
+
   it.each([
     { canonical: false, scenario: "replenished" }, { canonical: true, scenario: "replenished" },
     { canonical: false, scenario: "heavier-only" }, { canonical: true, scenario: "heavier-only" },

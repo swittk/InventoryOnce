@@ -131,6 +131,44 @@ function threeAxisPickingFixture(canonical: boolean, policy: InventoryDeficitPol
 }
 
 describe("indexed stock planning and availability", () => {
+  it.each([false, true])("selects policy serial transfers by final physical balance (canonical=%s)", async (canonical) => {
+    for (const embodied of [false, true]) {
+      for (const batch of [false, true]) {
+        for (const debt of ["0", "0.5", "1", "1.5"]) {
+          const storage = policyPickingStorage(canonical);
+          const inventory = createTestInventory(storage, undefined, undefined, InventoryDeficitPolicy.Record);
+          const one = stockAmount("1", "piece");
+          if (debt !== "0") await inventory.stock.issue({
+            operationId: "debt", occurredAtEpochMs: time0,
+            from: loosePosition("destination", { serialId: "old" }), amount: stockAmount(debt, "piece"),
+          });
+          for (const [index, serialId] of ["old", "new", "last"].entries()) {
+            await inventory.stock.receive({
+              operationId: `receive-${serialId}`, occurredAtEpochMs: time0 + 1 + index * 2,
+              to: loosePosition("store", embodied ? {} : { serialId }), amount: one,
+            });
+            if (embodied) await inventory.stock.individualize({
+              operationId: `individualize-${serialId}`, occurredAtEpochMs: time0 + 2 + index * 2,
+              from: loosePosition("store"), amount: one, serialId, asPlacementNode: { acceptsPlacement: true },
+            });
+          }
+          const request = { selector, amount: one, method: InventoryAllocationMethod.Fifo };
+          const command = { operationId: "move", occurredAtEpochMs: time2, toPlacementNodeId: "destination" };
+          const result = batch
+            ? await inventory.stock.transferManyByPolicy({ ...command, requests: [
+              { ...request, requestId: "first" }, { ...request, requestId: "second" },
+            ] })
+            : await inventory.stock.transferByPolicy({ ...command, ...request });
+          const firstIsLegal = debt === "0" || (!embodied && debt !== "0.5");
+          const arrivals = result.event.stockEffects.filter((effect) => effect.position.placementNodeId === "destination")
+            .map((effect) => effect.position.serialId).sort();
+          expect(arrivals).toEqual((batch ? firstIsLegal ? ["old", "new"] : ["new", "last"]
+            : [firstIsLegal ? "old" : "new"]).sort());
+        }
+      }
+    }
+  });
+
   it.each([false, true])("keeps destination constraints on requests after a batch retry (canonical=%s)", async (canonical) => {
     for (const count of [2, 3]) {
       const inventory = createTestInventory(policyPickingStorage(canonical), measuredItemCatalog("pieces"), undefined, InventoryDeficitPolicy.Record);

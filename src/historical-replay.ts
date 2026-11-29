@@ -721,6 +721,8 @@ function insertHistoricalAssertion(
     }
     const anchor = target[insertionIndex]!;
     effectiveOccurredAtEpochMs = Math.max(occurredAt, anchor.effectiveOccurredAtEpochMs);
+    // Retained corrections can supply this assertion through its effective anchor boundary.
+    correctionBounds.occurredAt = effectiveOccurredAtEpochMs;
     // An eligible anchor and its assertion precede every later shared dependency, including
     // positive receipts whose order establishes the start of the surviving stock layer.
     if (historicalEntryOccurredBy(anchor, occurredAt)) {

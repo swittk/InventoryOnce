@@ -1,8 +1,7 @@
 import {
-  inventoryActiveSerialQuantityIsValid,
+  inventoryTransferCreditIsAdmissible,
   positionHasUnfixedIndependentMeasuredContents as hasUnfixedIndependentMeasuredContents,
 } from "./stock-amount-rules.js";
-import { inventoryConservedArrivalCanSettleDeficit } from "./stock-age.js";
 import {
   allocateWorkingInventory,
   compareWorkingAllocationCandidates,
@@ -25,7 +24,6 @@ import {
 } from "./catalog.js";
 import { assertInventoryEpochMilliseconds, InventoryEventKind } from "./events.js";
 import { compareInventoryIdentityText } from "./ordering.js";
-import { inventoryMeasurementsConflictingAxis } from "./measurement-balance.js";
 import {
   addInventoryMeasurements,
   inventoryMeasurementAt,
@@ -1048,14 +1046,8 @@ function fungibilityAllocationFitsProjection({
         destination?.measurements ??
         zeroInventoryMeasurements(movedMeasurements);
       const nextDestination = addInventoryMeasurements(destinationMeasurements, movedMeasurements);
-      const primary = nextDestination.primary.quantity;
-      // Physical trial and publication share positive-serial shape and conserved-arrival rules.
-      if ((serialId !== undefined && primary.amountMinor > 0 && !inventoryActiveSerialQuantityIsValid(primary)) ||
-          (primary.amountMinor <= 0 && !inventoryConservedArrivalCanSettleDeficit(
-            { kind: InventoryEventKind.Transfer }, serialId, nodeId !== undefined
-          )) ||
-          inventoryMeasurementsConflictingAxis(nextDestination) !== undefined ||
-          (deficitPolicy === InventoryDeficitPolicy.Reject && primary.amountMinor < 0)) {
+      if (!inventoryTransferCreditIsAdmissible(destinationMeasurements, movedMeasurements,
+        deficitPolicy !== InventoryDeficitPolicy.Reject, serialId, nodeId !== undefined, nextDestination)) {
         return "physical-rejection";
       }
       positions[destinationIdentity] = {

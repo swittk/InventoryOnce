@@ -1,6 +1,6 @@
 import { assertInventoryEpochMilliseconds } from "./events.js";
 import { compareInventoryIdentityText } from "./ordering.js";
-import { inventoryLotIdentity, type InventoryStockPosition, type InventoryStockPositionKey } from "./model.js";
+import { inventoryLotIdentity, inventorySerialIdentity, type InventoryStockPosition, type InventoryStockPositionKey } from "./model.js";
 import type { InventoryProjectionState } from "./projection.js";
 import type { InventoryReservation } from "./reservations.js";
 import { inventorySparseRecordValue } from "./sparse-record.js";
@@ -20,6 +20,8 @@ export interface InventoryScopedStockPosition {
   readonly layerStartedAtEpochMs?: number;
   /** Earliest use-by from the lot and current placement ancestry. */
   readonly effectiveUseByEpochMs?: number;
+  /** Live placement node embodied by this exact serial; absent only when the serial has no embodiment. */
+  readonly embodiedPlacementNodeId?: string;
 }
 
 /** Signed stock and claim evidence for one selected revision's physical pools. */
@@ -43,7 +45,7 @@ interface StockPoolPlacementPath {
 
 /** Create pool rows that share captured parent paths and inherited expiry evidence. */
 export function inventoryStockPoolRowReader(
-  metadata: Pick<InventoryProjectionState, "lots" | "placementNodes">,
+  metadata: Pick<InventoryProjectionState, "lots" | "placementNodes" | "placementNodeIdByEmbodiedSerialIdentity">,
   parentNodeId: (nodeId: string) => string | undefined,
 ): (position: InventoryStockPosition, layerStartedAtEpochMs: number | undefined) => InventoryScopedStockPosition {
   /** Capture each related direct edge and its inherited cutoff once per read. */
@@ -87,7 +89,11 @@ export function inventoryStockPoolRowReader(
       ? undefined
       : inventorySparseRecordValue(metadata.lots, inventoryLotIdentity(itemId, lotId))?.definition.expiresAtEpochMs;
     const effectiveUseByEpochMs = inventoryLotAndPlacementUseBy(lotExpires, placement?.useByEpochMs);
-    return stockPoolRow(position, placement, layerStartedAtEpochMs, effectiveUseByEpochMs);
+    const serialId = position.key.serialId;
+    const embodiedPlacementNodeId = serialId === undefined ? undefined : inventorySparseRecordValue(
+      metadata.placementNodeIdByEmbodiedSerialIdentity, inventorySerialIdentity(itemId, serialId),
+    );
+    return stockPoolRow(position, placement, layerStartedAtEpochMs, effectiveUseByEpochMs, embodiedPlacementNodeId);
   }
   return readRow;
 }
@@ -98,10 +104,12 @@ function stockPoolRow(
   placement: StockPoolPlacementPath | undefined,
   layerStartedAtEpochMs: number | undefined,
   effectiveUseByEpochMs: number | undefined,
+  embodiedPlacementNodeId: string | undefined,
 ): InventoryScopedStockPosition {
   return {
     /** Published signed stock row. */
     position,
+    ...(embodiedPlacementNodeId === undefined ? {} : { embodiedPlacementNodeId }),
     /** Materialize the ancestry array only on request from the captured path. */
     get ancestry(): readonly string[] {
       const ancestry: string[] = [];

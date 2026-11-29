@@ -1,4 +1,4 @@
-import { assertInventoryAmountKind, itemHasUnfixedIndependentMeasuredContents } from "./stock-amount-rules.js";
+import { inventoryTransferCreditIsAdmissible, assertInventoryAmountKind, itemHasUnfixedIndependentMeasuredContents } from "./stock-amount-rules.js";
 import {
   allocateInventoryUpTo,
   allocateWorkingInventory,
@@ -44,7 +44,7 @@ import {
   materializeInventoryMeasurementTotals,
   type InventoryMeasurementTotals,
 } from "./measurement-totals.js";
-import { inventoryMovementBalanceIsStorable, inventoryTransferCreditIsAdmissible } from "./measurement-balance.js";
+import { inventoryMovementBalanceIsStorable } from "./measurement-balance.js";
 import {
   inventoryStockPositionIdentity,
   type InventoryStockPosition,
@@ -324,6 +324,8 @@ interface InventoryPolicyMovementBalances {
   readonly finalBatchCredits?: ReadonlyMap<string, Quantity | null>;
   /** Exact row for any unwitnessed remainder left by the trial. */
   readonly unwitnessedPositionId?: string;
+  /** Destination identities whose serial is a live placement resource. */
+  readonly embodiedPositionIds?: ReadonlySet<string>;
 }
 
 /** Arrivals at one common destination, with every other position dimension retained. */
@@ -1134,7 +1136,7 @@ function measuredRemainderNeedsSplit({
       const balance = transferDestinations.balancesByPositionId.get(intoId);
       // A split diagnoses increment blockage only if its exact remainder could land.
       if (intoId !== transferDestinations.unwitnessedPositionId && balance !== undefined &&
-          !inventoryTransferCreditIsAdmissible(balance, remainder, transferDestinations.allowDeficit)) continue;
+          !inventoryTransferCreditIsAdmissible(balance, remainder, transferDestinations.allowDeficit, candidate.position.serialId, row.embodiedPlacementNodeId !== undefined)) continue;
     }
     return true;
   }
@@ -1243,10 +1245,10 @@ export function inventoryPolicyMovementTrialFits({
 }: InventoryPolicyMovementTrialInput): boolean {
   const { balancesByPositionId, unwitnessedPositionId, finalBatchCredits } = balances;
   /** Check the source debit or destination credit at its actual posting sign. */
-  const postingFits = (balance: InventoryMeasurementVector, movement: InventoryMeasurementVector): boolean =>
+  const postingFits = (balance: InventoryMeasurementVector, movement: InventoryMeasurementVector, serialId?: string, embodied = false): boolean =>
     destinationPlacementNodeId === undefined
       ? inventoryMovementBalanceIsStorable(balance, movement, -1)
-      : inventoryTransferCreditIsAdmissible(balance, movement, allowDestinationDeficit);
+      : inventoryTransferCreditIsAdmissible(balance, movement, allowDestinationDeficit, serialId, embodied);
   /** Apply the exact remainder only when this witness leaves something unwitnessed. */
   let remainder: InventoryMeasurementVector | undefined;
   if (unwitnessedPositionId !== undefined) {
@@ -1269,11 +1271,11 @@ export function inventoryPolicyMovementTrialFits({
         addInventoryMeasurementTotals(totals, resolveInventoryAmount(catalog, item, line.amount).measurements);
         addInventoryMeasurementTotals(totals, remainder);
         const combined = materializeInventoryMeasurementTotals(totals, report.primary.axisId);
-        if (balance !== undefined && !postingFits(balance, combined)) return false;
+        if (balance !== undefined && !postingFits(balance, combined, line.position.serialId, balances.embodiedPositionIds?.has(id) === true)) return false;
         remainder = undefined;
       } else if (balance !== undefined) {
         const movement = resolveInventoryAmount(catalog, item, line.amount).measurements;
-        if (!postingFits(balance, movement)) return false;
+        if (!postingFits(balance, movement, line.position.serialId, balances.embodiedPositionIds?.has(id) === true)) return false;
       }
     }
     if (remainder === undefined || unwitnessedPositionId === undefined) return true;

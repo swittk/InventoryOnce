@@ -1380,10 +1380,12 @@ function reservationGroupFeasibility(
                 )
             )
       ) {
+        // A prospective claim cannot use part of an unfixed row without retained measured evidence.
+        if (frozenWeightSplit === true && allocations.length === 0 && compareQuantity(reservation.requested, capacity) < 0) continue;
         eligibleReservationCount += 1;
         if (frozenWeightSplit === true) {
           if (allocations.length > 0) (frozenWeightClaims ??= []).push(reservationIndex);
-          else broadCanUseWholeRow ||= compareQuantity(reservation.requested, capacity) >= 0;
+          else broadCanUseWholeRow = true;
         }
       }
     }

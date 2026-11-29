@@ -8,12 +8,48 @@ import {
   type InventoryPackagingDefinitionRevision,
 } from "./catalog.js";
 import type { InventoryStockPosition, InventoryStockPositionInput } from "./model.js";
-import { inventoryMeasurementAt } from "./measurements.js";
-import { parseQuantity, quantityEq, type Quantity } from "./quantity.js";
+import { addInventoryMeasurements, inventoryMeasurementAt, type InventoryMeasurementVector } from "./measurements.js";
+import { inventoryMeasurementsConflictingAxis, inventoryMovementBalanceIsStorable } from "./measurement-balance.js";
+import { InventoryQuantityRepresentationError } from "./quantity-storage.js";
+import { inventoryConservedArrivalCanSettleDeficit } from "./stock-age.js";
+import { InventoryEventKind } from "./events.js";
+import { compareQuantity, negateQuantity, parseQuantity, quantityEq, type Quantity } from "./quantity.js";
 
 /** Check the exact primary shape shared by a serial trial and committed positive stock. */
 export function inventoryActiveSerialQuantityIsValid(primary: Quantity): boolean {
   return quantityEq(primary, parseQuantity("1", primary.unit));
+}
+
+/** Check the final credit to a transfer destination under the configured deficit policy. */
+export function inventoryTransferCreditIsAdmissible(
+  balance: InventoryMeasurementVector,
+  credit: InventoryMeasurementVector,
+  allowDeficit: boolean,
+  serialId?: string,
+  embodied = false,
+  /** A final vector already materialized by this caller for its physical trial. */
+  nextBalance?: InventoryMeasurementVector,
+): boolean {
+  const primary = balance.primary.quantity;
+  // A credit can leave existing debt only in Record mode. Exact settlement to zero is allowed.
+  if (!allowDeficit && primary.amountMinor < 0 && compareQuantity(credit.primary.quantity, negateQuantity(primary)) < 0) {
+    return false;
+  }
+  // Ordinary scalar trials need no vector allocation or materialized final quantity.
+  if (nextBalance === undefined && serialId === undefined && balance.independent.length === 0 && credit.independent.length === 0) {
+    return inventoryMovementBalanceIsStorable(balance, credit);
+  }
+  try {
+    const next = nextBalance ?? addInventoryMeasurements(balance, credit);
+    if (inventoryMeasurementsConflictingAxis(next) !== undefined) return false;
+    if (serialId === undefined) return true;
+    return next.primary.quantity.amountMinor > 0
+      ? inventoryActiveSerialQuantityIsValid(next.primary.quantity)
+      : inventoryConservedArrivalCanSettleDeficit({ kind: InventoryEventKind.Transfer }, serialId, embodied);
+  } catch (error) {
+    if (error instanceof InventoryQuantityRepresentationError) return false;
+    throw error;
+  }
 }
 
 /** Require one primary resource for a positive serialized position. */

@@ -6,7 +6,7 @@ import {
   type InventoryScopedStockPool,
   type InventoryScopedStockPosition,
 } from "./stock-scope.js";
-import { assertInventoryAmountKind } from "./stock-amount-rules.js";
+import { inventoryTransferCreditIsAdmissible, assertInventoryAmountKind } from "./stock-amount-rules.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import { InventoryExactAllocationLimitError } from "./allocation.js";
 import {
@@ -196,7 +196,7 @@ import {
   materializeInventoryMeasurementTotals,
   type InventoryMeasurementTotals,
 } from "./measurement-totals.js";
-import { inventoryMeasurementsConflictingAxis, inventoryTransferCreditIsAdmissible } from "./measurement-balance.js";
+import { inventoryMeasurementsConflictingAxis } from "./measurement-balance.js";
 import {
   addExactQuantityDigits,
   InventoryQuantityRepresentationError,
@@ -3351,7 +3351,7 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
     );
   }
 
-  /** Atomically consume inputs, produce outputs, and preserve complete optional lineage. */
+  /** Record a physical transformation, including consumed inputs, outputs and optional lineage, even when claims become short. */
   async transform(
     input: InventoryOnceTransformationInput
   ): Promise<InventoryOnceEventResult> {
@@ -5016,7 +5016,7 @@ async function findPolicyBatchBalanceRetry({
       totals = changed.totals;
     } else {
       const balance = await readBatchDestinationBalance(positionId);
-      if (balance === undefined || inventoryTransferCreditIsAdmissible(balance, measurementsDelta, allowDestinationDeficit)) continue;
+      if (balance === undefined || inventoryTransferCreditIsAdmissible(balance, measurementsDelta, allowDestinationDeficit, position.serialId)) continue;
       totals = inventoryMeasurementTotalsFromVector(balance);
       addInventoryMeasurementTotals(totals, measurementsDelta);
     }
@@ -6048,7 +6048,7 @@ async function planPolicyTransferSelection(
   /** Direct transfer keeps the exact source identity except for its placement. */
   async function readDestination(from: InventoryStockPositionKey, picked?: Quantity): Promise<string | undefined> {
     // The final draft will include all credits to a shared unlabelled row.
-    if (batch !== undefined && batch.readRetainedBalance === undefined && from.lotId === undefined) return undefined;
+    if (batch !== undefined && batch.readRetainedBalance === undefined && from.lotId === undefined && from.serialId === undefined) return undefined;
     const intoId = inventoryStockPositionIdentity({ ...from, placementNodeId: toPlacementNodeId });
     if (batch?.readRetainedBalance !== undefined) {
       if (!balances.has(intoId)) balances.set(intoId, await batch.readRetainedBalance(intoId));
@@ -6058,8 +6058,7 @@ async function planPolicyTransferSelection(
     }
     let wholePrimary: Quantity | null | undefined;
     if (batch !== undefined) {
-      // A different witnessed route cannot merge into this one, and an unwitnessed arrival cannot carry a lot.
-      if (from.lotId === undefined) return undefined;
+      // A distinct lot or serial route cannot merge with an unwitnessed arrival.
       const row = batch.rowsById.get(inventoryStockPositionIdentity(from))?.position;
       if (row === undefined || !("measurements" in row)) return undefined;
       wholePrimary = batch.finalAtSource ? null : row.measurements.primary.quantity;
@@ -6085,7 +6084,14 @@ async function planPolicyTransferSelection(
   /** The same arrival also applies if the retry first needs an unwitnessed remainder. */
   let unwitnessedPositionId = unwitnessed === undefined ? undefined : await readRemainderDestination(unwitnessed.position);
   if (!hasBalance) return first;
+  /** Scoped source evidence distinguishes live placement resources without an extra storage read. */
+  let embodiedPositionIds: Set<string> | undefined;
+  for (const row of input.pool.positions) {
+    if (row.embodiedPlacementNodeId === undefined) continue;
+    (embodiedPositionIds ??= new Set()).add(inventoryStockPositionIdentity({ ...row.position.key, placementNodeId: toPlacementNodeId }));
+  }
   const transferDestinations = {
+    ...(embodiedPositionIds === undefined ? {} : { embodiedPositionIds }),
     /** Every witness and the unwitnessed part use the same destination placement. */
     placementNodeId: toPlacementNodeId,
     /** The same Record mode allows measured remainders and partially settled destination debt. */

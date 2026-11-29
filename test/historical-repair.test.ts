@@ -2167,7 +2167,9 @@ describe("late historical repair", () => {
       }
       return ids;
     };
-    expect(unrelatedOrder(binAReplay.effectiveEvents)).toEqual(unrelatedOrder(beforeIssue.effectiveEvents));
+    const baselineUnrelatedOrder = unrelatedOrder(beforeIssue.effectiveEvents);
+    expect([...baselineUnrelatedOrder].sort()).toEqual([seedB200.eventId, anchoredReceiptC.eventId].sort());
+    expect(unrelatedOrder(binAReplay.effectiveEvents)).toEqual(baselineUnrelatedOrder);
 
     // An anchored assertion whose anchor occurred AFTER time1 (time2) cannot move ahead of time1.
     const binD = loosePosition("bin-d");
@@ -2277,7 +2279,7 @@ describe("late historical repair", () => {
     expect(requiredReplaySequence(sequenceByOperationId, "seed-b-t100")).toBeLessThan(
       requiredReplaySequence(sequenceByOperationId, "seed-b-t200")
     );
-    expect(unrelatedOrder(replay.effectiveEvents)).toEqual(unrelatedOrder(beforeIssue.effectiveEvents));
+    expect(unrelatedOrder(replay.effectiveEvents)).toEqual(baselineUnrelatedOrder);
   });
 
   it("replays a stock correction before an unanchored serial transfer that uses its stock", async () => {

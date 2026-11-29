@@ -27,6 +27,7 @@ export function captureConservedPositiveLayerStarts(
   positiveLayerStart: (positionId: string) => number | undefined,
   replay?: InventoryStockAgeReplay
 ): Map<string, number> {
+  /** Candidate arrival ages include deficit settlements; publishers retain layers only for final positive rows. */
   const result = new Map<string, number>();
   for (const transfer of event.positiveLayerProvenanceTransfers ?? []) {
     const sourceId = inventoryStockPositionIdentity(transfer.from);
