@@ -2411,3 +2411,7 @@ Order replay appends an unanchored assertion once the base, its anchors and all 
 ### 2026-11-29 — Final source remainders for independent batch requests
 
 Single policy moves and previews already check the exact source balance after a proposed debit. A batch request whose revision appears once uses that same published balance check and can select a storable later lot. Requests that share a revision still use the private signed overlay. Two debits can make an exact combined balance even when the first debit alone cannot be stored.
+
+### 2026-11-29 — Retry one event-final balance in an ordered policy batch
+
+The batch already carries exact working debits for shared source rows. Check those final balances alongside the grouped destination credits. A debit that cannot be stored can use the same one-request retry as a failed credit. Select the latest request whose removal leaves a storable balance for the other contributions, and keep the witness and any real remainder together in the signed trial. Checking the final balance preserves two old-lot draws that only become storable when combined.

@@ -1,6 +1,12 @@
 import { inventoryMeasurement, inventoryMeasurementVector, type InventoryMeasurement, type InventoryMeasurementVector } from "./measurements.js";
 import type { Quantity } from "./quantity.js";
-import { addExactQuantityDigits, inventoryQuantityChangeFitsStorage, materializeInventoryWorkingQuantity, type ExactQuantityDigits } from "./quantity-storage.js";
+import {
+  addExactQuantityDigits,
+  inventoryQuantityChangeFitsStorage,
+  materializeInventoryWorkingQuantity,
+  storableQuantityScale,
+  type ExactQuantityDigits,
+} from "./quantity-storage.js";
 
 /** Temporary sum of one normalized measurement axis. */
 interface InventoryMeasurementTotal extends ExactQuantityDigits {
@@ -63,6 +69,14 @@ function addInventoryMeasurementTotal(
 /** Check conservation without materializing a temporary quantity. */
 export function inventoryMeasurementTotalsAreZero(totals: InventoryMeasurementTotals): boolean {
   for (const total of totals.values()) if (total.minor !== 0n) return false;
+  return true;
+}
+
+/** Check a complete working balance without allocating stored measurement values. */
+export function inventoryMeasurementTotalsFitStorage(totals: InventoryMeasurementTotals): boolean {
+  for (const { minor, decimals } of totals.values()) {
+    if (storableQuantityScale(minor, decimals) === undefined) return false;
+  }
   return true;
 }
 

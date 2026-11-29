@@ -44,7 +44,7 @@ import {
   materializeInventoryMeasurementTotals,
   type InventoryMeasurementTotals,
 } from "./measurement-totals.js";
-import { inventoryDestinationBalanceIsStorable } from "./measurement-balance.js";
+import { inventoryMovementBalanceIsStorable } from "./measurement-balance.js";
 import {
   inventoryStockPositionIdentity,
   type InventoryStockPosition,
@@ -312,18 +312,24 @@ export interface PlanWorkingInventoryAllocationInput extends Omit<PlanInventoryA
   readonly checkSourceBalance?: true;
   /** Final destination evidence needed when the first physical pick cannot be stored. */
   readonly transferDestinations?: InventoryPolicyTransferDestinations;
+  /** Failed event-final source and the exact balance retained by other requests. */
+  readonly sourceBalanceTrial?: InventoryPolicyMovementBalances;
 }
 
-/** Destination evidence for retrying one physical transfer without changing its report. */
-interface InventoryPolicyTransferDestinations {
-  /** Common destination placement for every witness and any recorded remainder. */
-  readonly placementNodeId: string;
-  /** Published balances keyed by exact destination position IDs. */
+/** Final balances constrained by the witnesses and any unwitnessed remainder. */
+interface InventoryPolicyMovementBalances {
+  /** Known balances keyed by exact position ID, before applying the trial's movement. */
   readonly balancesByPositionId: ReadonlyMap<string, InventoryMeasurementVector | undefined>;
   /** Unused labelled routes and their required full credit, or null when any amount is final. */
   readonly finalBatchCredits?: ReadonlyMap<string, Quantity | null>;
-  /** Exact arrival for any unwitnessed remainder left by the trial. */
+  /** Exact row for any unwitnessed remainder left by the trial. */
   readonly unwitnessedPositionId?: string;
+}
+
+/** Arrivals at one common destination, with every other position dimension retained. */
+interface InventoryPolicyTransferDestinations extends InventoryPolicyMovementBalances {
+  /** Common destination placement for every witness and any recorded remainder. */
+  readonly placementNodeId: string;
 }
 
 /** Internal picker result before a caller asks for separately materialized deficit totals. */
@@ -362,6 +368,7 @@ export function planWorkingInventoryAllocation({
   allowMeasuredShortfall = false,
   checkSourceBalance,
   transferDestinations,
+  sourceBalanceTrial,
   reservationAtEpochMs = atEpochMs,
 }: PlanWorkingInventoryAllocationInput): InventoryWorkingPolicyAllocationPlan {
   assertInventoryEpochMilliseconds(atEpochMs, "inventory allocation authority time");
@@ -406,10 +413,14 @@ export function planWorkingInventoryAllocation({
       rows: candidateResult.rowsById,
       checkSourceBalance: checkSourceBalance === true,
     });
-    if (lines !== undefined && transferDestinations !== undefined &&
-        !inventoryPolicyTransferTrialFits({
-          catalog, item: selected.item, report: resolved.measurements, lines, destinations: transferDestinations,
-        })) return undefined;
+    if (lines === undefined) return undefined;
+    if (sourceBalanceTrial !== undefined && !inventoryPolicyMovementTrialFits({
+      catalog, item: selected.item, report: resolved.measurements, lines, balances: sourceBalanceTrial,
+    })) return undefined;
+    if (transferDestinations !== undefined && !inventoryPolicyMovementTrialFits({
+      catalog, item: selected.item, report: resolved.measurements, lines, balances: transferDestinations,
+      destinationPlacementNodeId: transferDestinations.placementNodeId,
+    })) return undefined;
     return lines;
   };
   let lines = allocated === undefined ? undefined : buildLines(allocated.allocations);
@@ -1120,7 +1131,7 @@ function measuredRemainderNeedsSplit({
       const balance = transferDestinations.balancesByPositionId.get(intoId);
       // An isolated whole credit that cannot land is excluded by destination constraints even before considering a split.
       if (intoId !== transferDestinations.unwitnessedPositionId && balance !== undefined &&
-          !inventoryDestinationBalanceIsStorable(balance, row.position.measurements)) continue;
+          !inventoryMovementBalanceIsStorable(balance, row.position.measurements)) continue;
     }
     return true;
   }
@@ -1212,19 +1223,22 @@ interface InventoryPolicyMovementRemainderInput {
 }
 
 /** One witness trial together with its reported and published destination evidence. */
-interface InventoryPolicyTransferTrialInput extends InventoryPolicyMovementRemainderInput {
-  /** Final destination evidence for this proposed witness selection. */
-  readonly destinations: InventoryPolicyTransferDestinations;
+interface InventoryPolicyMovementTrialInput extends InventoryPolicyMovementRemainderInput {
+  /** Final balance evidence for this proposed witness selection. */
+  readonly balances: InventoryPolicyMovementBalances;
+  /** When omitted, the trial checks debits on their original source identities. */
+  readonly destinationPlacementNodeId?: string;
   /** Exact unwitnessed amount when the first pick already resolved it. */
   readonly reportedRemainder?: InventoryMeasurementVector;
 }
 
-/** Check one trial's grouped credits at the exact destination rows this transfer would publish. */
-export function inventoryPolicyTransferTrialFits({
-  catalog, item, report, lines, destinations, reportedRemainder,
-}: InventoryPolicyTransferTrialInput): boolean {
-  const { balancesByPositionId, placementNodeId, unwitnessedPositionId, finalBatchCredits } = destinations;
-  /** Credit the exact remainder only when this witness leaves something unwitnessed. */
+/** Check the grouped effect of one trial, including any remainder posted to the same row. */
+export function inventoryPolicyMovementTrialFits({
+  catalog, item, report, lines, balances, destinationPlacementNodeId, reportedRemainder,
+}: InventoryPolicyMovementTrialInput): boolean {
+  const { balancesByPositionId, unwitnessedPositionId, finalBatchCredits } = balances;
+  const sign = destinationPlacementNodeId === undefined ? -1 : 1;
+  /** Apply the exact remainder only when this witness leaves something unwitnessed. */
   let remainder: InventoryMeasurementVector | undefined;
   if (unwitnessedPositionId !== undefined) {
     const residual = reportedRemainder ?? inventoryPolicyMovementRemainder({ catalog, item, report, lines });
@@ -1233,28 +1247,29 @@ export function inventoryPolicyTransferTrialFits({
   }
   try {
     for (const line of lines) {
-      const id = inventoryStockPositionIdentity({ ...line.position, placementNodeId });
+      const id = inventoryStockPositionIdentity(destinationPlacementNodeId === undefined
+        ? line.position : { ...line.position, placementNodeId: destinationPlacementNodeId });
       const balance = balancesByPositionId.get(id);
       if (finalBatchCredits !== undefined) {
         const whole = finalBatchCredits.get(id);
         if (whole === undefined || (whole !== null && compareWorkingQuantities(line.allocatedPrimary, whole) !== 0)) continue;
       }
       if (id === unwitnessedPositionId && remainder !== undefined) {
-        // Combine both positive credits in working precision before testing the final signed balance.
-        const credit: InventoryMeasurementTotals = new Map();
-        addInventoryMeasurementTotals(credit, resolveInventoryAmount(catalog, item, line.amount).measurements);
-        addInventoryMeasurementTotals(credit, remainder);
-        const arrival = materializeInventoryMeasurementTotals(credit, report.primary.axisId);
-        if (balance !== undefined && !inventoryDestinationBalanceIsStorable(balance, arrival)) return false;
+        // Add the witness and remainder exactly before applying their common sign.
+        const totals: InventoryMeasurementTotals = new Map();
+        addInventoryMeasurementTotals(totals, resolveInventoryAmount(catalog, item, line.amount).measurements);
+        addInventoryMeasurementTotals(totals, remainder);
+        const combined = materializeInventoryMeasurementTotals(totals, report.primary.axisId);
+        if (balance !== undefined && !inventoryMovementBalanceIsStorable(balance, combined, sign)) return false;
         remainder = undefined;
       } else if (balance !== undefined) {
         const movement = resolveInventoryAmount(catalog, item, line.amount).measurements;
-        if (!inventoryDestinationBalanceIsStorable(balance, movement)) return false;
+        if (!inventoryMovementBalanceIsStorable(balance, movement, sign)) return false;
       }
     }
     if (remainder === undefined || unwitnessedPositionId === undefined) return true;
     const balance = balancesByPositionId.get(unwitnessedPositionId);
-    return balance === undefined || inventoryDestinationBalanceIsStorable(balance, remainder);
+    return balance === undefined || inventoryMovementBalanceIsStorable(balance, remainder, sign);
   } catch (error) {
     if (error instanceof InventoryQuantityRepresentationError) return false;
     throw error;

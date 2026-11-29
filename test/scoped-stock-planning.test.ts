@@ -932,7 +932,7 @@ describe("indexed stock planning and availability", () => {
   it.each([
     { canonical: false, kind: "issue" }, { canonical: true, kind: "issue" },
     { canonical: false, kind: "transfer" }, { canonical: true, kind: "transfer" },
-  ] as const)("checks final source remainders for independent $kind batch requests (canonical: $canonical)", async ({ canonical, kind }) => {
+  ] as const)("checks final source remainders for $kind batch requests (canonical: $canonical)", async ({ canonical, kind }) => {
     const item = measuredItemCatalog("pieces").activeItem("measured");
     const independent = defineScalarInventoryItem({ itemId: "independent", revisionId: "independent-v1", axisId: "pieces", unit: "piece" });
     const box = defineInventoryPackaging({
@@ -945,7 +945,7 @@ describe("indexed stock planning and availability", () => {
       itemRevisions: [item, independent], packagingRevisions: [box],
       activeItemRevisionIds: { [item.itemId]: item.revisionId, [independent.itemId]: independent.revisionId },
     });
-    for (const includeIndependent of [false, true]) {
+    for (const scenario of ["one request", "other item", "disjoint lot", "shared lot", "pinned remainder"] as const) {
       const backing = createInMemoryInventoryDurableStorage();
       const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, catalog);
       for (const [lotId, count, occurredAtEpochMs] of [["old", 10, time0], ["later", 2, time1]] as const) {
@@ -956,30 +956,52 @@ describe("indexed stock planning and availability", () => {
       }
       const method = InventoryAllocationMethod.Fifo;
       const amount = packageAmount(1, box.revisionId);
-      const selector = { itemId: item.itemId, placementNodeIds: ["source"] };
+      const pinned = scenario === "shared lot" || scenario === "pinned remainder";
+      const selector = {
+        itemId: item.itemId, placementNodeIds: ["source"],
+        ...(pinned ? { lotIds: ["old"] } : {}),
+      };
       const requests: InventoryOncePolicyBatchRequest[] = [{ requestId: "package", selector, amount, method }];
-      if (includeIndependent) {
+      if (scenario === "other item") {
         const amount = stockAmount("1", "piece");
         await inventory.stock.receive({
           operationId: "receive-independent", occurredAtEpochMs: time1,
           to: { itemId: independent.itemId, placementNodeId: "source" }, amount,
         });
         requests.push({ requestId: "independent", selector: { ...selector, itemId: independent.itemId }, amount, method });
+      } else if (scenario === "disjoint lot" || scenario === "shared lot" || scenario === "pinned remainder") {
+        requests.push({
+          requestId: "peer", selector: { ...selector, lotIds: [scenario === "shared lot" ? "old" : "later"] },
+          amount, method,
+        });
       }
       const readWorld = vi.spyOn(backing, "readWorld");
-      const preview = await inventory.read.planAllocation({ selector, amount, method });
-      expect(preview.lines.map(({ position }) => position.lotId)).toEqual(["later"]);
+      const reader = backing.readPositionSegment();
+      const readPosition = vi.fn(reader.position);
+      vi.spyOn(backing, "readPositionSegment").mockReturnValue({ ...reader, position: readPosition });
       const command = { operationId: "batch", occurredAtEpochMs: time2, requests };
       /** Independently exercise each public batch recorder and the same-intent receipt replay. */
       const move = () => kind === "issue" ? inventory.stock.issueManyByPolicy(command)
         : inventory.stock.transferManyByPolicy({ ...command, toPlacementNodeId: "destination" });
+      if (scenario === "pinned remainder") {
+        await expect(move()).rejects.toThrow();
+        expect(await backing.readOperation(command.operationId)).toBeUndefined();
+        expect(await inventory.read.planAllocation({
+          selector: { ...selector, lotIds: ["later"] }, amount: packageAmount(2, box.revisionId), method,
+        })).toMatchObject({ shortfall: { amountMinor: 0 } });
+        continue;
+      }
       const result = await move();
-      expect(result.allocations[0]?.lines.map(({ position }) => position.lotId)).toEqual(["later"]);
-      expect(result.event.stockEffects.filter(({ position }) => position.itemId === item.itemId)
-        .map(({ position }) => position.lotId)).toEqual(kind === "issue" ? ["later"] : ["later", "later"]);
+      const picked = scenario === "shared lot" ? "old" : "later";
+      expect(result.allocations[0]?.lines.map(({ position }) => position.lotId)).toEqual([picked]);
+      const effects = result.event.stockEffects.filter(({ position }) => position.itemId === item.itemId);
+      expect(effects.map(({ position }) => position.lotId)).toEqual(kind === "issue" ? [picked] : [picked, picked]);
+      expect(effects.find(({ position }) => position.placementNodeId === "source")?.measurementsDelta.primary.quantity.amountMinor)
+        .toBe(scenario === "shared lot" || scenario === "disjoint lot" ? -2 : -1);
       expect(result.event.unwitnessedStockMovements).toBeUndefined();
       expect(await move()).toEqual({ ...result, replayed: true });
       if (!canonical) expect(readWorld).not.toHaveBeenCalled();
+      if (!canonical && kind === "issue") expect(readPosition).not.toHaveBeenCalled();
     }
   });
 
