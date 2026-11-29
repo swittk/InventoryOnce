@@ -176,15 +176,44 @@ export interface PlanInventoryAllocationInput
 export function planInventoryAllocation(
   input: PlanInventoryAllocationInput
 ): InventoryPolicyAllocationPlan {
+  return planInventoryAllocationFromWorld(input, false);
+}
+
+/** Choose one reservation binding that can respect exact holds at occurrence and publication. */
+export function planInventoryReservationBinding(input: PlanInventoryAllocationInput): InventoryPolicyAllocationPlan {
+  return planInventoryAllocationFromWorld(input, true);
+}
+
+/** Select from one published pool and recover an earlier claim cut only when binding needs it. */
+function planInventoryAllocationFromWorld(
+  input: PlanInventoryAllocationInput,
+  binding: boolean,
+): InventoryPolicyAllocationPlan {
   const selection = resolveAllocationItemAndSelector(
     input.catalog, input.selector, input.amount, input.itemRevisionId
   );
+  const reservationAtEpochMs = input.reservationAtEpochMs ?? input.atEpochMs;
+  const pool = inventoryAllocationPoolFromWorld(
+    input.world, selection, reservationAtEpochMs,
+  );
+  if (!binding || input.atEpochMs >= reservationAtEpochMs) {
+    return planInventoryAllocationInPool({ ...input, selection, pool });
+  }
+  const reservationsAtOccurrence = pool.reservations.some(
+    /** An already existing claim can have held different stock before a later change or expiry. */
+    (claim) => claim.itemRevisionId === selection.item.revisionId && claim.reservationId !== input.reservationId &&
+      claim.createdAtEpochMs <= input.atEpochMs && (claim.lastChangedAtEpochMs > input.atEpochMs ||
+        (claim.allocations.length !== 0 && claim.expiresAtEpochMs !== undefined &&
+          input.atEpochMs < claim.expiresAtEpochMs && claim.expiresAtEpochMs <= reservationAtEpochMs)),
+  ) ? inventoryReservationsAt(input.world.reservations, input.atEpochMs) : undefined;
   return planInventoryAllocationInPool({
     ...input,
     selection,
-    pool: inventoryAllocationPoolFromWorld(
-      input.world, selection, input.reservationAtEpochMs ?? input.atEpochMs
-    ),
+    pool: {
+      ...pool,
+      stockAtPublicationEpochMs: reservationAtEpochMs,
+      ...(reservationsAtOccurrence === undefined ? {} : { reservationsAtOccurrence }),
+    },
   });
 }
 
@@ -235,7 +264,7 @@ export interface PlanInventoryAllocationInPoolInput
   /** Resolved exact item revision and request selector. */
   readonly selection: ResolvedAllocationSelection;
   /** Complete signed pool rows and claim states at the requested reservation time. */
-  readonly pool: InventoryScopedStockPool;
+  readonly pool: InventoryScopedStockPool & Pick<InventoryPolicyWorkingPool, "reservationsAtOccurrence" | "stockAtPublicationEpochMs">;
 }
 
 /** One exact unpublished stock position in an ordered policy batch. */
@@ -256,6 +285,10 @@ export interface InventoryPolicyWorkingRow extends Omit<InventoryScopedStockPosi
 export interface InventoryPolicyWorkingPool extends Omit<InventoryScopedStockPool, "positions"> {
   /** Positions over which the policy reducer may plan. */
   readonly positions: readonly InventoryPolicyWorkingRow[];
+  /** Earlier claim rows when allocating a binding through a changed publication cut. */
+  readonly reservationsAtOccurrence?: readonly InventoryReservation[];
+  /** Later use-by cut that an exact reservation binding must also satisfy. */
+  readonly stockAtPublicationEpochMs?: number;
 }
 
 /** Picker input shared by published previews and physical movement planning. */
@@ -911,16 +944,65 @@ export function prepareInventoryPolicyAllocationPool({
   const matchesPick = (position: InventoryStockPositionKey): boolean =>
     inventoryStockPositionMatchesNormalizedSelector(position, stockSelector) &&
     (canSelectPosition?.(position) ?? true);
-  const candidateResult = createPolicyAllocationCandidates({
-    catalog, pool, item: selection.item, matchesPick, reservationAtEpochMs, allowAllocatedStock,
-    stockAtEpochMs: atEpochMs, allowExpiredLots,
+  /** Both claim cuts use the same scoped physical rows and exact identities. */
+  const rowsById = new Map<string, InventoryPolicyWorkingRow>();
+  for (const row of pool.positions) {
+    rowsById.set(inventoryStockPositionIdentity(row.position.key), row);
+  }
+  const stockAtPublicationEpochMs = pool.stockAtPublicationEpochMs ?? atEpochMs;
+  const candidateInput: CreatePolicyAllocationCandidatesInput = {
+    catalog, rowsById, reservations: pool.reservations, item: selection.item, matchesPick,
+    reservationAtEpochMs, allowAllocatedStock,
+    stockAtEpochMs: stockAtPublicationEpochMs, allowExpiredLots,
     ...(reservationId === undefined ? {} : { reservationId }),
+  };
+  const candidateResult = createPolicyAllocationCandidates(candidateInput);
+  const deficitInput: ApplyPolicyAllocationDeficitBurdenInput = {
+    matchesPick, item: selection.item, method, atEpochMs: stockAtPublicationEpochMs, allowExpiredLots,
+    rowsById, poolCandidates: candidateResult.candidates,
+  };
+  const deficitAdjusted = applyPolicyAllocationDeficitBurden(deficitInput);
+  if (pool.reservationsAtOccurrence === undefined) return { candidateResult, deficitAdjusted };
+
+  const occurrence = createPolicyAllocationCandidates({
+    ...candidateInput, reservations: pool.reservationsAtOccurrence, reservationAtEpochMs: atEpochMs, stockAtEpochMs: atEpochMs,
   });
-  const deficitAdjusted = applyPolicyAllocationDeficitBurden({
-    matchesPick, item: selection.item, method, atEpochMs, allowExpiredLots,
-    rowsById: candidateResult.rowsById, poolCandidates: candidateResult.candidates,
+  const occurrenceAdjusted = applyPolicyAllocationDeficitBurden({
+    ...deficitInput, atEpochMs, poolCandidates: occurrence.candidates,
   });
-  return { candidateResult, deficitAdjusted };
+  return {
+    candidateResult: {
+      ...candidateResult,
+      unallocatedReservationsPresent: candidateResult.unallocatedReservationsPresent || occurrence.unallocatedReservationsPresent,
+      selectedIndependentHold: candidateResult.selectedIndependentHold || occurrence.selectedIndependentHold,
+    },
+    deficitAdjusted: intersectPolicyAllocationCapacity(deficitAdjusted, occurrenceAdjusted),
+  };
+}
+
+/** Retain one legal FIFO/FEFO capacity per position across both claim cuts. */
+function intersectPolicyAllocationCapacity(
+  published: DeficitAdjustedPolicyAllocationCandidates,
+  occurrence: DeficitAdjustedPolicyAllocationCandidates,
+): DeficitAdjustedPolicyAllocationCandidates {
+  /** Common capacities in the original policy order. */
+  const candidates: InventoryWorkingAllocationCandidate[] = [];
+  /** Exact common capacity used when materializing one allocation. */
+  const byPositionIdentity = new Map<string, InventoryWorkingAllocationCandidate>();
+  // Each cut pays the same deficit with its own eligible rows before the capacities intersect.
+  for (const [id, current] of published.byPositionIdentity) {
+    const earlier = occurrence.byPositionIdentity.get(id);
+    if (earlier === undefined) continue;
+    const common = compareWorkingQuantities(earlier.available, current.available) < 0 ? earlier : current;
+    candidates.push(common);
+    byPositionIdentity.set(id, common);
+  }
+  const uncoveredDeficit = compareWorkingQuantities(occurrence.uncoveredDeficit, published.uncoveredDeficit) > 0
+    ? occurrence.uncoveredDeficit : published.uncoveredDeficit;
+  return {
+    ...published, candidates, byPositionIdentity, uncoveredDeficit,
+    expiredStockWasExcluded: published.expiredStockWasExcluded || occurrence.expiredStockWasExcluded,
+  };
 }
 
 /** Accepted whole witnesses and the remaining measured report. */
@@ -1308,8 +1390,10 @@ function applyPolicyAllocationDeficitBurden({
 interface CreatePolicyAllocationCandidatesInput {
   /** Frozen catalogue. */
   readonly catalog: InventoryCatalog;
-  /** Complete signed position pool and relevant claim states. */
-  readonly pool: InventoryPolicyWorkingPool;
+  /** Complete scoped signed stock keyed by exact position identity. */
+  readonly rowsById: ReadonlyMap<string, InventoryPolicyWorkingRow>;
+  /** Relevant claim rows reconstructed at the chosen authority time. */
+  readonly reservations: readonly InventoryReservation[];
   /** Exact item revision and reservation axis policy. */
   readonly item: InventoryItemDefinitionRevision;
   /** Pick constraints for the requested candidates within the signed pool. */
@@ -1413,7 +1497,8 @@ function optionalIdentityConstraintAllows(
 /** Build exact positive candidates after subtracting active exact reservation bindings. */
 function createPolicyAllocationCandidates({
   catalog,
-  pool,
+  rowsById,
+  reservations,
   item,
   matchesPick,
   reservationAtEpochMs,
@@ -1422,14 +1507,10 @@ function createPolicyAllocationCandidates({
   reservationId,
   allowAllocatedStock,
 }: CreatePolicyAllocationCandidatesInput): PolicyAllocationCandidates {
-  const rowsById = new Map<string, InventoryPolicyWorkingRow>();
-  for (const row of pool.positions) {
-    rowsById.set(inventoryStockPositionIdentity(row.position.key), row);
-  }
   const candidates: InventoryWorkingAllocationCandidate[] = [];
   const reservationSummary = createExactPrimaryReservationSummary({
     catalog,
-    reservations: pool.reservations,
+    reservations,
     positions: rowsById,
     item,
     matchesPick,
@@ -1469,8 +1550,7 @@ function createPolicyAllocationCandidates({
   return {
     candidates,
     rowsById,
-    unallocatedReservationsPresent:
-      reservationSummary.unallocatedReservationsPresent,
+    unallocatedReservationsPresent: reservationSummary.unallocatedReservationsPresent,
     selectedIndependentHold: reservationSummary.selectedIndependentHold,
   };
 }

@@ -272,6 +272,7 @@ import {
   inventoryPolicyPositionMeasurement,
   inventoryPolicyTransferTrialFits,
   planInventoryAllocationInPool,
+  planInventoryReservationBinding,
   planWorkingInventoryAllocation,
   resolveAllocationItemAndSelector,
   type ResolvedAllocationSelection,
@@ -8397,7 +8398,7 @@ class InventoryOnceReservationsImplementation
             "Native FIFO/FEFO allocation currently requires the reservation axis to be the primary stock axis; allocate exact independent measurements explicitly."
           );
         }
-        const selected = planInventoryAllocation({
+        const selected = planInventoryReservationBinding({
           catalog: internals.catalog,
           world,
           selector: reservation.selector,

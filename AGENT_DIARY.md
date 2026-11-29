@@ -2341,3 +2341,9 @@ A different immutable item revision cannot settle a credit on the current reques
 ### 2026-11-29 — Destination credit when retry leaves a remainder
 
 An alternate measured witness can leave a remainder even when the first pick covered the entire report. The transfer picker resolves that remainder's exact destination using the same shortage identity as recording and evaluates both credits together. A whole row whose separate destination cannot receive it does not prove that an increment blocks an otherwise recordable shortage.
+
+### 2026-11-29 — Reservation binding at two claim times
+
+Automatic reservation binding chooses one set of exact rows that can be used at occurrence and publication. If a competing claim changes between those times, both selections use the same physical stock and account for recorded deficits with the holds active at their own cut. The picker takes the smaller eligible balance per row before choosing FIFO or FEFO. A recurring hold and a signed deficit are each counted once per cut. The existing reservation reducer and coordinator still validate the exact allocation at their respective times.
+
+An exact binding must also have usable lots at publication. It uses the existing use-by rule and the claim's explicit expiry permission at that cut. Physical movements continue to apply use-by at their own occurrence.
