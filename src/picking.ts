@@ -344,6 +344,9 @@ export function planInventoryAllocationInPool(input: PlanInventoryAllocationInPo
   };
 }
 
+/** No candidate in this trial could produce exact movement lines. */
+export class InventoryPolicyTrialUnstorableError extends Error {}
+
 /** Plan over private balances without storing temporary capacities or deficit totals. */
 export function planWorkingInventoryAllocation({
   catalog,
@@ -479,7 +482,7 @@ export function planWorkingInventoryAllocation({
       "Exact allocation exceeded its safe search bound; narrow the candidates or request."
     );
   }
-  if (lines === undefined) throw new Error("Accepted allocation cannot store its measured lines.");
+  if (lines === undefined) throw new InventoryPolicyTrialUnstorableError("Accepted allocation cannot store its measured lines.");
   if (recordingAttempt === undefined) {
     assertInventoryPolicyCanPickAroundIndependentHold(candidateResult.selectedIndependentHold, allocated.shortfall);
   }

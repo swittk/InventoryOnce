@@ -191,9 +191,12 @@ import {
 } from "./fungibility.js";
 import {
   addInventoryMeasurementTotals,
+  inventoryMeasurementTotalsFromVector,
   materializeInventoryMeasurementTotals,
   type InventoryMeasurementTotals,
 } from "./measurement-totals.js";
+import { inventoryDestinationBalanceIsStorable, inventoryMeasurementsConflictingAxis } from "./measurement-balance.js";
+import { InventoryQuantityRepresentationError } from "./quantity-storage.js";
 import {
   addInventoryMeasurements,
   inventoryMeasurementAt,
@@ -270,6 +273,7 @@ import {
   inventoryAllocationPoolSelector,
   inventoryPolicyMovementRemainder,
   inventoryPolicyPositionMeasurement,
+  InventoryPolicyTrialUnstorableError,
   inventoryPolicyTransferTrialFits,
   planInventoryAllocationInPool,
   planInventoryReservationBinding,
@@ -4590,6 +4594,8 @@ async function commitInventoryPolicyBatch(
       const transferRequestCounts = destination === undefined ? undefined : new Map<string, number>();
       /** The last measured transfer from each revision and direct source, even across different selectors. */
       const lastMeasuredTransferAtSource = destination === undefined ? undefined : new Map<string, number>();
+      /** Final grouped credits are needed when measured requests can share exact arrivals. */
+      let hasRepeatedMeasuredTransfer = false;
       /** Resolve a genuine shortage from the current rows, including earlier batch effects. */
       const recordDeficit = (
         request: InventoryOncePolicyBatchRequest,
@@ -4620,8 +4626,10 @@ async function commitInventoryPolicyBatch(
           let measuredTransferSource: string | undefined;
           if (transferRequestCounts !== undefined) {
             const revisionId = selection.item.revisionId;
-            transferRequestCounts.set(revisionId, (transferRequestCounts.get(revisionId) ?? 0) + 1);
+            const requestsForRevision = (transferRequestCounts.get(revisionId) ?? 0) + 1;
+            transferRequestCounts.set(revisionId, requestsForRevision);
             if (selection.item.independentAxes.length !== 0) {
+              hasRepeatedMeasuredTransfer ||= requestsForRevision > 1;
               measuredTransferSource = JSON.stringify([revisionId, selection.selector.placementNodeIds?.[0]]);
               lastMeasuredTransferAtSource?.set(measuredTransferSource, index);
             }
@@ -4629,121 +4637,143 @@ async function commitInventoryPolicyBatch(
           return { request, selection, poolSelector, poolId, measuredTransferSource };
         }
       );
-      /** Keep original pool rows only until their final request. */
-      const pools = new Map<string, PolicyBatchPoolView>();
-      /** Exact rows changed by earlier requests in this same logical event. */
-      const changed = new Map<string, InventoryPolicyWorkingPosition>();
-      /** Newly negative rows absent from the published pools, grouped by revision and placement. */
-      const addedDeficits = new Map<string, PolicyBatchDeficitRows>();
-      const allocations: InventoryOncePolicyBatchAllocation[] = [];
-      const selectedLines: InventoryPolicyAllocationLine[] = [];
-      const deficitLines: CreateInventoryIssueManyInput["lines"][number][] = [];
-      /** Retain the receipt and movement lines in request order for the one combined event. */
-      const appendSelection = (request: InventoryOncePolicyBatchRequest, { allocation, deficit }: InventoryPolicyMovementSelection): void => {
-        allocations.push(policyBatchAllocation(request, allocation.lines, deficit?.evidence));
-        for (const line of allocation.lines) selectedLines.push(line);
-        if (deficit !== undefined) deficitLines.push(deficit.line);
-      };
-      for (const [index, { request, selection, poolSelector, poolId, measuredTransferSource }] of preparedRequests.entries()) {
-        const allocationInput = {
-          catalog: internals.catalog,
-          selection, amount: request.amount, method: request.method,
-          allowMeasuredShortfall: internals.deficitPolicy === InventoryDeficitPolicy.Record,
-          atEpochMs: input.occurredAtEpochMs,
-          reservationAtEpochMs: recordedAtEpochMs,
-          ...(request.allowExpiredLots === undefined ? {} : { allowExpiredLots: request.allowExpiredLots }),
+      /** Reuse exact destination lookups across request trials and the final grouped credits. */
+      let destinationBalances: Map<string, InventoryMeasurementVector | undefined> | undefined;
+      /** Read one exact destination from the planning fence, including cached absences. */
+      async function readBatchDestinationBalance(id: string): Promise<InventoryMeasurementVector | undefined> {
+        destinationBalances ??= new Map();
+        if (!destinationBalances.has(id)) destinationBalances.set(id, (await source.position(id))?.measurements);
+        return destinationBalances.get(id);
+      }
+      /** Plan requests in caller order through the same source overlay and allocation owner. */
+      async function planRequests(retry?: PolicyBatchDestinationRetry): Promise<PolicyBatchMovementPlan> {
+        /** Keep original pool rows only until their final request. */
+        const pools = new Map<string, PolicyBatchPoolView>();
+        /** Exact rows changed by earlier requests in this same logical event. */
+        const changed = new Map<string, InventoryPolicyWorkingPosition>();
+        /** Newly negative rows absent from the published pools, grouped by revision and placement. */
+        const addedDeficits = new Map<string, PolicyBatchDeficitRows>();
+        const allocations: InventoryOncePolicyBatchAllocation[] = [];
+        const selectedLines: InventoryPolicyAllocationLine[] = [];
+        const deficitLines: CreateInventoryIssueManyInput["lines"][number][] = [];
+        /** Retain the receipt and movement lines in request order for the one combined event. */
+        const appendSelection = (request: InventoryOncePolicyBatchRequest, { allocation, deficit }: InventoryPolicyMovementSelection): void => {
+          allocations.push(policyBatchAllocation(request, allocation.lines, deficit?.evidence));
+          for (const line of allocation.lines) selectedLines.push(line);
+          if (deficit !== undefined) deficitLines.push(deficit.line);
         };
-        const revisionId = selection.item.revisionId;
-        // A different revision cannot debit or settle this request's exact rows.
-        if (destination !== undefined && transferRequestCounts?.get(revisionId) === 1) {
-          const pool = await source.pool(selection);
-          const result = await planPolicyTransferSelection(source, { ...allocationInput, pool }, destination,
-            request.deficitPosition,
-            /** Settle a shortage against the same published pool as the witnesses. */
-            (allocation) => recordDeficit(request, allocation,
-              /** Recover the settlement identity only when the report leaves a shortage. */
-              (id) => policySettlementRowInPool(pool, id)
-            )
-          );
-          appendSelection(request, result);
-          continue;
-        }
-        const lastUse = lastRequestIndexByPool.get(poolId) === index;
-        let initialPool = pools.get(poolId);
-        if (initialPool === undefined) {
-          const pool = await source.pool(selection);
-          const rowsById = new Map<string, InventoryPolicyWorkingRow>();
-          for (const row of pool.positions) rowsById.set(inventoryStockPositionIdentity(row.position.key), row);
-          initialPool = { pool, rowsById };
-          if (!lastUse) pools.set(poolId, initialPool);
-        } else if (lastUse) {
-          pools.delete(poolId);
-        }
-        const { pool, rowsById: currentRows } = policyPoolAfterPriorRequests({
-          published: initialPool, changed, selector: poolSelector,
-          addedDeficits: policyBatchDeficitCandidates(addedDeficits.get(revisionId), poolSelector.placementNodeIds),
-        });
-        /** Use the exact row after the earlier requests changed it. */
-        const recordAgainstWorkingRows = (allocation: InventoryWorkingPolicyAllocationPlan) =>
-          recordDeficit(request, allocation,
-            /** Look up the settlement row in the current ordered view. */
-            (id) => currentRows.get(id),
-          );
-        // An optional axis can already be present at the destination even when the request reports only primary.
-        const { allocation, deficit } = destination !== undefined && measuredTransferSource !== undefined
-          ? await planPolicyTransferSelection(source, { ...allocationInput, pool }, destination,
-            request.deficitPosition, recordAgainstWorkingRows, {
-              rowsById: currentRows,
-              finalAtSource: lastMeasuredTransferAtSource?.get(measuredTransferSource) === index,
-            })
-          : await selectPolicyMovement({ ...allocationInput, pool }, recordAgainstWorkingRows);
-        appendSelection(request, { allocation, deficit });
-        for (const line of allocation.lines) {
-          const id = inventoryStockPositionIdentity(line.position);
-          const row = currentRows.get(id);
-          if (row === undefined) throw new Error(`Inventory policy allocation lost position '${id}'.`);
-          changed.set(id, debitPolicyBatchPosition(
-            row.position, row.position.key,
-            resolveInventoryAmount(internals.catalog, selection.item, line.amount).measurements,
-          ));
-        }
-        if (deficit !== undefined) {
-          const position = deficit.evidence.position;
-          const id = inventoryStockPositionIdentity(position);
-          const prior = changed.get(id) ?? currentRows.get(id)?.position ?? await source.position(id);
-          const measurements = resolveInventoryAmount(internals.catalog, selection.item, deficit.evidence.amount).measurements;
-          // An unwitnessed debit may leave positive stock with its original FIFO and expiry facts.
-          const debited = debitPolicyBatchPosition(prior, position, measurements);
-          changed.set(id, debited);
-          let revisionDeficits = addedDeficits.get(revisionId);
-          const existingDeficit = revisionDeficits?.all.get(id);
-          if (prior === undefined || existingDeficit !== undefined) {
-            if (revisionDeficits === undefined) {
-              revisionDeficits = { all: new Map(), byPlacement: new Map() };
-              addedDeficits.set(revisionId, revisionDeficits);
-            }
-            const nodeId = position.placementNodeId;
-            const deficitRow: PolicyBatchDeficitRow = {
-              /** Current signed balance after this request. */
-              position: debited,
-              /** The first request captures ancestry for admission to later pools. */
-              ancestry: existingDeficit?.ancestry ?? (nodeId === undefined ? [] : await source.ancestry(nodeId)),
-            };
-            revisionDeficits.all.set(id, deficitRow);
-            if (nodeId !== undefined) {
-              let placementDeficits = revisionDeficits.byPlacement.get(nodeId);
-              if (placementDeficits === undefined) {
-                placementDeficits = new Map();
-                revisionDeficits.byPlacement.set(nodeId, placementDeficits);
+        for (const [index, { request, selection, poolSelector, poolId, measuredTransferSource }] of preparedRequests.entries()) {
+          const allocationInput = {
+            catalog: internals.catalog,
+            selection, amount: request.amount, method: request.method,
+            allowMeasuredShortfall: internals.deficitPolicy === InventoryDeficitPolicy.Record,
+            atEpochMs: input.occurredAtEpochMs,
+            reservationAtEpochMs: recordedAtEpochMs,
+            ...(request.allowExpiredLots === undefined ? {} : { allowExpiredLots: request.allowExpiredLots }),
+          };
+          const revisionId = selection.item.revisionId;
+          // A different revision cannot debit or settle this request's exact rows.
+          if (destination !== undefined && transferRequestCounts?.get(revisionId) === 1) {
+            const pool = await source.pool(selection);
+            const result = await planPolicyTransferSelection(source, { ...allocationInput, pool }, destination,
+              request.deficitPosition,
+              /** Settle a shortage against the same published pool as the witnesses. */
+              (allocation) => recordDeficit(request, allocation,
+                /** Recover the settlement identity only when the report leaves a shortage. */
+                (id) => policySettlementRowInPool(pool, id)
+              )
+            );
+            appendSelection(request, result);
+            continue;
+          }
+          const lastUse = lastRequestIndexByPool.get(poolId) === index;
+          let initialPool = pools.get(poolId);
+          if (initialPool === undefined) {
+            const pool = await source.pool(selection);
+            const rowsById = new Map<string, InventoryPolicyWorkingRow>();
+            for (const row of pool.positions) rowsById.set(inventoryStockPositionIdentity(row.position.key), row);
+            initialPool = { pool, rowsById };
+            if (!lastUse) pools.set(poolId, initialPool);
+          } else if (lastUse) {
+            pools.delete(poolId);
+          }
+          const { pool, rowsById: currentRows } = policyPoolAfterPriorRequests({
+            published: initialPool, changed, selector: poolSelector,
+            addedDeficits: policyBatchDeficitCandidates(addedDeficits.get(revisionId), poolSelector.placementNodeIds),
+          });
+          /** Use the exact row after the earlier requests changed it. */
+          const recordAgainstWorkingRows = (allocation: InventoryWorkingPolicyAllocationPlan) =>
+            recordDeficit(request, allocation,
+              /** Look up the settlement row in the current ordered view. */
+              (id) => currentRows.get(id),
+            );
+          // An optional axis can already be present at the destination even when the request reports only primary.
+          const { allocation, deficit } = destination !== undefined && measuredTransferSource !== undefined
+            ? await planPolicyTransferSelection(source, { ...allocationInput, pool }, destination,
+              request.deficitPosition, recordAgainstWorkingRows, {
+                rowsById: currentRows,
+                readPublishedBalance: readBatchDestinationBalance,
+                ...(retry?.requestIndex === index ? { retry } : {}),
+                finalAtSource: lastMeasuredTransferAtSource?.get(measuredTransferSource) === index,
+              })
+            : await selectPolicyMovement({ ...allocationInput, pool }, recordAgainstWorkingRows);
+          appendSelection(request, { allocation, deficit });
+          for (const line of allocation.lines) {
+            const id = inventoryStockPositionIdentity(line.position);
+            const row = currentRows.get(id);
+            if (row === undefined) throw new Error(`Inventory policy allocation lost position '${id}'.`);
+            changed.set(id, debitPolicyBatchPosition(
+              row.position, row.position.key,
+              resolveInventoryAmount(internals.catalog, selection.item, line.amount).measurements,
+            ));
+          }
+          if (deficit !== undefined) {
+            const position = deficit.evidence.position;
+            const id = inventoryStockPositionIdentity(position);
+            const prior = changed.get(id) ?? currentRows.get(id)?.position ?? await source.position(id);
+            const measurements = resolveInventoryAmount(internals.catalog, selection.item, deficit.evidence.amount).measurements;
+            // An unwitnessed debit may leave positive stock with its original FIFO and expiry facts.
+            const debited = debitPolicyBatchPosition(prior, position, measurements);
+            changed.set(id, debited);
+            let revisionDeficits = addedDeficits.get(revisionId);
+            const existingDeficit = revisionDeficits?.all.get(id);
+            if (prior === undefined || existingDeficit !== undefined) {
+              if (revisionDeficits === undefined) {
+                revisionDeficits = { all: new Map(), byPlacement: new Map() };
+                addedDeficits.set(revisionId, revisionDeficits);
               }
-              placementDeficits.set(id, deficitRow);
+              const nodeId = position.placementNodeId;
+              const deficitRow: PolicyBatchDeficitRow = {
+                /** Current signed balance after this request. */
+                position: debited,
+                /** The first request captures ancestry for admission to later pools. */
+                ancestry: existingDeficit?.ancestry ?? (nodeId === undefined ? [] : await source.ancestry(nodeId)),
+              };
+              revisionDeficits.all.set(id, deficitRow);
+              if (nodeId !== undefined) {
+                let placementDeficits = revisionDeficits.byPlacement.get(nodeId);
+                if (placementDeficits === undefined) {
+                  placementDeficits = new Map();
+                  revisionDeficits.byPlacement.set(nodeId, placementDeficits);
+                }
+                placementDeficits.set(id, deficitRow);
+              }
             }
           }
         }
+        const event = createPolicyBatchMovementEvent(
+          internals.catalog, kind, input, allocations, selectedLines, deficitLines, toPlacementNodeId
+        );
+        return { event, allocations };
       }
-      return createPolicyBatchMovementEvent(
-        internals.catalog, kind, input, allocations, selectedLines, deficitLines, toPlacementNodeId
-      );
+      const first = await planRequests();
+      if (!hasRepeatedMeasuredTransfer || destination === undefined || transferRequestCounts === undefined) {
+        return first.event;
+      }
+      const retry = await findPolicyBatchDestinationRetry({
+        catalog: internals.catalog, destination, transferRequestCounts, first, readBatchDestinationBalance,
+      });
+      return retry === undefined ? first.event : (await planRequests(retry)).event;
     },
   });
   const allocations = inventoryPolicyBatchAllocationsFromEvent(
@@ -4755,6 +4785,81 @@ async function commitInventoryPolicyBatch(
     allocations,
     allocationGroups: inventoryPolicyBatchAllocationGroups(allocations),
   };
+}
+
+/** An exact credit the planner can reconsider after checking the combined destination. */
+interface PolicyBatchDestinationRetry {
+  /** One witnessed request that contributed to the failed destination credit. */
+  readonly requestIndex: number;
+  /** Full position identity after moving to the batch's common destination. */
+  readonly positionId: string;
+  /** Published balance and the exact credits from the other requests. */
+  readonly retainedBalance: InventoryMeasurementVector;
+}
+
+/** Plan and per-request evidence from one pass over the ordered batch. */
+interface PolicyBatchMovementPlan {
+  /** Complete atomic draft with merged exact signed stock effects. */
+  readonly event: InventoryEventDraft;
+  /** Each request's witnessed lines and any genuine remainder. */
+  readonly allocations: readonly InventoryOncePolicyBatchAllocation[];
+}
+
+/** Inputs for locating an unstorable grouped credit in a measured transfer. */
+interface FindPolicyBatchDestinationRetryInput {
+  /** Retained item and amount rules for the contributing request. */
+  readonly catalog: InventoryCatalog;
+  /** Shared destination used by the first event draft. */
+  readonly destination: string;
+  /** Number of ordered requests sharing each immutable item revision. */
+  readonly transferRequestCounts: ReadonlyMap<string, number>;
+  /** First ordered plan, including the exact publication effects. */
+  readonly first: PolicyBatchMovementPlan;
+  /** Read one published destination balance within the same revision fence. */
+  readonly readBatchDestinationBalance: (id: string) => Promise<InventoryMeasurementVector | undefined>;
+}
+
+/** Use the final grouped effects before reconsidering one witnessed request. */
+async function findPolicyBatchDestinationRetry({
+  catalog, destination, transferRequestCounts, first, readBatchDestinationBalance,
+}: FindPolicyBatchDestinationRetryInput): Promise<PolicyBatchDestinationRetry | undefined> {
+  for (const effect of first.event.stockEffects) {
+    const { position, measurementsDelta } = effect;
+    if (position.placementNodeId !== destination || (transferRequestCounts.get(position.itemRevisionId) ?? 0) < 2) continue;
+    const item = catalog.itemRevision(position.itemRevisionId);
+    if (item.independentAxes.length === 0) continue;
+    const positionId = inventoryStockPositionIdentity(position);
+    const balance = await readBatchDestinationBalance(positionId);
+    if (balance === undefined || inventoryDestinationBalanceIsStorable(balance, measurementsDelta)) continue;
+    // Prefer changing the last witness for this row, leaving earlier choices intact.
+    for (let requestIndex = first.allocations.length - 1; requestIndex >= 0; requestIndex -= 1) {
+      const { lines, deficit } = first.allocations[requestIndex]!;
+      const line = lines.find(
+        /** Match the actual destination including lot, owner and every other exact dimension. */
+        ({ position: from }) => inventoryStockPositionIdentity({ ...from, placementNodeId: destination }) === positionId
+      );
+      if (line === undefined) continue;
+      const totals = inventoryMeasurementTotalsFromVector(balance);
+      addInventoryMeasurementTotals(totals, measurementsDelta);
+      addInventoryMeasurementTotals(totals, resolveInventoryAmount(catalog, item, line.amount).measurements, -1n);
+      if (deficit !== undefined &&
+          inventoryStockPositionIdentity({ ...deficit.position, placementNodeId: destination }) === positionId) {
+        addInventoryMeasurementTotals(totals, resolveInventoryAmount(catalog, item, deficit.amount).measurements, -1n);
+      }
+      try {
+        const retainedBalance = materializeInventoryMeasurementTotals(totals, measurementsDelta.primary.axisId);
+        // Only retry where leaving the row to the other requests is itself a legal choice.
+        if (inventoryMeasurementsConflictingAxis(retainedBalance) === undefined) {
+          return { requestIndex, positionId, retainedBalance };
+        }
+      } catch (error) {
+        if (!(error instanceof InventoryQuantityRepresentationError)) throw error;
+      }
+      return undefined;
+    }
+    return undefined;
+  }
+  return undefined;
 }
 
 /** Validate batch intent and report whether any request names a deficit position. */
@@ -5702,6 +5807,10 @@ interface PolicyBatchTransferSelection {
   readonly rowsById: ReadonlyMap<string, InventoryPolicyWorkingRow>;
   /** Whether this is the last request for this revision at the same direct source. */
   readonly finalAtSource: boolean;
+  /** Reuse exact published balance reads across the same ordered batch. */
+  readonly readPublishedBalance: (id: string) => Promise<InventoryMeasurementVector | undefined>;
+  /** A failed grouped destination and the exact balance retained by other requests there. */
+  readonly retry?: PolicyBatchDestinationRetry;
 }
 
 /** Select a transfer against destination credits that are final before building one event. */
@@ -5722,6 +5831,15 @@ async function planPolicyTransferSelection(
   let hasBalance = false;
   /** Direct transfer keeps the exact source identity except for its placement. */
   async function readDestination(from: InventoryStockPositionKey, picked?: Quantity): Promise<string | undefined> {
+    // The final draft will include all credits to a shared unlabelled row.
+    if (batch !== undefined && batch.retry === undefined && from.lotId === undefined) return undefined;
+    const intoId = inventoryStockPositionIdentity({ ...from, placementNodeId: toPlacementNodeId });
+    if (batch?.retry?.positionId === intoId) {
+      balances.set(intoId, batch.retry.retainedBalance);
+      finalBatchCredits?.set(intoId, null);
+      hasBalance = true;
+      return intoId;
+    }
     let wholePrimary: Quantity | null | undefined;
     if (batch !== undefined) {
       // A different witnessed route cannot merge into this one, and an unwitnessed arrival cannot carry a lot.
@@ -5731,9 +5849,9 @@ async function planPolicyTransferSelection(
       wholePrimary = batch.finalAtSource ? null : row.measurements.primary.quantity;
       if (wholePrimary !== null && picked !== undefined && compareQuantity(picked, wholePrimary) !== 0) return undefined;
     }
-    const intoId = inventoryStockPositionIdentity({ ...from, placementNodeId: toPlacementNodeId });
     if (!balances.has(intoId)) {
-      const balance = (await source.position(intoId))?.measurements;
+      const balance = batch === undefined
+        ? (await source.position(intoId))?.measurements : await batch.readPublishedBalance(intoId);
       balances.set(intoId, balance);
       hasBalance ||= balance !== undefined;
     }
@@ -5742,9 +5860,15 @@ async function planPolicyTransferSelection(
   }
   for (const line of first.allocation.lines) await readDestination(line.position, line.allocatedPrimary);
   // Shared-revision requests can settle the same unlabelled row together later in this event.
-  const unwitnessed = batch === undefined ? first.deficit?.evidence : undefined;
+  const unwitnessed = first.deficit?.evidence;
+  /** Read an unwitnessed arrival only when its final balance is part of this trial. */
+  async function readRemainderDestination(from: InventoryStockPositionKey): Promise<string | undefined> {
+    if (batch !== undefined && (batch.retry === undefined || batch.retry.positionId !==
+        inventoryStockPositionIdentity({ ...from, placementNodeId: toPlacementNodeId }))) return undefined;
+    return readDestination(from);
+  }
   /** The same arrival also applies if the retry first needs an unwitnessed remainder. */
-  let unwitnessedPositionId = unwitnessed === undefined ? undefined : await readDestination(unwitnessed.position);
+  let unwitnessedPositionId = unwitnessed === undefined ? undefined : await readRemainderDestination(unwitnessed.position);
   if (!hasBalance) return first;
   const transferDestinations = {
     /** Every witness and the unwitnessed part use the same destination placement. */
@@ -5758,13 +5882,14 @@ async function planPolicyTransferSelection(
   if (inventoryPolicyTransferTrialFits({
     catalog, item, report: first.allocation.requestedMeasurements, lines: first.allocation.lines,
     destinations: transferDestinations,
-    ...(unwitnessed === undefined ? {} : {
+    ...(unwitnessed === undefined || unwitnessedPositionId === undefined ? {} : {
       /** Use the recorded amount even when the original request did not specify every axis. */
       reportedRemainder: resolveInventoryAmount(catalog, item, unwitnessed.amount).measurements,
     }),
   })) return first;
 
-  if (batch === undefined && unwitnessedPositionId === undefined && input.allowMeasuredShortfall && input.amount.independent.length > 0) {
+  if (unwitnessedPositionId === undefined && input.allowMeasuredShortfall &&
+      (batch?.retry !== undefined || (batch === undefined && input.amount.independent.length > 0))) {
     const packagingRevisionId = input.amount.kind === InventoryAmountKind.Package ? input.amount.packagingRevisionId : undefined;
     const position = policyDeficitPositionKey({
       explicit: deficitPosition, selector: first.allocation.selector, item, packagingRevisionId, unwitnessed: true,
@@ -5773,7 +5898,7 @@ async function planPolicyTransferSelection(
     // Only a bucket inside that same settlement scope can supply an arrival to this retry.
     const { withinPlacementNodeIds: _within, ...direct } = policyDeficitSettlementSelector(first.allocation.selector);
     if (typeof position !== "string" && inventoryStockPositionMatchesNormalizedSelector(position, direct)) {
-      const id = await readDestination(position);
+      const id = await readRemainderDestination(position);
       if (id !== undefined && balances.get(id) !== undefined) unwitnessedPositionId = id;
     }
   }
@@ -5810,8 +5935,9 @@ function planInventoryAllocationForRecording(
     try {
       preferred = planWorkingInventoryAllocation({ ...input, recordingAttempt: "prefer-unheld" });
     } catch (error) {
-      if (!(error instanceof InventoryExactAllocationLimitError)) throw error;
-      // An exhausted preference search says nothing about the full physical pool.
+      if (!(error instanceof InventoryExactAllocationLimitError) &&
+          !(input.transferDestinations !== undefined && error instanceof InventoryPolicyTrialUnstorableError)) throw error;
+      // A preferred-pool limit or destination rejection says nothing about the full physical pool.
     }
   }
   const measured = input.amount.independent.length !== 0;

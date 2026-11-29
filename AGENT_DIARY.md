@@ -2371,3 +2371,7 @@ Public allocator predicates see only picks that respect the candidate's physical
 An ordinary fact after the requested same-time anchor cannot fund the assertion through an intervening anchor chain if it touches the assertion's resources. Earlier funding and disjoint prerequisites retain their caller order. A wider guard over disjoint ordinary anchors also rejected a legal transfer-first bundle and was set aside.
 
 Fungibility transfer preview uses the same stock placement admission as projection and publication because every pool member would post at the shared destination.
+
+### 2026-11-29 — Combined destination credits in measured batches
+
+A measured batch can settle a destination with several witnessed credits and a genuine unlabelled remainder. The ordered planner checks the draft's final exact arrivals against the published balances at the same fence. A coherent draft retains its selected lines. When one combined arrival cannot be stored, the existing picker can reselect the last witnessed contributor against the credits already supplied by the other requests. This keeps the existing provenance collision rule and uses at most one fresh ordered pass before publication. A preferred pool with no storable destination witness can still use the normal held-stock fallback, retaining the shortage on that claim.

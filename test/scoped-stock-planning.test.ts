@@ -490,6 +490,85 @@ describe("indexed stock planning and availability", () => {
   });
 
   it.each([false, true].flatMap(
+    /** Exercise signed arrival selection through both storage routes. */
+    (canonical) => ["shared-route", "held-alternative", "unlabelled", "shared-lot-owners"].map(
+      /** Vary which exact dimensions distinguish the legal alternative. */
+      (scenario) => ({ canonical, scenario })
+    )
+  ))("uses grouped destination credits before accepting measured batch picks ($scenario, canonical=$canonical)", async ({
+    canonical, scenario,
+  }) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+    const catalog = measuredItemCatalog("pieces", InventoryMeasurementRequirement.Optional);
+    const inventory = createTestInventory(storage, catalog, clockAt(time3), InventoryDeficitPolicy.Record);
+    const olderIdentity = scenario === "shared-lot-owners"
+      ? { lotId: "shared", ownerId: "first-owner" }
+      : scenario === "unlabelled" ? {} : { lotId: "older" };
+    const cleanIdentity = scenario === "shared-lot-owners"
+      ? { lotId: "shared", ownerId: "second-owner" } : { lotId: "clean" };
+    const source = { itemId: "measured", placementNodeId: "source" };
+    const destination = { itemId: "measured", placementNodeId: "destination" };
+    await inventory.stock.issue({
+      operationId: "destination-debt", occurredAtEpochMs: time0, from: { ...destination, ...olderIdentity },
+      amount: measuredStockAmount("2", "piece", [{ axisId: "weight", value: "3", unit: "kg" }]),
+    });
+    await inventory.stock.receive({
+      operationId: "receive-old", occurredAtEpochMs: time0, to: { ...source, ...olderIdentity }, amount: stockAmount("4", "piece"),
+    });
+    await inventory.stock.receive({
+      operationId: "receive-clean", occurredAtEpochMs: time1, to: { ...source, ...cleanIdentity }, amount: stockAmount("4", "piece"),
+    });
+    if (scenario === "held-alternative") {
+      const held = parseQuantity("4", "piece");
+      await inventory.reservations.reserve({
+        operationId: "reserve-clean", reservationId: "claim", createdAtEpochMs: time1 + 1, itemRevisionId: "measured-v1",
+        selector: { itemId: source.itemId, placementNodeIds: ["source"], lotIds: ["clean"] }, requested: held,
+      });
+      await inventory.reservations.allocate({
+        operationId: "bind-clean", reservationId: "claim", occurredAtEpochMs: time1 + 2,
+        allocations: [{ position: { ...source, ...cleanIdentity, itemRevisionId: "measured-v1" }, quantity: held }],
+      });
+    }
+    const splitRequests = scenario === "shared-route" || scenario === "held-alternative";
+    const selector = inventoryStockSelector("measured", { placementNodeIds: ["source"] });
+    const follower = scenario === "shared-lot-owners"
+      ? { ...selector, owner: { kind: InventoryOptionalIdentityConstraintKind.Allowed, valueIds: ["second-owner"] } }
+      : scenario === "unlabelled" ? { ...selector, lotIds: ["clean"] } : selector;
+    const command = {
+      operationId: "move", occurredAtEpochMs: time2, toPlacementNodeId: "destination",
+      requests: [
+        { requestId: "first", selector, method: InventoryAllocationMethod.Fifo,
+          amount: stockAmount(splitRequests ? "1" : "2", "piece") },
+        { requestId: "following", selector: follower, method: InventoryAllocationMethod.Fifo, amount: stockAmount("1", "piece") },
+      ],
+    };
+    const readWorld = vi.spyOn(backing, "readWorld");
+    const moved = await inventory.stock.transferManyByPolicy(command);
+    const firstPositions = moved.allocations[0]?.lines.map(({ position }) => [position.lotId, position.ownerId]);
+    const old = [olderIdentity.lotId, olderIdentity.ownerId];
+    const clean = [cleanIdentity.lotId, cleanIdentity.ownerId];
+    expect(firstPositions).toEqual(splitRequests ? [old] : [old, clean]);
+    expect(moved.allocations[1]?.lines.map(({ position }) => [position.lotId, position.ownerId])).toEqual([clean]);
+    expect(moved.event.positiveLayerProvenanceTransfers).toHaveLength(2);
+    expect(moved.event.unwitnessedStockMovements).toBeUndefined();
+    expect(await inventory.stock.transferManyByPolicy(command)).toEqual({ ...moved, replayed: true });
+    if (!canonical) expect(readWorld).not.toHaveBeenCalled();
+    if (scenario === "held-alternative") {
+      const claim = await inventory.read.reservation("claim");
+      expect(claim?.allocations[0]?.quantity).toEqual(parseQuantity("4", "piece"));
+      expect((await inventory.read.reservationFeasibility()).groups[0]?.shortage).toEqual(parseQuantity("1", "piece"));
+    }
+    const positions = await inventory.read.positions({ itemId: "measured", placementNodeIds: ["destination"] });
+    const remainingDebt = positions.find(({ key }) =>
+      key.lotId === olderIdentity.lotId && key.ownerId === olderIdentity.ownerId);
+    expect(remainingDebt?.measurements).toEqual({
+      primary: { axisId: "pieces", quantity: parseQuantity("-1", "piece") },
+      independent: [{ axisId: "weight", quantity: parseQuantity("-3", "kg") }],
+    });
+  });
+
+  it.each([false, true].flatMap(
     /** Check direct and ordered transfers through both storage routes. */
     (canonical) => ["later lot", "earlier lot", "explicit bucket in batch", "complete", "unused bucket", "impossible"].map(
       /** Vary which exact arrival can settle the same reported movement. */
