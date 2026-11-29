@@ -1167,7 +1167,7 @@ describe("generic placement topology", () => {
     [InventoryDeficitPolicy.Record, true],
     [InventoryDeficitPolicy.Reject, false],
     [InventoryDeficitPolicy.Reject, true],
-  ] as const)("records reserved subtree contents like exact stock (policy: %s, canonical: %s)", async (policy, canonical) => {
+  ] as const)("records reserved subtree contents like exact stock (policy: %s, staged fixture: %s)", async (policy, stagedFixture) => {
     for (const [verb, kind] of [
       ["issue", InventoryEventKind.Issue],
       ["scrap", InventoryEventKind.Scrap],
@@ -1176,8 +1176,8 @@ describe("generic placement topology", () => {
     ] as const) {
       /** Run an equivalent physical action with either an exact position or its ancestor. */
       async function recordContents(subtree: boolean) {
-        // A failpoint routes reference writes through the canonical staged coordinator.
-        const storage = createInMemoryInventoryDurableStorage(canonical ? { failpoint: () => undefined } : {});
+        // Subtree verbs always use the coordinator; this failpoint also routes exact writes through its staged path.
+        const storage = createInMemoryInventoryDurableStorage(stagedFixture ? { failpoint: () => undefined } : {});
         const inventory = createTestInventory(storage, undefined, clockAt(time3), policy);
         const amount = stockAmount("2", "piece");
         const quantity = parseQuantity("2", "piece");

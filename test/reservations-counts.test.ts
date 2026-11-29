@@ -204,9 +204,11 @@ describe("broad reservations and physical truth", () => {
       const selector = { itemId: "item-a", placementNodeIds: ["b"] };
       const [row] = await inventory.read.positions(selector);
       if (row === undefined) throw new Error("Expected the historical receipt at B.");
+      const measurements = { primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") }, independent: [] };
+      expect(row.measurements).toEqual(measurements);
       await inventory.counts.start({ operationId: "start", countId: "cut", selector, startedAtEpochMs: time0 + cut });
       await inventory.counts.observe({ operationId: "observe", countId: "cut", observedAtEpochMs: time0 + cut,
-        observations: !earlier && cut === 20 ? [] : [{ position: row.key, measurements: row.measurements }] });
+        observations: !earlier && cut === 20 ? [] : [{ position: row.key, measurements }] });
       expect((await inventory.counts.reconcile({ operationId: "reconcile", countId: "cut", completedAtEpochMs: time3 })).event).toBeUndefined();
       expect(root.event.occurredAtEpochMs).toBe(time0 + (earlier ? 30 : 10));
       expect(repair.event.historicalRepair?.assertions[0]?.event.occurredAtEpochMs).toBe(time0 + 15);
@@ -354,15 +356,17 @@ describe("broad reservations and physical truth", () => {
   });
 
   it.each([
-    { canonical: false, loose: false, demand: "59", requested: "119", fulfillable: "87", shortage: "32" },
-    { canonical: true, loose: false, demand: "59", requested: "119", fulfillable: "87", shortage: "32" },
-    { canonical: false, loose: false, demand: "60", requested: "120", fulfillable: "90", shortage: "30" },
-    { canonical: true, loose: false, demand: "60", requested: "120", fulfillable: "90", shortage: "30" },
-    { canonical: false, loose: true, demand: "59", requested: "119", fulfillable: "88", shortage: "31" },
-    { canonical: true, loose: true, demand: "59", requested: "119", fulfillable: "88", shortage: "31" },
-    { canonical: false, loose: true, demand: "60", requested: "120", fulfillable: "90", shortage: "30" },
-    { canonical: true, loose: true, demand: "60", requested: "120", fulfillable: "90", shortage: "30" },
-  ])("bounds overlapping catch-weight draws after an alternate lot is issued ($canonical, $demand kg, loose=$loose)", async ({ canonical, loose, demand, requested, fulfillable, shortage }) => {
+    { canonical: false, loose: false, mixed: false, demand: "59", requested: "119", fulfillable: "87", shortage: "32" },
+    { canonical: true, loose: false, mixed: false, demand: "59", requested: "119", fulfillable: "87", shortage: "32" },
+    { canonical: false, loose: false, mixed: false, demand: "60", requested: "120", fulfillable: "90", shortage: "30" },
+    { canonical: true, loose: false, mixed: false, demand: "60", requested: "120", fulfillable: "90", shortage: "30" },
+    { canonical: false, loose: true, mixed: false, demand: "59", requested: "119", fulfillable: "88", shortage: "31" },
+    { canonical: true, loose: true, mixed: false, demand: "59", requested: "119", fulfillable: "88", shortage: "31" },
+    { canonical: false, loose: true, mixed: false, demand: "60", requested: "120", fulfillable: "90", shortage: "30" },
+    { canonical: true, loose: true, mixed: false, demand: "60", requested: "120", fulfillable: "90", shortage: "30" },
+    { canonical: false, loose: false, mixed: true, demand: "59", requested: "119", fulfillable: "88", shortage: "31" },
+    { canonical: true, loose: false, mixed: true, demand: "59", requested: "119", fulfillable: "88", shortage: "31" },
+  ])("bounds overlapping catch-weight draws after an alternate lot is issued ($canonical, $demand kg, loose=$loose, mixed=$mixed)", async ({ canonical, loose, mixed, demand, requested, fulfillable, shortage }) => {
     const { item, box } = createCatchWeightBox();
     const catalog = defineInventoryCatalog({
       itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId }, packagingRevisions: [box],
@@ -395,7 +399,8 @@ describe("broad reservations and physical truth", () => {
     });
     for (const lotId of lots) {
       await inventory.stock.receive({
-        operationId: `replenish-${lotId}`, occurredAtEpochMs: time2, to: { ...storedBox, lotId }, amount: measured,
+        operationId: `replenish-${lotId}`, occurredAtEpochMs: time2, to: { ...storedBox, lotId },
+        amount: mixed && lotId === lots[0] ? packageAmount(1, box.revisionId, [{ axisId: "weight", value: "4", unit: "kg" }]) : measured,
       });
     }
     if (loose) {
@@ -407,8 +412,7 @@ describe("broad reservations and physical truth", () => {
     }
     expect((await inventory.read.reservationFeasibility()).status).toBe(InventoryReservationFeasibilityStatus.Feasible);
     await inventory.stock.issue({ operationId: "issue-alternate", occurredAtEpochMs: time3, from: alternate, amount: alternateAmount });
-    // Each whole 6 kg draw displaces one frozen 3 kg claim; one loose kg cannot make a tenth draw fit 59 kg.
-    // At 60 kg the best whole-row selection already fills the broad request, leaving the loose kg unused.
+    // Whole draws replace frozen 3 kg claims; loose capacity and the one heavier row have authored exact expectations.
     expect((await inventory.read.reservationFeasibility()).groups[0]).toMatchObject({
       requested: parseQuantity(requested, "kg"), fulfillable: parseQuantity(fulfillable, "kg"), shortage: parseQuantity(shortage, "kg"),
     });

@@ -681,17 +681,10 @@ function planInventoryFungibilityAllocationWithHolds({
     incrementBlockage = (incrementBlockedStock || allocated.incrementBlockedStock || discardedIncrementCapacity) &&
       !allocated.allocationConstraintBlockedStock &&
       fungibilityRawCapacityCoversRequest(requested, memberStock);
-    if (incrementBlockage && simulatesDestination) {
-      // Reuse the advisory projection trial: even a relaxed pick must admit the destination.
-      incrementBlockage = relaxedCapacityImprovesFungibilityPlan({
-        requested, method, atEpochMs, memberStock, candidates, allocations: allocated.allocations,
-        hasShortfall: true, acceptAllocations: createAcceptAllocations(true), canRelaxPhysicalIncrement,
-      });
-    }
   } else if (!recording) {
     const completedDiagnostic = {
       requested, method, atEpochMs, memberStock, candidates,
-      allocations: allocated.allocations, hasShortfall: false, acceptAllocations,
+      allocations: allocated.allocations, acceptAllocations,
     };
     /** A full-capacity indivisible row can still force the legal pick to a later row. */
     const lastAllocation = allocated.allocations.at(-1);
@@ -707,7 +700,7 @@ function planInventoryFungibilityAllocationWithHolds({
         ...completedDiagnostic,
         acceptAllocations: createAcceptAllocations(true),
         canRelaxPhysicalIncrement,
-        requireSkippedWholeRow: !incrementBlockedStock,
+        requireUnusedWholeCapacity: !incrementBlockedStock,
       }));
   }
   return {
@@ -743,35 +736,33 @@ interface FungibilityIncrementDiagnosticInput {
   readonly memberStock: readonly FungibilityMemberStock[];
   /** The original legal pool candidates. */
   readonly candidates: readonly InventoryWorkingAllocationCandidate[];
-  /** The actual legal allocation, possibly incomplete. */
+  /** The actual complete legal allocation. */
   readonly allocations: readonly InventoryAllocation[];
-  /** An incomplete plan needs complete fulfillment; a complete plan needs an earlier policy pick. */
-  readonly hasShortfall: boolean;
   /** Trial predicate preserving every constraint except the one this counterfactual relaxes. */
   readonly acceptAllocations: (allocations: readonly InventoryAllocation[]) => boolean;
   /** Which rows may relax physical increments without invalidating claim evidence. */
   readonly canRelaxPhysicalIncrement?: (position: InventoryStockPositionKey) => boolean;
-  /** A complete pick with no discarded capacity needs a provably skipped whole candidate. */
-  readonly requireSkippedWholeRow?: boolean;
+  /** Preserve full picks when testing whether unused whole-row capacity displaced an earlier choice. */
+  readonly requireUnusedWholeCapacity?: boolean;
 }
 
-/** Prove that relaxing an increment completes the request or improves a complete policy pick. */
+/** Check whether relaxing increments improves an already complete policy pick. */
 function relaxedCapacityImprovesFungibilityPlan({
   requested, method, atEpochMs, memberStock, candidates, allocations, acceptAllocations,
-  hasShortfall, canRelaxPhysicalIncrement, requireSkippedWholeRow = false,
+  canRelaxPhysicalIncrement, requireUnusedWholeCapacity = false,
 }: FungibilityIncrementDiagnosticInput): boolean {
   const last = allocations.at(-1);
-  if (last === undefined && !hasShortfall) return false;
+  if (last === undefined) return false;
   /** Candidate capacity after relaxing the selected increment, keyed by exact position reference. */
   const rawByPosition = new Map<InventoryStockPositionKey, InventoryWorkingAllocationCandidate>();
   for (const candidate of candidates) rawByPosition.set(candidate.position, candidate);
-  const lastCandidate = last === undefined ? undefined : rawByPosition.get(last.position);
-  if (lastCandidate === undefined && !hasShortfall) return false;
-  /** Preserve the actual picks while relaxing only omitted whole rows in the complete-plan check. */
-  const pickedPositions = requireSkippedWholeRow
-    ? new Set(allocations.map(
-        /** Match the chosen positions to the original candidate objects. */
-        (allocation) => allocation.position
+  const lastCandidate = rawByPosition.get(last.position);
+  if (lastCandidate === undefined) return false;
+  /** A partly used row may grow; exhausting a chosen row leaves no capacity to displace later picks. */
+  const pickedQuantities = requireUnusedWholeCapacity
+    ? new Map<InventoryStockPositionKey, Quantity>(allocations.map(
+        /** Preserve each original chosen amount while evaluating remaining whole-row capacity. */
+        (allocation) => [allocation.position, allocation.quantity]
       ))
     : undefined;
   /** Whether an eligible row can add capacity needed by the diagnostic. */
@@ -779,15 +770,18 @@ function relaxedCapacityImprovesFungibilityPlan({
   for (const { member, candidates: sources } of memberStock) {
     for (const source of sources) {
       const legal = rawByPosition.get(source.position);
-      if (pickedPositions !== undefined && (legal === undefined || source.allocationIncrement === undefined ||
-          pickedPositions.has(source.position))) continue;
+      if (pickedQuantities !== undefined) {
+        const picked = pickedQuantities.get(source.position);
+        if (legal === undefined || source.allocationIncrement === undefined ||
+            (picked !== undefined && compareWorkingQuantities(picked, legal.available) >= 0)) continue;
+      }
       // Keep the legal choice without enumerating fractions the existing claim trial cannot use.
       if (canRelaxPhysicalIncrement !== undefined && !canRelaxPhysicalIncrement(source.position)) continue;
       const relaxPhysicalIncrement = canRelaxPhysicalIncrement !== undefined;
       const raw = representableFungibilityDiagnosticCandidate(source, member, relaxPhysicalIncrement);
       if (raw === undefined) continue;
       rawByPosition.set(source.position, raw);
-      if ((hasShortfall || (lastCandidate !== undefined && compareWorkingAllocationCandidates(raw, lastCandidate, method) <= 0)) &&
+      if (compareWorkingAllocationCandidates(raw, lastCandidate, method) <= 0 &&
           (legal === undefined || compareWorkingQuantities(raw.available, legal.available) > 0 ||
            (relaxPhysicalIncrement && source.allocationIncrement !== undefined))) capacityRelaxed = true;
     }
@@ -800,7 +794,6 @@ function relaxedCapacityImprovesFungibilityPlan({
   try {
     const alternate = allocateWorkingInventory(diagnostic);
     if (alternate.shortfall.amountMinor !== 0) return false;
-    if (hasShortfall) return true;
     // Both complete plans are in policy order. The first differing pick determines their order.
     for (let index = 0; index < allocations.length; index += 1) {
       const actual = allocations[index];

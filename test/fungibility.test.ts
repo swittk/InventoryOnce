@@ -442,7 +442,7 @@ describe("derived pool summaries and exact member movements", () => {
   it.each([false, true].flatMap((canonical) =>
     [InventoryDeficitPolicy.Record, InventoryDeficitPolicy.Reject].flatMap((policy) =>
       [false, true].map((destinationDebt) => ({ canonical, policy, destinationDebt })))))(
-    "attributes a whole-row shortfall only after destination admission (canonical=$canonical, policy=$policy, debt=$destinationDebt)",
+    "reports whole-row increments alongside destination constraints (canonical=$canonical, policy=$policy, debt=$destinationDebt)",
     async ({ canonical, policy, destinationDebt }) => {
       const item = defineInventoryItem({
         ...oldBrand(),
@@ -476,7 +476,8 @@ describe("derived pool summaries and exact member movements", () => {
         reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Transfer, toPlacementNodeId: "destination" } });
       expect(plan.lines).toEqual([]);
       expect(plan.shortfall).toEqual(parseQuantity("1", "equivalent"));
-      expect(plan.incrementBlockedStock).toBe(!destinationDebt || policy === InventoryDeficitPolicy.Record);
+      // This flag identifies an increment restriction without promising that it is the only constraint.
+      expect(plan.incrementBlockedStock).toBe(true);
       await expect(inventory.fungibility.transfer({ ...request, operationId: "shortfall-transfer",
         occurredAtEpochMs: time2, toPlacementNodeId: "destination" })).rejects.toThrow();
       expect(await backing.readWorld()).toEqual(before);
@@ -1168,6 +1169,82 @@ describe("derived pool summaries and exact member movements", () => {
     expect(loose.shortfall).toEqual(parseQuantity(poolQuantity === "1" ? "0" : "0.0", "equivalent"));
   });
 
+
+  it.each([false, true].flatMap((canonical) => [false, true].map((transfer) => ({ canonical, transfer }))))(
+    "diagnoses a partly used earlier package row (canonical=$canonical, transfer=$transfer)", async ({ canonical, transfer }) => {
+      const older = oldBrand();
+      const newer = newBrand();
+      const pack = defineScalarInventoryPackaging({ revisionId: "two-piece", item: older, packageUnit: "pack", contains: "2" });
+      const pool = defineScalarInventoryFungibilityPool({ poolId: "partial-row", revisionId: "partial-row-v1",
+        basisUnit: "equivalent", members: [{ item: older }, { item: newer }] });
+      const catalog = defineInventoryCatalog({ itemRevisions: [older, newer],
+        activeItemRevisionIds: { [older.itemId]: older.revisionId, [newer.itemId]: newer.revisionId },
+        packagingRevisions: [pack], fungibilityRevisions: [pool], activeFungibilityRevisionIds: { [pool.poolId]: pool.revisionId } });
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createInventoryOnce({ catalog, storage: canonical ? canonicalForwardingStorage(backing) : backing, clock: clockAt(time3) });
+      await inventory.stock.receive({ operationId: "boxes", occurredAtEpochMs: time0,
+        to: { itemId: older.itemId, placementNodeId: "store", lotId: "older" }, amount: packageAmount(2, pack.revisionId) });
+      await inventory.stock.receive({ operationId: "loose", occurredAtEpochMs: time1,
+        to: { itemId: newer.itemId, placementNodeId: "store", lotId: "newer" }, amount: stockAmount("1", "piece") });
+      const request = { fungibilityRevisionId: pool.revisionId, method: InventoryAllocationMethod.Fifo,
+        scope: { placementNodeIds: ["store"] }, atEpochMs: time2,
+        ...(transfer ? { reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Transfer, toPlacementNodeId: "destination" } } : {}) };
+      const before = await backing.readWorld();
+      expect(await inventory.fungibility.plan({ ...request, requested: parseQuantity("2", "equivalent") })).toMatchObject({
+        lines: [{ amount: packageAmount(1, pack.revisionId) }], shortfall: parseQuantity("0", "equivalent"), incrementBlockedStock: false,
+      });
+      expect(await inventory.fungibility.plan({ ...request, requested: parseQuantity("3", "equivalent") })).toMatchObject({
+        lines: [{ amount: packageAmount(1, pack.revisionId) }, { amount: stockAmount("1", "piece") }],
+        shortfall: parseQuantity("0", "equivalent"), incrementBlockedStock: true,
+      });
+      expect(await backing.readWorld()).toEqual(before);
+      const command = { ...request, operationId: "move", occurredAtEpochMs: time2, requested: parseQuantity("3", "equivalent") };
+      const result = transfer ? await inventory.fungibility.transfer({ ...command, toPlacementNodeId: "destination" })
+        : await inventory.fungibility.issue(command);
+      expect(result.event.stockEffects).toHaveLength(transfer ? 4 : 2);
+      // Committed journal order follows position identity, independently of FIFO selection order.
+      for (const placementNodeId of transfer ? ["store", "destination"] : ["store"]) {
+        const sign = placementNodeId === "store" ? "-" : "";
+        expect(result.event.stockEffects).toEqual(expect.arrayContaining([
+          expect.objectContaining({ position: { itemId: older.itemId, itemRevisionId: older.revisionId,
+            placementNodeId, lotId: "older", packagingRevisionId: pack.revisionId },
+            measurementsDelta: { primary: { axisId: "pieces", quantity: parseQuantity(sign + "2", "piece") }, independent: [] } }),
+          expect.objectContaining({ position: { itemId: newer.itemId, itemRevisionId: newer.revisionId,
+            placementNodeId, lotId: "newer" },
+            measurementsDelta: { primary: { axisId: "pieces", quantity: parseQuantity(sign + "1", "piece") }, independent: [] } }),
+        ]));
+      }
+    }
+  );
+
+  it.each([false, true])("keeps serial increments in transfer shortfall advice (canonical=%s)", async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({ catalog: fungibilityCatalog(), storage: canonical ? canonicalForwardingStorage(backing) : backing,
+      clock: clockAt(time3) });
+    await inventory.stock.receive({ operationId: "serial", occurredAtEpochMs: time0,
+      to: { itemId: "old-brand", placementNodeId: "store", serialId: "S" }, amount: stockAmount("1", "piece") });
+    const request = { fungibilityRevisionId: "brand-pool-v1", method: InventoryAllocationMethod.Fifo,
+      scope: { placementNodeIds: ["store"] }, requested: parseQuantity("0.5", "dose-equivalent") };
+    const before = await backing.readWorld();
+    expect(await inventory.fungibility.plan({ ...request, atEpochMs: time2,
+      reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Transfer, toPlacementNodeId: "destination" } })).toMatchObject({
+        lines: [], shortfall: request.requested, incrementBlockedStock: true,
+      });
+    await expect(inventory.fungibility.transfer({ ...request, operationId: "half", occurredAtEpochMs: time2,
+      toPlacementNodeId: "destination" })).rejects.toThrow("exact allocation increments");
+    expect(await backing.readWorld()).toEqual(before);
+    const complete = await inventory.fungibility.transfer({ ...request, operationId: "whole", occurredAtEpochMs: time2,
+      requested: parseQuantity("1", "dose-equivalent"), toPlacementNodeId: "destination" });
+    expect(complete.event.stockEffects).toHaveLength(2);
+    for (const placementNodeId of ["store", "destination"]) {
+      expect(complete.event.stockEffects).toContainEqual(expect.objectContaining({
+        position: { itemId: "old-brand", itemRevisionId: "old-brand-v1", serialId: "S", placementNodeId },
+        measurementsDelta: { primary: { axisId: "pieces",
+          quantity: parseQuantity(placementNodeId === "store" ? "-1" : "1", "piece") }, independent: [] },
+      }));
+    }
+  });
+
   it("keeps the increment reason when an eligible box cannot supply one member pick", async () => {
     const older = oldBrand();
     const newer = newBrand();
@@ -1443,7 +1520,7 @@ describe("derived pool summaries and exact member movements", () => {
     });
   });
 
-  it("reports exact allocation increments for a loose reference with a repeating conversion", async () => {
+  it.each([false, true])("reports exact allocation increments for a loose reference with a repeating conversion (canonical=%s)", async (canonical) => {
     const material = defineScalarInventoryItem({
       itemId: "loose-material", revisionId: "loose-material-v1", axisId: "weight", unit: "kg",
     });
@@ -1459,7 +1536,8 @@ describe("derived pool summaries and exact member movements", () => {
       activeItemRevisionIds: { [material.itemId]: material.revisionId, [alternative.itemId]: alternative.revisionId },
       activeFungibilityRevisionIds: { [pool.poolId]: pool.revisionId },
     });
-    const inventory = createInventoryOnce({ catalog, storage: createInMemoryInventoryDurableStorage(), clock: clockAt(time3) });
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({ catalog, storage: canonical ? canonicalForwardingStorage(backing) : backing, clock: clockAt(time3) });
     const to = { itemId: material.itemId, placementNodeId: "store" };
     await inventory.stock.receive({ operationId: "receive-two-kg", occurredAtEpochMs: time0, to, amount: stockAmount("2", "kg") });
     const plan = { fungibilityRevisionId: pool.revisionId, method: InventoryAllocationMethod.Fifo };
@@ -1470,6 +1548,15 @@ describe("derived pool summaries and exact member movements", () => {
     await expect(inventory.fungibility.issue({
       ...plan, operationId: "issue-one-equivalent", occurredAtEpochMs: time2, requested: one,
     })).rejects.toThrow("eligible members' exact allocation increments");
+    const beforeTransfer = await backing.readWorld();
+    expect(await inventory.fungibility.plan({ ...plan, requested: one, atEpochMs: time2,
+      scope: { placementNodeIds: ["store"] },
+      reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Transfer, toPlacementNodeId: "destination" } })).toMatchObject({
+        lines: [], shortfall: one, incrementBlockedStock: true,
+      });
+    await expect(inventory.fungibility.transfer({ ...plan, operationId: "transfer-one", occurredAtEpochMs: time2,
+      requested: one, scope: { placementNodeIds: ["store"] }, toPlacementNodeId: "destination" })).rejects.toThrow("exact allocation increments");
+    expect(await backing.readWorld()).toEqual(beforeTransfer);
     await inventory.stock.receive({ operationId: "complete-reference", occurredAtEpochMs: time1, to, amount: stockAmount("1", "kg") });
     const issued = await inventory.fungibility.issue({
       ...plan, operationId: "issue-seven-equivalents", occurredAtEpochMs: time2, requested: parseQuantity("7", "equivalent"),
@@ -1549,7 +1636,7 @@ describe("derived pool summaries and exact member movements", () => {
     expect(plan.shortfall).toEqual(parseQuantity("0", "equivalent"));
   });
 
-  it("returns a complete whole-package plan without rechecking fractional package picks", async () => {
+  it("diagnoses unused older package capacity while keeping complete whole-package picks", async () => {
     const older = oldBrand();
     const newer = newBrand();
     const pack2 = defineScalarInventoryPackaging({
@@ -1590,7 +1677,8 @@ describe("derived pool summaries and exact member movements", () => {
         { amount: packageAmount(1, pack1.revisionId), memberQuantity: parseQuantity("1", "piece") },
       ]);
       expect(plan.shortfall).toEqual(parseQuantity("0.000000", "equivalent"));
-      expect(plan.incrementBlockedStock).toBe(false);
+      // The older row still holds a whole box, just as in the loose-alternative displacement case.
+      expect(plan.incrementBlockedStock).toBe(true);
       expect(packagingLookups.mock.calls.length).toBeLessThan(100);
     } finally {
       packagingLookups.mockRestore();

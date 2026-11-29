@@ -47,6 +47,87 @@ function requiredReplaySequence(sequences: ReadonlyMap<string, number>, identity
 
 describe("late historical repair", () => {
 
+  it.each([false, true].flatMap((canonical) =>
+    [InventoryDeficitPolicy.Reject, InventoryDeficitPolicy.Record].flatMap((policy) =>
+      [25, 30, 40].map((cut) => ({ canonical, policy, cut })))))(
+    "orders delayed assertions before later facts retained ahead of their anchor (canonical=$canonical, policy=$policy, cut=$cut)",
+    async ({ canonical, policy, cut }) => {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, undefined, undefined, policy);
+      const one = stockAmount("1", "piece");
+      await inventory.placement.move({ operationId: "origin", occurredAtEpochMs: time0, nodeId: "X", into: "A" });
+      await inventory.stock.receive({ operationId: "cargo", occurredAtEpochMs: time0, to: loosePosition("X"), amount: one });
+      const later = await inventory.placement.move({ operationId: "later", occurredAtEpochMs: time0 + 35, nodeId: "X", into: "B" });
+      const anchor = await inventory.stock.receive({ operationId: "anchor", occurredAtEpochMs: time0 + 30,
+        to: loosePosition("P"), amount: one });
+      const repair = await inventory.stock.recordHistorical({ operationId: "delayed", occurredAtEpochMs: time1,
+        reason: "The delayed move preceded the later move despite their durable order.", assertions: [{
+          assertionId: "delayed-move", afterEventId: anchor.event.eventId,
+          assert: (plans) => plans.placement({ occurredAtEpochMs: time0 + 10, nodeId: "X", toParentNodeId: "C" }),
+        }] });
+      expect(await inventory.read.placementAncestry("X")).toEqual(["X", "B"]);
+      const parent = cut < 30 ? "A" : cut < 35 ? "C" : "B";
+      await inventory.counts.start({ operationId: "start", countId: "cut", startedAtEpochMs: time0 + cut,
+        selector: { itemId: "item-a", withinPlacementNodeIds: [parent] } });
+      await inventory.counts.observe({ operationId: "observe", countId: "cut", observedAtEpochMs: time0 + cut,
+        observations: [{ position: { ...loosePosition("X"), itemRevisionId: "item-a-v2" },
+          measurements: { primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") }, independent: [] } }] });
+      expect((await inventory.counts.reconcile({ operationId: "reconcile", countId: "cut", completedAtEpochMs: time3 })).event).toBeUndefined();
+      expect(repair.event.historicalRepair?.assertions[0]?.event.occurredAtEpochMs).toBe(time0 + 10);
+      expect(later.event.occurredAtEpochMs).toBe(time0 + 35);
+    }
+  );
+
+
+  it.each([false, true].flatMap((canonical) => [false, true].flatMap((join) =>
+    [false, true].flatMap((dependent) => [25, 40].map((cut) => ({ canonical, join, dependent, cut }))))))(
+    "uses effective occurrence throughout delayed placement ordering (canonical=$canonical, join=$join, dependent=$dependent, cut=$cut)",
+    async ({ canonical, join, dependent, cut }) => {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+      const one = stockAmount("1", "piece");
+      await inventory.placement.move({ operationId: "origin", occurredAtEpochMs: time0, nodeId: "X", into: "A" });
+      await inventory.stock.receive({ operationId: "cargo", occurredAtEpochMs: time0, to: loosePosition("X"), amount: one });
+      await inventory.stock.receive({ operationId: "join-source", occurredAtEpochMs: time0, to: loosePosition("Q"), amount: one });
+      const anchor = await inventory.stock.receive({ operationId: "anchor", occurredAtEpochMs: time0 + 30,
+        to: loosePosition("P"), amount: one });
+      if (join) {
+        await inventory.stock.receive({ operationId: "later-join-source", occurredAtEpochMs: time0 + 50,
+          to: loosePosition("Q"), amount: one });
+      }
+      const middle = await inventory.placement.move({ operationId: "middle", occurredAtEpochMs: time0 + 20, nodeId: "X", into: "B" });
+      const assertions: InventoryOnceHistoricalRepairInput["assertions"][number][] = [{
+        assertionId: "delayed-move", afterEventId: anchor.event.eventId,
+        assert: (plans) => plans.placement({ occurredAtEpochMs: time0 + 10, nodeId: "X", toParentNodeId: "C" }),
+      }];
+      if (dependent) assertions.push({
+        assertionId: "middle-cargo", afterEventId: middle.event.eventId,
+        assert: (plans) => plans.receive({ occurredAtEpochMs: time0 + 24, to: loosePosition("X"), amount: one }),
+      });
+      const repair = await inventory.stock.recordHistorical({ operationId: "delayed", occurredAtEpochMs: time1,
+        reason: "The earlier-authored move followed the explicit anchor.", assertions });
+      if (join) {
+        await inventory.stock.recordHistorical({ operationId: "join", occurredAtEpochMs: time2,
+          reason: "A later transfer joins both predecessor resources.", assertions: [{
+            assertionId: "join-transfer",
+            assert: (plans) => plans.transfer({ occurredAtEpochMs: time0 + 40,
+              from: loosePosition("Q"), toPlacementNodeId: "X", amount: one }),
+          }] });
+      }
+      const parent = cut < 30 ? "B" : "C";
+      const quantity = parseQuantity(String(1 + Number(dependent) + Number(join && cut >= 40)), "piece");
+      await inventory.counts.start({ operationId: "start", countId: "cut", startedAtEpochMs: time0 + cut,
+        selector: { itemId: "item-a", withinPlacementNodeIds: [parent] } });
+      await inventory.counts.observe({ operationId: "observe", countId: "cut", observedAtEpochMs: time0 + cut,
+        observations: [{ position: { ...loosePosition("X"), itemRevisionId: "item-a-v2" },
+          measurements: { primary: { axisId: "pieces", quantity }, independent: [] } }] });
+      expect((await inventory.counts.reconcile({ operationId: "reconcile", countId: "cut", completedAtEpochMs: time3 })).event).toBeUndefined();
+      expect(repair.event.historicalRepair?.assertions[0]?.event.occurredAtEpochMs).toBe(time0 + 10);
+      expect(middle.event.occurredAtEpochMs).toBe(time0 + 20);
+    }
+  );
+
+
   it.each([false, true].flatMap((canonical) => [false, true].flatMap((reverse) =>
     [false, true].map((external) => ({ canonical, reverse, external })))))(
     "closes loaded reverse-anchor edges before the next indexed read (canonical=$canonical, reverse=$reverse, external=$external)",
@@ -2548,6 +2629,17 @@ describe("late historical repair", () => {
         assert: (plans) => plans.placement({ occurredAtEpochMs: time0 + 30, nodeId: "X", toParentNodeId: "D" }),
       }],
     });
+    for (const parent of ["A", "B", "C"]) {
+      const countId = "supersession-early-" + parent;
+      await inventory.counts.start({ countId, operationId: countId + "-start", startedAtEpochMs: time0 + 15,
+        selector: { itemId: "item-a", withinPlacementNodeIds: [parent] } });
+      await inventory.counts.observe({ countId, operationId: countId + "-observe", observedAtEpochMs: time0 + 15,
+        observations: parent === "C" ? [{
+          position: { ...loosePosition("X"), itemRevisionId: "item-a-v2" },
+          measurements: { primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") }, independent: [] },
+        }] : [] });
+      expect((await inventory.counts.reconcile({ countId, operationId: countId + "-reconcile", completedAtEpochMs: time0 + 36 })).event).toBeUndefined();
+    }
     await inventory.counts.start({
       countId: "supersession-count", operationId: "supersession-count-start", startedAtEpochMs: time0 + 35,
       selector: { itemId: "item-a", withinPlacementNodeIds: ["D"] },

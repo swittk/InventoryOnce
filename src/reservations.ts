@@ -2368,8 +2368,30 @@ function maximumReservationAssignmentWithIndivisibleGroups(
     }
     wholeStockByGroup[index] = { capacityMinor: suffixCapacity, incrementMinor: suffixIncrement };
   }
+  /** Last group that can serve each claim; divisible edges remain available at the leaf flow. */
+  const lastGroupByReservation: number[] = [];
+  for (let claimIndex = 0; claimIndex < requestedByReservation.length; claimIndex += 1) {
+    let lastGroup = -1;
+    const edges = edgeCapacityByReservation[claimIndex];
+    for (let positionIndex = 0; positionIndex < positions.length; positionIndex += 1) {
+      if (positions[positionIndex]?.indivisibleIncrement === undefined && (edges?.[positionIndex] ?? 0n) > 0n) {
+        lastGroup = groups.length;
+        break;
+      }
+    }
+    if (lastGroup < 0) {
+      for (let groupIndex = groups.length - 1; groupIndex >= 0; groupIndex -= 1) {
+        if ((edges?.[groups[groupIndex]!.positionIndex] ?? 0n) > 0n) {
+          lastGroup = groupIndex;
+          break;
+        }
+      }
+    }
+    lastGroupByReservation.push(lastGroup);
+  }
   let best = 0n;
-  const seen = new Set<string>();
+  /** Equivalent suffix choices retain the greatest fulfillment already earned by their prefix. */
+  const seen = new Map<string, bigint>();
   const visitAssignmentState = reservationAssignmentStateVisitor();
   /** Yield one branch at a time in the original large-assignment-first order. */
   function* assignGroup({
@@ -2384,13 +2406,15 @@ function maximumReservationAssignmentWithIndivisibleGroups(
           remainingDemand, wholeStockByGroup[groupIndex], divisibleCapacity
         );
     if (best >= branchCeiling) return;
-    // Each group consumes its own position column, so the edge matrix is constant for this search.
-    const stateIdentity = inventoryIntentFingerprint([
-      groupIndex,
-      remainingDemand.map(String),
-    ]);
-    if (seen.has(stateIdentity)) return;
-    seen.add(stateIdentity);
+    // Earlier-only claims cannot alter any suffix choice; retain every claim with a remaining edge.
+    const futureDemand: string[] = [];
+    for (let claimIndex = 0; claimIndex < remainingDemand.length; claimIndex += 1) {
+      if (lastGroupByReservation[claimIndex]! >= groupIndex) futureDemand.push(String(remainingDemand[claimIndex]));
+    }
+    const stateIdentity = inventoryIntentFingerprint([groupIndex, futureDemand]);
+    const previousPrefix = seen.get(stateIdentity);
+    if (previousPrefix !== undefined && previousPrefix >= assignedMinor) return;
+    seen.set(stateIdentity, assignedMinor);
     if (groupIndex === groups.length) {
       const continuous = maximumContinuousReservationFlow(
         positions,

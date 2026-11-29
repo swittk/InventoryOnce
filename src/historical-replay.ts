@@ -635,34 +635,25 @@ function insertHistoricalAssertion({
     const anchor = target[insertionIndex]!;
     const anchorOccurredAt = anchor.effectiveOccurredAtEpochMs;
     effectiveOccurredAtEpochMs = Math.max(occurredAt, anchorOccurredAt);
-    // An eligible anchor and its assertion precede every later shared dependency, including
-    // positive receipts whose order establishes the start of the surviving stock layer.
-    if (anchorOccurredAt <= occurredAt) {
-      for (let index = 0; index < insertionIndex; index += 1) {
-        const candidate = target[index]!;
-        if (
-          isLaterConflictingHistoricalEntry(
-            candidate,
-            occurredAt,
-            dependencies
-          )
-        ) {
-          bringForwardHistoricalPredecessors({
-            target,
-            firstLater: index,
-            occurredAt,
-            effectiveOccurredAt: effectiveOccurredAtEpochMs,
-            dependencies,
-            anchoredTieAssertions: embeddedEvents,
-            requiredAnchorEventId: assertion.afterEventId,
-            ordinaryTieBeforeIndex: insertionIndex,
-          });
-          insertionIndex = target.findIndex(
-            /** Re-locate the anchor after bringing it ahead of the strictly later resource conflict. */
-            (entry) => entry.event.eventId === assertion.afterEventId
-          );
-          break;
-        }
+    // The anchor and assertion precede later shared facts even when the anchor delays
+    // the authored assertion. Both sides of insertion use that same effective boundary.
+    for (let index = 0; index < insertionIndex; index += 1) {
+      const candidate = target[index]!;
+      if (isLaterConflictingHistoricalEntry(candidate, effectiveOccurredAtEpochMs, dependencies)) {
+        bringForwardHistoricalPredecessors({
+          target,
+          firstLater: index,
+          occurredAt: effectiveOccurredAtEpochMs,
+          dependencies,
+          anchoredTieAssertions: embeddedEvents,
+          requiredAnchorEventId: assertion.afterEventId,
+          ordinaryTieBeforeIndex: insertionIndex,
+        });
+        insertionIndex = target.findIndex(
+          /** Re-locate the anchor after bringing it ahead of the strictly later resource conflict. */
+          (entry) => entry.event.eventId === assertion.afterEventId
+        );
+        break;
       }
     }
     // Same-time assertions in pending are already sorted by comparePendingHistoricalAssertion.
@@ -674,24 +665,22 @@ function insertHistoricalAssertion({
         insertionIndex = scanIndex;
         continue;
       }
-      const ordinaryTieBlocksInsertion = isOrdinaryHistoricalTie(nextEntry, occurredAt, embeddedEvents) &&
+      const ordinaryTieBlocksInsertion = isOrdinaryHistoricalTie(nextEntry, effectiveOccurredAtEpochMs, embeddedEvents) &&
         eventSharesHistoricalDependency(nextEntry.event, dependencies);
       // An explicit anchor orders the tie. Stock recorded later can still have arrived earlier.
       if (
-        nextEntry.event.occurredAtEpochMs < occurredAt &&
-        historicalEntryOccurredBy(nextEntry, occurredAt) &&
+        nextEntry.effectiveOccurredAtEpochMs < effectiveOccurredAtEpochMs &&
         eventSharesHistoricalDependency(nextEntry.event, dependencies)
       ) {
         insertionIndex = scanIndex;
         continue;
       }
-      if (ordinaryTieBlocksInsertion || isLaterConflictingHistoricalEntry(nextEntry, occurredAt, dependencies)) {
+      if (ordinaryTieBlocksInsertion || isLaterConflictingHistoricalEntry(nextEntry, effectiveOccurredAtEpochMs, dependencies)) {
         // Pull strictly earlier facts ahead of this boundary instead of carrying the tied fact across it.
         const predecessors = bringForwardHistoricalPredecessors({
           target,
           firstLater: scanIndex,
-          occurredAt,
-          effectiveOccurredAt: effectiveOccurredAtEpochMs,
+          occurredAt: effectiveOccurredAtEpochMs,
           dependencies,
           anchoredTieAssertions: embeddedEvents,
         });
@@ -710,7 +699,6 @@ function insertHistoricalAssertion({
           target,
           firstLater: index,
           occurredAt,
-          effectiveOccurredAt: effectiveOccurredAtEpochMs,
           dependencies,
         });
         if (predecessors > 0) insertionIndex = index + predecessors - 1;
@@ -733,10 +721,8 @@ interface BringForwardHistoricalPredecessorsInput {
   readonly target: InventoryHistoricalReplayEntry[];
   /** Index of the first strictly later conflicting event blocking direct insertion. */
   readonly firstLater: number;
-  /** Authored occurrence cutoff for ordinary facts and their explicit-anchor tie rule. */
+  /** Effective physical cutoff for facts and their explicit-anchor tie rule. */
   readonly occurredAt: number;
-  /** Effective anchor boundary admitting earlier inserted assertions. */
-  readonly effectiveOccurredAt: number;
   /** Normalized resource dependency keys shared with the assertion being inserted. */
   readonly dependencies: ReadonlySet<string>;
   /** Pending assertions eligible at an explicit tie where ordinary peers remain after the anchor. */
@@ -752,7 +738,6 @@ function bringForwardHistoricalPredecessors({
   target,
   firstLater,
   occurredAt,
-  effectiveOccurredAt,
   dependencies,
   anchoredTieAssertions,
   requiredAnchorEventId,
@@ -772,9 +757,7 @@ function bringForwardHistoricalPredecessors({
   for (let index = firstLater; index < target.length; index += 1) {
     const entry = target[index]!;
     const { event } = entry;
-    /** Earlier inserted assertions share the current effective anchor boundary. */
-    const usesEffectiveBoundary = anchoredTieAssertions?.has(event) === true;
-    if (!historicalEntryOccurredBy(entry, usesEffectiveBoundary ? effectiveOccurredAt : occurredAt)) continue;
+    if (!historicalEntryOccurredBy(entry, occurredAt)) continue;
     if (index === firstLater) continue;
     const keys = inventoryEventDependencyKeys(event);
     // An ordinary tie after the requested anchor cannot fund the assertion through another fact's anchor chain.
@@ -880,8 +863,8 @@ function isEarlierHistoricalReadyIndex(
   right: number
 ): boolean {
   const timeDelta =
-    earlier[left]!.event.occurredAtEpochMs -
-    earlier[right]!.event.occurredAtEpochMs;
+    earlier[left]!.effectiveOccurredAtEpochMs -
+    earlier[right]!.effectiveOccurredAtEpochMs;
   return timeDelta < 0 || (timeDelta === 0 && left < right);
 }
 
@@ -975,7 +958,7 @@ function orderHistoricalPredecessors({
     const sorted = [...earlier];
     sorted.sort(
       /** Keep the collected durable/anchor order for equal occurrences. */
-      (left, right) => left.event.occurredAtEpochMs - right.event.occurredAtEpochMs
+      (left, right) => left.effectiveOccurredAtEpochMs - right.effectiveOccurredAtEpochMs
     );
     return sorted;
   }
