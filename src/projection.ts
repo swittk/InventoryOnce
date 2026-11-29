@@ -1015,7 +1015,7 @@ function applyInventoryCommittedEventInternal(
     const wasPositive = quantityIsPositive(current.primary.quantity);
     const isPositive = quantityIsPositive(next.primary.quantity);
     if (!isPositive && conservedPositiveLayerStartByDestinationId.has(identity) &&
-      (embodiedNodeId !== undefined || !inventoryConservedArrivalCanSettleDeficit(normalizedEvent, effect.position.serialId))) {
+      !inventoryConservedArrivalCanSettleDeficit(normalizedEvent, effect.position.serialId, embodiedNodeId !== undefined)) {
       throw new Error(
         `Conserved FIFO provenance destination ${identity} is not positive after its event.`
       );
@@ -2210,16 +2210,21 @@ function countPlacementDependencies(
       }
     }
     const previousParent = parentByNode.get(nodeId);
-    // Only this node and its descendants follow the changed edge; disjoint paths stay valid.
-    const pending = [nodeId];
-    /** Visit each affected descendant once even when the historical cut contains a cycle. */
-    const invalidated = new Set<string>();
-    for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
-      if (invalidated.has(current)) continue;
-      invalidated.add(current);
-      retainedAncestorPaths.delete(current);
-      if (previousParent !== toParentNodeId) rootMembershipByNode.delete(current);
-      for (const child of childrenByParent.get(current) ?? []) pending.push(child);
+    const membershipChanged = wasUnderRoot !== (rootsSet.has(nodeId) || toUnderRoot);
+    // A cached ancestor path includes its parents; an uncached branch has no dependants to invalidate.
+    // Membership stays valid for moves within the same scope, including wholly outside subtrees.
+    if (previousParent !== toParentNodeId && (membershipChanged || retainedAncestorPaths.has(nodeId))) {
+      const pending = [nodeId];
+      /** Stop cycles in historical cuts while retaining every disjoint cached path. */
+      const invalidated = new Set<string>();
+      for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
+        if (invalidated.has(current)) continue;
+        invalidated.add(current);
+        const pathChanged = retainedAncestorPaths.delete(current);
+        const membershipInvalidated = membershipChanged && rootMembershipByNode.delete(current);
+        if (!pathChanged && !membershipInvalidated) continue;
+        for (const child of childrenByParent.get(current) ?? []) pending.push(child);
+      }
     }
     if (previousParent !== undefined) {
       childrenByParent.get(previousParent)?.delete(nodeId);

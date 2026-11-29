@@ -1,6 +1,5 @@
 import { inventoryEventWhereaboutsMembership } from "./whereabouts-membership.js";
 import { createInventoryRecordedMovement, type InventoryUnwitnessedMovementLine } from "./recorded-movement.js";
-import { stampInventoryMovementReplay } from "./movement-replay.js";
 import { historicalWhereaboutsId } from "./stock-age.js";
 import {
   inventoryScopedStockMatches,
@@ -4402,9 +4401,7 @@ async function commitInventoryScopedMovement({
             "Inventory command uses unpublished catalogue revisions; publish the retained inventory catalogue first."
           );
         }
-        event = stampInventoryMovementReplay(
-          await plan(source, recordedAtEpochMs), intentFingerprint, head.worldRevision + 1
-        );
+        event = await plan(source, recordedAtEpochMs);
       } catch (error) {
         // The matching operation can publish before this head read, including before a catalogue update.
         const concurrent = await readScopedReplay();
@@ -4459,10 +4456,7 @@ async function commitInventoryScopedMovement({
     deficitPolicy,
     /** Plan against the coordinator's own coherent canonical snapshot. */
     plan: async ({ world, recordedAtEpochMs }) => ({
-      event: stampInventoryMovementReplay(
-        await plan(canonicalPolicyStockSource(world, recordedAtEpochMs), recordedAtEpochMs),
-        intentFingerprint, world.revision + 1
-      ),
+      event: await plan(canonicalPolicyStockSource(world, recordedAtEpochMs), recordedAtEpochMs),
     }),
   }));
 }
@@ -4862,7 +4856,7 @@ async function commitInventoryPolicyBatch(
       const retry = await findPolicyBatchBalanceRetry({
         catalog: internals.catalog, destination, requestCountsByRevision, first, readBatchDestinationBalance,
         allowDestinationDeficit: internals.deficitPolicy === InventoryDeficitPolicy.Record,
-        /** A wholly witnessed pick cannot leave its failed source if no other row is eligible. */
+        /** Reconsider an empty or sole-source pick only when another physical source is eligible. */
         async hasAlternativeSource(requestIndex, failedPositionId) {
           // A different failed row can restart the contributor walk at a later request.
           if (rewindRequestIndex < requestIndex - 1) {
@@ -5014,7 +5008,11 @@ async function findPolicyBatchBalanceRetry({
     let totals: InventoryMeasurementTotals;
     if (arrival === undefined) {
       const changed = first.changedSources.get(positionId);
-      if (changed === undefined || inventoryMeasurementTotalsFitStorage(changed.totals)) continue;
+      if (changed === undefined) continue;
+      if (inventoryMeasurementTotalsFitStorage(changed.totals) &&
+          inventoryMeasurementsConflictingAxis(materializeInventoryMeasurementTotals(
+            changed.totals, measurementsDelta.primary.axisId
+          )) === undefined) continue;
       totals = changed.totals;
     } else {
       const balance = await readBatchDestinationBalance(positionId);
@@ -5050,7 +5048,7 @@ async function findPolicyBatchBalanceRetry({
         continue;
       }
       if (inventoryMeasurementsConflictingAxis(retainedBalance) !== undefined) continue;
-      if (arrival === undefined && deficit === undefined && line !== undefined && lines.length === 1 &&
+      if (arrival === undefined && (lines.length === 0 || (deficit === undefined && line !== undefined && lines.length === 1)) &&
           !(await hasAlternativeSource(requestIndex, positionId))) continue;
       return { requestIndex, positionId, retainedBalance, endpoint: arrival === undefined ? "source" : "destination" };
     }
@@ -5995,7 +5993,28 @@ async function selectPolicyMovement(
   recordDeficit: (allocation: InventoryWorkingPolicyAllocationPlan) => Promise<InventoryPolicyRecordedDeficit | undefined>,
 ): Promise<InventoryPolicyMovementSelection> {
   const allocation = planInventoryAllocationForRecording(input);
-  return { allocation, deficit: await recordDeficit(allocation) };
+  const deficit = await recordDeficit(allocation);
+  // A shared batch source is checked after all ordered debits have been combined.
+  if (input.checkSourceBalance !== true || deficit === undefined || allocation.lines.length === 0) return { allocation, deficit };
+  const positionId = inventoryStockPositionIdentity(deficit.evidence.position);
+  const row = input.pool.positions.find(
+    /** The settlement debit keeps its exact identity even when the selector hides it. */
+    ({ position }) => inventoryStockPositionIdentity(position.key) === positionId
+  );
+  if (row === undefined || !("measurements" in row.position)) return { allocation, deficit };
+  const sourceBalanceTrial = {
+    ...input.sourceBalanceTrial,
+    balancesByPositionId: new Map(input.sourceBalanceTrial?.balancesByPositionId)
+      .set(positionId, row.position.measurements),
+    unwitnessedPositionId: positionId,
+  };
+  if (inventoryPolicyMovementTrialFits({
+    catalog: input.catalog, item: input.selection.item,
+    report: allocation.requestedMeasurements, lines: allocation.lines, balances: sourceBalanceTrial,
+    reportedRemainder: resolveInventoryAmount(input.catalog, input.selection.item, deficit.evidence.amount).measurements,
+  })) return { allocation, deficit };
+  const retry = planInventoryAllocationForRecording({ ...input, sourceBalanceTrial });
+  return { allocation: retry, deficit: await recordDeficit(retry) };
 }
 
 /** The ordered source state used to identify destination credits that can no longer change. */

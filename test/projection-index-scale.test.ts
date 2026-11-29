@@ -748,7 +748,7 @@ describe("projection index real-world scale", () => {
     );
     expect(batchPlanner).toMatch(/=\s*policyPoolAfterPriorRequests\(/);
     expect(facade).not.toContain("...world.projection.positions");
-    expect(facade).not.toMatch(/Object\.entries\(\s*world\.projection\.positionIdsByItemRevisionId/);
+    expect(facade).not.toMatch(/Object\.(?:entries|keys|values)\(\s*world\.projection\.positionIdsByItemRevisionId/);
     expect(facade).not.toContain("inventoryWorldAfterPolicyAllocation(");
     expect(facade).toContain(
       "inventorySparseRecordValue(projection.lotIdentitiesByItemId, itemId)"
@@ -939,7 +939,7 @@ describe("canonical projection exact-placement index locality", () => {
     expect(descendantIndexProbes).toBeLessThan(40);
   });
 
-  it.each([56, 70])("checks the child budget before consuming %s branch postings", (branchSize) => {
+  it.each([55, 56, 70])("checks the child budget before consuming %s branch postings", (branchSize) => {
     const children = Array.from({ length: 70 }, (_, index) => `empty-${index}`);
     const rootChildren = [...children, "branch"];
     const branchChildren = children.slice(0, branchSize).map((nodeId) => `branch-${nodeId}`);
@@ -959,8 +959,13 @@ describe("canonical projection exact-placement index locality", () => {
         };
       },
     }, ["root"], 128);
-    expect(candidates).toBeUndefined();
-    expect(visitedChildPostings).toBe(rootChildren.length);
+    if (branchSize === 55) {
+      expect(candidates).toEqual([]);
+      expect(visitedChildPostings).toBe(126);
+    } else {
+      expect(candidates).toBeUndefined();
+      expect(visitedChildPostings).toBe(rootChildren.length);
+    }
   });
 
   it("falls back to the item index before traversing 100,000 irrelevant placement nodes", () => {

@@ -2771,7 +2771,7 @@ describe("late historical repair", () => {
       expect(planned).toMatchObject({ valid: true, impact: { deficits: expected } });
       const recorded = await inventory.stock.correct(input);
       expect(recorded.event.historicalImpact?.deficits).toMatchObject(expected);
-      expect(await inventory.read.positions({ itemId: source.itemId, placementNodeIds: [source.placementNodeId!] })).toEqual([]);
+      expect(await inventory.read.positions({ itemId: source.itemId, placementNodeIds: ["ordinary-interval"] })).toEqual([]);
       expect(await inventory.stock.correct(input)).toEqual({ ...recorded, replayed: true });
       expect((await inventory.read.world()).projection.events[root.event.eventId]).toEqual(root.event);
     }
@@ -3456,8 +3456,8 @@ describe("late historical repair", () => {
     expect(correction.event.historicalImpact?.affectedEventIds).toEqual([ordinary.event.eventId]);
     expect(correction.event.historicalImpact?.whereaboutsIds).toEqual([]);
     const whereaboutsId = child.stockEffects.find(({ position }) => position.whereaboutsId !== undefined)?.position.whereaboutsId;
-    expect(whereaboutsId).toBeDefined();
-    expect(await inventory.read.whereabouts({ whereaboutsIds: [whereaboutsId!] })).toHaveLength(1);
+    if (whereaboutsId === undefined) throw new Error("Expected the retained child's whereabouts identity.");
+    expect(await inventory.read.whereabouts({ whereaboutsIds: [whereaboutsId] })).toHaveLength(1);
   });
 
   it.each([false, true])(

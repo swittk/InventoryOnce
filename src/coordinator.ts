@@ -1,3 +1,4 @@
+import { stampInventoryOperationReplay } from "./operation-replay.js";
 import {
   inventoryIntentFingerprint,
   inventoryMetadataFingerprint,
@@ -172,7 +173,7 @@ export async function commitInventoryOperation({
     try {
       assertInventoryCatalogRetainsSnapshot(catalog, world.catalog);
       const logicalPlan = await plan({ world, recordedAtEpochMs });
-      durablePlan = createDurableOperationPlan({ catalog, world, recordedAtEpochMs, operationId, deficitPolicy, logicalPlan });
+      durablePlan = createDurableOperationPlan({ catalog, world, recordedAtEpochMs, operationId, intentFingerprint, deficitPolicy, logicalPlan });
     } catch (error) {
       // A matching caller may have published before this attempt read its planning world.
       const concurrent = await readReplay();
@@ -251,6 +252,8 @@ interface CreateDurableOperationPlanInput {
   readonly operationId: string;
   /** Negative physical stock rule. */
   readonly deficitPolicy: InventoryDeficitPolicy;
+  /** Frozen public command identity, before planning changes its event. */
+  readonly intentFingerprint: string;
   /** Pure logical plan. */
   readonly logicalPlan: InventoryOperationPlan;
 }
@@ -261,6 +264,7 @@ function createDurableOperationPlan({
   world,
   recordedAtEpochMs,
   operationId,
+  intentFingerprint,
   deficitPolicy,
   logicalPlan,
 }: CreateDurableOperationPlanInput): InventoryDurableOperationPlan {
@@ -283,11 +287,25 @@ function createDurableOperationPlan({
       "Inventory catalogue-publication event must publish the complete catalogue used by this operation."
     );
   }
+  const receipt: InventoryOperationReceipt = {
+    operationId,
+    recordedAtEpochMs,
+    worldRevision: world.revision + 1,
+    ...(logicalPlan.event === undefined
+      ? {}
+      : { eventId: logicalPlan.event.eventId }),
+    ...(logicalPlan.reservationId === undefined
+      ? {}
+      : { reservationId: logicalPlan.reservationId }),
+    ...(logicalPlan.countId === undefined
+      ? {}
+      : { countId: logicalPlan.countId }),
+  };
   const firstCommittedEvent =
     logicalPlan.event === undefined
       ? undefined
       : commitInventoryEvent(
-          logicalPlan.event,
+          stampInventoryOperationReplay(logicalPlan.event, intentFingerprint, receipt),
           recordedAtEpochMs,
           world.projection.lastRecordSequence + 1
         );
@@ -369,20 +387,6 @@ function createDurableOperationPlan({
       atEpochMs: recordedAtEpochMs,
     });
   }
-  const receipt: InventoryOperationReceipt = {
-    operationId,
-    recordedAtEpochMs,
-    worldRevision: world.revision + 1,
-    ...(committedEvent === undefined
-      ? {}
-      : { eventId: committedEvent.eventId }),
-    ...(logicalPlan.reservationId === undefined
-      ? {}
-      : { reservationId: logicalPlan.reservationId }),
-    ...(logicalPlan.countId === undefined
-      ? {}
-      : { countId: logicalPlan.countId }),
-  };
   const catalogSnapshot = inventoryCatalogSnapshot(catalog);
   const nextWorld: InventoryWorldState = {
     revision: world.revision + 1,

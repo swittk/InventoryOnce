@@ -11,9 +11,14 @@ import type { InventoryStockPosition, InventoryStockPositionInput } from "./mode
 import { inventoryMeasurementAt } from "./measurements.js";
 import { parseQuantity, quantityEq, type Quantity } from "./quantity.js";
 
+/** Check the exact primary shape shared by a serial trial and committed positive stock. */
+export function inventoryActiveSerialQuantityIsValid(primary: Quantity): boolean {
+  return quantityEq(primary, parseQuantity("1", primary.unit));
+}
+
 /** Require one primary resource for a positive serialized position. */
 export function assertInventoryActiveSerialQuantity(serialIdentity: string, primary: Quantity): void {
-  if (!quantityEq(primary, parseQuantity("1", primary.unit))) {
+  if (!inventoryActiveSerialQuantityIsValid(primary)) {
     throw new Error(`Active serial ${serialIdentity} must represent exactly one primary resource.`);
   }
 }

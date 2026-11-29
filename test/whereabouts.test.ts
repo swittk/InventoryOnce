@@ -1487,6 +1487,7 @@ describe("detached and missing stock whereabouts", () => {
       throw new Error("Expected detached optional-zero cohort.");
     }
 
+    const beforeDrop = await inventory.read.world();
     await expect(
       inventory.stock.reclassifyMany({
         operationId: "whereabouts-zero-drop-axis",
@@ -1505,6 +1506,7 @@ describe("detached and missing stock whereabouts", () => {
         ],
       }),
     ).rejects.toThrow("Generic reclassification must preserve each detached/missing whereabouts cohort exactly.");
+    expect(await inventory.read.world()).toEqual(beforeDrop);
 
     await inventory.stock.reclassifyMany({
       operationId: "whereabouts-zero-keep-axis",

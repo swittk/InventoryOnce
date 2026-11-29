@@ -2190,6 +2190,70 @@ describe("derived pool summaries and exact member movements", () => {
       ? InventoryReservationFeasibilityStatus.Feasible : InventoryReservationFeasibilityStatus.Shortage);
   });
 
+  it.each([false, true])("matches physical serial transfer admissibility before selecting a substitute (canonical=%s)", async (canonical) => {
+    for (const embodied of [false, true]) {
+      for (const debt of ["0", "0.5", "1", "1.5"]) {
+        /** Construct every deficit and serialized resource through ordinary public operations. */
+        const fixture = async () => {
+          const backing = createInMemoryInventoryDurableStorage();
+          const inventory = createInventoryOnce({
+            catalog: fungibilityCatalog(), storage: canonical ? canonicalForwardingStorage(backing) : backing,
+            clock: clockAt(time3), deficitPolicy: InventoryDeficitPolicy.Record,
+          });
+          const one = stockAmount("1", "piece");
+          if (debt !== "0") await inventory.stock.issue({
+            operationId: "destination-debt", occurredAtEpochMs: time0,
+            from: { itemId: "old-brand", placementNodeId: "destination", serialId: "old-brand-serial" },
+            amount: stockAmount(debt, "piece"),
+          });
+          for (const [index, itemId] of ["old-brand", "new-brand"].entries()) {
+            const from = { itemId, placementNodeId: "source" };
+            const serialId = `${itemId}-serial`;
+            await inventory.stock.receive({
+              operationId: `receive-${itemId}`, occurredAtEpochMs: time0 + 1 + index * 2,
+              to: { ...from, ...(embodied ? {} : { serialId }) }, amount: one,
+            });
+            if (embodied) await inventory.stock.individualize({
+              operationId: `individualize-${itemId}`, occurredAtEpochMs: time0 + 2 + index * 2,
+              from, amount: one, serialId, asPlacementNode: { acceptsPlacement: true },
+            });
+          }
+          return { inventory, backing };
+        };
+        const firstIsLegal = debt === "0" || (!embodied && debt !== "0.5");
+        const physical = await fixture();
+        const before = await physical.inventory.read.world();
+        const direct = physical.inventory.stock.transfer({
+          operationId: "direct", occurredAtEpochMs: time2,
+          from: { itemId: "old-brand", placementNodeId: "source", serialId: "old-brand-serial" },
+          toPlacementNodeId: "destination", amount: stockAmount("1", "piece"),
+        });
+        if (firstIsLegal) await direct;
+        else {
+          await expect(direct).rejects.toThrow();
+          expect(await physical.inventory.read.world()).toEqual(before);
+          expect(await physical.backing.readOperation("direct")).toBeUndefined();
+        }
+        const { inventory } = await fixture();
+        const request = {
+          fungibilityRevisionId: "brand-pool-v1", requested: parseQuantity("1", "dose-equivalent"),
+          method: InventoryAllocationMethod.Fifo, scope: { placementNodeIds: ["source"] },
+        };
+        const preview = await inventory.fungibility.plan({
+          ...request, atEpochMs: time2, reservationAtEpochMs: time3,
+          reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Transfer, toPlacementNodeId: "destination" },
+        });
+        const expected = firstIsLegal ? "old-brand" : "new-brand";
+        expect(preview.lines.map(({ position }) => position.itemId)).toEqual([expected]);
+        expect(preview.shortfall).toEqual(parseQuantity("0", "dose-equivalent"));
+        const command = { ...request, operationId: "move", occurredAtEpochMs: time2, toPlacementNodeId: "destination" };
+        const result = await inventory.fungibility.transfer(command);
+        expect(result.event.stockEffects.map(({ position }) => position.itemId)).toEqual([expected, expected]);
+        expect((await inventory.fungibility.transfer(command)).receipt).toEqual(result.receipt);
+      }
+    }
+  });
+
   it.each([
     { canonical: false, fresh: false }, { canonical: true, fresh: false },
     { canonical: false, fresh: true }, { canonical: true, fresh: true },
@@ -2243,6 +2307,10 @@ describe("derived pool summaries and exact member movements", () => {
     expect(result.event.stockEffects).toHaveLength(4);
     expect(await inventory.read.placementAncestry("CART")).toEqual(["CART", toPlacementNodeId]);
     expect((await inventory.read.reservationFeasibility(time3)).groups[0]?.shortage).toEqual(parseQuantity(fresh ? "1" : "2", "piece"));
+    await inventory.reservations.release({
+      operationId: "release-store-claim", reservationId: "store", occurredAtEpochMs: time3,
+    });
+    expect((await inventory.read.reservationFeasibility(time3)).groups[0]?.shortage).toEqual(parseQuantity(fresh ? "0" : "1", "piece"));
   });
 
   it.each([

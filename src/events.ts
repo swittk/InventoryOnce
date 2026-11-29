@@ -376,12 +376,16 @@ export interface InventoryUnwitnessedStockMovement {
   readonly measurements: InventoryMeasurementVector;
 }
 
-/** Original movement receipt identity retained by the publication owner. */
-export interface InventoryMovementReplayEvidence {
+/** Original event-backed operation receipt retained by the publication owner. */
+export interface InventoryOperationReplayEvidence {
   /** Fingerprint of the public command before stock selection or publication. */
   readonly intentFingerprint: string;
-  /** Exact revision at which the completed movement became visible. */
+  /** Exact revision at which the completed operation became visible. */
   readonly worldRevision: number;
+  /** Reservation returned by an event-backed lifecycle operation, when present. */
+  readonly reservationId?: string;
+  /** Count returned by an event-backed reconciliation, when present. */
+  readonly countId?: string;
 }
 
 /** Immutable event intent before durable record time/order is assigned. */
@@ -437,7 +441,7 @@ export interface InventoryEventDraft {
   /** Optional typed replay consequences on a Correction/HistoricalRepair event. */
   readonly historicalImpact?: InventoryHistoricalImpact;
   /** Publisher-owned receipt evidence, separate from application metadata. */
-  readonly movementReplay?: InventoryMovementReplayEvidence;
+  readonly operationReplay?: InventoryOperationReplayEvidence;
   /** Extra JSON-safe application facts that do not define inventory math. */
   readonly metadata?: InventoryMetadata;
 }
@@ -1009,9 +1013,14 @@ export function inventoryEventIntentFingerprint(
           ),
         ],
     inventoryMetadataFingerprint(event.metadata),
-    event.movementReplay === undefined
+    event.operationReplay === undefined
       ? null
-      : [event.movementReplay.intentFingerprint, event.movementReplay.worldRevision],
+      : [
+          event.operationReplay.intentFingerprint,
+          event.operationReplay.worldRevision,
+          event.operationReplay.reservationId ?? null,
+          event.operationReplay.countId ?? null,
+        ],
     event.revisionTransition === undefined
       ? null
       : [

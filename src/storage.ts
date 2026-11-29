@@ -1,5 +1,5 @@
 import { InventoryStockClaimIndex } from "./stock-claim-index.js";
-import { stampInventoryMovementReplay } from "./movement-replay.js";
+import { stampInventoryOperationReplay } from "./operation-replay.js";
 import { inventoryStockPoolRowReader, type InventoryScopedStockPool, type InventoryScopedStockPosition } from "./stock-scope.js";
 import { assertInventoryStockPlacementAcceptsStock } from "./placement-contents.js";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -918,7 +918,7 @@ export class InMemoryInventoryDurableStorage
     const stored = this.operations.get(operationId);
     if (stored?.value.event !== undefined) return structuredClone(stored.value);
     const event = this.eventJournal.eventByOperation(operationId);
-    if (stored === undefined) return retainedInventoryMovementOperation(event);
+    if (stored === undefined) return retainedInventoryOperation(event);
     return event === undefined
       ? structuredClone(stored.value)
       : structuredClone({ ...stored.value, event });
@@ -1283,7 +1283,7 @@ export class InMemoryInventoryDurableStorage
     );
     const existing = this.operations.get(input.operationId);
     const existingOperation = existing?.value ??
-      retainedInventoryMovementOperation(this.eventJournal.eventByOperation(input.operationId));
+      retainedInventoryOperation(this.eventJournal.eventByOperation(input.operationId));
     if (existingOperation !== undefined) {
       assertSameInventoryOperationIntent(
         existingOperation,
@@ -1499,7 +1499,7 @@ export class InMemoryInventoryDurableStorage
     const stored = this.operations.get(operationId);
     if (stored === undefined) {
       // A reopened world can retain the completed operation only in its event journal.
-      const completed = retainedInventoryMovementOperation(this.eventJournal.eventByOperation(operationId));
+      const completed = retainedInventoryOperation(this.eventJournal.eventByOperation(operationId));
       if (completed === undefined) throw new Error("Unknown inventory durable operation.");
       return completed.receipt;
     }
@@ -1637,6 +1637,28 @@ export class InMemoryInventoryDurableStorage
     });
   }
 
+  /** Recover either native publication route from its retained operation or event without reading the world. */
+  private replaySegmentedOperation(
+    operationId: string,
+    intentFingerprint: string,
+  ): CommitInventorySegmentedStockEventResult | null | undefined {
+    const stored = this.operations.get(operationId)?.value;
+    const event = stored?.event === undefined
+      ? this.eventJournal.eventByOperation(operationId)
+      : structuredClone(stored.event);
+    const operation = stored ?? retainedInventoryOperation(event);
+    // A kernel-projected journal may contain a fact without an originating durable receipt.
+    if (operation === undefined) return event === undefined ? undefined : null;
+    assertSameInventoryOperationIntent(operation, intentFingerprint);
+    if (operation.state !== InventoryDurableOperationState.Completed || event === undefined) return null;
+    return {
+      worldRevision: operation.receipt.worldRevision,
+      recordedAtEpochMs: operation.recordedAtEpochMs,
+      event,
+      replayed: true,
+    };
+  }
+
   /** Commit an existing, non-embodied placement-node parent change as one indexed event. */
   private async commitSegmentedPlacementChangeUnlocked(
     input: CommitInventorySegmentedPlacementInput
@@ -1655,30 +1677,8 @@ export class InMemoryInventoryDurableStorage
       input.occurredAtEpochMs,
       "segmented placement occurredAtEpochMs"
     );
-    const existing = this.operations.get(input.operationId);
-    if (existing !== undefined) {
-      assertSameInventoryOperationIntent(existing.value, input.intentFingerprint);
-      if (existing.value.state === InventoryDurableOperationState.Completed) {
-        const event =
-          existing.value.event === undefined
-            ? this.eventJournal.eventByOperation(input.operationId)
-            : structuredClone(existing.value.event);
-        if (event !== undefined) {
-          return {
-            worldRevision: existing.value.receipt.worldRevision,
-            recordedAtEpochMs: existing.value.recordedAtEpochMs,
-            event,
-            replayed: true,
-          };
-        }
-      }
-      return undefined;
-    }
-    if (this.eventJournal.eventByOperation(input.operationId) !== undefined) {
-      // Restored snapshots retain journal facts but not their original receipt
-      // revision. The canonical coordinator must resolve that replay instead.
-      return undefined;
-    }
+    const replay = this.replaySegmentedOperation(input.operationId, input.intentFingerprint);
+    if (replay !== undefined) return replay ?? undefined;
     // The occurrence time is checked against the clock only for a new publication.
     if (input.occurredAtEpochMs > input.recordedAtEpochMs) {
       throw new Error(
@@ -1772,8 +1772,15 @@ export class InMemoryInventoryDurableStorage
       ...(input.reason === undefined ? {} : { reason: input.reason }),
       ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
     });
+    const baseRevision = this.positionSegment.revision();
+    const receipt: InventoryOperationReceipt = {
+      operationId: input.operationId,
+      recordedAtEpochMs: input.recordedAtEpochMs,
+      worldRevision: baseRevision + 1,
+      eventId: normalizedEvent.eventId,
+    };
     const event = commitInventoryEvent(
-      normalizedEvent,
+      stampInventoryOperationReplay(normalizedEvent, input.intentFingerprint, receipt),
       input.recordedAtEpochMs,
       this.eventJournal.lastRecordSequence() + 1
     );
@@ -1785,7 +1792,6 @@ export class InMemoryInventoryDurableStorage
     }
 
     this.eventJournal.validateAppend(event);
-    const baseRevision = this.positionSegment.revision();
     const placementRevision = this.placementSegment.revision();
     await this.fire(
       InventoryStorageWriteStage.PublishWorld,
@@ -1810,12 +1816,6 @@ export class InMemoryInventoryDurableStorage
       nextRevision: baseRevision + 1,
     });
     this.eventJournal.append(event);
-    const receipt: InventoryOperationReceipt = {
-      operationId: input.operationId,
-      recordedAtEpochMs: input.recordedAtEpochMs,
-      worldRevision: baseRevision + 1,
-      eventId: event.eventId,
-    };
     const value: InventoryDurableOperation = {
       operationId: input.operationId,
       intentFingerprint: input.intentFingerprint,
@@ -1877,40 +1877,8 @@ export class InMemoryInventoryDurableStorage
       );
     }
 
-    const existing = this.operations.get(input.operationId);
-    if (existing !== undefined) {
-      assertSameInventoryOperationIntent(existing.value, input.intentFingerprint);
-      if (existing.value.state === InventoryDurableOperationState.Completed) {
-        // Canonical coordinator receipts may retain an event alias; journal reads
-        // already return defensive copies. Never expose either archive alias.
-        const event =
-          existing.value.event === undefined
-            ? this.eventJournal.eventByOperation(input.operationId)
-            : structuredClone(existing.value.event);
-        if (event !== undefined) {
-          return {
-            worldRevision: existing.value.receipt.worldRevision,
-            recordedAtEpochMs: existing.value.recordedAtEpochMs,
-            event,
-            replayed: true,
-          };
-        }
-      }
-      return undefined;
-    }
-    const retainedEvent = this.eventJournal.eventByOperation(input.operationId);
-    if (retainedEvent !== undefined) {
-      // Only retained replay evidence can restore a receipt after a journal-only reopen.
-      const completed = retainedInventoryMovementOperation(retainedEvent);
-      if (completed === undefined) return undefined;
-      assertSameInventoryOperationIntent(completed, input.intentFingerprint);
-      return {
-        worldRevision: completed.receipt.worldRevision,
-        recordedAtEpochMs: completed.recordedAtEpochMs,
-        event: retainedEvent,
-        replayed: true,
-      };
-    }
+    const replay = this.replaySegmentedOperation(input.operationId, input.intentFingerprint);
+    if (replay !== undefined) return replay ?? undefined;
     for (const stored of this.applyingOperations.values()) {
       if (stored.value.state === InventoryDurableOperationState.Applying) {
         return undefined;
@@ -1949,12 +1917,13 @@ export class InMemoryInventoryDurableStorage
       );
     }
     const catalogForEvent = mayEstablishCatalog ? input.catalog : effectiveCatalog;
-    // An unfenced exact transfer gets its receipt revision here, while publication is serialized.
-    const draft = input.expectedWorldRevision === undefined &&
-      input.deficitPolicy === InventoryDeficitPolicy.Reject &&
-      input.event.kind === InventoryEventKind.Transfer && input.event.transferLifecycle === undefined
-      ? stampInventoryMovementReplay(input.event, input.intentFingerprint, currentRevision + 1)
-      : input.event;
+    const receipt: InventoryOperationReceipt = {
+      operationId: input.operationId,
+      recordedAtEpochMs: input.recordedAtEpochMs,
+      worldRevision: currentRevision + 1,
+      eventId: input.event.eventId,
+    };
+    const draft = stampInventoryOperationReplay(input.event, input.intentFingerprint, receipt);
     const normalizedEvent = defineInventoryEvent({
       catalog: inventoryCatalogFromSnapshot(catalogForEvent),
       event: draft,
@@ -2007,12 +1976,6 @@ export class InMemoryInventoryDurableStorage
     });
     // Every edge is prepared before stock can change. Readers see both or neither.
     publishContentsEdges?.();
-    const receipt: InventoryOperationReceipt = {
-      operationId: input.operationId,
-      recordedAtEpochMs: input.recordedAtEpochMs,
-      worldRevision: baseRevision + 1,
-      eventId: event.eventId,
-    };
     const value: InventoryDurableOperation = {
       operationId: input.operationId,
       intentFingerprint: input.intentFingerprint,
@@ -2412,7 +2375,7 @@ export class InMemoryInventoryDurableStorage
     const stored = this.operations.get(operationId);
     if (stored === undefined) {
       // A reopened journal can prove completion even when the staged row is absent.
-      const completed = retainedInventoryMovementOperation(this.eventJournal.eventByOperation(operationId));
+      const completed = retainedInventoryOperation(this.eventJournal.eventByOperation(operationId));
       if (completed === undefined) throw new Error("Unknown inventory durable operation.");
       return { value: completed };
     }
@@ -2438,11 +2401,11 @@ export class InMemoryInventoryDurableStorage
 }
 
 /** Restore the exact original receipt from the journal when reopening a published world. */
-function retainedInventoryMovementOperation(
+function retainedInventoryOperation(
   event: InventoryCommittedEvent | undefined
 ): InventoryDurableOperation | undefined {
-  if (event?.movementReplay === undefined) return undefined;
-  const { intentFingerprint, worldRevision } = event.movementReplay;
+  if (event?.operationReplay === undefined) return undefined;
+  const { intentFingerprint, worldRevision, reservationId, countId } = event.operationReplay;
   const { operationId, eventId, recordedAtEpochMs } = event;
   return {
     operationId,
@@ -2450,7 +2413,11 @@ function retainedInventoryMovementOperation(
     baseRevision: worldRevision - 1,
     recordedAtEpochMs,
     state: InventoryDurableOperationState.Completed,
-    receipt: { operationId, eventId, recordedAtEpochMs, worldRevision },
+    receipt: {
+      operationId, eventId, recordedAtEpochMs, worldRevision,
+      ...(reservationId === undefined ? {} : { reservationId }),
+      ...(countId === undefined ? {} : { countId }),
+    },
     event,
     eventWritten: true,
     projectionWritten: true,

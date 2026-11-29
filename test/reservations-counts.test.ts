@@ -2842,7 +2842,7 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
     await inventory.stock.receive({ operationId: "root-stock", occurredAtEpochMs: time0 + 44, to: position, amount: one });
     await inventory.counts.start({
       countId: "return-count", operationId: "start-return-count", startedAtEpochMs: time0 + 44,
-      selector: { itemId: position.itemId, withinPlacementNodeIds: ["R"] },
+      selector: { itemId: position.itemId, withinPlacementNodeIds: ["Z"] },
     });
     await inventory.counts.observe({
       countId: "return-count", operationId: "observe-return-count", observedAtEpochMs: time0 + 45,
@@ -3045,21 +3045,25 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
       for (const [index, nodeId] of chain.entries()) {
         await inventory.placement.move({
           operationId: "cache-chain-" + index, occurredAtEpochMs: time0 + index,
-          nodeId, into: index === 0 ? root : chain[index - 1]!,
+          nodeId, into: index === 0 ? root : chainPrefix + (index - 1),
         });
       }
-      const deep = chain[depth - 1]!;
+      const deep = chainPrefix + (depth - 1);
       await inventory.stock.receiveMany({
         operationId: "cache-seed", occurredAtEpochMs: time0 + depth,
         lines: [root, deep].map((nodeId) => ({ to: loosePosition(nodeId), amount: stockAmount("1", "piece") })),
       });
-      await inventory.placement.move({
-        operationId: "cache-outside-child", occurredAtEpochMs: time0 + depth + 1, nodeId: "cache-outside-child", into: "cache-outside",
-      });
+      for (let index = 0; index < (movingInside ? 1 : depth); index += 1) {
+        await inventory.placement.move({
+          operationId: "cache-outside-child-" + index, occurredAtEpochMs: time0 + depth + 1,
+          nodeId: "cache-outside-child-" + index,
+          into: index === 0 ? "cache-outside" : "cache-outside-child-" + (index - 1),
+        });
+      }
       for (let index = 0; index < moveCount; index += 1) {
         await inventory.placement.move({
           operationId: "cache-move-" + index, occurredAtEpochMs: time0 + depth + 2 + index * 2,
-          nodeId: movingInside ? chain[0]! : "cache-outside",
+          nodeId: movingInside ? chainPrefix + "0" : "cache-outside",
           into: movingInside ? (index % 2 === 0 ? "cache-away" : root) : (index % 2 === 0 ? "cache-away-a" : "cache-away-b"),
         });
         await inventory.placement.move({
@@ -3080,10 +3084,12 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
       });
       // Isolate lookups in the single counted-root set from the projector's separate graph validation.
       let rootPathChecks = 0;
+      let outsideBranchChecks = 0;
       const originalHas = Set.prototype.has;
       const membershipProbe = vi.spyOn(Set.prototype, "has").mockImplementation(
         function (this: Set<unknown>, key: unknown): boolean {
           if (typeof key === "string" && key.startsWith(chainPrefix) && this.size === 1 && originalHas.call(this, root)) rootPathChecks += 1;
+          if (typeof key === "string" && key.startsWith("cache-outside")) outsideBranchChecks += 1;
           return originalHas.call(this, key);
         }
       );
@@ -3095,7 +3101,10 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
       } finally {
         membershipProbe.mockRestore();
       }
-      if (!movingInside) expect(rootPathChecks).toBeLessThan((depth + moveCount) * 12);
+      if (!movingInside) {
+        expect(rootPathChecks).toBeLessThan((depth + moveCount) * 12);
+        expect(outsideBranchChecks).toBeLessThan((depth + moveCount) * 12);
+      }
     }
   });
 
@@ -3107,14 +3116,14 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
     await inventory.stock.receive({
       operationId: "scale-roots-seed",
       occurredAtEpochMs: time0,
-      to: loosePosition(roots[0]!),
+      to: loosePosition(rootPrefix + "0"),
       amount: stockAmount("1", "piece"),
     });
-    for (let index = 0; index < moveCount; index += 1) {
+    for (const [index, rootId] of roots.slice(0, moveCount).entries()) {
       await inventory.placement.move({
         operationId: `scale-disjoint-move-${index}`,
         occurredAtEpochMs: time0 + index + 1,
-        nodeId: movingRoots ? roots[index]! : `disjoint-node-${index}`,
+        nodeId: movingRoots ? rootId : `disjoint-node-${index}`,
         into: `disjoint-parent-${index}`,
       });
     }
@@ -3130,7 +3139,7 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
       observedAtEpochMs: time1,
       observations: [
         {
-          position: { ...loosePosition(roots[0]!), itemRevisionId: "item-a-v2" },
+          position: { ...loosePosition(rootPrefix + "0"), itemRevisionId: "item-a-v2" },
           measurements: {
             primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") },
             independent: [],

@@ -52,7 +52,12 @@ export function captureConservedPositiveLayerStarts(
 }
 
 /** A conserved arrival can settle signed debt without leaving a positive FIFO layer. */
-export function inventoryConservedArrivalCanSettleDeficit(event: InventoryCommittedEvent, serialId: string | undefined): boolean {
+export function inventoryConservedArrivalCanSettleDeficit(
+  event: Pick<InventoryCommittedEvent, "kind" | "transferLifecycle">,
+  serialId: string | undefined,
+  embodied = false,
+): boolean {
+  if (embodied) return false;
   switch (event.kind) {
     case InventoryEventKind.Transfer:
       return event.transferLifecycle === undefined ||

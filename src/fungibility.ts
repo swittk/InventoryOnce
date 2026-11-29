@@ -1,4 +1,8 @@
-import { positionHasUnfixedIndependentMeasuredContents as hasUnfixedIndependentMeasuredContents } from "./stock-amount-rules.js";
+import {
+  inventoryActiveSerialQuantityIsValid,
+  positionHasUnfixedIndependentMeasuredContents as hasUnfixedIndependentMeasuredContents,
+} from "./stock-amount-rules.js";
+import { inventoryConservedArrivalCanSettleDeficit } from "./stock-age.js";
 import {
   allocateWorkingInventory,
   compareWorkingAllocationCandidates,
@@ -19,7 +23,7 @@ import {
   type InventoryFungibilityRevisionId,
   type InventoryItemDefinitionRevision,
 } from "./catalog.js";
-import { assertInventoryEpochMilliseconds } from "./events.js";
+import { assertInventoryEpochMilliseconds, InventoryEventKind } from "./events.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import { inventoryMeasurementsConflictingAxis } from "./measurement-balance.js";
 import {
@@ -1019,11 +1023,12 @@ function fungibilityAllocationFitsProjection({
       };
     }
     if (destinationKey !== undefined) {
-      if (protectsPlacementClaims && current.key.serialId !== undefined) {
-        const nodeId = inventorySparseRecordValue(
-          world.projection.placementNodeIdByEmbodiedSerialIdentity,
-          inventorySerialIdentity(current.key.itemId, current.key.serialId),
-        );
+      const serialId = current.key.serialId;
+      const nodeId = serialId === undefined ? undefined : inventorySparseRecordValue(
+        world.projection.placementNodeIdByEmbodiedSerialIdentity,
+        inventorySerialIdentity(current.key.itemId, serialId),
+      );
+      if (protectsPlacementClaims) {
         const toParentNodeId = destinationKey.placementNodeId;
         if (nodeId !== undefined && toParentNodeId !== undefined) {
           const fromParentNodeId = inventoryPlacementParentNodeId(world.projection.placement, nodeId);
@@ -1043,9 +1048,14 @@ function fungibilityAllocationFitsProjection({
         destination?.measurements ??
         zeroInventoryMeasurements(movedMeasurements);
       const nextDestination = addInventoryMeasurements(destinationMeasurements, movedMeasurements);
-      // Both deficit policies require a coherent signed balance on each exact destination.
-      if (inventoryMeasurementsConflictingAxis(nextDestination) !== undefined ||
-          (deficitPolicy === InventoryDeficitPolicy.Reject && nextDestination.primary.quantity.amountMinor < 0)) {
+      const primary = nextDestination.primary.quantity;
+      // Physical trial and publication share positive-serial shape and conserved-arrival rules.
+      if ((serialId !== undefined && primary.amountMinor > 0 && !inventoryActiveSerialQuantityIsValid(primary)) ||
+          (primary.amountMinor <= 0 && !inventoryConservedArrivalCanSettleDeficit(
+            { kind: InventoryEventKind.Transfer }, serialId, nodeId !== undefined
+          )) ||
+          inventoryMeasurementsConflictingAxis(nextDestination) !== undefined ||
+          (deficitPolicy === InventoryDeficitPolicy.Reject && primary.amountMinor < 0)) {
         return "physical-rejection";
       }
       positions[destinationIdentity] = {

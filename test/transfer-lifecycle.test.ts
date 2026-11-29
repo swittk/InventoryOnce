@@ -156,10 +156,16 @@ describe("first-class physical transfer lifecycle", () => {
     });
     const before = await inventory.read.reservationFeasibility();
     expect(before.groups[0]?.shortage).toEqual(parseQuantity("1", "piece"));
+    const bRequest = {
+      selector: inventoryStockSelector("item-a", { placementNodeIds: ["B"] }),
+      amount: stockAmount("1", "piece"), method: InventoryAllocationMethod.Fifo, atEpochMs: time2,
+    };
+    expect((await inventory.read.planAllocation(bRequest)).shortfall).toEqual(parseQuantity("1", "piece"));
     const released = await inventory.transfers.release({
       operationId: "release-B", occurredAtEpochMs: time2, transferId: "B",
     });
     expect(released.transfer.status).toBe(InventoryTransferStatus.Released);
+    expect((await inventory.read.planAllocation(bRequest)).shortfall).toEqual(parseQuantity("0", "piece"));
     await inventory.transfers.dispatch({ operationId: "dispatch-C", occurredAtEpochMs: time2, transferId: "C" });
     await inventory.transfers.receive({ operationId: "receive-C", occurredAtEpochMs: time3, transferId: "C" });
     for (const node of ["B", "destination"]) {
