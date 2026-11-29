@@ -703,7 +703,9 @@ function searchInventoryAllocations(
   }
 
   /** Chosen shared-scale amount for each sorted candidate. */
-  const chosenMinor = new Array<bigint>(candidates.length).fill(0n);
+  /** The current positive prefix in policy order; zero trials need no materialized row. */
+  const chosenCandidates: InventoryWorkingAllocationCandidate[] = [];
+  const chosenMinor: bigint[] = [];
   /** Failed index/remainder pairs already exhausted by the bounded search. */
   const failedStates = new Set<string>();
   /** Compute the maximum primary capacity reachable in [fromIndex..end] under the complete-witness budget. */
@@ -727,6 +729,7 @@ function searchInventoryAllocations(
   /** Search in policy order until a smallest possible shortfall or diagnostic improvement is found. */
   function* findExactSuffix({ firstIndex, remainingMinor, axisFreePicked, wholeRowsPicked }: InventoryAllocationSearchBranch):
     Generator<InventoryAllocationSearchBranch, boolean> {
+    const prefixLength = chosenMinor.length;
     nextRow: for (let index = firstIndex; ; index += 1) {
       const complete = remainingMinor === 0n;
       const selectableRemaining = remainingMinor - minimumShortfallMinor;
@@ -735,7 +738,7 @@ function searchInventoryAllocations(
         // A trial can leave a shortfall that cannot be emitted, even though a later trial fits.
         const shortfall = materializeShortfall(remainingMinor);
         if (shortfall === undefined) return false;
-        const allocations = materializeExactAllocations(candidates, chosenMinor, outputDecimals, outputMultiplier);
+        const allocations = materializeExactAllocations(chosenCandidates, chosenMinor, outputDecimals, outputMultiplier);
         if (acceptAllocations !== undefined && !acceptAllocations(allocations)) return false;
         bestRemainingMinor = remainingMinor;
         bestAssignment = { allocations, shortfall };
@@ -875,18 +878,21 @@ function searchInventoryAllocations(
           take = nextLimit - nextLimit % increment;
           continue;
         }
-        chosenMinor[index] = take;
         if (take === 0n) {
           // All positive choices are exhausted. The zero choice continues with the same prefix and no new frame.
           if (acceptAllocations === undefined) failedStates.add(state);
           continue nextRow;
         }
+        chosenCandidates.push(candidates[index]!);
+        chosenMinor.push(take);
         yield { firstIndex: index + 1, remainingMinor: pending,
           axisFreePicked: axisFree ? axisFreePicked + take : axisFreePicked, wholeRowsPicked: nextWholeRows };
+        // The child has finished this choice; restore the suspended parent's positive prefix.
+        chosenCandidates.length = prefixLength;
+        chosenMinor.length = prefixLength;
         if (acceptPartial && bestRemainingMinor <= minimumRemainder) break;
         take -= increment;
       }
-      chosenMinor[index] = 0n;
       if (acceptAllocations === undefined) failedStates.add(state);
       return false;
     }

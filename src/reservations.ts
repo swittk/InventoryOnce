@@ -1380,8 +1380,9 @@ function reservationGroupFeasibility(
                 )
             )
       ) {
-        // A prospective claim cannot use part of an unfixed row without retained measured evidence.
-        if (frozenWeightSplit === true && allocations.length === 0 && compareQuantity(reservation.requested, capacity) < 0) continue;
+        // A prospective claim needs at least one legal increment; retained measured bindings keep their own evidence.
+        if (indivisibleIncrement !== undefined && allocations.length === 0 &&
+            compareQuantity(reservation.requested, indivisibleIncrement) < 0) continue;
         eligibleReservationCount += 1;
         if (frozenWeightSplit === true) {
           if (allocations.length > 0) (frozenWeightClaims ??= []).push(reservationIndex);
@@ -1389,7 +1390,7 @@ function reservationGroupFeasibility(
         }
       }
     }
-    // A selector match below the intact weight creates no prospective claim edge.
+    // A selector match below the legal whole increment creates no prospective claim edge.
     burdenPositions.push({
       identity,
       position: position.key,

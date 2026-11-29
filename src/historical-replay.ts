@@ -343,7 +343,7 @@ function effectiveInventoryHistoryEvents({
   /** Last current-format replacement (including explicit omitted-root null) by root event. */
   const correctionByRoot = new Map<string, InventoryEventDraft | null>();
   for (const event of ordered) {
-    if (event.kind === InventoryEventKind.Correction && !retainCorrections) {
+    if (event.kind === InventoryEventKind.Correction) {
       const rootId = event.correction?.correctsEventId;
       if (rootId === undefined) {
         throw new InventoryHistoricalReplayConflictError({
@@ -360,7 +360,7 @@ function effectiveInventoryHistoryEvents({
         });
       }
       correctionByRoot.set(rootId, event.correctionReplacement);
-      continue;
+      if (!retainCorrections) continue;
     }
     if (event.kind !== InventoryEventKind.HistoricalRepair) {
       ordinary.push(event);
@@ -404,22 +404,15 @@ function effectiveInventoryHistoryEvents({
       });
     }
   }
+  // The proposed correction replaces the same root meaning used by both replay and anchor resolution.
+  if (rootReplacement !== undefined) {
+    correctionByRoot.set(rootReplacement.rootEventId, rootReplacement.replacement ?? null);
+  }
   const base: InventoryCommittedEvent[] = [];
   let replacedRootFound = rootReplacement === undefined;
   for (const event of ordinary) {
-    if (rootReplacement?.rootEventId === event.eventId) {
-      replacedRootFound = true;
-      if (rootReplacement.replacement === undefined) continue;
-      base.push({
-        ...rootReplacement.replacement,
-        eventId: event.eventId,
-        operationId: event.operationId,
-        recordedAtEpochMs: event.recordedAtEpochMs,
-        recordSequence: event.recordSequence,
-      });
-      continue;
-    }
-    const replacement = correctionByRoot.get(event.eventId);
+    if (rootReplacement?.rootEventId === event.eventId) replacedRootFound = true;
+    const replacement = retainCorrections ? undefined : correctionByRoot.get(event.eventId);
     if (replacement === undefined) {
       base.push(event);
       continue;
@@ -486,7 +479,7 @@ function effectiveInventoryHistoryEvents({
       merged.push({ event: assertion.event, recordedAtEpochMs, effectiveOccurredAtEpochMs: assertion.event.occurredAtEpochMs });
       continue;
     }
-    insertHistoricalAssertion(merged, entry, embeddedEvents);
+    insertHistoricalAssertion({ target: merged, pending: entry, embeddedEvents, correctionByRoot });
   }
   const usedOperationIds = new Set<string>();
   for (const entry of merged) {
@@ -677,8 +670,9 @@ function isLaterConflictingHistoricalEntry(
 /** Match an earlier correction that supplies stock, clears a serial or changes needed topology. */
 function isEarlierHistoricalCorrection(
   event: InventoryEventDraft | InventoryCommittedEvent,
-  { occurredAt, dependencies, sourcePositionIds, destinationSerialIds, requiredAnchorEventId }: Omit<
-    BringForwardHistoricalPredecessorsInput, "target" | "firstLater"
+  { occurredAt, dependencies, sourcePositionIds, destinationSerialIds, requiredAnchorEventId }: Pick<
+    BringForwardHistoricalPredecessorsInput,
+    "occurredAt" | "dependencies" | "sourcePositionIds" | "destinationSerialIds" | "requiredAnchorEventId"
   >
 ): boolean {
   return event.kind === InventoryEventKind.Correction &&
@@ -689,12 +683,22 @@ function isEarlierHistoricalCorrection(
       isHistoricalSerialRemovalCorrection(event, destinationSerialIds));
 }
 
+/** One assertion and the retained evidence used to establish its replay boundary. */
+interface InsertHistoricalAssertionInput {
+  /** Mutable effective sequence receiving the assertion. */
+  readonly target: InventoryHistoricalReplayEntry[];
+  /** Authored assertion with its durable evidence time. */
+  readonly pending: InventoryPendingHistoricalAssertion;
+  /** Embedded assertions whose durable order controls ordinary-event ties. */
+  readonly embeddedEvents: ReadonlySet<InventoryEventDraft | InventoryCommittedEvent>;
+  /** Current root meanings, also available when count replay retains correction deltas. */
+  readonly correctionByRoot: ReadonlyMap<string, InventoryEventDraft | null>;
+}
+
 /** Insert after an explicit anchor and earlier related facts, before later conflicting facts. */
-function insertHistoricalAssertion(
-  target: InventoryHistoricalReplayEntry[],
-  pending: InventoryPendingHistoricalAssertion,
-  embeddedEvents: ReadonlySet<InventoryEventDraft | InventoryCommittedEvent>
-): void {
+function insertHistoricalAssertion({
+  target, pending, embeddedEvents, correctionByRoot,
+}: InsertHistoricalAssertionInput): void {
   const assertion = pending.assertion;
   const dependencies = new Set(inventoryEventDependencyKeys(assertion.event));
   const { sourcePositionIds, destinationSerialIds } =
@@ -720,12 +724,14 @@ function insertHistoricalAssertion(
       });
     }
     const anchor = target[insertionIndex]!;
-    effectiveOccurredAtEpochMs = Math.max(occurredAt, anchor.effectiveOccurredAtEpochMs);
+    // Count replay keeps raw roots and correction deltas, but an anchor names the current root meaning.
+    const anchorOccurredAt = correctionByRoot.get(anchor.event.eventId)?.occurredAtEpochMs ?? anchor.effectiveOccurredAtEpochMs;
+    effectiveOccurredAtEpochMs = Math.max(occurredAt, anchorOccurredAt);
     // Retained corrections can supply this assertion through its effective anchor boundary.
     correctionBounds.occurredAt = effectiveOccurredAtEpochMs;
     // An eligible anchor and its assertion precede every later shared dependency, including
     // positive receipts whose order establishes the start of the surviving stock layer.
-    if (historicalEntryOccurredBy(anchor, occurredAt)) {
+    if (anchorOccurredAt <= occurredAt) {
       for (let index = 0; index < insertionIndex; index += 1) {
         const candidate = target[index]!;
         if (
@@ -739,6 +745,7 @@ function insertHistoricalAssertion(
             target,
             firstLater: index,
             occurredAt,
+            correctionOccurredAt: effectiveOccurredAtEpochMs,
             dependencies,
             sourcePositionIds,
             destinationSerialIds,
@@ -786,6 +793,7 @@ function insertHistoricalAssertion(
           target,
           firstLater: scanIndex,
           occurredAt,
+          correctionOccurredAt: effectiveOccurredAtEpochMs,
           dependencies,
           sourcePositionIds,
           destinationSerialIds,
@@ -810,6 +818,7 @@ function insertHistoricalAssertion(
           target,
           firstLater: index,
           occurredAt,
+          correctionOccurredAt: effectiveOccurredAtEpochMs,
           dependencies,
           sourcePositionIds,
           destinationSerialIds,
@@ -853,8 +862,10 @@ interface BringForwardHistoricalPredecessorsInput {
   readonly target: InventoryHistoricalReplayEntry[];
   /** Index of the first strictly later conflicting event blocking direct insertion. */
   readonly firstLater: number;
-  /** Physical occurrence cutoff for eligible earlier events being pulled forward. */
+  /** Authored occurrence cutoff for ordinary facts and their explicit-anchor tie rule. */
   readonly occurredAt: number;
+  /** Effective anchor boundary through which retained corrections may supply the assertion. */
+  readonly correctionOccurredAt: number;
   /** Normalized resource dependency keys shared with the assertion being inserted. */
   readonly dependencies: ReadonlySet<string>;
   /** Exact debited source position identities requiring earlier stock-supply corrections. */
@@ -894,6 +905,7 @@ function bringForwardHistoricalPredecessors({
   target,
   firstLater,
   occurredAt,
+  correctionOccurredAt,
   dependencies,
   sourcePositionIds,
   destinationSerialIds,
@@ -924,7 +936,7 @@ function bringForwardHistoricalPredecessors({
     const entry = target[index]!;
     const { event } = entry;
     if (event.kind === InventoryEventKind.Correction) correctionIndexesById.set(event.eventId, index);
-    if (!historicalEntryOccurredBy(entry, occurredAt)) continue;
+    if (!historicalEntryOccurredBy(entry, event.kind === InventoryEventKind.Correction ? correctionOccurredAt : occurredAt)) continue;
     if (index === firstLater) {
       excludedCorrectionRootsById.set(event.eventId, index);
       continue;
@@ -974,12 +986,12 @@ function bringForwardHistoricalPredecessors({
   /** Exact source debits whose funding corrections must also enter the moved slice. */
   const pendingSupplyDemand: HistoricalSupplyDemand[] = [];
   for (const positionId of sourcePositionIds) {
-    pendingSupplyDemand.push({ positionId, neededAtEpochMs: occurredAt });
+    pendingSupplyDemand.push({ positionId, neededAtEpochMs: correctionOccurredAt });
   }
   /** Exact serial arrivals whose prior clearing corrections must also enter the moved slice. */
   const pendingRemovalDemand: HistoricalSerialRemovalDemand[] = [];
   for (const serialId of destinationSerialIds) {
-    pendingRemovalDemand.push({ serialId, neededAtEpochMs: occurredAt });
+    pendingRemovalDemand.push({ serialId, neededAtEpochMs: correctionOccurredAt });
   }
   /** Build funding groups only for keys actually encountered during the closure. */
   const supplyFunding = new Map<string, HistoricalFundingGroup>();
@@ -1011,18 +1023,19 @@ function bringForwardHistoricalPredecessors({
     for (const selectedIndex of batch) {
       if (predecessors.has(selectedIndex)) continue;
       predecessors.add(selectedIndex);
-      const selectedEvent = target[selectedIndex]!.event;
+      const selectedEntry = target[selectedIndex]!;
+      const selectedEvent = selectedEntry.event;
       for (const effect of selectedEvent.stockEffects) {
         if (effect.measurementsDelta.primary.quantity.amountMinor < 0) {
           pendingSupplyDemand.push({
             positionId: inventoryStockPositionIdentity(effect.position),
-            neededAtEpochMs: selectedEvent.occurredAtEpochMs,
+            neededAtEpochMs: selectedEntry.effectiveOccurredAtEpochMs,
             dependentIndex: selectedIndex,
           });
         } else if (effect.position.serialId !== undefined && effect.measurementsDelta.primary.quantity.amountMinor > 0) {
           pendingRemovalDemand.push({
             serialId: inventorySerialIdentity(effect.position.itemId, effect.position.serialId),
-            neededAtEpochMs: selectedEvent.occurredAtEpochMs,
+            neededAtEpochMs: selectedEntry.effectiveOccurredAtEpochMs,
             dependentIndex: selectedIndex,
           });
         }

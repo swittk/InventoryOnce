@@ -131,6 +131,67 @@ function threeAxisPickingFixture(canonical: boolean, policy: InventoryDeficitPol
 }
 
 describe("indexed stock planning and availability", () => {
+  it.each([false, true].flatMap((canonical) => [false, true].map((reverse) => ({ canonical, reverse }))))(
+    "skips an unchangeable destination remainder during batch retry (canonical=$canonical, reverse=$reverse)", async ({ canonical, reverse }) => {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing,
+        measuredItemCatalog("pieces"), clockAt(time3), InventoryDeficitPolicy.Record);
+      const amount = measuredStockAmount("2", "piece", [{ axisId: "weight", value: "2", unit: "kg" }]);
+      await inventory.stock.issue({ operationId: "debt", occurredAtEpochMs: time0,
+        from: { itemId: "measured", placementNodeId: "D" },
+        amount: measuredStockAmount("3", "piece", [{ axisId: "weight", value: "6", unit: "kg" }]) });
+      await inventory.stock.receive({ operationId: "old", occurredAtEpochMs: time0,
+        to: { itemId: "measured", placementNodeId: "A" }, amount });
+      await inventory.stock.receive({ operationId: "later", occurredAtEpochMs: time1,
+        to: { itemId: "measured", placementNodeId: "A", lotId: "L" }, amount });
+      const requests = ["A", "B"].map((node) => ({ requestId: node,
+        selector: inventoryStockSelector("measured", { placementNodeIds: [node] }), amount,
+        method: InventoryAllocationMethod.Fifo, deficitPosition: { itemId: "measured", placementNodeId: node } }));
+      if (reverse) requests.reverse();
+      const command = { operationId: "batch", occurredAtEpochMs: time2, toPlacementNodeId: "D", requests };
+      const readWorld = vi.spyOn(backing, "readWorld");
+      const before = backing.readSegmentedStockHead().worldRevision;
+      const result = await inventory.stock.transferManyByPolicy(command);
+      expect(result.allocations.find(({ requestId }) => requestId === "A")?.lines.map(({ position }) => position.lotId)).toEqual(["L"]);
+      expect(result.allocations.find(({ requestId }) => requestId === "B")?.deficit?.primary).toEqual(parseQuantity("2", "piece"));
+      expect(backing.readSegmentedStockHead().worldRevision).toBe(before + 1);
+      expect(await inventory.stock.transferManyByPolicy(command)).toEqual({ ...result, replayed: true });
+      if (!canonical) expect(readWorld).not.toHaveBeenCalled();
+      const rows = await inventory.read.positions({ itemId: "measured", placementNodeIds: ["D"] });
+      expect(rows.find(({ key }) => key.lotId === undefined)?.measurements).toEqual(
+        inventoryMeasurementVector({ axisId: "pieces", quantity: parseQuantity("-1", "piece") },
+          [{ axisId: "weight", quantity: parseQuantity("-4", "kg") }]));
+      expect(rows.find(({ key }) => key.lotId === "L")?.measurements).toEqual(
+        inventoryMeasurementVector({ axisId: "pieces", quantity: parseQuantity("2", "piece") },
+          [{ axisId: "weight", quantity: parseQuantity("2", "kg") }]));
+    });
+
+  it.each([false, true])("publishes an exact Reject serial transfer canonically after one native decline (batch=%s)", async (batch) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    const from = loosePosition("A", { serialId: "S" });
+    const amount = stockAmount("1", "piece");
+    await inventory.stock.receive({ operationId: "serial", occurredAtEpochMs: time0, to: from, amount });
+    const commit = storage.commitSegmentedStockEvent.bind(storage);
+    let declined = 0;
+    vi.spyOn(storage, "commitSegmentedStockEvent").mockImplementation(async (plan) => {
+      if (plan.operationId !== "move") return commit(plan);
+      declined += 1;
+      await inventory.stock.receive({ operationId: `other-${declined}`, occurredAtEpochMs: time1,
+        to: loosePosition("outside"), amount });
+      return undefined;
+    });
+    const before = storage.readSegmentedStockHead().worldRevision;
+    const result = batch
+      ? await inventory.stock.transferMany({ operationId: "move", occurredAtEpochMs: time2, lines: [{ from, toPlacementNodeId: "B", amount }] })
+      : await inventory.stock.transfer({ operationId: "move", occurredAtEpochMs: time2, from, toPlacementNodeId: "B", amount });
+    expect(declined).toBe(1);
+    expect(result.receipt.worldRevision).toBe(before + 2);
+    expect(await inventory.read.positions({ itemId: "item-a", serialIds: ["S"] })).toMatchObject([
+      { key: { placementNodeId: "B", serialId: "S" }, measurements: { primary: { quantity: parseQuantity("1", "piece") } } },
+    ]);
+  });
+
   it.each([false, true])("selects policy serial transfers by final physical balance (canonical=%s)", async (canonical) => {
     for (const embodied of [false, true]) {
       for (const batch of [false, true]) {

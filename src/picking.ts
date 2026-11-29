@@ -1136,7 +1136,8 @@ function measuredRemainderNeedsSplit({
       const balance = transferDestinations.balancesByPositionId.get(intoId);
       // A split diagnoses increment blockage only if its exact remainder could land.
       if (intoId !== transferDestinations.unwitnessedPositionId && balance !== undefined &&
-          !inventoryTransferCreditIsAdmissible(balance, remainder, transferDestinations.allowDeficit, candidate.position.serialId, row.embodiedPlacementNodeId !== undefined)) continue;
+          !inventoryTransferCreditIsAdmissible({ balance, credit: remainder, allowDeficit: transferDestinations.allowDeficit,
+            serialId: candidate.position.serialId, embodied: row.embodiedPlacementNodeId !== undefined })) continue;
     }
     return true;
   }
@@ -1248,7 +1249,7 @@ export function inventoryPolicyMovementTrialFits({
   const postingFits = (balance: InventoryMeasurementVector, movement: InventoryMeasurementVector, serialId?: string, embodied = false): boolean =>
     destinationPlacementNodeId === undefined
       ? inventoryMovementBalanceIsStorable(balance, movement, -1)
-      : inventoryTransferCreditIsAdmissible(balance, movement, allowDestinationDeficit, serialId, embodied);
+      : inventoryTransferCreditIsAdmissible({ balance, credit: movement, allowDeficit: allowDestinationDeficit, serialId, embodied });
   /** Apply the exact remainder only when this witness leaves something unwitnessed. */
   let remainder: InventoryMeasurementVector | undefined;
   if (unwitnessedPositionId !== undefined) {

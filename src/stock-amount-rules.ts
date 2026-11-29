@@ -20,16 +20,26 @@ export function inventoryActiveSerialQuantityIsValid(primary: Quantity): boolean
   return quantityEq(primary, parseQuantity("1", primary.unit));
 }
 
+/** Exact transfer credit and the physical destination facts already available to its caller. */
+interface InventoryTransferCreditInput {
+  /** Published destination balance before this credit. */
+  readonly balance: InventoryMeasurementVector;
+  /** Positive complete measurement vector arriving at the destination. */
+  readonly credit: InventoryMeasurementVector;
+  /** Whether the configured recording policy permits an arrival to leave existing debt. */
+  readonly allowDeficit: boolean;
+  /** Serial identity, or undefined for ordinary stock. */
+  readonly serialId: string | undefined;
+  /** Whether this serial currently owns an embodied placement node. */
+  readonly embodied?: boolean;
+  /** Already-materialized final vector, when supplied; it must equal balance plus credit exactly. */
+  readonly nextBalance?: InventoryMeasurementVector;
+}
+
 /** Check the final credit to a transfer destination under the configured deficit policy. */
-export function inventoryTransferCreditIsAdmissible(
-  balance: InventoryMeasurementVector,
-  credit: InventoryMeasurementVector,
-  allowDeficit: boolean,
-  serialId?: string,
-  embodied = false,
-  /** A final vector already materialized by this caller for its physical trial. */
-  nextBalance?: InventoryMeasurementVector,
-): boolean {
+export function inventoryTransferCreditIsAdmissible({
+  balance, credit, allowDeficit, serialId, embodied = false, nextBalance,
+}: InventoryTransferCreditInput): boolean {
   const primary = balance.primary.quantity;
   // A credit can leave existing debt only in Record mode. Exact settlement to zero is allowed.
   if (!allowDeficit && primary.amountMinor < 0 && compareQuantity(credit.primary.quantity, negateQuantity(primary)) < 0) {

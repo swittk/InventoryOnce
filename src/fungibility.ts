@@ -1046,8 +1046,10 @@ function fungibilityAllocationFitsProjection({
         destination?.measurements ??
         zeroInventoryMeasurements(movedMeasurements);
       const nextDestination = addInventoryMeasurements(destinationMeasurements, movedMeasurements);
-      if (!inventoryTransferCreditIsAdmissible(destinationMeasurements, movedMeasurements,
-        deficitPolicy !== InventoryDeficitPolicy.Reject, serialId, nodeId !== undefined, nextDestination)) {
+      if (!inventoryTransferCreditIsAdmissible({
+        balance: destinationMeasurements, credit: movedMeasurements, allowDeficit: deficitPolicy !== InventoryDeficitPolicy.Reject,
+        serialId, embodied: nodeId !== undefined, nextBalance: nextDestination,
+      })) {
         return "physical-rejection";
       }
       positions[destinationIdentity] = {

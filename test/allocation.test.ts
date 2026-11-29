@@ -170,6 +170,21 @@ describe("FIFO, FEFO, expiry, priority, and allocation increments", () => {
     }
   });
 
+  it.each([false, true])("selects a late sparse trial without changing the positive prefix (partial=%s)", (partial) => {
+    const one = parseQuantity("1", "piece");
+    const candidates = Array.from({ length: 20_000 }, (_, index) => candidate({
+      lotId: String(index), receivedAtEpochMs: time0 + index, expiresAtEpochMs: time3, extra: { available: one },
+    }));
+    const input = { requested: parseQuantity("2", "piece"), candidates, method: InventoryAllocationMethod.Fifo, nowEpochMs: time2,
+      /** Keep the first row while rejecting later trials until the last physical candidate. */
+      acceptAllocations: (lines: readonly InventoryAllocation[]) => lines.length === 2 &&
+        lines[0]?.position.lotId === "0" && lines[1]?.position.lotId === "19999",
+    };
+    const result = partial ? allocateInventoryUpTo(input) : allocateWorkingInventory(input);
+    expect(result.allocations.map(({ position, quantity }) => [position.lotId, quantity])).toEqual([["0", one], ["19999", one]]);
+    expect(result.shortfall).toEqual(parseQuantity("0", "piece"));
+  });
+
   it.each([false, true])("accepts a small greedy pick from a large pool (predicate %s)", (predicate) => {
     const available = parseQuantity("1", "piece");
     const candidates = Array.from({ length: 5_001 }, (_, index) =>

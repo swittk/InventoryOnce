@@ -3462,6 +3462,37 @@ describe("late historical repair", () => {
     expect(await inventory.read.whereabouts({ whereaboutsIds: [whereaboutsId] })).toHaveLength(1);
   });
 
+  it.each([false, true].flatMap((canonical) => (["supply", "removal"] as const).map((funding) => ({ canonical, funding }))))(
+    "funds moved anchored dependents at their effective boundary (canonical=$canonical, funding=$funding)", async ({ canonical, funding }) => {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+      const one = stockAmount("1", "piece");
+      const atA = loosePosition("dependent-A", { serialId: "S" });
+      const atB = loosePosition("dependent-B", { serialId: "S" });
+      const atC = loosePosition("dependent-C", { serialId: "S" });
+      const root = await inventory.stock.receive({ operationId: "root", occurredAtEpochMs: time0, to: atA, amount: one });
+      await inventory.stock.receive({ operationId: "later-barrier", occurredAtEpochMs: time0 + 40,
+        to: loosePosition("dependent-C", { serialId: "other" }), amount: one });
+      const anchor = await inventory.stock.receive({ operationId: "anchor", occurredAtEpochMs: time0 + 25,
+        to: loosePosition("dependent-anchor"), amount: one });
+      await inventory.stock.correct({ operationId: "funding", occurredAtEpochMs: time0 + 20, correctsEventId: root.event.eventId,
+        reason: "Correct the original serial location or remove its mistaken receipt.", replaceWith: (plans) => funding === "supply"
+          ? plans.receive({ occurredAtEpochMs: time0, to: atB, amount: one }) : plans.omit() });
+      const dependent = await inventory.stock.recordHistorical({ operationId: "dependent", occurredAtEpochMs: time0 + 45,
+        reason: "The serial arrived after the explicit anchor.", assertions: [{ assertionId: "arrival", afterEventId: anchor.event.eventId,
+          assert: (plans) => funding === "supply"
+            ? plans.transfer({ occurredAtEpochMs: time0 + 10, from: atB, toPlacementNodeId: "dependent-C", amount: one })
+            : plans.receive({ occurredAtEpochMs: time0 + 10, to: atC, amount: one }) }] });
+      await inventory.stock.recordHistorical({ operationId: "issue", occurredAtEpochMs: time0 + 50,
+        reason: "The serial left before the later barrier.", assertions: [{ assertionId: "issue",
+          assert: (plans) => plans.issue({ occurredAtEpochMs: time0 + 30, from: atC, amount: one }) }] });
+      await inventory.counts.start({ operationId: "start", countId: "cut", startedAtEpochMs: time0 + 35,
+        selector: { itemId: "item-a", placementNodeIds: ["dependent-C"] } });
+      await inventory.counts.observe({ operationId: "observe", countId: "cut", observedAtEpochMs: time0 + 35, observations: [] });
+      expect((await inventory.counts.reconcile({ operationId: "reconcile", countId: "cut", completedAtEpochMs: time1 })).event).toBeUndefined();
+      expect(dependent.event.historicalRepair?.assertions[0]?.event.occurredAtEpochMs).toBe(time0 + 10);
+    });
+
   it.each([false, true])(
     "brings forward earlier stock-supplying corrections ahead of a moved predecessor during count replay (canonical=%s)",
     async (canonical) => {
@@ -4154,6 +4185,8 @@ describe("late historical repair", () => {
         const barrierIds = [receive.event.eventId, issue.event.eventId, laterReceipt.event.eventId];
         const order = expandInventoryCountRepairAssertions(retained, new Map()).map(({ eventId }) => eventId);
         expect(order.filter((eventId) => barrierIds.includes(eventId))).toEqual(barrierIds);
+        expect(order.indexOf(barrierAnchorB.event.eventId)).toBeLessThan(order.indexOf(receive.event.eventId));
+        expect(order.indexOf(barrierAnchorA.event.eventId)).toBeLessThan(order.indexOf(issue.event.eventId));
       }
 
       // Contrasting negative control: if the funding receipt is anchored after a future (t120) event B_late,

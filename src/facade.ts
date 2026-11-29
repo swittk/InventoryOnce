@@ -4132,20 +4132,15 @@ async function commitInventoryReportedExactTransfer(
 ): Promise<InventoryOnceEventResult> {
   const internals = requireInventoryOnceInternals(owner);
   // Exact Reject-mode transfers need no planning read. The native publisher owns the receipt revision.
-  // Adapters that decline native publication still use the existing planning routes.
-  if (internals.deficitPolicy === InventoryDeficitPolicy.Reject) {
-    const committed = await commitInventorySegmentedStockEventIfEligible(owner, event);
-    if (committed !== undefined) return committed;
-  }
+  // The ordinary event owner tries native publication once, then uses the canonical coordinator.
+  if (internals.deficitPolicy === InventoryDeficitPolicy.Reject) return commitInventoryEventDraft(owner, event);
   const intentFingerprint = inventoryEventIntentFingerprint(event);
   return commitInventoryScopedMovement({
     internals,
     operationId: event.operationId,
     intentFingerprint,
     /** Partition Record reports against the same fenced source used by other scoped movements. */
-    plan: async (source) => internals.deficitPolicy === InventoryDeficitPolicy.Record
-      ? planRecordedExactTransfer({ catalog: internals.catalog, event, readPosition: source.position })
-      : event,
+    plan: async (source) => planRecordedExactTransfer({ catalog: internals.catalog, event, readPosition: source.position }),
   });
 }
 
@@ -4856,8 +4851,8 @@ async function commitInventoryPolicyBatch(
       const retry = await findPolicyBatchBalanceRetry({
         catalog: internals.catalog, destination, requestCountsByRevision, first, readBatchDestinationBalance,
         allowDestinationDeficit: internals.deficitPolicy === InventoryDeficitPolicy.Record,
-        /** Reconsider an empty or sole-source pick only when another physical source is eligible. */
-        async hasAlternativeSource(requestIndex, failedPositionId) {
+        /** Reconsider a contribution only when an eligible witness or permitted remainder can change that endpoint. */
+        async hasAlternativePosting(requestIndex, failedPositionId, arrival) {
           // A different failed row can restart the contributor walk at a later request.
           if (rewindRequestIndex < requestIndex - 1) {
             rewindRequestIndex = first.allocations.length - 1;
@@ -4875,6 +4870,19 @@ async function commitInventoryPolicyBatch(
             rewindRequestIndex -= 1;
           }
           const { request, selection, poolId } = preparedRequests[requestIndex]!;
+          /** Compare the actual endpoint while keeping prefix capacity indexed by its source. */
+          const postingId = (position: InventoryStockPositionKey): string => inventoryStockPositionIdentity(
+            arrival === undefined ? position : { ...position, placementNodeId: arrival }
+          );
+          if (arrival !== undefined && internals.deficitPolicy === InventoryDeficitPolicy.Record &&
+              first.allocations[requestIndex]!.lines.length > 0) {
+            const remainder = policyDeficitPositionKey({
+              explicit: request.deficitPosition, selector: selection.selector, item: selection.item,
+              packagingRevisionId: request.amount.kind === InventoryAmountKind.Package ? request.amount.packagingRevisionId : undefined,
+              unwitnessed: true,
+            });
+            if (typeof remainder !== "string" && postingId(normalizeInventoryStockPositionKey(remainder)) !== failedPositionId) return true;
+          }
           const pool = await readRetryPool(poolId, selection);
           for (const row of pool.positions) {
             if (!policyBatchSourceRowIsEligible(row, selection, request, input.occurredAtEpochMs)) continue;
@@ -4882,7 +4890,7 @@ async function commitInventoryPolicyBatch(
             // A row changed only by earlier requests already has its prefix balance in the final overlay.
             const prefix = prefixPrimaryByPosition?.get(positionId) ??
               first.changedSources.get(positionId)?.totals.get(selection.item.primaryAxis.axisId);
-            if (positionId !== failedPositionId && (prefix === undefined || prefix.minor > 0n)) return true;
+            if (postingId(row.position.key) !== failedPositionId && (prefix === undefined || prefix.minor > 0n)) return true;
           }
           return false;
         },
@@ -4992,13 +5000,13 @@ interface FindPolicyBatchBalanceRetryInput {
   readonly readBatchDestinationBalance: (id: string) => Promise<InventoryMeasurementVector | undefined>;
   /** Whether final grouped credits may leave debt at the destination. */
   readonly allowDestinationDeficit: boolean;
-  /** Whether a full sole-source witness has any other matching positive row at this fence. */
-  readonly hasAlternativeSource: (requestIndex: number, failedPositionId: string) => Promise<boolean>;
+  /** Whether this request can change the failed posting using its fenced pool or a permitted remainder route. */
+  readonly hasAlternativePosting: (requestIndex: number, failedPositionId: string, destination: string | undefined) => Promise<boolean>;
 }
 
 /** Use the final grouped effects before reconsidering one contributing request. */
 async function findPolicyBatchBalanceRetry({
-  catalog, destination, requestCountsByRevision, first, readBatchDestinationBalance, allowDestinationDeficit, hasAlternativeSource,
+  catalog, destination, requestCountsByRevision, first, readBatchDestinationBalance, allowDestinationDeficit, hasAlternativePosting,
 }: FindPolicyBatchBalanceRetryInput): Promise<PolicyBatchBalanceRetry | undefined> {
   for (const { position, measurementsDelta } of first.event.stockEffects) {
     if ((requestCountsByRevision.get(position.itemRevisionId) ?? 0) < 2) continue;
@@ -5016,7 +5024,7 @@ async function findPolicyBatchBalanceRetry({
       totals = changed.totals;
     } else {
       const balance = await readBatchDestinationBalance(positionId);
-      if (balance === undefined || inventoryTransferCreditIsAdmissible(balance, measurementsDelta, allowDestinationDeficit, position.serialId)) continue;
+      if (balance === undefined || inventoryTransferCreditIsAdmissible({ balance, credit: measurementsDelta, allowDeficit: allowDestinationDeficit, serialId: position.serialId })) continue;
       totals = inventoryMeasurementTotalsFromVector(balance);
       addInventoryMeasurementTotals(totals, measurementsDelta);
     }
@@ -5048,9 +5056,10 @@ async function findPolicyBatchBalanceRetry({
         continue;
       }
       if (inventoryMeasurementsConflictingAxis(retainedBalance) !== undefined) continue;
-      if (arrival === undefined && (lines.length === 0 || (deficit === undefined && line !== undefined && lines.length === 1)) &&
-          !(await hasAlternativeSource(requestIndex, positionId))) continue;
-      return { requestIndex, positionId, retainedBalance, endpoint: arrival === undefined ? "source" : "destination" };
+      const endpoint = arrival === undefined ? "source" : "destination";
+      if ((endpoint === "destination" || lines.length === 0 || (deficit === undefined && line !== undefined && lines.length === 1)) &&
+          !(await hasAlternativePosting(requestIndex, positionId, arrival))) continue;
+      return { requestIndex, positionId, retainedBalance, endpoint };
     }
     return undefined;
   }

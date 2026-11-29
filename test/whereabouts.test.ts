@@ -15,6 +15,7 @@ import {
   InventoryStockWhereaboutsState,
   InventoryTrackingRequirement,
   InventoryWhereaboutsAction,
+  inventoryMeasurementVector,
   measuredStockAmount,
   parseQuantity,
   stockAmount,
@@ -27,7 +28,7 @@ import {
   createInventoryReclassificationManyEvent,
   createInventoryTransformationEvent,
 } from "../src/kernel.js";
-import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
+import { createInMemoryInventoryDurableStorage, type InventorySegmentedStockPlanningCapability } from "../src/storage-api.js";
 import type { InventorySegmentedPositionStorageCapability } from "../src/segmented-state.js";
 import {
   findInventoryWhereaboutsHistory,
@@ -1272,7 +1273,7 @@ describe("detached and missing stock whereabouts", () => {
     readWorldSpy.mockRestore();
   });
 
-  it.each(["journal", "positions"] as const)("retries exact whereabouts reads when a concurrent mutation crosses the %s read", async (boundary) => {
+  it.each(["journal", "positions", "final head"] as const)("retries exact whereabouts reads when a concurrent mutation crosses the %s read", async (boundary) => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
     await inventory.stock.receive({
@@ -1306,7 +1307,19 @@ describe("detached and missing stock whereabouts", () => {
         amount: stockAmount("2", "piece"),
       });
     };
-    const boundaryProbe = boundary === "journal"
+    const boundaryProbe = boundary === "final head"
+      ? (() => {
+          const readHead = storage.readSegmentedStockHead.bind(storage);
+          const planning: InventorySegmentedStockPlanningCapability = storage;
+          let headReads = 0;
+          return vi.spyOn(planning, "readSegmentedStockHead").mockImplementation(async () => {
+            // Both position revision checks have finished before the second head read.
+            headReads += 1;
+            if (headReads === 2) await publishConcurrentMissing();
+            return readHead();
+          });
+        })()
+      : boundary === "journal"
       ? vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(
           /** Return the page captured before the concurrent publication. */
           async (query) => {
@@ -1423,16 +1436,17 @@ describe("detached and missing stock whereabouts", () => {
       ],
     });
     expect(reclassified.event.stockEffects).toHaveLength(4);
-    const outputWeights = new Map<string, ReturnType<typeof parseQuantity>>();
-    for (const effect of reclassified.event.stockEffects) {
-      const lotId = effect.position.lotId;
-      const weight = effect.measurementsDelta.independent.find(({ axisId }) => axisId === "weight")?.quantity;
-      if (lotId !== undefined && weight !== undefined && weight.amountMinor > 0) outputWeights.set(lotId, weight);
-    }
-    expect(outputWeights).toEqual(new Map([
-      ["split-a", parseQuantity("9", "kg")],
-      ["split-b", parseQuantity("0.123456789012345", "kg")],
-      ["split-c", parseQuantity("0.876543210987655", "kg")],
+    const signedVectors = new Map(reclassified.event.stockEffects.map(({ position, measurementsDelta }) =>
+      [position.lotId, measurementsDelta]));
+    expect(signedVectors).toEqual(new Map([
+      [undefined, inventoryMeasurementVector({ axisId: "pieces", quantity: parseQuantity("-10", "piece") },
+        [{ axisId: "weight", quantity: parseQuantity("-10", "kg") }])],
+      ["split-a", inventoryMeasurementVector({ axisId: "pieces", quantity: parseQuantity("8", "piece") },
+        [{ axisId: "weight", quantity: parseQuantity("9", "kg") }])],
+      ["split-b", inventoryMeasurementVector({ axisId: "pieces", quantity: parseQuantity("1", "piece") },
+        [{ axisId: "weight", quantity: parseQuantity("0.123456789012345", "kg") }])],
+      ["split-c", inventoryMeasurementVector({ axisId: "pieces", quantity: parseQuantity("1", "piece") },
+        [{ axisId: "weight", quantity: parseQuantity("0.876543210987655", "kg") }])],
     ]));
   });
 

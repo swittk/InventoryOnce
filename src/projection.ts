@@ -386,6 +386,8 @@ function cloneInventoryProjectionForEventBatch(
 
 /** Prepared stock and placement selection used only by a private count cut. */
 interface InventoryCountProjectionScope {
+  /** The topology prepass excludes unrelated metadata ownership after normalizing the full event. */
+  readonly topologyOnly?: true;
   /** Historical placement nodes that can affect membership in the counted subtrees. */
   readonly placementNodeIds: ReadonlySet<string>;
   /** Placement-changing events that can affect membership or ancestry in the counted subtrees. */
@@ -498,9 +500,9 @@ function applyInventoryCommittedEventInternal(
     embodiedSerialStockChanges ||
     placementNodeDefinitions.length > 0;
   /** Whether lot metadata/root ownership needs a private copy for this event. */
-  const lotProjectionChanges =
-    correctionProjectionChanges ||
-    (normalizedEvent.lotDefinitions?.length ?? 0) > 0;
+  const lotProjectionChanges = countScope?.topologyOnly !== true && (
+    correctionProjectionChanges || (normalizedEvent.lotDefinitions?.length ?? 0) > 0
+  );
   /** Whether any current stock/index/FIFO/serial value can change. */
   const stockProjectionChanges =
     stockEvent.stockEffects.length > 0 ||
@@ -796,52 +798,92 @@ function applyInventoryCommittedEventInternal(
     : lotProjectionChanges
       ? cloneInventorySparseRecord(state.lotRootEventIdByIdentity)
       : (state.lotRootEventIdByIdentity as Record<string, string>);
-  const correctedRootEventId = normalizedEvent.correction?.correctsEventId;
-  const replacementLotIdentities = new Set<string>();
-  for (const definition of normalizedEvent.lotDefinitions ?? []) {
-    replacementLotIdentities.add(
-      inventoryLotIdentity(definition.itemId, definition.lotId)
-    );
-  }
-  if (correctedRootEventId !== undefined) {
-    const previouslyOwnedLotIdentities = new Set<string>();
-    for (const sourceEvent of correctedMetadataSources) {
-      for (const definition of sourceEvent.lotDefinitions ?? []) {
-        previouslyOwnedLotIdentities.add(
-          inventoryLotIdentity(definition.itemId, definition.lotId)
-        );
+  // The topology prepass has no complete lot-owner history; main replay projects lot truth.
+  if (countScope?.topologyOnly !== true) {
+    const correctedRootEventId = normalizedEvent.correction?.correctsEventId;
+    const replacementLotIdentities = new Set<string>();
+    for (const definition of normalizedEvent.lotDefinitions ?? []) {
+      replacementLotIdentities.add(
+        inventoryLotIdentity(definition.itemId, definition.lotId)
+      );
+    }
+    if (correctedRootEventId !== undefined) {
+      const previouslyOwnedLotIdentities = new Set<string>();
+      for (const sourceEvent of correctedMetadataSources) {
+        for (const definition of sourceEvent.lotDefinitions ?? []) {
+          previouslyOwnedLotIdentities.add(
+            inventoryLotIdentity(definition.itemId, definition.lotId)
+          );
+        }
+      }
+      for (const identity of previouslyOwnedLotIdentities) {
+        const projected = inventorySparseRecordValue(lots, identity);
+        if (
+          projected?.rootEventId === correctedRootEventId &&
+          !replacementLotIdentities.has(identity)
+        ) {
+          deleteInventorySparseRecordValue(lots, identity);
+          recordIndexedIdentityMutation(
+            lotIndexMutations,
+            projected.definition.itemId,
+            identity,
+            false
+          );
+        }
       }
     }
-    for (const identity of previouslyOwnedLotIdentities) {
-      const projected = inventorySparseRecordValue(lots, identity);
-      if (
-        projected?.rootEventId === correctedRootEventId &&
-        !replacementLotIdentities.has(identity)
-      ) {
-        deleteInventorySparseRecordValue(lots, identity);
+    for (const definition of normalizedEvent.lotDefinitions ?? []) {
+      const identity = inventoryLotIdentity(definition.itemId, definition.lotId);
+      const rootEventId = correctedRootEventId ?? normalizedEvent.eventId;
+      const existingRootEventId = lotRootEventIdByIdentity[identity];
+      const current = lots[identity];
+      if (existingRootEventId === undefined) {
+        setInventorySparseRecordValue(
+          lotRootEventIdByIdentity,
+          identity,
+          rootEventId
+        );
+        setInventorySparseRecordValue(lots, identity, {
+          definition,
+          rootEventId,
+          assertedByEventId: normalizedEvent.eventId,
+        });
         recordIndexedIdentityMutation(
           lotIndexMutations,
-          projected.definition.itemId,
+          definition.itemId,
           identity,
-          false
+          true
         );
+        continue;
       }
-    }
-  }
-  for (const definition of normalizedEvent.lotDefinitions ?? []) {
-    const identity = inventoryLotIdentity(definition.itemId, definition.lotId);
-    const rootEventId = correctedRootEventId ?? normalizedEvent.eventId;
-    const existingRootEventId = lotRootEventIdByIdentity[identity];
-    const current = lots[identity];
-    if (existingRootEventId === undefined) {
-      setInventorySparseRecordValue(
-        lotRootEventIdByIdentity,
-        identity,
-        rootEventId
-      );
+      const sameDefinition =
+        current !== undefined &&
+        inventoryLotDefinitionFingerprint(current.definition) ===
+          inventoryLotDefinitionFingerprint(definition);
+      if (correctedRootEventId === undefined) {
+        if (current === undefined) {
+          throw new Error(
+            `Inventory lot ${identity} was removed by correction; correct its retained root to restore it.`
+          );
+        }
+        if (!sameDefinition) {
+          throw new Error(
+            `Inventory lot ${identity} already has different metadata; correct retained root '${existingRootEventId}'.`
+          );
+        }
+        continue;
+      }
+      if (existingRootEventId !== correctedRootEventId) {
+        if (!sameDefinition) {
+          throw new Error(
+            `Inventory lot ${identity} belongs to retained root '${existingRootEventId}', not '${correctedRootEventId}'.`
+          );
+        }
+        continue;
+      }
       setInventorySparseRecordValue(lots, identity, {
         definition,
-        rootEventId,
+        rootEventId: existingRootEventId,
         assertedByEventId: normalizedEvent.eventId,
       });
       recordIndexedIdentityMutation(
@@ -850,46 +892,9 @@ function applyInventoryCommittedEventInternal(
         identity,
         true
       );
-      continue;
     }
-    const sameDefinition =
-      current !== undefined &&
-      inventoryLotDefinitionFingerprint(current.definition) ===
-        inventoryLotDefinitionFingerprint(definition);
-    if (correctedRootEventId === undefined) {
-      if (current === undefined) {
-        throw new Error(
-          `Inventory lot ${identity} was removed by correction; correct its retained root to restore it.`
-        );
-      }
-      if (!sameDefinition) {
-        throw new Error(
-          `Inventory lot ${identity} already has different metadata; correct retained root '${existingRootEventId}'.`
-        );
-      }
-      continue;
-    }
-    if (existingRootEventId !== correctedRootEventId) {
-      if (!sameDefinition) {
-        throw new Error(
-          `Inventory lot ${identity} belongs to retained root '${existingRootEventId}', not '${correctedRootEventId}'.`
-        );
-      }
-      continue;
-    }
-    setInventorySparseRecordValue(lots, identity, {
-      definition,
-      rootEventId: existingRootEventId,
-      assertedByEventId: normalizedEvent.eventId,
-    });
-    recordIndexedIdentityMutation(
-      lotIndexMutations,
-      definition.itemId,
-      identity,
-      true
-    );
+    applyIndexedIdentityMutations(lotIdentitiesByItemId, lotIndexMutations);
   }
-  applyIndexedIdentityMutations(lotIdentitiesByItemId, lotIndexMutations);
 
   /** Structured transfer truth is rebuilt from the same immutable event before publication. */
   const transfers = replayTransfer
@@ -1834,6 +1839,7 @@ function countObservedPlacementNodes(
   const retained = countPlacementReplayEvents(events, scope, hasCarriers);
   const replayScope: InventoryCountProjectionScope = {
     ...scope,
+    topologyOnly: true,
     /** Funding bounds use the original cut sequence, even after the prepass compacts it. */
     includesPosition: (position, sequence) => scope.includesPosition(position, retained[sequence - 1]!.recordSequence),
   };
@@ -2074,6 +2080,8 @@ function countPlacementDependencies(
   const returningPlacementChanges = new Map<string, Map<string, InventoryPlacementChange>>();
   /** Nodes currently attached to a retained parent inside the scoped subgraph. */
   const retainedAttachedNodes = new Set<string>();
+  /** Subtrees whose current child links are all already represented in the retained graph. */
+  const retainedDescendantSubtrees = new Set<string>();
   /** Lightweight parent pointers in cut order so moves out of roots stop pulling later outside moves. */
   const parentByNode = new Map<string, string>();
   const childrenByParent = new Map<string, Set<string>>();
@@ -2157,12 +2165,14 @@ function countPlacementDependencies(
     retainedAttachedNodes.add(nodeId);
   }
 
-  /** Restore outside links at the entry boundary after the move reattaches the subtree root. */
+  /** Restore missing outside child links at entry, reusing subtrees whose internal links remain retained. */
   function retainDescendants(eventId: string, startNodeId: string): void {
     const pending = [startNodeId];
     const seen = new Set<string>([startNodeId]);
     for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
       nodeIds.add(current);
+      if (retainedDescendantSubtrees.has(current)) continue;
+      retainedDescendantSubtrees.add(current);
       for (const childId of childrenByParent.get(current) ?? []) {
         if (seen.has(childId)) continue;
         restorePlacementLink(eventId, childId, current);
@@ -2236,6 +2246,14 @@ function countPlacementDependencies(
       const children = childrenByParent.get(toParentNodeId) ?? new Set<string>();
       children.add(nodeId);
       childrenByParent.set(toParentNodeId, children);
+    }
+    // Only a missing current child link invalidates subtree completeness. Moving an intact
+    // subtree out and back leaves its internal links valid; stop once an ancestor is already dirty.
+    if (toParentNodeId !== undefined && !retainedAttachedNodes.has(nodeId)) {
+      let ancestor: string | undefined = toParentNodeId;
+      while (ancestor !== undefined && retainedDescendantSubtrees.delete(ancestor)) {
+        ancestor = parentByNode.get(ancestor);
+      }
     }
     if (rootUses !== undefined && previousParent !== toParentNodeId) {
       updateLiveRootUses(nodeId, previousParent, toParentNodeId, rootUses);

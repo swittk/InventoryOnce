@@ -103,6 +103,31 @@ function createCatchWeightBox() {
 }
 
 describe("broad reservations and physical truth", () => {
+  it.each([false, true])("keeps lot ownership out of topology-only count replay (canonical=%s)", async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+    const lot = { expiresAtEpochMs: time3 + 1 };
+    const placementNode = { category: "shelf", acceptsPlacement: true };
+    const to = loosePosition("R", { lotId: "L" });
+    const amount = stockAmount("1", "piece");
+    await inventory.lots.define({ operationId: "lot-owner", occurredAtEpochMs: time0, itemId: "item-a", lotId: "L", lot });
+    const receipt = await inventory.stock.receive({ operationId: "receipt", occurredAtEpochMs: time0 + 1, to, amount, lot, placementNode });
+    await inventory.stock.correct({ operationId: "correct", occurredAtEpochMs: time0 + 2,
+      correctsEventId: receipt.event.eventId, reason: "Remove redundant lot metadata only.",
+      replaceWith: (plan) => plan.receive({ occurredAtEpochMs: time0 + 1, to, amount, placementNode }) });
+    await inventory.stock.receive({ operationId: "repeat", occurredAtEpochMs: time0 + 3, to, amount, lot, placementNode });
+    const selector = { itemId: "item-a", withinPlacementNodeIds: ["R"] };
+    const [row] = await inventory.read.positions(selector);
+    if (row === undefined) throw new Error("Expected the two receipts at R.");
+    expect(row.measurements.primary.quantity).toEqual(parseQuantity("2", "piece"));
+    await inventory.counts.start({ operationId: "start", countId: "cut", selector, startedAtEpochMs: time1 });
+    await inventory.counts.observe({ operationId: "observe", countId: "cut", observedAtEpochMs: time1,
+      observations: [{ position: row.key, measurements: row.measurements }] });
+    const result = await inventory.counts.reconcile({ operationId: "reconcile", countId: "cut", completedAtEpochMs: time2 });
+    expect(result.event).toBeUndefined();
+    expect(result.count.status).toBe(InventoryCountStatus.Completed);
+  });
+
   it.each([false, true])("counts only usable catch-weight claim edges when attributing debt (canonical=%s)", async (canonical) => {
     const { item, box } = createCatchWeightBox();
     const catalog = defineInventoryCatalog({ itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId }, packagingRevisions: [box] });
@@ -131,7 +156,64 @@ describe("broad reservations and physical truth", () => {
     });
   });
 
-  it.each([false, true])("orders retained funding corrections by an assertion's effective anchor (canonical=%s)", async (canonical) => {
+  it.each([false, true].flatMap((canonical) =>
+    (["single", "multiple", "fixed", "serial"] as const).flatMap((shape) =>
+      ["3", "6"].map((requested) => ({ canonical, shape, requested }))))) (
+    "attributes debt using whole claim increments ($canonical, $shape, $requested kg)", async ({ canonical, shape, requested }) => {
+      const { item, box } = createCatchWeightBox();
+      const packaging = shape === "fixed" ? defineInventoryPackaging({
+        ...box, fixedContents: inventoryMeasurementVector(box.fixedContents.primary, [
+          { axisId: "weight", quantity: parseQuantity("6", "kg") },
+        ]),
+      }, item) : box;
+      const catalog = defineInventoryCatalog({ itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId }, packagingRevisions: [packaging] });
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, catalog, undefined, InventoryDeficitPolicy.Record);
+      const common = { itemId: item.itemId, placementNodeId: "store" };
+      await inventory.stock.receive({ operationId: "whole", occurredAtEpochMs: time0,
+        to: { ...common, lotId: "z", ...(shape === "serial" ? { serialId: "S" } : { packagingRevisionId: packaging.revisionId }) },
+        amount: shape === "serial" ? measuredStockAmount("1", "piece", [{ axisId: "weight", value: "6", unit: "kg" }])
+          : packageAmount(shape === "multiple" ? 2 : 1, packaging.revisionId,
+            shape === "fixed" ? [] : [{ axisId: "weight", value: "6", unit: "kg" }]),
+      });
+      await inventory.stock.receive({ operationId: "loose", occurredAtEpochMs: time0,
+        to: { ...common, lotId: "a" }, amount: measuredStockAmount("1", "piece", [{ axisId: "weight", value: "3", unit: "kg" }]) });
+      await inventory.reservations.reserve({ operationId: "claim", reservationId: "claim", itemRevisionId: item.revisionId,
+        createdAtEpochMs: time1, requested: parseQuantity(requested, "kg"),
+        selector: { itemId: item.itemId, placementNodeIds: ["store"], lotIds: ["a", "z"] } });
+      await inventory.stock.issue({ operationId: "debt", occurredAtEpochMs: time2,
+        from: { ...common, lotId: "debt" }, amount: measuredStockAmount("1", "piece", [{ axisId: "weight", value: "1", unit: "kg" }]) });
+      expect((await inventory.read.reservationFeasibility()).groups[0]).toMatchObject({
+        requested: parseQuantity(requested, "kg"), fulfillable: parseQuantity(requested, "kg"), shortage: parseQuantity("0", "kg"),
+      });
+    });
+
+  it.each([false, true].flatMap((canonical) => [20, 30].flatMap((cut) =>
+    [false, true].map((earlier) => ({ canonical, cut, earlier }))))) (
+    "uses a corrected root's occurrence for anchored count assertions (canonical=$canonical, cut=$cut, earlier=$earlier)", async ({ canonical, cut, earlier }) => {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+      const one = stockAmount("1", "piece");
+      const root = await inventory.stock.receive({ operationId: "root", occurredAtEpochMs: time0 + (earlier ? 30 : 10), to: loosePosition("a"), amount: one });
+      await inventory.stock.correct({ operationId: "correct", occurredAtEpochMs: time1, correctsEventId: root.event.eventId,
+        reason: "Correct the receipt occurrence boundary.",
+        replaceWith: (plan) => plan.receive({ occurredAtEpochMs: time0 + (earlier ? 10 : 30), to: loosePosition("a"), amount: one }) });
+      const repair = await inventory.stock.recordHistorical({ operationId: "late", occurredAtEpochMs: time2,
+        reason: "Other receipt followed the corrected root.", assertions: [{ assertionId: "arrival", afterEventId: root.event.eventId,
+          assert: (plan) => plan.receive({ occurredAtEpochMs: time0 + 15, to: loosePosition("b"), amount: one }) }] });
+      const selector = { itemId: "item-a", placementNodeIds: ["b"] };
+      const [row] = await inventory.read.positions(selector);
+      if (row === undefined) throw new Error("Expected the historical receipt at B.");
+      await inventory.counts.start({ operationId: "start", countId: "cut", selector, startedAtEpochMs: time0 + cut });
+      await inventory.counts.observe({ operationId: "observe", countId: "cut", observedAtEpochMs: time0 + cut,
+        observations: !earlier && cut === 20 ? [] : [{ position: row.key, measurements: row.measurements }] });
+      expect((await inventory.counts.reconcile({ operationId: "reconcile", countId: "cut", completedAtEpochMs: time3 })).event).toBeUndefined();
+      expect(root.event.occurredAtEpochMs).toBe(time0 + (earlier ? 30 : 10));
+      expect(repair.event.historicalRepair?.assertions[0]?.event.occurredAtEpochMs).toBe(time0 + 15);
+    });
+
+  it.each([false, true].flatMap((canonical) => [false, true].map((barrier) => ({ canonical, barrier }))))(
+    "orders retained funding corrections by an assertion's effective anchor (canonical=$canonical, barrier=$barrier)", async ({ canonical, barrier }) => {
     const backing = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
     const one = stockAmount("1", "piece");
@@ -139,6 +221,8 @@ describe("broad reservations and physical truth", () => {
       to: loosePosition("a", { serialId: "S" }), amount: one });
     const anchor = await inventory.stock.receive({ operationId: "anchor", occurredAtEpochMs: time0 + 30,
       to: loosePosition("outside", { serialId: "T" }), amount: one });
+    if (barrier) await inventory.stock.receive({ operationId: "barrier", occurredAtEpochMs: time0 + 25,
+      to: loosePosition("b", { serialId: "U" }), amount: one });
     await inventory.stock.correct({ operationId: "correct", occurredAtEpochMs: time0 + 20,
       correctsEventId: root.event.eventId, reason: "Receipt belonged to B.",
       replaceWith: (plans) => plans.receive({ occurredAtEpochMs: time0, to: loosePosition("b", { serialId: "S" }), amount: one }) });
@@ -3087,6 +3171,39 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
     }
   });
 
+  it.each([false, true].flatMap((canonical) => [false, true].map((changedOutside) => ({ canonical, changedOutside }))))(
+    "reuses retained subtree links while preserving outside changes (canonical=$canonical, changed=$changedOutside)", async ({ canonical, changedOutside }) => {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+      const crate = "return-crate", root = "return-root";
+      for (let index = 0; index < 120; index += 1) await inventory.placement.move({
+        operationId: `child-${index}`, occurredAtEpochMs: time0, nodeId: `return-child-${index}`, into: crate,
+      });
+      await inventory.stock.receive({ operationId: "seed", occurredAtEpochMs: time0,
+        to: loosePosition("return-child-0"), amount: stockAmount("1", "piece") });
+      for (let index = 0; index <= 30; index += 1) {
+        await inventory.placement.move({ operationId: `cross-${index}`, occurredAtEpochMs: time0 + index + 1,
+          nodeId: crate, into: index % 2 === 0 ? root : "return-outside" });
+        if (changedOutside && index === 1) await inventory.placement.move({ operationId: "child-away", occurredAtEpochMs: time0 + 2,
+          nodeId: "return-child-0", into: "return-other" });
+        if (changedOutside && index === 3) {
+          await inventory.placement.move({ operationId: "child-back", occurredAtEpochMs: time0 + 4,
+            nodeId: "return-child-0", into: crate });
+          await inventory.placement.move({ operationId: "new-descendant", occurredAtEpochMs: time0 + 4,
+            nodeId: "return-new", into: "return-child-10" });
+          await inventory.stock.receive({ operationId: "new-stock", occurredAtEpochMs: time0 + 4,
+            to: loosePosition("return-new"), amount: stockAmount("2", "piece") });
+        }
+      }
+      const selector = { itemId: "item-a", withinPlacementNodeIds: [root] };
+      const rows = await inventory.read.positions(selector);
+      expect(rows.reduce((total, row) => total + row.measurements.primary.quantity.amountMinor, 0)).toBe(changedOutside ? 3 : 1);
+      await inventory.counts.start({ operationId: "start", countId: "cut", selector, startedAtEpochMs: time1 });
+      await inventory.counts.observe({ operationId: "observe", countId: "cut", observedAtEpochMs: time1,
+        observations: rows.map(({ key, measurements }) => ({ position: key, measurements })) });
+      expect((await inventory.counts.reconcile({ operationId: "reconcile", countId: "cut", completedAtEpochMs: time2 })).event).toBeUndefined();
+    });
+
   it.each([false, true])("preserves counted path caches across disjoint subtree moves (canonical=%s)", async (canonical) => {
     for (const movingInside of [false, true]) {
       const backing = createInMemoryInventoryDurableStorage();
@@ -3141,7 +3258,7 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
       let outsideBranchChecks = 0;
       const originalHas = Set.prototype.has;
       const membershipProbe = vi.spyOn(Set.prototype, "has").mockImplementation(
-        function (this: Set<unknown>, key: unknown): boolean {
+        function<T>(this: Set<T>, key: T): boolean {
           if (typeof key === "string" && key.startsWith(chainPrefix) && this.size === 1 && originalHas.call(this, root)) rootPathChecks += 1;
           if (typeof key === "string" && key.startsWith("cache-outside")) outsideBranchChecks += 1;
           return originalHas.call(this, key);
@@ -3206,7 +3323,7 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
     let rootMembershipChecks = 0;
     const originalHas = Set.prototype.has;
     const membershipProbe = vi.spyOn(Set.prototype, "has").mockImplementation(
-      function (this: Set<unknown>, key: unknown): boolean {
+      function<T>(this: Set<T>, key: T): boolean {
         if (typeof key === "string" && key.startsWith(rootPrefix)) rootMembershipChecks += 1;
         return originalHas.call(this, key);
       }
