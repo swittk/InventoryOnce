@@ -2347,3 +2347,7 @@ An alternate measured witness can leave a remainder even when the first pick cov
 Automatic reservation binding chooses one set of exact rows that can be used at occurrence and publication. If a competing claim changes between those times, both selections use the same physical stock and account for recorded deficits with the holds active at their own cut. The picker takes the smaller eligible balance per row before choosing FIFO or FEFO. A recurring hold and a signed deficit are each counted once per cut. The existing reservation reducer and coordinator still validate the exact allocation at their respective times.
 
 An exact binding must also have usable lots at publication. It uses the existing use-by rule and the claim's explicit expiry permission at that cut. Physical movements continue to apply use-by at their own occurrence.
+
+### 2026-11-29 — Final labelled routes in repeated-revision batches
+
+A fully picked labelled row that an earlier request has not changed gives its destination the whole credit for that exact route. Another source cannot merge into the route's FIFO provenance, and an unwitnessed arrival cannot carry its lot. The shared picker can check that credit when choosing the witness. The item's independent axes determine whether this check applies, since a primary-only report can land on a destination that already carries optional weight. Partial routes and unlabelled rows still use the batch's ordered working balances and can settle in its one final event.

@@ -4675,11 +4675,17 @@ async function commitInventoryPolicyBatch(
           published: initialPool, changed, selector: poolSelector,
           addedDeficits: policyBatchDeficitCandidates(addedDeficits.get(revisionId), poolSelector.placementNodeIds),
         });
-        const allocation = planInventoryAllocationForRecording({ ...allocationInput, pool });
-        const deficit = await recordDeficit(request, allocation,
-          /** Use the exact row after the earlier requests changed it. */
-          (id) => currentRows.get(id)
-        );
+        /** Use the exact row after the earlier requests changed it. */
+        const recordAgainstWorkingRows = (allocation: InventoryWorkingPolicyAllocationPlan) =>
+          recordDeficit(request, allocation,
+            /** Look up the settlement row in the current ordered view. */
+            (id) => currentRows.get(id),
+          );
+        // An optional axis can already be present at the destination even when the request reports only primary.
+        const { allocation, deficit } = destination !== undefined && selection.item.independentAxes.length !== 0
+          ? await planPolicyTransferSelection(source, { ...allocationInput, pool }, destination,
+            request.deficitPosition, recordAgainstWorkingRows, currentRows)
+          : await selectPolicyMovement({ ...allocationInput, pool }, recordAgainstWorkingRows);
         appendSelection(request, { allocation, deficit });
         for (const line of allocation.lines) {
           const id = inventoryStockPositionIdentity(line.position);
@@ -5679,31 +5685,45 @@ async function selectPolicyMovement(
   return { allocation, deficit: await recordDeficit(allocation) };
 }
 
-/** Select a transfer against its exact published destination rows before building one event. */
+/** Select a transfer against destination credits that are final before building one event. */
 async function planPolicyTransferSelection(
   source: InventoryPolicyStockSource,
-  input: ScopedPolicyAllocationInput,
+  input: PlanWorkingInventoryAllocationInput,
   toPlacementNodeId: string,
   deficitPosition: InventoryStockPositionInput | undefined,
   recordDeficit: (allocation: InventoryWorkingPolicyAllocationPlan) => Promise<InventoryPolicyRecordedDeficit | undefined>,
+  batchRows?: ReadonlyMap<string, InventoryPolicyWorkingRow>,
 ): Promise<InventoryPolicyMovementSelection> {
   const first = await selectPolicyMovement(input, recordDeficit);
   /** Cache absent rows and published balances for the exact destination identities read here. */
   const balances = new Map<string, InventoryMeasurementVector | undefined>();
+  /** In a shared revision, check only an unused labelled route picked in full. */
+  const finalBatchCredits = batchRows === undefined ? undefined : new Map<string, Quantity>();
   /** Whether any selected credit lands on a published balance. */
   let hasBalance = false;
   /** Direct transfer keeps the exact source identity except for its placement. */
-  async function readDestination(from: InventoryStockPositionKey): Promise<string> {
+  async function readDestination(from: InventoryStockPositionKey, picked?: Quantity): Promise<string | undefined> {
+    let wholePrimary: Quantity | undefined;
+    if (batchRows !== undefined) {
+      // A different witnessed route cannot merge into this one, and an unwitnessed arrival cannot carry a lot.
+      if (from.lotId === undefined) return undefined;
+      const row = batchRows.get(inventoryStockPositionIdentity(from))?.position;
+      if (row === undefined || !("measurements" in row)) return undefined;
+      wholePrimary = row.measurements.primary.quantity;
+      if (picked !== undefined && compareQuantity(picked, wholePrimary) !== 0) return undefined;
+    }
     const intoId = inventoryStockPositionIdentity({ ...from, placementNodeId: toPlacementNodeId });
     if (!balances.has(intoId)) {
       const balance = (await source.position(intoId))?.measurements;
       balances.set(intoId, balance);
       hasBalance ||= balance !== undefined;
     }
+    if (wholePrimary !== undefined) finalBatchCredits?.set(intoId, wholePrimary);
     return intoId;
   }
-  for (const line of first.allocation.lines) await readDestination(line.position);
-  const unwitnessed = first.deficit?.evidence;
+  for (const line of first.allocation.lines) await readDestination(line.position, line.allocatedPrimary);
+  // Shared-revision requests can settle the same unlabelled row together later in this event.
+  const unwitnessed = batchRows === undefined ? first.deficit?.evidence : undefined;
   /** The same arrival also applies if the retry first needs an unwitnessed remainder. */
   let unwitnessedPositionId = unwitnessed === undefined ? undefined : await readDestination(unwitnessed.position);
   if (!hasBalance) return first;
@@ -5712,6 +5732,7 @@ async function planPolicyTransferSelection(
     placementNodeId: toPlacementNodeId,
     /** Exact balances from the same publication fence as the source pool. */
     balancesByPositionId: balances,
+    ...(finalBatchCredits === undefined ? {} : { finalBatchCredits }),
     ...(unwitnessedPositionId === undefined ? {} : { unwitnessedPositionId }),
   };
   const { catalog, selection: { item } } = input;
@@ -5724,7 +5745,7 @@ async function planPolicyTransferSelection(
     }),
   })) return first;
 
-  if (unwitnessedPositionId === undefined && input.allowMeasuredShortfall && input.amount.independent.length > 0) {
+  if (batchRows === undefined && unwitnessedPositionId === undefined && input.allowMeasuredShortfall && input.amount.independent.length > 0) {
     const packagingRevisionId = input.amount.kind === InventoryAmountKind.Package ? input.amount.packagingRevisionId : undefined;
     const position = policyDeficitPositionKey({
       explicit: deficitPosition, selector: first.allocation.selector, item, packagingRevisionId, unwitnessed: true,
@@ -5734,13 +5755,15 @@ async function planPolicyTransferSelection(
     const { withinPlacementNodeIds: _within, ...direct } = policyDeficitSettlementSelector(first.allocation.selector);
     if (typeof position !== "string" && inventoryStockPositionMatchesNormalizedSelector(position, direct)) {
       const id = await readDestination(position);
-      if (balances.get(id) !== undefined) unwitnessedPositionId = id;
+      if (id !== undefined && balances.get(id) !== undefined) unwitnessedPositionId = id;
     }
   }
   // Read alternative destinations only when the ordinary pick cannot be stored.
+  // The scoped pool and its ordered overlay already enforce the ancestry constraint.
+  const { withinPlacementNodeIds: _within, ...direct } = input.selection.selector;
   for (const row of input.pool.positions) {
-    if (row.position.measurements.primary.quantity.amountMinor <= 0 ||
-        !inventoryScopedStockMatches(row.position.key, input.selection.selector, row.ancestry) ||
+    if (!("measurements" in row.position) || row.position.measurements.primary.quantity.amountMinor <= 0 ||
+        !inventoryStockPositionMatchesNormalizedSelector(row.position.key, direct) ||
         (input.allowExpiredLots !== true && row.effectiveUseByEpochMs !== undefined &&
           row.effectiveUseByEpochMs <= input.atEpochMs)) continue;
     await readDestination(row.position.key);

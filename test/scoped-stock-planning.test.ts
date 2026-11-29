@@ -287,6 +287,73 @@ describe("indexed stock planning and availability", () => {
   });
 
   it.each([false, true].flatMap(
+    /** Check the already final labelled credit under both publication paths. */
+    (canonical) => ["invalid first", "coherent first", "both broad", "reversed", "optional source", "optional destination"].map(
+      /** Vary the request order and whether the oldest lot can land. */
+      (scenario) => ({ canonical, scenario })
+    )
+  ))("selects legal final routes in a same-revision transfer ($scenario, canonical=$canonical)", async ({ canonical, scenario }) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+    /** A primary-only report can transfer optional weight or encounter it only at the destination. */
+    const optionalWeight = scenario === "optional source" || scenario === "optional destination";
+    const catalog = measuredItemCatalog("pieces", optionalWeight
+      ? InventoryMeasurementRequirement.Optional : InventoryMeasurementRequirement.Required);
+    const inventory = createTestInventory(storage, catalog, clockAt(time3), InventoryDeficitPolicy.Record);
+    /** The recorded weight for a measured stock position. */
+    const measured = (pieces: string, weight: string) =>
+      measuredStockAmount(pieces, "piece", [{ axisId: "weight", value: weight, unit: "kg" }]);
+    await inventory.stock.issue({
+      operationId: "old-arrival-debt", occurredAtEpochMs: time0,
+      from: { itemId: "measured", placementNodeId: "destination", lotId: "old" },
+      amount: measured(scenario === "coherent first" ? "2" : "1", "10"),
+    });
+    for (const [index, lotId] of ["old", "clean", "other", "outside"].entries()) {
+      await inventory.stock.receive({
+        operationId: `receive-${lotId}`, occurredAtEpochMs: time1 + index,
+        to: { itemId: "measured", placementNodeId: lotId === "outside" ? "outside" : "source", lotId },
+        amount: lotId === "old" && scenario === "optional destination" ? stockAmount("1", "piece") : measured("1", "5"),
+      });
+    }
+    const placementNodeIds = ["source"];
+    const bothBroad = scenario === "both broad";
+    const first = {
+      requestId: "first", groupId: "shipment",
+      amount: optionalWeight ? stockAmount("1", "piece") : measured("1", "5"), method: InventoryAllocationMethod.Fifo,
+      selector: inventoryStockSelector("measured", { placementNodeIds,
+        ...(bothBroad ? {} : { lotIds: ["old", "clean"] }), }),
+    };
+    const second = {
+      ...first, requestId: "second",
+      selector: inventoryStockSelector("measured", { placementNodeIds, ...(bothBroad ? {} : { lotIds: ["other"] }), }),
+    };
+    const reversed = scenario === "reversed";
+    const requests = reversed ? [second, first] : [first, second];
+    const command = { operationId: "ship", occurredAtEpochMs: time2, toPlacementNodeId: "destination", requests };
+    const reader = backing.readPositionSegment();
+    const readDestination = vi.fn(reader.position);
+    const readWorld = vi.spyOn(backing, "readWorld");
+    vi.spyOn(backing, "readPositionSegment").mockReturnValue({ ...reader, position: readDestination });
+    const result = await inventory.stock.transferManyByPolicy(command);
+    const firstLot = scenario === "coherent first" ? "old" : "clean";
+    const expected = reversed ? ["other", firstLot] : [firstLot, "other"];
+    expect(result.allocations.map(({ requestId, lines }) => [requestId, lines.map(({ position }) => position.lotId)]))
+      .toEqual(requests.map(({ requestId }, index) => [requestId, [expected[index]]]));
+    expect(result.event.positiveLayerProvenanceTransfers).toHaveLength(2);
+    expect(result.event.unwitnessedStockMovements).toBeUndefined();
+    expect(await inventory.stock.transferManyByPolicy(command)).toEqual({ ...result, replayed: true });
+    if (!canonical) {
+      expect(readWorld).not.toHaveBeenCalled();
+      expect(new Set(readDestination.mock.calls.map(([id]) => id))).toEqual(new Set(
+        (scenario === "coherent first" ? ["old", "other"] : ["old", "clean", "other"]).map(
+          /** Only exact destinations of admitted source lots can be read. */
+          (lotId) => inventoryStockPositionIdentity({ itemId: "measured", itemRevisionId: "measured-v1", placementNodeId: "destination", lotId })
+        )
+      ));
+    }
+  });
+
+  it.each([false, true].flatMap(
     /** Compare the final effect under both publication paths. */
     (canonical) => ["single", "batch", "retry", "first credit alone"].map(
       /** Keep the complete reports and genuinely invalid isolated credit distinct. */

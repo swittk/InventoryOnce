@@ -311,6 +311,8 @@ interface InventoryPolicyTransferDestinations {
   readonly placementNodeId: string;
   /** Published balances keyed by exact destination position IDs. */
   readonly balancesByPositionId: ReadonlyMap<string, InventoryMeasurementVector | undefined>;
+  /** If present, only a full credit of one of these unused labelled routes is final. */
+  readonly finalBatchCredits?: ReadonlyMap<string, Quantity>;
   /** Exact arrival for any unwitnessed remainder left by the trial. */
   readonly unwitnessedPositionId?: string;
 }
@@ -1165,7 +1167,7 @@ interface InventoryPolicyTransferTrialInput extends InventoryPolicyMovementRemai
 export function inventoryPolicyTransferTrialFits({
   catalog, item, report, lines, destinations, reportedRemainder,
 }: InventoryPolicyTransferTrialInput): boolean {
-  const { balancesByPositionId, placementNodeId, unwitnessedPositionId } = destinations;
+  const { balancesByPositionId, placementNodeId, unwitnessedPositionId, finalBatchCredits } = destinations;
   /** Credit the exact remainder only when this witness leaves something unwitnessed. */
   let remainder: InventoryMeasurementVector | undefined;
   if (unwitnessedPositionId !== undefined) {
@@ -1177,6 +1179,10 @@ export function inventoryPolicyTransferTrialFits({
     for (const line of lines) {
       const id = inventoryStockPositionIdentity({ ...line.position, placementNodeId });
       const balance = balancesByPositionId.get(id);
+      if (finalBatchCredits !== undefined) {
+        const whole = finalBatchCredits.get(id);
+        if (whole === undefined || compareWorkingQuantities(line.allocatedPrimary, whole) !== 0) continue;
+      }
       if (id === unwitnessedPositionId && remainder !== undefined) {
         // Combine both positive credits in working precision before testing the final signed balance.
         const credit: InventoryMeasurementTotals = new Map();
