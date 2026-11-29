@@ -2389,3 +2389,7 @@ A frozen catch-weight binding retains its own measured quantity when matching pa
 Subtree counts reject observations with no physical placement and resolve placed rows at the observation cut. When a subtree returns, its outside descendant links are restored at the entry event. This keeps discarded outside-only transitions out of the scoped topology while still validating the assembled placement. A retained correction brings its root with it before an anchored same-time assertion.
 
 A fungibility preview only uses claims active at its chosen authority time. Moving an embodied carrier can restore usable cargo as well as make it expire. The transfer trial visits the selected carrier's subtree when its inherited usability changes.
+
+### 2026-11-29 — Whole-row choices beside retained measured bindings
+
+An overlapping selector does not erase a catch-weight binding. If a prospective claim can draw the full replenished row, the same bounded assignment can use either that whole row or the original measured binding. The two choices share one physical capacity, including when no alternative lot remains. A prospective amount below the full unfixed row cannot use that row as a divisible quantity.

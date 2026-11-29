@@ -90,6 +90,10 @@ describe("broad reservations and physical truth", () => {
     { canonical: false, scenario: "replenished" }, { canonical: true, scenario: "replenished" },
     { canonical: false, scenario: "heavier-only" }, { canonical: true, scenario: "heavier-only" },
     { canonical: false, scenario: "disjoint-claim" }, { canonical: true, scenario: "disjoint-claim" },
+    { canonical: false, scenario: "overlapping-claim" }, { canonical: true, scenario: "overlapping-claim" },
+    { canonical: false, scenario: "alternate-lost" }, { canonical: true, scenario: "alternate-lost" },
+    { canonical: false, scenario: "whole-row-choice" }, { canonical: true, scenario: "whole-row-choice" },
+    { canonical: false, scenario: "whole-row-conflict" }, { canonical: true, scenario: "whole-row-conflict" },
   ])("retains the original catch-weight bound through same-row receipts ($canonical, $scenario)", async ({ canonical, scenario }) => {
     const item = defineInventoryItem({
       ...defineScalarInventoryItem({ itemId: "catch-weight", revisionId: "catch-weight-v1", axisId: "pieces", unit: "piece" }),
@@ -124,15 +128,30 @@ describe("broad reservations and physical truth", () => {
     await inventory.reservations.allocate({
       operationId: "bind", reservationId: "claim", occurredAtEpochMs: time1, allocations: [{ position: row.key, quantity: three }],
     });
-    const disjointClaim = scenario === "disjoint-claim";
-    if (disjointClaim) {
+    const wholeRowClaim = scenario === "whole-row-choice" || scenario === "whole-row-conflict";
+    const overlappingClaim = scenario === "overlapping-claim" || scenario === "alternate-lost" || wholeRowClaim;
+    const secondClaim = scenario === "disjoint-claim" || overlappingClaim;
+    const alternateLost = scenario === "alternate-lost" || scenario === "whole-row-conflict";
+    const alternateWeight = parseQuantity(wholeRowClaim ? "6" : "3", "kg");
+    const alternateAmount = wholeRowClaim
+      ? packageAmount(2, box.revisionId, [{ axisId: "weight", value: "6", unit: "kg" }])
+      : amount;
+    if (secondClaim) {
       const separate = { ...to, placementNodeId: "separate", lotId: "other" };
-      await inventory.stock.receive({ operationId: "receive-separate", occurredAtEpochMs: time1, to: separate, amount });
+      await inventory.stock.receive({ operationId: "receive-separate", occurredAtEpochMs: time1, to: separate, amount: alternateAmount });
+      const separateSelector = overlappingClaim
+        ? { itemId: item.itemId, placementNodeIds: ["store", "separate"], lotIds: ["same", "other"] }
+        : { itemId: item.itemId, placementNodeIds: ["separate"], lotIds: ["other"] };
       await inventory.reservations.reserve({
         operationId: "reserve-separate", reservationId: "separate", itemRevisionId: item.revisionId,
-        createdAtEpochMs: time1, requested: three,
-        selector: { itemId: item.itemId, placementNodeIds: ["separate"], lotIds: ["other"] },
+        createdAtEpochMs: time1, requested: alternateWeight, selector: separateSelector,
       });
+      if (alternateLost) {
+        await inventory.stock.issue({
+          operationId: "issue-alternate", occurredAtEpochMs: time2,
+          from: { ...separate, packagingRevisionId: box.revisionId }, amount: alternateAmount,
+        });
+      }
     }
     const heavierOnly = scenario === "heavier-only";
     await inventory.stock.receive({
@@ -142,10 +161,11 @@ describe("broad reservations and physical truth", () => {
     if (heavierOnly) {
       await inventory.stock.issue({ operationId: "issue-first", occurredAtEpochMs: time2, from: row.key, amount });
     }
-    const zero = parseQuantity("0", "kg");
+    const fulfilledWeight = heavierOnly ? "0" : wholeRowClaim ? (alternateLost ? "6" : "9")
+      : secondClaim && !alternateLost ? "6" : "3";
     expect((await inventory.read.reservationFeasibility()).groups[0]).toMatchObject({
-      fulfillable: heavierOnly ? zero : disjointClaim ? parseQuantity("6", "kg") : three,
-      shortage: heavierOnly ? three : zero,
+      fulfillable: parseQuantity(fulfilledWeight, "kg"),
+      shortage: parseQuantity(heavierOnly || alternateLost ? "3" : "0", "kg"),
     });
     const consumption = {
       operationId: "consume", reservationId: "claim", occurredAtEpochMs: time3, fulfillment: [{ from: row.key, amount }],
@@ -159,19 +179,34 @@ describe("broad reservations and physical truth", () => {
       expect(remaining?.measurements.independent[0]?.quantity).toEqual(parseQuantity("4", "kg"));
       return;
     }
-    const otherSelector = { itemId: other.itemId, placementNodeIds: ["other-store"] };
-    await inventory.stock.receive({
-      operationId: "receive-other", occurredAtEpochMs: time2, to: { itemId: other.itemId, placementNodeId: "other-store" },
-      amount: stockAmount("1", "piece"),
-    });
-    await inventory.reservations.reserve({
-      operationId: "reserve-other", reservationId: "other-claim", itemRevisionId: other.revisionId,
-      createdAtEpochMs: time2, requested: parseQuantity("1", "piece"), selector: otherSelector,
-    });
+    if (!alternateLost) {
+      const otherSelector = { itemId: other.itemId, placementNodeIds: ["other-store"] };
+      await inventory.stock.receive({
+        operationId: "receive-other", occurredAtEpochMs: time2, to: { itemId: other.itemId, placementNodeId: "other-store" },
+        amount: stockAmount("1", "piece"),
+      });
+      await inventory.reservations.reserve({
+        operationId: "reserve-other", reservationId: "other-claim", itemRevisionId: other.revisionId,
+        createdAtEpochMs: time2, requested: parseQuantity("1", "piece"), selector: otherSelector,
+      });
+    }
     const consumed = await inventory.reservations.consume(consumption);
     expect(consumed.reservation.status).toBe(InventoryReservationStatus.Consumed);
     const [remaining] = await inventory.read.positions(selector);
     expect(remaining?.measurements).toEqual(row.measurements);
+    if (overlappingClaim && !alternateLost) {
+      const [alternate] = await inventory.read.positions({ itemId: item.itemId, placementNodeIds: ["separate"] });
+      if (alternate === undefined) throw new Error("Expected the separately stocked catch-weight box.");
+      await inventory.reservations.allocate({
+        operationId: "bind-alternate", reservationId: "separate", occurredAtEpochMs: time3,
+        allocations: [{ position: alternate.key, quantity: alternateWeight }],
+      });
+      const broad = await inventory.reservations.consume({
+        operationId: "consume-alternate", reservationId: "separate", occurredAtEpochMs: time3,
+        fulfillment: [{ from: alternate.key, amount: alternateAmount }],
+      });
+      expect(broad.reservation.status).toBe(InventoryReservationStatus.Consumed);
+    }
   });
 
   it.each([false, true])("admits separately storable claims with a wider feasibility total (canonical: %s)", async (canonical) => {

@@ -1035,6 +1035,10 @@ interface ReservationFeasibilityPosition {
   readonly indivisibleIncrement?: Quantity;
   /** Exact split restriction if some otherwise valid shares cannot be issued. */
   readonly stockSplit?: ReservationStockSplit;
+  /** Only a retained measured binding can use a split from this live row. */
+  readonly frozenWeightOnly?: true;
+  /** Retained measured bindings that can use the row when no prospective claim takes it whole. */
+  readonly frozenWeightClaims?: readonly number[];
 }
 
 /** Capacity prepared for aligning the reservation group's decimal scale. */
@@ -1052,8 +1056,6 @@ interface ReservationDeficitBurdenPosition
   readonly reservationCandidate: boolean;
   /** Number of real reservations eligible for this position; lower means more constrained. */
   readonly eligibleReservationCount: number;
-  /** A frozen weight can split this multi-package row without redefining a prospective pick. */
-  readonly frozenWeightSplit?: true;
 }
 
 /** Exact integer capacity from one package, serial or precision-constrained loose row. */
@@ -1068,6 +1070,8 @@ interface ReservationIndivisibleGroup {
   readonly eligibleReservationCount: number;
   /** Exact split restriction before any deficit burden. */
   readonly stockSplit?: ReservationStockSplit;
+  /** Claim indexes for measured bindings that can use this row instead of a whole pick. */
+  readonly frozenWeightClaims?: readonly number[];
 }
 
 /** A physical row for which not every stock increment makes a storable split. */
@@ -1338,9 +1342,15 @@ function reservationGroupFeasibility(
     if (capacity.amountMinor <= 0n) {
       continue;
     }
+    const reservationCandidate = candidatePositionIdentities.has(identity);
+    const { indivisibleIncrement, stockSplit, frozenWeightSplit } = createIndivisibleReservationIncrement(
+      catalog, position, axis.axisId, capacity, reservationCandidate
+    );
     let eligibleReservationCount = 0;
-    /** A prospective claim on this row still needs an intact weight witness. */
-    let hasBroadCandidate = false;
+    /** Claims carrying a measured binding for this row. Only unfixed multi-package rows need this list. */
+    let frozenWeightClaims: number[] | undefined;
+    /** Whether an eligible prospective claim could draw the whole unfixed row. */
+    let broadCanUseWholeRow = false;
     for (
       let reservationIndex = 0;
       reservationIndex < reservations.length;
@@ -1371,24 +1381,22 @@ function reservationGroupFeasibility(
             )
       ) {
         eligibleReservationCount += 1;
-        hasBroadCandidate ||= allocations.length === 0;
+        if (frozenWeightSplit === true) {
+          if (allocations.length > 0) (frozenWeightClaims ??= []).push(reservationIndex);
+          else broadCanUseWholeRow ||= compareQuantity(reservation.requested, capacity) >= 0;
+        }
       }
     }
-    const reservationCandidate = candidatePositionIdentities.has(identity);
+    // A selector match below the intact weight creates no prospective claim edge.
     burdenPositions.push({
       identity,
       position: position.key,
       capacity,
       reservationCandidate,
       eligibleReservationCount,
-      ...createIndivisibleReservationIncrement(
-        catalog,
-        position,
-        axis.axisId,
-        capacity,
-        reservationCandidate,
-        hasBroadCandidate
-      ),
+      ...(indivisibleIncrement === undefined ? {} : { indivisibleIncrement }),
+      ...(stockSplit === undefined ? {} : { stockSplit }),
+      ...(frozenWeightClaims === undefined ? {} : broadCanUseWholeRow ? { frozenWeightClaims } : { frozenWeightOnly: true }),
     });
   }
   burdenPositions.sort(compareReservationDeficitBurdenPosition);
@@ -1426,7 +1434,7 @@ function reservationGroupFeasibility(
       continue;
     }
     // Prospective picks and deficit burden use the row's measured total. A frozen split has its own weight.
-    const increment = position.frozenWeightSplit === true ? undefined : position.indivisibleIncrement;
+    const increment = position.frozenWeightOnly === true ? undefined : position.indivisibleIncrement;
     // A fixed package increment can have more decimals than the materialized balance.
     decimals = Math.max(decimals, capacity.decimals, increment?.decimals ?? 0);
     hasWholeStock ||= increment !== undefined;
@@ -1434,6 +1442,8 @@ function reservationGroupFeasibility(
       identity: position.identity,
       position: position.position,
       capacity,
+      ...(position.frozenWeightOnly === true ? { frozenWeightOnly: true } : {}),
+      ...(position.frozenWeightClaims === undefined ? {} : { frozenWeightClaims: position.frozenWeightClaims }),
       ...(capacity === position.capacity ? {} : { beforeBurden: position.capacity }),
       ...(increment === undefined ? {} : { indivisibleIncrement: increment }),
       ...(position.stockSplit === undefined
@@ -1515,7 +1525,7 @@ function reservationGroupFeasibility(
       if (candidate === undefined) continue;
       const edgeCapacity =
         allocations.length === 0
-          ? reservationPositionEligible(
+          ? candidate.frozenWeightOnly !== true && reservationPositionEligible(
               reservation,
               projection,
               candidate.position,
@@ -1551,6 +1561,8 @@ function reservationGroupFeasibility(
 
   /** Merged package/serial capacities; ordinary package count does not create search nodes. */
   const indivisibleGroups: ReservationIndivisibleGroup[] = [];
+  /** At least one whole-stock row may instead honor the original measured binding. */
+  let hasCompetingFrozenWeights = false;
   /** Total candidate capacity bounds any legal assignment after recorded deficits. */
   let totalCapacity = 0n;
   /** Capacity that can fill a remainder below a whole increment. */
@@ -1615,6 +1627,7 @@ function reservationGroupFeasibility(
       }
     }
     if (eligibleReservationCount === 0) continue;
+    hasCompetingFrozenWeights ||= candidate.frozenWeightClaims !== undefined;
     eligibleIndivisibleCapacity += rowCapacity;
     if (smallestEligiblePack === 0n || incrementMinor < smallestEligiblePack) {
       smallestEligiblePack = incrementMinor;
@@ -1627,6 +1640,7 @@ function reservationGroupFeasibility(
       count: slotCount,
       eligibleReservationCount,
       ...(candidate.stockSplit === undefined ? {} : { stockSplit: candidate.stockSplit }),
+      ...(candidate.frozenWeightClaims === undefined ? {} : { frozenWeightClaims: candidate.frozenWeightClaims }),
     });
     if (indivisibleGroups.length > MAXIMUM_RESERVATION_FEASIBILITY_POSITIONS) {
       throw new InventoryReservationFeasibilityLimitError(
@@ -1637,7 +1651,8 @@ function reservationGroupFeasibility(
   indivisibleGroups.sort(compareReservationIndivisibleGroup);
   /** No assignment can exceed either total demand or available stock. */
   let fulfillableBound = totalRequested < totalCapacity ? totalRequested : totalCapacity;
-  if (indivisibleGroups.length > 0) {
+  // Whole-only bounds round each row to its stock increment, which would omit a frozen-weight alternative.
+  if (indivisibleGroups.length > 0 && !hasCompetingFrozenWeights) {
     // Only a claim's eligible loose stock can cover its remainder below the
     // next whole pick. Shared loose capacity still caps all claims together.
     let totalWholeDemand = 0n;
@@ -1677,6 +1692,12 @@ function reservationGroupFeasibility(
       });
       if (componentBound < fulfillableBound) fulfillableBound = componentBound;
     }
+  } else if (hasCompetingFrozenWeights && fulfillableBound > 0n) {
+    // The flow can relax the two choices while keeping both behind one physical row capacity.
+    fulfillableBound = maximumBoundedReservationFulfillmentFlow({
+      positions, requestedByReservation, edgeCapacityByReservation, wholeIncrementByReservation,
+      decimals, target: fulfillableBound,
+    });
   }
   return {
     decimals,
@@ -2169,15 +2190,20 @@ function reservationFeasibilityPlacementNodeIds(
   return ordered;
 }
 
+/** Nominal stock increment and conditions that further restrict splits. */
+interface ReservationPositionIssueRestrictions extends Pick<ReservationFeasibilityPosition, "indivisibleIncrement" | "stockSplit"> {
+  /** A multi-package row can have a frozen claim on less than its current unfixed weight. */
+  readonly frozenWeightSplit?: true;
+}
+
 /** Determine nominal indivisibility and any additional package issue count restrictions. */
 function createIndivisibleReservationIncrement(
   catalog: InventoryCatalog,
   stock: InventoryStockPosition,
   axisId: string,
   capacity: Quantity,
-  reservationCandidate: boolean,
-  hasBroadCandidate: boolean
-): Pick<ReservationDeficitBurdenPosition, "indivisibleIncrement" | "frozenWeightSplit" | "stockSplit"> {
+  reservationCandidate: boolean
+): ReservationPositionIssueRestrictions {
   const position = stock.key;
   if (position.serialId !== undefined) {
     return { indivisibleIncrement: capacity };
@@ -2188,7 +2214,7 @@ function createIndivisibleReservationIncrement(
   const fixed = inventoryMeasurementAt(packaging.fixedContents, axisId, capacity.unit);
   if (fixed.amountMinor === 0) {
     // An unfixed independent measure is only known for the intact row in a prospective pick.
-    const frozenWeightSplit = reservationCandidate && !hasBroadCandidate &&
+    const frozenWeightSplit = reservationCandidate &&
       compareQuantity(stock.measurements.primary.quantity, packaging.fixedContents.primary.quantity) > 0;
     return { indivisibleIncrement: capacity, ...(frozenWeightSplit ? { frozenWeightSplit: true } : {}) };
   }
@@ -2273,7 +2299,10 @@ function maximumReservationAssignmentWithIndivisibleGroups(
     const group = groups[index];
     if (group === undefined) continue;
     suffixCapacity += group.count * group.capacityMinor;
-    if (suffixIncrement !== 1n) {
+    if (group.frozenWeightClaims !== undefined) {
+      // The alternative is a measured split. Allow all quantities in the suffix bound.
+      suffixIncrement = 1n;
+    } else if (suffixIncrement !== 1n) {
       suffixIncrement = quantityGreatestCommonDivisor(suffixIncrement, group.capacityMinor);
     }
     wholeStockByGroup[index] = { capacityMinor: suffixCapacity, incrementMinor: suffixIncrement };
@@ -2315,6 +2344,29 @@ function maximumReservationAssignmentWithIndivisibleGroups(
     const group = groups[groupIndex];
     if (group === undefined) return;
     const laterCapacity = (wholeStockByGroup[groupIndex + 1]?.capacityMinor ?? 0n) + divisibleCapacity;
+    if (group.frozenWeightClaims !== undefined) {
+      const nextDemand = [...remainingDemand];
+      let rowRemaining = group.capacityMinor;
+      for (const index of group.frozenWeightClaims) {
+        const demand = nextDemand[index] ?? 0n;
+        const edge = edgeMatrix[index]?.[group.positionIndex] ?? 0n;
+        const wanted = demand < edge ? demand : edge;
+        const credited = wanted < rowRemaining ? wanted : rowRemaining;
+        nextDemand[index] = demand - credited;
+        rowRemaining -= credited;
+      }
+      // Each frozen edge has its own ceiling. With no whole draw, leaving its capacity idle cannot improve another row.
+      const assignedWithFrozen = assignedMinor + group.capacityMinor - rowRemaining;
+      if (assignedWithFrozen + laterCapacity > best) {
+        yield {
+          groupIndex: groupIndex + 1,
+          remainingDemand: nextDemand,
+          edgeCapacityByReservation: edgeMatrix,
+          assignedMinor: assignedWithFrozen,
+        };
+        if (best >= branchCeiling) return;
+      }
+    }
     const maxPiecesByReservation = remainingDemand.map(
       /** A claim cannot exceed its remaining demand or its edge capacity. */
       (demand, reservationIndex) => {
@@ -2352,6 +2404,8 @@ function maximumReservationAssignmentWithIndivisibleGroups(
         nextDemand[reservationIndex] = demand - assignedForReservation;
         groupAssignedMinor += assignedForReservation;
       }
+      // The frozen branch already represents leaving this row unassigned to every whole-row claim.
+      if (group.frozenWeightClaims !== undefined && groupAssignedMinor === 0n) return;
       if (assignedMinor + groupAssignedMinor + laterCapacity <= best) return;
       yield {
         groupIndex: groupIndex + 1,
@@ -2481,7 +2535,7 @@ function maximumBoundedReservationFulfillmentFlow({
       if (edgeCapacity <= 0n) continue;
       const requested = requestedByReservation[reservationIndex] ?? 0n;
       const capped = edgeCapacity < requested ? edgeCapacity : requested;
-      if (incrementMinor === undefined) {
+      if (incrementMinor === undefined || candidate.frozenWeightClaims?.includes(reservationIndex) === true) {
         network.addEdge(
           firstReservationNode + reservationIndex,
           firstPositionNode + positionIndex,
