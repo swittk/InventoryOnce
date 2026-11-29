@@ -1052,6 +1052,8 @@ interface ReservationDeficitBurdenPosition
   readonly reservationCandidate: boolean;
   /** Number of real reservations eligible for this position; lower means more constrained. */
   readonly eligibleReservationCount: number;
+  /** A frozen weight can split this multi-package row without redefining a prospective pick. */
+  readonly frozenWeightSplit?: true;
 }
 
 /** Exact integer capacity from one package, serial or precision-constrained loose row. */
@@ -1337,6 +1339,8 @@ function reservationGroupFeasibility(
       continue;
     }
     let eligibleReservationCount = 0;
+    /** A prospective claim on this row still needs an intact weight witness. */
+    let hasBroadCandidate = false;
     for (
       let reservationIndex = 0;
       reservationIndex < reservations.length;
@@ -1367,6 +1371,7 @@ function reservationGroupFeasibility(
             )
       ) {
         eligibleReservationCount += 1;
+        hasBroadCandidate ||= allocations.length === 0;
       }
     }
     const reservationCandidate = candidatePositionIdentities.has(identity);
@@ -1381,7 +1386,8 @@ function reservationGroupFeasibility(
         position,
         axis.axisId,
         capacity,
-        reservationCandidate
+        reservationCandidate,
+        hasBroadCandidate
       ),
     });
   }
@@ -1419,17 +1425,17 @@ function reservationGroupFeasibility(
     if (capacity.amountMinor <= 0n) {
       continue;
     }
+    // Prospective picks and deficit burden use the row's measured total. A frozen split has its own weight.
+    const increment = position.frozenWeightSplit === true ? undefined : position.indivisibleIncrement;
     // A fixed package increment can have more decimals than the materialized balance.
-    decimals = Math.max(decimals, capacity.decimals, position.indivisibleIncrement?.decimals ?? 0);
-    hasWholeStock ||= position.indivisibleIncrement !== undefined;
+    decimals = Math.max(decimals, capacity.decimals, increment?.decimals ?? 0);
+    hasWholeStock ||= increment !== undefined;
     positions.push({
       identity: position.identity,
       position: position.position,
       capacity,
       ...(capacity === position.capacity ? {} : { beforeBurden: position.capacity }),
-      ...(position.indivisibleIncrement === undefined
-        ? {}
-        : { indivisibleIncrement: position.indivisibleIncrement }),
+      ...(increment === undefined ? {} : { indivisibleIncrement: increment }),
       ...(position.stockSplit === undefined
         ? {}
         : { stockSplit: position.stockSplit }),
@@ -1866,8 +1872,10 @@ function minimumReachableIndivisibleSlack({
     );
   }
   if (countsBySmallWeight.size === 0) return bestUnits * stockIncrement;
+  /** Sums carried from previous weights need none of the current weight. */
   const reachable = new Uint8Array(minimumUnitsNumber);
   reachable[0] = 1;
+  /** Packs of only the current weight; both lookup indexes stay inside the current pass. */
   const used = new Int32Array(minimumUnitsNumber);
   for (const [weightNumber, availableCount] of countsBySmallWeight) {
     used.fill(0);
@@ -2167,8 +2175,9 @@ function createIndivisibleReservationIncrement(
   stock: InventoryStockPosition,
   axisId: string,
   capacity: Quantity,
-  reservationCandidate: boolean
-): Pick<ReservationFeasibilityPosition, "indivisibleIncrement" | "stockSplit"> {
+  reservationCandidate: boolean,
+  hasBroadCandidate: boolean
+): Pick<ReservationDeficitBurdenPosition, "indivisibleIncrement" | "frozenWeightSplit" | "stockSplit"> {
   const position = stock.key;
   if (position.serialId !== undefined) {
     return { indivisibleIncrement: capacity };
@@ -2177,12 +2186,15 @@ function createIndivisibleReservationIncrement(
   if (packagingRevisionId === undefined) return {};
   const packaging = catalog.packagingRevision(packagingRevisionId);
   const fixed = inventoryMeasurementAt(packaging.fixedContents, axisId, capacity.unit);
-  const stockSplit = reservationCandidate && fixed.amountMinor > 0
-    ? inventoryReservationPackageSplit(stock, packaging.fixedContents)
-    : undefined;
+  if (fixed.amountMinor === 0) {
+    // An unfixed independent measure is only known for the intact row in a prospective pick.
+    const frozenWeightSplit = reservationCandidate && !hasBroadCandidate &&
+      compareQuantity(stock.measurements.primary.quantity, packaging.fixedContents.primary.quantity) > 0;
+    return { indivisibleIncrement: capacity, ...(frozenWeightSplit ? { frozenWeightSplit: true } : {}) };
+  }
+  const stockSplit = reservationCandidate ? inventoryReservationPackageSplit(stock, packaging.fixedContents) : undefined;
   return {
-    // An unfixed independent measure is only known for the intact row.
-    indivisibleIncrement: fixed.amountMinor > 0 ? fixed : capacity,
+    indivisibleIncrement: fixed,
     ...(stockSplit === undefined ? {} : { stockSplit }),
   };
 }

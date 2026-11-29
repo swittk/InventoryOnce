@@ -82,7 +82,7 @@ export function inventoryQuantityChangeFitsStorage(
 /** Materialize an exact working quantity only when the returned digits fit storage. */
 export function materializeInventoryWorkingQuantity(value: InventoryWorkingQuantity, label: string): Quantity {
   const stored = storableQuantityDigits(BigInt(value.amountMinor), value.decimals);
-  if (stored === undefined) throw new Error(`${label} exceeds the safe integer storage range.`);
+  if (stored === undefined) throw new InventoryQuantityRepresentationError(`${label} exceeds the safe integer storage range.`);
   return { ...stored, unit: value.unit };
 }
 

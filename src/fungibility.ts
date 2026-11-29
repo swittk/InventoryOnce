@@ -461,8 +461,10 @@ function planInventoryFungibilityAllocationWithHolds({
   const simulatesDestination = reservationEffect.kind === InventoryFungibilityReservationEffectKind.Transfer;
   /** Resolve the destination's ancestors once if the pool can move an embodied node. */
   let transferDestinationAncestors: ReadonlySet<string> | undefined;
-  /** Claim revisions that might lose usable cargo at this transfer's destination. */
+  /** Claim revisions affected when cargo gains or loses usable stock. */
   const expirySensitiveClaimRevisions = new Set<string>();
+  /** Whether a transfer trial needs to account for claims affected by placement ancestry. */
+  let protectsPlacementClaims = false;
   /** A carrier can leave only empty, or move with its contents to a legal destination. */
   const canSelectPosition = (position: InventoryStockPositionKey): boolean => {
     if (position.serialId === undefined) return true;
@@ -477,12 +479,12 @@ function planInventoryFungibilityAllocationWithHolds({
       );
     }
     transferDestinationAncestors ??= new Set(inventoryPlacementAncestry(world.projection.placement, toPlacementNodeId));
-    return !transferDestinationAncestors.has(carrierNodeId);
+    if (transferDestinationAncestors.has(carrierNodeId)) return false;
+    protectsPlacementClaims ||= expirySensitiveClaimRevisions.size > 0;
+    return true;
   };
   /** One timed snapshot indexed by member revision for preparation and feasibility. */
   const claimsByRevision = new Map<string, InventoryReservation[]>();
-  /** Whether a transfer trial needs to account for claims affected by placement ancestry. */
-  let protectsPlacementClaims = false;
   /** Defer claim reconstruction until a member actually needs preparation. */
   let timedClaims: readonly InventoryReservation[] | undefined;
 
@@ -512,31 +514,16 @@ function planInventoryFungibilityAllocationWithHolds({
       timedClaims = inventoryReservationsAt(world.reservations, reservationAtEpochMs);
       const memberRevisionIds = new Set<string>();
       for (const poolMember of definition.members) memberRevisionIds.add(poolMember.itemRevisionId);
-      /** Resolve expiry once if an active claim needs usable stock. */
-      let destinationExpiredForClaims: boolean | undefined;
       for (const reservation of timedClaims) {
+        if (!inventoryReservationIsActiveAt(reservation, reservationAtEpochMs)) continue;
         if (memberRevisionIds.has(reservation.itemRevisionId)) {
           const claims = claimsByRevision.get(reservation.itemRevisionId);
           if (claims === undefined) claimsByRevision.set(reservation.itemRevisionId, [reservation]);
           else claims.push(reservation);
         }
-        if (toPlacementNodeId === undefined || allowAllocatedStock ||
-            !inventoryReservationIsActiveAt(reservation, reservationAtEpochMs)) continue;
+        if (toPlacementNodeId === undefined || allowAllocatedStock) continue;
         protectsPlacementClaims ||= reservation.selector.withinPlacementNodeIds !== undefined;
-        if (reservation.allowExpiredStock === true) continue;
-        if (destinationExpiredForClaims === undefined) {
-          const ancestry = inventoryPlacementAncestry(world.projection.placement, toPlacementNodeId);
-          transferDestinationAncestors ??= new Set(ancestry);
-          const useBy = inventoryEffectiveUseByFromAncestry(undefined, ancestry,
-            /** Read the destination's inherited cutoff from the same world as the trial. */
-            (nodeId) => inventorySparseRecordValue(world.projection.placementNodes, nodeId)?.definition.useByEpochMs
-          );
-          destinationExpiredForClaims = useBy !== undefined && useBy <= reservationAtEpochMs;
-        }
-        if (destinationExpiredForClaims) {
-          expirySensitiveClaimRevisions.add(reservation.itemRevisionId);
-          protectsPlacementClaims = true;
-        }
+        if (reservation.allowExpiredStock !== true) expirySensitiveClaimRevisions.add(reservation.itemRevisionId);
       }
     }
     const { candidateResult, deficitAdjusted } = prepareInventoryPolicyAllocationPool({
@@ -920,7 +907,7 @@ interface FungibilityProjectionTrialInput {
   readonly preservesClaims: boolean;
   /** Whether a carrier move can cross an active subtree claim's roots. */
   readonly protectsPlacementClaims: boolean;
-  /** Claim revisions that need usable cargo when the destination is expired. */
+  /** Claim revisions whose capacity depends on cargo usability. */
   readonly expirySensitiveClaimRevisions: ReadonlySet<string>;
   /** Whether advisory increment counterfactuals may deduct primary quantity on unfixed measured splits when claims remain unaffected. */
   readonly allowMeasuredSplitForAdvisory?: boolean;
@@ -1159,7 +1146,7 @@ interface FungibilityPlacementClaimRevisionInput {
   readonly carrierChanges: readonly InventoryPlacementChange[];
   /** Timed claim rows for both member and cargo item revisions. */
   readonly timedClaims: readonly InventoryReservation[];
-  /** Claim revisions that require usable cargo when entering the expired destination. */
+  /** Claim revisions whose capacity depends on cargo usability. */
   readonly expirySensitiveClaimRevisions: ReadonlySet<string>;
   /** Authority time for deciding which claims are still active. */
   readonly reservationAtEpochMs: number;
@@ -1178,27 +1165,28 @@ function addFungibilityPlacementClaimRevisions({
   changedItemRevisionIds,
 }: FungibilityPlacementClaimRevisionInput): void {
   const changedAncestors = new Set<string>();
+  /** Determine whether the carrier subtree inherits an expired cutoff at claim time. */
+  function inheritsExpiredCutoff(ancestry: readonly string[]): boolean {
+    const useBy = inventoryEffectiveUseByFromAncestry(undefined, ancestry,
+      /** Read the cutoff from the same published metadata for both paths. */
+      (nodeId) => inventorySparseRecordValue(projection.placementNodes, nodeId)?.definition.useByEpochMs);
+    return useBy !== undefined && useBy <= reservationAtEpochMs;
+  }
   for (const { nodeId } of carrierChanges) {
     const ancestry = inventoryPlacementAncestry(projection.placement, nodeId);
-    if (expirySensitiveClaimRevisions.size > 0) {
-      const useBy = inventoryEffectiveUseByFromAncestry(undefined, ancestry,
-        /** Resolve the cutoff already inherited by this carrier and all of its cargo. */
-        (ancestorId) => inventorySparseRecordValue(projection.placementNodes, ancestorId)?.definition.useByEpochMs
-      );
-      if (useBy === undefined || useBy > reservationAtEpochMs) {
-        // Only a newly inherited expired cutoff can make previously usable cargo unavailable.
-        for (const cargoNode of inventoryPlacementSubtreeNodeIds(projection.placement, nodeId)) {
-          for (const positionId of inventorySparseRecordValue(projection.positionIdsByPlacementNodeId, cargoNode) ?? []) {
-            const position = inventorySparseRecordValue(projection.positions, positionId);
-            if (position !== undefined && expirySensitiveClaimRevisions.has(position.key.itemRevisionId)) {
-              changedItemRevisionIds.add(position.key.itemRevisionId);
-            }
+    const nextAncestry = inventoryPlacementAncestry(after, nodeId);
+    if (expirySensitiveClaimRevisions.size > 0 && inheritsExpiredCutoff(ancestry) !== inheritsExpiredCutoff(nextAncestry)) {
+      for (const cargoNode of inventoryPlacementSubtreeNodeIds(projection.placement, nodeId)) {
+        for (const positionId of inventorySparseRecordValue(projection.positionIdsByPlacementNodeId, cargoNode) ?? []) {
+          const position = inventorySparseRecordValue(projection.positions, positionId);
+          if (position !== undefined && expirySensitiveClaimRevisions.has(position.key.itemRevisionId)) {
+            changedItemRevisionIds.add(position.key.itemRevisionId);
           }
         }
       }
     }
     const earlier = new Set(ancestry);
-    for (const ancestor of inventoryPlacementAncestry(after, nodeId)) {
+    for (const ancestor of nextAncestry) {
       if (!earlier.delete(ancestor)) changedAncestors.add(ancestor);
     }
     for (const ancestor of earlier) changedAncestors.add(ancestor);

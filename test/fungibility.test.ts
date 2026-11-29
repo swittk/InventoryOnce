@@ -1236,6 +1236,38 @@ describe("derived pool summaries and exact member movements", () => {
     ]);
   });
 
+  it("diagnoses an earlier package increment once its claim has been released", async () => {
+    const item = oldBrand();
+    const alternative = newBrand();
+    const larger = defineScalarInventoryPackaging({ revisionId: "larger", item, packageUnit: "box", contains: "2" });
+    const smaller = defineScalarInventoryPackaging({ revisionId: "smaller", item: alternative, packageUnit: "box", contains: "1" });
+    const catalog = extendInventoryCatalog({ catalog: fungibilityCatalog(), packagingRevisions: [larger, smaller] });
+    const inventory = createInventoryOnce({ catalog, storage: createInMemoryInventoryDurableStorage(), clock: clockAt(time3) });
+    await inventory.stock.receive({
+      operationId: "receive-large", occurredAtEpochMs: time0, to: { itemId: item.itemId, placementNodeId: "store" },
+      amount: packageAmount(1, larger.revisionId),
+    });
+    await inventory.stock.receive({
+      operationId: "receive-small", occurredAtEpochMs: time0 + 1,
+      to: { itemId: alternative.itemId, placementNodeId: "store" }, amount: packageAmount(1, smaller.revisionId),
+    });
+    await inventory.reservations.reserve({
+      operationId: "reserve", reservationId: "hold", itemRevisionId: item.revisionId, createdAtEpochMs: time1,
+      selector: { itemId: item.itemId, placementNodeIds: ["store"] }, requested: parseQuantity("2", "piece"),
+    });
+    await inventory.reservations.release({ operationId: "release", reservationId: "hold", occurredAtEpochMs: time2 });
+    const request = {
+      fungibilityRevisionId: "brand-pool-v1", requested: parseQuantity("1", "dose-equivalent"),
+      method: InventoryAllocationMethod.Fifo, atEpochMs: time3, scope: { placementNodeIds: ["store"] },
+    };
+    for (const [reservationAtEpochMs, blocked] of [[time1, false], [time3, true]] as const) {
+      expect(await inventory.fungibility.plan({ ...request, reservationAtEpochMs })).toMatchObject({
+        lines: [{ position: { itemId: alternative.itemId } }], shortfall: parseQuantity("0", "dose-equivalent"),
+        incrementBlockedStock: blocked,
+      });
+    }
+  });
+
   it("reports a pool increment obstruction for loose stock with enough raw capacity", async () => {
     const material = defineScalarInventoryItem({
       itemId: "loose-material", revisionId: "loose-material-v1", axisId: "weight", unit: "kg",
@@ -2066,6 +2098,61 @@ describe("derived pool summaries and exact member movements", () => {
     expect(await inventory.read.placementAncestry("CART")).toEqual(["CART", selected === "new-brand" ? "store" : "room"]);
     expect((await inventory.read.reservationFeasibility()).status).toBe(hasSubstitute
       ? InventoryReservationFeasibilityStatus.Feasible : InventoryReservationFeasibilityStatus.Shortage);
+  });
+
+  it.each([
+    { canonical: false, fresh: false }, { canonical: true, fresh: false },
+    { canonical: false, fresh: true }, { canonical: true, fresh: true },
+  ])("credits usable cargo when its carrier leaves an expired location ($canonical, $fresh)", async ({ canonical, fresh }) => {
+    const cargo = newBrand();
+    const carrier = oldBrand();
+    const backing = createInMemoryInventoryDurableStorage();
+    let now = time1;
+    const inventory = createInventoryOnce({
+      catalog: fungibilityCatalog(), storage: canonical ? canonicalForwardingStorage(backing) : backing,
+      clock: { /** Advance the publication clock after the reservations are admitted. */ nowEpochMs: () => now },
+    });
+    const from = { itemId: carrier.itemId, placementNodeId: "store" };
+    const one = stockAmount("1", "piece");
+    for (const nodeId of ["store", "expired"]) {
+      await inventory.placement.define({
+        operationId: `define-${nodeId}`, occurredAtEpochMs: time0, nodeId,
+        placementNode: { openedAtEpochMs: time0, useByEpochMs: time2 },
+      });
+    }
+    await inventory.stock.receive({ operationId: "receive-carrier", occurredAtEpochMs: time0, to: from, amount: one });
+    await inventory.stock.individualize({
+      operationId: "embody", occurredAtEpochMs: time0 + 1, from, amount: one,
+      serialId: "CART", asPlacementNode: { acceptsPlacement: true },
+    });
+    for (const [index, placementNodeId] of ["CART", "store"].entries()) {
+      await inventory.stock.receive({
+        operationId: `receive-${placementNodeId}`, occurredAtEpochMs: time0 + 2 + index,
+        to: { itemId: cargo.itemId, placementNodeId }, amount: one,
+      });
+      await inventory.reservations.reserve({
+        operationId: `reserve-${placementNodeId}`, reservationId: placementNodeId, itemRevisionId: cargo.revisionId,
+        selector: { itemId: cargo.itemId, placementNodeIds: [placementNodeId] },
+        requested: parseQuantity("1", "piece"), createdAtEpochMs: time1, allowExpiredStock: placementNodeId === "store",
+      });
+    }
+    const toPlacementNodeId = fresh ? "fresh" : "expired";
+    const request = {
+      fungibilityRevisionId: "brand-pool-v1", requested: parseQuantity("2", "dose-equivalent"),
+      method: InventoryAllocationMethod.Fifo, scope: { placementNodeIds: ["store"] }, allowExpiredLots: true,
+    };
+    now = time3;
+    expect((await inventory.read.reservationFeasibility(time3)).groups[0]?.shortage).toEqual(parseQuantity("1", "piece"));
+    const preview = await inventory.fungibility.plan({
+      ...request, atEpochMs: time3, reservationAtEpochMs: time3,
+      reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Transfer, toPlacementNodeId },
+    });
+    expect(preview.lines.map(({ position }) => position.itemId)).toEqual(fresh ? [carrier.itemId, cargo.itemId] : []);
+    expect(preview.shortfall).toEqual(fresh ? parseQuantity("0", "dose-equivalent") : request.requested);
+    const result = await inventory.fungibility.transfer({ ...request, operationId: "move", occurredAtEpochMs: time3, toPlacementNodeId });
+    expect(result.event.stockEffects).toHaveLength(4);
+    expect(await inventory.read.placementAncestry("CART")).toEqual(["CART", toPlacementNodeId]);
+    expect((await inventory.read.reservationFeasibility(time3)).groups[0]?.shortage).toEqual(parseQuantity(fresh ? "1" : "2", "piece"));
   });
 
   it.each([

@@ -680,7 +680,9 @@ function normalizeCountObservations(
   const normalized: InventoryCountObservationLine[] = [];
   const seenPositions = new Set<string>();
   for (const observation of observations) {
-    assertPositionInsideSelector(observation.position, directSelector);
+    // A key without a direct placement cannot belong to any subtree at any cut.
+    assertPositionInsideSelector(observation.position,
+      observation.position.placementNodeId === undefined ? count.selector : directSelector);
     const item = catalog.itemRevision(observation.position.itemRevisionId);
     if (item.revisionId !== count.itemRevisionId) {
       throw new Error(

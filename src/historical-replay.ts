@@ -880,13 +880,19 @@ function bringForwardHistoricalPredecessors({
   const removalCorrectionIndexesBySerial = new Map<string, number[]>();
   /** Eligible in-slice positions by event id so anchored supplies can pull their anchor chain. */
   const eligibleIndexByEventId = new Map<string, number>();
+  /** Tied roots can accompany a retained correction without independently funding the assertion. */
+  const excludedCorrectionRootsById = new Map<string, number>();
   /** Superseded corrections can be required even when they changed no stock or placement. */
   const correctionIndexesById = new Map<string, number>();
   for (let index = firstLater; index < target.length; index += 1) {
     const entry = target[index]!;
     const { event } = entry;
     if (event.kind === InventoryEventKind.Correction) correctionIndexesById.set(event.eventId, index);
-    if (index === firstLater || !historicalEntryOccurredBy(entry, occurredAt)) continue;
+    if (!historicalEntryOccurredBy(entry, occurredAt)) continue;
+    if (index === firstLater) {
+      excludedCorrectionRootsById.set(event.eventId, index);
+      continue;
+    }
     const keys = inventoryEventDependencyKeys(event);
     // An ordinary tie after the requested anchor cannot fund the assertion through another fact's anchor chain.
     const ordinaryTieAfterAnchor = anchoredTieAssertions !== undefined &&
@@ -896,7 +902,10 @@ function bringForwardHistoricalPredecessors({
         keys.some(
           /** Check whether this tied fact can change the requested assertion's stock or placement. */
           (key) => dependencies.has(key)
-        )) continue;
+        )) {
+      excludedCorrectionRootsById.set(event.eventId, index);
+      continue;
+    }
     keysByIndex.set(index, keys);
     eligibleIndexByEventId.set(event.eventId, index);
     if (event.kind === InventoryEventKind.Correction && (event.placementChanges ?? []).length === 0) {
@@ -1053,7 +1062,13 @@ function bringForwardHistoricalPredecessors({
   // A selected correction's deltas require its durable predecessors, even when their effects
   // did not seed the closure. A predecessor already in the prefix stays where it is.
   for (const index of predecessors) {
-    const supersededId = target[index]!.event.correction?.supersedesCorrectionEventId;
+    const correction = target[index]!.event.correction;
+    if (correction === undefined) continue;
+    // Effective history can omit the root already. Occurrence replay retains it as a real fact.
+    const rootIndex = eligibleIndexByEventId.get(correction.correctsEventId) ??
+      excludedCorrectionRootsById.get(correction.correctsEventId);
+    if (rootIndex !== undefined) predecessors.add(rootIndex);
+    const supersededId = correction.supersedesCorrectionEventId;
     if (supersededId === undefined) continue;
     const supersededIndex = correctionIndexesById.get(supersededId);
     if (supersededIndex !== undefined) predecessors.add(supersededIndex);
@@ -1157,6 +1172,7 @@ function orderHistoricalPredecessors(
   for (let index = 0; index < earlier.length; index += 1) {
     indexByEventId.set(earlier[index]!.event.eventId, index);
   }
+  /** Real event indexes precede the internal prefix slots. Funding selections index the original target. */
   const dependentsByIndex = new Map<number, number[]>();
   const inDegree = new Array<number>(earlier.length).fill(0);
   /** Add one prerequisite edge among real events or internal funding prefixes. */
@@ -1168,7 +1184,7 @@ function orderHistoricalPredecessors(
   }
   for (let index = 0; index < earlier.length; index += 1) {
     const { afterEventId, event } = earlier[index]!;
-    for (const predecessorId of [afterEventId, event.correction?.supersedesCorrectionEventId]) {
+    for (const predecessorId of [afterEventId, event.correction?.correctsEventId, event.correction?.supersedesCorrectionEventId]) {
       if (predecessorId === undefined) continue;
       const predecessorIndex = indexByEventId.get(predecessorId);
       if (predecessorIndex === undefined || predecessorIndex === index) continue;

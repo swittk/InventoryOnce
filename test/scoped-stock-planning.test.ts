@@ -4060,6 +4060,42 @@ describe("indexed stock planning and availability", () => {
       .toEqual([total, total]);
   });
 
+  it.each([false, true])("reselects a measured witness when the combined credit cannot be stored (canonical=%s)", async (canonical) => {
+    const item = defineInventoryItem({
+      ...defineScalarInventoryItem({ itemId: "part", revisionId: "part-v1", axisId: "pieces", unit: "piece" }),
+      independentAxes: [{
+        axisId: "weight", unit: unitCode("kg"), role: InventoryMeasurementAxisRole.Independent,
+        requirement: InventoryMeasurementRequirement.Required,
+      }],
+    });
+    const catalog = defineInventoryCatalog({ itemRevisions: [item], activeItemRevisionIds: { part: item.revisionId } });
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, catalog, undefined, InventoryDeficitPolicy.Record);
+    /** Give each physical movement an exact count and reported weight. */
+    const weighed = (pieces: string, weight: string) => measuredStockAmount(pieces, "piece", [{ axisId: "weight", value: weight, unit: "kg" }]);
+    const stock = [
+      ["store", undefined, "0.1"], ["store", "later", "1.9"],
+      ["store", "alternate", "9007199254740989"], ["destination", undefined, "1"],
+    ] as const;
+    for (const [index, [placementNodeId, lotId, weight]] of stock.entries()) {
+      await inventory.stock.receive({
+        operationId: `receive-${index}`, occurredAtEpochMs: time0 + index,
+        to: { itemId: item.itemId, placementNodeId, ...(lotId === undefined ? {} : { lotId }) }, amount: weighed("1", weight),
+      });
+    }
+    const command = {
+      operationId: "move", occurredAtEpochMs: time2, selector: { itemId: item.itemId, placementNodeIds: ["store"] },
+      toPlacementNodeId: "destination", method: InventoryAllocationMethod.Fifo, amount: weighed("4", "9007199254740990"),
+    };
+    const moved = await inventory.stock.transferByPolicy(command);
+    expect(moved.event.positiveLayerProvenanceTransfers?.map(({ from, to }) => [from.lotId, to.lotId]))
+      .toEqual([["alternate", "alternate"], [undefined, undefined]]);
+    expect(moved.event.unwitnessedStockMovements).toMatchObject([{
+      measurements: { primary: { quantity: parseQuantity("2", "piece") }, independent: [{ quantity: parseQuantity("0.9", "kg") }] },
+    }]);
+    expect((await inventory.stock.transferByPolicy(command)).event).toEqual(moved.event);
+  });
+
   it("retains the witnessed leg when the destination balance absorbs it", async () => {
     for (const storage of [createInMemoryInventoryDurableStorage(), createInMemoryInventoryDurableStorage({ failpoint: () => undefined })]) {
       const inventory = createTestInventory(storage, undefined, undefined, InventoryDeficitPolicy.Record);

@@ -2381,3 +2381,11 @@ A measured batch can settle a destination with several witnessed credits and a g
 The same grouped credit can come entirely from an unwitnessed report. Use the last request whose removal leaves a publishable balance for the other requests, whether its contribution was a witness, a remainder, or both. The ordered planner checks these recorded contributions before its one retry. The picker can then change the measured witnesses and leave a different exact remainder while the other requests' credits stay in the destination trial.
 
 Fungibility recording uses a complete legal pick directly. Preview still reports whether an older intact row displaced the pick, and both paths keep diagnostics for actual shortfalls.
+
+### 2026-11-29 — Retained evidence at quantity and count boundaries
+
+A frozen catch-weight binding retains its own measured quantity when matching package stock is replenished into the same row. A single remaining package can supply only its recorded weight. A disjoint broad claim keeps its own intact-row rule. An unstorable grouped transfer credit rejects that witness before publication so the same picker can preserve a different legal witness and the exact remainder.
+
+Subtree counts reject observations with no physical placement and resolve placed rows at the observation cut. When a subtree returns, its outside descendant links are restored at the entry event. This keeps discarded outside-only transitions out of the scoped topology while still validating the assembled placement. A retained correction brings its root with it before an anchored same-time assertion.
+
+A fungibility preview only uses claims active at its chosen authority time. Moving an embodied carrier can restore usable cargo as well as make it expire. The transfer trial visits the selected carrier's subtree when its inherited usability changes.

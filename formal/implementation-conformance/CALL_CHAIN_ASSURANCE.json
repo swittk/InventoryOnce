@@ -1,7 +1,7 @@
 {
   "counts": {
-    "callables": 4925,
-    "edges": 14912,
+    "callables": 4939,
+    "edges": 15023,
     "publicEntries": 632,
     "publicEntriesWithTargets": 632,
     "publicEntriesWithWitnesses": 632,
@@ -5468,10 +5468,10 @@
                 "column": 92,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:257571:<anonymous@4144>",
+                "id": "test/scoped-stock-planning.test.ts:259948:<anonymous@4180>",
                 "kind": "ArrowFunction",
-                "line": 4144,
-                "name": "<anonymous@4144>",
+                "line": 4180,
+                "name": "<anonymous@4180>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -5762,10 +5762,10 @@
                 "column": 92,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:257571:<anonymous@4144>",
+                "id": "test/scoped-stock-planning.test.ts:259948:<anonymous@4180>",
                 "kind": "ArrowFunction",
-                "line": 4144,
-                "name": "<anonymous@4144>",
+                "line": 4180,
+                "name": "<anonymous@4180>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -6604,20 +6604,20 @@
                 "column": 75,
                 "file": "test/reservations-counts.test.ts",
                 "hasBody": true,
-                "id": "test/reservations-counts.test.ts:44910:<anonymous@962>",
+                "id": "test/reservations-counts.test.ts:50238:<anonymous@1050>",
                 "kind": "ArrowFunction",
-                "line": 962,
-                "name": "<anonymous@962>",
+                "line": 1050,
+                "name": "<anonymous@1050>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 76,
                 "file": "test/reservations-counts.test.ts",
                 "hasBody": true,
-                "id": "test/reservations-counts.test.ts:143879:<anonymous@3301>",
+                "id": "test/reservations-counts.test.ts:155811:<anonymous@3485>",
                 "kind": "ArrowFunction",
-                "line": 3301,
-                "name": "<anonymous@3301>",
+                "line": 3485,
+                "name": "<anonymous@3485>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -6837,10 +6837,10 @@
                 "column": 82,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:268939:<anonymous@4320>",
+                "id": "test/scoped-stock-planning.test.ts:271316:<anonymous@4356>",
                 "kind": "ArrowFunction",
-                "line": 4320,
-                "name": "<anonymous@4320>",
+                "line": 4356,
+                "name": "<anonymous@4356>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -7090,10 +7090,10 @@
                 "column": 82,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:268939:<anonymous@4320>",
+                "id": "test/scoped-stock-planning.test.ts:271316:<anonymous@4356>",
                 "kind": "ArrowFunction",
-                "line": 4320,
-                "name": "<anonymous@4320>",
+                "line": 4356,
+                "name": "<anonymous@4356>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -11729,9 +11729,9 @@
           "column": 1,
           "file": "src/projection.ts",
           "hasBody": true,
-          "id": "src/projection.ts:109518:compareCommittedEventSequence",
+          "id": "src/projection.ts:111385:compareCommittedEventSequence",
           "kind": "FunctionDeclaration",
-          "line": 2626,
+          "line": 2651,
           "name": "compareCommittedEventSequence"
         }
       ],
@@ -11742,9 +11742,9 @@
             "column": 1,
             "file": "src/projection.ts",
             "hasBody": true,
-            "id": "src/projection.ts:109518:compareCommittedEventSequence",
+            "id": "src/projection.ts:111385:compareCommittedEventSequence",
             "kind": "FunctionDeclaration",
-            "line": 2626,
+            "line": 2651,
             "name": "compareCommittedEventSequence"
           },
           "witness": {
@@ -11782,9 +11782,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:98257:projectInventoryEvents",
+                "id": "src/projection.ts:100124:projectInventoryEvents",
                 "kind": "FunctionDeclaration",
-                "line": 2318,
+                "line": 2343,
                 "name": "projectInventoryEvents",
                 "reason": "resolved-call"
               },
@@ -11792,9 +11792,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:100100:inventoryEventsInRecordSequence",
+                "id": "src/projection.ts:101967:inventoryEventsInRecordSequence",
                 "kind": "FunctionDeclaration",
-                "line": 2363,
+                "line": 2388,
                 "name": "inventoryEventsInRecordSequence",
                 "reason": "resolved-call"
               },
@@ -11802,9 +11802,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:109518:compareCommittedEventSequence",
+                "id": "src/projection.ts:111385:compareCommittedEventSequence",
                 "kind": "FunctionDeclaration",
-                "line": 2626,
+                "line": 2651,
                 "name": "compareCommittedEventSequence",
                 "reason": "external-callback-dispatch"
               }
@@ -13503,20 +13503,20 @@
                 "column": 75,
                 "file": "test/reservations-counts.test.ts",
                 "hasBody": true,
-                "id": "test/reservations-counts.test.ts:44910:<anonymous@962>",
+                "id": "test/reservations-counts.test.ts:50238:<anonymous@1050>",
                 "kind": "ArrowFunction",
-                "line": 962,
-                "name": "<anonymous@962>",
+                "line": 1050,
+                "name": "<anonymous@1050>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 103,
                 "file": "test/reservations-counts.test.ts",
                 "hasBody": true,
-                "id": "test/reservations-counts.test.ts:110268:<anonymous@2405>",
+                "id": "test/reservations-counts.test.ts:122200:<anonymous@2589>",
                 "kind": "ArrowFunction",
-                "line": 2405,
-                "name": "<anonymous@2405>",
+                "line": 2589,
+                "name": "<anonymous@2589>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -14698,10 +14698,10 @@
                 "column": 73,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:254030:<anonymous@4086>",
+                "id": "test/scoped-stock-planning.test.ts:256407:<anonymous@4122>",
                 "kind": "ArrowFunction",
-                "line": 4086,
-                "name": "<anonymous@4086>",
+                "line": 4122,
+                "name": "<anonymous@4122>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -16622,9 +16622,9 @@
           "column": 1,
           "file": "src/projection.ts",
           "hasBody": true,
-          "id": "src/projection.ts:100578:findInventoryPositions",
+          "id": "src/projection.ts:102445:findInventoryPositions",
           "kind": "FunctionDeclaration",
-          "line": 2379,
+          "line": 2404,
           "name": "findInventoryPositions"
         }
       ],
@@ -16635,9 +16635,9 @@
             "column": 1,
             "file": "src/projection.ts",
             "hasBody": true,
-            "id": "src/projection.ts:100578:findInventoryPositions",
+            "id": "src/projection.ts:102445:findInventoryPositions",
             "kind": "FunctionDeclaration",
-            "line": 2379,
+            "line": 2404,
             "name": "findInventoryPositions"
           },
           "witness": {
@@ -16675,9 +16675,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:100578:findInventoryPositions",
+                "id": "src/projection.ts:102445:findInventoryPositions",
                 "kind": "FunctionDeclaration",
-                "line": 2379,
+                "line": 2404,
                 "name": "findInventoryPositions",
                 "reason": "resolved-call"
               }
@@ -17333,51 +17333,71 @@
             "chain": [
               {
                 "column": 1,
-                "file": "test/fungibility.test.ts",
+                "file": "test/record-key-domain.test.ts",
                 "hasBody": true,
-                "id": "test-root:test/fungibility.test.ts",
+                "id": "test-root:test/record-key-domain.test.ts",
                 "kind": "TestRoot",
                 "line": 1,
-                "name": "test/fungibility.test.ts"
+                "name": "test/record-key-domain.test.ts"
               },
               {
-                "column": 63,
-                "file": "test/fungibility.test.ts",
+                "column": 61,
+                "file": "test/record-key-domain.test.ts",
                 "hasBody": true,
-                "id": "test/fungibility.test.ts:12654:<anonymous@312>",
+                "id": "test/record-key-domain.test.ts:12269:<anonymous@280>",
                 "kind": "ArrowFunction",
-                "line": 312,
-                "name": "<anonymous@312>",
+                "line": 280,
+                "name": "<anonymous@280>",
                 "reason": "external-callback-dispatch"
               },
               {
-                "column": 115,
-                "file": "test/fungibility.test.ts",
+                "column": 128,
+                "file": "test/record-key-domain.test.ts",
                 "hasBody": true,
-                "id": "test/fungibility.test.ts:15839:<anonymous@364>",
+                "id": "test/record-key-domain.test.ts:14881:<anonymous@309>",
                 "kind": "ArrowFunction",
-                "line": 364,
-                "name": "<anonymous@364>",
+                "line": 309,
+                "name": "<anonymous@309>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 1,
-                "file": "src/fungibility.ts",
+                "file": "src/reservations.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:16022:planInventoryFungibilityAllocation",
+                "id": "src/reservations.ts:24082:allocateInventoryReservation",
                 "kind": "FunctionDeclaration",
-                "line": 373,
-                "name": "planInventoryFungibilityAllocation",
+                "line": 633,
+                "name": "allocateInventoryReservation",
                 "reason": "resolved-call"
               },
               {
                 "column": 1,
-                "file": "src/fungibility.ts",
+                "file": "src/reservations.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:17651:planInventoryFungibilityAllocationWithHolds",
+                "id": "src/reservations.ts:34284:assertReservationAllocationCanBecomeLegalIssue",
                 "kind": "FunctionDeclaration",
-                "line": 405,
-                "name": "planInventoryFungibilityAllocationWithHolds",
+                "line": 899,
+                "name": "assertReservationAllocationCanBecomeLegalIssue",
+                "reason": "resolved-call"
+              },
+              {
+                "column": 1,
+                "file": "src/usability.ts",
+                "hasBody": true,
+                "id": "src/usability.ts:2621:inventoryPositionIsExpiredAt",
+                "kind": "FunctionDeclaration",
+                "line": 66,
+                "name": "inventoryPositionIsExpiredAt",
+                "reason": "resolved-call"
+              },
+              {
+                "column": 1,
+                "file": "src/usability.ts",
+                "hasBody": true,
+                "id": "src/usability.ts:435:inventoryPositionEffectiveUseByEpochMs",
+                "kind": "FunctionDeclaration",
+                "line": 11,
+                "name": "inventoryPositionEffectiveUseByEpochMs",
                 "reason": "resolved-call"
               },
               {
@@ -17391,7 +17411,7 @@
                 "reason": "resolved-call"
               }
             ],
-            "test": "test/fungibility.test.ts"
+            "test": "test/record-key-domain.test.ts"
           }
         }
       ]
@@ -18171,9 +18191,9 @@
           "column": 1,
           "file": "src/projection.ts",
           "hasBody": true,
-          "id": "src/projection.ts:100100:inventoryEventsInRecordSequence",
+          "id": "src/projection.ts:101967:inventoryEventsInRecordSequence",
           "kind": "FunctionDeclaration",
-          "line": 2363,
+          "line": 2388,
           "name": "inventoryEventsInRecordSequence"
         }
       ],
@@ -18184,9 +18204,9 @@
             "column": 1,
             "file": "src/projection.ts",
             "hasBody": true,
-            "id": "src/projection.ts:100100:inventoryEventsInRecordSequence",
+            "id": "src/projection.ts:101967:inventoryEventsInRecordSequence",
             "kind": "FunctionDeclaration",
-            "line": 2363,
+            "line": 2388,
             "name": "inventoryEventsInRecordSequence"
           },
           "witness": {
@@ -18224,9 +18244,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:98257:projectInventoryEvents",
+                "id": "src/projection.ts:100124:projectInventoryEvents",
                 "kind": "FunctionDeclaration",
-                "line": 2318,
+                "line": 2343,
                 "name": "projectInventoryEvents",
                 "reason": "resolved-call"
               },
@@ -18234,9 +18254,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:100100:inventoryEventsInRecordSequence",
+                "id": "src/projection.ts:101967:inventoryEventsInRecordSequence",
                 "kind": "FunctionDeclaration",
-                "line": 2363,
+                "line": 2388,
                 "name": "inventoryEventsInRecordSequence",
                 "reason": "resolved-call"
               }
@@ -18608,51 +18628,71 @@
             "chain": [
               {
                 "column": 1,
-                "file": "test/fungibility.test.ts",
+                "file": "test/record-key-domain.test.ts",
                 "hasBody": true,
-                "id": "test-root:test/fungibility.test.ts",
+                "id": "test-root:test/record-key-domain.test.ts",
                 "kind": "TestRoot",
                 "line": 1,
-                "name": "test/fungibility.test.ts"
+                "name": "test/record-key-domain.test.ts"
               },
               {
-                "column": 63,
-                "file": "test/fungibility.test.ts",
+                "column": 61,
+                "file": "test/record-key-domain.test.ts",
                 "hasBody": true,
-                "id": "test/fungibility.test.ts:12654:<anonymous@312>",
+                "id": "test/record-key-domain.test.ts:12269:<anonymous@280>",
                 "kind": "ArrowFunction",
-                "line": 312,
-                "name": "<anonymous@312>",
+                "line": 280,
+                "name": "<anonymous@280>",
                 "reason": "external-callback-dispatch"
               },
               {
-                "column": 115,
-                "file": "test/fungibility.test.ts",
+                "column": 128,
+                "file": "test/record-key-domain.test.ts",
                 "hasBody": true,
-                "id": "test/fungibility.test.ts:15839:<anonymous@364>",
+                "id": "test/record-key-domain.test.ts:14881:<anonymous@309>",
                 "kind": "ArrowFunction",
-                "line": 364,
-                "name": "<anonymous@364>",
+                "line": 309,
+                "name": "<anonymous@309>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 1,
-                "file": "src/fungibility.ts",
+                "file": "src/reservations.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:16022:planInventoryFungibilityAllocation",
+                "id": "src/reservations.ts:24082:allocateInventoryReservation",
                 "kind": "FunctionDeclaration",
-                "line": 373,
-                "name": "planInventoryFungibilityAllocation",
+                "line": 633,
+                "name": "allocateInventoryReservation",
                 "reason": "resolved-call"
               },
               {
                 "column": 1,
-                "file": "src/fungibility.ts",
+                "file": "src/reservations.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:17651:planInventoryFungibilityAllocationWithHolds",
+                "id": "src/reservations.ts:34284:assertReservationAllocationCanBecomeLegalIssue",
                 "kind": "FunctionDeclaration",
-                "line": 405,
-                "name": "planInventoryFungibilityAllocationWithHolds",
+                "line": 899,
+                "name": "assertReservationAllocationCanBecomeLegalIssue",
+                "reason": "resolved-call"
+              },
+              {
+                "column": 1,
+                "file": "src/usability.ts",
+                "hasBody": true,
+                "id": "src/usability.ts:2621:inventoryPositionIsExpiredAt",
+                "kind": "FunctionDeclaration",
+                "line": 66,
+                "name": "inventoryPositionIsExpiredAt",
+                "reason": "resolved-call"
+              },
+              {
+                "column": 1,
+                "file": "src/usability.ts",
+                "hasBody": true,
+                "id": "src/usability.ts:435:inventoryPositionEffectiveUseByEpochMs",
+                "kind": "FunctionDeclaration",
+                "line": 11,
+                "name": "inventoryPositionEffectiveUseByEpochMs",
                 "reason": "resolved-call"
               },
               {
@@ -18676,7 +18716,7 @@
                 "reason": "resolved-call"
               }
             ],
-            "test": "test/fungibility.test.ts"
+            "test": "test/record-key-domain.test.ts"
           }
         }
       ]
@@ -19834,9 +19874,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:100578:findInventoryPositions",
+                "id": "src/projection.ts:102445:findInventoryPositions",
                 "kind": "FunctionDeclaration",
-                "line": 2379,
+                "line": 2404,
                 "name": "findInventoryPositions",
                 "reason": "resolved-call"
               },
@@ -20360,10 +20400,10 @@
                 "column": 69,
                 "file": "test/reservations-counts.test.ts",
                 "hasBody": true,
-                "id": "test/reservations-counts.test.ts:28247:<anonymous@509>",
+                "id": "test/reservations-counts.test.ts:33575:<anonymous@597>",
                 "kind": "ArrowFunction",
-                "line": 509,
-                "name": "<anonymous@509>",
+                "line": 597,
+                "name": "<anonymous@597>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -20775,9 +20815,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:100578:findInventoryPositions",
+                "id": "src/projection.ts:102445:findInventoryPositions",
                 "kind": "FunctionDeclaration",
-                "line": 2379,
+                "line": 2404,
                 "name": "findInventoryPositions",
                 "reason": "resolved-call"
               },
@@ -23093,9 +23133,9 @@
           "column": 1,
           "file": "src/projection.ts",
           "hasBody": true,
-          "id": "src/projection.ts:98257:projectInventoryEvents",
+          "id": "src/projection.ts:100124:projectInventoryEvents",
           "kind": "FunctionDeclaration",
-          "line": 2318,
+          "line": 2343,
           "name": "projectInventoryEvents"
         }
       ],
@@ -23106,9 +23146,9 @@
             "column": 1,
             "file": "src/projection.ts",
             "hasBody": true,
-            "id": "src/projection.ts:98257:projectInventoryEvents",
+            "id": "src/projection.ts:100124:projectInventoryEvents",
             "kind": "FunctionDeclaration",
-            "line": 2318,
+            "line": 2343,
             "name": "projectInventoryEvents"
           },
           "witness": {
@@ -23146,9 +23186,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:98257:projectInventoryEvents",
+                "id": "src/projection.ts:100124:projectInventoryEvents",
                 "kind": "FunctionDeclaration",
-                "line": 2318,
+                "line": 2343,
                 "name": "projectInventoryEvents",
                 "reason": "resolved-call"
               }
@@ -29501,51 +29541,71 @@
             "chain": [
               {
                 "column": 1,
-                "file": "test/fungibility.test.ts",
+                "file": "test/record-key-domain.test.ts",
                 "hasBody": true,
-                "id": "test-root:test/fungibility.test.ts",
+                "id": "test-root:test/record-key-domain.test.ts",
                 "kind": "TestRoot",
                 "line": 1,
-                "name": "test/fungibility.test.ts"
+                "name": "test/record-key-domain.test.ts"
               },
               {
-                "column": 63,
-                "file": "test/fungibility.test.ts",
+                "column": 61,
+                "file": "test/record-key-domain.test.ts",
                 "hasBody": true,
-                "id": "test/fungibility.test.ts:12654:<anonymous@312>",
+                "id": "test/record-key-domain.test.ts:12269:<anonymous@280>",
                 "kind": "ArrowFunction",
-                "line": 312,
-                "name": "<anonymous@312>",
+                "line": 280,
+                "name": "<anonymous@280>",
                 "reason": "external-callback-dispatch"
               },
               {
-                "column": 115,
-                "file": "test/fungibility.test.ts",
+                "column": 128,
+                "file": "test/record-key-domain.test.ts",
                 "hasBody": true,
-                "id": "test/fungibility.test.ts:15839:<anonymous@364>",
+                "id": "test/record-key-domain.test.ts:14881:<anonymous@309>",
                 "kind": "ArrowFunction",
-                "line": 364,
-                "name": "<anonymous@364>",
+                "line": 309,
+                "name": "<anonymous@309>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 1,
-                "file": "src/fungibility.ts",
+                "file": "src/reservations.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:16022:planInventoryFungibilityAllocation",
+                "id": "src/reservations.ts:24082:allocateInventoryReservation",
                 "kind": "FunctionDeclaration",
-                "line": 373,
-                "name": "planInventoryFungibilityAllocation",
+                "line": 633,
+                "name": "allocateInventoryReservation",
                 "reason": "resolved-call"
               },
               {
                 "column": 1,
-                "file": "src/fungibility.ts",
+                "file": "src/reservations.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:17651:planInventoryFungibilityAllocationWithHolds",
+                "id": "src/reservations.ts:34284:assertReservationAllocationCanBecomeLegalIssue",
                 "kind": "FunctionDeclaration",
-                "line": 405,
-                "name": "planInventoryFungibilityAllocationWithHolds",
+                "line": 899,
+                "name": "assertReservationAllocationCanBecomeLegalIssue",
+                "reason": "resolved-call"
+              },
+              {
+                "column": 1,
+                "file": "src/usability.ts",
+                "hasBody": true,
+                "id": "src/usability.ts:2621:inventoryPositionIsExpiredAt",
+                "kind": "FunctionDeclaration",
+                "line": 66,
+                "name": "inventoryPositionIsExpiredAt",
+                "reason": "resolved-call"
+              },
+              {
+                "column": 1,
+                "file": "src/usability.ts",
+                "hasBody": true,
+                "id": "src/usability.ts:435:inventoryPositionEffectiveUseByEpochMs",
+                "kind": "FunctionDeclaration",
+                "line": 11,
+                "name": "inventoryPositionEffectiveUseByEpochMs",
                 "reason": "resolved-call"
               },
               {
@@ -29559,7 +29619,7 @@
                 "reason": "resolved-call"
               }
             ],
-            "test": "test/fungibility.test.ts"
+            "test": "test/record-key-domain.test.ts"
           }
         }
       ]
@@ -29693,51 +29753,71 @@
             "chain": [
               {
                 "column": 1,
-                "file": "test/fungibility.test.ts",
+                "file": "test/record-key-domain.test.ts",
                 "hasBody": true,
-                "id": "test-root:test/fungibility.test.ts",
+                "id": "test-root:test/record-key-domain.test.ts",
                 "kind": "TestRoot",
                 "line": 1,
-                "name": "test/fungibility.test.ts"
+                "name": "test/record-key-domain.test.ts"
               },
               {
-                "column": 63,
-                "file": "test/fungibility.test.ts",
+                "column": 61,
+                "file": "test/record-key-domain.test.ts",
                 "hasBody": true,
-                "id": "test/fungibility.test.ts:12654:<anonymous@312>",
+                "id": "test/record-key-domain.test.ts:12269:<anonymous@280>",
                 "kind": "ArrowFunction",
-                "line": 312,
-                "name": "<anonymous@312>",
+                "line": 280,
+                "name": "<anonymous@280>",
                 "reason": "external-callback-dispatch"
               },
               {
-                "column": 115,
-                "file": "test/fungibility.test.ts",
+                "column": 128,
+                "file": "test/record-key-domain.test.ts",
                 "hasBody": true,
-                "id": "test/fungibility.test.ts:15839:<anonymous@364>",
+                "id": "test/record-key-domain.test.ts:14881:<anonymous@309>",
                 "kind": "ArrowFunction",
-                "line": 364,
-                "name": "<anonymous@364>",
+                "line": 309,
+                "name": "<anonymous@309>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 1,
-                "file": "src/fungibility.ts",
+                "file": "src/reservations.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:16022:planInventoryFungibilityAllocation",
+                "id": "src/reservations.ts:24082:allocateInventoryReservation",
                 "kind": "FunctionDeclaration",
-                "line": 373,
-                "name": "planInventoryFungibilityAllocation",
+                "line": 633,
+                "name": "allocateInventoryReservation",
                 "reason": "resolved-call"
               },
               {
                 "column": 1,
-                "file": "src/fungibility.ts",
+                "file": "src/reservations.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:17651:planInventoryFungibilityAllocationWithHolds",
+                "id": "src/reservations.ts:34284:assertReservationAllocationCanBecomeLegalIssue",
                 "kind": "FunctionDeclaration",
-                "line": 405,
-                "name": "planInventoryFungibilityAllocationWithHolds",
+                "line": 899,
+                "name": "assertReservationAllocationCanBecomeLegalIssue",
+                "reason": "resolved-call"
+              },
+              {
+                "column": 1,
+                "file": "src/usability.ts",
+                "hasBody": true,
+                "id": "src/usability.ts:2621:inventoryPositionIsExpiredAt",
+                "kind": "FunctionDeclaration",
+                "line": 66,
+                "name": "inventoryPositionIsExpiredAt",
+                "reason": "resolved-call"
+              },
+              {
+                "column": 1,
+                "file": "src/usability.ts",
+                "hasBody": true,
+                "id": "src/usability.ts:435:inventoryPositionEffectiveUseByEpochMs",
+                "kind": "FunctionDeclaration",
+                "line": 11,
+                "name": "inventoryPositionEffectiveUseByEpochMs",
                 "reason": "resolved-call"
               },
               {
@@ -29761,7 +29841,7 @@
                 "reason": "resolved-call"
               }
             ],
-            "test": "test/fungibility.test.ts"
+            "test": "test/record-key-domain.test.ts"
           }
         }
       ]
@@ -37767,10 +37847,10 @@
                 "column": 101,
                 "file": "test/reservations-counts.test.ts",
                 "hasBody": true,
-                "id": "test/reservations-counts.test.ts:39767:<anonymous@829>",
+                "id": "test/reservations-counts.test.ts:45095:<anonymous@917>",
                 "kind": "ArrowFunction",
-                "line": 829,
-                "name": "<anonymous@829>",
+                "line": 917,
+                "name": "<anonymous@917>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -39621,20 +39701,20 @@
                 "column": 75,
                 "file": "test/reservations-counts.test.ts",
                 "hasBody": true,
-                "id": "test/reservations-counts.test.ts:44910:<anonymous@962>",
+                "id": "test/reservations-counts.test.ts:50238:<anonymous@1050>",
                 "kind": "ArrowFunction",
-                "line": 962,
-                "name": "<anonymous@962>",
+                "line": 1050,
+                "name": "<anonymous@1050>",
                 "reason": "external-callback-dispatch"
               },
               {
-                "column": 82,
+                "column": 101,
                 "file": "test/reservations-counts.test.ts",
                 "hasBody": true,
-                "id": "test/reservations-counts.test.ts:94469:<anonymous@1926>",
+                "id": "test/reservations-counts.test.ts:50346:<anonymous@1051>",
                 "kind": "ArrowFunction",
-                "line": 1926,
-                "name": "<anonymous@1926>",
+                "line": 1051,
+                "name": "<anonymous@1051>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -41666,31 +41746,31 @@
             "chain": [
               {
                 "column": 1,
-                "file": "test/policy-operations.test.ts",
+                "file": "test/fungibility.test.ts",
                 "hasBody": true,
-                "id": "test-root:test/policy-operations.test.ts",
+                "id": "test-root:test/fungibility.test.ts",
                 "kind": "TestRoot",
                 "line": 1,
-                "name": "test/policy-operations.test.ts"
+                "name": "test/fungibility.test.ts"
               },
               {
-                "column": 50,
-                "file": "test/policy-operations.test.ts",
+                "column": 63,
+                "file": "test/fungibility.test.ts",
                 "hasBody": true,
-                "id": "test/policy-operations.test.ts:29488:<anonymous@831>",
+                "id": "test/fungibility.test.ts:12654:<anonymous@312>",
                 "kind": "ArrowFunction",
-                "line": 831,
-                "name": "<anonymous@831>",
+                "line": 312,
+                "name": "<anonymous@312>",
                 "reason": "external-callback-dispatch"
               },
               {
-                "column": 99,
-                "file": "test/policy-operations.test.ts",
+                "column": 81,
+                "file": "test/fungibility.test.ts",
                 "hasBody": true,
-                "id": "test/policy-operations.test.ts:34130:<anonymous@971>",
+                "id": "test/fungibility.test.ts:55203:<anonymous@1239>",
                 "kind": "ArrowFunction",
-                "line": 971,
-                "name": "<anonymous@971>",
+                "line": 1239,
+                "name": "<anonymous@1239>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -41714,7 +41794,7 @@
                 "reason": "interface-to-implementation"
               }
             ],
-            "test": "test/policy-operations.test.ts"
+            "test": "test/fungibility.test.ts"
           }
         }
       ]
@@ -45351,20 +45431,20 @@
                 "column": 75,
                 "file": "test/reservations-counts.test.ts",
                 "hasBody": true,
-                "id": "test/reservations-counts.test.ts:44910:<anonymous@962>",
+                "id": "test/reservations-counts.test.ts:50238:<anonymous@1050>",
                 "kind": "ArrowFunction",
-                "line": 962,
-                "name": "<anonymous@962>",
+                "line": 1050,
+                "name": "<anonymous@1050>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 103,
                 "file": "test/reservations-counts.test.ts",
                 "hasBody": true,
-                "id": "test/reservations-counts.test.ts:110268:<anonymous@2405>",
+                "id": "test/reservations-counts.test.ts:122200:<anonymous@2589>",
                 "kind": "ArrowFunction",
-                "line": 2405,
-                "name": "<anonymous@2405>",
+                "line": 2589,
+                "name": "<anonymous@2589>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -46941,20 +47021,20 @@
                 "column": 75,
                 "file": "test/reservations-counts.test.ts",
                 "hasBody": true,
-                "id": "test/reservations-counts.test.ts:44910:<anonymous@962>",
+                "id": "test/reservations-counts.test.ts:50238:<anonymous@1050>",
                 "kind": "ArrowFunction",
-                "line": 962,
-                "name": "<anonymous@962>",
+                "line": 1050,
+                "name": "<anonymous@1050>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 114,
                 "file": "test/reservations-counts.test.ts",
                 "hasBody": true,
-                "id": "test/reservations-counts.test.ts:85375:<anonymous@1699>",
+                "id": "test/reservations-counts.test.ts:92925:<anonymous@1820>",
                 "kind": "ArrowFunction",
-                "line": 1699,
-                "name": "<anonymous@1699>",
+                "line": 1820,
+                "name": "<anonymous@1820>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -47184,20 +47264,20 @@
                 "column": 75,
                 "file": "test/reservations-counts.test.ts",
                 "hasBody": true,
-                "id": "test/reservations-counts.test.ts:44910:<anonymous@962>",
+                "id": "test/reservations-counts.test.ts:50238:<anonymous@1050>",
                 "kind": "ArrowFunction",
-                "line": 962,
-                "name": "<anonymous@962>",
+                "line": 1050,
+                "name": "<anonymous@1050>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 114,
                 "file": "test/reservations-counts.test.ts",
                 "hasBody": true,
-                "id": "test/reservations-counts.test.ts:85375:<anonymous@1699>",
+                "id": "test/reservations-counts.test.ts:92925:<anonymous@1820>",
                 "kind": "ArrowFunction",
-                "line": 1699,
-                "name": "<anonymous@1699>",
+                "line": 1820,
+                "name": "<anonymous@1820>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -48105,10 +48185,10 @@
                 "column": 92,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:257571:<anonymous@4144>",
+                "id": "test/scoped-stock-planning.test.ts:259948:<anonymous@4180>",
                 "kind": "ArrowFunction",
-                "line": 4144,
-                "name": "<anonymous@4144>",
+                "line": 4180,
+                "name": "<anonymous@4180>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -48267,10 +48347,10 @@
                 "column": 92,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:257571:<anonymous@4144>",
+                "id": "test/scoped-stock-planning.test.ts:259948:<anonymous@4180>",
                 "kind": "ArrowFunction",
-                "line": 4144,
-                "name": "<anonymous@4144>",
+                "line": 4180,
+                "name": "<anonymous@4180>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -48855,10 +48935,10 @@
                 "column": 82,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:268939:<anonymous@4320>",
+                "id": "test/scoped-stock-planning.test.ts:271316:<anonymous@4356>",
                 "kind": "ArrowFunction",
-                "line": 4320,
-                "name": "<anonymous@4320>",
+                "line": 4356,
+                "name": "<anonymous@4356>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -49108,10 +49188,10 @@
                 "column": 82,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:268939:<anonymous@4320>",
+                "id": "test/scoped-stock-planning.test.ts:271316:<anonymous@4356>",
                 "kind": "ArrowFunction",
-                "line": 4320,
-                "name": "<anonymous@4320>",
+                "line": 4356,
+                "name": "<anonymous@4356>",
                 "reason": "external-callback-dispatch"
               },
               {

@@ -394,6 +394,8 @@ interface InventoryCountProjectionScope {
   readonly retainedPlacementEdgeKeys?: ReadonlySet<string>;
   /** Event/node pairs that leave the tracked subgraph and must replay as unplacements. */
   readonly detachedPlacementEdgeKeys?: ReadonlySet<string>;
+  /** Descendant links restored together at the event that brings their parent back into scope. */
+  readonly returningPlacementChanges?: ReadonlyMap<string, ReadonlyMap<string, InventoryPlacementChange>>;
   /** Stock selected by the count or needed to fund it at this sequence. */
   readonly includesPosition: (position: InventoryStockPositionKey, recordSequence: number) => boolean;
   /** Complete structured transfers whose lines can contribute to the observed stock. */
@@ -1185,6 +1187,11 @@ function applyInventoryCommittedEventInternal(
       throw new Error(`Retired placement node '${change.nodeId}' cannot move.`);
     }
   }
+  /** Resolve destination policy from the event-final projected node metadata. */
+  const acceptsPlacement = (nodeId: string): boolean => {
+    const projected = inventorySparseRecordValue(placementNodes, nodeId);
+    return projected?.retiredByEventId === undefined && projected?.definition.acceptsPlacement !== false;
+  };
   let placement = applyInventoryPlacementChanges({
     state: state.placement,
     eventId: normalizedEvent.eventId,
@@ -1192,14 +1199,7 @@ function applyInventoryCommittedEventInternal(
       ? placementChangesForOccurrenceCut(state.placement, placementChanges)
       : placementChanges,
     mutatePrivateBatch: ownsPlacement,
-    /** Resolve destination policy from the event-final projected node metadata. */
-    acceptsPlacement: (nodeId) => {
-      const projected = inventorySparseRecordValue(placementNodes, nodeId);
-      return (
-        projected?.retiredByEventId === undefined &&
-        projected?.definition.acceptsPlacement !== false
-      );
-    },
+    acceptsPlacement,
   });
   placement = reconcileInventoryPlacementEmbodiments({
     previousPlacementNodes: state.placementNodes,
@@ -1232,6 +1232,15 @@ function applyInventoryCommittedEventInternal(
     retainedEvents: state.events,
     ...(countScope === undefined ? {} : { countScope }),
   });
+  const returning = countScope?.returningPlacementChanges?.get(normalizedEvent.eventId);
+  if (returning !== undefined && returning.size > 0) {
+    // Restore the active links as one batch so discarded outside transitions cannot create a transient cycle.
+    placement = applyInventoryPlacementChanges({
+      state: placement, eventId: normalizedEvent.eventId,
+      changes: placementChangesForOccurrenceCut(placement, [...returning.values()]),
+      mutatePrivateBatch: ownsPlacement || placement !== state.placement, acceptsPlacement,
+    });
+  }
   for (const definition of placementNodeDefinitions) {
     if (definition.acceptsPlacement !== false) continue;
     const directPositions =
@@ -1795,6 +1804,7 @@ function prepareCountProjectionScope(
           placementEventIds: placement.placementEventIds,
           retainedPlacementEdgeKeys: placement.retainedPlacementEdgeKeys,
           detachedPlacementEdgeKeys: placement.detachedPlacementEdgeKeys,
+          returningPlacementChanges: placement.returningPlacementChanges,
         }),
     ...countStockDependencies(events, includesObservedPosition),
   };
@@ -1817,6 +1827,7 @@ function countObservedPlacementNodes(
     placementEventIds: placement.placementEventIds,
     retainedPlacementEdgeKeys: placement.retainedPlacementEdgeKeys,
     detachedPlacementEdgeKeys: placement.detachedPlacementEdgeKeys,
+    returningPlacementChanges: placement.returningPlacementChanges,
     ...(hasCarriers ? countStockDependencies(events, includesCarrier) :
       { transferIds: new Set<string>(), includesPosition: includesCarrier }),
   };
@@ -2017,6 +2028,8 @@ interface InventoryCountPlacementDependencies {
   readonly retainedPlacementEdgeKeys: ReadonlySet<string>;
   /** Event/node pairs leaving the tracked subgraph that must replay as unplacements. */
   readonly detachedPlacementEdgeKeys: ReadonlySet<string>;
+  /** Descendant links restored together when their parent enters the counted subgraph. */
+  readonly returningPlacementChanges: ReadonlyMap<string, ReadonlyMap<string, InventoryPlacementChange>>;
   /** Last cut sequence needing each serial for a retained definition or movement. */
   readonly embodiedSerialThrough: ReadonlyMap<string, number>;
 }
@@ -2055,6 +2068,8 @@ function countPlacementDependencies(
   const placementEventIds = new Set<string>();
   const retainedPlacementEdgeKeys = new Set<string>();
   const detachedPlacementEdgeKeys = new Set<string>();
+  /** Re-entry facts reattach descendants using the parent pointers at that exact cut. */
+  const returningPlacementChanges = new Map<string, Map<string, InventoryPlacementChange>>();
   /** Nodes currently attached to a retained parent inside the scoped subgraph. */
   const retainedAttachedNodes = new Set<string>();
   /** Lightweight parent pointers in cut order so moves out of roots stop pulling later outside moves. */
@@ -2111,6 +2126,7 @@ function countPlacementDependencies(
   /** Retain a node's active edge when re-entry pulls a subtree or ancestor chain into scope. */
   function retainNodeEdge(targetNodeId: string): void {
     nodeIds.add(targetNodeId);
+    if (retainedAttachedNodes.has(targetNodeId)) return;
     const edgeEventId = lastEdgeEventIdByNode.get(targetNodeId);
     if (edgeEventId !== undefined) {
       const edgeKey = placementScopedEdgeKey(edgeEventId, targetNodeId);
@@ -2121,14 +2137,20 @@ function countPlacementDependencies(
     }
   }
 
-  /** Retain current descendant edges when their subtree enters roots. The entering edge is retained by the move. */
-  function retainDescendants(startNodeId: string): void {
+  /** Restore outside links at the entry boundary after the move reattaches the subtree root. */
+  function retainDescendants(eventId: string, startNodeId: string): void {
     const pending = [startNodeId];
     const seen = new Set<string>([startNodeId]);
+    let returning = returningPlacementChanges.get(eventId);
     for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
-      if (current !== startNodeId) retainNodeEdge(current);
+      nodeIds.add(current);
       for (const childId of childrenByParent.get(current) ?? []) {
         if (seen.has(childId)) continue;
+        if (!retainedAttachedNodes.has(childId)) {
+          if (returning === undefined) returningPlacementChanges.set(eventId, returning = new Map());
+          returning.set(childId, { nodeId: childId, toParentNodeId: current });
+          retainedAttachedNodes.add(childId);
+        }
         seen.add(childId);
         pending.push(childId);
       }
@@ -2155,7 +2177,9 @@ function countPlacementDependencies(
       placementEventIds.add(eventId);
       retainedPlacementEdgeKeys.add(edgeKey);
       nodeIds.add(nodeId);
-      if (!wasUnderRoot && toUnderRoot) retainDescendants(nodeId);
+      // A direct change later in the event supersedes a link pulled by an earlier entry in that event.
+      returningPlacementChanges.get(eventId)?.delete(nodeId);
+      if (!wasUnderRoot && toUnderRoot) retainDescendants(eventId, nodeId);
       if (toParentNodeId !== undefined && (toUnderRoot || touchesAncestor)) {
         retainAncestors(toParentNodeId);
         retainedAttachedNodes.add(nodeId);
@@ -2310,6 +2334,7 @@ function countPlacementDependencies(
     placementEventIds,
     retainedPlacementEdgeKeys,
     detachedPlacementEdgeKeys,
+    returningPlacementChanges,
     embodiedSerialThrough,
   };
 }
