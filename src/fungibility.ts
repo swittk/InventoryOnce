@@ -687,7 +687,15 @@ function planInventoryFungibilityAllocationWithHolds({
       ((incrementBlockedStock || anIndivisibleSourceCouldDisplace) && discardedCapacityImprovesFungibilityPlan({
         ...completedDiagnostic,
         acceptAllocations: createAcceptAllocations(true),
-        checkPhysicalIncrements: true,
+        /** A package used by a live claim must stay intact even in the advisory trial. */
+        canRelaxPhysicalIncrement(position) {
+          if (position.packagingRevisionId === undefined) return true;
+          const claims = claimsByRevision.get(position.itemRevisionId);
+          return claims === undefined || !fungibilityClaimsTouchPosition(
+            claims, position, inventoryStockPositionIdentity(position),
+            transferDestinationPositionKey(position, reservationEffect), world.projection.placement,
+          );
+        },
         requireSkippedWholeRow: !incrementBlockedStock,
       }));
   }
@@ -728,8 +736,8 @@ interface FungibilityIncrementDiagnosticInput {
   readonly allocations: readonly InventoryAllocation[];
   /** Trial predicate preserving every constraint except the one this counterfactual relaxes. */
   readonly acceptAllocations: (allocations: readonly InventoryAllocation[]) => boolean;
-  /** Whether to also test relaxing row-local indivisible remainders when earlier rows were blocked. */
-  readonly checkPhysicalIncrements?: boolean;
+  /** Which rows may relax physical increments without invalidating claim evidence. */
+  readonly canRelaxPhysicalIncrement?: (position: InventoryStockPositionKey) => boolean;
   /** A complete pick with no discarded capacity needs a provably skipped whole candidate. */
   readonly requireSkippedWholeRow?: boolean;
 }
@@ -737,7 +745,7 @@ interface FungibilityIncrementDiagnosticInput {
 /** Prove that a discarded fraction admits an earlier complete plan in policy order. */
 function discardedCapacityImprovesFungibilityPlan({
   requested, method, atEpochMs, memberStock, candidates, allocations, acceptAllocations,
-  checkPhysicalIncrements = false, requireSkippedWholeRow = false,
+  canRelaxPhysicalIncrement, requireSkippedWholeRow = false,
 }: FungibilityIncrementDiagnosticInput): boolean {
   const last = allocations.at(-1);
   if (last === undefined) return false;
@@ -760,12 +768,15 @@ function discardedCapacityImprovesFungibilityPlan({
       const legal = rawByPosition.get(source.position);
       if (pickedPositions !== undefined && (legal === undefined || source.allocationIncrement === undefined ||
           pickedPositions.has(source.position))) continue;
-      const raw = representableFungibilityDiagnosticCandidate(source, member, checkPhysicalIncrements);
+      // Keep the legal choice without enumerating fractions the existing claim trial cannot use.
+      if (canRelaxPhysicalIncrement !== undefined && !canRelaxPhysicalIncrement(source.position)) continue;
+      const relaxPhysicalIncrement = canRelaxPhysicalIncrement !== undefined;
+      const raw = representableFungibilityDiagnosticCandidate(source, member, relaxPhysicalIncrement);
       if (raw === undefined) continue;
       rawByPosition.set(source.position, raw);
       if (compareWorkingAllocationCandidates(raw, lastCandidate, method) <= 0 &&
           (legal === undefined || compareWorkingQuantities(raw.available, legal.available) > 0 ||
-           (checkPhysicalIncrements && source.allocationIncrement !== undefined))) earlierRowRelaxed = true;
+           (relaxPhysicalIncrement && source.allocationIncrement !== undefined))) earlierRowRelaxed = true;
     }
   }
   if (!earlierRowRelaxed) return false;

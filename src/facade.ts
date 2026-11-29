@@ -196,7 +196,7 @@ import {
   materializeInventoryMeasurementTotals,
   type InventoryMeasurementTotals,
 } from "./measurement-totals.js";
-import { inventoryMovementBalanceIsStorable, inventoryMeasurementsConflictingAxis } from "./measurement-balance.js";
+import { inventoryMeasurementsConflictingAxis, inventoryTransferCreditIsAdmissible } from "./measurement-balance.js";
 import {
   addExactQuantityDigits,
   InventoryQuantityRepresentationError,
@@ -4815,6 +4815,7 @@ async function commitInventoryPolicyBatch(
       }
       const retry = await findPolicyBatchBalanceRetry({
         catalog: internals.catalog, destination, requestCountsByRevision, first, readBatchDestinationBalance,
+        allowDestinationDeficit: internals.deficitPolicy === InventoryDeficitPolicy.Record,
         /** A wholly witnessed pick cannot leave its failed source if no other row is eligible. */
         async hasAlternativeSource(requestIndex, failedPositionId) {
           // A different failed row can restart the contributor walk at a later request.
@@ -4948,13 +4949,15 @@ interface FindPolicyBatchBalanceRetryInput {
   readonly first: PolicyBatchMovementPlan;
   /** Read one published destination balance within the same revision fence. */
   readonly readBatchDestinationBalance: (id: string) => Promise<InventoryMeasurementVector | undefined>;
+  /** Whether final grouped credits may leave debt at the destination. */
+  readonly allowDestinationDeficit: boolean;
   /** Whether a full sole-source witness has any other matching positive row at this fence. */
   readonly hasAlternativeSource: (requestIndex: number, failedPositionId: string) => Promise<boolean>;
 }
 
 /** Use the final grouped effects before reconsidering one contributing request. */
 async function findPolicyBatchBalanceRetry({
-  catalog, destination, requestCountsByRevision, first, readBatchDestinationBalance, hasAlternativeSource,
+  catalog, destination, requestCountsByRevision, first, readBatchDestinationBalance, allowDestinationDeficit, hasAlternativeSource,
 }: FindPolicyBatchBalanceRetryInput): Promise<PolicyBatchBalanceRetry | undefined> {
   for (const { position, measurementsDelta } of first.event.stockEffects) {
     if ((requestCountsByRevision.get(position.itemRevisionId) ?? 0) < 2) continue;
@@ -4968,7 +4971,7 @@ async function findPolicyBatchBalanceRetry({
       totals = changed.totals;
     } else {
       const balance = await readBatchDestinationBalance(positionId);
-      if (balance === undefined || inventoryMovementBalanceIsStorable(balance, measurementsDelta)) continue;
+      if (balance === undefined || inventoryTransferCreditIsAdmissible(balance, measurementsDelta, allowDestinationDeficit)) continue;
       totals = inventoryMeasurementTotalsFromVector(balance);
       addInventoryMeasurementTotals(totals, measurementsDelta);
     }
@@ -6020,6 +6023,8 @@ async function planPolicyTransferSelection(
   const transferDestinations = {
     /** Every witness and the unwitnessed part use the same destination placement. */
     placementNodeId: toPlacementNodeId,
+    /** The same Record mode allows measured remainders and partially settled destination debt. */
+    allowDeficit: input.allowMeasuredShortfall === true,
     /** Exact balances from the same publication fence as the source pool. */
     balancesByPositionId: balances,
     ...(finalBatchCredits === undefined ? {} : { finalBatchCredits }),
@@ -6030,6 +6035,7 @@ async function planPolicyTransferSelection(
     catalog, item, report: first.allocation.requestedMeasurements, lines: first.allocation.lines,
     balances: transferDestinations,
     destinationPlacementNodeId: toPlacementNodeId,
+    allowDestinationDeficit: transferDestinations.allowDeficit,
     ...(unwitnessed === undefined || unwitnessedPositionId === undefined ? {} : {
       /** Use the recorded amount even when the original request did not specify every axis. */
       reportedRemainder: resolveInventoryAmount(catalog, item, unwitnessed.amount).measurements,

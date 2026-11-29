@@ -1268,6 +1268,40 @@ describe("derived pool summaries and exact member movements", () => {
     }
   });
 
+  it.each([false, true])("diagnoses a free package behind a claim-bound package (canonical: %s)", async (canonical) => {
+    const item = oldBrand();
+    const pack = defineScalarInventoryPackaging({ revisionId: "diagnostic-pack", item, packageUnit: "box", contains: "2" });
+    const catalog = extendInventoryCatalog({ catalog: fungibilityCatalog(), packagingRevisions: [pack] });
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({
+      catalog, storage: canonical ? canonicalForwardingStorage(backing) : backing, clock: clockAt(time3),
+    });
+    for (const [lotId, occurredAtEpochMs] of [["first", time0], ["second", time1], ["loose", time2]] as const) {
+      await inventory.stock.receive({
+        operationId: `receive-${lotId}`, occurredAtEpochMs,
+        to: { itemId: item.itemId, placementNodeId: "store", lotId },
+        amount: lotId === "loose" ? stockAmount("1", "piece") : packageAmount(1, pack.revisionId),
+      });
+    }
+    const request = {
+      fungibilityRevisionId: "brand-pool-v1", requested: parseQuantity("1", "dose-equivalent"),
+      method: InventoryAllocationMethod.Fifo, atEpochMs: time3, scope: { placementNodeIds: ["store"] },
+    };
+    for (const [lotId, blocked] of [[undefined, true], ["first", true], ["second", false]] as const) {
+      if (lotId !== undefined) {
+        await inventory.reservations.reserve({
+          operationId: `reserve-${lotId}`, reservationId: `hold-${lotId}`, itemRevisionId: item.revisionId,
+          createdAtEpochMs: time2, selector: { itemId: item.itemId, placementNodeIds: ["store"], lotIds: [lotId] },
+          requested: parseQuantity("2", "piece"),
+        });
+      }
+      const plan = await inventory.fungibility.plan(request);
+      expect(plan.lines.map(({ position }) => position.lotId)).toEqual(["loose"]);
+      expect(plan.shortfall.amountMinor).toBe(0);
+      expect(plan.incrementBlockedStock).toBe(blocked);
+    }
+  });
+
   it("reports a pool increment obstruction for loose stock with enough raw capacity", async () => {
     const material = defineScalarInventoryItem({
       itemId: "loose-material", revisionId: "loose-material-v1", axisId: "weight", unit: "kg",

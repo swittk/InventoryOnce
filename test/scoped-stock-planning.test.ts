@@ -1047,11 +1047,11 @@ describe("indexed stock planning and availability", () => {
     }
   });
 
-  it("attributes the same deficit to a lot regardless of scoped adapter row order", async () => {
+  it("attributes a deficit in exact identity order on both conformant read routes", async () => {
     const catalog = createTabletCatalog();
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage, catalog, undefined, InventoryDeficitPolicy.Record);
-    for (const lotId of ["A", "B"]) {
+    for (const lotId of ["B", "A"]) {
       await inventory.stock.receive({
         operationId: "ordered-availability-" + lotId, occurredAtEpochMs: time0,
         to: loosePosition("store", { lotId }), amount: stockAmount("5", "piece"),
@@ -1066,15 +1066,8 @@ describe("indexed stock planning and availability", () => {
       selector: { itemId: "item-a", placementNodeIds: ["store"], lotIds: ["A"] },
     };
     const ordered = await readInventoryScopedStockAvailability(scope);
-    const readPool = storage.readSegmentedStockPool.bind(storage);
-    vi.spyOn(storage, "readSegmentedStockPool").mockImplementation(
-      /** Exercise reducer determinism against a deliberately misordered mock pool; conformant adapters still sort positions. */
-      (input) => {
-        const pool = readPool(input);
-        return { ...pool, positions: [...pool.positions].reverse() };
-      }
-    );
-    expect(await readInventoryScopedStockAvailability(scope)).toEqual(ordered);
+    const canonical = createTestInventory(canonicalForwardingStorage(storage), catalog, undefined, InventoryDeficitPolicy.Record);
+    expect((await canonical.read.availability(scope.selector, time2)).revisions[0]).toMatchObject(ordered);
     const three = parseQuantity("3", "piece");
     expect(ordered.onHand.primary.quantity).toEqual(three);
     expect(ordered.usableOnHand.primary.quantity).toEqual(three);
@@ -3307,6 +3300,57 @@ describe("indexed stock planning and availability", () => {
     expect(partial.event.stockEffects.map(({ position }) => position.lotId)).toEqual(["old", "old"]);
   });
 
+  it.each([false, true])("applies the configured deficit policy to transfer picks (canonical: %s)", async (canonical) => {
+    for (const scenario of ["reject partial", "record partial", "exact settlement", "batch alternative", "grouped settlement"] as const) {
+      const backing = createInMemoryInventoryDurableStorage();
+      const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+      const catalog = createTabletCatalog();
+      const record = createTestInventory(storage, catalog, clockAt(time3), InventoryDeficitPolicy.Record);
+      const amount = stockAmount("1", "piece");
+      await record.stock.issue({
+        operationId: "destination-debt", occurredAtEpochMs: time0,
+        from: loosePosition("destination", { lotId: "old" }),
+        amount: stockAmount(scenario === "exact settlement" ? "1" : "2", "piece"),
+      });
+      for (const lotId of ["old", "later", "peer"]) {
+        await record.stock.receive({
+          operationId: `receive-${lotId}`, occurredAtEpochMs: lotId === "old" ? time0 : time1,
+          to: loosePosition("source", { lotId }),
+          amount: lotId === "old" && (scenario === "grouped settlement" || scenario === "batch alternative")
+            ? stockAmount("2", "piece") : amount,
+        });
+      }
+      const inventory = scenario === "record partial" ? record : createTestInventory(storage, catalog, clockAt(time3));
+      const selector = { itemId: "item-a", placementNodeIds: ["source"], lotIds: ["old", "later"] };
+      const method = InventoryAllocationMethod.Fifo;
+      const movement = { operationId: "move", occurredAtEpochMs: time2, toPlacementNodeId: "destination" };
+      const readWorld = vi.spyOn(backing, "readWorld");
+      if (scenario === "batch alternative" || scenario === "grouped settlement") {
+        const result = await inventory.stock.transferManyByPolicy({
+          ...movement,
+          requests: [
+            { requestId: "first", selector, amount, method },
+            { requestId: "second", selector: { ...selector, lotIds: [scenario === "grouped settlement" ? "old" : "peer"] }, amount, method },
+          ],
+        });
+        const lots = result.allocations.map(({ lines }) => lines.map(({ position }) => position.lotId));
+        expect(lots).toEqual(scenario === "grouped settlement" ? [["old"], ["old"]] : [["later"], ["peer"]]);
+      } else {
+        const result = await inventory.stock.transferByPolicy({ ...movement, selector, amount, method });
+        const lotId = scenario === "reject partial" ? "later" : "old";
+        expect(result.event.stockEffects.map(({ position }) => position.lotId)).toEqual([lotId, lotId]);
+      }
+      if (!canonical) expect(readWorld).not.toHaveBeenCalled();
+      readWorld.mockRestore();
+      const [debt] = await inventory.read.positions({
+        itemId: "item-a", placementNodeIds: ["destination"], lotIds: ["old"],
+      });
+      const expectedDebt = scenario === "record partial" ? -1
+        : scenario === "reject partial" || scenario === "batch alternative" ? -2 : 0;
+      expect(debt?.measurements.primary.quantity.amountMinor ?? 0).toBe(expectedDebt);
+    }
+  });
+
   it.each([false, true])("reconciles a count beside a mixed-sign occurrence cut (canonical: %s)", async (canonical) => {
     const measured = measuredItemCatalog("pieces").activeItem("measured");
     const counted = defineScalarInventoryItem({ itemId: "counted", revisionId: "counted-v1", axisId: "pieces", unit: "piece" });
@@ -5532,6 +5576,13 @@ describe("indexed stock planning and availability", () => {
         occurredAtEpochMs: time0,
         to: loosePosition(`bin-${index}`),
         amount: stockAmount("5", "piece"),
+      });
+    }
+    for (let index = 0; index < 12; index += 1) {
+      await inventory.stock.receive({
+        operationId: `older-revision-bin-0-${index}`, occurredAtEpochMs: time0,
+        to: loosePosition("bin-0", { lotId: `older-${index}` }),
+        amount: packageAmount(1, "item-a-box-20-v1"),
       });
     }
     await inventory.stock.issue({

@@ -742,7 +742,11 @@ describe("projection index real-world scale", () => {
     );
     expect(facade).not.toContain("Object.values(world.projection.events)");
     expect(facade).toContain("const changed = new Map<string, InventoryPolicyWorkingPosition>()");
-    expect(facade).toContain("policyPoolAfterPriorRequests(");
+    const batchPlanner = facade.slice(
+      facade.indexOf("async function commitInventoryPolicyBatch("),
+      facade.indexOf("interface PolicyBatchSourceBalanceTrialInput"),
+    );
+    expect(batchPlanner).toMatch(/=\s*policyPoolAfterPriorRequests\(/);
     expect(facade).not.toContain("...world.projection.positions");
     expect(facade).not.toMatch(/Object\.entries\(\s*world\.projection\.positionIdsByItemRevisionId/);
     expect(facade).not.toContain("inventoryWorldAfterPolicyAllocation(");

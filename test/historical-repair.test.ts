@@ -3091,6 +3091,79 @@ describe("late historical repair", () => {
     },
   );
 
+  it.each([false, true])("keeps same-time serial omissions after their own receipts in a count (canonical=%s)", async (canonical) => {
+    for (const repeated of [1, 2]) {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+      const placement = "same-time-serial-bin";
+      const serial = loosePosition(placement, { serialId: "reused" });
+      const other = loosePosition(placement, { serialId: "other" });
+      const amount = stockAmount("1", "piece");
+      await inventory.stock.receive({ operationId: "other", occurredAtEpochMs: time0, to: other, amount });
+      await inventory.stock.receive({
+        operationId: "later-barrier", occurredAtEpochMs: time2 + 100,
+        to: loosePosition(placement, { serialId: "later" }), amount,
+      });
+      for (let index = 0; index < repeated; index += 1) {
+        const root = await inventory.stock.receive({
+          operationId: `receive-${index}`, occurredAtEpochMs: time1, to: serial, amount,
+        });
+        await inventory.stock.correct({
+          operationId: `omit-${index}`, occurredAtEpochMs: time1,
+          correctsEventId: root.event.eventId, reason: "The receipt did not occur.",
+          replaceWith: (plans) => plans.omit(),
+        });
+      }
+      await inventory.stock.receive({ operationId: "reuse", occurredAtEpochMs: time1 + 10, to: serial, amount });
+      await inventory.stock.issue({ operationId: "issue-reused", occurredAtEpochMs: time1 + 20, from: serial, amount });
+      await inventory.stock.recordHistorical({
+        operationId: "issue-other", occurredAtEpochMs: time3, reason: "Other serial was issued before the count.",
+        assertions: [{
+          assertionId: "earlier-issue",
+          assert: (plans) => plans.issue({ occurredAtEpochMs: time2, from: other, amount }),
+        }],
+      });
+      const countId = "same-time-serial-count";
+      const observedAtEpochMs = time2 + 50;
+      await inventory.counts.start({
+        countId, operationId: "start", startedAtEpochMs: observedAtEpochMs,
+        selector: { itemId: "item-a", placementNodeIds: [placement] },
+      });
+      await inventory.counts.observe({ countId, operationId: "observe", observedAtEpochMs, observations: [] });
+      const reconciled = await inventory.counts.reconcile({
+        countId, operationId: "reconcile", completedAtEpochMs: time3,
+      });
+      expect(reconciled.event).toBeUndefined();
+    }
+  });
+
+  it.each([false, true])("keeps private operation aliases out of correction impact (canonical=%s)", async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+    const amount = stockAmount("1", "piece");
+    const retained = loosePosition("retain");
+    const omitted = loosePosition("omit");
+    await inventory.stock.receive({ operationId: "receive-retained", occurredAtEpochMs: time0, to: retained, amount });
+    const repair = await inventory.stock.recordHistorical({
+      operationId: "repair", occurredAtEpochMs: time2, reason: "The stock was detached.",
+      assertions: [{ assertionId: "detached", assert: (plans) => plans.detach({ occurredAtEpochMs: time1, from: retained, amount }) }],
+    });
+    const child = repair.event.historicalRepair!.assertions[0]!.event;
+    const ordinary = await inventory.stock.receive({
+      operationId: child.operationId, occurredAtEpochMs: time2, to: omitted, amount,
+    });
+    const correction = await inventory.stock.correct({
+      operationId: "omit-unrelated", occurredAtEpochMs: time3,
+      correctsEventId: ordinary.event.eventId, reason: "The receipt did not occur.",
+      replaceWith: (plans) => plans.omit(),
+    });
+    expect(correction.event.historicalImpact?.affectedEventIds).toEqual([ordinary.event.eventId]);
+    expect(correction.event.historicalImpact?.whereaboutsIds).toEqual([]);
+    const whereaboutsId = child.stockEffects.find(({ position }) => position.whereaboutsId !== undefined)?.position.whereaboutsId;
+    expect(whereaboutsId).toBeDefined();
+    expect(await inventory.read.whereabouts({ whereaboutsIds: [whereaboutsId!] })).toHaveLength(1);
+  });
+
   it.each([false, true])(
     "brings forward earlier stock-supplying corrections ahead of a moved predecessor during count replay (canonical=%s)",
     async (canonical) => {

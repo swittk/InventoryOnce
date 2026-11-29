@@ -157,6 +157,9 @@ function* inventoryDeficitRevisionRows(
       projection.positionIdsByItemRevisionId,
       itemRevisionId
     ) ?? [];
+  const singlePlacementIds = placementNodeIds.length === 1
+    ? inventorySparseRecordValue(projection.positionIdsByPlacementNodeId, placementNodeIds[0]!) ?? []
+    : undefined;
   if (placementNodeIds.length > 0) {
     const selectedNodes = [...new Set(placementNodeIds)];
     let placementPositionCount = 0;
@@ -173,21 +176,23 @@ function* inventoryDeficitRevisionRows(
           projection.positionIdsByPlacementNodeId,
           nodeId
         ) ?? []) {
+          if (!deficitPostingContains(revisionPositionIds, positionIdentity)) continue;
           const position = projection.positions[positionIdentity];
           if (position === undefined) {
             throw new Error(
               `Inventory deficit placement index references missing position '${positionIdentity}'.`
             );
           }
-          if (position.key.itemRevisionId === itemRevisionId) yield position;
+          yield position;
         }
       }
       return;
     }
   }
   const placementFilter =
-    placementNodeIds.length === 0 ? undefined : new Set(placementNodeIds);
+    placementNodeIds.length <= 1 ? undefined : new Set(placementNodeIds);
   for (const positionIdentity of revisionPositionIds) {
+    if (singlePlacementIds !== undefined && !deficitPostingContains(singlePlacementIds, positionIdentity)) continue;
     const position = projection.positions[positionIdentity];
     if (position === undefined) {
       throw new Error(
@@ -202,6 +207,20 @@ function* inventoryDeficitRevisionRows(
       yield position;
     }
   }
+}
+
+/** Probe one sorted index posting without reading any stock row or copying the posting. */
+function deficitPostingContains(identities: readonly string[], identity: string): boolean {
+  let low = 0;
+  let high = identities.length;
+  while (low < high) {
+    const middle = low + Math.floor((high - low) / 2);
+    const candidate = identities[middle]!;
+    if (candidate === identity) return true;
+    if (candidate < identity) low = middle + 1;
+    else high = middle;
+  }
+  return false;
 }
 
 /** Deficit reducer inputs with all signed rows supplied by the caller's physical pool. */

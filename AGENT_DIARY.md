@@ -2421,3 +2421,11 @@ The batch already carries exact working debits for shared source rows. Check tho
 When a full request drew from just the failed source, it needs another eligible row before it can replace that posting. Skip contributors confined to the failed row and keep the existing reverse order among eligible requests. During the one retry, check alternate source rows whose balances have no known peer debit. A later lot can have the same unstorable remainder as the original lot, and paired debits can still settle exactly.
 
 Use each alternate's primary balance before the contributor in caller order. Reverse the first draft's debits only as far as the contributor check needs. A row debited only earlier already has the correct quantity in the final working balance. This retains a live alternate while omitting one that a previous request spent.
+
+### 2026-11-29 — Destination debt, correction order, and diagnostic scope
+
+Reject-mode transfer trials use the exact credit and the destination balance at the same fence as publication. They skip a route that would leave debt while preserving a credit that clears it. Shared requests still use the grouped event credit where they settle one debt together. Record mode permits partial settlement.
+
+A same-time serial omission must follow its own receipt and can fund subsequent receipts. The existing correction funding prefixes use the preceding entries for a same-time event already in the replay. Private operation aliases still isolate replay receipts, while historical impact compares actual retained intent.
+
+A completed fungibility preview does not spend its increment diagnostic budget on package fractions whose active claims require intact packages. It can use a later free package to explain the legal loose pick. Deficit attribution consumes the pool's documented order and tests narrow placement/revision lookups against other revisions at the same bin before reading balances.

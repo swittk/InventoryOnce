@@ -147,14 +147,19 @@ export function replayInventoryHistoricalScenario({
         /** Replay one indexed component in exact durable order. */
         (left, right) => left.recordSequence - right.recordSequence
       );
+  /** Original operation identities for embedded events aliased in the actual replay. */
+  const actualOperationIds = new Map<string, string>();
+  /** Original operation identities for embedded events aliased in the proposed replay. */
+  const proposedOperationIds = new Map<string, string>();
   const actualEvents = reconcileInventoryHistoricalGraphEvents(
-    effectiveInventoryHistoryEvents({ ordered })
+    effectiveInventoryHistoryEvents({ ordered, originalOperationIds: actualOperationIds })
   );
   const effectiveEvents = reconcileInventoryHistoricalGraphEvents(
     effectiveInventoryHistoryEvents({
       ordered,
       assertions,
       omittedAssertionIds,
+      originalOperationIds: proposedOperationIds,
       ...(rootReplacement === undefined ? {} : { rootReplacement }),
     })
   );
@@ -252,6 +257,10 @@ export function replayInventoryHistoricalScenario({
       }
     }
   }
+  /** Compare the retained intent even if one scenario needed a private reducer alias. */
+  const sameIntent = (before: InventoryCommittedEvent, after: InventoryCommittedEvent): boolean =>
+    inventoryHistoricalIntentFingerprint(before, actualOperationIds) ===
+    inventoryHistoricalIntentFingerprint(after, proposedOperationIds);
   return {
     actualProjection,
     projection: desired,
@@ -259,11 +268,13 @@ export function replayInventoryHistoricalScenario({
     impact: {
       affectedEventIds: inventoryAffectedHistoricalEventIds(
         actualEvents,
-        effectiveEvents
+        effectiveEvents,
+        sameIntent
       ),
       whereaboutsIds: inventoryChangedHistoricalWhereaboutsIds(
         actualEvents,
-        effectiveEvents
+        effectiveEvents,
+        sameIntent
       ),
       deficits,
     },
@@ -292,6 +303,7 @@ function effectiveInventoryHistoryEvents({
   omittedAssertionIds = [],
   rootReplacement,
   retainCorrections = false,
+  originalOperationIds,
 }: {
   /** Retained event component in durable order. */
   readonly ordered: readonly InventoryCommittedEvent[];
@@ -303,6 +315,8 @@ function effectiveInventoryHistoryEvents({
   readonly rootReplacement?: InventoryHistoricalRootReplacement;
   /** Count cuts apply committed corrections rather than rewriting their root events. */
   readonly retainCorrections?: boolean;
+  /** Capture original operation identities only when the reducer needs a private alias. */
+  readonly originalOperationIds?: Map<string, string>;
 }): readonly InventoryCommittedEvent[] {
   const active = new Map<string, InventoryPendingHistoricalAssertion>();
   const ordinary: InventoryCommittedEvent[] = [];
@@ -468,6 +482,7 @@ function effectiveInventoryHistoryEvents({
       }
       let operationId = entry.event.operationId;
       if (usedOperationIds.has(operationId)) {
+        originalOperationIds?.set(entry.event.eventId, operationId);
         embeddedCounter += 1;
         operationId = `inventory:historical-assertion-op:${embeddedCounter}`;
         while (usedOperationIds.has(operationId)) {
@@ -1030,9 +1045,15 @@ function bringForwardHistoricalPredecessors({
       group = { candidates, selected: [], demands: [], nextCandidate: 0 };
       groups.set(key, group);
     }
+    /** Honor the existing order at a tie for a fact already in the replay sequence. */
+    function canFund(index: number): boolean {
+      const at = target[index]!.event.occurredAtEpochMs;
+      return at < neededAtEpochMs || (at === neededAtEpochMs &&
+        (dependentIndex === undefined || index < dependentIndex));
+    }
     while (group.nextCandidate < group.candidates.length) {
       const index = group.candidates[group.nextCandidate]!;
-      if (target[index]!.event.occurredAtEpochMs > neededAtEpochMs) break;
+      if (!canFund(index)) break;
       group.nextCandidate += 1;
       selectPredecessor(index);
       if (predecessors.has(index)) group.selected.push(index);
@@ -1041,10 +1062,10 @@ function bringForwardHistoricalPredecessors({
     if (dependent === undefined || dependent.kind === InventoryEventKind.Correction) return;
     let low = 0;
     let high = group.selected.length;
+    // A same-time omission follows its own receipt, so it cannot also fund that receipt.
     while (low < high) {
       const middle = low + ((high - low) >> 1);
-      const event = target[group.selected[middle]!]!.event;
-      if (event.occurredAtEpochMs <= neededAtEpochMs) low = middle + 1;
+      if (canFund(group.selected[middle]!)) low = middle + 1;
       else high = middle;
     }
     if (low > 0) group.demands.push({ dependentEventId: dependent.eventId, prefixLength: low });
@@ -1104,10 +1125,13 @@ function bringForwardHistoricalPredecessors({
     }
   }
   // Keep unrelated facts in their original order and avoid a variable-size splice argument list.
-  const ordered = orderHistoricalPredecessors(
-    earlier, target, [...supplyFunding.values(), ...removalFunding.values()],
-    requiredAnchorEventId, ordinaryTiesBeforeAnchor
-  );
+  const ordered = orderHistoricalPredecessors({
+    selectedEntries: earlier,
+    originalTarget: target,
+    fundingGroups: [...supplyFunding.values(), ...removalFunding.values()],
+    requiredAnchorEventId,
+    ordinaryTiesBeforeAnchor,
+  });
   let index = firstLater;
   for (const entry of ordered) target[index++] = entry;
   for (const entry of remaining) target[index++] = entry;
@@ -1174,19 +1198,29 @@ function popHistoricalReadyIndex(
   return root;
 }
 
+/** The selected slice and the original replay sequence used by its funding indexes. */
+interface OrderHistoricalPredecessorsInput {
+  /** Entries moving ahead of the blocking fact. */
+  readonly selectedEntries: readonly InventoryHistoricalReplayEntry[];
+  /** Entire original sequence indexed by each funding group's correction selections. */
+  readonly originalTarget: readonly InventoryHistoricalReplayEntry[];
+  /** Existing exact source and serial prerequisites for selected entries. */
+  readonly fundingGroups: readonly HistoricalFundingGroup[];
+  /** Explicit anchor being moved when the assertion names one. */
+  readonly requiredAnchorEventId: string | undefined;
+  /** Ordinary same-time facts that must still precede the explicit anchor. */
+  readonly ordinaryTiesBeforeAnchor: readonly string[];
+}
+
 /** Order moved predecessors by occurrence time while retaining in-slice anchor and correction dependencies. */
-function orderHistoricalPredecessors(
-  earlier: readonly InventoryHistoricalReplayEntry[],
-  target: readonly InventoryHistoricalReplayEntry[],
-  fundingGroups: readonly HistoricalFundingGroup[],
-  requiredAnchorEventId: string | undefined,
-  ordinaryTiesBeforeAnchor: readonly string[]
-): readonly InventoryHistoricalReplayEntry[] {
+function orderHistoricalPredecessors({
+  selectedEntries: earlier, originalTarget, fundingGroups, requiredAnchorEventId, ordinaryTiesBeforeAnchor,
+}: OrderHistoricalPredecessorsInput): readonly InventoryHistoricalReplayEntry[] {
   const indexByEventId = new Map<string, number>();
   for (let index = 0; index < earlier.length; index += 1) {
     indexByEventId.set(earlier[index]!.event.eventId, index);
   }
-  /** Real event indexes precede the internal prefix slots. Funding selections index the original target. */
+  /** Real event indexes precede the internal prefix slots. */
   const dependentsByIndex = new Map<number, number[]>();
   const inDegree = new Array<number>(earlier.length).fill(0);
   /** Add one prerequisite edge among real events or internal funding prefixes. */
@@ -1214,7 +1248,7 @@ function orderHistoricalPredecessors(
     for (const { prefixLength } of group.demands) neededCorrections = Math.max(neededCorrections, prefixLength);
     const firstPrefix = inDegree.length;
     for (let index = 0; index < neededCorrections; index += 1) {
-      const correction = target[group.selected[index]!]!.event;
+      const correction = originalTarget[group.selected[index]!]!.event;
       const correctionIndex = indexByEventId.get(correction.eventId)!;
       const prefix = firstPrefix + index;
       inDegree.push(0);
@@ -1565,7 +1599,8 @@ function inventoryHistoricalDeficitIdentity(
 /** Cohort identities named by changed effective assertions before or after repair. */
 function inventoryChangedHistoricalWhereaboutsIds(
   actual: readonly InventoryCommittedEvent[],
-  proposed: readonly InventoryCommittedEvent[]
+  proposed: readonly InventoryCommittedEvent[],
+  sameIntent: (before: InventoryCommittedEvent, after: InventoryCommittedEvent) => boolean,
 ): readonly string[] {
   const actualById = new Map(
     actual.map(
@@ -1586,8 +1621,7 @@ function inventoryChangedHistoricalWhereaboutsIds(
     if (
       before !== undefined &&
       after !== undefined &&
-      inventoryEventIntentFingerprint(before) ===
-        inventoryEventIntentFingerprint(after)
+      sameIntent(before, after)
     ) continue;
     for (const event of [before, after]) {
       if (event === undefined) continue;
@@ -1605,10 +1639,20 @@ function inventoryChangedHistoricalWhereaboutsIds(
   return [...result].sort(compareInventoryIdentityText);
 }
 
+/** Fingerprint durable intent after restoring any temporary reducer operation alias. */
+function inventoryHistoricalIntentFingerprint(
+  event: InventoryCommittedEvent,
+  originalOperationIds: ReadonlyMap<string, string>,
+): string {
+  const operationId = originalOperationIds.get(event.eventId);
+  return inventoryEventIntentFingerprint(operationId === undefined ? event : { ...event, operationId });
+}
+
 /** Find the transitive event cone connected to modified resource identities. */
 function inventoryAffectedHistoricalEventIds(
   actual: readonly InventoryCommittedEvent[],
-  proposed: readonly InventoryCommittedEvent[]
+  proposed: readonly InventoryCommittedEvent[],
+  sameIntent: (before: InventoryCommittedEvent, after: InventoryCommittedEvent) => boolean,
 ): readonly string[] {
   const actualById = new Map(
     actual.map(
@@ -1630,8 +1674,7 @@ function inventoryAffectedHistoricalEventIds(
     if (
       before === undefined ||
       after === undefined ||
-      inventoryEventIntentFingerprint(before) !==
-        inventoryEventIntentFingerprint(after)
+      !sameIntent(before, after)
     ) {
       changed.add(eventId);
       for (const variant of [before, after]) {
