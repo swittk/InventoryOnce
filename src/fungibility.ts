@@ -60,7 +60,7 @@ import {
   type InventoryPlacementChange,
   type InventoryPlacementState,
 } from "./placement.js";
-import { inventoryPlacementHasContents } from "./placement-contents.js";
+import { assertInventoryStockPlacementAcceptsStock, inventoryPlacementHasContents } from "./placement-contents.js";
 import { inventoryMeasurementChangeFitsStorage } from "./measurement-totals.js";
 import {
   findInventoryPositions,
@@ -431,6 +431,11 @@ function planInventoryFungibilityAllocationWithHolds({
       `Fungibility allocation request must use basis unit '${definition.basisUnit}'.`
     );
   }
+  const toPlacementNodeId = reservationEffect.toPlacementNodeId;
+  // Every pick for this transfer would post direct stock to the same destination.
+  if (toPlacementNodeId !== undefined) {
+    assertInventoryStockPlacementAcceptsStock(world.projection.placementNodes, toPlacementNodeId);
+  }
   // Common-basis candidates retained across all member planning passes.
   const candidates: InventoryWorkingAllocationCandidate[] = [];
   // Per-position member evidence retained to map allocator output back to source identity.
@@ -454,7 +459,6 @@ function planInventoryFungibilityAllocationWithHolds({
   let selectedIndependentHold = false;
   /** A transfer also needs to materialize its destination balance. */
   const simulatesDestination = reservationEffect.kind === InventoryFungibilityReservationEffectKind.Transfer;
-  const toPlacementNodeId = reservationEffect.toPlacementNodeId;
   /** Resolve the destination's ancestors once if the pool can move an embodied node. */
   let transferDestinationAncestors: ReadonlySet<string> | undefined;
   /** Claim revisions that might lose usable cargo at this transfer's destination. */

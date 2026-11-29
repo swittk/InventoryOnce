@@ -1948,6 +1948,63 @@ describe("derived pool summaries and exact member movements", () => {
   });
 
   it.each([
+    { canonical: false, withCarrier: false },
+    { canonical: true, withCarrier: false },
+    { canonical: false, withCarrier: true },
+    { canonical: true, withCarrier: true },
+  ])("uses destination stock admission in transfer preview and commit ($canonical, $withCarrier)", async ({ canonical, withCarrier }) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({
+      catalog: fungibilityCatalog(),
+      storage: canonical ? canonicalForwardingStorage(backing) : backing,
+      clock: clockAt(time3),
+    });
+    const one = stockAmount("1", "piece");
+    if (withCarrier) {
+      const from = { itemId: "old-brand", placementNodeId: "store" };
+      await inventory.stock.receive({ operationId: "receive-old", occurredAtEpochMs: time0, to: from, amount: one });
+      await inventory.stock.individualize({
+        operationId: "embody-old", occurredAtEpochMs: time0 + 1, from, amount: one,
+        serialId: "CART", asPlacementNode: { acceptsPlacement: true },
+      });
+    }
+    await inventory.stock.receive({
+      operationId: "receive-loose", occurredAtEpochMs: time0 + 2,
+      to: { itemId: "new-brand", placementNodeId: "store" }, amount: one,
+    });
+    await inventory.placement.define({
+      operationId: "close-destination", occurredAtEpochMs: time1,
+      nodeId: "closed", placementNode: { acceptsPlacement: false },
+    });
+    const request = {
+      fungibilityRevisionId: "brand-pool-v1", requested: parseQuantity("1", "dose-equivalent"),
+      method: InventoryAllocationMethod.Fifo, scope: { placementNodeIds: ["store"] },
+    };
+    const revision = (await backing.readWorld()).revision;
+    const error = "Placement node 'closed' does not accept stock.";
+    await expect(inventory.fungibility.plan({
+      ...request, atEpochMs: time2,
+      reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Transfer, toPlacementNodeId: "closed" },
+    })).rejects.toThrow(error);
+    await expect(inventory.fungibility.transfer({
+      ...request, operationId: "closed-move", occurredAtEpochMs: time2, toPlacementNodeId: "closed",
+    })).rejects.toThrow(error);
+    expect(await backing.readOperation("closed-move")).toBeUndefined();
+    expect((await backing.readWorld()).revision).toBe(revision);
+
+    const open = await inventory.fungibility.plan({
+      ...request, atEpochMs: time2,
+      reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Transfer, toPlacementNodeId: "open" },
+    });
+    const itemId = withCarrier ? "old-brand" : "new-brand";
+    expect(open.lines.map(({ position }) => position.itemId)).toEqual([itemId]);
+    const command = { ...request, operationId: "open-move", occurredAtEpochMs: time2, toPlacementNodeId: "open" };
+    const moved = await inventory.fungibility.transfer(command);
+    expect(moved.event.stockEffects.map(({ position }) => position.itemId)).toEqual([itemId, itemId]);
+    expect(await inventory.fungibility.transfer(command)).toEqual({ ...moved, replayed: true });
+  });
+
+  it.each([
     { canonical: false, allowExpiredStock: false, hasSubstitute: true },
     { canonical: true, allowExpiredStock: false, hasSubstitute: true },
     { canonical: false, allowExpiredStock: true, hasSubstitute: true },

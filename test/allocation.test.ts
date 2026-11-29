@@ -339,6 +339,34 @@ describe("FIFO, FEFO, expiry, priority, and allocation increments", () => {
     });
     expect(explicitlyAllowed.shortfall.amountMinor).toBe(0);
   });
+  it("calls a public fixed-package predicate only with legal increments", () => {
+    const candidates = [candidate({
+      lotId: "older", receivedAtEpochMs: time0, expiresAtEpochMs: time3,
+      extra: { available: parseQuantity("4", "kg"), allocationIncrement: parseQuantity("2", "kg") },
+    }), candidate({
+      lotId: "newer", receivedAtEpochMs: time1, expiresAtEpochMs: time3,
+      extra: { available: parseQuantity("1", "kg"), allocationIncrement: parseQuantity("1", "kg") },
+    })];
+    let calls = 0;
+    const input = { requested: parseQuantity("3.000", "kg"), method: InventoryAllocationMethod.Fifo, nowEpochMs: time2, candidates };
+    const accepted = allocateInventory({
+      ...input,
+      /** Count real callback visits while requiring intact packages. */
+      acceptAllocations: (lines) => {
+        calls += 1;
+        return lines.every(
+          /** Match each exact planned quantity to its package quantum. */
+          ({ position, quantity }) => quantity.amountMinor % ((position.lotId === "older" ? 2 : 1) * 10 ** quantity.decimals) === 0
+        );
+      },
+    });
+    const ordinary = allocateInventory(input);
+    expect(accepted.allocations).toEqual(ordinary.allocations);
+    expect(accepted.shortfall.amountMinor).toBe(0);
+    expect(calls).toBe(1);
+    expect(ordinary.incrementBlockedStock).toBe(true);
+  });
+
   it("does not mislabel ordinary constrained shortfall as increment-blocked stock", () => {
     const result = allocateInventory({
       requested: parseQuantity("2", "piece"),

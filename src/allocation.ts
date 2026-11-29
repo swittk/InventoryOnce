@@ -163,7 +163,17 @@ function extendExactWholeSuffixSums(
 
 /** Pick FIFO/FEFO stock, requiring a full assignment when a whole-plan predicate is supplied. */
 export function allocateInventory(input: AllocateInventoryInput): InventoryAllocationResult {
-  return allocateWorkingInventory(input);
+  if (input.acceptAllocations === undefined) return allocateWorkingInventory(input);
+  return allocateWorkingInventory({
+    ...input,
+    diagnosePhysicalShortfall: true,
+    // A public acceptance callback only observes picks that respect the declared increments.
+    candidates: input.candidates.map(
+      /** Preserve package increments when the shared allocator runs a diagnostic. */
+      (candidate) => candidate.allocationIncrement === undefined
+        ? candidate : { ...candidate, keepIncrementForAcceptance: true }
+    ),
+  });
 }
 
 /** Find the largest accepted witness, keeping the first FIFO/FEFO choice on ties. */

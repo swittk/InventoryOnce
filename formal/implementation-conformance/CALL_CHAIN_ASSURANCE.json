@@ -1,7 +1,7 @@
 {
   "counts": {
-    "callables": 4899,
-    "edges": 14822,
+    "callables": 4909,
+    "edges": 14853,
     "publicEntries": 632,
     "publicEntriesWithTargets": 632,
     "publicEntriesWithWitnesses": 632,
@@ -5243,9 +5243,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:98977:abort",
+          "id": "src/storage.ts:98669:abort",
           "kind": "MethodDeclaration",
-          "line": 2304,
+          "line": 2292,
           "name": "abort"
         }
       ],
@@ -5256,9 +5256,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:98977:abort",
+            "id": "src/storage.ts:98669:abort",
             "kind": "MethodDeclaration",
-            "line": 2304,
+            "line": 2292,
             "name": "abort"
           },
           "witness": {
@@ -5306,9 +5306,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": false,
-                "id": "src/storage.ts:23324:abort",
+                "id": "src/storage.ts:23409:abort",
                 "kind": "MethodSignature",
-                "line": 492,
+                "line": 493,
                 "name": "abort",
                 "reason": "resolved-call"
               },
@@ -5316,9 +5316,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:98977:abort",
+                "id": "src/storage.ts:98669:abort",
                 "kind": "MethodDeclaration",
-                "line": 2304,
+                "line": 2292,
                 "name": "abort",
                 "reason": "interface-to-implementation"
               }
@@ -5334,9 +5334,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:54097:abortMigrationManifest",
+          "id": "src/storage.ts:54182:abortMigrationManifest",
           "kind": "MethodDeclaration",
-          "line": 1170,
+          "line": 1171,
           "name": "abortMigrationManifest"
         }
       ],
@@ -5347,9 +5347,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:54097:abortMigrationManifest",
+            "id": "src/storage.ts:54182:abortMigrationManifest",
             "kind": "MethodDeclaration",
-            "line": 1170,
+            "line": 1171,
             "name": "abortMigrationManifest"
           },
           "witness": {
@@ -5397,9 +5397,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": false,
-                "id": "src/storage.ts:22379:abortMigrationManifest",
+                "id": "src/storage.ts:22464:abortMigrationManifest",
                 "kind": "MethodSignature",
-                "line": 476,
+                "line": 477,
                 "name": "abortMigrationManifest",
                 "reason": "resolved-call"
               },
@@ -5407,9 +5407,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:54097:abortMigrationManifest",
+                "id": "src/storage.ts:54182:abortMigrationManifest",
                 "kind": "MethodDeclaration",
-                "line": 1170,
+                "line": 1171,
                 "name": "abortMigrationManifest",
                 "reason": "interface-to-implementation"
               }
@@ -5425,9 +5425,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:57419:begin",
+          "id": "src/storage.ts:57504:begin",
           "kind": "MethodDeclaration",
-          "line": 1263,
+          "line": 1264,
           "name": "begin"
         }
       ],
@@ -5438,9 +5438,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:57419:begin",
+            "id": "src/storage.ts:57504:begin",
             "kind": "MethodDeclaration",
-            "line": 1263,
+            "line": 1264,
             "name": "begin"
           },
           "witness": {
@@ -5478,9 +5478,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:57419:begin",
+                "id": "src/storage.ts:57504:begin",
                 "kind": "MethodDeclaration",
-                "line": 1263,
+                "line": 1264,
                 "name": "begin",
                 "reason": "resolved-call"
               }
@@ -5496,9 +5496,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:45077:beginMigrationManifest",
+          "id": "src/storage.ts:45162:beginMigrationManifest",
           "kind": "MethodDeclaration",
-          "line": 935,
+          "line": 936,
           "name": "beginMigrationManifest"
         }
       ],
@@ -5509,9 +5509,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:45077:beginMigrationManifest",
+            "id": "src/storage.ts:45162:beginMigrationManifest",
             "kind": "MethodDeclaration",
-            "line": 935,
+            "line": 936,
             "name": "beginMigrationManifest"
           },
           "witness": {
@@ -5559,9 +5559,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": false,
-                "id": "src/storage.ts:21821:beginMigrationManifest",
+                "id": "src/storage.ts:21906:beginMigrationManifest",
                 "kind": "MethodSignature",
-                "line": 466,
+                "line": 467,
                 "name": "beginMigrationManifest",
                 "reason": "resolved-call"
               },
@@ -5569,9 +5569,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:45077:beginMigrationManifest",
+                "id": "src/storage.ts:45162:beginMigrationManifest",
                 "kind": "MethodDeclaration",
-                "line": 935,
+                "line": 936,
                 "name": "beginMigrationManifest",
                 "reason": "interface-to-implementation"
               }
@@ -5587,9 +5587,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:42228:commitSegmentedPlacementChange",
+          "id": "src/storage.ts:42313:commitSegmentedPlacementChange",
           "kind": "MethodDeclaration",
-          "line": 872,
+          "line": 873,
           "name": "commitSegmentedPlacementChange"
         }
       ],
@@ -5600,9 +5600,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:42228:commitSegmentedPlacementChange",
+            "id": "src/storage.ts:42313:commitSegmentedPlacementChange",
             "kind": "MethodDeclaration",
-            "line": 872,
+            "line": 873,
             "name": "commitSegmentedPlacementChange"
           },
           "witness": {
@@ -5630,19 +5630,19 @@
                 "column": 77,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:32987:<anonymous@739>",
+                "id": "test/historical-repair.test.ts:34339:<anonymous@762>",
                 "kind": "ArrowFunction",
-                "line": 739,
-                "name": "<anonymous@739>",
+                "line": 762,
+                "name": "<anonymous@762>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:42228:commitSegmentedPlacementChange",
+                "id": "src/storage.ts:42313:commitSegmentedPlacementChange",
                 "kind": "MethodDeclaration",
-                "line": 872,
+                "line": 873,
                 "name": "commitSegmentedPlacementChange",
                 "reason": "resolved-call"
               }
@@ -5658,9 +5658,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:42789:commitSegmentedStockEvent",
+          "id": "src/storage.ts:42874:commitSegmentedStockEvent",
           "kind": "MethodDeclaration",
-          "line": 883,
+          "line": 884,
           "name": "commitSegmentedStockEvent"
         }
       ],
@@ -5671,9 +5671,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:42789:commitSegmentedStockEvent",
+            "id": "src/storage.ts:42874:commitSegmentedStockEvent",
             "kind": "MethodDeclaration",
-            "line": 883,
+            "line": 884,
             "name": "commitSegmentedStockEvent"
           },
           "witness": {
@@ -5701,9 +5701,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:42789:commitSegmentedStockEvent",
+                "id": "src/storage.ts:42874:commitSegmentedStockEvent",
                 "kind": "MethodDeclaration",
-                "line": 883,
+                "line": 884,
                 "name": "commitSegmentedStockEvent",
                 "reason": "resolved-call"
               }
@@ -5719,9 +5719,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:66828:complete",
+          "id": "src/storage.ts:66913:complete",
           "kind": "MethodDeclaration",
-          "line": 1487,
+          "line": 1488,
           "name": "complete"
         }
       ],
@@ -5732,9 +5732,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:66828:complete",
+            "id": "src/storage.ts:66913:complete",
             "kind": "MethodDeclaration",
-            "line": 1487,
+            "line": 1488,
             "name": "complete"
           },
           "witness": {
@@ -5772,9 +5772,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:66828:complete",
+                "id": "src/storage.ts:66913:complete",
                 "kind": "MethodDeclaration",
-                "line": 1487,
+                "line": 1488,
                 "name": "complete",
                 "reason": "resolved-call"
               }
@@ -5790,9 +5790,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:49685:completeMigrationManifest",
+          "id": "src/storage.ts:49770:completeMigrationManifest",
           "kind": "MethodDeclaration",
-          "line": 1056,
+          "line": 1057,
           "name": "completeMigrationManifest"
         }
       ],
@@ -5803,9 +5803,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:49685:completeMigrationManifest",
+            "id": "src/storage.ts:49770:completeMigrationManifest",
             "kind": "MethodDeclaration",
-            "line": 1056,
+            "line": 1057,
             "name": "completeMigrationManifest"
           },
           "witness": {
@@ -5853,9 +5853,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": false,
-                "id": "src/storage.ts:22203:completeMigrationManifest",
+                "id": "src/storage.ts:22288:completeMigrationManifest",
                 "kind": "MethodSignature",
-                "line": 472,
+                "line": 473,
                 "name": "completeMigrationManifest",
                 "reason": "resolved-call"
               },
@@ -5863,9 +5863,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:49685:completeMigrationManifest",
+                "id": "src/storage.ts:49770:completeMigrationManifest",
                 "kind": "MethodDeclaration",
-                "line": 1056,
+                "line": 1057,
                 "name": "completeMigrationManifest",
                 "reason": "interface-to-implementation"
               }
@@ -5881,9 +5881,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:56763:listApplyingMigrationManifests",
+          "id": "src/storage.ts:56848:listApplyingMigrationManifests",
           "kind": "MethodDeclaration",
-          "line": 1246,
+          "line": 1247,
           "name": "listApplyingMigrationManifests"
         }
       ],
@@ -5894,9 +5894,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:56763:listApplyingMigrationManifests",
+            "id": "src/storage.ts:56848:listApplyingMigrationManifests",
             "kind": "MethodDeclaration",
-            "line": 1246,
+            "line": 1247,
             "name": "listApplyingMigrationManifests"
           },
           "witness": {
@@ -5934,9 +5934,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:56763:listApplyingMigrationManifests",
+                "id": "src/storage.ts:56848:listApplyingMigrationManifests",
                 "kind": "MethodDeclaration",
-                "line": 1246,
+                "line": 1247,
                 "name": "listApplyingMigrationManifests",
                 "reason": "resolved-call"
               }
@@ -5952,9 +5952,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:56146:listApplyingOperations",
+          "id": "src/storage.ts:56231:listApplyingOperations",
           "kind": "MethodDeclaration",
-          "line": 1229,
+          "line": 1230,
           "name": "listApplyingOperations"
         }
       ],
@@ -5965,9 +5965,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:56146:listApplyingOperations",
+            "id": "src/storage.ts:56231:listApplyingOperations",
             "kind": "MethodDeclaration",
-            "line": 1229,
+            "line": 1230,
             "name": "listApplyingOperations"
           },
           "witness": {
@@ -6005,9 +6005,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:56146:listApplyingOperations",
+                "id": "src/storage.ts:56231:listApplyingOperations",
                 "kind": "MethodDeclaration",
-                "line": 1229,
+                "line": 1230,
                 "name": "listApplyingOperations",
                 "reason": "resolved-call"
               }
@@ -6023,9 +6023,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:43363:queryInventoryEvents",
+          "id": "src/storage.ts:43448:queryInventoryEvents",
           "kind": "MethodDeclaration",
-          "line": 894,
+          "line": 895,
           "name": "queryInventoryEvents"
         }
       ],
@@ -6036,9 +6036,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:43363:queryInventoryEvents",
+            "id": "src/storage.ts:43448:queryInventoryEvents",
             "kind": "MethodDeclaration",
-            "line": 894,
+            "line": 895,
             "name": "queryInventoryEvents"
           },
           "witness": {
@@ -6096,9 +6096,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": false,
-                "id": "src/storage.ts:30909:queryInventoryEvents",
+                "id": "src/storage.ts:30994:queryInventoryEvents",
                 "kind": "MethodSignature",
-                "line": 647,
+                "line": 648,
                 "name": "queryInventoryEvents",
                 "reason": "resolved-call"
               },
@@ -6106,9 +6106,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:43363:queryInventoryEvents",
+                "id": "src/storage.ts:43448:queryInventoryEvents",
                 "kind": "MethodDeclaration",
-                "line": 894,
+                "line": 895,
                 "name": "queryInventoryEvents",
                 "reason": "interface-to-implementation"
               }
@@ -6124,9 +6124,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:43604:queryInventoryEventsByResourceKeys",
+          "id": "src/storage.ts:43689:queryInventoryEventsByResourceKeys",
           "kind": "MethodDeclaration",
-          "line": 901,
+          "line": 902,
           "name": "queryInventoryEventsByResourceKeys"
         }
       ],
@@ -6137,9 +6137,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:43604:queryInventoryEventsByResourceKeys",
+            "id": "src/storage.ts:43689:queryInventoryEventsByResourceKeys",
             "kind": "MethodDeclaration",
-            "line": 901,
+            "line": 902,
             "name": "queryInventoryEventsByResourceKeys"
           },
           "witness": {
@@ -6177,9 +6177,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:43604:queryInventoryEventsByResourceKeys",
+                "id": "src/storage.ts:43689:queryInventoryEventsByResourceKeys",
                 "kind": "MethodDeclaration",
-                "line": 901,
+                "line": 902,
                 "name": "queryInventoryEventsByResourceKeys",
                 "reason": "resolved-call"
               }
@@ -6195,9 +6195,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:44737:readMigrationManifest",
+          "id": "src/storage.ts:44822:readMigrationManifest",
           "kind": "MethodDeclaration",
-          "line": 927,
+          "line": 928,
           "name": "readMigrationManifest"
         }
       ],
@@ -6208,9 +6208,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:44737:readMigrationManifest",
+            "id": "src/storage.ts:44822:readMigrationManifest",
             "kind": "MethodDeclaration",
-            "line": 927,
+            "line": 928,
             "name": "readMigrationManifest"
           },
           "witness": {
@@ -6248,9 +6248,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:44737:readMigrationManifest",
+                "id": "src/storage.ts:44822:readMigrationManifest",
                 "kind": "MethodDeclaration",
-                "line": 927,
+                "line": 928,
                 "name": "readMigrationManifest",
                 "reason": "resolved-call"
               }
@@ -6266,9 +6266,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:44135:readOperation",
+          "id": "src/storage.ts:44220:readOperation",
           "kind": "MethodDeclaration",
-          "line": 914,
+          "line": 915,
           "name": "readOperation"
         }
       ],
@@ -6279,9 +6279,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:44135:readOperation",
+            "id": "src/storage.ts:44220:readOperation",
             "kind": "MethodDeclaration",
-            "line": 914,
+            "line": 915,
             "name": "readOperation"
           },
           "witness": {
@@ -6309,9 +6309,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:44135:readOperation",
+                "id": "src/storage.ts:44220:readOperation",
                 "kind": "MethodDeclaration",
-                "line": 914,
+                "line": 915,
                 "name": "readOperation",
                 "reason": "resolved-call"
               }
@@ -6327,9 +6327,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:39288:readPlacementSegment",
+          "id": "src/storage.ts:39373:readPlacementSegment",
           "kind": "MethodDeclaration",
-          "line": 809,
+          "line": 810,
           "name": "readPlacementSegment"
         }
       ],
@@ -6340,9 +6340,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:39288:readPlacementSegment",
+            "id": "src/storage.ts:39373:readPlacementSegment",
             "kind": "MethodDeclaration",
-            "line": 809,
+            "line": 810,
             "name": "readPlacementSegment"
           },
           "witness": {
@@ -6370,9 +6370,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:39288:readPlacementSegment",
+                "id": "src/storage.ts:39373:readPlacementSegment",
                 "kind": "MethodDeclaration",
-                "line": 809,
+                "line": 810,
                 "name": "readPlacementSegment",
                 "reason": "resolved-call"
               }
@@ -6388,9 +6388,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:39089:readPositionSegment",
+          "id": "src/storage.ts:39174:readPositionSegment",
           "kind": "MethodDeclaration",
-          "line": 804,
+          "line": 805,
           "name": "readPositionSegment"
         }
       ],
@@ -6401,9 +6401,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:39089:readPositionSegment",
+            "id": "src/storage.ts:39174:readPositionSegment",
             "kind": "MethodDeclaration",
-            "line": 804,
+            "line": 805,
             "name": "readPositionSegment"
           },
           "witness": {
@@ -6431,9 +6431,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:39089:readPositionSegment",
+                "id": "src/storage.ts:39174:readPositionSegment",
                 "kind": "MethodDeclaration",
-                "line": 804,
+                "line": 805,
                 "name": "readPositionSegment",
                 "reason": "resolved-call"
               }
@@ -6449,9 +6449,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:39844:readSegmentedDirectContents",
+          "id": "src/storage.ts:39929:readSegmentedDirectContents",
           "kind": "MethodDeclaration",
-          "line": 823,
+          "line": 824,
           "name": "readSegmentedDirectContents"
         }
       ],
@@ -6462,9 +6462,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:39844:readSegmentedDirectContents",
+            "id": "src/storage.ts:39929:readSegmentedDirectContents",
             "kind": "MethodDeclaration",
-            "line": 823,
+            "line": 824,
             "name": "readSegmentedDirectContents"
           },
           "witness": {
@@ -6492,9 +6492,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:39844:readSegmentedDirectContents",
+                "id": "src/storage.ts:39929:readSegmentedDirectContents",
                 "kind": "MethodDeclaration",
-                "line": 823,
+                "line": 824,
                 "name": "readSegmentedDirectContents",
                 "reason": "resolved-call"
               }
@@ -6510,9 +6510,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:39491:readSegmentedStockHead",
+          "id": "src/storage.ts:39576:readSegmentedStockHead",
           "kind": "MethodDeclaration",
-          "line": 814,
+          "line": 815,
           "name": "readSegmentedStockHead"
         }
       ],
@@ -6523,9 +6523,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:39491:readSegmentedStockHead",
+            "id": "src/storage.ts:39576:readSegmentedStockHead",
             "kind": "MethodDeclaration",
-            "line": 814,
+            "line": 815,
             "name": "readSegmentedStockHead"
           },
           "witness": {
@@ -6553,9 +6553,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:39491:readSegmentedStockHead",
+                "id": "src/storage.ts:39576:readSegmentedStockHead",
                 "kind": "MethodDeclaration",
-                "line": 814,
+                "line": 815,
                 "name": "readSegmentedStockHead",
                 "reason": "resolved-call"
               }
@@ -6571,9 +6571,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:41048:readSegmentedStockPool",
+          "id": "src/storage.ts:41133:readSegmentedStockPool",
           "kind": "MethodDeclaration",
-          "line": 847,
+          "line": 848,
           "name": "readSegmentedStockPool"
         }
       ],
@@ -6584,9 +6584,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:41048:readSegmentedStockPool",
+            "id": "src/storage.ts:41133:readSegmentedStockPool",
             "kind": "MethodDeclaration",
-            "line": 847,
+            "line": 848,
             "name": "readSegmentedStockPool"
           },
           "witness": {
@@ -6624,9 +6624,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:41048:readSegmentedStockPool",
+                "id": "src/storage.ts:41133:readSegmentedStockPool",
                 "kind": "MethodDeclaration",
-                "line": 847,
+                "line": 848,
                 "name": "readSegmentedStockPool",
                 "reason": "resolved-call"
               }
@@ -6642,9 +6642,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:43927:readWorld",
+          "id": "src/storage.ts:44012:readWorld",
           "kind": "MethodDeclaration",
-          "line": 908,
+          "line": 909,
           "name": "readWorld"
         }
       ],
@@ -6655,9 +6655,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:43927:readWorld",
+            "id": "src/storage.ts:44012:readWorld",
             "kind": "MethodDeclaration",
-            "line": 908,
+            "line": 909,
             "name": "readWorld"
           },
           "witness": {
@@ -6685,9 +6685,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:43927:readWorld",
+                "id": "src/storage.ts:44012:readWorld",
                 "kind": "MethodDeclaration",
-                "line": 908,
+                "line": 909,
                 "name": "readWorld",
                 "reason": "resolved-call"
               }
@@ -6703,9 +6703,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:64582:writeCounts",
+          "id": "src/storage.ts:64667:writeCounts",
           "kind": "MethodDeclaration",
-          "line": 1443,
+          "line": 1444,
           "name": "writeCounts"
         }
       ],
@@ -6716,9 +6716,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:64582:writeCounts",
+            "id": "src/storage.ts:64667:writeCounts",
             "kind": "MethodDeclaration",
-            "line": 1443,
+            "line": 1444,
             "name": "writeCounts"
           },
           "witness": {
@@ -6766,9 +6766,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": false,
-                "id": "src/storage.ts:22910:writeCounts",
+                "id": "src/storage.ts:22995:writeCounts",
                 "kind": "MethodSignature",
-                "line": 486,
+                "line": 487,
                 "name": "writeCounts",
                 "reason": "resolved-call"
               },
@@ -6776,9 +6776,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:64582:writeCounts",
+                "id": "src/storage.ts:64667:writeCounts",
                 "kind": "MethodDeclaration",
-                "line": 1443,
+                "line": 1444,
                 "name": "writeCounts",
                 "reason": "interface-to-implementation"
               }
@@ -6794,9 +6794,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:60756:writeEvent",
+          "id": "src/storage.ts:60841:writeEvent",
           "kind": "MethodDeclaration",
-          "line": 1349,
+          "line": 1350,
           "name": "writeEvent"
         }
       ],
@@ -6807,9 +6807,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:60756:writeEvent",
+            "id": "src/storage.ts:60841:writeEvent",
             "kind": "MethodDeclaration",
-            "line": 1349,
+            "line": 1350,
             "name": "writeEvent"
           },
           "witness": {
@@ -6847,9 +6847,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:60756:writeEvent",
+                "id": "src/storage.ts:60841:writeEvent",
                 "kind": "MethodDeclaration",
-                "line": 1349,
+                "line": 1350,
                 "name": "writeEvent",
                 "reason": "resolved-call"
               }
@@ -6865,9 +6865,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:48066:writeMigrationWorld",
+          "id": "src/storage.ts:48151:writeMigrationWorld",
           "kind": "MethodDeclaration",
-          "line": 1012,
+          "line": 1013,
           "name": "writeMigrationWorld"
         }
       ],
@@ -6878,9 +6878,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:48066:writeMigrationWorld",
+            "id": "src/storage.ts:48151:writeMigrationWorld",
             "kind": "MethodDeclaration",
-            "line": 1012,
+            "line": 1013,
             "name": "writeMigrationWorld"
           },
           "witness": {
@@ -6928,9 +6928,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": false,
-                "id": "src/storage.ts:22035:writeMigrationWorld",
+                "id": "src/storage.ts:22120:writeMigrationWorld",
                 "kind": "MethodSignature",
-                "line": 470,
+                "line": 471,
                 "name": "writeMigrationWorld",
                 "reason": "resolved-call"
               },
@@ -6938,9 +6938,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:48066:writeMigrationWorld",
+                "id": "src/storage.ts:48151:writeMigrationWorld",
                 "kind": "MethodDeclaration",
-                "line": 1012,
+                "line": 1013,
                 "name": "writeMigrationWorld",
                 "reason": "interface-to-implementation"
               }
@@ -6956,9 +6956,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:61996:writeProjection",
+          "id": "src/storage.ts:62081:writeProjection",
           "kind": "MethodDeclaration",
-          "line": 1374,
+          "line": 1375,
           "name": "writeProjection"
         }
       ],
@@ -6969,9 +6969,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:61996:writeProjection",
+            "id": "src/storage.ts:62081:writeProjection",
             "kind": "MethodDeclaration",
-            "line": 1374,
+            "line": 1375,
             "name": "writeProjection"
           },
           "witness": {
@@ -7019,9 +7019,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": false,
-                "id": "src/storage.ts:22646:writeProjection",
+                "id": "src/storage.ts:22731:writeProjection",
                 "kind": "MethodSignature",
-                "line": 482,
+                "line": 483,
                 "name": "writeProjection",
                 "reason": "resolved-call"
               },
@@ -7029,9 +7029,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:61996:writeProjection",
+                "id": "src/storage.ts:62081:writeProjection",
                 "kind": "MethodDeclaration",
-                "line": 1374,
+                "line": 1375,
                 "name": "writeProjection",
                 "reason": "interface-to-implementation"
               }
@@ -7047,9 +7047,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:65682:writeReceipt",
+          "id": "src/storage.ts:65767:writeReceipt",
           "kind": "MethodDeclaration",
-          "line": 1465,
+          "line": 1466,
           "name": "writeReceipt"
         }
       ],
@@ -7060,9 +7060,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:65682:writeReceipt",
+            "id": "src/storage.ts:65767:writeReceipt",
             "kind": "MethodDeclaration",
-            "line": 1465,
+            "line": 1466,
             "name": "writeReceipt"
           },
           "witness": {
@@ -7100,9 +7100,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:65682:writeReceipt",
+                "id": "src/storage.ts:65767:writeReceipt",
                 "kind": "MethodDeclaration",
-                "line": 1465,
+                "line": 1466,
                 "name": "writeReceipt",
                 "reason": "resolved-call"
               }
@@ -7118,9 +7118,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:63363:writeReservations",
+          "id": "src/storage.ts:63448:writeReservations",
           "kind": "MethodDeclaration",
-          "line": 1411,
+          "line": 1412,
           "name": "writeReservations"
         }
       ],
@@ -7131,9 +7131,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:63363:writeReservations",
+            "id": "src/storage.ts:63448:writeReservations",
             "kind": "MethodDeclaration",
-            "line": 1411,
+            "line": 1412,
             "name": "writeReservations"
           },
           "witness": {
@@ -7181,9 +7181,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": false,
-                "id": "src/storage.ts:22780:writeReservations",
+                "id": "src/storage.ts:22865:writeReservations",
                 "kind": "MethodSignature",
-                "line": 484,
+                "line": 485,
                 "name": "writeReservations",
                 "reason": "resolved-call"
               },
@@ -7191,9 +7191,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:63363:writeReservations",
+                "id": "src/storage.ts:63448:writeReservations",
                 "kind": "MethodDeclaration",
-                "line": 1411,
+                "line": 1412,
                 "name": "writeReservations",
                 "reason": "interface-to-implementation"
               }
@@ -7536,9 +7536,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:44135:readOperation",
+                "id": "src/storage.ts:44220:readOperation",
                 "kind": "MethodDeclaration",
-                "line": 914,
+                "line": 915,
                 "name": "readOperation",
                 "reason": "resolved-call"
               },
@@ -7678,9 +7678,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:39491:readSegmentedStockHead",
+                "id": "src/storage.ts:39576:readSegmentedStockHead",
                 "kind": "MethodDeclaration",
-                "line": 814,
+                "line": 815,
                 "name": "readSegmentedStockHead",
                 "reason": "resolved-call"
               },
@@ -7850,9 +7850,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": false,
-                "id": "src/storage.ts:30909:queryInventoryEvents",
+                "id": "src/storage.ts:30994:queryInventoryEvents",
                 "kind": "MethodSignature",
-                "line": 647,
+                "line": 648,
                 "name": "queryInventoryEvents",
                 "reason": "resolved-call"
               },
@@ -7860,9 +7860,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:43363:queryInventoryEvents",
+                "id": "src/storage.ts:43448:queryInventoryEvents",
                 "kind": "MethodDeclaration",
-                "line": 894,
+                "line": 895,
                 "name": "queryInventoryEvents",
                 "reason": "interface-to-implementation"
               },
@@ -8073,9 +8073,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:42789:commitSegmentedStockEvent",
+                "id": "src/storage.ts:42874:commitSegmentedStockEvent",
                 "kind": "MethodDeclaration",
-                "line": 883,
+                "line": 884,
                 "name": "commitSegmentedStockEvent",
                 "reason": "resolved-call"
               },
@@ -8083,9 +8083,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:100861:runStorageMutationAtomically",
+                "id": "src/storage.ts:100553:runStorageMutationAtomically",
                 "kind": "MethodDeclaration",
-                "line": 2352,
+                "line": 2340,
                 "name": "runStorageMutationAtomically",
                 "reason": "resolved-call"
               },
@@ -8093,9 +8093,9 @@
                 "column": 7,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:42508:run",
+                "id": "src/storage.ts:42593:run",
                 "kind": "ArrowFunction",
-                "line": 877,
+                "line": 878,
                 "name": "run",
                 "reason": "callback-dispatch"
               },
@@ -8103,9 +8103,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:73321:commitSegmentedPlacementChangeUnlocked",
+                "id": "src/storage.ts:73406:commitSegmentedPlacementChangeUnlocked",
                 "kind": "MethodDeclaration",
-                "line": 1640,
+                "line": 1641,
                 "name": "commitSegmentedPlacementChangeUnlocked",
                 "reason": "resolved-call"
               },
@@ -8174,9 +8174,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:39844:readSegmentedDirectContents",
+                "id": "src/storage.ts:39929:readSegmentedDirectContents",
                 "kind": "MethodDeclaration",
-                "line": 823,
+                "line": 824,
                 "name": "readSegmentedDirectContents",
                 "reason": "resolved-call"
               },
@@ -8316,9 +8316,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:39844:readSegmentedDirectContents",
+                "id": "src/storage.ts:39929:readSegmentedDirectContents",
                 "kind": "MethodDeclaration",
-                "line": 823,
+                "line": 824,
                 "name": "readSegmentedDirectContents",
                 "reason": "resolved-call"
               },
@@ -8671,9 +8671,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:42789:commitSegmentedStockEvent",
+                "id": "src/storage.ts:42874:commitSegmentedStockEvent",
                 "kind": "MethodDeclaration",
-                "line": 883,
+                "line": 884,
                 "name": "commitSegmentedStockEvent",
                 "reason": "resolved-call"
               },
@@ -8681,9 +8681,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:100861:runStorageMutationAtomically",
+                "id": "src/storage.ts:100553:runStorageMutationAtomically",
                 "kind": "MethodDeclaration",
-                "line": 2352,
+                "line": 2340,
                 "name": "runStorageMutationAtomically",
                 "reason": "resolved-call"
               },
@@ -8691,9 +8691,9 @@
                 "column": 7,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:43074:commitOperation",
+                "id": "src/storage.ts:43159:commitOperation",
                 "kind": "ArrowFunction",
-                "line": 888,
+                "line": 889,
                 "name": "commitOperation",
                 "reason": "callback-dispatch"
               },
@@ -8701,9 +8701,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:80805:commitSegmentedStockEventUnlocked",
+                "id": "src/storage.ts:80890:commitSegmentedStockEventUnlocked",
                 "kind": "MethodDeclaration",
-                "line": 1847,
+                "line": 1848,
                 "name": "commitSegmentedStockEventUnlocked",
                 "reason": "resolved-call"
               },
@@ -8711,9 +8711,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:88961:prepareSegmentedDirectContentsEdges",
+                "id": "src/storage.ts:88653:prepareSegmentedDirectContentsEdges",
                 "kind": "MethodDeclaration",
-                "line": 2061,
+                "line": 2049,
                 "name": "prepareSegmentedDirectContentsEdges",
                 "reason": "resolved-call"
               },
@@ -8995,10 +8995,10 @@
                 "column": 92,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:20477:<anonymous@418>",
+                "id": "test/historical-repair.test.ts:21829:<anonymous@441>",
                 "kind": "ArrowFunction",
-                "line": 418,
-                "name": "<anonymous@418>",
+                "line": 441,
+                "name": "<anonymous@441>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -9411,9 +9411,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:39844:readSegmentedDirectContents",
+                "id": "src/storage.ts:39929:readSegmentedDirectContents",
                 "kind": "MethodDeclaration",
-                "line": 823,
+                "line": 824,
                 "name": "readSegmentedDirectContents",
                 "reason": "resolved-call"
               },
@@ -9553,9 +9553,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:39844:readSegmentedDirectContents",
+                "id": "src/storage.ts:39929:readSegmentedDirectContents",
                 "kind": "MethodDeclaration",
-                "line": 823,
+                "line": 824,
                 "name": "readSegmentedDirectContents",
                 "reason": "resolved-call"
               },
@@ -9766,9 +9766,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:39491:readSegmentedStockHead",
+                "id": "src/storage.ts:39576:readSegmentedStockHead",
                 "kind": "MethodDeclaration",
-                "line": 814,
+                "line": 815,
                 "name": "readSegmentedStockHead",
                 "reason": "resolved-call"
               },
@@ -9918,10 +9918,10 @@
                 "column": 126,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:78893:<anonymous@1959>",
+                "id": "test/historical-repair.test.ts:80245:<anonymous@1982>",
                 "kind": "ArrowFunction",
-                "line": 1959,
-                "name": "<anonymous@1959>",
+                "line": 1982,
+                "name": "<anonymous@1982>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -10442,7 +10442,7 @@
           "column": 1,
           "file": "src/projection.ts",
           "hasBody": true,
-          "id": "src/projection.ts:10453:applyInventoryCommittedEvent",
+          "id": "src/projection.ts:10496:applyInventoryCommittedEvent",
           "kind": "FunctionDeclaration",
           "line": 237,
           "name": "applyInventoryCommittedEvent"
@@ -10455,7 +10455,7 @@
             "column": 1,
             "file": "src/projection.ts",
             "hasBody": true,
-            "id": "src/projection.ts:10453:applyInventoryCommittedEvent",
+            "id": "src/projection.ts:10496:applyInventoryCommittedEvent",
             "kind": "FunctionDeclaration",
             "line": 237,
             "name": "applyInventoryCommittedEvent"
@@ -10485,17 +10485,17 @@
                 "column": 94,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:14355:<anonymous@251>",
+                "id": "test/historical-repair.test.ts:15707:<anonymous@274>",
                 "kind": "ArrowFunction",
-                "line": 251,
-                "name": "<anonymous@251>",
+                "line": 274,
+                "name": "<anonymous@274>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:10453:applyInventoryCommittedEvent",
+                "id": "src/projection.ts:10496:applyInventoryCommittedEvent",
                 "kind": "FunctionDeclaration",
                 "line": 237,
                 "name": "applyInventoryCommittedEvent",
@@ -10513,7 +10513,7 @@
           "column": 1,
           "file": "src/projection.ts",
           "hasBody": true,
-          "id": "src/projection.ts:11598:applyInventoryCommittedEvents",
+          "id": "src/projection.ts:11641:applyInventoryCommittedEvents",
           "kind": "FunctionDeclaration",
           "line": 261,
           "name": "applyInventoryCommittedEvents"
@@ -10526,7 +10526,7 @@
             "column": 1,
             "file": "src/projection.ts",
             "hasBody": true,
-            "id": "src/projection.ts:11598:applyInventoryCommittedEvents",
+            "id": "src/projection.ts:11641:applyInventoryCommittedEvents",
             "kind": "FunctionDeclaration",
             "line": 261,
             "name": "applyInventoryCommittedEvents"
@@ -10566,7 +10566,7 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:11598:applyInventoryCommittedEvents",
+                "id": "src/projection.ts:11641:applyInventoryCommittedEvents",
                 "kind": "FunctionDeclaration",
                 "line": 261,
                 "name": "applyInventoryCommittedEvents",
@@ -11134,10 +11134,10 @@
                 "column": 92,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:20477:<anonymous@418>",
+                "id": "test/historical-repair.test.ts:21829:<anonymous@441>",
                 "kind": "ArrowFunction",
-                "line": 418,
-                "name": "<anonymous@418>",
+                "line": 441,
+                "name": "<anonymous@441>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -11296,10 +11296,10 @@
                 "column": 95,
                 "file": "test/allocation.test.ts",
                 "hasBody": true,
-                "id": "test/allocation.test.ts:37679:<anonymous@769>",
+                "id": "test/allocation.test.ts:39030:<anonymous@797>",
                 "kind": "ArrowFunction",
-                "line": 769,
-                "name": "<anonymous@769>",
+                "line": 797,
+                "name": "<anonymous@797>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -11539,10 +11539,10 @@
                 "column": 95,
                 "file": "test/allocation.test.ts",
                 "hasBody": true,
-                "id": "test/allocation.test.ts:37679:<anonymous@769>",
+                "id": "test/allocation.test.ts:39030:<anonymous@797>",
                 "kind": "ArrowFunction",
-                "line": 769,
-                "name": "<anonymous@769>",
+                "line": 797,
+                "name": "<anonymous@797>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -11701,10 +11701,10 @@
                 "column": 94,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:14355:<anonymous@251>",
+                "id": "test/historical-repair.test.ts:15707:<anonymous@274>",
                 "kind": "ArrowFunction",
-                "line": 251,
-                "name": "<anonymous@251>",
+                "line": 274,
+                "name": "<anonymous@274>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -11729,9 +11729,9 @@
           "column": 1,
           "file": "src/projection.ts",
           "hasBody": true,
-          "id": "src/projection.ts:109909:compareCommittedEventSequence",
+          "id": "src/projection.ts:109518:compareCommittedEventSequence",
           "kind": "FunctionDeclaration",
-          "line": 2640,
+          "line": 2626,
           "name": "compareCommittedEventSequence"
         }
       ],
@@ -11742,9 +11742,9 @@
             "column": 1,
             "file": "src/projection.ts",
             "hasBody": true,
-            "id": "src/projection.ts:109909:compareCommittedEventSequence",
+            "id": "src/projection.ts:109518:compareCommittedEventSequence",
             "kind": "FunctionDeclaration",
-            "line": 2640,
+            "line": 2626,
             "name": "compareCommittedEventSequence"
           },
           "witness": {
@@ -11782,9 +11782,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:98648:projectInventoryEvents",
+                "id": "src/projection.ts:98257:projectInventoryEvents",
                 "kind": "FunctionDeclaration",
-                "line": 2332,
+                "line": 2318,
                 "name": "projectInventoryEvents",
                 "reason": "resolved-call"
               },
@@ -11792,9 +11792,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:100491:inventoryEventsInRecordSequence",
+                "id": "src/projection.ts:100100:inventoryEventsInRecordSequence",
                 "kind": "FunctionDeclaration",
-                "line": 2377,
+                "line": 2363,
                 "name": "inventoryEventsInRecordSequence",
                 "reason": "resolved-call"
               },
@@ -11802,9 +11802,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:109909:compareCommittedEventSequence",
+                "id": "src/projection.ts:109518:compareCommittedEventSequence",
                 "kind": "FunctionDeclaration",
-                "line": 2640,
+                "line": 2626,
                 "name": "compareCommittedEventSequence",
                 "reason": "external-callback-dispatch"
               }
@@ -11820,9 +11820,9 @@
           "column": 1,
           "file": "src/allocation.ts",
           "hasBody": true,
-          "id": "src/allocation.ts:58759:compareInventoryAllocationCandidates",
+          "id": "src/allocation.ts:59258:compareInventoryAllocationCandidates",
           "kind": "FunctionDeclaration",
-          "line": 1161,
+          "line": 1171,
           "name": "compareInventoryAllocationCandidates"
         }
       ],
@@ -11833,9 +11833,9 @@
             "column": 1,
             "file": "src/allocation.ts",
             "hasBody": true,
-            "id": "src/allocation.ts:58759:compareInventoryAllocationCandidates",
+            "id": "src/allocation.ts:59258:compareInventoryAllocationCandidates",
             "kind": "FunctionDeclaration",
-            "line": 1161,
+            "line": 1171,
             "name": "compareInventoryAllocationCandidates"
           },
           "witness": {
@@ -11873,9 +11873,9 @@
                 "column": 1,
                 "file": "src/allocation.ts",
                 "hasBody": true,
-                "id": "src/allocation.ts:58759:compareInventoryAllocationCandidates",
+                "id": "src/allocation.ts:59258:compareInventoryAllocationCandidates",
                 "kind": "FunctionDeclaration",
-                "line": 1161,
+                "line": 1171,
                 "name": "compareInventoryAllocationCandidates",
                 "reason": "resolved-call"
               }
@@ -11934,10 +11934,10 @@
                 "column": 95,
                 "file": "test/allocation.test.ts",
                 "hasBody": true,
-                "id": "test/allocation.test.ts:37679:<anonymous@769>",
+                "id": "test/allocation.test.ts:39030:<anonymous@797>",
                 "kind": "ArrowFunction",
-                "line": 769,
-                "name": "<anonymous@769>",
+                "line": 797,
+                "name": "<anonymous@797>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -12106,7 +12106,7 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:15979:planInventoryFungibilityAllocation",
+                "id": "src/fungibility.ts:16022:planInventoryFungibilityAllocation",
                 "kind": "FunctionDeclaration",
                 "line": 373,
                 "name": "planInventoryFungibilityAllocation",
@@ -12116,7 +12116,7 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:17608:planInventoryFungibilityAllocationWithHolds",
+                "id": "src/fungibility.ts:17651:planInventoryFungibilityAllocationWithHolds",
                 "kind": "FunctionDeclaration",
                 "line": 405,
                 "name": "planInventoryFungibilityAllocationWithHolds",
@@ -12430,10 +12430,10 @@
                 "column": 94,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:14355:<anonymous@251>",
+                "id": "test/historical-repair.test.ts:15707:<anonymous@274>",
                 "kind": "ArrowFunction",
-                "line": 251,
-                "name": "<anonymous@251>",
+                "line": 274,
+                "name": "<anonymous@274>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -12855,10 +12855,10 @@
                 "column": 126,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:78893:<anonymous@1959>",
+                "id": "test/historical-repair.test.ts:80245:<anonymous@1982>",
                 "kind": "ArrowFunction",
-                "line": 1959,
-                "name": "<anonymous@1959>",
+                "line": 1982,
+                "name": "<anonymous@1982>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -13007,10 +13007,10 @@
                 "column": 126,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:78893:<anonymous@1959>",
+                "id": "test/historical-repair.test.ts:80245:<anonymous@1982>",
                 "kind": "ArrowFunction",
-                "line": 1959,
-                "name": "<anonymous@1959>",
+                "line": 1982,
+                "name": "<anonymous@1982>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -13736,10 +13736,10 @@
                 "column": 94,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:14355:<anonymous@251>",
+                "id": "test/historical-repair.test.ts:15707:<anonymous@274>",
                 "kind": "ArrowFunction",
-                "line": 251,
-                "name": "<anonymous@251>",
+                "line": 274,
+                "name": "<anonymous@274>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -13817,10 +13817,10 @@
                 "column": 126,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:78893:<anonymous@1959>",
+                "id": "test/historical-repair.test.ts:80245:<anonymous@1982>",
                 "kind": "ArrowFunction",
-                "line": 1959,
-                "name": "<anonymous@1959>",
+                "line": 1982,
+                "name": "<anonymous@1982>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -15519,10 +15519,10 @@
                 "column": 95,
                 "file": "test/allocation.test.ts",
                 "hasBody": true,
-                "id": "test/allocation.test.ts:37679:<anonymous@769>",
+                "id": "test/allocation.test.ts:39030:<anonymous@797>",
                 "kind": "ArrowFunction",
-                "line": 769,
-                "name": "<anonymous@769>",
+                "line": 797,
+                "name": "<anonymous@797>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -15590,10 +15590,10 @@
                 "column": 95,
                 "file": "test/allocation.test.ts",
                 "hasBody": true,
-                "id": "test/allocation.test.ts:37679:<anonymous@769>",
+                "id": "test/allocation.test.ts:39030:<anonymous@797>",
                 "kind": "ArrowFunction",
-                "line": 769,
-                "name": "<anonymous@769>",
+                "line": 797,
+                "name": "<anonymous@797>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -16077,7 +16077,7 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:9165:emptyInventoryProjectionState",
+                "id": "src/projection.ts:9208:emptyInventoryProjectionState",
                 "kind": "FunctionDeclaration",
                 "line": 209,
                 "name": "emptyInventoryProjectionState",
@@ -16105,7 +16105,7 @@
           "column": 1,
           "file": "src/projection.ts",
           "hasBody": true,
-          "id": "src/projection.ts:9165:emptyInventoryProjectionState",
+          "id": "src/projection.ts:9208:emptyInventoryProjectionState",
           "kind": "FunctionDeclaration",
           "line": 209,
           "name": "emptyInventoryProjectionState"
@@ -16118,7 +16118,7 @@
             "column": 1,
             "file": "src/projection.ts",
             "hasBody": true,
-            "id": "src/projection.ts:9165:emptyInventoryProjectionState",
+            "id": "src/projection.ts:9208:emptyInventoryProjectionState",
             "kind": "FunctionDeclaration",
             "line": 209,
             "name": "emptyInventoryProjectionState"
@@ -16158,7 +16158,7 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:9165:emptyInventoryProjectionState",
+                "id": "src/projection.ts:9208:emptyInventoryProjectionState",
                 "kind": "FunctionDeclaration",
                 "line": 209,
                 "name": "emptyInventoryProjectionState",
@@ -16622,9 +16622,9 @@
           "column": 1,
           "file": "src/projection.ts",
           "hasBody": true,
-          "id": "src/projection.ts:100969:findInventoryPositions",
+          "id": "src/projection.ts:100578:findInventoryPositions",
           "kind": "FunctionDeclaration",
-          "line": 2393,
+          "line": 2379,
           "name": "findInventoryPositions"
         }
       ],
@@ -16635,9 +16635,9 @@
             "column": 1,
             "file": "src/projection.ts",
             "hasBody": true,
-            "id": "src/projection.ts:100969:findInventoryPositions",
+            "id": "src/projection.ts:100578:findInventoryPositions",
             "kind": "FunctionDeclaration",
-            "line": 2393,
+            "line": 2379,
             "name": "findInventoryPositions"
           },
           "witness": {
@@ -16675,9 +16675,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:100969:findInventoryPositions",
+                "id": "src/projection.ts:100578:findInventoryPositions",
                 "kind": "FunctionDeclaration",
-                "line": 2393,
+                "line": 2379,
                 "name": "findInventoryPositions",
                 "reason": "resolved-call"
               }
@@ -16807,10 +16807,10 @@
                 "column": 95,
                 "file": "test/allocation.test.ts",
                 "hasBody": true,
-                "id": "test/allocation.test.ts:37679:<anonymous@769>",
+                "id": "test/allocation.test.ts:39030:<anonymous@797>",
                 "kind": "ArrowFunction",
-                "line": 769,
-                "name": "<anonymous@769>",
+                "line": 797,
+                "name": "<anonymous@797>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -16898,7 +16898,7 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:15979:planInventoryFungibilityAllocation",
+                "id": "src/fungibility.ts:16022:planInventoryFungibilityAllocation",
                 "kind": "FunctionDeclaration",
                 "line": 373,
                 "name": "planInventoryFungibilityAllocation",
@@ -16908,7 +16908,7 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:17608:planInventoryFungibilityAllocationWithHolds",
+                "id": "src/fungibility.ts:17651:planInventoryFungibilityAllocationWithHolds",
                 "kind": "FunctionDeclaration",
                 "line": 405,
                 "name": "planInventoryFungibilityAllocationWithHolds",
@@ -17364,7 +17364,7 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:15979:planInventoryFungibilityAllocation",
+                "id": "src/fungibility.ts:16022:planInventoryFungibilityAllocation",
                 "kind": "FunctionDeclaration",
                 "line": 373,
                 "name": "planInventoryFungibilityAllocation",
@@ -17374,7 +17374,7 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:17608:planInventoryFungibilityAllocationWithHolds",
+                "id": "src/fungibility.ts:17651:planInventoryFungibilityAllocationWithHolds",
                 "kind": "FunctionDeclaration",
                 "line": 405,
                 "name": "planInventoryFungibilityAllocationWithHolds",
@@ -17678,10 +17678,10 @@
                 "column": 94,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:14355:<anonymous@251>",
+                "id": "test/historical-repair.test.ts:15707:<anonymous@274>",
                 "kind": "ArrowFunction",
-                "line": 251,
-                "name": "<anonymous@251>",
+                "line": 274,
+                "name": "<anonymous@274>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -17951,9 +17951,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": false,
-                "id": "src/storage.ts:30909:queryInventoryEvents",
+                "id": "src/storage.ts:30994:queryInventoryEvents",
                 "kind": "MethodSignature",
-                "line": 647,
+                "line": 648,
                 "name": "queryInventoryEvents",
                 "reason": "resolved-call"
               },
@@ -17961,9 +17961,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:43363:queryInventoryEvents",
+                "id": "src/storage.ts:43448:queryInventoryEvents",
                 "kind": "MethodDeclaration",
-                "line": 894,
+                "line": 895,
                 "name": "queryInventoryEvents",
                 "reason": "interface-to-implementation"
               },
@@ -18171,9 +18171,9 @@
           "column": 1,
           "file": "src/projection.ts",
           "hasBody": true,
-          "id": "src/projection.ts:100491:inventoryEventsInRecordSequence",
+          "id": "src/projection.ts:100100:inventoryEventsInRecordSequence",
           "kind": "FunctionDeclaration",
-          "line": 2377,
+          "line": 2363,
           "name": "inventoryEventsInRecordSequence"
         }
       ],
@@ -18184,9 +18184,9 @@
             "column": 1,
             "file": "src/projection.ts",
             "hasBody": true,
-            "id": "src/projection.ts:100491:inventoryEventsInRecordSequence",
+            "id": "src/projection.ts:100100:inventoryEventsInRecordSequence",
             "kind": "FunctionDeclaration",
-            "line": 2377,
+            "line": 2363,
             "name": "inventoryEventsInRecordSequence"
           },
           "witness": {
@@ -18224,9 +18224,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:98648:projectInventoryEvents",
+                "id": "src/projection.ts:98257:projectInventoryEvents",
                 "kind": "FunctionDeclaration",
-                "line": 2332,
+                "line": 2318,
                 "name": "projectInventoryEvents",
                 "reason": "resolved-call"
               },
@@ -18234,9 +18234,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:100491:inventoryEventsInRecordSequence",
+                "id": "src/projection.ts:100100:inventoryEventsInRecordSequence",
                 "kind": "FunctionDeclaration",
-                "line": 2377,
+                "line": 2363,
                 "name": "inventoryEventsInRecordSequence",
                 "reason": "resolved-call"
               }
@@ -18252,7 +18252,7 @@
           "column": 1,
           "file": "src/fungibility.ts",
           "hasBody": true,
-          "id": "src/fungibility.ts:5018:inventoryFungibilityScopeIdentity",
+          "id": "src/fungibility.ts:5061:inventoryFungibilityScopeIdentity",
           "kind": "FunctionDeclaration",
           "line": 147,
           "name": "inventoryFungibilityScopeIdentity"
@@ -18265,7 +18265,7 @@
             "column": 1,
             "file": "src/fungibility.ts",
             "hasBody": true,
-            "id": "src/fungibility.ts:5018:inventoryFungibilityScopeIdentity",
+            "id": "src/fungibility.ts:5061:inventoryFungibilityScopeIdentity",
             "kind": "FunctionDeclaration",
             "line": 147,
             "name": "inventoryFungibilityScopeIdentity"
@@ -18335,7 +18335,7 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:5018:inventoryFungibilityScopeIdentity",
+                "id": "src/fungibility.ts:5061:inventoryFungibilityScopeIdentity",
                 "kind": "FunctionDeclaration",
                 "line": 147,
                 "name": "inventoryFungibilityScopeIdentity",
@@ -18639,7 +18639,7 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:15979:planInventoryFungibilityAllocation",
+                "id": "src/fungibility.ts:16022:planInventoryFungibilityAllocation",
                 "kind": "FunctionDeclaration",
                 "line": 373,
                 "name": "planInventoryFungibilityAllocation",
@@ -18649,7 +18649,7 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:17608:planInventoryFungibilityAllocationWithHolds",
+                "id": "src/fungibility.ts:17651:planInventoryFungibilityAllocationWithHolds",
                 "kind": "FunctionDeclaration",
                 "line": 405,
                 "name": "planInventoryFungibilityAllocationWithHolds",
@@ -19105,10 +19105,10 @@
                 "column": 95,
                 "file": "test/allocation.test.ts",
                 "hasBody": true,
-                "id": "test/allocation.test.ts:37679:<anonymous@769>",
+                "id": "test/allocation.test.ts:39030:<anonymous@797>",
                 "kind": "ArrowFunction",
-                "line": 769,
-                "name": "<anonymous@769>",
+                "line": 797,
+                "name": "<anonymous@797>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -19834,9 +19834,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:100969:findInventoryPositions",
+                "id": "src/projection.ts:100578:findInventoryPositions",
                 "kind": "FunctionDeclaration",
-                "line": 2393,
+                "line": 2379,
                 "name": "findInventoryPositions",
                 "reason": "resolved-call"
               },
@@ -20775,9 +20775,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:100969:findInventoryPositions",
+                "id": "src/projection.ts:100578:findInventoryPositions",
                 "kind": "FunctionDeclaration",
-                "line": 2393,
+                "line": 2379,
                 "name": "findInventoryPositions",
                 "reason": "resolved-call"
               },
@@ -21677,10 +21677,10 @@
                 "column": 95,
                 "file": "test/allocation.test.ts",
                 "hasBody": true,
-                "id": "test/allocation.test.ts:37679:<anonymous@769>",
+                "id": "test/allocation.test.ts:39030:<anonymous@797>",
                 "kind": "ArrowFunction",
-                "line": 769,
-                "name": "<anonymous@769>",
+                "line": 797,
+                "name": "<anonymous@797>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -22153,10 +22153,10 @@
                 "column": 92,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:20477:<anonymous@418>",
+                "id": "test/historical-repair.test.ts:21829:<anonymous@441>",
                 "kind": "ArrowFunction",
-                "line": 418,
-                "name": "<anonymous@418>",
+                "line": 441,
+                "name": "<anonymous@441>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -22292,7 +22292,7 @@
           "column": 1,
           "file": "src/fungibility.ts",
           "hasBody": true,
-          "id": "src/fungibility.ts:4579:normalizeInventoryFungibilityScope",
+          "id": "src/fungibility.ts:4622:normalizeInventoryFungibilityScope",
           "kind": "FunctionDeclaration",
           "line": 133,
           "name": "normalizeInventoryFungibilityScope"
@@ -22305,7 +22305,7 @@
             "column": 1,
             "file": "src/fungibility.ts",
             "hasBody": true,
-            "id": "src/fungibility.ts:4579:normalizeInventoryFungibilityScope",
+            "id": "src/fungibility.ts:4622:normalizeInventoryFungibilityScope",
             "kind": "FunctionDeclaration",
             "line": 133,
             "name": "normalizeInventoryFungibilityScope"
@@ -22345,7 +22345,7 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:15979:planInventoryFungibilityAllocation",
+                "id": "src/fungibility.ts:16022:planInventoryFungibilityAllocation",
                 "kind": "FunctionDeclaration",
                 "line": 373,
                 "name": "planInventoryFungibilityAllocation",
@@ -22355,7 +22355,7 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:17608:planInventoryFungibilityAllocationWithHolds",
+                "id": "src/fungibility.ts:17651:planInventoryFungibilityAllocationWithHolds",
                 "kind": "FunctionDeclaration",
                 "line": 405,
                 "name": "planInventoryFungibilityAllocationWithHolds",
@@ -22365,7 +22365,7 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:4579:normalizeInventoryFungibilityScope",
+                "id": "src/fungibility.ts:4622:normalizeInventoryFungibilityScope",
                 "kind": "FunctionDeclaration",
                 "line": 133,
                 "name": "normalizeInventoryFungibilityScope",
@@ -22860,7 +22860,7 @@
           "column": 1,
           "file": "src/fungibility.ts",
           "hasBody": true,
-          "id": "src/fungibility.ts:15979:planInventoryFungibilityAllocation",
+          "id": "src/fungibility.ts:16022:planInventoryFungibilityAllocation",
           "kind": "FunctionDeclaration",
           "line": 373,
           "name": "planInventoryFungibilityAllocation"
@@ -22873,7 +22873,7 @@
             "column": 1,
             "file": "src/fungibility.ts",
             "hasBody": true,
-            "id": "src/fungibility.ts:15979:planInventoryFungibilityAllocation",
+            "id": "src/fungibility.ts:16022:planInventoryFungibilityAllocation",
             "kind": "FunctionDeclaration",
             "line": 373,
             "name": "planInventoryFungibilityAllocation"
@@ -22913,7 +22913,7 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:15979:planInventoryFungibilityAllocation",
+                "id": "src/fungibility.ts:16022:planInventoryFungibilityAllocation",
                 "kind": "FunctionDeclaration",
                 "line": 373,
                 "name": "planInventoryFungibilityAllocation",
@@ -22974,10 +22974,10 @@
                 "column": 95,
                 "file": "test/allocation.test.ts",
                 "hasBody": true,
-                "id": "test/allocation.test.ts:37679:<anonymous@769>",
+                "id": "test/allocation.test.ts:39030:<anonymous@797>",
                 "kind": "ArrowFunction",
-                "line": 769,
-                "name": "<anonymous@769>",
+                "line": 797,
+                "name": "<anonymous@797>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -23093,9 +23093,9 @@
           "column": 1,
           "file": "src/projection.ts",
           "hasBody": true,
-          "id": "src/projection.ts:98648:projectInventoryEvents",
+          "id": "src/projection.ts:98257:projectInventoryEvents",
           "kind": "FunctionDeclaration",
-          "line": 2332,
+          "line": 2318,
           "name": "projectInventoryEvents"
         }
       ],
@@ -23106,9 +23106,9 @@
             "column": 1,
             "file": "src/projection.ts",
             "hasBody": true,
-            "id": "src/projection.ts:98648:projectInventoryEvents",
+            "id": "src/projection.ts:98257:projectInventoryEvents",
             "kind": "FunctionDeclaration",
-            "line": 2332,
+            "line": 2318,
             "name": "projectInventoryEvents"
           },
           "witness": {
@@ -23146,9 +23146,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:98648:projectInventoryEvents",
+                "id": "src/projection.ts:98257:projectInventoryEvents",
                 "kind": "FunctionDeclaration",
-                "line": 2332,
+                "line": 2318,
                 "name": "projectInventoryEvents",
                 "reason": "resolved-call"
               }
@@ -24573,7 +24573,7 @@
           "column": 1,
           "file": "src/fungibility.ts",
           "hasBody": true,
-          "id": "src/fungibility.ts:7789:summarizeInventoryFungibility",
+          "id": "src/fungibility.ts:7832:summarizeInventoryFungibility",
           "kind": "FunctionDeclaration",
           "line": 204,
           "name": "summarizeInventoryFungibility"
@@ -24586,7 +24586,7 @@
             "column": 1,
             "file": "src/fungibility.ts",
             "hasBody": true,
-            "id": "src/fungibility.ts:7789:summarizeInventoryFungibility",
+            "id": "src/fungibility.ts:7832:summarizeInventoryFungibility",
             "kind": "FunctionDeclaration",
             "line": 204,
             "name": "summarizeInventoryFungibility"
@@ -24646,7 +24646,7 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:7789:summarizeInventoryFungibility",
+                "id": "src/fungibility.ts:7832:summarizeInventoryFungibility",
                 "kind": "FunctionDeclaration",
                 "line": 204,
                 "name": "summarizeInventoryFungibility",
@@ -24798,10 +24798,10 @@
                 "column": 95,
                 "file": "test/allocation.test.ts",
                 "hasBody": true,
-                "id": "test/allocation.test.ts:37679:<anonymous@769>",
+                "id": "test/allocation.test.ts:39030:<anonymous@797>",
                 "kind": "ArrowFunction",
-                "line": 769,
-                "name": "<anonymous@769>",
+                "line": 797,
+                "name": "<anonymous@797>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -24869,10 +24869,10 @@
                 "column": 92,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:20477:<anonymous@418>",
+                "id": "test/historical-repair.test.ts:21829:<anonymous@441>",
                 "kind": "ArrowFunction",
-                "line": 418,
-                "name": "<anonymous@418>",
+                "line": 441,
+                "name": "<anonymous@441>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -26258,10 +26258,10 @@
                 "column": 95,
                 "file": "test/allocation.test.ts",
                 "hasBody": true,
-                "id": "test/allocation.test.ts:37679:<anonymous@769>",
+                "id": "test/allocation.test.ts:39030:<anonymous@797>",
                 "kind": "ArrowFunction",
-                "line": 769,
-                "name": "<anonymous@769>",
+                "line": 797,
+                "name": "<anonymous@797>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -26653,10 +26653,10 @@
                 "column": 92,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:20477:<anonymous@418>",
+                "id": "test/historical-repair.test.ts:21829:<anonymous@441>",
                 "kind": "ArrowFunction",
-                "line": 418,
-                "name": "<anonymous@418>",
+                "line": 441,
+                "name": "<anonymous@441>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -26734,10 +26734,10 @@
                 "column": 95,
                 "file": "test/allocation.test.ts",
                 "hasBody": true,
-                "id": "test/allocation.test.ts:37679:<anonymous@769>",
+                "id": "test/allocation.test.ts:39030:<anonymous@797>",
                 "kind": "ArrowFunction",
-                "line": 769,
-                "name": "<anonymous@769>",
+                "line": 797,
+                "name": "<anonymous@797>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -26896,10 +26896,10 @@
                 "column": 95,
                 "file": "test/allocation.test.ts",
                 "hasBody": true,
-                "id": "test/allocation.test.ts:37679:<anonymous@769>",
+                "id": "test/allocation.test.ts:39030:<anonymous@797>",
                 "kind": "ArrowFunction",
-                "line": 769,
-                "name": "<anonymous@769>",
+                "line": 797,
+                "name": "<anonymous@797>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -27271,10 +27271,10 @@
                 "column": 95,
                 "file": "test/allocation.test.ts",
                 "hasBody": true,
-                "id": "test/allocation.test.ts:37679:<anonymous@769>",
+                "id": "test/allocation.test.ts:39030:<anonymous@797>",
                 "kind": "ArrowFunction",
-                "line": 769,
-                "name": "<anonymous@769>",
+                "line": 797,
+                "name": "<anonymous@797>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -27352,7 +27352,7 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:15979:planInventoryFungibilityAllocation",
+                "id": "src/fungibility.ts:16022:planInventoryFungibilityAllocation",
                 "kind": "FunctionDeclaration",
                 "line": 373,
                 "name": "planInventoryFungibilityAllocation",
@@ -27362,7 +27362,7 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:17608:planInventoryFungibilityAllocationWithHolds",
+                "id": "src/fungibility.ts:17651:planInventoryFungibilityAllocationWithHolds",
                 "kind": "FunctionDeclaration",
                 "line": 405,
                 "name": "planInventoryFungibilityAllocationWithHolds",
@@ -27575,10 +27575,10 @@
                 "column": 95,
                 "file": "test/allocation.test.ts",
                 "hasBody": true,
-                "id": "test/allocation.test.ts:37679:<anonymous@769>",
+                "id": "test/allocation.test.ts:39030:<anonymous@797>",
                 "kind": "ArrowFunction",
-                "line": 769,
-                "name": "<anonymous@769>",
+                "line": 797,
+                "name": "<anonymous@797>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -28082,10 +28082,10 @@
                 "column": 95,
                 "file": "test/allocation.test.ts",
                 "hasBody": true,
-                "id": "test/allocation.test.ts:37679:<anonymous@769>",
+                "id": "test/allocation.test.ts:39030:<anonymous@797>",
                 "kind": "ArrowFunction",
-                "line": 769,
-                "name": "<anonymous@769>",
+                "line": 797,
+                "name": "<anonymous@797>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -28153,10 +28153,10 @@
                 "column": 95,
                 "file": "test/allocation.test.ts",
                 "hasBody": true,
-                "id": "test/allocation.test.ts:37679:<anonymous@769>",
+                "id": "test/allocation.test.ts:39030:<anonymous@797>",
                 "kind": "ArrowFunction",
-                "line": 769,
-                "name": "<anonymous@769>",
+                "line": 797,
+                "name": "<anonymous@797>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -28985,10 +28985,10 @@
                 "column": 95,
                 "file": "test/allocation.test.ts",
                 "hasBody": true,
-                "id": "test/allocation.test.ts:37679:<anonymous@769>",
+                "id": "test/allocation.test.ts:39030:<anonymous@797>",
                 "kind": "ArrowFunction",
-                "line": 769,
-                "name": "<anonymous@769>",
+                "line": 797,
+                "name": "<anonymous@797>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -29076,7 +29076,7 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:15979:planInventoryFungibilityAllocation",
+                "id": "src/fungibility.ts:16022:planInventoryFungibilityAllocation",
                 "kind": "FunctionDeclaration",
                 "line": 373,
                 "name": "planInventoryFungibilityAllocation",
@@ -29086,7 +29086,7 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:17608:planInventoryFungibilityAllocationWithHolds",
+                "id": "src/fungibility.ts:17651:planInventoryFungibilityAllocationWithHolds",
                 "kind": "FunctionDeclaration",
                 "line": 405,
                 "name": "planInventoryFungibilityAllocationWithHolds",
@@ -29532,7 +29532,7 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:15979:planInventoryFungibilityAllocation",
+                "id": "src/fungibility.ts:16022:planInventoryFungibilityAllocation",
                 "kind": "FunctionDeclaration",
                 "line": 373,
                 "name": "planInventoryFungibilityAllocation",
@@ -29542,7 +29542,7 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:17608:planInventoryFungibilityAllocationWithHolds",
+                "id": "src/fungibility.ts:17651:planInventoryFungibilityAllocationWithHolds",
                 "kind": "FunctionDeclaration",
                 "line": 405,
                 "name": "planInventoryFungibilityAllocationWithHolds",
@@ -29570,7 +29570,7 @@
           "column": 1,
           "file": "src/fungibility.ts",
           "hasBody": true,
-          "id": "src/fungibility.ts:5018:inventoryFungibilityScopeIdentity",
+          "id": "src/fungibility.ts:5061:inventoryFungibilityScopeIdentity",
           "kind": "FunctionDeclaration",
           "line": 147,
           "name": "inventoryFungibilityScopeIdentity"
@@ -29583,7 +29583,7 @@
             "column": 1,
             "file": "src/fungibility.ts",
             "hasBody": true,
-            "id": "src/fungibility.ts:5018:inventoryFungibilityScopeIdentity",
+            "id": "src/fungibility.ts:5061:inventoryFungibilityScopeIdentity",
             "kind": "FunctionDeclaration",
             "line": 147,
             "name": "inventoryFungibilityScopeIdentity"
@@ -29653,7 +29653,7 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:5018:inventoryFungibilityScopeIdentity",
+                "id": "src/fungibility.ts:5061:inventoryFungibilityScopeIdentity",
                 "kind": "FunctionDeclaration",
                 "line": 147,
                 "name": "inventoryFungibilityScopeIdentity",
@@ -29724,7 +29724,7 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:15979:planInventoryFungibilityAllocation",
+                "id": "src/fungibility.ts:16022:planInventoryFungibilityAllocation",
                 "kind": "FunctionDeclaration",
                 "line": 373,
                 "name": "planInventoryFungibilityAllocation",
@@ -29734,7 +29734,7 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:17608:planInventoryFungibilityAllocationWithHolds",
+                "id": "src/fungibility.ts:17651:planInventoryFungibilityAllocationWithHolds",
                 "kind": "FunctionDeclaration",
                 "line": 405,
                 "name": "planInventoryFungibilityAllocationWithHolds",
@@ -30099,10 +30099,10 @@
                 "column": 95,
                 "file": "test/allocation.test.ts",
                 "hasBody": true,
-                "id": "test/allocation.test.ts:37679:<anonymous@769>",
+                "id": "test/allocation.test.ts:39030:<anonymous@797>",
                 "kind": "ArrowFunction",
-                "line": 769,
-                "name": "<anonymous@769>",
+                "line": 797,
+                "name": "<anonymous@797>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -31041,10 +31041,10 @@
                 "column": 95,
                 "file": "test/allocation.test.ts",
                 "hasBody": true,
-                "id": "test/allocation.test.ts:37679:<anonymous@769>",
+                "id": "test/allocation.test.ts:39030:<anonymous@797>",
                 "kind": "ArrowFunction",
-                "line": 769,
-                "name": "<anonymous@769>",
+                "line": 797,
+                "name": "<anonymous@797>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -31517,10 +31517,10 @@
                 "column": 92,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:20477:<anonymous@418>",
+                "id": "test/historical-repair.test.ts:21829:<anonymous@441>",
                 "kind": "ArrowFunction",
-                "line": 418,
-                "name": "<anonymous@418>",
+                "line": 441,
+                "name": "<anonymous@441>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -31555,7 +31555,7 @@
           "column": 1,
           "file": "src/fungibility.ts",
           "hasBody": true,
-          "id": "src/fungibility.ts:4579:normalizeInventoryFungibilityScope",
+          "id": "src/fungibility.ts:4622:normalizeInventoryFungibilityScope",
           "kind": "FunctionDeclaration",
           "line": 133,
           "name": "normalizeInventoryFungibilityScope"
@@ -31568,7 +31568,7 @@
             "column": 1,
             "file": "src/fungibility.ts",
             "hasBody": true,
-            "id": "src/fungibility.ts:4579:normalizeInventoryFungibilityScope",
+            "id": "src/fungibility.ts:4622:normalizeInventoryFungibilityScope",
             "kind": "FunctionDeclaration",
             "line": 133,
             "name": "normalizeInventoryFungibilityScope"
@@ -31608,7 +31608,7 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:15979:planInventoryFungibilityAllocation",
+                "id": "src/fungibility.ts:16022:planInventoryFungibilityAllocation",
                 "kind": "FunctionDeclaration",
                 "line": 373,
                 "name": "planInventoryFungibilityAllocation",
@@ -31618,7 +31618,7 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:17608:planInventoryFungibilityAllocationWithHolds",
+                "id": "src/fungibility.ts:17651:planInventoryFungibilityAllocationWithHolds",
                 "kind": "FunctionDeclaration",
                 "line": 405,
                 "name": "planInventoryFungibilityAllocationWithHolds",
@@ -31628,7 +31628,7 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:4579:normalizeInventoryFungibilityScope",
+                "id": "src/fungibility.ts:4622:normalizeInventoryFungibilityScope",
                 "kind": "FunctionDeclaration",
                 "line": 133,
                 "name": "normalizeInventoryFungibilityScope",
@@ -31839,7 +31839,7 @@
           "column": 1,
           "file": "src/fungibility.ts",
           "hasBody": true,
-          "id": "src/fungibility.ts:15979:planInventoryFungibilityAllocation",
+          "id": "src/fungibility.ts:16022:planInventoryFungibilityAllocation",
           "kind": "FunctionDeclaration",
           "line": 373,
           "name": "planInventoryFungibilityAllocation"
@@ -31852,7 +31852,7 @@
             "column": 1,
             "file": "src/fungibility.ts",
             "hasBody": true,
-            "id": "src/fungibility.ts:15979:planInventoryFungibilityAllocation",
+            "id": "src/fungibility.ts:16022:planInventoryFungibilityAllocation",
             "kind": "FunctionDeclaration",
             "line": 373,
             "name": "planInventoryFungibilityAllocation"
@@ -31892,7 +31892,7 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:15979:planInventoryFungibilityAllocation",
+                "id": "src/fungibility.ts:16022:planInventoryFungibilityAllocation",
                 "kind": "FunctionDeclaration",
                 "line": 373,
                 "name": "planInventoryFungibilityAllocation",
@@ -31953,10 +31953,10 @@
                 "column": 95,
                 "file": "test/allocation.test.ts",
                 "hasBody": true,
-                "id": "test/allocation.test.ts:37679:<anonymous@769>",
+                "id": "test/allocation.test.ts:39030:<anonymous@797>",
                 "kind": "ArrowFunction",
-                "line": 769,
-                "name": "<anonymous@769>",
+                "line": 797,
+                "name": "<anonymous@797>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -33390,7 +33390,7 @@
           "column": 1,
           "file": "src/fungibility.ts",
           "hasBody": true,
-          "id": "src/fungibility.ts:7789:summarizeInventoryFungibility",
+          "id": "src/fungibility.ts:7832:summarizeInventoryFungibility",
           "kind": "FunctionDeclaration",
           "line": 204,
           "name": "summarizeInventoryFungibility"
@@ -33403,7 +33403,7 @@
             "column": 1,
             "file": "src/fungibility.ts",
             "hasBody": true,
-            "id": "src/fungibility.ts:7789:summarizeInventoryFungibility",
+            "id": "src/fungibility.ts:7832:summarizeInventoryFungibility",
             "kind": "FunctionDeclaration",
             "line": 204,
             "name": "summarizeInventoryFungibility"
@@ -33463,7 +33463,7 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:7789:summarizeInventoryFungibility",
+                "id": "src/fungibility.ts:7832:summarizeInventoryFungibility",
                 "kind": "FunctionDeclaration",
                 "line": 204,
                 "name": "summarizeInventoryFungibility",
@@ -33615,10 +33615,10 @@
                 "column": 95,
                 "file": "test/allocation.test.ts",
                 "hasBody": true,
-                "id": "test/allocation.test.ts:37679:<anonymous@769>",
+                "id": "test/allocation.test.ts:39030:<anonymous@797>",
                 "kind": "ArrowFunction",
-                "line": 769,
-                "name": "<anonymous@769>",
+                "line": 797,
+                "name": "<anonymous@797>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -33686,10 +33686,10 @@
                 "column": 92,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:20477:<anonymous@418>",
+                "id": "test/historical-repair.test.ts:21829:<anonymous@441>",
                 "kind": "ArrowFunction",
-                "line": 418,
-                "name": "<anonymous@418>",
+                "line": 441,
+                "name": "<anonymous@441>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -33805,9 +33805,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:36043:InMemoryInventoryDurableStorage",
+          "id": "src/storage.ts:36128:InMemoryInventoryDurableStorage",
           "kind": "Constructor",
-          "line": 747,
+          "line": 748,
           "name": "InMemoryInventoryDurableStorage"
         }
       ],
@@ -33818,9 +33818,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:36043:InMemoryInventoryDurableStorage",
+            "id": "src/storage.ts:36128:InMemoryInventoryDurableStorage",
             "kind": "Constructor",
-            "line": 747,
+            "line": 748,
             "name": "InMemoryInventoryDurableStorage"
           },
           "witness": {
@@ -33848,9 +33848,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:36043:InMemoryInventoryDurableStorage",
+                "id": "src/storage.ts:36128:InMemoryInventoryDurableStorage",
                 "kind": "Constructor",
-                "line": 747,
+                "line": 748,
                 "name": "InMemoryInventoryDurableStorage",
                 "reason": "resolved-call"
               }
@@ -34071,10 +34071,10 @@
                 "column": 92,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:20477:<anonymous@418>",
+                "id": "test/historical-repair.test.ts:21829:<anonymous@441>",
                 "kind": "ArrowFunction",
-                "line": 418,
-                "name": "<anonymous@418>",
+                "line": 441,
+                "name": "<anonymous@441>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -34109,9 +34109,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:24411:InventoryApplyingOperationConflictError",
+          "id": "src/storage.ts:24496:InventoryApplyingOperationConflictError",
           "kind": "Constructor",
-          "line": 519,
+          "line": 520,
           "name": "InventoryApplyingOperationConflictError"
         }
       ],
@@ -34122,9 +34122,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:24411:InventoryApplyingOperationConflictError",
+            "id": "src/storage.ts:24496:InventoryApplyingOperationConflictError",
             "kind": "Constructor",
-            "line": 519,
+            "line": 520,
             "name": "InventoryApplyingOperationConflictError"
           },
           "witness": {
@@ -34152,9 +34152,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:42789:commitSegmentedStockEvent",
+                "id": "src/storage.ts:42874:commitSegmentedStockEvent",
                 "kind": "MethodDeclaration",
-                "line": 883,
+                "line": 884,
                 "name": "commitSegmentedStockEvent",
                 "reason": "resolved-call"
               },
@@ -34162,9 +34162,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:100861:runStorageMutationAtomically",
+                "id": "src/storage.ts:100553:runStorageMutationAtomically",
                 "kind": "MethodDeclaration",
-                "line": 2352,
+                "line": 2340,
                 "name": "runStorageMutationAtomically",
                 "reason": "resolved-call"
               },
@@ -34172,9 +34172,9 @@
                 "column": 28,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:45342:beginOperation",
+                "id": "src/storage.ts:45427:beginOperation",
                 "kind": "ArrowFunction",
-                "line": 939,
+                "line": 940,
                 "name": "beginOperation",
                 "reason": "callback-dispatch"
               },
@@ -34182,9 +34182,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:45602:beginMigrationManifestUnlocked",
+                "id": "src/storage.ts:45687:beginMigrationManifestUnlocked",
                 "kind": "MethodDeclaration",
-                "line": 945,
+                "line": 946,
                 "name": "beginMigrationManifestUnlocked",
                 "reason": "resolved-call"
               },
@@ -34192,9 +34192,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:24411:InventoryApplyingOperationConflictError",
+                "id": "src/storage.ts:24496:InventoryApplyingOperationConflictError",
                 "kind": "Constructor",
-                "line": 519,
+                "line": 520,
                 "name": "InventoryApplyingOperationConflictError",
                 "reason": "resolved-call"
               }
@@ -34334,10 +34334,10 @@
                 "column": 92,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:20477:<anonymous@418>",
+                "id": "test/historical-repair.test.ts:21829:<anonymous@441>",
                 "kind": "ArrowFunction",
-                "line": 418,
-                "name": "<anonymous@418>",
+                "line": 441,
+                "name": "<anonymous@441>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -34382,9 +34382,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:23752:InventoryWorldRevisionConflictError",
+          "id": "src/storage.ts:23837:InventoryWorldRevisionConflictError",
           "kind": "Constructor",
-          "line": 503,
+          "line": 504,
           "name": "InventoryWorldRevisionConflictError"
         }
       ],
@@ -34395,9 +34395,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:23752:InventoryWorldRevisionConflictError",
+            "id": "src/storage.ts:23837:InventoryWorldRevisionConflictError",
             "kind": "Constructor",
-            "line": 503,
+            "line": 504,
             "name": "InventoryWorldRevisionConflictError"
           },
           "witness": {
@@ -34425,9 +34425,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:42789:commitSegmentedStockEvent",
+                "id": "src/storage.ts:42874:commitSegmentedStockEvent",
                 "kind": "MethodDeclaration",
-                "line": 883,
+                "line": 884,
                 "name": "commitSegmentedStockEvent",
                 "reason": "resolved-call"
               },
@@ -34435,9 +34435,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:100861:runStorageMutationAtomically",
+                "id": "src/storage.ts:100553:runStorageMutationAtomically",
                 "kind": "MethodDeclaration",
-                "line": 2352,
+                "line": 2340,
                 "name": "runStorageMutationAtomically",
                 "reason": "resolved-call"
               },
@@ -34445,9 +34445,9 @@
                 "column": 28,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:45342:beginOperation",
+                "id": "src/storage.ts:45427:beginOperation",
                 "kind": "ArrowFunction",
-                "line": 939,
+                "line": 940,
                 "name": "beginOperation",
                 "reason": "callback-dispatch"
               },
@@ -34455,9 +34455,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:45602:beginMigrationManifestUnlocked",
+                "id": "src/storage.ts:45687:beginMigrationManifestUnlocked",
                 "kind": "MethodDeclaration",
-                "line": 945,
+                "line": 946,
                 "name": "beginMigrationManifestUnlocked",
                 "reason": "resolved-call"
               },
@@ -34465,9 +34465,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:23752:InventoryWorldRevisionConflictError",
+                "id": "src/storage.ts:23837:InventoryWorldRevisionConflictError",
                 "kind": "Constructor",
-                "line": 503,
+                "line": 504,
                 "name": "InventoryWorldRevisionConflictError",
                 "reason": "resolved-call"
               }
@@ -34526,9 +34526,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:42789:commitSegmentedStockEvent",
+                "id": "src/storage.ts:42874:commitSegmentedStockEvent",
                 "kind": "MethodDeclaration",
-                "line": 883,
+                "line": 884,
                 "name": "commitSegmentedStockEvent",
                 "reason": "resolved-call"
               },
@@ -34536,9 +34536,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:100861:runStorageMutationAtomically",
+                "id": "src/storage.ts:100553:runStorageMutationAtomically",
                 "kind": "MethodDeclaration",
-                "line": 2352,
+                "line": 2340,
                 "name": "runStorageMutationAtomically",
                 "reason": "resolved-call"
               },
@@ -34546,9 +34546,9 @@
                 "column": 28,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:57665:beginOperation",
+                "id": "src/storage.ts:57750:beginOperation",
                 "kind": "ArrowFunction",
-                "line": 1267,
+                "line": 1268,
                 "name": "beginOperation",
                 "reason": "callback-dispatch"
               },
@@ -34556,9 +34556,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:57914:beginUnlocked",
+                "id": "src/storage.ts:57999:beginUnlocked",
                 "kind": "MethodDeclaration",
-                "line": 1273,
+                "line": 1274,
                 "name": "beginUnlocked",
                 "reason": "resolved-call"
               },
@@ -34566,9 +34566,9 @@
                 "column": 1,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:112132:validateInventoryDurablePlanAgainstBase",
+                "id": "src/storage.ts:111824:validateInventoryDurablePlanAgainstBase",
                 "kind": "FunctionDeclaration",
-                "line": 2647,
+                "line": 2635,
                 "name": "validateInventoryDurablePlanAgainstBase",
                 "reason": "resolved-call"
               },
@@ -34637,9 +34637,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:42789:commitSegmentedStockEvent",
+                "id": "src/storage.ts:42874:commitSegmentedStockEvent",
                 "kind": "MethodDeclaration",
-                "line": 883,
+                "line": 884,
                 "name": "commitSegmentedStockEvent",
                 "reason": "resolved-call"
               },
@@ -34647,9 +34647,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:100861:runStorageMutationAtomically",
+                "id": "src/storage.ts:100553:runStorageMutationAtomically",
                 "kind": "MethodDeclaration",
-                "line": 2352,
+                "line": 2340,
                 "name": "runStorageMutationAtomically",
                 "reason": "resolved-call"
               },
@@ -34657,9 +34657,9 @@
                 "column": 28,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:57665:beginOperation",
+                "id": "src/storage.ts:57750:beginOperation",
                 "kind": "ArrowFunction",
-                "line": 1267,
+                "line": 1268,
                 "name": "beginOperation",
                 "reason": "callback-dispatch"
               },
@@ -34667,9 +34667,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:57914:beginUnlocked",
+                "id": "src/storage.ts:57999:beginUnlocked",
                 "kind": "MethodDeclaration",
-                "line": 1273,
+                "line": 1274,
                 "name": "beginUnlocked",
                 "reason": "resolved-call"
               },
@@ -34677,9 +34677,9 @@
                 "column": 1,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:112132:validateInventoryDurablePlanAgainstBase",
+                "id": "src/storage.ts:111824:validateInventoryDurablePlanAgainstBase",
                 "kind": "FunctionDeclaration",
-                "line": 2647,
+                "line": 2635,
                 "name": "validateInventoryDurablePlanAgainstBase",
                 "reason": "resolved-call"
               },
@@ -34766,9 +34766,9 @@
           "column": 1,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:107501:createInMemoryInventoryDurableStorage",
+          "id": "src/storage.ts:107193:createInMemoryInventoryDurableStorage",
           "kind": "FunctionDeclaration",
-          "line": 2512,
+          "line": 2500,
           "name": "createInMemoryInventoryDurableStorage"
         }
       ],
@@ -34779,9 +34779,9 @@
             "column": 1,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:107501:createInMemoryInventoryDurableStorage",
+            "id": "src/storage.ts:107193:createInMemoryInventoryDurableStorage",
             "kind": "FunctionDeclaration",
-            "line": 2512,
+            "line": 2500,
             "name": "createInMemoryInventoryDurableStorage"
           },
           "witness": {
@@ -34809,9 +34809,9 @@
                 "column": 1,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:107501:createInMemoryInventoryDurableStorage",
+                "id": "src/storage.ts:107193:createInMemoryInventoryDurableStorage",
                 "kind": "FunctionDeclaration",
-                "line": 2512,
+                "line": 2500,
                 "name": "createInMemoryInventoryDurableStorage",
                 "reason": "resolved-call"
               }
@@ -35012,10 +35012,10 @@
                 "column": 92,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:20477:<anonymous@418>",
+                "id": "test/historical-repair.test.ts:21829:<anonymous@441>",
                 "kind": "ArrowFunction",
-                "line": 418,
-                "name": "<anonymous@418>",
+                "line": 441,
+                "name": "<anonymous@441>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -35679,9 +35679,9 @@
           "column": 1,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:31297:inventoryStorageSupportsEventQuery",
+          "id": "src/storage.ts:31382:inventoryStorageSupportsEventQuery",
           "kind": "FunctionDeclaration",
-          "line": 655,
+          "line": 656,
           "name": "inventoryStorageSupportsEventQuery"
         }
       ],
@@ -35692,9 +35692,9 @@
             "column": 1,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:31297:inventoryStorageSupportsEventQuery",
+            "id": "src/storage.ts:31382:inventoryStorageSupportsEventQuery",
             "kind": "FunctionDeclaration",
-            "line": 655,
+            "line": 656,
             "name": "inventoryStorageSupportsEventQuery"
           },
           "witness": {
@@ -35742,9 +35742,9 @@
                 "column": 1,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:31297:inventoryStorageSupportsEventQuery",
+                "id": "src/storage.ts:31382:inventoryStorageSupportsEventQuery",
                 "kind": "FunctionDeclaration",
-                "line": 655,
+                "line": 656,
                 "name": "inventoryStorageSupportsEventQuery",
                 "reason": "resolved-call"
               }
@@ -35760,9 +35760,9 @@
           "column": 1,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:26639:inventoryStorageSupportsSegmentedPlacement",
+          "id": "src/storage.ts:26724:inventoryStorageSupportsSegmentedPlacement",
           "kind": "FunctionDeclaration",
-          "line": 563,
+          "line": 564,
           "name": "inventoryStorageSupportsSegmentedPlacement"
         }
       ],
@@ -35773,9 +35773,9 @@
             "column": 1,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:26639:inventoryStorageSupportsSegmentedPlacement",
+            "id": "src/storage.ts:26724:inventoryStorageSupportsSegmentedPlacement",
             "kind": "FunctionDeclaration",
-            "line": 563,
+            "line": 564,
             "name": "inventoryStorageSupportsSegmentedPlacement"
           },
           "witness": {
@@ -35823,9 +35823,9 @@
                 "column": 1,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:26639:inventoryStorageSupportsSegmentedPlacement",
+                "id": "src/storage.ts:26724:inventoryStorageSupportsSegmentedPlacement",
                 "kind": "FunctionDeclaration",
-                "line": 563,
+                "line": 564,
                 "name": "inventoryStorageSupportsSegmentedPlacement",
                 "reason": "resolved-call"
               }
@@ -36023,9 +36023,9 @@
           "column": 1,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:30437:inventoryStorageSupportsSegmentedStockPlanning",
+          "id": "src/storage.ts:30522:inventoryStorageSupportsSegmentedStockPlanning",
           "kind": "FunctionDeclaration",
-          "line": 638,
+          "line": 639,
           "name": "inventoryStorageSupportsSegmentedStockPlanning"
         }
       ],
@@ -36036,9 +36036,9 @@
             "column": 1,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:30437:inventoryStorageSupportsSegmentedStockPlanning",
+            "id": "src/storage.ts:30522:inventoryStorageSupportsSegmentedStockPlanning",
             "kind": "FunctionDeclaration",
-            "line": 638,
+            "line": 639,
             "name": "inventoryStorageSupportsSegmentedStockPlanning"
           },
           "witness": {
@@ -36096,9 +36096,9 @@
                 "column": 1,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:30437:inventoryStorageSupportsSegmentedStockPlanning",
+                "id": "src/storage.ts:30522:inventoryStorageSupportsSegmentedStockPlanning",
                 "kind": "FunctionDeclaration",
-                "line": 638,
+                "line": 639,
                 "name": "inventoryStorageSupportsSegmentedStockPlanning",
                 "reason": "resolved-call"
               }
@@ -36185,9 +36185,9 @@
           "column": 1,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:108586:materializeInventoryDurableMigrationWorld",
+          "id": "src/storage.ts:108278:materializeInventoryDurableMigrationWorld",
           "kind": "FunctionDeclaration",
-          "line": 2541,
+          "line": 2529,
           "name": "materializeInventoryDurableMigrationWorld"
         }
       ],
@@ -36198,9 +36198,9 @@
             "column": 1,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:108586:materializeInventoryDurableMigrationWorld",
+            "id": "src/storage.ts:108278:materializeInventoryDurableMigrationWorld",
             "kind": "FunctionDeclaration",
-            "line": 2541,
+            "line": 2529,
             "name": "materializeInventoryDurableMigrationWorld"
           },
           "witness": {
@@ -36258,9 +36258,9 @@
                 "column": 1,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:108586:materializeInventoryDurableMigrationWorld",
+                "id": "src/storage.ts:108278:materializeInventoryDurableMigrationWorld",
                 "kind": "FunctionDeclaration",
-                "line": 2541,
+                "line": 2529,
                 "name": "materializeInventoryDurableMigrationWorld",
                 "reason": "resolved-call"
               }
@@ -36276,9 +36276,9 @@
           "column": 1,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:108030:materializeInventoryDurableOperationWorld",
+          "id": "src/storage.ts:107722:materializeInventoryDurableOperationWorld",
           "kind": "FunctionDeclaration",
-          "line": 2526,
+          "line": 2514,
           "name": "materializeInventoryDurableOperationWorld"
         }
       ],
@@ -36289,9 +36289,9 @@
             "column": 1,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:108030:materializeInventoryDurableOperationWorld",
+            "id": "src/storage.ts:107722:materializeInventoryDurableOperationWorld",
             "kind": "FunctionDeclaration",
-            "line": 2526,
+            "line": 2514,
             "name": "materializeInventoryDurableOperationWorld"
           },
           "witness": {
@@ -36349,9 +36349,9 @@
                 "column": 1,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:108030:materializeInventoryDurableOperationWorld",
+                "id": "src/storage.ts:107722:materializeInventoryDurableOperationWorld",
                 "kind": "FunctionDeclaration",
-                "line": 2526,
+                "line": 2514,
                 "name": "materializeInventoryDurableOperationWorld",
                 "reason": "resolved-call"
               }
@@ -36661,9 +36661,9 @@
           "column": 1,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:107784:validateInventoryDurableOperationBeginInput",
+          "id": "src/storage.ts:107476:validateInventoryDurableOperationBeginInput",
           "kind": "FunctionDeclaration",
-          "line": 2519,
+          "line": 2507,
           "name": "validateInventoryDurableOperationBeginInput"
         }
       ],
@@ -36674,9 +36674,9 @@
             "column": 1,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:107784:validateInventoryDurableOperationBeginInput",
+            "id": "src/storage.ts:107476:validateInventoryDurableOperationBeginInput",
             "kind": "FunctionDeclaration",
-            "line": 2519,
+            "line": 2507,
             "name": "validateInventoryDurableOperationBeginInput"
           },
           "witness": {
@@ -36734,9 +36734,9 @@
                 "column": 1,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:107784:validateInventoryDurableOperationBeginInput",
+                "id": "src/storage.ts:107476:validateInventoryDurableOperationBeginInput",
                 "kind": "FunctionDeclaration",
-                "line": 2519,
+                "line": 2507,
                 "name": "validateInventoryDurableOperationBeginInput",
                 "reason": "resolved-call"
               }
@@ -36752,9 +36752,9 @@
           "column": 1,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:108337:validateInventoryMigrationManifestBeginInput",
+          "id": "src/storage.ts:108029:validateInventoryMigrationManifestBeginInput",
           "kind": "FunctionDeclaration",
-          "line": 2534,
+          "line": 2522,
           "name": "validateInventoryMigrationManifestBeginInput"
         }
       ],
@@ -36765,9 +36765,9 @@
             "column": 1,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:108337:validateInventoryMigrationManifestBeginInput",
+            "id": "src/storage.ts:108029:validateInventoryMigrationManifestBeginInput",
             "kind": "FunctionDeclaration",
-            "line": 2534,
+            "line": 2522,
             "name": "validateInventoryMigrationManifestBeginInput"
           },
           "witness": {
@@ -36825,9 +36825,9 @@
                 "column": 1,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:108337:validateInventoryMigrationManifestBeginInput",
+                "id": "src/storage.ts:108029:validateInventoryMigrationManifestBeginInput",
                 "kind": "FunctionDeclaration",
-                "line": 2534,
+                "line": 2522,
                 "name": "validateInventoryMigrationManifestBeginInput",
                 "reason": "resolved-call"
               }
@@ -45520,13 +45520,13 @@
                 "reason": "external-callback-dispatch"
               },
               {
-                "column": 103,
+                "column": 79,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:3411:<anonymous@72>",
+                "id": "test/historical-repair.test.ts:3524:<anonymous@76>",
                 "kind": "ArrowFunction",
-                "line": 72,
-                "name": "<anonymous@72>",
+                "line": 76,
+                "name": "<anonymous@76>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -46313,10 +46313,10 @@
                 "column": 95,
                 "file": "test/allocation.test.ts",
                 "hasBody": true,
-                "id": "test/allocation.test.ts:37679:<anonymous@769>",
+                "id": "test/allocation.test.ts:39030:<anonymous@797>",
                 "kind": "ArrowFunction",
-                "line": 769,
-                "name": "<anonymous@769>",
+                "line": 797,
+                "name": "<anonymous@797>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -47880,9 +47880,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:98977:abort",
+          "id": "src/storage.ts:98669:abort",
           "kind": "MethodDeclaration",
-          "line": 2304,
+          "line": 2292,
           "name": "abort"
         }
       ],
@@ -47893,9 +47893,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:98977:abort",
+            "id": "src/storage.ts:98669:abort",
             "kind": "MethodDeclaration",
-            "line": 2304,
+            "line": 2292,
             "name": "abort"
           },
           "witness": {
@@ -47943,9 +47943,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": false,
-                "id": "src/storage.ts:23324:abort",
+                "id": "src/storage.ts:23409:abort",
                 "kind": "MethodSignature",
-                "line": 492,
+                "line": 493,
                 "name": "abort",
                 "reason": "resolved-call"
               },
@@ -47953,9 +47953,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:98977:abort",
+                "id": "src/storage.ts:98669:abort",
                 "kind": "MethodDeclaration",
-                "line": 2304,
+                "line": 2292,
                 "name": "abort",
                 "reason": "interface-to-implementation"
               }
@@ -47971,9 +47971,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:54097:abortMigrationManifest",
+          "id": "src/storage.ts:54182:abortMigrationManifest",
           "kind": "MethodDeclaration",
-          "line": 1170,
+          "line": 1171,
           "name": "abortMigrationManifest"
         }
       ],
@@ -47984,9 +47984,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:54097:abortMigrationManifest",
+            "id": "src/storage.ts:54182:abortMigrationManifest",
             "kind": "MethodDeclaration",
-            "line": 1170,
+            "line": 1171,
             "name": "abortMigrationManifest"
           },
           "witness": {
@@ -48034,9 +48034,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": false,
-                "id": "src/storage.ts:22379:abortMigrationManifest",
+                "id": "src/storage.ts:22464:abortMigrationManifest",
                 "kind": "MethodSignature",
-                "line": 476,
+                "line": 477,
                 "name": "abortMigrationManifest",
                 "reason": "resolved-call"
               },
@@ -48044,9 +48044,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:54097:abortMigrationManifest",
+                "id": "src/storage.ts:54182:abortMigrationManifest",
                 "kind": "MethodDeclaration",
-                "line": 1170,
+                "line": 1171,
                 "name": "abortMigrationManifest",
                 "reason": "interface-to-implementation"
               }
@@ -48062,9 +48062,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:57419:begin",
+          "id": "src/storage.ts:57504:begin",
           "kind": "MethodDeclaration",
-          "line": 1263,
+          "line": 1264,
           "name": "begin"
         }
       ],
@@ -48075,9 +48075,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:57419:begin",
+            "id": "src/storage.ts:57504:begin",
             "kind": "MethodDeclaration",
-            "line": 1263,
+            "line": 1264,
             "name": "begin"
           },
           "witness": {
@@ -48115,9 +48115,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:57419:begin",
+                "id": "src/storage.ts:57504:begin",
                 "kind": "MethodDeclaration",
-                "line": 1263,
+                "line": 1264,
                 "name": "begin",
                 "reason": "resolved-call"
               }
@@ -48133,9 +48133,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:45077:beginMigrationManifest",
+          "id": "src/storage.ts:45162:beginMigrationManifest",
           "kind": "MethodDeclaration",
-          "line": 935,
+          "line": 936,
           "name": "beginMigrationManifest"
         }
       ],
@@ -48146,9 +48146,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:45077:beginMigrationManifest",
+            "id": "src/storage.ts:45162:beginMigrationManifest",
             "kind": "MethodDeclaration",
-            "line": 935,
+            "line": 936,
             "name": "beginMigrationManifest"
           },
           "witness": {
@@ -48196,9 +48196,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": false,
-                "id": "src/storage.ts:21821:beginMigrationManifest",
+                "id": "src/storage.ts:21906:beginMigrationManifest",
                 "kind": "MethodSignature",
-                "line": 466,
+                "line": 467,
                 "name": "beginMigrationManifest",
                 "reason": "resolved-call"
               },
@@ -48206,9 +48206,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:45077:beginMigrationManifest",
+                "id": "src/storage.ts:45162:beginMigrationManifest",
                 "kind": "MethodDeclaration",
-                "line": 935,
+                "line": 936,
                 "name": "beginMigrationManifest",
                 "reason": "interface-to-implementation"
               }
@@ -48224,9 +48224,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:66828:complete",
+          "id": "src/storage.ts:66913:complete",
           "kind": "MethodDeclaration",
-          "line": 1487,
+          "line": 1488,
           "name": "complete"
         }
       ],
@@ -48237,9 +48237,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:66828:complete",
+            "id": "src/storage.ts:66913:complete",
             "kind": "MethodDeclaration",
-            "line": 1487,
+            "line": 1488,
             "name": "complete"
           },
           "witness": {
@@ -48277,9 +48277,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:66828:complete",
+                "id": "src/storage.ts:66913:complete",
                 "kind": "MethodDeclaration",
-                "line": 1487,
+                "line": 1488,
                 "name": "complete",
                 "reason": "resolved-call"
               }
@@ -48295,9 +48295,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:49685:completeMigrationManifest",
+          "id": "src/storage.ts:49770:completeMigrationManifest",
           "kind": "MethodDeclaration",
-          "line": 1056,
+          "line": 1057,
           "name": "completeMigrationManifest"
         }
       ],
@@ -48308,9 +48308,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:49685:completeMigrationManifest",
+            "id": "src/storage.ts:49770:completeMigrationManifest",
             "kind": "MethodDeclaration",
-            "line": 1056,
+            "line": 1057,
             "name": "completeMigrationManifest"
           },
           "witness": {
@@ -48358,9 +48358,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": false,
-                "id": "src/storage.ts:22203:completeMigrationManifest",
+                "id": "src/storage.ts:22288:completeMigrationManifest",
                 "kind": "MethodSignature",
-                "line": 472,
+                "line": 473,
                 "name": "completeMigrationManifest",
                 "reason": "resolved-call"
               },
@@ -48368,9 +48368,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:49685:completeMigrationManifest",
+                "id": "src/storage.ts:49770:completeMigrationManifest",
                 "kind": "MethodDeclaration",
-                "line": 1056,
+                "line": 1057,
                 "name": "completeMigrationManifest",
                 "reason": "interface-to-implementation"
               }
@@ -48386,9 +48386,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:56763:listApplyingMigrationManifests",
+          "id": "src/storage.ts:56848:listApplyingMigrationManifests",
           "kind": "MethodDeclaration",
-          "line": 1246,
+          "line": 1247,
           "name": "listApplyingMigrationManifests"
         }
       ],
@@ -48399,9 +48399,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:56763:listApplyingMigrationManifests",
+            "id": "src/storage.ts:56848:listApplyingMigrationManifests",
             "kind": "MethodDeclaration",
-            "line": 1246,
+            "line": 1247,
             "name": "listApplyingMigrationManifests"
           },
           "witness": {
@@ -48439,9 +48439,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:56763:listApplyingMigrationManifests",
+                "id": "src/storage.ts:56848:listApplyingMigrationManifests",
                 "kind": "MethodDeclaration",
-                "line": 1246,
+                "line": 1247,
                 "name": "listApplyingMigrationManifests",
                 "reason": "resolved-call"
               }
@@ -48457,9 +48457,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:56146:listApplyingOperations",
+          "id": "src/storage.ts:56231:listApplyingOperations",
           "kind": "MethodDeclaration",
-          "line": 1229,
+          "line": 1230,
           "name": "listApplyingOperations"
         }
       ],
@@ -48470,9 +48470,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:56146:listApplyingOperations",
+            "id": "src/storage.ts:56231:listApplyingOperations",
             "kind": "MethodDeclaration",
-            "line": 1229,
+            "line": 1230,
             "name": "listApplyingOperations"
           },
           "witness": {
@@ -48510,9 +48510,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:56146:listApplyingOperations",
+                "id": "src/storage.ts:56231:listApplyingOperations",
                 "kind": "MethodDeclaration",
-                "line": 1229,
+                "line": 1230,
                 "name": "listApplyingOperations",
                 "reason": "resolved-call"
               }
@@ -48528,9 +48528,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:44737:readMigrationManifest",
+          "id": "src/storage.ts:44822:readMigrationManifest",
           "kind": "MethodDeclaration",
-          "line": 927,
+          "line": 928,
           "name": "readMigrationManifest"
         }
       ],
@@ -48541,9 +48541,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:44737:readMigrationManifest",
+            "id": "src/storage.ts:44822:readMigrationManifest",
             "kind": "MethodDeclaration",
-            "line": 927,
+            "line": 928,
             "name": "readMigrationManifest"
           },
           "witness": {
@@ -48581,9 +48581,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:44737:readMigrationManifest",
+                "id": "src/storage.ts:44822:readMigrationManifest",
                 "kind": "MethodDeclaration",
-                "line": 927,
+                "line": 928,
                 "name": "readMigrationManifest",
                 "reason": "resolved-call"
               }
@@ -48599,9 +48599,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:44135:readOperation",
+          "id": "src/storage.ts:44220:readOperation",
           "kind": "MethodDeclaration",
-          "line": 914,
+          "line": 915,
           "name": "readOperation"
         }
       ],
@@ -48612,9 +48612,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:44135:readOperation",
+            "id": "src/storage.ts:44220:readOperation",
             "kind": "MethodDeclaration",
-            "line": 914,
+            "line": 915,
             "name": "readOperation"
           },
           "witness": {
@@ -48642,9 +48642,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:44135:readOperation",
+                "id": "src/storage.ts:44220:readOperation",
                 "kind": "MethodDeclaration",
-                "line": 914,
+                "line": 915,
                 "name": "readOperation",
                 "reason": "resolved-call"
               }
@@ -48660,9 +48660,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:43927:readWorld",
+          "id": "src/storage.ts:44012:readWorld",
           "kind": "MethodDeclaration",
-          "line": 908,
+          "line": 909,
           "name": "readWorld"
         }
       ],
@@ -48673,9 +48673,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:43927:readWorld",
+            "id": "src/storage.ts:44012:readWorld",
             "kind": "MethodDeclaration",
-            "line": 908,
+            "line": 909,
             "name": "readWorld"
           },
           "witness": {
@@ -48703,9 +48703,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:43927:readWorld",
+                "id": "src/storage.ts:44012:readWorld",
                 "kind": "MethodDeclaration",
-                "line": 908,
+                "line": 909,
                 "name": "readWorld",
                 "reason": "resolved-call"
               }
@@ -48721,9 +48721,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:64582:writeCounts",
+          "id": "src/storage.ts:64667:writeCounts",
           "kind": "MethodDeclaration",
-          "line": 1443,
+          "line": 1444,
           "name": "writeCounts"
         }
       ],
@@ -48734,9 +48734,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:64582:writeCounts",
+            "id": "src/storage.ts:64667:writeCounts",
             "kind": "MethodDeclaration",
-            "line": 1443,
+            "line": 1444,
             "name": "writeCounts"
           },
           "witness": {
@@ -48784,9 +48784,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": false,
-                "id": "src/storage.ts:22910:writeCounts",
+                "id": "src/storage.ts:22995:writeCounts",
                 "kind": "MethodSignature",
-                "line": 486,
+                "line": 487,
                 "name": "writeCounts",
                 "reason": "resolved-call"
               },
@@ -48794,9 +48794,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:64582:writeCounts",
+                "id": "src/storage.ts:64667:writeCounts",
                 "kind": "MethodDeclaration",
-                "line": 1443,
+                "line": 1444,
                 "name": "writeCounts",
                 "reason": "interface-to-implementation"
               }
@@ -48812,9 +48812,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:60756:writeEvent",
+          "id": "src/storage.ts:60841:writeEvent",
           "kind": "MethodDeclaration",
-          "line": 1349,
+          "line": 1350,
           "name": "writeEvent"
         }
       ],
@@ -48825,9 +48825,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:60756:writeEvent",
+            "id": "src/storage.ts:60841:writeEvent",
             "kind": "MethodDeclaration",
-            "line": 1349,
+            "line": 1350,
             "name": "writeEvent"
           },
           "witness": {
@@ -48865,9 +48865,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:60756:writeEvent",
+                "id": "src/storage.ts:60841:writeEvent",
                 "kind": "MethodDeclaration",
-                "line": 1349,
+                "line": 1350,
                 "name": "writeEvent",
                 "reason": "resolved-call"
               }
@@ -48883,9 +48883,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:48066:writeMigrationWorld",
+          "id": "src/storage.ts:48151:writeMigrationWorld",
           "kind": "MethodDeclaration",
-          "line": 1012,
+          "line": 1013,
           "name": "writeMigrationWorld"
         }
       ],
@@ -48896,9 +48896,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:48066:writeMigrationWorld",
+            "id": "src/storage.ts:48151:writeMigrationWorld",
             "kind": "MethodDeclaration",
-            "line": 1012,
+            "line": 1013,
             "name": "writeMigrationWorld"
           },
           "witness": {
@@ -48946,9 +48946,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": false,
-                "id": "src/storage.ts:22035:writeMigrationWorld",
+                "id": "src/storage.ts:22120:writeMigrationWorld",
                 "kind": "MethodSignature",
-                "line": 470,
+                "line": 471,
                 "name": "writeMigrationWorld",
                 "reason": "resolved-call"
               },
@@ -48956,9 +48956,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:48066:writeMigrationWorld",
+                "id": "src/storage.ts:48151:writeMigrationWorld",
                 "kind": "MethodDeclaration",
-                "line": 1012,
+                "line": 1013,
                 "name": "writeMigrationWorld",
                 "reason": "interface-to-implementation"
               }
@@ -48974,9 +48974,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:61996:writeProjection",
+          "id": "src/storage.ts:62081:writeProjection",
           "kind": "MethodDeclaration",
-          "line": 1374,
+          "line": 1375,
           "name": "writeProjection"
         }
       ],
@@ -48987,9 +48987,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:61996:writeProjection",
+            "id": "src/storage.ts:62081:writeProjection",
             "kind": "MethodDeclaration",
-            "line": 1374,
+            "line": 1375,
             "name": "writeProjection"
           },
           "witness": {
@@ -49037,9 +49037,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": false,
-                "id": "src/storage.ts:22646:writeProjection",
+                "id": "src/storage.ts:22731:writeProjection",
                 "kind": "MethodSignature",
-                "line": 482,
+                "line": 483,
                 "name": "writeProjection",
                 "reason": "resolved-call"
               },
@@ -49047,9 +49047,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:61996:writeProjection",
+                "id": "src/storage.ts:62081:writeProjection",
                 "kind": "MethodDeclaration",
-                "line": 1374,
+                "line": 1375,
                 "name": "writeProjection",
                 "reason": "interface-to-implementation"
               }
@@ -49065,9 +49065,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:65682:writeReceipt",
+          "id": "src/storage.ts:65767:writeReceipt",
           "kind": "MethodDeclaration",
-          "line": 1465,
+          "line": 1466,
           "name": "writeReceipt"
         }
       ],
@@ -49078,9 +49078,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:65682:writeReceipt",
+            "id": "src/storage.ts:65767:writeReceipt",
             "kind": "MethodDeclaration",
-            "line": 1465,
+            "line": 1466,
             "name": "writeReceipt"
           },
           "witness": {
@@ -49118,9 +49118,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:65682:writeReceipt",
+                "id": "src/storage.ts:65767:writeReceipt",
                 "kind": "MethodDeclaration",
-                "line": 1465,
+                "line": 1466,
                 "name": "writeReceipt",
                 "reason": "resolved-call"
               }
@@ -49136,9 +49136,9 @@
           "column": 3,
           "file": "src/storage.ts",
           "hasBody": true,
-          "id": "src/storage.ts:63363:writeReservations",
+          "id": "src/storage.ts:63448:writeReservations",
           "kind": "MethodDeclaration",
-          "line": 1411,
+          "line": 1412,
           "name": "writeReservations"
         }
       ],
@@ -49149,9 +49149,9 @@
             "column": 3,
             "file": "src/storage.ts",
             "hasBody": true,
-            "id": "src/storage.ts:63363:writeReservations",
+            "id": "src/storage.ts:63448:writeReservations",
             "kind": "MethodDeclaration",
-            "line": 1411,
+            "line": 1412,
             "name": "writeReservations"
           },
           "witness": {
@@ -49199,9 +49199,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": false,
-                "id": "src/storage.ts:22780:writeReservations",
+                "id": "src/storage.ts:22865:writeReservations",
                 "kind": "MethodSignature",
-                "line": 484,
+                "line": 485,
                 "name": "writeReservations",
                 "reason": "resolved-call"
               },
@@ -49209,9 +49209,9 @@
                 "column": 3,
                 "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/storage.ts:63363:writeReservations",
+                "id": "src/storage.ts:63448:writeReservations",
                 "kind": "MethodDeclaration",
-                "line": 1411,
+                "line": 1412,
                 "name": "writeReservations",
                 "reason": "interface-to-implementation"
               }
@@ -49223,5 +49223,5 @@
     }
   },
   "schemaVersion": 1,
-  "surfaceSha256": "48b9d1b0e0f5efe006ef5da5d8d3ceeddc35b2180c9723ea61a69f1d1541ffc3"
+  "surfaceSha256": "f4b807271ec867f3c35f8b659fbd6a9c79763de2b0df1c55dc2f3139a07d3c9a"
 }

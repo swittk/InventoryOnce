@@ -1,6 +1,7 @@
 import { InventoryStockClaimIndex } from "./stock-claim-index.js";
 import { inventoryReportedTransferReplayMetadataKey, stampInventoryReportedTransferReplay } from "./reported-transfer-replay.js";
 import { inventoryStockPoolRowReader, type InventoryScopedStockPool, type InventoryScopedStockPosition } from "./stock-scope.js";
+import { assertInventoryStockPlacementAcceptsStock } from "./placement-contents.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { compareInventoryIdentityText } from "./ordering.js";
 import {
@@ -1978,20 +1979,7 @@ export class InMemoryInventoryDurableStorage
     for (const effect of event.stockEffects) {
       const placementNodeId = effect.position.placementNodeId;
       if (placementNodeId === undefined) continue;
-      const placementNode = inventorySparseRecordValue(
-        this.world.projection.placementNodes,
-        placementNodeId
-      );
-      if (placementNode?.retiredByEventId !== undefined) {
-        throw new Error(
-          `Retired placement node '${placementNodeId}' cannot receive stock.`
-        );
-      }
-      if (placementNode?.definition.acceptsPlacement === false) {
-        throw new Error(
-          `Placement node '${placementNodeId}' does not accept stock.`
-        );
-      }
+      assertInventoryStockPlacementAcceptsStock(this.world.projection.placementNodes, placementNodeId);
     }
 
     this.eventJournal.validateAppend(event);

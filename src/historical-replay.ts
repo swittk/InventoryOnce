@@ -888,6 +888,15 @@ function bringForwardHistoricalPredecessors({
     if (event.kind === InventoryEventKind.Correction) correctionIndexesById.set(event.eventId, index);
     if (index === firstLater || !historicalEntryOccurredBy(entry, occurredAt)) continue;
     const keys = inventoryEventDependencyKeys(event);
+    // An ordinary tie after the requested anchor cannot fund the assertion through another fact's anchor chain.
+    const ordinaryTieAfterAnchor = anchoredTieAssertions !== undefined &&
+      (ordinaryTieBeforeIndex === undefined || index >= ordinaryTieBeforeIndex) &&
+      isOrdinaryHistoricalTie(entry, occurredAt, anchoredTieAssertions);
+    if (ordinaryTieAfterAnchor && event.eventId !== requiredAnchorEventId &&
+        keys.some(
+          /** Check whether this tied fact can change the requested assertion's stock or placement. */
+          (key) => dependencies.has(key)
+        )) continue;
     keysByIndex.set(index, keys);
     eligibleIndexByEventId.set(event.eventId, index);
     if (event.kind === InventoryEventKind.Correction && (event.placementChanges ?? []).length === 0) {
@@ -906,10 +915,8 @@ function bringForwardHistoricalPredecessors({
       }
       continue;
     }
-    // Ordinary ties already ahead of the explicit anchor stay eligible when moving that anchor.
-    if (anchoredTieAssertions !== undefined &&
-        (ordinaryTieBeforeIndex === undefined || index >= ordinaryTieBeforeIndex) &&
-        isOrdinaryHistoricalTie(entry, occurredAt, anchoredTieAssertions)) continue;
+    // Disjoint ordinary ties can be explicit prerequisites, but do not enter through dependency keys.
+    if (ordinaryTieAfterAnchor) continue;
     for (const key of keys) {
       const indexes = indexesByKey.get(key);
       if (indexes === undefined) indexesByKey.set(key, [index]);

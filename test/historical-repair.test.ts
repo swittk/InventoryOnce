@@ -69,7 +69,11 @@ describe("late historical repair", () => {
       .toEqual(parseQuantity("1", "piece"));
   });
 
-  it.each([false, true])("preserves an explicit tie with or without a later receipt (canonical: %s)", async (canonical) => {
+  it.each([
+    [false, "none"], [true, "none"],
+    [false, "receipt"], [true, "receipt"],
+    [false, "transfer"], [true, "transfer"],
+  ] as const)("preserves explicit stock ties (canonical=%s, predecessor=%s)", async (canonical, dependent) => {
     for (const barrier of [false, true]) {
       const backing = createInMemoryInventoryDurableStorage();
       const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
@@ -79,14 +83,33 @@ describe("late historical repair", () => {
         operationId: "anchor", occurredAtEpochMs: time1, to: loosePosition("tie-anchor"), amount: one,
       });
       if (barrier) await inventory.stock.receive({ operationId: "later", occurredAtEpochMs: time2, to: source, amount: one });
-      const equal = await inventory.stock.receive({ operationId: "equal", occurredAtEpochMs: time1, to: source, amount: one });
+      const feeder = dependent === "transfer" ? loosePosition("tied-feeder") : source;
+      const equal = await inventory.stock.receive({ operationId: "equal", occurredAtEpochMs: time1, to: feeder, amount: one });
+      if (dependent !== "none") {
+        await inventory.stock.recordHistorical({
+          operationId: "tied-dependent", occurredAtEpochMs: time3, reason: "Record an arrival after the tied receipt.",
+          assertions: [{ assertionId: "tied-dependent", afterEventId: equal.event.eventId, assert: (plan) =>
+            dependent === "transfer"
+              ? plan.transfer({ occurredAtEpochMs: time1, from: feeder, toPlacementNodeId: "tied-stock", amount: one })
+              : plan.receive({ occurredAtEpochMs: time1, to: source, amount: one }) }],
+        });
+      }
       const repair: InventoryOnceHistoricalRepairInput = {
         operationId: "tie-issue", occurredAtEpochMs: time3, reason: "Issue at the selected historical tie.",
         assertions: [{ assertionId: "tie-issue", afterEventId: anchor.event.eventId, assert: (plan) => plan.issue({
           occurredAtEpochMs: time1, from: source, amount: one,
         }) }],
       };
+      if (dependent === "transfer") {
+        // The earlier repair envelope can use its own disjoint anchor and fund this envelope.
+        await expect(inventory.stock.planHistorical(repair)).resolves.toMatchObject({ valid: true });
+        const recorded = await inventory.stock.recordHistorical(repair);
+        expect(recorded.event.historicalImpact?.deficits).toEqual([]);
+        continue;
+      }
       await expect(inventory.stock.planHistorical(repair)).resolves.toMatchObject({ valid: false });
+      await expect(inventory.stock.recordHistorical(repair)).rejects.toThrow();
+      expect(await backing.readOperation(repair.operationId)).toBeUndefined();
       await expect(inventory.stock.planHistorical({
         ...repair, assertions: [{ ...repair.assertions[0]!, afterEventId: equal.event.eventId }],
       })).resolves.toMatchObject({ valid: true });

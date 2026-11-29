@@ -52,7 +52,7 @@ import {
   type InventoryPlacementChange,
   type InventoryPlacementState,
 } from "./placement.js";
-import { inventoryPlacementHasContents } from "./placement-contents.js";
+import { assertInventoryStockPlacementAcceptsStock, inventoryPlacementHasContents } from "./placement-contents.js";
 import {
   compareQuantity,
   parseQuantity,
@@ -988,22 +988,8 @@ function applyInventoryCommittedEventInternal(
         touchedEmbodiedNodeIds.add(embodiedNodeId);
       }
     }
-    const placementNode =
-      effect.position.placementNodeId === undefined
-        ? undefined
-        : inventorySparseRecordValue(
-            placementNodes,
-            effect.position.placementNodeId
-          );
-    if (placementNode?.retiredByEventId !== undefined) {
-      throw new Error(
-        `Retired placement node '${effect.position.placementNodeId}' cannot receive stock.`
-      );
-    }
-    if (placementNode?.definition.acceptsPlacement === false) {
-      throw new Error(
-        `Placement node '${effect.position.placementNodeId}' does not accept stock.`
-      );
+    if (effect.position.placementNodeId !== undefined) {
+      assertInventoryStockPlacementAcceptsStock(placementNodes, effect.position.placementNodeId);
     }
     const identity = inventoryStockPositionIdentity(effect.position);
     const earlier = positions[identity];

@@ -2363,3 +2363,11 @@ A transfer request names one direct source. Its last request for an item revisio
 ### 2026-11-29 — Placement scope of physical counts
 
 Count observations apply static row filters when recorded. Subtree membership uses the occurrence projection already built by reconciliation, since current topology can include a later move and a physically earlier move can arrive after the observation. An out-of-scope observed row cannot contribute a discrepancy. This keeps the retained observation sequence and retries at their original boundaries.
+
+### 2026-11-29 — Physical picks and same-time prerequisites
+
+Public allocator predicates see only picks that respect the candidate's physical increment. When no exact physical plan exists, the shared allocator can test a fractional counterfactual without calling the movement predicate. An accepted whole plan avoids that counterfactual and its search.
+
+An ordinary fact after the requested same-time anchor cannot fund the assertion through an intervening anchor chain if it touches the assertion's resources. Earlier funding and disjoint prerequisites retain their caller order. A wider guard over disjoint ordinary anchors also rejected a legal transfer-first bundle and was set aside.
+
+Fungibility transfer preview uses the same stock placement admission as projection and publication because every pool member would post at the shared destination.
