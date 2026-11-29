@@ -945,7 +945,8 @@ describe("indexed stock planning and availability", () => {
       itemRevisions: [item, independent], packagingRevisions: [box],
       activeItemRevisionIds: { [item.itemId]: item.revisionId, [independent.itemId]: independent.revisionId },
     });
-    for (const scenario of ["one request", "other item", "disjoint lot", "shared lot", "pinned remainder"] as const) {
+    for (const scenario of ["one request", "other item", "disjoint lot", "shared lot", "pinned remainder",
+      "unstorable alternate", "pinned followers", "spent alternate", "remaining alternate"] as const) {
       const backing = createInMemoryInventoryDurableStorage();
       const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, catalog);
       for (const [lotId, count, occurredAtEpochMs] of [["old", 10, time0], ["later", 2, time1]] as const) {
@@ -954,8 +955,16 @@ describe("indexed stock planning and availability", () => {
           to: { itemId: item.itemId, placementNodeId: "source", lotId }, amount: packageAmount(count, box.revisionId),
         });
       }
+      if (scenario === "unstorable alternate") {
+        await inventory.stock.receive({
+          operationId: "receive-middle", occurredAtEpochMs: time0 + 1,
+          to: { itemId: item.itemId, placementNodeId: "source", lotId: "middle" },
+          amount: packageAmount(10, box.revisionId),
+        });
+      }
       const method = InventoryAllocationMethod.Fifo;
       const amount = packageAmount(1, box.revisionId);
+      const withPriorDraw = scenario === "spent alternate" || scenario === "remaining alternate";
       const pinned = scenario === "shared lot" || scenario === "pinned remainder";
       const selector = {
         itemId: item.itemId, placementNodeIds: ["source"],
@@ -969,11 +978,26 @@ describe("indexed stock planning and availability", () => {
           to: { itemId: independent.itemId, placementNodeId: "source" }, amount,
         });
         requests.push({ requestId: "independent", selector: { ...selector, itemId: independent.itemId }, amount, method });
-      } else if (scenario === "disjoint lot" || scenario === "shared lot" || scenario === "pinned remainder") {
+      } else if (scenario === "disjoint lot" || scenario === "shared lot" || scenario === "pinned remainder" ||
+          scenario === "unstorable alternate") {
         requests.push({
           requestId: "peer", selector: { ...selector, lotIds: [scenario === "shared lot" ? "old" : "later"] },
           amount, method,
         });
+      } else if (scenario === "pinned followers") {
+        for (const requestId of ["old-first", "old-second"]) {
+          requests.push({ requestId, selector: { ...selector, lotIds: ["old"] }, amount, method });
+        }
+      } else if (withPriorDraw) {
+        await inventory.stock.receive({
+          operationId: "receive-before-retry", occurredAtEpochMs: time0 + 1,
+          to: { itemId: item.itemId, placementNodeId: "source", lotId: "prefix" },
+          amount: packageAmount(scenario === "spent alternate" ? 1 : 2, box.revisionId),
+        });
+        requests.unshift({ requestId: "prefix", selector: { ...selector, lotIds: ["prefix"] }, amount, method });
+        for (const requestId of ["old-first", "old-second"]) {
+          requests.push({ requestId, selector: { ...selector, lotIds: ["old", "prefix"] }, amount, method });
+        }
       }
       const readWorld = vi.spyOn(backing, "readWorld");
       const reader = backing.readPositionSegment();
@@ -992,12 +1016,30 @@ describe("indexed stock planning and availability", () => {
         continue;
       }
       const result = await move();
-      const picked = scenario === "shared lot" ? "old" : "later";
-      expect(result.allocations[0]?.lines.map(({ position }) => position.lotId)).toEqual([picked]);
+      const picked = scenario === "shared lot" ? "old" : withPriorDraw ? "prefix" : "later";
+      const pickedLots = result.allocations.map(({ lines }) => lines.map(({ position }) => position.lotId));
+      expect(pickedLots[0]).toEqual([picked]);
       const effects = result.event.stockEffects.filter(({ position }) => position.itemId === item.itemId);
-      expect(effects.map(({ position }) => position.lotId)).toEqual(kind === "issue" ? [picked] : [picked, picked]);
-      expect(effects.find(({ position }) => position.placementNodeId === "source")?.measurementsDelta.primary.quantity.amountMinor)
-        .toBe(scenario === "shared lot" || scenario === "disjoint lot" ? -2 : -1);
+      const sourceEffects = effects.filter(({ position }) => position.placementNodeId === "source");
+      const sourceDebits = sourceEffects.map(({ position, measurementsDelta }) =>
+        [position.lotId, measurementsDelta.primary.quantity.amountMinor]);
+      if (scenario === "spent alternate") {
+        expect(pickedLots).toEqual([["prefix"], ["later"], ["old"], ["old"]]);
+        expect(sourceDebits).toHaveLength(3);
+        expect(sourceDebits).toEqual(expect.arrayContaining([["prefix", -1], ["later", -1], ["old", -2]]));
+      } else if (scenario === "remaining alternate") {
+        expect(pickedLots).toEqual([["prefix"], ["old"], ["old"], ["prefix"]]);
+        expect(sourceDebits).toHaveLength(2);
+        expect(sourceDebits).toEqual(expect.arrayContaining([["prefix", -2], ["old", -2]]));
+      } else if (scenario === "pinned followers") {
+        expect(pickedLots.slice(1)).toEqual([["old"], ["old"]]);
+        expect(sourceDebits).toEqual(expect.arrayContaining([["later", -1], ["old", -2]]));
+        expect(sourceDebits).toHaveLength(2);
+      } else {
+        const count = scenario === "shared lot" || scenario === "disjoint lot" || scenario === "unstorable alternate" ? 2 : 1;
+        expect(sourceDebits).toEqual([[picked, -count]]);
+      }
+      expect(effects).toHaveLength(sourceEffects.length * (kind === "issue" ? 1 : 2));
       expect(result.event.unwitnessedStockMovements).toBeUndefined();
       expect(await move()).toEqual({ ...result, replayed: true });
       if (!canonical) expect(readWorld).not.toHaveBeenCalled();

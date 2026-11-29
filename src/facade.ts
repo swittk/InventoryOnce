@@ -197,7 +197,11 @@ import {
   type InventoryMeasurementTotals,
 } from "./measurement-totals.js";
 import { inventoryMovementBalanceIsStorable, inventoryMeasurementsConflictingAxis } from "./measurement-balance.js";
-import { InventoryQuantityRepresentationError } from "./quantity-storage.js";
+import {
+  addExactQuantityDigits,
+  InventoryQuantityRepresentationError,
+  type ExactQuantityDigits,
+} from "./quantity-storage.js";
 import {
   addInventoryMeasurements,
   inventoryMeasurementAt,
@@ -4644,8 +4648,20 @@ async function commitInventoryPolicyBatch(
         if (!destinationBalances.has(id)) destinationBalances.set(id, (await source.position(id))?.measurements);
         return destinationBalances.get(id);
       }
+      /** Reuse scoped pool snapshots only when the first pass needs a retry. */
+      let retryPools: Map<string, InventoryScopedStockPool> | undefined;
+      /** Read the same fenced pool for alternative-source eligibility and the retry. */
+      async function readRetryPool(poolId: string, selection: ResolvedAllocationSelection): Promise<InventoryScopedStockPool> {
+        retryPools ??= new Map();
+        let pool = retryPools.get(poolId);
+        if (pool === undefined) {
+          pool = await source.pool(selection);
+          retryPools.set(poolId, pool);
+        }
+        return pool;
+      }
       /** Plan requests in caller order through the same source overlay and allocation owner. */
-      async function planRequests(retry?: PolicyBatchBalanceRetry): Promise<PolicyBatchMovementPlan> {
+      async function planRequests(retry?: PolicyBatchBalanceRetry, first?: PolicyBatchMovementPlan): Promise<PolicyBatchMovementPlan> {
         /** Keep original pool rows only until their final request. */
         const pools = new Map<string, PolicyBatchPoolView>();
         /** Exact rows changed by earlier requests in this same logical event. */
@@ -4690,7 +4706,7 @@ async function commitInventoryPolicyBatch(
           const lastUse = lastRequestIndexByPool.get(poolId) === index;
           let initialPool = pools.get(poolId);
           if (initialPool === undefined) {
-            const pool = await source.pool(selection);
+            const pool = retry === undefined ? await source.pool(selection) : await readRetryPool(poolId, selection);
             const rowsById = new Map<string, InventoryPolicyWorkingRow>();
             for (const row of pool.positions) rowsById.set(inventoryStockPositionIdentity(row.position.key), row);
             initialPool = { pool, rowsById };
@@ -4716,6 +4732,7 @@ async function commitInventoryPolicyBatch(
               sourceBalanceTrial: policyBatchSourceBalanceTrial({
                 retry: requestRetry, selection, request, kind,
                 recordShortfall: allocationInput.allowMeasuredShortfall,
+                rowsById: currentRows, firstSources: first?.changedSources,
               }),
             } : {}),
           };
@@ -4780,10 +4797,56 @@ async function commitInventoryPolicyBatch(
       }
       const first = await planRequests();
       if (!hasRepeatedRevision) return first.event;
+      /** Restore first-pass debits in reverse order only while checking rare retry eligibility. */
+      let rewindRequestIndex = first.allocations.length - 1;
+      /** Primary balances before the contributor being checked, for rows debited in the first pass. */
+      let prefixPrimaryByPosition: Map<string, ExactQuantityDigits> | undefined;
+      /** Undo one actual primary debit without materializing any intermediate balance. */
+      function undoSourceDebit(positionId: string, primaryAxisId: string, quantity: Quantity): void {
+        const final = first.changedSources.get(positionId)?.totals.get(primaryAxisId);
+        if (final === undefined) return;
+        prefixPrimaryByPosition ??= new Map();
+        let prefix = prefixPrimaryByPosition.get(positionId);
+        if (prefix === undefined) {
+          prefix = { minor: final.minor, decimals: final.decimals };
+          prefixPrimaryByPosition.set(positionId, prefix);
+        }
+        addExactQuantityDigits(prefix, BigInt(quantity.amountMinor), quantity.decimals);
+      }
       const retry = await findPolicyBatchBalanceRetry({
         catalog: internals.catalog, destination, requestCountsByRevision, first, readBatchDestinationBalance,
+        /** A wholly witnessed pick cannot leave its failed source if no other row is eligible. */
+        async hasAlternativeSource(requestIndex, failedPositionId) {
+          // A different failed row can restart the contributor walk at a later request.
+          if (rewindRequestIndex < requestIndex - 1) {
+            rewindRequestIndex = first.allocations.length - 1;
+            prefixPrimaryByPosition = undefined;
+          }
+          while (rewindRequestIndex >= requestIndex) {
+            const { lines, deficit } = first.allocations[rewindRequestIndex]!;
+            const primaryAxisId = preparedRequests[rewindRequestIndex]!.selection.item.primaryAxis.axisId;
+            for (const { position, allocatedPrimary } of lines) {
+              undoSourceDebit(inventoryStockPositionIdentity(position), primaryAxisId, allocatedPrimary);
+            }
+            if (deficit !== undefined) {
+              undoSourceDebit(inventoryStockPositionIdentity(deficit.position), primaryAxisId, deficit.primary);
+            }
+            rewindRequestIndex -= 1;
+          }
+          const { request, selection, poolId } = preparedRequests[requestIndex]!;
+          const pool = await readRetryPool(poolId, selection);
+          for (const row of pool.positions) {
+            if (!policyBatchSourceRowIsEligible(row, selection, request, input.occurredAtEpochMs)) continue;
+            const positionId = inventoryStockPositionIdentity(row.position.key);
+            // A row changed only by earlier requests already has its prefix balance in the final overlay.
+            const prefix = prefixPrimaryByPosition?.get(positionId) ??
+              first.changedSources.get(positionId)?.totals.get(selection.item.primaryAxis.axisId);
+            if (positionId !== failedPositionId && (prefix === undefined || prefix.minor > 0n)) return true;
+          }
+          return false;
+        },
       });
-      return retry === undefined ? first.event : (await planRequests(retry)).event;
+      return retry === undefined ? first.event : (await planRequests(retry, first)).event;
     },
   });
   const allocations = inventoryPolicyBatchAllocationsFromEvent(
@@ -4821,24 +4884,46 @@ interface PolicyBatchSourceBalanceTrialInput {
   readonly kind: InventoryPolicyMovementKind;
   /** Whether the configured recording policy permits a shortage. */
   readonly recordShortfall: boolean;
+  /** Exact candidate rows at this step of the retry. */
+  readonly rowsById: ReadonlyMap<string, InventoryPolicyWorkingRow>;
+  /** Rows changed by the first draft, which may also receive other requests' debits. */
+  readonly firstSources: ReadonlyMap<string, InventoryPolicyWorkingPosition> | undefined;
 }
 
 /** Constrain the witness and any genuine remainder that would debit the failed source. */
 function policyBatchSourceBalanceTrial({
-  retry, selection, request, kind, recordShortfall,
+  retry, selection, request, kind, recordShortfall, rowsById, firstSources,
 }: PolicyBatchSourceBalanceTrialInput): NonNullable<PlanWorkingInventoryAllocationInput["sourceBalanceTrial"]> {
   const balancesByPositionId = new Map([[retry.positionId, retry.retainedBalance]]);
+  // A row untouched by the first draft and the retry prefix has no known peer debit to combine.
+  for (const [id, { position }] of rowsById) {
+    if (!firstSources?.has(id) && "measurements" in position && position.measurements.primary.quantity.amountMinor > 0) {
+      balancesByPositionId.set(id, position.measurements);
+    }
+  }
   if (!recordShortfall) return { balancesByPositionId };
   const position = policyDeficitPositionKey({
     explicit: request.deficitPosition, selector: selection.selector, item: selection.item,
     packagingRevisionId: request.amount.kind === InventoryAmountKind.Package ? request.amount.packagingRevisionId : undefined,
     unwitnessed: kind !== InventoryPolicyMovementKind.Issue,
   });
-  if (typeof position !== "string" &&
-      inventoryStockPositionIdentity(normalizeInventoryStockPositionKey(position)) === retry.positionId) {
-    return { balancesByPositionId, unwitnessedPositionId: retry.positionId };
+  if (typeof position !== "string") {
+    const id = inventoryStockPositionIdentity(normalizeInventoryStockPositionKey(position));
+    if (balancesByPositionId.has(id)) return { balancesByPositionId, unwitnessedPositionId: id };
   }
   return { balancesByPositionId };
+}
+
+/** Rule out rows excluded by the request or its expiry cut before choosing a retry contributor. */
+function policyBatchSourceRowIsEligible(
+  row: InventoryScopedStockPosition,
+  selection: ResolvedAllocationSelection,
+  request: InventoryOncePolicyBatchRequest,
+  atEpochMs: number,
+): boolean {
+  return row.position.measurements.primary.quantity.amountMinor > 0 &&
+    (request.allowExpiredLots === true || row.effectiveUseByEpochMs === undefined || row.effectiveUseByEpochMs > atEpochMs) &&
+    inventoryScopedStockMatches(row.position.key, selection.selector, row.ancestry);
 }
 
 /** Plan and per-request evidence from one pass over the ordered batch. */
@@ -4863,11 +4948,13 @@ interface FindPolicyBatchBalanceRetryInput {
   readonly first: PolicyBatchMovementPlan;
   /** Read one published destination balance within the same revision fence. */
   readonly readBatchDestinationBalance: (id: string) => Promise<InventoryMeasurementVector | undefined>;
+  /** Whether a full sole-source witness has any other matching positive row at this fence. */
+  readonly hasAlternativeSource: (requestIndex: number, failedPositionId: string) => Promise<boolean>;
 }
 
 /** Use the final grouped effects before reconsidering one contributing request. */
 async function findPolicyBatchBalanceRetry({
-  catalog, destination, requestCountsByRevision, first, readBatchDestinationBalance,
+  catalog, destination, requestCountsByRevision, first, readBatchDestinationBalance, hasAlternativeSource,
 }: FindPolicyBatchBalanceRetryInput): Promise<PolicyBatchBalanceRetry | undefined> {
   for (const { position, measurementsDelta } of first.event.stockEffects) {
     if ((requestCountsByRevision.get(position.itemRevisionId) ?? 0) < 2) continue;
@@ -4905,13 +4992,17 @@ async function findPolicyBatchBalanceRetry({
       for (const amount of [line?.amount, remainderAmount]) {
         if (amount !== undefined) addInventoryMeasurementTotals(retained, resolveInventoryAmount(catalog, item, amount).measurements, sign);
       }
+      let retainedBalance: InventoryMeasurementVector;
       try {
-        const retainedBalance = materializeInventoryMeasurementTotals(retained, measurementsDelta.primary.axisId);
-        if (inventoryMeasurementsConflictingAxis(retainedBalance) !== undefined) continue;
-        return { requestIndex, positionId, retainedBalance, endpoint: arrival === undefined ? "source" : "destination" };
+        retainedBalance = materializeInventoryMeasurementTotals(retained, measurementsDelta.primary.axisId);
       } catch (error) {
         if (!(error instanceof InventoryQuantityRepresentationError)) throw error;
+        continue;
       }
+      if (inventoryMeasurementsConflictingAxis(retainedBalance) !== undefined) continue;
+      if (arrival === undefined && deficit === undefined && line !== undefined && lines.length === 1 &&
+          !(await hasAlternativeSource(requestIndex, positionId))) continue;
+      return { requestIndex, positionId, retainedBalance, endpoint: arrival === undefined ? "source" : "destination" };
     }
     return undefined;
   }

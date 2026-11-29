@@ -4,7 +4,7 @@ This file is generated from the exact TypeScript surface plus the checked API, f
 
 Use the repository `.nvmrc` when one exists; otherwise run the assurance command with a Node version permitted by `package.json#engines`. Edit only checked source/manifests, run `pnpm assurance:generate` when generated evidence must change, then run `pnpm assurance --write-report`.
 
-Surface SHA-256: `ca7275ff4d0ae1dca22fc78ea94f2dafbdf055fbb418ae075f24c8bb26b535a3`
+Surface SHA-256: `f670ee0ba919c54382f876e359b9c0e3b5ba7b7e7d2244758eaa69fe083a56c8`
 
 ## Mechanically covered surface
 

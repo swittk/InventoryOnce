@@ -2415,3 +2415,9 @@ Single policy moves and previews already check the exact source balance after a 
 ### 2026-11-29 — Retry one event-final balance in an ordered policy batch
 
 The batch already carries exact working debits for shared source rows. Check those final balances alongside the grouped destination credits. A debit that cannot be stored can use the same one-request retry as a failed credit. Select the latest request whose removal leaves a storable balance for the other contributions, and keep the witness and any real remainder together in the signed trial. Checking the final balance preserves two old-lot draws that only become storable when combined.
+
+### 2026-11-29 — Keep the one source retry on a usable contributor
+
+When a full request drew from just the failed source, it needs another eligible row before it can replace that posting. Skip contributors confined to the failed row and keep the existing reverse order among eligible requests. During the one retry, check alternate source rows whose balances have no known peer debit. A later lot can have the same unstorable remainder as the original lot, and paired debits can still settle exactly.
+
+Use each alternate's primary balance before the contributor in caller order. Reverse the first draft's debits only as far as the contributor check needs. A row debited only earlier already has the correct quantity in the final working balance. This retains a live alternate while omitting one that a previous request spent.
