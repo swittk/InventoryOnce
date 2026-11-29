@@ -62,7 +62,9 @@ describe("late historical repair", () => {
     const retry = await inventory.stock.recordHistorical(command);
     expect(winner.result?.replayed).toBe(false);
     const winnerCommit = segmentedCommit.mock.calls.findIndex(([input]) => input.operationId === command.operationId);
-    const segmentedReceipt = await segmentedCommit.mock.results[winnerCommit]?.value;
+    const commitResult = segmentedCommit.mock.results[winnerCommit];
+    if (commitResult?.type !== "return") throw new Error("Expected the winning segmented commit to return a receipt.");
+    const segmentedReceipt = await commitResult.value;
     expect(segmentedReceipt).toMatchObject({ event: { eventId: winner.result?.event.eventId } });
     expect(retry).toEqual({ ...winner.result, replayed: true });
     expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["raced-receipt"] }))[0]?.measurements.primary.quantity)
@@ -3774,11 +3776,13 @@ describe("late historical repair", () => {
         const barrierRecorded = await barrierInventory.stock.recordHistorical(barrierBundle);
         expect(barrierRecorded.event.historicalImpact?.deficits).toEqual([]);
         const retained = (await barrierInventory.read.events()).events;
-        const childIds = barrierRecorded.event.historicalRepair?.assertions.map(({ event }) => event.eventId);
-        if (childIds === undefined) throw new Error("Expected retained barrier assertions.");
-        const barrierIds = new Set([...childIds, laterReceipt.event.eventId]);
+        const assertions = barrierRecorded.event.historicalRepair?.assertions ?? [];
+        const receive = assertions.find(({ assertionId }) => assertionId === "barrier-rx-after-b");
+        const issue = assertions.find(({ assertionId }) => assertionId === "barrier-iss-after-a");
+        if (receive === undefined || issue === undefined) throw new Error("Expected the retained barrier receipt and issue.");
+        const barrierIds = [receive.event.eventId, issue.event.eventId, laterReceipt.event.eventId];
         const order = expandInventoryCountRepairAssertions(retained).map(({ eventId }) => eventId);
-        expect(order.filter((eventId) => barrierIds.has(eventId))).toEqual([...childIds, laterReceipt.event.eventId]);
+        expect(order.filter((eventId) => barrierIds.includes(eventId))).toEqual(barrierIds);
       }
 
       // Contrasting negative control: if the funding receipt is anchored after a future (t120) event B_late,

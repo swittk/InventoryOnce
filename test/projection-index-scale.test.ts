@@ -935,10 +935,10 @@ describe("canonical projection exact-placement index locality", () => {
     expect(descendantIndexProbes).toBeLessThan(40);
   });
 
-  it("checks the child budget before consuming queued sibling postings", () => {
+  it.each([56, 70])("checks the child budget before consuming %s branch postings", (branchSize) => {
     const children = Array.from({ length: 70 }, (_, index) => `empty-${index}`);
     const rootChildren = [...children, "branch"];
-    const branchChildren = children.map((nodeId) => `branch-${nodeId}`);
+    const branchChildren = children.slice(0, branchSize).map((nodeId) => `branch-${nodeId}`);
     let visitedChildPostings = 0;
     const candidates = candidateSubtreePositionIds({
       positionIds: () => ({ size: 0, ids: [] }),

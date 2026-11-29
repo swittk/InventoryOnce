@@ -427,9 +427,14 @@ function effectiveInventoryHistoryEvents({
   }
   const pending = [...active.values()];
   pending.sort(comparePendingHistoricalAssertion);
+  /** Upper bound on the physical time of base entries and any anchor used by a prior insertion. */
+  let latestBaseOccurrenceAt = -Infinity;
   const merged: InventoryHistoricalReplayEntry[] = base.map(
     /** Preserve each retained assertion's durable evidence time. */
-    (event) => ({ event, recordedAtEpochMs: event.recordedAtEpochMs })
+    (event) => {
+      latestBaseOccurrenceAt = Math.max(latestBaseOccurrenceAt, event.occurredAtEpochMs);
+      return { event, recordedAtEpochMs: event.recordedAtEpochMs };
+    }
   );
   const embeddedEvents = new Set(
     pending.map(
@@ -438,6 +443,15 @@ function effectiveInventoryHistoryEvents({
     )
   );
   for (const entry of pending) {
+    const { assertion, recordedAtEpochMs } = entry;
+    // Pending assertions are sorted by occurrence. Once even the base and all anchors have
+    // occurred, a normal tail cannot be blocked by a later fact or a correction at the tail.
+    if (assertion.afterEventId === undefined &&
+        assertion.event.occurredAtEpochMs >= latestBaseOccurrenceAt &&
+        merged.at(-1)?.event.kind !== InventoryEventKind.Correction) {
+      merged.push({ event: assertion.event, recordedAtEpochMs });
+      continue;
+    }
     insertHistoricalAssertion(merged, entry, embeddedEvents);
   }
   const usedOperationIds = new Set<string>();

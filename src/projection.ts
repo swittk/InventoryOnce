@@ -2061,21 +2061,22 @@ function countPlacementDependencies(
   const serialByNodeId = new Map<string, string>();
   /** Earlier carrier bindings needed only through the correction that removes them. */
   const releasedBindingsByNode = new Map<string, Map<string, number>>();
-  /** Nodes an earlier metadata event bound to a serial, for later omission corrections. */
+  /** The first defining root remains the owner even when a correction omits the node. */
+  const definitionRootByNodeId = new Map<string, string>();
+  /** Nodes an owning metadata event bound to a serial, for later omission corrections. */
   const embodiedNodesByEventId = new Map<string, readonly string[]>();
   const rootsSet = new Set(roots);
   const nodeIds = new Set(roots);
   const placementEventIds = new Set<string>();
   const retainedPlacementEdgeKeys = new Set<string>();
   const detachedPlacementEdgeKeys = new Set<string>();
-  /** Re-entry facts reattach descendants using the parent pointers at that exact cut. */
+  /** Entry facts restore outside descendant and ancestor links at that exact cut. */
   const returningPlacementChanges = new Map<string, Map<string, InventoryPlacementChange>>();
   /** Nodes currently attached to a retained parent inside the scoped subgraph. */
   const retainedAttachedNodes = new Set<string>();
   /** Lightweight parent pointers in cut order so moves out of roots stop pulling later outside moves. */
   const parentByNode = new Map<string, string>();
   const childrenByParent = new Map<string, Set<string>>();
-  const lastEdgeEventIdByNode = new Map<string, string>();
   /** Root membership of previously examined parent chains. */
   const rootMembershipByNode = new Map<string, boolean>();
   /** Active paths already retained all the way to an ancestor without a parent. */
@@ -2123,47 +2124,39 @@ function countPlacementDependencies(
     return ancestors;
   }
 
-  /** Retain a node's active edge when re-entry pulls a subtree or ancestor chain into scope. */
-  function retainNodeEdge(targetNodeId: string): void {
-    nodeIds.add(targetNodeId);
-    if (retainedAttachedNodes.has(targetNodeId)) return;
-    const edgeEventId = lastEdgeEventIdByNode.get(targetNodeId);
-    if (edgeEventId !== undefined) {
-      const edgeKey = placementScopedEdgeKey(edgeEventId, targetNodeId);
-      placementEventIds.add(edgeEventId);
-      retainedPlacementEdgeKeys.add(edgeKey);
-      detachedPlacementEdgeKeys.delete(edgeKey);
-      if (parentByNode.has(targetNodeId)) retainedAttachedNodes.add(targetNodeId);
-    }
+  /** Bring an outside link into the retained graph at the event that needs it. */
+  function restorePlacementLink(eventId: string, nodeId: string, parentId: string): void {
+    if (retainedAttachedNodes.has(nodeId)) return;
+    let returning = returningPlacementChanges.get(eventId);
+    if (returning === undefined) returningPlacementChanges.set(eventId, returning = new Map());
+    returning.set(nodeId, { nodeId, toParentNodeId: parentId });
+    retainedAttachedNodes.add(nodeId);
   }
 
   /** Restore outside links at the entry boundary after the move reattaches the subtree root. */
   function retainDescendants(eventId: string, startNodeId: string): void {
     const pending = [startNodeId];
     const seen = new Set<string>([startNodeId]);
-    let returning = returningPlacementChanges.get(eventId);
     for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
       nodeIds.add(current);
       for (const childId of childrenByParent.get(current) ?? []) {
         if (seen.has(childId)) continue;
-        if (!retainedAttachedNodes.has(childId)) {
-          if (returning === undefined) returningPlacementChanges.set(eventId, returning = new Map());
-          returning.set(childId, { nodeId: childId, toParentNodeId: current });
-          retainedAttachedNodes.add(childId);
-        }
+        restorePlacementLink(eventId, childId, current);
         seen.add(childId);
         pending.push(childId);
       }
     }
   }
 
-  /** Retain all upward ancestors and their defining edges for cycle validation. */
-  function retainAncestors(startNodeId: string): void {
+  /** Restore the active upward chain without replaying transitions that happened outside the scope. */
+  function retainAncestors(eventId: string, startNodeId: string): void {
     let current: string | undefined = startNodeId;
     while (current !== undefined && !retainedAncestorPaths.has(current)) {
       retainedAncestorPaths.add(current);
-      retainNodeEdge(current);
-      current = parentByNode.get(current);
+      nodeIds.add(current);
+      const parent = parentByNode.get(current);
+      if (parent !== undefined) restorePlacementLink(eventId, current, parent);
+      current = parent;
     }
   }
 
@@ -2181,7 +2174,7 @@ function countPlacementDependencies(
       returningPlacementChanges.get(eventId)?.delete(nodeId);
       if (!wasUnderRoot && toUnderRoot) retainDescendants(eventId, nodeId);
       if (toParentNodeId !== undefined && (toUnderRoot || touchesAncestor)) {
-        retainAncestors(toParentNodeId);
+        retainAncestors(eventId, toParentNodeId);
         retainedAttachedNodes.add(nodeId);
       } else {
         // Leaving a retained parent for outside/unplaced detaches in the scoped graph without linking outside subtrees.
@@ -2205,10 +2198,8 @@ function countPlacementDependencies(
     }
     if (toParentNodeId === undefined) {
       parentByNode.delete(nodeId);
-      lastEdgeEventIdByNode.delete(nodeId);
     } else {
       parentByNode.set(nodeId, toParentNodeId);
-      lastEdgeEventIdByNode.set(nodeId, eventId);
       const children = childrenByParent.get(toParentNodeId) ?? new Set<string>();
       children.add(nodeId);
       childrenByParent.set(toParentNodeId, children);
@@ -2261,6 +2252,15 @@ function countPlacementDependencies(
       const embodiedNodeIds: string[] = [];
       for (const definition of definitions) {
         const previousSerial = serialByNodeId.get(definition.nodeId);
+        const owningRoot = definitionRootByNodeId.get(definition.nodeId);
+        const assertedRoot = correction?.correctsEventId ?? event.eventId;
+        if (owningRoot === undefined) {
+          definitionRootByNodeId.set(definition.nodeId, assertedRoot);
+        } else if (owningRoot !== assertedRoot) {
+          // An equal definition from another root can reconcile the active binding but cannot replace it.
+          if (previousSerial !== undefined) touchedSerials.add(previousSerial);
+          continue;
+        }
         if (definition.embodiedBy === undefined) {
           // Generic definitions leave subsequent serial movements independent of this node.
           if (previousSerial !== undefined) {

@@ -2735,6 +2735,39 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
     await expect(runScenario(true)).rejects.toThrow(/cycle/iu);
   });
 
+  it.each([false, true])("restores outside ancestor links when a count root returns (canonical=%s)", async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+    for (const [operationId, offset, nodeId, into] of [
+      ["initial-Y", 10, "Y", "X"], ["initial-R", 11, "R", "Y"],
+      ["leave-R", 20, "R", undefined], ["detach-Y", 50, "Y", undefined],
+      ["outside-X", 30, "X", "Y"], ["outside-Y", 40, "Y", "Z"], ["return-R", 45, "R", "X"],
+    ] as const) {
+      const move = { operationId, occurredAtEpochMs: time0 + offset, nodeId };
+      if (into === undefined) await inventory.placement.unplace(move);
+      else await inventory.placement.move({ ...move, into });
+    }
+    const position = { ...loosePosition("R"), itemRevisionId: "item-a-v2" };
+    const one = stockAmount("1", "piece");
+    await inventory.stock.receive({ operationId: "root-stock", occurredAtEpochMs: time0 + 44, to: position, amount: one });
+    await inventory.counts.start({
+      countId: "return-count", operationId: "start-return-count", startedAtEpochMs: time0 + 44,
+      selector: { itemId: position.itemId, withinPlacementNodeIds: ["R"] },
+    });
+    await inventory.counts.observe({
+      countId: "return-count", operationId: "observe-return-count", observedAtEpochMs: time0 + 45,
+      observations: [{
+        position, measurements: { primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") }, independent: [] },
+      }],
+    });
+    const result = await inventory.counts.reconcile({
+      countId: "return-count", operationId: "reconcile-return-count", completedAtEpochMs: time0 + 46,
+    });
+    expect(result.event).toBeUndefined();
+    expect(result.count.status).toBe(InventoryCountStatus.Completed);
+    expect(await inventory.read.placementAncestry("R")).toEqual(["R", "X", "Y", "Z"]);
+  });
+
   it("preserves exact embodied carrier counts across direct, structured, and detach/reattach routes", async () => {
     const cartItem = defineScalarInventoryItem({
       itemId: "carrier-item",
@@ -3724,6 +3757,52 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
       countId: "binding-count", operationId: "binding-reconcile", completedAtEpochMs: time1 + 1,
     });
     expect(result.event).toBeUndefined();
+  });
+
+  it.each([false, true])("counts a carrier after a redundant definition is omitted (canonical=%s)", async (canonical) => {
+    const cargo = defineScalarInventoryItem({ itemId: "cargo", revisionId: "cargo-v1", axisId: "pieces", unit: "piece" });
+    const carrier = defineScalarInventoryItem({ itemId: "carrier", revisionId: "carrier-v1", axisId: "pieces", unit: "piece" });
+    const catalog = defineInventoryCatalog({
+      itemRevisions: [cargo, carrier],
+      activeItemRevisionIds: { cargo: cargo.revisionId, carrier: carrier.revisionId },
+    });
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, catalog);
+    const one = stockAmount("1", "piece");
+    const carrierPosition = { itemId: carrier.itemId, placementNodeId: "outside", serialId: "S" };
+    await inventory.stock.receive({ operationId: "receive-S", occurredAtEpochMs: time0, to: carrierPosition, amount: one });
+    const define = {
+      nodeId: "X", placementNode: { acceptsPlacement: true, embodiedBy: { itemId: carrier.itemId, serialId: "S" } },
+    };
+    await inventory.placement.define({ ...define, operationId: "first-definition", occurredAtEpochMs: time0 + 1 });
+    const redundant = await inventory.placement.define({
+      ...define, operationId: "redundant-definition", occurredAtEpochMs: time0 + 2,
+    });
+    await inventory.stock.correct({
+      operationId: "omit-redundant", occurredAtEpochMs: time0 + 3, correctsEventId: redundant.event.eventId,
+      reason: "Remove the duplicate entry.", replaceWith: (plans) => plans.omit(),
+    });
+    const position = { itemId: cargo.itemId, itemRevisionId: cargo.revisionId, placementNodeId: "X" };
+    await inventory.stock.receive({ operationId: "receive-cargo", occurredAtEpochMs: time0 + 4, to: position, amount: one });
+    await inventory.stock.transfer({
+      operationId: "move-carrier-in", occurredAtEpochMs: time0 + 5, from: carrierPosition, toPlacementNodeId: "R", amount: one,
+    });
+    expect(await inventory.read.placementAncestry("X")).toEqual(["X", "R"]);
+    await inventory.counts.start({
+      countId: "cargo-count", operationId: "start-cargo-count", startedAtEpochMs: time1,
+      selector: { itemId: cargo.itemId, withinPlacementNodeIds: ["R"] },
+    });
+    await inventory.counts.observe({
+      countId: "cargo-count", operationId: "observe-cargo-count", observedAtEpochMs: time1,
+      observations: [{
+        position, measurements: { primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") }, independent: [] },
+      }],
+    });
+    const result = await inventory.counts.reconcile({
+      countId: "cargo-count", operationId: "reconcile-cargo-count", completedAtEpochMs: time1 + 1,
+    });
+    expect(result.event).toBeUndefined();
+    expect(result.count.status).toBe(InventoryCountStatus.Completed);
   });
 
 });

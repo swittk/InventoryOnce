@@ -2401,3 +2401,9 @@ For rows that can honor a frozen weight or move whole, begin the fulfillment cei
 ### 2026-11-29 — Charge catch-weight debt before choosing an increment
 
 The direct placement pool charges signed debt against exact weight when a replenished row can still honor a frozen binding. A partially burdened row can cover the retained weight while its prospective whole draw is unavailable. Rows that require a fixed increment continue to charge debt under that increment.
+
+### 2026-11-29 — Retain count links and batch credits at their owning boundary
+
+A counted root restores live outside ancestor links at re-entry, using the same boundary as returning descendants. Edges retained earlier in scope still go through cycle validation. The original metadata root owns its serial binding after an equal duplicate definition is omitted. Corrections to the owning root can still omit or replace that binding.
+
+Order replay appends an unanchored assertion once the base, its anchors and all earlier sorted assertions have occurred and the current tail is an ordinary fact. The normal insertion rules still handle a later possible conflict, an explicit anchor, or a correction at the tail. Scalar batches now use the same final destination checks and single precommit retry as measured batches, including exact grouped credits near the arithmetic limit.

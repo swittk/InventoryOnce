@@ -186,7 +186,7 @@ describe("FIFO, FEFO, expiry, priority, and allocation increments", () => {
     });
   });
 
-  it("keeps a valid package allocation when a relaxed trial cannot build its amounts", () => {
+  it("keeps a valid package allocation without reporting a blocked increment", () => {
     const candidates = ["2", "3"].map((lotId, index) => {
       const capacity = parseQuantity(lotId, "piece");
       return candidate({
@@ -347,13 +347,13 @@ describe("FIFO, FEFO, expiry, priority, and allocation increments", () => {
       lotId: "newer", receivedAtEpochMs: time1, expiresAtEpochMs: time3,
       extra: { available: parseQuantity("1", "kg"), allocationIncrement: parseQuantity("1", "kg") },
     })];
-    let calls = 0;
+    const tried: (readonly InventoryAllocation[])[] = [];
     const input = { requested: parseQuantity("3.000", "kg"), method: InventoryAllocationMethod.Fifo, nowEpochMs: time2, candidates };
     const accepted = allocateInventory({
       ...input,
-      /** Count real callback visits while requiring intact packages. */
+      /** Capture each physical trial while requiring intact packages. */
       acceptAllocations: (lines) => {
-        calls += 1;
+        tried.push(lines);
         return lines.every(
           /** Match each exact planned quantity to its package quantum. */
           ({ position, quantity }) => quantity.amountMinor % ((position.lotId === "older" ? 2 : 1) * 10 ** quantity.decimals) === 0
@@ -363,7 +363,10 @@ describe("FIFO, FEFO, expiry, priority, and allocation increments", () => {
     const ordinary = allocateInventory(input);
     expect(accepted.allocations).toEqual(ordinary.allocations);
     expect(accepted.shortfall.amountMinor).toBe(0);
-    expect(calls).toBe(1);
+    expect(tried).toEqual([[
+      { position: candidates[0]?.position, quantity: parseQuantity("2.000", "kg") },
+      { position: candidates[1]?.position, quantity: parseQuantity("1.000", "kg") },
+    ]]);
     expect(ordinary.incrementBlockedStock).toBe(true);
   });
 

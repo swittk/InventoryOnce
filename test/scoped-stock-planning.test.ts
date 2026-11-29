@@ -130,6 +130,50 @@ function threeAxisPickingFixture(canonical: boolean, policy: InventoryDeficitPol
 }
 
 describe("indexed stock planning and availability", () => {
+  it.each([
+    { canonical: false, grouped: false }, { canonical: true, grouped: false },
+    { canonical: false, grouped: true }, { canonical: true, grouped: true },
+  ])("finds a storable scalar batch lot (canonical=$canonical, grouped=$grouped)", async ({ canonical, grouped }) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+    const inventory = createTestInventory(storage);
+    for (const [lotId, amount, placement] of [
+      ["old", String(Number.MAX_SAFE_INTEGER - (grouped ? 1 : 0)), "destination"],
+      ["old", grouped ? "2" : "1", "source"], ["new", "1", "source"], ["other", "1", "source"],
+    ] as const) {
+      await inventory.stock.receive({
+        operationId: `receive-${lotId}-${placement}`, occurredAtEpochMs: lotId === "old" ? time0 : time1,
+        to: loosePosition(placement, { lotId }), amount: stockAmount(amount, "piece"),
+      });
+    }
+    const broad = inventoryStockSelector("item-a", { placementNodeIds: ["source"], lotIds: ["old", "new"] });
+    const command = {
+      operationId: "scalar-batch", occurredAtEpochMs: time2, toPlacementNodeId: "destination",
+      requests: [
+        { requestId: "first", selector: broad, amount: stockAmount("1", "piece"), method: InventoryAllocationMethod.Fifo },
+        {
+          requestId: "second",
+          selector: grouped ? broad : inventoryStockSelector("item-a", { placementNodeIds: ["source"], lotIds: ["other"] }),
+          amount: stockAmount("1", "piece"), method: InventoryAllocationMethod.Fifo,
+        },
+      ],
+    };
+    const reader = backing.readPositionSegment();
+    const readDestination = vi.fn(reader.position);
+    const readWorld = vi.spyOn(backing, "readWorld");
+    vi.spyOn(backing, "readPositionSegment").mockReturnValue({ ...reader, position: readDestination });
+    const result = await inventory.stock.transferManyByPolicy(command);
+    expect(result.allocations.map(({ lines }) => lines.map(({ position }) => position.lotId)))
+      .toEqual(grouped ? [["old"], ["new"]] : [["new"], ["other"]]);
+    expect(result.event.positiveLayerProvenanceTransfers).toHaveLength(2);
+    expect(result.event.unwitnessedStockMovements).toBeUndefined();
+    expect(await inventory.stock.transferManyByPolicy(command)).toEqual({ ...result, replayed: true });
+    if (!canonical) {
+      expect(readWorld).not.toHaveBeenCalled();
+      expect(readDestination).toHaveBeenCalledTimes(grouped ? 2 : 3);
+    }
+  });
+
   it.each([false, true].flatMap(
     /** Exercise the same binding through both publication routes. */
     (canonical) => ["released", "expired", "later", "unchanged", "signed", "signed rebound", "signed partial", "signed with broad claim", "disjoint",
