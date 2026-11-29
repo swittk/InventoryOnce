@@ -206,15 +206,21 @@ function planInventoryAllocationFromWorld(
         (claim.allocations.length !== 0 && claim.expiresAtEpochMs !== undefined &&
           input.atEpochMs < claim.expiresAtEpochMs && claim.expiresAtEpochMs <= reservationAtEpochMs)),
   ) ? inventoryReservationsAt(input.world.reservations, input.atEpochMs) : undefined;
-  return planInventoryAllocationInPool({
-    ...input,
-    selection,
-    pool: {
-      ...pool,
-      stockAtPublicationEpochMs: reservationAtEpochMs,
-      ...(reservationsAtOccurrence === undefined ? {} : { reservationsAtOccurrence }),
-    },
+  /** Reuse the stock and claims from the same fence for either binding attempt. */
+  const bindingPool = {
+    ...pool,
+    stockAtPublicationEpochMs: reservationAtEpochMs,
+    ...(reservationsAtOccurrence === undefined ? {} : { reservationsAtOccurrence }),
+  };
+  const selected = planInventoryAllocationInPool({ ...input, selection, pool: bindingPool });
+  if (reservationsAtOccurrence === undefined || selected.shortfall.amountMinor === 0 ||
+      selected.recordedDeficit.amountMinor === 0) return selected;
+
+  // A complete ordinary pick keeps its order. A short pick may have put the same debt on different eligible lots.
+  const shared = planInventoryAllocationInPool({
+    ...input, selection, pool: { ...bindingPool, useExclusiveDeficitBacking: true },
   });
+  return shared.shortfall.amountMinor === 0 ? shared : selected;
 }
 
 /** Read the canonical signed pool and claim evidence without copying the projection. */
@@ -264,7 +270,8 @@ export interface PlanInventoryAllocationInPoolInput
   /** Resolved exact item revision and request selector. */
   readonly selection: ResolvedAllocationSelection;
   /** Complete signed pool rows and claim states at the requested reservation time. */
-  readonly pool: InventoryScopedStockPool & Pick<InventoryPolicyWorkingPool, "reservationsAtOccurrence" | "stockAtPublicationEpochMs">;
+  readonly pool: InventoryScopedStockPool & Pick<InventoryPolicyWorkingPool,
+    "reservationsAtOccurrence" | "stockAtPublicationEpochMs" | "useExclusiveDeficitBacking">;
 }
 
 /** One exact unpublished stock position in an ordered policy batch. */
@@ -289,6 +296,8 @@ export interface InventoryPolicyWorkingPool extends Omit<InventoryScopedStockPoo
   readonly reservationsAtOccurrence?: readonly InventoryReservation[];
   /** Later use-by cut that an exact reservation binding must also satisfy. */
   readonly stockAtPublicationEpochMs?: number;
+  /** Try backing the recorded deficit from stock free at only one cut after the ordinary binding is short. */
+  readonly useExclusiveDeficitBacking?: boolean;
 }
 
 /** Picker input shared by published previews and physical movement planning. */
@@ -963,14 +972,24 @@ export function prepareInventoryPolicyAllocationPool({
     matchesPick, item: selection.item, method, atEpochMs: stockAtPublicationEpochMs, allowExpiredLots,
     rowsById, poolCandidates: candidateResult.candidates,
   };
-  const deficitAdjusted = applyPolicyAllocationDeficitBurden(deficitInput);
-  if (pool.reservationsAtOccurrence === undefined) return { candidateResult, deficitAdjusted };
+  if (pool.reservationsAtOccurrence === undefined) {
+    return { candidateResult, deficitAdjusted: applyPolicyAllocationDeficitBurden(deficitInput) };
+  }
 
   const occurrence = createPolicyAllocationCandidates({
     ...candidateInput, reservations: pool.reservationsAtOccurrence, reservationAtEpochMs: atEpochMs, stockAtEpochMs: atEpochMs,
   });
+  const sharedCapacityByPosition = pool.useExclusiveDeficitBacking === true ? sharedBindingCapacity({
+    published: candidateResult.candidates,
+    occurrence: occurrence.candidates,
+    latestStockTime: stockAtPublicationEpochMs,
+    allowExpiredLots,
+  }) : undefined;
+  const dualCutDeficitInput = sharedCapacityByPosition === undefined
+    ? deficitInput : { ...deficitInput, sharedCapacityByPosition };
+  const deficitAdjusted = applyPolicyAllocationDeficitBurden(dualCutDeficitInput);
   const occurrenceAdjusted = applyPolicyAllocationDeficitBurden({
-    ...deficitInput, atEpochMs, poolCandidates: occurrence.candidates,
+    ...dualCutDeficitInput, atEpochMs, poolCandidates: occurrence.candidates,
   });
   return {
     candidateResult: {
@@ -980,6 +999,40 @@ export function prepareInventoryPolicyAllocationPool({
     },
     deficitAdjusted: intersectPolicyAllocationCapacity(deficitAdjusted, occurrenceAdjusted),
   };
+}
+
+/** Candidate stock before charging a recorded deficit at the two binding times. */
+interface SharedBindingCapacityInput {
+  /** Positive primary capacities after the holds active at publication. */
+  readonly published: readonly InventoryWorkingAllocationCandidate[];
+  /** Positive primary capacities after the holds active at occurrence. */
+  readonly occurrence: readonly InventoryWorkingAllocationCandidate[];
+  /** The later stock time, at which a lot may have expired since occurrence. */
+  readonly latestStockTime: number;
+  /** Whether the claim permits expired stock at both times. */
+  readonly allowExpiredLots: boolean;
+}
+
+/** Find the amount on each exact row that could be used by the same binding at both cuts. */
+function sharedBindingCapacity({
+  published, occurrence, latestStockTime, allowExpiredLots,
+}: SharedBindingCapacityInput): ReadonlyMap<string, InventoryWorkingQuantity> {
+  /** The earlier unheld amounts, indexed by the exact position of each candidate. */
+  const earlierByPosition = new Map<string, InventoryWorkingQuantity>();
+  for (const { position, available } of occurrence) {
+    earlierByPosition.set(inventoryStockPositionIdentity(position), available);
+  }
+  /** The common unheld amounts for lots still eligible at the later cut. */
+  const shared = new Map<string, InventoryWorkingQuantity>();
+  for (const { position, available, expiresAtEpochMs } of published) {
+    if (!allowExpiredLots && expiresAtEpochMs !== undefined && expiresAtEpochMs <= latestStockTime) continue;
+    const id = inventoryStockPositionIdentity(position);
+    const earlier = earlierByPosition.get(id);
+    if (earlier !== undefined) {
+      shared.set(id, compareWorkingQuantities(earlier, available) < 0 ? earlier : available);
+    }
+  }
+  return shared;
 }
 
 /** Retain one legal FIFO/FEFO capacity per position across both claim cuts. */
@@ -1302,6 +1355,8 @@ interface ApplyPolicyAllocationDeficitBurdenInput {
   readonly allowExpiredLots: boolean;
   /** Positive claim-adjusted candidates across the whole direct-placement pool. */
   readonly poolCandidates: readonly InventoryWorkingAllocationCandidate[];
+  /** Amounts already eligible for the same binding at both stock times. */
+  readonly sharedCapacityByPosition?: ReadonlyMap<string, InventoryWorkingQuantity>;
 }
 
 /**
@@ -1317,6 +1372,7 @@ function applyPolicyAllocationDeficitBurden({
   atEpochMs,
   allowExpiredLots,
   poolCandidates,
+  sharedCapacityByPosition,
 }: ApplyPolicyAllocationDeficitBurdenInput): DeficitAdjustedPolicyAllocationCandidates {
   // A selector can narrow by lot or owner only after the entire pool bears its deficit.
   const selectedIds = new Set<string>();
@@ -1352,6 +1408,7 @@ function applyPolicyAllocationDeficitBurden({
     itemRevisionId: item.revisionId,
     unit: item.primaryAxis.unit,
     placementNodeIds: [],
+    ...(sharedCapacityByPosition === undefined ? {} : { sharedCapacityByPosition }),
     lines: ordered.map(
       /** Preserve policy order while exposing only positive candidate capacity. */
       (candidate) => ({

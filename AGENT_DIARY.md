@@ -2351,3 +2351,7 @@ An exact binding must also have usable lots at publication. It uses the existing
 ### 2026-11-29 — Final labelled routes in repeated-revision batches
 
 A fully picked labelled row that an earlier request has not changed gives its destination the whole credit for that exact route. Another source cannot merge into the route's FIFO provenance, and an unwitnessed arrival cannot carry its lot. The shared picker can check that credit when choosing the witness. The item's independent axes determine whether this check applies, since a primary-only report can land on a destination that already carries optional weight. Partial routes and unlabelled rows still use the batch's ordered working balances and can settle in its one final event.
+
+### 2026-11-29 — Signed stock shared across reservation times
+
+A recorded deficit belongs to its physical pool. Lots free only at occurrence or only at publication can back the same deficit independently. When an ordinary two-cut binding is short, the same picker can spend each cut's extra capacity before reducing the stock free at both times. Any uncovered amount still reduces shared stock in policy order using its allocation increments. A complete ordinary pick keeps its original order, including the stock left for competing broad claims. The exact reservation checks at occurrence and publication continue to validate the one binding.

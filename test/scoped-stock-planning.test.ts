@@ -132,7 +132,7 @@ function threeAxisPickingFixture(canonical: boolean, policy: InventoryDeficitPol
 describe("indexed stock planning and availability", () => {
   it.each([false, true].flatMap(
     /** Exercise the same binding through both publication routes. */
-    (canonical) => ["released", "expired", "later", "unchanged", "signed", "disjoint",
+    (canonical) => ["released", "expired", "later", "unchanged", "signed", "signed rebound", "signed partial", "signed with broad claim", "disjoint",
       "lot expired", "lot allowed", "lot usable"].map(
       /** Vary which exact holds apply at occurrence and publication. */
       (scenario) => ({ canonical, scenario })
@@ -146,18 +146,23 @@ describe("indexed stock planning and availability", () => {
     const requested = parseQuantity("1", "piece");
     const place = "bind-bin";
     const selector = inventoryStockSelector("item-a", { placementNodeIds: [place] });
-    const signed = scenario === "signed";
+    const signed = scenario.startsWith("signed");
+    /** Each lot is partly free at both cuts while the two holds cover different lots. */
+    const partial = scenario === "signed partial";
+    /** The original complete pick leaves the middle lot for a separate broad claim. */
+    const retainBroad = scenario === "signed with broad claim";
     const lotUseBy = scenario.startsWith("lot ");
     if (signed) {
       await inventory.stock.issue({
         operationId: "prior-deficit", occurredAtEpochMs: time0 - 1, from: loosePosition(place), amount: stockAmount("1", "piece"),
       });
     }
-    const lots = signed ? ["old", "middle", "young"] : ["old", "young"];
+    const lots = retainBroad ? ["old", "middle", "young", "last"] :
+      signed && !partial ? ["old", "middle", "young"] : ["old", "young"];
     for (const [index, lotId] of lots.entries()) {
       await inventory.stock.receive({
         operationId: `receive-${lotId}`, occurredAtEpochMs: time0 + index, to: loosePosition(place, { lotId }),
-        amount: stockAmount(scenario === "unchanged" && lotId === "old" ? "2" : "1", "piece"),
+        amount: stockAmount(partial || (scenario === "unchanged" && lotId === "old") ? "2" : "1", "piece"),
         ...(lotUseBy && lotId === "old" ? { lot: { expiresAtEpochMs: time2 } } : {}),
       });
     }
@@ -165,7 +170,8 @@ describe("indexed stock planning and availability", () => {
     /** Create a real claim, then bind any requested exact lot at the next time. */
     async function claim(id: string, atEpochMs: number, lotId?: string, expiresAtEpochMs?: number) {
       await inventory.reservations.reserve({
-        operationId: `reserve-${id}`, reservationId: id, itemRevisionId: "item-a-v2", selector, requested,
+        operationId: `reserve-${id}`, reservationId: id, itemRevisionId: "item-a-v2", selector,
+        requested: partial && id === "order" ? parseQuantity("2", "piece") : requested,
         createdAtEpochMs: atEpochMs, ...(expiresAtEpochMs === undefined ? {} : { expiresAtEpochMs }),
         ...(scenario === "lot allowed" ? { allowExpiredStock: true } : {}),
       });
@@ -179,9 +185,15 @@ describe("indexed stock planning and availability", () => {
     }
     const cutoff = time2 - 2;
     if (scenario !== "later" && !lotUseBy) {
-      await claim("earlier", time1, signed ? "middle" : "old", scenario === "expired" ? time2 : undefined);
+      await claim("earlier", time1, scenario === "signed" ? "middle" : "old", scenario === "expired" ? time2 : undefined);
     }
     await claim("order", time1);
+    if (retainBroad) {
+      await inventory.reservations.reserve({
+        operationId: "reserve-focus", reservationId: "focus", itemRevisionId: "item-a-v2", requested,
+        selector: { ...selector, lotIds: ["middle"] }, createdAtEpochMs: time1 + 2,
+      });
+    }
     if (scenario === "unchanged") await claim("crossed", time1, "young");
     recordedAt = scenario === "lot usable" ? time2 - 1 : time3;
     if (scenario === "unchanged") {
@@ -191,7 +203,7 @@ describe("indexed stock planning and availability", () => {
       await inventory.reservations.release({ operationId: "release-earlier", reservationId: "earlier", occurredAtEpochMs: time2 });
     }
     if (scenario === "later" || signed || scenario === "disjoint") {
-      await claim("later", time2 + 1, scenario === "disjoint" ? "young" : "old");
+      await claim("later", time2 + 1, scenario === "disjoint" || scenario === "signed rebound" || partial || retainBroad ? "young" : "old");
     }
     const command = {
       operationId: "bind-order", reservationId: "order", occurredAtEpochMs: cutoff,
@@ -206,10 +218,12 @@ describe("indexed stock planning and availability", () => {
       return;
     }
     const result = await inventory.reservations.allocateByPolicy(command);
-    const expectedLot = scenario === "unchanged" || scenario === "lot allowed" || scenario === "lot usable" ? "old" : "young";
-    expect(result.reservation.allocations).toMatchObject([
-      { position: { lotId: expectedLot }, quantity: requested },
-    ]);
+    const expectedLots = partial ? ["old", "young"] : [retainBroad ? "last" : scenario === "signed rebound" ? "middle" :
+      scenario === "unchanged" || scenario === "lot allowed" || scenario === "lot usable" ? "old" : "young"];
+    expect(result.reservation.allocations).toMatchObject(expectedLots.map(
+      /** Each expected lot contributes a single piece to the exact claim. */
+      (lotId) => ({ position: { lotId }, quantity: requested })
+    ));
     expect(result.reservation.lastChangedAtEpochMs).toBe(cutoff);
     expect(result.receipt.recordedAtEpochMs).toBe(recordedAt);
     expect(await inventory.reservations.allocateByPolicy(command)).toEqual({ ...result, replayed: true });

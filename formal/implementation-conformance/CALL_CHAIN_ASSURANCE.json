@@ -1,7 +1,7 @@
 {
   "counts": {
-    "callables": 4891,
-    "edges": 14778,
+    "callables": 4893,
+    "edges": 14786,
     "publicEntries": 632,
     "publicEntriesWithTargets": 632,
     "publicEntriesWithWitnesses": 632,
@@ -5468,10 +5468,10 @@
                 "column": 92,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:244152:<anonymous@3936>",
+                "id": "test/scoped-stock-planning.test.ts:245216:<anonymous@3950>",
                 "kind": "ArrowFunction",
-                "line": 3936,
-                "name": "<anonymous@3936>",
+                "line": 3950,
+                "name": "<anonymous@3950>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -5762,10 +5762,10 @@
                 "column": 92,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:244152:<anonymous@3936>",
+                "id": "test/scoped-stock-planning.test.ts:245216:<anonymous@3950>",
                 "kind": "ArrowFunction",
-                "line": 3936,
-                "name": "<anonymous@3936>",
+                "line": 3950,
+                "name": "<anonymous@3950>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -6837,10 +6837,10 @@
                 "column": 82,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:255520:<anonymous@4112>",
+                "id": "test/scoped-stock-planning.test.ts:256584:<anonymous@4126>",
                 "kind": "ArrowFunction",
-                "line": 4112,
-                "name": "<anonymous@4112>",
+                "line": 4126,
+                "name": "<anonymous@4126>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -7090,10 +7090,10 @@
                 "column": 82,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:255520:<anonymous@4112>",
+                "id": "test/scoped-stock-planning.test.ts:256584:<anonymous@4126>",
                 "kind": "ArrowFunction",
-                "line": 4112,
-                "name": "<anonymous@4112>",
+                "line": 4126,
+                "name": "<anonymous@4126>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -14698,10 +14698,10 @@
                 "column": 73,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:240611:<anonymous@3878>",
+                "id": "test/scoped-stock-planning.test.ts:241675:<anonymous@3892>",
                 "kind": "ArrowFunction",
-                "line": 3878,
-                "name": "<anonymous@3878>",
+                "line": 3892,
+                "name": "<anonymous@3892>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -16845,9 +16845,9 @@
           "column": 1,
           "file": "src/picking.ts",
           "hasBody": true,
-          "id": "src/picking.ts:89922:inventoryAmountForPrimaryAllocation",
+          "id": "src/picking.ts:93238:inventoryAmountForPrimaryAllocation",
           "kind": "FunctionDeclaration",
-          "line": 1866,
+          "line": 1923,
           "name": "inventoryAmountForPrimaryAllocation"
         }
       ],
@@ -16858,9 +16858,9 @@
             "column": 1,
             "file": "src/picking.ts",
             "hasBody": true,
-            "id": "src/picking.ts:89922:inventoryAmountForPrimaryAllocation",
+            "id": "src/picking.ts:93238:inventoryAmountForPrimaryAllocation",
             "kind": "FunctionDeclaration",
-            "line": 1866,
+            "line": 1923,
             "name": "inventoryAmountForPrimaryAllocation"
           },
           "witness": {
@@ -16918,9 +16918,9 @@
                 "column": 1,
                 "file": "src/picking.ts",
                 "hasBody": true,
-                "id": "src/picking.ts:89922:inventoryAmountForPrimaryAllocation",
+                "id": "src/picking.ts:93238:inventoryAmountForPrimaryAllocation",
                 "kind": "FunctionDeclaration",
-                "line": 1866,
+                "line": 1923,
                 "name": "inventoryAmountForPrimaryAllocation",
                 "reason": "resolved-call"
               }
@@ -29023,9 +29023,9 @@
           "column": 1,
           "file": "src/picking.ts",
           "hasBody": true,
-          "id": "src/picking.ts:89922:inventoryAmountForPrimaryAllocation",
+          "id": "src/picking.ts:93238:inventoryAmountForPrimaryAllocation",
           "kind": "FunctionDeclaration",
-          "line": 1866,
+          "line": 1923,
           "name": "inventoryAmountForPrimaryAllocation"
         }
       ],
@@ -29036,9 +29036,9 @@
             "column": 1,
             "file": "src/picking.ts",
             "hasBody": true,
-            "id": "src/picking.ts:89922:inventoryAmountForPrimaryAllocation",
+            "id": "src/picking.ts:93238:inventoryAmountForPrimaryAllocation",
             "kind": "FunctionDeclaration",
-            "line": 1866,
+            "line": 1923,
             "name": "inventoryAmountForPrimaryAllocation"
           },
           "witness": {
@@ -29096,9 +29096,9 @@
                 "column": 1,
                 "file": "src/picking.ts",
                 "hasBody": true,
-                "id": "src/picking.ts:89922:inventoryAmountForPrimaryAllocation",
+                "id": "src/picking.ts:93238:inventoryAmountForPrimaryAllocation",
                 "kind": "FunctionDeclaration",
-                "line": 1866,
+                "line": 1923,
                 "name": "inventoryAmountForPrimaryAllocation",
                 "reason": "resolved-call"
               }
@@ -36410,10 +36410,10 @@
                 "column": 85,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:38269:<anonymous@679>",
+                "id": "test/scoped-stock-planning.test.ts:39333:<anonymous@693>",
                 "kind": "ArrowFunction",
-                "line": 679,
-                "name": "<anonymous@679>",
+                "line": 693,
+                "name": "<anonymous@693>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -46475,10 +46475,10 @@
                 "column": 139,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:11276:<anonymous@227>",
+                "id": "test/scoped-stock-planning.test.ts:12340:<anonymous@241>",
                 "kind": "ArrowFunction",
-                "line": 227,
-                "name": "<anonymous@227>",
+                "line": 241,
+                "name": "<anonymous@241>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -48105,10 +48105,10 @@
                 "column": 92,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:244152:<anonymous@3936>",
+                "id": "test/scoped-stock-planning.test.ts:245216:<anonymous@3950>",
                 "kind": "ArrowFunction",
-                "line": 3936,
-                "name": "<anonymous@3936>",
+                "line": 3950,
+                "name": "<anonymous@3950>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -48267,10 +48267,10 @@
                 "column": 92,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:244152:<anonymous@3936>",
+                "id": "test/scoped-stock-planning.test.ts:245216:<anonymous@3950>",
                 "kind": "ArrowFunction",
-                "line": 3936,
-                "name": "<anonymous@3936>",
+                "line": 3950,
+                "name": "<anonymous@3950>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -48855,10 +48855,10 @@
                 "column": 82,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:255520:<anonymous@4112>",
+                "id": "test/scoped-stock-planning.test.ts:256584:<anonymous@4126>",
                 "kind": "ArrowFunction",
-                "line": 4112,
-                "name": "<anonymous@4112>",
+                "line": 4126,
+                "name": "<anonymous@4126>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -49108,10 +49108,10 @@
                 "column": 82,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:255520:<anonymous@4112>",
+                "id": "test/scoped-stock-planning.test.ts:256584:<anonymous@4126>",
                 "kind": "ArrowFunction",
-                "line": 4112,
-                "name": "<anonymous@4112>",
+                "line": 4126,
+                "name": "<anonymous@4126>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -49223,5 +49223,5 @@
     }
   },
   "schemaVersion": 1,
-  "surfaceSha256": "2a38490248e2aee8165d6259aa094aeeade0688df53d4f1f341e5d93489f42f2"
+  "surfaceSha256": "b34df92eb6e6d55b746e4de322f86a7bcf69f772f46aa81ed0b799a604892a90"
 }

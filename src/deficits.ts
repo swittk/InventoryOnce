@@ -253,6 +253,8 @@ interface ApplyInventoryWorkingDeficitBurdenInput extends Omit<ApplyInventoryRec
   readonly deficits: Iterable<InventorySignedDeficitRow>;
   /** Positive capacity in the order that supplies deficit. */
   readonly lines: readonly InventoryWorkingDeficitCapacityLine[];
+  /** Capacity eligible at both reservation times, which can be preserved using other stock at this time. */
+  readonly sharedCapacityByPosition?: ReadonlyMap<string, InventoryWorkingQuantity>;
 }
 
 /** Full-precision result of charging each signed pool's deficit to its capacity. */
@@ -272,6 +274,7 @@ export function applyInventoryWorkingDeficitBurden({
   unit,
   placementNodeIds,
   lines,
+  sharedCapacityByPosition,
 }: ApplyInventoryWorkingDeficitBurdenInput): InventoryWorkingDeficitBurden {
   const selectedLocations = normalizePlacementNodeIds(placementNodeIds);
   const allLocationsSelected = selectedLocations.size === 0;
@@ -341,6 +344,20 @@ export function applyInventoryWorkingDeficitBurden({
     /** Keep debt exact while every position in this pool absorbs its share. */
     let remaining: InventoryWorkingQuantity = { amountMinor: poolDeficit.minor, decimals: poolDeficit.decimals, unit };
     const locationLines = linesByLocation.get(placementNodeId) ?? [];
+    if (sharedCapacityByPosition !== undefined) {
+      // Each cut can back its debt with stock the other cut cannot select, including part of a row.
+      for (const { position, capacity } of locationLines) {
+        if (remaining.amountMinor <= 0n) break;
+        const identity = inventoryStockPositionIdentity(position);
+        const shared = sharedCapacityByPosition.get(identity);
+        const exclusive = shared === undefined ? capacity : subtractWorkingQuantity(capacity, shared);
+        if (exclusive.amountMinor <= 0n) continue;
+        const charged = compareWorkingQuantities(exclusive, remaining) < 0 ? exclusive : remaining;
+        capacityByPositionIdentity.set(identity, subtractWorkingQuantity(capacity, charged));
+        remaining = subtractWorkingQuantity(remaining, charged);
+      }
+    }
+    // Any still-uncovered debt reduces the shared rows in the existing policy order and increments.
     for (const line of locationLines) {
       if (
         remaining.amountMinor <= 0n
