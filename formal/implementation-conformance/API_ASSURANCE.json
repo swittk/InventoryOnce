@@ -3,8 +3,8 @@
     "authorityMethods": 14,
     "callAndConstructSignatures": 632,
     "classMethods": 115,
-    "compilerCallGraphCallables": 5229,
-    "compilerCallGraphEdges": 16147,
+    "compilerCallGraphCallables": 5243,
+    "compilerCallGraphEdges": 16185,
     "compilerCallGraphTestRoots": 62,
     "compilerCallGraphUnresolvedApis": 0,
     "compilerCallGraphWitnessedApis": 632,
@@ -22095,9 +22095,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:29753:defineInventoryEvent",
+              "id": "src/events.ts:30203:defineInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 659,
+              "line": 664,
               "name": "defineInventoryEvent",
               "reason": "resolved-call"
             },
@@ -22105,9 +22105,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:57654:normalizePositiveLayerProvenanceTransfers",
+              "id": "src/events.ts:58104:normalizePositiveLayerProvenanceTransfers",
               "kind": "FunctionDeclaration",
-              "line": 1382,
+              "line": 1387,
               "name": "normalizePositiveLayerProvenanceTransfers",
               "reason": "resolved-call"
             },
@@ -23533,9 +23533,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:29753:defineInventoryEvent",
+              "id": "src/events.ts:30203:defineInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 659,
+              "line": 664,
               "name": "defineInventoryEvent",
               "reason": "resolved-call"
             },
@@ -23686,9 +23686,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:29753:defineInventoryEvent",
+              "id": "src/events.ts:30203:defineInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 659,
+              "line": 664,
               "name": "defineInventoryEvent",
               "reason": "resolved-call"
             },
@@ -23696,9 +23696,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:97726:assertInventoryEpochMilliseconds",
+              "id": "src/events.ts:98176:assertInventoryEpochMilliseconds",
               "kind": "FunctionDeclaration",
-              "line": 2472,
+              "line": 2477,
               "name": "assertInventoryEpochMilliseconds",
               "reason": "resolved-call"
             }
@@ -23707,9 +23707,9 @@
             "column": 1,
             "file": "src/events.ts",
             "hasBody": true,
-            "id": "src/events.ts:97726:assertInventoryEpochMilliseconds",
+            "id": "src/events.ts:98176:assertInventoryEpochMilliseconds",
             "kind": "FunctionDeclaration",
-            "line": 2472,
+            "line": 2477,
             "name": "assertInventoryEpochMilliseconds"
           },
           "test": "test/containers.test.ts"
@@ -23730,9 +23730,9 @@
           "column": 1,
           "file": "src/events.ts",
           "hasBody": true,
-          "id": "src/events.ts:97726:assertInventoryEpochMilliseconds",
+          "id": "src/events.ts:98176:assertInventoryEpochMilliseconds",
           "kind": "FunctionDeclaration",
-          "line": 2472,
+          "line": 2477,
           "name": "assertInventoryEpochMilliseconds"
         }
       ],
@@ -23866,9 +23866,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:29753:defineInventoryEvent",
+              "id": "src/events.ts:30203:defineInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 659,
+              "line": 664,
               "name": "defineInventoryEvent",
               "reason": "resolved-call"
             },
@@ -24638,9 +24638,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:29753:defineInventoryEvent",
+              "id": "src/events.ts:30203:defineInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 659,
+              "line": 664,
               "name": "defineInventoryEvent",
               "reason": "resolved-call"
             },
@@ -24648,7 +24648,7 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:26091:normalizeInventoryHistoricalImpact",
+              "id": "src/events.ts:26118:normalizeInventoryHistoricalImpact",
               "kind": "FunctionDeclaration",
               "line": 554,
               "name": "normalizeInventoryHistoricalImpact",
@@ -24934,9 +24934,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:29753:defineInventoryEvent",
+              "id": "src/events.ts:30203:defineInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 659,
+              "line": 664,
               "name": "defineInventoryEvent",
               "reason": "resolved-call"
             },
@@ -24944,9 +24944,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:70326:normalizeStockEffects",
+              "id": "src/events.ts:70776:normalizeStockEffects",
               "kind": "FunctionDeclaration",
-              "line": 1670,
+              "line": 1675,
               "name": "normalizeStockEffects",
               "reason": "resolved-call"
             },
@@ -25081,9 +25081,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:38296:commitInventoryEvent",
+              "id": "src/events.ts:38746:commitInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 912,
+              "line": 917,
               "name": "commitInventoryEvent",
               "reason": "resolved-call"
             }
@@ -25092,9 +25092,9 @@
             "column": 1,
             "file": "src/events.ts",
             "hasBody": true,
-            "id": "src/events.ts:38296:commitInventoryEvent",
+            "id": "src/events.ts:38746:commitInventoryEvent",
             "kind": "FunctionDeclaration",
-            "line": 912,
+            "line": 917,
             "name": "commitInventoryEvent"
           },
           "test": "test/historical-repair.test.ts"
@@ -25119,9 +25119,9 @@
           "column": 1,
           "file": "src/events.ts",
           "hasBody": true,
-          "id": "src/events.ts:38296:commitInventoryEvent",
+          "id": "src/events.ts:38746:commitInventoryEvent",
           "kind": "FunctionDeclaration",
-          "line": 912,
+          "line": 917,
           "name": "commitInventoryEvent"
         }
       ],
@@ -31909,9 +31909,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:29753:defineInventoryEvent",
+              "id": "src/events.ts:30203:defineInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 659,
+              "line": 664,
               "name": "defineInventoryEvent",
               "reason": "resolved-call"
             }
@@ -31920,9 +31920,9 @@
             "column": 1,
             "file": "src/events.ts",
             "hasBody": true,
-            "id": "src/events.ts:29753:defineInventoryEvent",
+            "id": "src/events.ts:30203:defineInventoryEvent",
             "kind": "FunctionDeclaration",
-            "line": 659,
+            "line": 664,
             "name": "defineInventoryEvent"
           },
           "test": "test/containers.test.ts"
@@ -31947,9 +31947,9 @@
           "column": 1,
           "file": "src/events.ts",
           "hasBody": true,
-          "id": "src/events.ts:29753:defineInventoryEvent",
+          "id": "src/events.ts:30203:defineInventoryEvent",
           "kind": "FunctionDeclaration",
-          "line": 659,
+          "line": 664,
           "name": "defineInventoryEvent"
         }
       ],
@@ -35266,9 +35266,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:29753:defineInventoryEvent",
+              "id": "src/events.ts:30203:defineInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 659,
+              "line": 664,
               "name": "defineInventoryEvent",
               "reason": "resolved-call"
             },
@@ -36479,9 +36479,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:40216:inventoryEventIntentFingerprint",
+              "id": "src/events.ts:40666:inventoryEventIntentFingerprint",
               "kind": "FunctionDeclaration",
-              "line": 958,
+              "line": 963,
               "name": "inventoryEventIntentFingerprint",
               "reason": "resolved-call"
             }
@@ -36490,9 +36490,9 @@
             "column": 1,
             "file": "src/events.ts",
             "hasBody": true,
-            "id": "src/events.ts:40216:inventoryEventIntentFingerprint",
+            "id": "src/events.ts:40666:inventoryEventIntentFingerprint",
             "kind": "FunctionDeclaration",
-            "line": 958,
+            "line": 963,
             "name": "inventoryEventIntentFingerprint"
           },
           "test": "test/containers.test.ts"
@@ -36517,9 +36517,9 @@
           "column": 1,
           "file": "src/events.ts",
           "hasBody": true,
-          "id": "src/events.ts:40216:inventoryEventIntentFingerprint",
+          "id": "src/events.ts:40666:inventoryEventIntentFingerprint",
           "kind": "FunctionDeclaration",
-          "line": 958,
+          "line": 963,
           "name": "inventoryEventIntentFingerprint"
         }
       ],
@@ -37700,9 +37700,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:40216:inventoryEventIntentFingerprint",
+              "id": "src/events.ts:40666:inventoryEventIntentFingerprint",
               "kind": "FunctionDeclaration",
-              "line": 958,
+              "line": 963,
               "name": "inventoryEventIntentFingerprint",
               "reason": "resolved-call"
             },
@@ -38837,10 +38837,10 @@
               "column": 90,
               "file": "test/dual-measure-counts.test.ts",
               "hasBody": true,
-              "id": "test/dual-measure-counts.test.ts:15459:<anonymous@292>",
+              "id": "test/dual-measure-counts.test.ts:22687:<anonymous@397>",
               "kind": "ArrowFunction",
-              "line": 292,
-              "name": "<anonymous@292>",
+              "line": 397,
+              "name": "<anonymous@397>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -39164,9 +39164,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:29753:defineInventoryEvent",
+              "id": "src/events.ts:30203:defineInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 659,
+              "line": 664,
               "name": "defineInventoryEvent",
               "reason": "resolved-call"
             },
@@ -39174,9 +39174,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:70326:normalizeStockEffects",
+              "id": "src/events.ts:70776:normalizeStockEffects",
               "kind": "FunctionDeclaration",
-              "line": 1670,
+              "line": 1675,
               "name": "normalizeStockEffects",
               "reason": "resolved-call"
             },
@@ -39493,9 +39493,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:40216:inventoryEventIntentFingerprint",
+              "id": "src/events.ts:40666:inventoryEventIntentFingerprint",
               "kind": "FunctionDeclaration",
-              "line": 958,
+              "line": 963,
               "name": "inventoryEventIntentFingerprint",
               "reason": "resolved-call"
             },
@@ -39503,10 +39503,10 @@
               "column": 13,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:41798:<anonymous@1004>",
+              "id": "src/events.ts:42248:<anonymous@1009>",
               "kind": "ArrowFunction",
-              "line": 1004,
-              "name": "<anonymous@1004>",
+              "line": 1009,
+              "name": "<anonymous@1009>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -39649,9 +39649,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:40216:inventoryEventIntentFingerprint",
+              "id": "src/events.ts:40666:inventoryEventIntentFingerprint",
               "kind": "FunctionDeclaration",
-              "line": 958,
+              "line": 963,
               "name": "inventoryEventIntentFingerprint",
               "reason": "resolved-call"
             },
@@ -39833,9 +39833,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:40216:inventoryEventIntentFingerprint",
+              "id": "src/events.ts:40666:inventoryEventIntentFingerprint",
               "kind": "FunctionDeclaration",
-              "line": 958,
+              "line": 963,
               "name": "inventoryEventIntentFingerprint",
               "reason": "resolved-call"
             },
@@ -40273,9 +40273,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:29753:defineInventoryEvent",
+              "id": "src/events.ts:30203:defineInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 659,
+              "line": 664,
               "name": "defineInventoryEvent",
               "reason": "resolved-call"
             },
@@ -40283,9 +40283,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:76672:normalizePlacementNodeDefinitions",
+              "id": "src/events.ts:77122:normalizePlacementNodeDefinitions",
               "kind": "FunctionDeclaration",
-              "line": 1846,
+              "line": 1851,
               "name": "normalizePlacementNodeDefinitions",
               "reason": "resolved-call"
             },
@@ -44641,9 +44641,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:29753:defineInventoryEvent",
+              "id": "src/events.ts:30203:defineInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 659,
+              "line": 664,
               "name": "defineInventoryEvent",
               "reason": "resolved-call"
             },
@@ -44651,9 +44651,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:53137:normalizeUnwitnessedStockMovements",
+              "id": "src/events.ts:53587:normalizeUnwitnessedStockMovements",
               "kind": "FunctionDeclaration",
-              "line": 1299,
+              "line": 1304,
               "name": "normalizeUnwitnessedStockMovements",
               "reason": "resolved-call"
             },
@@ -44805,9 +44805,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:29753:defineInventoryEvent",
+              "id": "src/events.ts:30203:defineInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 659,
+              "line": 664,
               "name": "defineInventoryEvent",
               "reason": "resolved-call"
             },
@@ -44815,9 +44815,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:63499:assertInventoryRevisionTransitionEvidence",
+              "id": "src/events.ts:63949:assertInventoryRevisionTransitionEvidence",
               "kind": "FunctionDeclaration",
-              "line": 1520,
+              "line": 1525,
               "name": "assertInventoryRevisionTransitionEvidence",
               "reason": "resolved-call"
             },
@@ -45412,9 +45412,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:29753:defineInventoryEvent",
+              "id": "src/events.ts:30203:defineInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 659,
+              "line": 664,
               "name": "defineInventoryEvent",
               "reason": "resolved-call"
             },
@@ -45422,9 +45422,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:83282:normalizePlacementChanges",
+              "id": "src/events.ts:83732:normalizePlacementChanges",
               "kind": "FunctionDeclaration",
-              "line": 2049,
+              "line": 2054,
               "name": "normalizePlacementChanges",
               "reason": "resolved-call"
             },
@@ -46663,7 +46663,7 @@
           "path": "src/catalog.ts"
         },
         {
-          "occurrences": 7,
+          "occurrences": 6,
           "path": "src/events.ts"
         },
         {
@@ -46742,9 +46742,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:29753:defineInventoryEvent",
+              "id": "src/events.ts:30203:defineInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 659,
+              "line": 664,
               "name": "defineInventoryEvent",
               "reason": "resolved-call"
             },
@@ -46752,9 +46752,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:63499:assertInventoryRevisionTransitionEvidence",
+              "id": "src/events.ts:63949:assertInventoryRevisionTransitionEvidence",
               "kind": "FunctionDeclaration",
-              "line": 1520,
+              "line": 1525,
               "name": "assertInventoryRevisionTransitionEvidence",
               "reason": "resolved-call"
             },
@@ -47153,7 +47153,7 @@
           "path": "src/deficits.ts"
         },
         {
-          "occurrences": 15,
+          "occurrences": 18,
           "path": "src/events.ts"
         },
         {
@@ -47315,9 +47315,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:29753:defineInventoryEvent",
+              "id": "src/events.ts:30203:defineInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 659,
+              "line": 664,
               "name": "defineInventoryEvent",
               "reason": "resolved-call"
             },
@@ -47325,9 +47325,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:63499:assertInventoryRevisionTransitionEvidence",
+              "id": "src/events.ts:63949:assertInventoryRevisionTransitionEvidence",
               "kind": "FunctionDeclaration",
-              "line": 1520,
+              "line": 1525,
               "name": "assertInventoryRevisionTransitionEvidence",
               "reason": "resolved-call"
             },
@@ -47484,9 +47484,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:29753:defineInventoryEvent",
+              "id": "src/events.ts:30203:defineInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 659,
+              "line": 664,
               "name": "defineInventoryEvent",
               "reason": "resolved-call"
             },
@@ -47494,9 +47494,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:70326:normalizeStockEffects",
+              "id": "src/events.ts:70776:normalizeStockEffects",
               "kind": "FunctionDeclaration",
-              "line": 1670,
+              "line": 1675,
               "name": "normalizeStockEffects",
               "reason": "resolved-call"
             },
@@ -50520,10 +50520,10 @@
               "column": 90,
               "file": "test/dual-measure-counts.test.ts",
               "hasBody": true,
-              "id": "test/dual-measure-counts.test.ts:15459:<anonymous@292>",
+              "id": "test/dual-measure-counts.test.ts:22687:<anonymous@397>",
               "kind": "ArrowFunction",
-              "line": 292,
-              "name": "<anonymous@292>",
+              "line": 397,
+              "name": "<anonymous@397>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -53264,9 +53264,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:29753:defineInventoryEvent",
+              "id": "src/events.ts:30203:defineInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 659,
+              "line": 664,
               "name": "defineInventoryEvent",
               "reason": "resolved-call"
             },
@@ -53274,9 +53274,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:57654:normalizePositiveLayerProvenanceTransfers",
+              "id": "src/events.ts:58104:normalizePositiveLayerProvenanceTransfers",
               "kind": "FunctionDeclaration",
-              "line": 1382,
+              "line": 1387,
               "name": "normalizePositiveLayerProvenanceTransfers",
               "reason": "resolved-call"
             },
@@ -53726,9 +53726,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:29753:defineInventoryEvent",
+              "id": "src/events.ts:30203:defineInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 659,
+              "line": 664,
               "name": "defineInventoryEvent",
               "reason": "resolved-call"
             },
@@ -54184,9 +54184,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:29753:defineInventoryEvent",
+              "id": "src/events.ts:30203:defineInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 659,
+              "line": 664,
               "name": "defineInventoryEvent",
               "reason": "resolved-call"
             },
@@ -54194,7 +54194,7 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:26091:normalizeInventoryHistoricalImpact",
+              "id": "src/events.ts:26118:normalizeInventoryHistoricalImpact",
               "kind": "FunctionDeclaration",
               "line": 554,
               "name": "normalizeInventoryHistoricalImpact",
@@ -54480,9 +54480,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:29753:defineInventoryEvent",
+              "id": "src/events.ts:30203:defineInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 659,
+              "line": 664,
               "name": "defineInventoryEvent",
               "reason": "resolved-call"
             },
@@ -54490,9 +54490,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:70326:normalizeStockEffects",
+              "id": "src/events.ts:70776:normalizeStockEffects",
               "kind": "FunctionDeclaration",
-              "line": 1670,
+              "line": 1675,
               "name": "normalizeStockEffects",
               "reason": "resolved-call"
             },
@@ -59035,9 +59035,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:29753:defineInventoryEvent",
+              "id": "src/events.ts:30203:defineInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 659,
+              "line": 664,
               "name": "defineInventoryEvent",
               "reason": "resolved-call"
             },
@@ -60348,10 +60348,10 @@
               "column": 90,
               "file": "test/dual-measure-counts.test.ts",
               "hasBody": true,
-              "id": "test/dual-measure-counts.test.ts:15459:<anonymous@292>",
+              "id": "test/dual-measure-counts.test.ts:22687:<anonymous@397>",
               "kind": "ArrowFunction",
-              "line": 292,
-              "name": "<anonymous@292>",
+              "line": 397,
+              "name": "<anonymous@397>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -60675,9 +60675,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:29753:defineInventoryEvent",
+              "id": "src/events.ts:30203:defineInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 659,
+              "line": 664,
               "name": "defineInventoryEvent",
               "reason": "resolved-call"
             },
@@ -60685,9 +60685,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:70326:normalizeStockEffects",
+              "id": "src/events.ts:70776:normalizeStockEffects",
               "kind": "FunctionDeclaration",
-              "line": 1670,
+              "line": 1675,
               "name": "normalizeStockEffects",
               "reason": "resolved-call"
             },
@@ -61004,9 +61004,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:40216:inventoryEventIntentFingerprint",
+              "id": "src/events.ts:40666:inventoryEventIntentFingerprint",
               "kind": "FunctionDeclaration",
-              "line": 958,
+              "line": 963,
               "name": "inventoryEventIntentFingerprint",
               "reason": "resolved-call"
             },
@@ -61014,10 +61014,10 @@
               "column": 13,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:41798:<anonymous@1004>",
+              "id": "src/events.ts:42248:<anonymous@1009>",
               "kind": "ArrowFunction",
-              "line": 1004,
-              "name": "<anonymous@1004>",
+              "line": 1009,
+              "name": "<anonymous@1009>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -61160,9 +61160,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:29753:defineInventoryEvent",
+              "id": "src/events.ts:30203:defineInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 659,
+              "line": 664,
               "name": "defineInventoryEvent",
               "reason": "resolved-call"
             },
@@ -61170,9 +61170,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:76672:normalizePlacementNodeDefinitions",
+              "id": "src/events.ts:77122:normalizePlacementNodeDefinitions",
               "kind": "FunctionDeclaration",
-              "line": 1846,
+              "line": 1851,
               "name": "normalizePlacementNodeDefinitions",
               "reason": "resolved-call"
             },
@@ -62928,9 +62928,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:29753:defineInventoryEvent",
+              "id": "src/events.ts:30203:defineInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 659,
+              "line": 664,
               "name": "defineInventoryEvent",
               "reason": "resolved-call"
             },
@@ -62938,9 +62938,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:53137:normalizeUnwitnessedStockMovements",
+              "id": "src/events.ts:53587:normalizeUnwitnessedStockMovements",
               "kind": "FunctionDeclaration",
-              "line": 1299,
+              "line": 1304,
               "name": "normalizeUnwitnessedStockMovements",
               "reason": "resolved-call"
             },
@@ -63092,9 +63092,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:29753:defineInventoryEvent",
+              "id": "src/events.ts:30203:defineInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 659,
+              "line": 664,
               "name": "defineInventoryEvent",
               "reason": "resolved-call"
             },
@@ -63102,9 +63102,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:63499:assertInventoryRevisionTransitionEvidence",
+              "id": "src/events.ts:63949:assertInventoryRevisionTransitionEvidence",
               "kind": "FunctionDeclaration",
-              "line": 1520,
+              "line": 1525,
               "name": "assertInventoryRevisionTransitionEvidence",
               "reason": "resolved-call"
             },
@@ -64188,7 +64188,7 @@
           "path": "src/catalog.ts"
         },
         {
-          "occurrences": 7,
+          "occurrences": 6,
           "path": "src/events.ts"
         },
         {
@@ -64267,9 +64267,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:29753:defineInventoryEvent",
+              "id": "src/events.ts:30203:defineInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 659,
+              "line": 664,
               "name": "defineInventoryEvent",
               "reason": "resolved-call"
             },
@@ -64277,9 +64277,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:63499:assertInventoryRevisionTransitionEvidence",
+              "id": "src/events.ts:63949:assertInventoryRevisionTransitionEvidence",
               "kind": "FunctionDeclaration",
-              "line": 1520,
+              "line": 1525,
               "name": "assertInventoryRevisionTransitionEvidence",
               "reason": "resolved-call"
             },
@@ -64803,7 +64803,7 @@
           "path": "src/deficits.ts"
         },
         {
-          "occurrences": 15,
+          "occurrences": 18,
           "path": "src/events.ts"
         },
         {
@@ -64965,9 +64965,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:29753:defineInventoryEvent",
+              "id": "src/events.ts:30203:defineInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 659,
+              "line": 664,
               "name": "defineInventoryEvent",
               "reason": "resolved-call"
             },
@@ -64975,9 +64975,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:63499:assertInventoryRevisionTransitionEvidence",
+              "id": "src/events.ts:63949:assertInventoryRevisionTransitionEvidence",
               "kind": "FunctionDeclaration",
-              "line": 1520,
+              "line": 1525,
               "name": "assertInventoryRevisionTransitionEvidence",
               "reason": "resolved-call"
             },
@@ -65134,9 +65134,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:29753:defineInventoryEvent",
+              "id": "src/events.ts:30203:defineInventoryEvent",
               "kind": "FunctionDeclaration",
-              "line": 659,
+              "line": 664,
               "name": "defineInventoryEvent",
               "reason": "resolved-call"
             },
@@ -65144,9 +65144,9 @@
               "column": 1,
               "file": "src/events.ts",
               "hasBody": true,
-              "id": "src/events.ts:70326:normalizeStockEffects",
+              "id": "src/events.ts:70776:normalizeStockEffects",
               "kind": "FunctionDeclaration",
-              "line": 1670,
+              "line": 1675,
               "name": "normalizeStockEffects",
               "reason": "resolved-call"
             },
@@ -67741,10 +67741,10 @@
               "column": 90,
               "file": "test/dual-measure-counts.test.ts",
               "hasBody": true,
-              "id": "test/dual-measure-counts.test.ts:15459:<anonymous@292>",
+              "id": "test/dual-measure-counts.test.ts:22687:<anonymous@397>",
               "kind": "ArrowFunction",
-              "line": 292,
-              "name": "<anonymous@292>",
+              "line": 397,
+              "name": "<anonymous@397>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -75482,7 +75482,7 @@
           "path": "src/facade.ts"
         },
         {
-          "occurrences": 9,
+          "occurrences": 10,
           "path": "src/historical-replay.ts"
         },
         {
@@ -92457,10 +92457,10 @@
               "column": 90,
               "file": "test/dual-measure-counts.test.ts",
               "hasBody": true,
-              "id": "test/dual-measure-counts.test.ts:15459:<anonymous@292>",
+              "id": "test/dual-measure-counts.test.ts:22687:<anonymous@397>",
               "kind": "ArrowFunction",
-              "line": 292,
-              "name": "<anonymous@292>",
+              "line": 397,
+              "name": "<anonymous@397>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -101932,7 +101932,7 @@
   "surfaceDiagnostics": {
     "maximumTypeDepth": 12,
     "recursiveTypeReferences": [
-      "InventoryEventDraft|src/events.ts|18300|04849f27e95c",
+      "InventoryEventDraft|src/events.ts|18327|04849f27e95c",
       "InventoryIntentFingerprintValue|src/canonical.ts|81|409e33b74f02",
       "InventoryMetadataValue|src/model.ts|1577|5d09d8b2fba1",
       "external:696f4aebb78e",
@@ -101940,5 +101940,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "c3c0fbafe16d34afa82f674fc1a0f75ba6441a05bb927f0095d6d8bd196e9752"
+  "surfaceSha256": "529811917422076e9fa87e46fb6a3a9e2f4e1c5d8a9c4e97804513bde1d5d71a"
 }

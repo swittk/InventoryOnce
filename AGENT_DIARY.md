@@ -2600,3 +2600,10 @@ Type checks and all 944 focused family tests pass. Full package, executable conf
 ### Retained physical contribution closure
 
 `retainedMetadataContribution` now applies the same first-owner rule to already-admitted ordinary facts, correction replacements and embedded historical assertions. Ownership is collected during the existing durable-order pass; effective replay preserves each fact's physical effects, identity and anchor boundary. New proposed replacements and assertions retain their metadata for the existing ownership checks. Sixteen public cases cover node and lot masters, both retained producers, repeated and omitted metadata, and both storage routes. Eight reproduced the remaining defect before the shared correction; all sixteen then passed, including rejection and unchanged-world controls for new wrong-owner proposals. Full qualification is rerun on this consolidated source.
+
+
+## 2026-11-30 — Historical deficits across every measured axis
+
+Historical deficit intervals now open and remain open while any exact accumulated measurement is negative. The existing chronological pass and per-axis maximum owner retain independent shortages after the primary count recovers, including later weight peaks before final settlement. Historical-impact normalization admits nonnegative shortage vectors with zero primary and a positive independent axis; physical stock normalization remains unchanged.
+
+Twelve public correction cases cover both storage routes, Record and Reject policies, funded opposing controls, independent-only opening, primary recovery before weight, and a later independent-axis peak. Six reproduced the inherited defect before correction. All twelve pass with exact start/end event identities, plan purity, atomic rejection, final measured stock, and idempotent retry checks. The complete focused family has 969 passing tests, and the unchanged external opening and closure reproductions pass all twelve observations on the built candidate. Complete qualification and the full-review loop continue before merge readiness.

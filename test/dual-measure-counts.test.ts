@@ -289,6 +289,111 @@ describe("historical shortages on independently measured stock", () => {
     }
   );
 
+  it.each([false, true].flatMap((canonical) =>
+    [InventoryDeficitPolicy.Record, InventoryDeficitPolicy.Reject].flatMap((deficitPolicy) =>
+      [false, true].map((deficient) => ({ canonical, deficitPolicy, deficient })))))(
+    "tracks secondary-only historical deficits (canonical=$canonical, policy=$deficitPolicy, deficient=$deficient)",
+    async ({ canonical, deficitPolicy, deficient }) => {
+      const catalog = defineInventoryCatalog({
+        itemRevisions: [measuredItem()], activeItemRevisionIds: { [itemId]: itemRevisionId },
+      });
+      const backing = createInMemoryInventoryDurableStorage();
+      const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+      const clock = { nowEpochMs: () => occurredAtEpochMs + 100 };
+      /** Reopen the same durable world under the tested deficit policy. */
+      const reopen = () => createInventoryOnce({ catalog, storage, clock, deficitPolicy });
+      const inventory = reopen();
+      const position = { itemId, placementNodeId: "secondary-historical" };
+      const early = await inventory.stock.receive({ operationId: "early", occurredAtEpochMs: occurredAtEpochMs + 10,
+        to: position, amount: measuredShortageAmount("5", "10") });
+      const later = await inventory.stock.receive({ operationId: "later", occurredAtEpochMs: occurredAtEpochMs + 30,
+        to: position, amount: measuredShortageAmount("2", "10") });
+      const debit = await inventory.stock.issue({ operationId: "backdated", occurredAtEpochMs: occurredAtEpochMs + 20,
+        from: position, amount: measuredShortageAmount("2", "5") });
+      const correction: Parameters<typeof inventory.stock.correct>[0] = {
+        operationId: "correct-early", correctsEventId: early.event.eventId,
+        occurredAtEpochMs: occurredAtEpochMs + 40, reason: "Correct the measured receipt.",
+        replaceWith: (plans) => plans.receive({ occurredAtEpochMs: occurredAtEpochMs + 10,
+          to: position, amount: measuredShortageAmount("3", deficient ? "1" : "6") }),
+      };
+      const before = await inventory.read.world();
+      const plan = await inventory.stock.planCorrection(correction);
+      expect(await inventory.read.world()).toEqual(before);
+      if (deficient && deficitPolicy === InventoryDeficitPolicy.Reject) {
+        expect(plan).toMatchObject({ valid: false, conflict: { code: "negative-stock" } });
+        await expect(inventory.stock.correct(correction)).rejects.toThrow("negative stock interval");
+        expect(await inventory.read.world()).toEqual(before);
+        expect(await backing.readOperation(correction.operationId)).toBeUndefined();
+        return;
+      }
+      expect(plan.valid).toBe(true);
+      if (!plan.valid) throw new Error(plan.conflict.message);
+      const key = debit.event.stockEffects[0]!.position;
+      expect(plan.impact.deficits).toEqual(deficient ? [{
+        itemRevisionId, position: key, maximumDeficit: measuredVector("0", "4"),
+        startedByEventId: debit.event.eventId, startedAtEpochMs: occurredAtEpochMs + 20,
+        endedByEventId: later.event.eventId, endedAtEpochMs: occurredAtEpochMs + 30,
+      }] : []);
+      const committed = await inventory.stock.correct(correction);
+      expect(committed.event.historicalImpact?.deficits).toEqual(plan.impact.deficits);
+      expect((await inventory.read.positions({ itemId })).map(({ key, measurements }) => ({ key, measurements })))
+        .toEqual([{ key, measurements: measuredVector("3", deficient ? "6" : "11") }]);
+      const after = await inventory.read.world();
+      expect(await reopen().stock.correct(correction)).toEqual({ ...committed, replayed: true });
+      expect(await inventory.read.world()).toEqual(after);
+    }
+  );
+
+  it.each([false, true].flatMap((canonical) => [false, true].map((deficient) => ({ canonical, deficient }))))(
+    "keeps historical intervals open while weight remains negative (canonical=$canonical, deficient=$deficient)",
+    async ({ canonical, deficient }) => {
+      const catalog = defineInventoryCatalog({
+        itemRevisions: [measuredItem()], activeItemRevisionIds: { [itemId]: itemRevisionId },
+      });
+      const backing = createInMemoryInventoryDurableStorage();
+      const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+      const inventory = createInventoryOnce({ catalog, storage,
+        clock: { nowEpochMs: () => occurredAtEpochMs + 100 }, deficitPolicy: InventoryDeficitPolicy.Record });
+      const position = { itemId, placementNodeId: "secondary-close" };
+      const early = await inventory.stock.receive({ operationId: "early", occurredAtEpochMs: occurredAtEpochMs + 10,
+        to: position, amount: measuredShortageAmount("5", "10") });
+      const later = await inventory.stock.receive({ operationId: "later", occurredAtEpochMs: occurredAtEpochMs + 30,
+        to: position, amount: measuredShortageAmount("2", "10") });
+      const piecesRecovered = await inventory.stock.receive({ operationId: "pieces-recovered", occurredAtEpochMs: occurredAtEpochMs + 25,
+        to: position, amount: measuredShortageAmount("3", "1") });
+      const debit = await inventory.stock.issue({ operationId: "backdated", occurredAtEpochMs: occurredAtEpochMs + 20,
+        from: position, amount: measuredShortageAmount("2", "5") });
+      await inventory.stock.issue({ operationId: "later-debit", occurredAtEpochMs: occurredAtEpochMs + 27,
+        from: position, amount: measuredShortageAmount("1", "3") });
+      const correction: Parameters<typeof inventory.stock.correct>[0] = {
+        operationId: "correct-early", correctsEventId: early.event.eventId,
+        occurredAtEpochMs: occurredAtEpochMs + 40, reason: "Correct the measured receipt.",
+        replaceWith: (plans) => plans.receive({ occurredAtEpochMs: occurredAtEpochMs + 10,
+          to: position, amount: measuredShortageAmount("1", deficient ? "1" : "7") }),
+      };
+      const before = await inventory.read.world();
+      const plan = await inventory.stock.planCorrection(correction);
+      expect(await inventory.read.world()).toEqual(before);
+      expect(plan.valid).toBe(true);
+      if (!plan.valid) throw new Error(plan.conflict.message);
+      // Pieces recover at t25; a later outflow deepens only weight before the t30 receipt.
+      expect(plan.impact.deficits).toEqual([{
+        itemRevisionId, position: debit.event.stockEffects[0]!.position,
+        maximumDeficit: measuredVector("1", deficient ? "6" : "0"),
+        startedByEventId: debit.event.eventId, startedAtEpochMs: occurredAtEpochMs + 20,
+        endedByEventId: (deficient ? later : piecesRecovered).event.eventId,
+        endedAtEpochMs: occurredAtEpochMs + (deficient ? 30 : 25),
+      }]);
+      const committed = await inventory.stock.correct(correction);
+      expect(committed.event.historicalImpact?.deficits).toEqual(plan.impact.deficits);
+      expect((await inventory.read.positions({ itemId })).map(({ measurements }) => measurements))
+        .toEqual([measuredVector("3", deficient ? "4" : "10")]);
+      const after = await inventory.read.world();
+      expect(await inventory.stock.correct(correction)).toEqual({ ...committed, replayed: true });
+      expect(await inventory.read.world()).toEqual(after);
+    }
+  );
+
   it("rejects a historical correction deepening weight despite an unchanged piece peak", async () => {
     const { recorder, strict } = measuredShortageFacades();
     const position = { itemId, placementNodeId: "measured-historical-bin" };

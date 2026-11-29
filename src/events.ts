@@ -246,7 +246,7 @@ export interface InventoryHistoricalDeficitInterval {
   readonly itemRevisionId: ItemRevisionId;
   /** Exact signed stock bucket that became negative during historical replay. */
   readonly position: InventoryStockPositionKey;
-  /** Largest shortage per measured axis; different axes may peak at different times. */
+  /** Largest shortage per measured axis; axes without shortage are zero and peaks may occur at different times. */
   readonly maximumDeficit: InventoryMeasurementVector;
   /** Effective assertion that first made this bucket negative. */
   readonly startedByEventId: string;
@@ -613,10 +613,15 @@ function normalizeInventoryHistoricalImpact(
     }
     assertPositionMatchesItem(item, position);
     assertMeasurementsMatchItem(item, raw.maximumDeficit, true);
-    positiveInventoryMeasurements(
-      raw.maximumDeficit,
-      "Historical maximum deficit"
-    );
+    // Shortage evidence may have zero primary when only an independent axis was missing.
+    let positive = false;
+    for (const { axisId, quantity } of [raw.maximumDeficit.primary, ...raw.maximumDeficit.independent]) {
+      if (quantity.amountMinor < 0) {
+        throw new Error(`Historical maximum deficit axis '${axisId}' must not be negative.`);
+      }
+      if (quantity.amountMinor > 0) positive = true;
+    }
+    if (!positive) throw new Error("Historical maximum deficit must be positive on at least one axis.");
     deficits.push({
       itemRevisionId: raw.itemRevisionId,
       position,

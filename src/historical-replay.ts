@@ -1238,8 +1238,14 @@ function inventoryHistoricalDeficitIntervals(
       addInventoryMeasurementTotals(next, effect.measurementsDelta);
       if (inventoryMeasurementTotalsAreZero(next)) balances.delete(identity);
       else balances.set(identity, next);
-      // Accumulating this effect establishes the primary axis even when all balances cancel.
-      const negative = next.get(effect.measurementsDelta.primary.axisId)!.minor < 0n;
+      // A shortage opens or remains open while any accumulated axis is negative.
+      let negative = false;
+      for (const { minor } of next.values()) {
+        if (minor < 0n) {
+          negative = true;
+          break;
+        }
+      }
       const current = open.get(identity);
       if (negative) {
         /** Shortage evidence records only each axis's missing magnitude, never a positive surplus. */
