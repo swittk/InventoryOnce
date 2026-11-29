@@ -2407,3 +2407,7 @@ The direct placement pool charges signed debt against exact weight when a replen
 A counted root restores live outside ancestor links at re-entry, using the same boundary as returning descendants. Edges retained earlier in scope still go through cycle validation. The original metadata root owns its serial binding after an equal duplicate definition is omitted. Corrections to the owning root can still omit or replace that binding.
 
 Order replay appends an unanchored assertion once the base, its anchors and all earlier sorted assertions have occurred and the current tail is an ordinary fact. The normal insertion rules still handle a later possible conflict, an explicit anchor, or a correction at the tail. Scalar batches now use the same final destination checks and single precommit retry as measured batches, including exact grouped credits near the arithmetic limit.
+
+### 2026-11-29 — Final source remainders for independent batch requests
+
+Single policy moves and previews already check the exact source balance after a proposed debit. A batch request whose revision appears once uses that same published balance check and can select a storable later lot. Requests that share a revision still use the private signed overlay. Two debits can make an exact combined balance even when the first debit alone cannot be stored.

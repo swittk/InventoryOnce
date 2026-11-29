@@ -4590,8 +4590,8 @@ async function commitInventoryPolicyBatch(
         `${kind} policy batch`
       );
       const destination = toPlacementNodeId?.trim();
-      /** Other requests for the same revision can settle a prior credit on the same exact row. */
-      const transferRequestCounts = destination === undefined ? undefined : new Map<string, number>();
+      /** Requests for the same revision can settle earlier debits and credits on the same exact row. */
+      const requestCountsByRevision = new Map<string, number>();
       /** The last transfer from each revision and direct source, even across different selectors. */
       const lastTransferAtSource = destination === undefined ? undefined : new Map<string, number>();
       /** Requests for the same revision can share exact destination rows. */
@@ -4622,12 +4622,12 @@ async function commitInventoryPolicyBatch(
           const poolSelector = inventoryAllocationPoolSelector(selection);
           const poolId = inventoryStockSelectorIdentity(poolSelector);
           lastRequestIndexByPool.set(poolId, index);
+          const revisionId = selection.item.revisionId;
+          const requestsForRevision = (requestCountsByRevision.get(revisionId) ?? 0) + 1;
+          requestCountsByRevision.set(revisionId, requestsForRevision);
           /** Direct source identity for destination planning. */
           let transferSource: string | undefined;
-          if (transferRequestCounts !== undefined) {
-            const revisionId = selection.item.revisionId;
-            const requestsForRevision = (transferRequestCounts.get(revisionId) ?? 0) + 1;
-            transferRequestCounts.set(revisionId, requestsForRevision);
+          if (destination !== undefined) {
             hasRepeatedTransfer ||= requestsForRevision > 1;
             transferSource = JSON.stringify([revisionId, selection.selector.placementNodeIds?.[0]]);
             lastTransferAtSource?.set(transferSource, index);
@@ -4670,17 +4670,19 @@ async function commitInventoryPolicyBatch(
             ...(request.allowExpiredLots === undefined ? {} : { allowExpiredLots: request.allowExpiredLots }),
           };
           const revisionId = selection.item.revisionId;
-          // A different revision cannot debit or settle this request's exact rows.
-          if (destination !== undefined && transferRequestCounts?.get(revisionId) === 1) {
+          // A different revision cannot settle either endpoint, so the published source remainder is final.
+          if (requestCountsByRevision.get(revisionId) === 1) {
             const pool = await source.pool(selection);
-            const result = await planPolicyTransferSelection(source, { ...allocationInput, pool }, destination,
-              request.deficitPosition,
-              /** Settle a shortage against the same published pool as the witnesses. */
-              (allocation) => recordDeficit(request, allocation,
-                /** Recover the settlement identity only when the report leaves a shortage. */
-                (id) => policySettlementRowInPool(pool, id)
-              )
+            const standaloneInput: ScopedPolicyAllocationInput = { ...allocationInput, pool, checkSourceBalance: true };
+            /** Settle a shortage against the same published pool as the witnesses. */
+            const recordAgainstPublishedPool = (allocation: InventoryWorkingPolicyAllocationPlan) => recordDeficit(
+              request, allocation,
+              /** Recover the settlement identity only when the report leaves a shortage. */
+              (id) => policySettlementRowInPool(pool, id)
             );
+            const result = destination === undefined
+              ? await selectPolicyMovement(standaloneInput, recordAgainstPublishedPool)
+              : await planPolicyTransferSelection(source, standaloneInput, destination, request.deficitPosition, recordAgainstPublishedPool);
             appendSelection(request, result);
             continue;
           }
@@ -4765,11 +4767,11 @@ async function commitInventoryPolicyBatch(
         return { event, allocations };
       }
       const first = await planRequests();
-      if (!hasRepeatedTransfer || destination === undefined || transferRequestCounts === undefined) {
+      if (!hasRepeatedTransfer || destination === undefined) {
         return first.event;
       }
       const retry = await findPolicyBatchDestinationRetry({
-        catalog: internals.catalog, destination, transferRequestCounts, first, readBatchDestinationBalance,
+        catalog: internals.catalog, destination, requestCountsByRevision, first, readBatchDestinationBalance,
       });
       return retry === undefined ? first.event : (await planRequests(retry)).event;
     },
@@ -4810,7 +4812,7 @@ interface FindPolicyBatchDestinationRetryInput {
   /** Shared destination used by the first event draft. */
   readonly destination: string;
   /** Number of ordered requests sharing each immutable item revision. */
-  readonly transferRequestCounts: ReadonlyMap<string, number>;
+  readonly requestCountsByRevision: ReadonlyMap<string, number>;
   /** First ordered plan, including the exact publication effects. */
   readonly first: PolicyBatchMovementPlan;
   /** Read one published destination balance within the same revision fence. */
@@ -4819,11 +4821,11 @@ interface FindPolicyBatchDestinationRetryInput {
 
 /** Use the final grouped effects before reconsidering one contributing request. */
 async function findPolicyBatchDestinationRetry({
-  catalog, destination, transferRequestCounts, first, readBatchDestinationBalance,
+  catalog, destination, requestCountsByRevision, first, readBatchDestinationBalance,
 }: FindPolicyBatchDestinationRetryInput): Promise<PolicyBatchDestinationRetry | undefined> {
   for (const effect of first.event.stockEffects) {
     const { position, measurementsDelta } = effect;
-    if (position.placementNodeId !== destination || (transferRequestCounts.get(position.itemRevisionId) ?? 0) < 2) continue;
+    if (position.placementNodeId !== destination || (requestCountsByRevision.get(position.itemRevisionId) ?? 0) < 2) continue;
     const positionId = inventoryStockPositionIdentity(position);
     const balance = await readBatchDestinationBalance(positionId);
     if (balance === undefined || inventoryDestinationBalanceIsStorable(balance, measurementsDelta)) continue;

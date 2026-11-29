@@ -13,6 +13,7 @@ import {
   InventoryMeasurementAxisRole,
   InventoryMeasurementRequirement,
   InventoryOptionalIdentityConstraintKind,
+  type InventoryOncePolicyBatchRequest,
   InventoryReservationStatus,
   InventoryStockWhereaboutsState,
   InventoryTrackingRequirement,
@@ -925,6 +926,60 @@ describe("indexed stock planning and availability", () => {
           expect(replay).toEqual({ ...result, replayed: true });
         }
       }
+    }
+  });
+
+  it.each([
+    { canonical: false, kind: "issue" }, { canonical: true, kind: "issue" },
+    { canonical: false, kind: "transfer" }, { canonical: true, kind: "transfer" },
+  ] as const)("checks final source remainders for independent $kind batch requests (canonical: $canonical)", async ({ canonical, kind }) => {
+    const item = measuredItemCatalog("pieces").activeItem("measured");
+    const independent = defineScalarInventoryItem({ itemId: "independent", revisionId: "independent-v1", axisId: "pieces", unit: "piece" });
+    const box = defineInventoryPackaging({
+      itemId: item.itemId, itemRevisionId: item.revisionId, revisionId: "remainder-box", packageUnit: unitCode("box"),
+      fixedContents: inventoryMeasurementVector({ axisId: "pieces", quantity: parseQuantity("1", "piece") }, [
+        { axisId: "weight", quantity: parseQuantity("1.500000000000005", "kg") },
+      ]),
+    }, item);
+    const catalog = defineInventoryCatalog({
+      itemRevisions: [item, independent], packagingRevisions: [box],
+      activeItemRevisionIds: { [item.itemId]: item.revisionId, [independent.itemId]: independent.revisionId },
+    });
+    for (const includeIndependent of [false, true]) {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, catalog);
+      for (const [lotId, count, occurredAtEpochMs] of [["old", 10, time0], ["later", 2, time1]] as const) {
+        await inventory.stock.receive({
+          operationId: `receive-${lotId}`, occurredAtEpochMs,
+          to: { itemId: item.itemId, placementNodeId: "source", lotId }, amount: packageAmount(count, box.revisionId),
+        });
+      }
+      const method = InventoryAllocationMethod.Fifo;
+      const amount = packageAmount(1, box.revisionId);
+      const selector = { itemId: item.itemId, placementNodeIds: ["source"] };
+      const requests: InventoryOncePolicyBatchRequest[] = [{ requestId: "package", selector, amount, method }];
+      if (includeIndependent) {
+        const amount = stockAmount("1", "piece");
+        await inventory.stock.receive({
+          operationId: "receive-independent", occurredAtEpochMs: time1,
+          to: { itemId: independent.itemId, placementNodeId: "source" }, amount,
+        });
+        requests.push({ requestId: "independent", selector: { ...selector, itemId: independent.itemId }, amount, method });
+      }
+      const readWorld = vi.spyOn(backing, "readWorld");
+      const preview = await inventory.read.planAllocation({ selector, amount, method });
+      expect(preview.lines.map(({ position }) => position.lotId)).toEqual(["later"]);
+      const command = { operationId: "batch", occurredAtEpochMs: time2, requests };
+      /** Independently exercise each public batch recorder and the same-intent receipt replay. */
+      const move = () => kind === "issue" ? inventory.stock.issueManyByPolicy(command)
+        : inventory.stock.transferManyByPolicy({ ...command, toPlacementNodeId: "destination" });
+      const result = await move();
+      expect(result.allocations[0]?.lines.map(({ position }) => position.lotId)).toEqual(["later"]);
+      expect(result.event.stockEffects.filter(({ position }) => position.itemId === item.itemId)
+        .map(({ position }) => position.lotId)).toEqual(kind === "issue" ? ["later"] : ["later", "later"]);
+      expect(result.event.unwitnessedStockMovements).toBeUndefined();
+      expect(await move()).toEqual({ ...result, replayed: true });
+      if (!canonical) expect(readWorld).not.toHaveBeenCalled();
     }
   });
 
