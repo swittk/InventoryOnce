@@ -116,7 +116,7 @@ A failed plan changes no current truth. The caller can add another assertion/cor
 | Current physical quantity is now known even if old history remains unexplained | existing count observe/reconcile or `replaceAbsolute` |
 | Earlier event assertion was wrong | existing `stock.correct`, optionally planned first |
 
-A historical deficit interval can begin and later be covered. It remains typed audit evidence on the correction/repair impact while current availability reports the current covered state. Deficit is non-physical and non-allocatable; it is not converted to missing inventory.
+Historical deficit intervals use effective occurrence order; equal-time facts retain the established replay order. Earlier receipts can fund an issue even when recorded later. A historical deficit interval can begin and later be covered. It remains typed audit evidence on the correction/repair impact while current availability reports the current covered state. Deficit is non-physical and non-allocatable; it is not converted to missing inventory. When a correction moves an explicit anchor later, interval boundaries use the same anchor-constrained occurrence as replay funding. Retained assertions keep their authored timestamps.
 
 ## Metadata boundary in v1
 

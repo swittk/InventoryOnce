@@ -2429,3 +2429,23 @@ Reject-mode transfer trials use the exact credit and the destination balance at 
 A same-time serial omission must follow its own receipt and can fund subsequent receipts. The existing correction funding prefixes use the preceding entries for a same-time event already in the replay. Private operation aliases still isolate replay receipts, while historical impact compares actual retained intent.
 
 A completed fungibility preview does not spend its increment diagnostic budget on package fractions whose active claims require intact packages. It can use a later free package to explain the legal loose pick. Deficit attribution consumes the pool's documented order and tests narrow placement/revision lookups against other revisions at the same bin before reading balances.
+
+### 2026-11-29 — Frozen consumption quantities and selected-root ancestry
+
+Automatic consumption derives a fully known scalar or fixed-package amount from its retained allocation and catalogue. The shared consumption event and publication path own exact accounting and deficit policy, as they do for explicit fulfillment. An unfixed independent measurement still needs current whole-row evidence or explicit measured fulfillment; a shortage cannot supply that evidence.
+
+Count dependency discovery tracks how many selected-root paths use each ancestor. Moving an edge updates its old and new ancestor suffixes without revisiting unrelated roots. Shared and nested roots retain an ancestor until the last relevant path leaves. A historical cycle affecting a selected root still reaches the existing projection validation; former outside cycles remain outside the count scope.
+
+### 2026-11-29 — Reverse anchors after historical correction
+
+Retiming an anchor can change the funding order of a historical issue reached through several anchored receipts in separate pools. Indexed dependency loading now follows those reverse anchors transitively. An envelope already reached through a stock key still propagates a newly affected anchor when the reverse query returns it. Ordinary forward lookups retain their narrow dependency scope. Canonical and indexed correction plans preserve ordinary and explicitly anchored issues while rejecting a newly unfunded unanchored historical issue.
+
+
+### 2026-11-29 — One effective occurrence boundary for historical deficits
+
+Historical replay entries now retain the earliest occurrence consistent with their authored time and explicit anchors. Funding eligibility and deficit interval reporting use that same boundary. Retiming an anchor can therefore expose or extend a recorded fungible deficit without rewriting the retained assertion timestamps or producing a backward interval. Actual and proposed histories retain their own boundaries so shorter or removed deficits remain improvements under Reject policy.
+
+
+### 2026-11-29 — Temporal deficit accounting preserves durable state replay
+
+The existing interval calculator now reads effective events in occurrence order, keeping replay order for equal times. Late-recorded earlier receipts therefore fund the physical issue time instead of forming backward audit intervals. Ordinary and unanchored historical issues expose the same shortage when their supply is delayed; an explicit anchor remains an ordering constraint. Stock and graph projection keep their existing durable dependencies, including correction predecessors and provenance validation. No retained timestamp or quantity changes.

@@ -8970,6 +8970,12 @@ function createAllocatedReservationFulfillment(
   }
   const fulfillment: InventoryReservationFulfillmentLine[] = [];
   for (const allocation of reservation.allocations) {
+    const amount = fixedAllocatedReservationAmount(catalog, item, allocation);
+    if (amount !== undefined) {
+      // Known frozen quantities use the ordinary consumption authority, including its deficit policy.
+      fulfillment.push({ from: allocation.position, amount });
+      continue;
+    }
     const identity = inventoryStockPositionIdentity(allocation.position);
     const position = world.projection.positions[identity];
     if (position === undefined) {
@@ -8989,6 +8995,24 @@ function createAllocatedReservationFulfillment(
   }
   fulfillment.sort(compareReservationFulfillmentLine);
   return fulfillment;
+}
+
+/** Derive an exact frozen amount when every measurement is known from the allocation and catalogue. */
+function fixedAllocatedReservationAmount(
+  catalog: InventoryCatalog,
+  item: InventoryItemDefinitionRevision,
+  allocation: InventoryReservationAllocation,
+): InventoryAmount | undefined {
+  const packagingRevisionId = allocation.position.packagingRevisionId;
+  if (packagingRevisionId === undefined) {
+    if (item.independentAxes.length !== 0) return undefined;
+    return stockAmount(quantityToDecimalString(allocation.quantity), allocation.quantity.unit);
+  }
+  const packaging = catalog.packagingRevision(packagingRevisionId);
+  // Retained package definitions fix distinct axes of this item revision.
+  if (packaging.fixedContents.independent.length !== item.independentAxes.length) return undefined;
+  const count = quantityWholeMultipleCount(allocation.quantity, packaging.fixedContents.primary.quantity);
+  return packageAmount(count, packagingRevisionId);
 }
 
 /** Stable normalized fingerprint for one reservation creation request. */

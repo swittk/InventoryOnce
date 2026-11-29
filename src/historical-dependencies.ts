@@ -89,14 +89,20 @@ export async function loadInventoryHistoricalDependencies({
         return undefined;
       }
       for (const event of page.events) {
-        if (events.has(event.eventId)) continue;
-        events.set(event.eventId, event);
-        for (const key of inventoryEventDependencyKeys(event)) {
-          enqueueKey(key);
+        if (!events.has(event.eventId)) {
+          events.set(event.eventId, event);
+          for (const key of inventoryEventDependencyKeys(event)) {
+            enqueueKey(key);
+          }
         }
-        // Only omitted/corrected anchors pull reverse dependents so ordinary reads avoid fanout.
+        // Revisit reverse edges even when a stock query loaded this envelope before its anchor changed.
+        // Only omitted/corrected anchors and their dependents propagate; ordinary forward reads stay scoped.
         for (const assertion of event.historicalRepair?.assertions ?? []) {
-          if (omittedAssertionIds.has(assertion.assertionId)) {
+          if (
+            omittedAssertionIds.has(assertion.assertionId) ||
+            (assertion.afterEventId !== undefined && reverseTargets.has(assertion.afterEventId))
+          ) {
+            reverseTargets.add(assertion.event.eventId);
             enqueueKey("dep:anchored-to:" + assertion.event.eventId);
           }
         }

@@ -2106,22 +2106,46 @@ function countPlacementDependencies(
     return underRoot;
   }
 
-  /** Cached live ancestors above all counted roots; invalidated only when a chain edge changes. */
-  let liveRootAncestors: Set<string> | undefined = new Set(roots);
+  /** Number of selected roots whose current upward paths include each node. */
+  const liveRootUses = new Map<string, number>();
+  for (const root of rootsSet) liveRootUses.set(root, 1);
 
-  /** Walk live ancestors above all counted roots so moved-away roots or leaving destinations do not stay sticky. */
-  function currentRootAncestors(): Set<string> {
-    if (liveRootAncestors !== undefined) return liveRootAncestors;
-    const ancestors = new Set<string>();
-    for (const root of roots) {
-      let current: string | undefined = root;
-      while (current !== undefined && !ancestors.has(current)) {
-        ancestors.add(current);
-        current = parentByNode.get(current);
-      }
+  /** List each ancestor once, or report when the suffix loops through the moving node. */
+  function rootAncestorSuffix(parentId: string | undefined, movedNodeId?: string): Set<string> | undefined {
+    const suffix = new Set<string>();
+    for (let nodeId = parentId; nodeId !== undefined && !suffix.has(nodeId); nodeId = parentByNode.get(nodeId)) {
+      if (nodeId === movedNodeId) return undefined;
+      suffix.add(nodeId);
     }
-    liveRootAncestors = ancestors;
-    return ancestors;
+    return suffix;
+  }
+
+  /** Adjust just the shared suffixes of the selected roots that follow this edge. */
+  function updateLiveRootUses(
+    nodeId: string, previousParent: string | undefined, nextParent: string | undefined, uses: number,
+  ): void {
+    const previous = rootAncestorSuffix(previousParent, nodeId);
+    const next = rootAncestorSuffix(nextParent, nodeId);
+    if (previous === undefined || next === undefined) {
+      // A relevant cyclic path can enter from several points during historical replay.
+      // Recount those paths exactly and leave retained-edge cycle validation to the projector.
+      liveRootUses.clear();
+      for (const root of rootsSet) {
+        for (const ancestor of rootAncestorSuffix(root)!) {
+          liveRootUses.set(ancestor, (liveRootUses.get(ancestor) ?? 0) + 1);
+        }
+      }
+      return;
+    }
+    for (const ancestor of previous) {
+      if (next.has(ancestor)) continue;
+      const remaining = liveRootUses.get(ancestor)! - uses;
+      if (remaining === 0) liveRootUses.delete(ancestor);
+      else liveRootUses.set(ancestor, remaining);
+    }
+    for (const ancestor of next) {
+      if (!previous.has(ancestor)) liveRootUses.set(ancestor, (liveRootUses.get(ancestor) ?? 0) + uses);
+    }
   }
 
   /** Bring an outside link into the retained graph at the event that needs it. */
@@ -2164,7 +2188,8 @@ function countPlacementDependencies(
   function applyEdge(eventId: string, nodeId: string, toParentNodeId: string | undefined): void {
     const wasUnderRoot = isUnderRoot(nodeId);
     const toUnderRoot = toParentNodeId !== undefined && isUnderRoot(toParentNodeId);
-    const touchesAncestor = currentRootAncestors().has(nodeId);
+    const rootUses = liveRootUses.get(nodeId);
+    const touchesAncestor = rootUses !== undefined;
     if (wasUnderRoot || toUnderRoot || touchesAncestor || retainedAttachedNodes.has(nodeId)) {
       const edgeKey = placementScopedEdgeKey(eventId, nodeId);
       placementEventIds.add(eventId);
@@ -2204,9 +2229,8 @@ function countPlacementDependencies(
       children.add(nodeId);
       childrenByParent.set(toParentNodeId, children);
     }
-    // Disjoint edges cannot alter any upward root chain; only invalidate when a live root/ancestor moves.
-    if (touchesAncestor) {
-      liveRootAncestors = undefined;
+    if (rootUses !== undefined && previousParent !== toParentNodeId) {
+      updateLiveRootUses(nodeId, previousParent, toParentNodeId, rootUses);
     }
   }
 

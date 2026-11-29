@@ -151,8 +151,14 @@ export function replayInventoryHistoricalScenario({
   const actualOperationIds = new Map<string, string>();
   /** Original operation identities for embedded events aliased in the proposed replay. */
   const proposedOperationIds = new Map<string, string>();
+  /** Anchor-constrained occurrence boundaries, kept separate from retained authored timestamps. */
+  const actualOccurrenceByEventId = new Map<string, number>();
+  /** Proposed boundaries from the same ordering authority used for funding eligibility. */
+  const proposedOccurrenceByEventId = new Map<string, number>();
   const actualEvents = reconcileInventoryHistoricalGraphEvents(
-    effectiveInventoryHistoryEvents({ ordered, originalOperationIds: actualOperationIds })
+    effectiveInventoryHistoryEvents({
+      ordered, originalOperationIds: actualOperationIds, occurrenceByEventId: actualOccurrenceByEventId,
+    })
   );
   const effectiveEvents = reconcileInventoryHistoricalGraphEvents(
     effectiveInventoryHistoryEvents({
@@ -160,11 +166,12 @@ export function replayInventoryHistoricalScenario({
       assertions,
       omittedAssertionIds,
       originalOperationIds: proposedOperationIds,
+      occurrenceByEventId: proposedOccurrenceByEventId,
       ...(rootReplacement === undefined ? {} : { rootReplacement }),
     })
   );
-  const actualDeficits = inventoryHistoricalDeficitIntervals(actualEvents);
-  const proposedDeficits = inventoryHistoricalDeficitIntervals(effectiveEvents);
+  const actualDeficits = inventoryHistoricalDeficitIntervals(actualEvents, actualOccurrenceByEventId);
+  const proposedDeficits = inventoryHistoricalDeficitIntervals(effectiveEvents, proposedOccurrenceByEventId);
   const actualDeficitsByIdentity = new Map(
     actualDeficits.map(
       /** Key existing shortages independently of their severity and eventual resolution. */
@@ -257,10 +264,12 @@ export function replayInventoryHistoricalScenario({
       }
     }
   }
-  /** Compare the retained intent even if one scenario needed a private reducer alias. */
+  /** Compare retained intent and effective occurrence without exposing private reducer aliases. */
   const sameIntent = (before: InventoryCommittedEvent, after: InventoryCommittedEvent): boolean =>
     inventoryHistoricalIntentFingerprint(before, actualOperationIds) ===
-    inventoryHistoricalIntentFingerprint(after, proposedOperationIds);
+      inventoryHistoricalIntentFingerprint(after, proposedOperationIds) &&
+    (actualOccurrenceByEventId.get(before.eventId) ?? before.occurredAtEpochMs) ===
+      (proposedOccurrenceByEventId.get(after.eventId) ?? after.occurredAtEpochMs);
   return {
     actualProjection,
     projection: desired,
@@ -304,6 +313,7 @@ function effectiveInventoryHistoryEvents({
   rootReplacement,
   retainCorrections = false,
   originalOperationIds,
+  occurrenceByEventId,
 }: {
   /** Retained event component in durable order. */
   readonly ordered: readonly InventoryCommittedEvent[];
@@ -317,6 +327,8 @@ function effectiveInventoryHistoryEvents({
   readonly retainCorrections?: boolean;
   /** Capture original operation identities only when the reducer needs a private alias. */
   readonly originalOperationIds?: Map<string, string>;
+  /** Capture only anchor-delayed occurrence boundaries needed by deficit reporting. */
+  readonly occurrenceByEventId?: Map<string, number>;
 }): readonly InventoryCommittedEvent[] {
   const active = new Map<string, InventoryPendingHistoricalAssertion>();
   const ordinary: InventoryCommittedEvent[] = [];
@@ -447,7 +459,7 @@ function effectiveInventoryHistoryEvents({
     /** Preserve each retained assertion's durable evidence time. */
     (event) => {
       latestBaseOccurrenceAt = Math.max(latestBaseOccurrenceAt, event.occurredAtEpochMs);
-      return { event, recordedAtEpochMs: event.recordedAtEpochMs };
+      return { event, recordedAtEpochMs: event.recordedAtEpochMs, effectiveOccurredAtEpochMs: event.occurredAtEpochMs };
     }
   );
   const embeddedEvents = new Set(
@@ -463,7 +475,7 @@ function effectiveInventoryHistoryEvents({
     if (assertion.afterEventId === undefined &&
         assertion.event.occurredAtEpochMs >= latestBaseOccurrenceAt &&
         merged.at(-1)?.event.kind !== InventoryEventKind.Correction) {
-      merged.push({ event: assertion.event, recordedAtEpochMs });
+      merged.push({ event: assertion.event, recordedAtEpochMs, effectiveOccurredAtEpochMs: assertion.event.occurredAtEpochMs });
       continue;
     }
     insertHistoricalAssertion(merged, entry, embeddedEvents);
@@ -477,6 +489,9 @@ function effectiveInventoryHistoryEvents({
   return merged.map(
     /** Isolate embedded operationIds from ordinary operations inside reducer receipts while keeping disjoint eventIds intact. */
     (entry, index) => {
+      if (entry.effectiveOccurredAtEpochMs !== entry.event.occurredAtEpochMs) {
+        occurrenceByEventId?.set(entry.event.eventId, entry.effectiveOccurredAtEpochMs);
+      }
       if (!embeddedEvents.has(entry.event)) {
         return commitInventoryEvent(entry.event, entry.recordedAtEpochMs, index + 1);
       }
@@ -549,8 +564,8 @@ interface InventoryHistoricalReplayEntry {
   readonly recordedAtEpochMs: number;
   /** An explicit ordering constraint on a previously inserted assertion. */
   readonly afterEventId?: string;
-  /** Actual anchor-chain event with the latest physical time, used only to check funding eligibility. */
-  readonly latestAnchor?: InventoryEventDraft | InventoryCommittedEvent;
+  /** Earliest occurrence consistent with the authored time and every explicit anchor. */
+  readonly effectiveOccurredAtEpochMs: number;
 }
 
 /** True when a retained correction edits a placement edge touched by these dependencies. */
@@ -637,8 +652,7 @@ function eventConsumesOrReordersState(
 
 /** Check whether both an entry and every explicit prerequisite occurred by the physical cut. */
 function historicalEntryOccurredBy(entry: InventoryHistoricalReplayEntry, occurredAt: number): boolean {
-  return entry.event.occurredAtEpochMs <= occurredAt &&
-    (entry.latestAnchor === undefined || entry.latestAnchor.occurredAtEpochMs <= occurredAt);
+  return entry.effectiveOccurredAtEpochMs <= occurredAt;
 }
 
 /** Identify an ordinary fact whose position around the explicit anchor controls a physical tie. */
@@ -695,7 +709,7 @@ function insertHistoricalAssertion(
     ...(assertion.afterEventId === undefined ? {} : { requiredAnchorEventId: assertion.afterEventId }),
   };
   let insertionIndex = -1;
-  let latestAnchor: InventoryEventDraft | InventoryCommittedEvent | undefined;
+  let effectiveOccurredAtEpochMs = occurredAt;
   if (assertion.afterEventId !== undefined) {
     insertionIndex = target.findIndex(
       /** Find the exact retained/effective anchor requested by the assertion. */
@@ -709,8 +723,7 @@ function insertHistoricalAssertion(
       });
     }
     const anchor = target[insertionIndex]!;
-    latestAnchor = anchor.latestAnchor !== undefined &&
-      anchor.latestAnchor.occurredAtEpochMs > anchor.event.occurredAtEpochMs ? anchor.latestAnchor : anchor.event;
+    effectiveOccurredAtEpochMs = Math.max(occurredAt, anchor.effectiveOccurredAtEpochMs);
     // If an eligible anchor (occurredAt <= assertion) sat durably behind a later conflicting dependency
     // (for assertions that consume/move stock or later entries that consume/reorder it), bring both ahead.
     const assertionTouchesExistingState =
@@ -816,7 +829,7 @@ function insertHistoricalAssertion(
     event: assertion.event,
     recordedAtEpochMs: pending.recordedAtEpochMs,
     ...(assertion.afterEventId === undefined ? {} : { afterEventId: assertion.afterEventId }),
-    ...(latestAnchor === undefined ? {} : { latestAnchor }),
+    effectiveOccurredAtEpochMs,
   });
 }
 
@@ -1483,7 +1496,8 @@ function historicalSignedBalanceDecreased(
 
 /** Derive every negative-balance interval without manufacturing missing physical stock. */
 function inventoryHistoricalDeficitIntervals(
-  events: readonly InventoryCommittedEvent[]
+  events: readonly InventoryCommittedEvent[],
+  occurrenceByEventId: ReadonlyMap<string, number>
 ): readonly InventoryHistoricalDeficitInterval[] {
   const balances = new Map<
     string,
@@ -1507,12 +1521,22 @@ function inventoryHistoricalDeficitIntervals(
       maximumDeficit: InventoryMeasurementVector;
       /** Effective assertion that opened this interval. */
       readonly startedByEventId: string;
-      /** Physical occurrence time when the interval opened. */
+      /** Effective occurrence boundary when the interval opened. */
       readonly startedAtEpochMs: number;
     }
   >();
   const result: InventoryHistoricalDeficitInterval[] = [];
-  for (const event of events) {
+  // Stock/graph replay retains durable dependencies; temporal shortages follow effective occurrence.
+  // Equal-time facts retain that replay's established order, including explicit anchors.
+  const chronological = [...events].sort(
+    /** Compare effective occurrence boundaries without rewriting retained event timestamps. */
+    (left, right) =>
+      (occurrenceByEventId.get(left.eventId) ?? left.occurredAtEpochMs) -
+        (occurrenceByEventId.get(right.eventId) ?? right.occurredAtEpochMs) ||
+      left.recordSequence - right.recordSequence
+  );
+  for (const event of chronological) {
+    const occurredAtEpochMs = occurrenceByEventId.get(event.eventId) ?? event.occurredAtEpochMs;
     for (const effect of event.stockEffects) {
       const identity = inventoryStockPositionIdentity(effect.position);
       const earlier = balances.get(identity);
@@ -1543,7 +1567,7 @@ function inventoryHistoricalDeficitIntervals(
             position: effect.position,
             maximumDeficit: magnitude,
             startedByEventId: event.eventId,
-            startedAtEpochMs: event.occurredAtEpochMs,
+            startedAtEpochMs: occurredAtEpochMs,
           });
         } else {
           current.maximumDeficit = historicalMaximumDeficitMeasurements(
@@ -1555,7 +1579,7 @@ function inventoryHistoricalDeficitIntervals(
         result.push({
           ...current,
           endedByEventId: event.eventId,
-          endedAtEpochMs: event.occurredAtEpochMs,
+          endedAtEpochMs: occurredAtEpochMs,
         });
         open.delete(identity);
       }

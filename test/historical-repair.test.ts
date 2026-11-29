@@ -2482,6 +2482,228 @@ describe("late historical repair", () => {
     },
   );
 
+
+  it.each([
+    [false, false, InventoryDeficitPolicy.Reject], [true, false, InventoryDeficitPolicy.Reject],
+    [false, true, InventoryDeficitPolicy.Reject], [true, true, InventoryDeficitPolicy.Reject],
+    [false, false, InventoryDeficitPolicy.Record], [true, false, InventoryDeficitPolicy.Record],
+    [false, true, InventoryDeficitPolicy.Record], [true, true, InventoryDeficitPolicy.Record],
+  ] as const)("rechecks downstream issues when an anchor moves later (canonical=%s, early envelope=%s, policy=%s)", async (canonical, earlyEnvelope, policy) => {
+    for (const consumption of ["ordinary", "unanchored", "anchored"] as const) {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, undefined, undefined, policy);
+      const one = stockAmount("1", "piece");
+      const rootPosition = loosePosition("reverse-root");
+      const root = await inventory.stock.receive({
+        operationId: "reverse-root", occurredAtEpochMs: time0 + 10, to: rootPosition, amount: one,
+      });
+      let anchorId = root.event.eventId;
+      const anchorIds = [anchorId];
+      const length = earlyEnvelope ? 4 : 2;
+      for (let index = 0; index < length; index += 1) {
+        const assertionId = `reverse-link-${index}`;
+        const assertions: InventoryOnceHistoricalRepairInput["assertions"][number][] = [{
+          assertionId, afterEventId: anchorId,
+          assert: (plans) => plans.receive({
+            occurredAtEpochMs: time0 + 20 + index * 10, to: loosePosition(assertionId), amount: one,
+          }),
+        }];
+        if (earlyEnvelope && index === 2) {
+          // This envelope enters the root's stock query before the preceding anchor is reached.
+          assertions.push({
+            assertionId: "reverse-root-touch",
+            assert: (plans) => plans.receive({ occurredAtEpochMs: time0 + 40, to: rootPosition, amount: one }),
+          });
+        }
+        const linked = await inventory.stock.recordHistorical({
+          operationId: assertionId, occurredAtEpochMs: time3, reason: "Retain the known receipt dependency.", assertions,
+        });
+        const effective = linked.event.historicalRepair?.assertions[0]?.event.eventId;
+        if (effective === undefined) throw new Error("Expected the anchored receipt.");
+        anchorId = effective;
+        anchorIds.push(effective);
+      }
+      const from = loosePosition(`reverse-link-${length - 1}`);
+      const issuedAt = time0 + 20 + length * 10;
+      if (consumption === "ordinary") {
+        await inventory.stock.issue({ operationId: "reverse-issue", occurredAtEpochMs: issuedAt, from, amount: one });
+      } else {
+        await inventory.stock.recordHistorical({
+          operationId: "reverse-issue", occurredAtEpochMs: time3, reason: "Retain the known issue.",
+          assertions: [{
+            assertionId: "reverse-issue",
+            ...(consumption === "anchored" ? { afterEventId: anchorId } : {}),
+            assert: (plans) => plans.issue({ occurredAtEpochMs: issuedAt, from, amount: one }),
+          }],
+        });
+      }
+      const correction: Parameters<typeof inventory.stock.correct>[0] = {
+        operationId: "reverse-retime", occurredAtEpochMs: time3, correctsEventId: root.event.eventId,
+        reason: "The root receipt occurred after the issue.",
+        replaceWith: (plans) => plans.receive({ occurredAtEpochMs: issuedAt + 10, to: rootPosition, amount: one }),
+      };
+      const before = await inventory.read.world();
+      const revision = before.revision;
+      const planned = await inventory.stock.planCorrection(correction);
+      if (consumption !== "anchored" && policy === InventoryDeficitPolicy.Reject) {
+        expect(planned.valid).toBe(false);
+        await expect(inventory.stock.correct(correction)).rejects.toThrow("new negative stock interval");
+        expect(await backing.readOperation(correction.operationId)).toBeUndefined();
+        expect((await inventory.read.world()).revision).toBe(revision);
+      } else {
+        expect(planned.valid).toBe(true);
+        const expected = consumption !== "anchored" ? [{
+          position: from, startedAtEpochMs: issuedAt, endedAtEpochMs: issuedAt + 10,
+          endedByEventId: anchorId,
+          maximumDeficit: { primary: { quantity: parseQuantity("1", "piece") } },
+        }] : [];
+        expect(planned).toMatchObject({
+          impact: { deficits: expected, affectedEventIds: expect.arrayContaining(anchorIds) },
+        });
+        const corrected = await inventory.stock.correct(correction);
+        expect(corrected.event.historicalImpact?.deficits).toMatchObject(expected);
+        expect(corrected.event.historicalImpact?.affectedEventIds).toEqual(expect.arrayContaining(anchorIds));
+        expect(await inventory.stock.correct(correction)).toEqual({ ...corrected, replayed: true });
+        const after = await inventory.read.world();
+        for (const event of Object.values(before.projection.events)) {
+          expect(after.projection.events[event.eventId]).toEqual(event);
+        }
+      }
+    }
+  });
+
+  it.each([false, true])("compares corrected anchor deficit intervals by effective chronology (canonical=%s)", async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+    const inventory = createTestInventory(storage, undefined, undefined, InventoryDeficitPolicy.Record);
+    const one = stockAmount("1", "piece");
+    const rootPosition = loosePosition("interval-root");
+    const source = loosePosition("interval-source");
+    const root = await inventory.stock.receive({
+      operationId: "interval-root", occurredAtEpochMs: time0 + 10, to: rootPosition, amount: one,
+    });
+    const receipt = await inventory.stock.recordHistorical({
+      operationId: "interval-receipt", occurredAtEpochMs: time3, reason: "Retain the anchored arrival.",
+      assertions: [{ assertionId: "interval-receipt", afterEventId: root.event.eventId,
+        assert: (plans) => plans.receive({ occurredAtEpochMs: time0 + 20, to: source, amount: one }) }],
+    });
+    await inventory.stock.recordHistorical({
+      operationId: "interval-issue", occurredAtEpochMs: time3, reason: "Retain the known issue.",
+      assertions: [{ assertionId: "interval-issue",
+        assert: (plans) => plans.issue({ occurredAtEpochMs: time0 + 30, from: source, amount: one }) }],
+    });
+    /** Retiming the same retained root can expose, lengthen, shorten, or remove one interval. */
+    function retime(operationId: string, occurredAtEpochMs: number): Parameters<typeof inventory.stock.correct>[0] {
+      return {
+        operationId, occurredAtEpochMs: time3, correctsEventId: root.event.eventId,
+        reason: "Correct the root occurrence.",
+        replaceWith: (plans) => plans.receive({ occurredAtEpochMs, to: rootPosition, amount: one }),
+      };
+    }
+    for (const ending of [40, 50]) {
+      const input = retime(`interval-extend-${ending}`, time0 + ending);
+      const expected = [{ position: source, startedAtEpochMs: time0 + 30, endedAtEpochMs: time0 + ending }];
+      expect(await inventory.stock.planCorrection(input)).toMatchObject({ valid: true, impact: { deficits: expected } });
+      const recorded = await inventory.stock.correct(input);
+      expect(recorded.event.historicalImpact?.deficits).toMatchObject(expected);
+      expect(await inventory.stock.correct(input)).toEqual({ ...recorded, replayed: true });
+    }
+    const rejecting = createTestInventory(storage, undefined, undefined, InventoryDeficitPolicy.Reject);
+    const extension = retime("interval-reject-extension", time0 + 60);
+    const revision = (await rejecting.read.world()).revision;
+    expect(await rejecting.stock.planCorrection(extension)).toMatchObject({ valid: false, conflict: { code: "negative-stock" } });
+    await expect(rejecting.stock.correct(extension)).rejects.toThrow("new negative stock interval");
+    expect(await backing.readOperation(extension.operationId)).toBeUndefined();
+    expect((await rejecting.read.world()).revision).toBe(revision);
+    for (const ending of [45, 25]) {
+      const input = retime(`interval-improve-${ending}`, time0 + ending);
+      expect(await rejecting.stock.planCorrection(input)).toMatchObject({ valid: true, impact: { deficits: [] } });
+      const recorded = await rejecting.stock.correct(input);
+      expect(recorded.event.historicalImpact?.deficits).toEqual([]);
+    }
+    const world = await inventory.read.world();
+    expect(world.projection.events[root.event.eventId]).toEqual(root.event);
+    expect(world.projection.events[receipt.event.eventId]).toEqual(receipt.event);
+  });
+
+  it.each([false, true])("opens a historical deficit at its explicit anchor boundary (canonical=%s)", async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing,
+      undefined, undefined, InventoryDeficitPolicy.Record);
+    const one = stockAmount("1", "piece");
+    const source = loosePosition("anchored-deficit-source");
+    const anchor = await inventory.stock.receive({
+      operationId: "deficit-start-anchor", occurredAtEpochMs: time0 + 40,
+      to: loosePosition("deficit-start-anchor"), amount: one,
+    });
+    const receipt = await inventory.stock.receive({
+      operationId: "deficit-end", occurredAtEpochMs: time0 + 50, to: source, amount: one,
+    });
+    const input: InventoryOnceHistoricalRepairInput = {
+      operationId: "anchored-deficit-start", occurredAtEpochMs: time3, reason: "Retain the anchored issue.",
+      assertions: [{ assertionId: "anchored-deficit-start", afterEventId: anchor.event.eventId,
+        assert: (plans) => plans.issue({ occurredAtEpochMs: time0 + 20, from: source, amount: one }) }],
+    };
+    const expected = [{ position: source, startedAtEpochMs: time0 + 40,
+      endedAtEpochMs: time0 + 50, endedByEventId: receipt.event.eventId }];
+    expect(await inventory.stock.planHistorical(input)).toMatchObject({ valid: true, impact: { deficits: expected } });
+    const recorded = await inventory.stock.recordHistorical(input);
+    expect(recorded.event.historicalImpact?.deficits).toMatchObject(expected);
+    expect(recorded.event.historicalRepair?.assertions[0]?.event.occurredAtEpochMs).toBe(time0 + 20);
+    expect(await inventory.stock.recordHistorical(input)).toEqual({ ...recorded, replayed: true });
+  });
+
+  it.each([
+    [false, InventoryDeficitPolicy.Reject], [true, InventoryDeficitPolicy.Reject],
+    [false, InventoryDeficitPolicy.Record], [true, InventoryDeficitPolicy.Record],
+  ] as const)("uses occurrence time for ordinary deficit settlement (canonical=%s, policy=%s)", async (canonical, policy) => {
+    for (const receiptTimes of [[20, 25], [20, 40], [35, 40]] as const) {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing,
+        undefined, undefined, policy);
+      const source = loosePosition("ordinary-interval");
+      const root = await inventory.stock.receive({
+        operationId: "ordinary-interval-root", occurredAtEpochMs: time0 + 10,
+        to: source, amount: stockAmount("2", "piece"),
+      });
+      const issue = await inventory.stock.issue({
+        operationId: "ordinary-interval-issue", occurredAtEpochMs: time0 + 30,
+        from: source, amount: stockAmount("2", "piece"),
+      });
+      for (const receiptTime of receiptTimes) {
+        await inventory.stock.receive({
+          operationId: `ordinary-arrival-${receiptTime}`, occurredAtEpochMs: time0 + receiptTime,
+          to: source, amount: stockAmount("1", "piece"),
+        });
+      }
+      const input: Parameters<typeof inventory.stock.correct>[0] = {
+        operationId: "ordinary-interval-omit", occurredAtEpochMs: time3, correctsEventId: root.event.eventId,
+        reason: "The first receipt duplicated the later recorded arrivals.", replaceWith: (plans) => plans.omit(),
+      };
+      const shortage = receiptTimes.filter((at) => at > 30).length;
+      const revision = (await inventory.read.world()).revision;
+      const planned = await inventory.stock.planCorrection(input);
+      if (shortage > 0 && policy === InventoryDeficitPolicy.Reject) {
+        expect(planned).toMatchObject({ valid: false, conflict: { code: "negative-stock" } });
+        await expect(inventory.stock.correct(input)).rejects.toThrow("new negative stock interval");
+        expect(await backing.readOperation(input.operationId)).toBeUndefined();
+        expect((await inventory.read.world()).revision).toBe(revision);
+        continue;
+      }
+      const expected = shortage === 0 ? [] : [{
+        position: source, startedByEventId: issue.event.eventId,
+        startedAtEpochMs: time0 + 30, endedAtEpochMs: time0 + 40,
+        maximumDeficit: { primary: { quantity: parseQuantity(String(shortage), "piece") } },
+      }];
+      expect(planned).toMatchObject({ valid: true, impact: { deficits: expected } });
+      const recorded = await inventory.stock.correct(input);
+      expect(recorded.event.historicalImpact?.deficits).toMatchObject(expected);
+      expect(await inventory.read.positions({ itemId: source.itemId, placementNodeIds: [source.placementNodeId!] })).toEqual([]);
+      expect(await inventory.stock.correct(input)).toEqual({ ...recorded, replayed: true });
+      expect((await inventory.read.world()).projection.events[root.event.eventId]).toEqual(root.event);
+    }
+  });
+
   it("avoids pulling unrelated sibling envelopes anchored to the same anchor on indexed historical plan/load", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
@@ -4107,8 +4329,9 @@ describe("late historical repair", () => {
         expect(planned).toMatchObject({
           valid: false,
           conflict: {
-            code: "serialized-deficit",
-            eventId: "inventory:event:funded-tx-bc-t20",
+            // The temporal shortage predates this repair; its unavailable provenance still rejects.
+            code: "invalid-history",
+            message: expect.stringContaining("provenance source"),
           },
         });
         return;

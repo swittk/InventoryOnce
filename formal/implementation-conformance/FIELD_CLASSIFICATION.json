@@ -68897,7 +68897,7 @@
   "surfaceDiagnostics": {
     "maximumTypeDepth": 12,
     "recursiveTypeReferences": [
-      "InventoryEventDraft|src/events.ts|17664|04849f27e95c",
+      "InventoryEventDraft|src/events.ts|17715|04849f27e95c",
       "InventoryIntentFingerprintValue|src/canonical.ts|81|409e33b74f02",
       "InventoryMetadataValue|src/model.ts|1577|5d09d8b2fba1",
       "external:696f4aebb78e",
@@ -68905,5 +68905,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "453ce9b9984ea49a4a1f47f26c5d3d2486715568e21a81801adf615720854dfb"
+  "surfaceSha256": "44e3eb4511af81298a76e8681a1c485f1530146bd8680bd14d30de74e16d5bf7"
 }

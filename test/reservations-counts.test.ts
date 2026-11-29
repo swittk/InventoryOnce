@@ -2664,7 +2664,7 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
     expect(reconciled.event).toBeUndefined();
   });
 
-  it("excludes cycles on former root ancestors while still rejecting cycles on current root ancestors", async () => {
+  it.each([false, true])("excludes former ancestor cycles but retains current ones (shared roots=%s)", async (sharedRoots) => {
     const runScenario = async (stayUnderS: boolean) => {
       const inventory = createTestInventory();
       await inventory.stock.receive({
@@ -2679,12 +2679,25 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
         nodeId: "R",
         into: "S",
       });
-      if (!stayUnderS) {
+      if (sharedRoots) {
+        await inventory.placement.move({
+          operationId: "fra-nested-root", occurredAtEpochMs: time0 + 1, nodeId: "R-child", into: "R",
+        });
+        await inventory.placement.move({
+          operationId: "fra-other-root", occurredAtEpochMs: time0 + 1, nodeId: "R2", into: "S",
+        });
+      }
+      if (!stayUnderS || sharedRoots) {
         await inventory.placement.move({
           operationId: "fra-r-t",
           occurredAtEpochMs: time0 + 2,
           nodeId: "R",
           into: "T",
+        });
+      }
+      if (sharedRoots && !stayUnderS) {
+        await inventory.placement.move({
+          operationId: "fra-last-root-leaves", occurredAtEpochMs: time0 + 2, nodeId: "R2", into: "T",
         });
       }
       await inventory.placement.move({
@@ -2708,7 +2721,7 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
         countId: "fra-count",
         operationId: "fra-start",
         startedAtEpochMs: time1,
-        selector: { itemId: "item-a", withinPlacementNodeIds: ["R"] },
+        selector: { itemId: "item-a", withinPlacementNodeIds: sharedRoots ? ["R", "R-child", "R2"] : ["R"] },
       });
       await inventory.counts.observe({
         countId: "fra-count",
@@ -2943,7 +2956,7 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
     }
   });
 
-  it("reconciles many disjoint counted roots across placement moves", async () => {
+  it.each([false, true])("reconciles many counted roots across placement moves (moving roots=%s)", async (movingRoots) => {
     const inventory = createTestInventory();
     const roots = Array.from({ length: 2401 }, (_, index) => `scale-root-${index}`);
     await inventory.stock.receive({
@@ -2956,7 +2969,7 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
       await inventory.placement.move({
         operationId: `scale-disjoint-move-${index}`,
         occurredAtEpochMs: time0 + index + 1,
-        nodeId: `disjoint-node-${index}`,
+        nodeId: movingRoots ? roots[index]! : `disjoint-node-${index}`,
         into: `disjoint-parent-${index}`,
       });
     }

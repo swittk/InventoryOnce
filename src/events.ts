@@ -250,11 +250,11 @@ export interface InventoryHistoricalDeficitInterval {
   readonly maximumDeficit: InventoryMeasurementVector;
   /** Effective assertion that first made this bucket negative. */
   readonly startedByEventId: string;
-  /** Physical occurrence time of the deficit start. */
+  /** Effective occurrence boundary of the deficit start, including explicit anchors. */
   readonly startedAtEpochMs: number;
   /** Effective assertion that returned this bucket to non-negative truth, when resolved. */
   readonly endedByEventId?: string;
-  /** Physical occurrence time of the resolving assertion, when resolved. */
+  /** Effective occurrence boundary of the resolving assertion, including explicit anchors. */
   readonly endedAtEpochMs?: number;
 }
 
