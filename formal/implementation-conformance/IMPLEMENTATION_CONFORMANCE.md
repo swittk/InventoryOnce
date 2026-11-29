@@ -4,7 +4,7 @@ This file is generated from the exact TypeScript surface plus the checked API, f
 
 Use the repository `.nvmrc` when one exists; otherwise run the assurance command with a Node version permitted by `package.json#engines`. Edit only checked source/manifests, run `pnpm assurance:generate` when generated evidence must change, then run `pnpm assurance --write-report`.
 
-Surface SHA-256: `e2f1fc30d6e78897f8ec99b2c961f856fb55ec27a34befbdf3d09cd2ad260ff5`
+Surface SHA-256: `5c094f9486ea2a4b96034da208d9b183212e8a2afa19e8e11d197fb520906a77`
 
 ## Mechanically covered surface
 
@@ -16,14 +16,14 @@ Surface SHA-256: `e2f1fc30d6e78897f8ec99b2c961f856fb55ec27a34befbdf3d09cd2ad260f
 - Storage callable exports: 38
 - Migration callable exports: 15
 - Kernel callable exports: 194
-- Reachable public data types: 482
-- Classified public fields: 2878
-- Input-reachable fields: 2383
-- Output-reachable fields: 1137
-- Callback-argument-reachable fields: 422
-- Callback-result-reachable fields: 448
+- Reachable public data types: 483
+- Classified public fields: 2882
+- Input-reachable fields: 2387
+- Output-reachable fields: 1141
+- Callback-argument-reachable fields: 426
+- Callback-result-reachable fields: 451
 - Callable-field overload signatures: 12
-- Optional fields: 1153
+- Optional fields: 1155
 - Explicit undefined-union fields: 11
 - Explicit nullable fields: 9
 - Public call/construct overload signatures: 632
@@ -86,9 +86,9 @@ Any added/removed method, callable export, class method, type field, field type,
 
 | Classification | Fields |
 |---|---:|
-| abstract-semantic | 1404 |
+| abstract-semantic | 1406 |
 | application decoration | 13 |
-| identity/retry-semantic | 849 |
+| identity/retry-semantic | 851 |
 | observational/audit-only | 595 |
 | unsupported/unmodelled | 17 |
 

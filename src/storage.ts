@@ -1,5 +1,5 @@
 import { InventoryStockClaimIndex } from "./stock-claim-index.js";
-import { inventoryMovementReplayMetadataKey, stampInventoryMovementReplay } from "./movement-replay.js";
+import { stampInventoryMovementReplay } from "./movement-replay.js";
 import { inventoryStockPoolRowReader, type InventoryScopedStockPool, type InventoryScopedStockPosition } from "./stock-scope.js";
 import { assertInventoryStockPlacementAcceptsStock } from "./placement-contents.js";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -2437,25 +2437,12 @@ export class InMemoryInventoryDurableStorage
   }
 }
 
-/** Read original intent and receipt evidence retained by the movement publisher. */
-function inventoryMovementReplayEvidence(event: InventoryEventDraft | undefined) {
-  if (event === undefined) return undefined;
-  const replay = event.metadata?.[inventoryMovementReplayMetadataKey];
-  if (typeof replay !== "object" || replay === null || !("intentFingerprint" in replay) || !("worldRevision" in replay)) {
-    return undefined;
-  }
-  const { intentFingerprint, worldRevision } = replay;
-  if (typeof intentFingerprint !== "string" || typeof worldRevision !== "number") return undefined;
-  return { intentFingerprint, worldRevision };
-}
-
 /** Restore the exact original receipt from the journal when reopening a published world. */
 function retainedInventoryMovementOperation(
   event: InventoryCommittedEvent | undefined
 ): InventoryDurableOperation | undefined {
-  const replay = inventoryMovementReplayEvidence(event);
-  if (event === undefined || replay === undefined) return undefined;
-  const { intentFingerprint, worldRevision } = replay;
+  if (event?.movementReplay === undefined) return undefined;
+  const { intentFingerprint, worldRevision } = event.movementReplay;
   const { operationId, eventId, recordedAtEpochMs } = event;
   return {
     operationId,

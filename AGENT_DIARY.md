@@ -2473,3 +2473,28 @@ Fungibility increment advice now uses the existing claim-protection decision for
 ### 2026-11-29 — Close retained review fixture findings
 
 A complete thread audit found earlier fixes whose discussions remained open and four deferred test clarity findings. The independent allocation oracle now names its recursive totals, historical and dependency fixtures narrow required values before use, and the contents-race fixture explains its captured stale lookup. Production semantics and test scenarios are unchanged.
+
+
+### 2026-11-29 — Movement receipts are typed journal evidence
+
+The movement publisher now retains original command intent and publication revision in the event's typed movementReplay field. Application metadata cannot become a receipt when a published world is reopened. The shared stamp and journal recovery remain the only owners; the reserved metadata key, duplicate command checks and shape decoder are removed without an old-format fallback.
+
+### 2026-11-29 — Rebuild destination peers through the bounded batch retry
+
+Replacing an early request can free a row for later requests. The existing retry now removes each old arrival and adds its replacement before planning the next request. Destination trials see those current peer credits through the existing admissibility owner. The ordinary first pass and single ordered retry remain bounded; the publication owner validates the final grouped event.
+
+### 2026-11-29 — Physical transfer eligibility and split diagnosis
+
+A fungibility transfer preview excludes stock already at its destination in the shared candidate eligibility check, before the serial-carrier cases. Broad advice can still choose another source. A measured remainder diagnoses increment blockage only when that exact hypothetical split credit can land. An inadmissible whole credit and an inadmissible split are different questions; the existing remainder-bucket fixture now isolates the latter without relying on the former.
+
+### 2026-11-29 — Positive receipts share anchored dependency ordering
+
+The left and right insertion scans now apply the same later-dependency rule to positive receipts. A backdated receipt can establish its true surviving layer age even when its explicit anchor was recorded after a later receipt. The positive-only exemption and its helper are removed. Existing tests compare unrelated entry order before and after adding an assertion, while still rejecting movement ahead of a future anchor. Durable replay and recorded timestamps are unchanged.
+
+### 2026-11-29 — Invalidate only descendant paths
+
+An edge change invalidates cached ancestor paths only for the moved node and its descendants, using the existing child index. Disjoint branches keep their membership and retained paths. Historical cycles still visit an affected node once, and the existing projection owns validity. The regression counts actual root-membership checks during reconciliation and retains the inside-move control.
+
+### 2026-11-29 — Reuse the whole-increment bound for mixed measured claims
+
+A broad claim with no eligible divisible stock can use only multiples of its existing whole-increment bound. Round its prospective whole demand on that grid before applying the mixed frozen-weight gain bound. The 59 kg case therefore stops at 87 kg rather than searching for an unreachable 89 kg; the 60 kg control keeps its 90 kg bound. Search limits and physical-operation admission are unchanged.

@@ -647,17 +647,6 @@ function eventSharesHistoricalDependency(
   return false;
 }
 
-/** True when a replay event debits stock or alters placement topology rather than purely adding loose stock. */
-function eventConsumesOrReordersState(
-  event: InventoryEventDraft | InventoryCommittedEvent
-): boolean {
-  if ((event.placementChanges?.length ?? 0) > 0) return true;
-  for (const effect of event.stockEffects) {
-    if (effect.measurementsDelta.primary.quantity.amountMinor < 0) return true;
-  }
-  return false;
-}
-
 /** Check whether both an entry and every explicit prerequisite occurred by the physical cut. */
 function historicalEntryOccurredBy(entry: InventoryHistoricalReplayEntry, occurredAt: number): boolean {
   return entry.effectiveOccurredAtEpochMs <= occurredAt;
@@ -732,17 +721,12 @@ function insertHistoricalAssertion(
     }
     const anchor = target[insertionIndex]!;
     effectiveOccurredAtEpochMs = Math.max(occurredAt, anchor.effectiveOccurredAtEpochMs);
-    // If an eligible anchor (occurredAt <= assertion) sat durably behind a later conflicting dependency
-    // (for assertions that consume/move stock or later entries that consume/reorder it), bring both ahead.
-    const assertionTouchesExistingState =
-      sourcePositionIds.size > 0 ||
-      destinationSerialIds.size > 0 ||
-      (assertion.event.placementChanges?.length ?? 0) > 0;
+    // An eligible anchor and its assertion precede every later shared dependency, including
+    // positive receipts whose order establishes the start of the surviving stock layer.
     if (historicalEntryOccurredBy(anchor, occurredAt)) {
       for (let index = 0; index < insertionIndex; index += 1) {
         const candidate = target[index]!;
         if (
-          (assertionTouchesExistingState || eventConsumesOrReordersState(candidate.event)) &&
           isLaterConflictingHistoricalEntry(
             candidate,
             occurredAt,

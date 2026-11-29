@@ -2210,13 +2210,16 @@ function countPlacementDependencies(
       }
     }
     const previousParent = parentByNode.get(nodeId);
-    // A new edge version can change retained paths below an existing parent.
-    if ((childrenByParent.get(nodeId)?.size ?? 0) > 0) {
-      retainedAncestorPaths.clear();
-      if (previousParent !== toParentNodeId) rootMembershipByNode.clear();
-    } else {
-      retainedAncestorPaths.delete(nodeId);
-      if (previousParent !== toParentNodeId) rootMembershipByNode.delete(nodeId);
+    // Only this node and its descendants follow the changed edge; disjoint paths stay valid.
+    const pending = [nodeId];
+    /** Visit each affected descendant once even when the historical cut contains a cycle. */
+    const invalidated = new Set<string>();
+    for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
+      if (invalidated.has(current)) continue;
+      invalidated.add(current);
+      retainedAncestorPaths.delete(current);
+      if (previousParent !== toParentNodeId) rootMembershipByNode.delete(current);
+      for (const child of childrenByParent.get(current) ?? []) pending.push(child);
     }
     if (previousParent !== undefined) {
       childrenByParent.get(previousParent)?.delete(nodeId);

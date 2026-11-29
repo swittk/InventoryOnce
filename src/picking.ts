@@ -1132,9 +1132,9 @@ function measuredRemainderNeedsSplit({
         compareWorkingQuantities(increment, onHand) === 0) {
       const intoId = inventoryStockPositionIdentity({ ...row.position.key, placementNodeId: transferDestinations.placementNodeId });
       const balance = transferDestinations.balancesByPositionId.get(intoId);
-      // An isolated whole credit that cannot land is excluded by destination constraints even before considering a split.
+      // A split diagnoses increment blockage only if its exact remainder could land.
       if (intoId !== transferDestinations.unwitnessedPositionId && balance !== undefined &&
-          !inventoryTransferCreditIsAdmissible(balance, row.position.measurements, transferDestinations.allowDeficit)) continue;
+          !inventoryTransferCreditIsAdmissible(balance, remainder, transferDestinations.allowDeficit)) continue;
     }
     return true;
   }

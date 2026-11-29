@@ -439,6 +439,7 @@ describe("indexed retained event history", () => {
     expect(keys.has(lotDep)).toBe(true);
     expect(keys.has("dep:lot-definition:" + inventoryLotIdentity(to.itemId, "LOT-OVERRIDE"))).toBe(true);
     expect(keys.has("dep:placement-definition:store")).toBe(true);
+    expect(keys.has("dep:placement-definition:override-other")).toBe(true);
     expect(indexKeys.has(positionDep)).toBe(true);
     expect(indexKeys.has(lotDep)).toBe(true);
     const exactPositionPosting = await storage.queryInventoryEventsByResourceKeys({

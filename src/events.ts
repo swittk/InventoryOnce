@@ -376,7 +376,15 @@ export interface InventoryUnwitnessedStockMovement {
   readonly measurements: InventoryMeasurementVector;
 }
 
-/** Caller-supplied immutable event intent before durable record time/order is assigned. */
+/** Original movement receipt identity retained by the publication owner. */
+export interface InventoryMovementReplayEvidence {
+  /** Fingerprint of the public command before stock selection or publication. */
+  readonly intentFingerprint: string;
+  /** Exact revision at which the completed movement became visible. */
+  readonly worldRevision: number;
+}
+
+/** Immutable event intent before durable record time/order is assigned. */
 export interface InventoryEventDraft {
   /** Stable event identity chosen by the operation. */
   readonly eventId: string;
@@ -428,6 +436,8 @@ export interface InventoryEventDraft {
   readonly historicalRepair?: InventoryHistoricalRepairEvidence;
   /** Optional typed replay consequences on a Correction/HistoricalRepair event. */
   readonly historicalImpact?: InventoryHistoricalImpact;
+  /** Publisher-owned receipt evidence, separate from application metadata. */
+  readonly movementReplay?: InventoryMovementReplayEvidence;
   /** Extra JSON-safe application facts that do not define inventory math. */
   readonly metadata?: InventoryMetadata;
 }
@@ -999,6 +1009,9 @@ export function inventoryEventIntentFingerprint(
           ),
         ],
     inventoryMetadataFingerprint(event.metadata),
+    event.movementReplay === undefined
+      ? null
+      : [event.movementReplay.intentFingerprint, event.movementReplay.worldRevision],
     event.revisionTransition === undefined
       ? null
       : [

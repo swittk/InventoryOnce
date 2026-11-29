@@ -28,6 +28,7 @@ import {
   createInventoryTransformationEvent,
 } from "../src/kernel.js";
 import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
+import type { InventorySegmentedPositionStorageCapability } from "../src/segmented-state.js";
 import {
   findInventoryWhereaboutsHistory,
   inventoryWhereaboutsLifecycles,
@@ -1271,7 +1272,7 @@ describe("detached and missing stock whereabouts", () => {
     readWorldSpy.mockRestore();
   });
 
-  it("retries exact whereabouts reads when a concurrent mutation moves the segmented head mid-read", async () => {
+  it.each(["journal", "positions"] as const)("retries exact whereabouts reads when a concurrent mutation crosses the %s read", async (boundary) => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
     await inventory.stock.receive({
@@ -1294,19 +1295,40 @@ describe("detached and missing stock whereabouts", () => {
 
     const queryEventsOriginal = storage.queryInventoryEventsByResourceKeys.bind(storage);
     let injected = false;
-    vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(async (query) => {
-      const page = await queryEventsOriginal(query);
-      if (!injected) {
-        injected = true;
-        await inventory.stock.markMissing({
-          operationId: "whereabouts-fence-concurrent-missing",
-          occurredAtEpochMs: time2,
-          from: detached.key,
-          amount: stockAmount("2", "piece"),
-        });
-      }
-      return page;
-    });
+    /** Publish exactly once at the chosen read boundary, retaining the stale read result. */
+    const publishConcurrentMissing = async () => {
+      if (injected) return;
+      injected = true;
+      await inventory.stock.markMissing({
+        operationId: "whereabouts-fence-concurrent-missing",
+        occurredAtEpochMs: time2,
+        from: detached.key,
+        amount: stockAmount("2", "piece"),
+      });
+    };
+    const boundaryProbe = boundary === "journal"
+      ? vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(
+          /** Return the page captured before the concurrent publication. */
+          async (query) => {
+            const page = await queryEventsOriginal(query);
+            await publishConcurrentMissing();
+            return page;
+          }
+        )
+      : (() => {
+          const reader = storage.readPositionSegment();
+          // Widen to the supported asynchronous adapter contract without exposing the writable segment.
+          const capability: InventorySegmentedPositionStorageCapability = storage;
+          return vi.spyOn(capability, "readPositionSegment").mockReturnValue({
+            ...reader,
+            /** Return positions captured before the same publication boundary. */
+            queryPositions: async (query) => {
+              const positions = await reader.queryPositions(query);
+              await publishConcurrentMissing();
+              return positions;
+            },
+          });
+        })();
     const readWorldSpy = vi.spyOn(storage, "readWorld");
 
     const lifecycles = await inventory.read.whereabouts({
@@ -1321,6 +1343,8 @@ describe("detached and missing stock whereabouts", () => {
       "whereabouts-fence-concurrent-missing",
     ]);
     readWorldSpy.mockRestore();
+    boundaryProbe.mockRestore();
+    expect(lifecycles).toEqual((await inventory.read.snapshot()).whereabouts({ whereaboutsIds: [whereaboutsId] }));
   });
 
   it("preserves exact working precision across detached cohort reclassifyMany measurements", async () => {

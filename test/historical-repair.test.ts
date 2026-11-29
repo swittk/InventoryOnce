@@ -46,6 +46,38 @@ function requiredReplaySequence(sequences: ReadonlyMap<string, number>, identity
 }
 
 describe("late historical repair", () => {
+  it.each([false, true])("keeps anchored receipt age independent of the anchor's record order (canonical=%s)", async (canonical) => {
+    for (const anchorFirst of [false, true]) {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+      const one = stockAmount("1", "piece");
+      /** Record the same physical anchor before or after the later receipt. */
+      const receiveAnchor = () => inventory.stock.receive({
+        operationId: "age-anchor", occurredAtEpochMs: time0, to: loosePosition("unrelated-anchor"), amount: one,
+      });
+      const earlierAnchor = anchorFirst ? await receiveAnchor() : undefined;
+      await inventory.stock.receive({
+        operationId: "later-receipt", occurredAtEpochMs: time2, to: loosePosition("aged-stock"), amount: one,
+      });
+      const anchor = earlierAnchor ?? await receiveAnchor();
+      await inventory.stock.recordHistorical({
+        operationId: "earlier-receipt", occurredAtEpochMs: time3, reason: "Record the receipt after its known physical anchor.",
+        assertions: [{
+          assertionId: "receipt", afterEventId: anchor.event.eventId,
+          /** Retain the actual earlier arrival time. */
+          assert: (plans) => plans.receive({ occurredAtEpochMs: time1, to: loosePosition("aged-stock"), amount: one }),
+        }],
+      });
+      const plan = await inventory.read.planAllocation({
+        selector: { itemId: "item-a", placementNodeIds: ["aged-stock"] },
+        amount: one, method: InventoryAllocationMethod.Fifo, atEpochMs: time3,
+      });
+      expect(plan.lines[0]?.layerStartedAtEpochMs).toBe(time1);
+      expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["aged-stock"] }))[0]?.measurements.primary.quantity)
+        .toEqual(parseQuantity("2", "piece"));
+    }
+  });
+
   it("replays a native repair published after its initial operation lookup", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
@@ -2084,8 +2116,11 @@ describe("late historical repair", () => {
       deficitPolicy: InventoryDeficitPolicy.Reject,
     });
 
-    // Anchor anchorB occurred at time0 (<= time1), so an unanchored issue on bin-a pulls both
-    // anchorB and anchored-receipt-a together while keeping unrelated anchored-receipt-c after seed-b-t200.
+    // The receipt already puts its eligible anchor before later stock to preserve its physical age.
+    // Adding the issue must keep that prerequisite and leave unrelated entries in their existing order.
+    const beforeIssue = replayInventoryHistoricalScenario({
+      catalog, projection, deficitPolicy: InventoryDeficitPolicy.Reject, assertions: [],
+    });
     const binAReplay = replayInventoryHistoricalScenario({
       catalog,
       projection,
@@ -2124,9 +2159,15 @@ describe("late historical repair", () => {
     expect(requiredReplaySequence(binASequenceByOp, "issue-bin-a-t150")).toBeLessThan(
       requiredReplaySequence(binASequenceByOp, "seed-a-t200")
     );
-    expect(requiredReplaySequence(binASequenceByOp, "seed-b-t200")).toBeLessThan(
-      requiredReplaySequence(binASequenceById, anchoredReceiptC.eventId)
-    );
+    /** Inspect only the unrelated entries whose relative order the new issue must preserve. */
+    const unrelatedOrder = (events: typeof binAReplay.effectiveEvents) => {
+      const ids: string[] = [];
+      for (const { eventId } of events) {
+        if (eventId === seedB200.eventId || eventId === anchoredReceiptC.eventId) ids.push(eventId);
+      }
+      return ids;
+    };
+    expect(unrelatedOrder(binAReplay.effectiveEvents)).toEqual(unrelatedOrder(beforeIssue.effectiveEvents));
 
     // An anchored assertion whose anchor occurred AFTER time1 (time2) cannot move ahead of time1.
     const binD = loosePosition("bin-d");
@@ -2205,7 +2246,7 @@ describe("late historical repair", () => {
       })
     ).toThrow(/negative stock/iu);
 
-    // When anchorB IS reached by bin-b, anchored-receipt-c on bin-c stays after seed-b-t200 while anchorB moves.
+    // Reaching the same anchor through bin-b also preserves the unrelated receipt's established order.
     const replay = replayInventoryHistoricalScenario({
       catalog,
       projection,
@@ -2232,15 +2273,11 @@ describe("late historical repair", () => {
     const sequenceByOperationId = new Map(
       replay.effectiveEvents.map((event) => [event.operationId, event.recordSequence])
     );
-    const sequenceByEventId = new Map(
-      replay.effectiveEvents.map((event) => [event.eventId, event.recordSequence])
-    );
+
     expect(requiredReplaySequence(sequenceByOperationId, "seed-b-t100")).toBeLessThan(
       requiredReplaySequence(sequenceByOperationId, "seed-b-t200")
     );
-    expect(requiredReplaySequence(sequenceByOperationId, "seed-b-t200")).toBeLessThan(
-      requiredReplaySequence(sequenceByEventId, anchoredReceiptC.eventId)
-    );
+    expect(unrelatedOrder(replay.effectiveEvents)).toEqual(unrelatedOrder(beforeIssue.effectiveEvents));
   });
 
   it("replays a stock correction before an unanchored serial transfer that uses its stock", async () => {

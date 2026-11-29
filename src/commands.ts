@@ -1,5 +1,4 @@
 import { findCommandItem } from "./stock-amount-rules.js";
-import { inventoryMovementReplayMetadataKey } from "./movement-replay.js";
 import {
   packageAmount,
   resolveInventoryAmount,
@@ -2183,9 +2182,6 @@ function movementEventDraft(
   catalogSnapshot?: InventoryCatalogSnapshot,
   placementChanges: readonly InventoryPlacementChange[] = []
 ): InventoryEventDraft {
-  if (header.metadata?.[inventoryMovementReplayMetadataKey] !== undefined) {
-    throw new Error(`Inventory metadata key '${inventoryMovementReplayMetadataKey}' is reserved for movement replay.`);
-  }
   return {
     eventId: inventoryEventIdForOperation(header.operationId),
     operationId: header.operationId,

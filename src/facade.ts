@@ -4671,7 +4671,7 @@ async function commitInventoryPolicyBatch(
         const changed = new Map<string, InventoryPolicyWorkingPosition>();
         /** Newly negative rows absent from the published pools, grouped by revision and placement. */
         const addedDeficits = new Map<string, PolicyBatchDeficitRows>();
-        /** Retain only peer credits when reconsidering one request in the existing bounded retry. */
+        /** Keep the other requests' credits current as the bounded retry rebuilds the ordered suffix. */
         let destinationPeerCredits: Map<string, InventoryMeasurementTotals> | undefined;
         if (retry !== undefined && first !== undefined && destination !== undefined) {
           destinationPeerCredits = new Map();
@@ -4681,24 +4681,25 @@ async function commitInventoryPolicyBatch(
                 inventoryMeasurementTotalsFromVector(effect.measurementsDelta));
             }
           }
-          const retried = first.allocations[retry.requestIndex]!;
-          const item = preparedRequests[retry.requestIndex]!.selection.item;
-          for (const line of [...retried.lines, ...(retried.deficit === undefined ? [] : [retried.deficit])]) {
+        }
+        /** Remove an old contribution or retain its replacement before planning the next request. */
+        function changeDestinationCredits(allocation: InventoryOncePolicyBatchAllocation, item: InventoryItemDefinitionRevision, sign: 1n | -1n): void {
+          if (destinationPeerCredits === undefined || destination === undefined) return;
+          for (const line of [...allocation.lines, ...(allocation.deficit === undefined ? [] : [allocation.deficit])]) {
             const id = inventoryStockPositionIdentity({ ...line.position, placementNodeId: destination });
-            // Every first-pass arrival belongs to the grouped event built from these same lines.
-            addInventoryMeasurementTotals(destinationPeerCredits.get(id)!, resolveInventoryAmount(internals.catalog, item, line.amount).measurements, -1n);
+            let credits = destinationPeerCredits.get(id);
+            if (credits === undefined) destinationPeerCredits.set(id, credits = new Map());
+            addInventoryMeasurementTotals(credits, resolveInventoryAmount(internals.catalog, item, line.amount).measurements, sign);
           }
         }
-        /** Combine the fenced destination with the other requests' exact credits for this retry. */
-        async function readDestinationAfterPeers(id: string): Promise<InventoryMeasurementVector | undefined> {
+        /** Combine the fenced destination with the other requests' current credits for this retry. */
+        async function readDestinationAfterPeers(id: string, primaryAxisId: string): Promise<InventoryMeasurementVector | undefined> {
           const balance = await readBatchDestinationBalance(id);
           const credits = destinationPeerCredits?.get(id);
           if (credits === undefined || inventoryMeasurementTotalsAreZero(credits)) return balance;
           const totals: InventoryMeasurementTotals = new Map();
           for (const [axisId, total] of credits) totals.set(axisId, { ...total });
           if (balance !== undefined) addInventoryMeasurementTotals(totals, balance);
-          // The retained credit carries the item's primary axis even when the destination was absent.
-          const primaryAxisId = balance?.primary.axisId ?? preparedRequests[retry!.requestIndex]!.selection.item.primaryAxis.axisId;
           return materializeInventoryMeasurementTotals(totals, primaryAxisId);
         }
         /** Separate receipt evidence for each ordered request. */
@@ -4762,8 +4763,11 @@ async function commitInventoryPolicyBatch(
               /** Look up the settlement row in the current ordered view. */
               (id) => currentRows.get(id),
             );
-          /** Apply the rare retry constraint only to the request whose contribution is being replaced. */
+          /** Keep the original source constraint on the selected contributor. */
           const requestRetry = retry?.requestIndex === index ? retry : undefined;
+          /** Later requests can select rows freed by this retry, so their destination trials need the updated peers too. */
+          const checksRetriedDestination = destinationPeerCredits !== undefined && retry !== undefined && index >= retry.requestIndex;
+          if (checksRetriedDestination) changeDestinationCredits(first!.allocations[index]!, selection.item, -1n);
           const workingInput = {
             ...allocationInput, pool,
             ...(requestRetry?.endpoint === "source" ? {
@@ -4780,11 +4784,15 @@ async function commitInventoryPolicyBatch(
               request.deficitPosition, recordAgainstWorkingRows, {
                 rowsById: currentRows,
                 readPublishedBalance: readBatchDestinationBalance,
-                ...(requestRetry === undefined ? {} : { readRetainedBalance: readDestinationAfterPeers }),
+                ...(checksRetriedDestination ? {
+                  /** Read this revision's destination after the current peer selections. */
+                  readRetainedBalance: (id: string) => readDestinationAfterPeers(id, selection.item.primaryAxis.axisId),
+                } : {}),
                 finalAtSource: lastTransferAtSource?.get(transferSource) === index,
               })
             : await selectPolicyMovement(workingInput, recordAgainstWorkingRows);
           appendSelection(request, { allocation, deficit });
+          if (checksRetriedDestination) changeDestinationCredits(allocations[index]!, selection.item, 1n);
           for (const line of allocation.lines) {
             const id = inventoryStockPositionIdentity(line.position);
             const row = currentRows.get(id);
@@ -5998,7 +6006,7 @@ interface PolicyBatchTransferSelection {
   readonly finalAtSource: boolean;
   /** Reuse exact published balance reads across the same ordered batch. */
   readonly readPublishedBalance: (id: string) => Promise<InventoryMeasurementVector | undefined>;
-  /** During a retry, read the destination after all other requests' first-pass credits. */
+  /** During a retry, read the destination after the other requests' current credits. */
   readonly readRetainedBalance?: (id: string) => Promise<InventoryMeasurementVector | undefined>;
 }
 

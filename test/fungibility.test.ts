@@ -143,6 +143,45 @@ async function receiveMember(input: {
 }
 
 describe("revision-frozen mutual-fungibility catalogue", () => {
+  it.each([false, true])("excludes the destination from broad fungibility transfer advice (canonical=%s)", async (canonical) => {
+    for (const sourcePresent of [false, true]) {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createInventoryOnce({
+        catalog: fungibilityCatalog(), storage: canonical ? canonicalForwardingStorage(backing) : backing, clock: clockAt(time3),
+      });
+      await inventory.stock.receive({
+        operationId: "older-destination", occurredAtEpochMs: time0,
+        to: { itemId: "old-brand", placementNodeId: "destination", lotId: "older" }, amount: stockAmount("1", "piece"),
+      });
+      if (sourcePresent) await inventory.stock.receive({
+        operationId: "later-source", occurredAtEpochMs: time1,
+        to: { itemId: "old-brand", placementNodeId: "source", lotId: "later" }, amount: stockAmount("1", "piece"),
+      });
+      const request = {
+        fungibilityRevisionId: "brand-pool-v1", requested: parseQuantity("1", "dose-equivalent"),
+        scope: {}, method: InventoryAllocationMethod.Fifo,
+      };
+      const plan = await inventory.fungibility.plan({
+        ...request, atEpochMs: time2,
+        reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Transfer, toPlacementNodeId: "destination" },
+      });
+      if (!sourcePresent) {
+        expect(plan.lines).toEqual([]);
+        expect(plan.shortfall).toEqual(request.requested);
+        continue;
+      }
+      expect(plan.lines).toMatchObject([{ position: { placementNodeId: "source", lotId: "later" } }]);
+      const [line] = plan.lines;
+      if (line === undefined) throw new Error("Expected an executable transfer line from the broad preview.");
+      const moved = await inventory.stock.transfer({
+        operationId: "move", occurredAtEpochMs: time2, toPlacementNodeId: "destination",
+        from: line.position, amount: line.amount,
+      });
+      expect(moved.event.stockEffects).toHaveLength(2);
+      expect(await inventory.read.positions({ itemId: "old-brand", placementNodeIds: ["source"] })).toEqual([]);
+    }
+  });
+
   it.each(["unrelated", "member-elsewhere", "selected-member"])("compares existing claim shortage for %s stock", async (claimScope) => {
     const inventory = createInventoryOnce({
       catalog: fungibilityCatalog(), storage: createInMemoryInventoryDurableStorage(), clock: clockAt(time3),

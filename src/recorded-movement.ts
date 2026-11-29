@@ -7,7 +7,6 @@ import {
   type InventoryTransferLine,
 } from "./commands.js";
 import { inventoryMetadataFingerprint } from "./canonical.js";
-import { inventoryMovementReplayMetadataKey } from "./movement-replay.js";
 import type { InventoryCatalog } from "./catalog.js";
 import {
   defineInventoryEvent,
@@ -63,9 +62,6 @@ interface CreateInventoryRecordedMovementInput {
 export function createInventoryRecordedMovement({
   catalog, header, kind, witnessed, witnessedTransferLines, unknown,
 }: CreateInventoryRecordedMovementInput): InventoryEventDraft {
-  if (header.metadata?.[inventoryMovementReplayMetadataKey] !== undefined) {
-    throw new Error(`Inventory metadata key '${inventoryMovementReplayMetadataKey}' is reserved for movement replay.`);
-  }
   const effects = new Map<string, ReportedPosting>();
   let eventId = witnessed?.eventId;
   const unwitnessedStockMovements: InventoryUnwitnessedStockMovement[] = [];

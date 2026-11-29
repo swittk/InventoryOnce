@@ -465,8 +465,9 @@ function planInventoryFungibilityAllocationWithHolds({
   const expirySensitiveClaimRevisions = new Set<string>();
   /** Whether a transfer trial needs to account for claims affected by placement ancestry. */
   let protectsPlacementClaims = false;
-  /** A carrier can leave only empty, or move with its contents to a legal destination. */
+  /** A transfer must leave another placement; a carrier also needs a legal destination for its contents. */
   const canSelectPosition = (position: InventoryStockPositionKey): boolean => {
+    if (simulatesDestination && position.placementNodeId === toPlacementNodeId) return false;
     if (position.serialId === undefined) return true;
     const carrierNodeId = inventorySparseRecordValue(
       world.projection.placementNodeIdByEmbodiedSerialIdentity,

@@ -1697,8 +1697,13 @@ function reservationGroupFeasibility(
     }
   } else if (hasCompetingFrozenWeights && fulfillableBound > 0n) {
     let prospectiveDemand = 0n;
-    for (const claim of broadReservations) {
-      prospectiveDemand += quantityAtDecimals(claim.requested, decimals);
+    for (const [index, allocations] of allocationsByReservation.entries()) {
+      if (allocations.length > 0) continue;
+      let demand = requestedByReservation[index] ?? 0n;
+      const increment = wholeIncrementByReservation[index] ?? 0n;
+      // Without an eligible divisible edge, every draw spends a multiple of this existing claim increment.
+      if (increment > 0n && (divisibleCapacityByReservation[index] ?? 0n) === 0n) demand -= demand % increment;
+      prospectiveDemand += demand;
     }
     const mixedBound = mixedWeightFulfillmentBound(
       indivisibleGroups, edgeCapacityByReservation, totalCapacity, prospectiveDemand

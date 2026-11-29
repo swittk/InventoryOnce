@@ -131,6 +131,78 @@ function threeAxisPickingFixture(canonical: boolean, policy: InventoryDeficitPol
 }
 
 describe("indexed stock planning and availability", () => {
+  it.each([false, true])("keeps destination constraints on requests after a batch retry (canonical=%s)", async (canonical) => {
+    for (const count of [2, 3]) {
+      const inventory = createTestInventory(policyPickingStorage(canonical), measuredItemCatalog("pieces"), undefined, InventoryDeficitPolicy.Record);
+      /** Exact source/destination identity, with an optional known lot. */
+      const position = (placementNodeId: string, lotId?: string) => ({
+        itemId: "measured", placementNodeId, ...(lotId === undefined ? {} : { lotId }),
+      });
+      const amount = measuredStockAmount("1", "piece", [{ axisId: "weight", value: "2", unit: "kg" }]);
+      const lots = ["M", "N", "O"].slice(0, count);
+      for (const [index, lotId] of [undefined, ...lots].entries()) {
+        await inventory.stock.receive({ operationId: "seed-" + index, occurredAtEpochMs: time0 + index, to: position("source", lotId), amount });
+      }
+      await inventory.stock.issue({
+        operationId: "destination-debt", occurredAtEpochMs: time1, from: position("destination"),
+        amount: measuredStockAmount("2", "piece", [{ axisId: "weight", value: "1", unit: "kg" }]),
+      });
+      const result = await inventory.stock.transferManyByPolicy({
+        operationId: "retry-suffix", occurredAtEpochMs: time2, toPlacementNodeId: "destination",
+        requests: lots.map((requestId) => ({
+          requestId, selector: { itemId: "measured", placementNodeIds: ["source"] }, amount, method: InventoryAllocationMethod.Fifo,
+        })),
+      });
+      expect(result.allocations.flatMap(({ lines }) => lines.map(({ position }) => position.lotId))).toEqual(lots);
+      expect(result.event.unwitnessedStockMovements ?? []).toEqual([]);
+      expect((await inventory.read.positions({ itemId: "measured", placementNodeIds: ["source"] }))[0]?.measurements)
+        .toEqual(inventoryMeasurementVector({ axisId: "pieces", quantity: parseQuantity("1", "piece") }, [
+          { axisId: "weight", quantity: parseQuantity("2", "kg") },
+        ]));
+    }
+  });
+
+  it.each([false, true])("diagnoses a measured split against its proposed destination credit (canonical=%s)", async (canonical) => {
+    for (const constrained of [false, true]) {
+      const inventory = createTestInventory(policyPickingStorage(canonical), measuredItemCatalog("pieces"), undefined, InventoryDeficitPolicy.Record);
+      /** Exact source lot retained across the transfer. */
+      const source = (lotId: string) => ({ itemId: "measured", placementNodeId: "source", lotId });
+      /** Independent physical measurements do not assign a weight to an individual piece. */
+      const measured = (pieces: string, weight: string) => measuredStockAmount(pieces, "piece", [{ axisId: "weight", value: weight, unit: "kg" }]);
+      await inventory.stock.receive({ operationId: "retained-prefix", occurredAtEpochMs: time0, to: source("prefix"), amount: measured("2", "3") });
+      await inventory.stock.receive({ operationId: "first-choice", occurredAtEpochMs: time0 + 1, to: source("first"), amount: measured("2", "2") });
+      await inventory.stock.receive({ operationId: "whole-row", occurredAtEpochMs: time0 + 2, to: source("whole"), amount: measured("4", "4") });
+      await inventory.stock.issue({
+        operationId: "first-destination-debt", occurredAtEpochMs: time1,
+        from: { ...source("first"), placementNodeId: "destination" }, amount: measured("3", "1"),
+      });
+      if (constrained) await inventory.stock.issue({
+        operationId: "whole-destination-debt", occurredAtEpochMs: time1,
+        from: { ...source("whole"), placementNodeId: "destination" }, amount: measured("2", "3"),
+      });
+      const command = {
+        operationId: "report", occurredAtEpochMs: time2, toPlacementNodeId: "destination",
+        selector: { itemId: "measured", placementNodeIds: ["source"] },
+        amount: measured("4", "5"), method: InventoryAllocationMethod.Fifo,
+        deficitPosition: { itemId: "measured", placementNodeId: "source" },
+      };
+      if (!constrained) {
+        await expect(inventory.stock.transferByPolicy(command)).rejects.toThrow("increments cannot be split");
+      } else {
+        const result = await inventory.stock.transferByPolicy(command);
+        expect(result.event.unwitnessedStockMovements).toMatchObject([{
+          from: { itemId: "measured", placementNodeId: "source" },
+          to: { itemId: "measured", placementNodeId: "destination" },
+          measurements: inventoryMeasurementVector({ axisId: "pieces", quantity: parseQuantity("2", "piece") }, [
+            { axisId: "weight", quantity: parseQuantity("2", "kg") },
+          ]),
+        }]);
+      }
+      const [retained] = await inventory.read.positions({ itemId: "measured", placementNodeIds: ["source"], lotIds: ["whole"] });
+      expect(retained?.measurements.primary.quantity).toEqual(parseQuantity("4", "piece"));
+    }
+  });
+
   it.each([
     { canonical: false, grouped: false }, { canonical: true, grouped: false },
     { canonical: false, grouped: true }, { canonical: true, grouped: true },
@@ -708,9 +780,11 @@ describe("indexed stock planning and availability", () => {
     const arrival = { itemId: item.itemId, placementNodeId: "destination", ...selectedOwner };
     const departure = { itemId: item.itemId, placementNodeId: "source", ...selectedOwner };
     const remainderOwner = batch ? { ownerId: "owner" } : {};
+    // Neither the whole old lot nor a proportional remainder can land on this arrival.
+    // This isolates choosing the retry's new remainder bucket from physical increment blockage.
     await inventory.stock.issue({
       operationId: "labelled-debt", occurredAtEpochMs: time0,
-      from: { ...arrival, lotId: "old" }, amount: measured("2", "15"),
+      from: { ...arrival, lotId: "old" }, amount: measured("1", "15"),
     });
     if (!complete) {
       const debt = scenario === "earlier lot" ? "8" : scenario === "impossible" ? "6" : "5";
@@ -4463,7 +4537,17 @@ describe("indexed stock planning and availability", () => {
       const source = loosePosition("source");
       const amount = stockAmount("1", "piece");
       const scope = { itemId: "item-a", placementNodeIds: ["source"] };
-      await inventory.stock.receive({ operationId: "seed", occurredAtEpochMs: time0, to: source, amount });
+      const metadata = { inventoryOnceMovementReplay: { intentFingerprint: "application", worldRevision: 999 } };
+      const seed = await inventory.stock.receive({
+        operationId: "seed", occurredAtEpochMs: time0, to: source, amount: stockAmount("2", "piece"),
+      });
+      const correction = await inventory.stock.correct({
+        operationId: "application-correction", occurredAtEpochMs: time0, correctsEventId: seed.event.eventId,
+        reason: "Correct the measured receipt count.", metadata,
+        /** The corrected physical count remains independent of application JSON. */
+        replaceWith: (plans) => plans.receive({ occurredAtEpochMs: time0, to: source, amount }),
+      });
+      expect(correction.event.metadata).toMatchObject(metadata);
       if (form === "contents") {
         await inventory.placement.move({ operationId: "child", occurredAtEpochMs: time0, nodeId: "child", into: "source" });
       }
@@ -4473,7 +4557,7 @@ describe("indexed stock planning and availability", () => {
       });
       /** The shared publication path retains each public command's original intent before selection. */
       const move = (target: ReturnType<typeof createTestInventory>, reason = "Record the physical movement.") => {
-        const header = { operationId: "move", occurredAtEpochMs: time1, reason };
+        const header = { operationId: "move", occurredAtEpochMs: time1, reason, metadata };
         const request = { selector: scope, amount, method: InventoryAllocationMethod.Fifo };
         if (form === "issue") return target.stock.issueByPolicy({ ...header, ...request });
         if (form === "transfer") return target.stock.transferByPolicy({ ...header, ...request, toPlacementNodeId: "destination" });
@@ -4485,6 +4569,7 @@ describe("indexed stock planning and availability", () => {
         return target.placement.moveContents({ ...header, nodeId: "source", into: "destination" });
       };
       const moved = await move(inventory);
+      expect(moved.event.metadata).toMatchObject(metadata);
       expect(moved.receipt.worldRevision).toBeGreaterThan(moved.event.recordSequence);
       await inventory.stock.receive({ operationId: "later", occurredAtEpochMs: time2, to: loosePosition("unrelated"), amount });
       const world = await inventory.read.world();
@@ -4494,6 +4579,7 @@ describe("indexed stock planning and availability", () => {
         const reopened = createTestInventory(canonical ? canonicalForwardingStorage(cold) : cold, undefined, clockAt(time3), deficitPolicy);
         const wholeWorld = canonical ? undefined : vi.spyOn(cold, "readWorld").mockRejectedValue(new Error("whole world"));
         try {
+          expect(await cold.readOperation("application-correction")).toBeUndefined();
           expect((await cold.readOperation("move"))?.receipt).toEqual(moved.receipt);
           expect(await move(reopened)).toEqual({ ...moved, replayed: true });
           await expect(move(reopened, "Changed intent.")).rejects.toThrow("changed intent");

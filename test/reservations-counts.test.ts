@@ -215,7 +215,12 @@ describe("broad reservations and physical truth", () => {
     }
   });
 
-  it.each([false, true])("bounds overlapping catch-weight draws after an alternate lot is issued (%s)", async (canonical) => {
+  it.each([
+    { canonical: false, demand: "59", requested: "119", fulfillable: "87", shortage: "32" },
+    { canonical: true, demand: "59", requested: "119", fulfillable: "87", shortage: "32" },
+    { canonical: false, demand: "60", requested: "120", fulfillable: "90", shortage: "30" },
+    { canonical: true, demand: "60", requested: "120", fulfillable: "90", shortage: "30" },
+  ])("bounds overlapping catch-weight draws after an alternate lot is issued ($canonical, $demand kg)", async ({ canonical, demand, requested, fulfillable, shortage }) => {
     const { item, box } = createCatchWeightBox();
     const catalog = defineInventoryCatalog({
       itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId }, packagingRevisions: [box],
@@ -240,11 +245,11 @@ describe("broad reservations and physical truth", () => {
       });
     }
     const alternate = { ...storedBox, lotId: "alternate" };
-    const alternateAmount = packageAmount(1, box.revisionId, [{ axisId: "weight", value: "60", unit: "kg" }]);
+    const alternateAmount = packageAmount(1, box.revisionId, [{ axisId: "weight", value: demand, unit: "kg" }]);
     await inventory.stock.receive({ operationId: "receive-alternate", occurredAtEpochMs: time1, to: alternate, amount: alternateAmount });
     await inventory.reservations.reserve({
       operationId: "reserve-broad", reservationId: "broad", itemRevisionId: item.revisionId,
-      createdAtEpochMs: time1, requested: parseQuantity("60", "kg"), selector: scope,
+      createdAtEpochMs: time1, requested: parseQuantity(demand, "kg"), selector: scope,
     });
     for (const lotId of lots) {
       await inventory.stock.receive({
@@ -253,9 +258,9 @@ describe("broad reservations and physical truth", () => {
     }
     expect((await inventory.read.reservationFeasibility()).status).toBe(InventoryReservationFeasibilityStatus.Feasible);
     await inventory.stock.issue({ operationId: "issue-alternate", occurredAtEpochMs: time3, from: alternate, amount: alternateAmount });
-    // Each 6 kg draw uses one 3 kg reservation's row, so ten draws can add at most 30 kg.
+    // Each whole 6 kg draw displaces one frozen 3 kg claim; 59 kg can use nine draws and 60 kg can use ten.
     expect((await inventory.read.reservationFeasibility()).groups[0]).toMatchObject({
-      requested: parseQuantity("120", "kg"), fulfillable: parseQuantity("90", "kg"), shortage: parseQuantity("30", "kg"),
+      requested: parseQuantity(requested, "kg"), fulfillable: parseQuantity(fulfillable, "kg"), shortage: parseQuantity(shortage, "kg"),
     });
   });
 
@@ -3028,6 +3033,72 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
     }
   });
 
+  it.each([false, true])("preserves counted path caches across disjoint subtree moves (canonical=%s)", async (canonical) => {
+    for (const movingInside of [false, true]) {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+      const root = "cache-counted-root";
+      const chainPrefix = "cache-counted-chain-";
+      const depth = 160;
+      const moveCount = 81;
+      const chain = Array.from({ length: depth }, (_, index) => chainPrefix + index);
+      for (const [index, nodeId] of chain.entries()) {
+        await inventory.placement.move({
+          operationId: "cache-chain-" + index, occurredAtEpochMs: time0 + index,
+          nodeId, into: index === 0 ? root : chain[index - 1]!,
+        });
+      }
+      const deep = chain[depth - 1]!;
+      await inventory.stock.receiveMany({
+        operationId: "cache-seed", occurredAtEpochMs: time0 + depth,
+        lines: [root, deep].map((nodeId) => ({ to: loosePosition(nodeId), amount: stockAmount("1", "piece") })),
+      });
+      await inventory.placement.move({
+        operationId: "cache-outside-child", occurredAtEpochMs: time0 + depth + 1, nodeId: "cache-outside-child", into: "cache-outside",
+      });
+      for (let index = 0; index < moveCount; index += 1) {
+        await inventory.placement.move({
+          operationId: "cache-move-" + index, occurredAtEpochMs: time0 + depth + 2 + index * 2,
+          nodeId: movingInside ? chain[0]! : "cache-outside",
+          into: movingInside ? (index % 2 === 0 ? "cache-away" : root) : (index % 2 === 0 ? "cache-away-a" : "cache-away-b"),
+        });
+        await inventory.placement.move({
+          operationId: "cache-leaf-" + index, occurredAtEpochMs: time0 + depth + 3 + index * 2,
+          nodeId: "cache-leaf-" + index, into: deep,
+        });
+      }
+      await inventory.counts.start({
+        countId: "cache-count", operationId: "cache-start", startedAtEpochMs: time1,
+        selector: { itemId: "item-a", withinPlacementNodeIds: [root] },
+      });
+      await inventory.counts.observe({
+        countId: "cache-count", operationId: "cache-observe", observedAtEpochMs: time1,
+        observations: (movingInside ? [root] : [root, deep]).map((nodeId) => ({
+          position: { ...loosePosition(nodeId), itemRevisionId: "item-a-v2" },
+          measurements: { primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") }, independent: [] },
+        })),
+      });
+      // Isolate lookups in the single counted-root set from the projector's separate graph validation.
+      let rootPathChecks = 0;
+      const originalHas = Set.prototype.has;
+      const membershipProbe = vi.spyOn(Set.prototype, "has").mockImplementation(
+        function (this: Set<unknown>, key: unknown): boolean {
+          if (typeof key === "string" && key.startsWith(chainPrefix) && this.size === 1 && originalHas.call(this, root)) rootPathChecks += 1;
+          return originalHas.call(this, key);
+        }
+      );
+      try {
+        const result = await inventory.counts.reconcile({
+          countId: "cache-count", operationId: "cache-reconcile", completedAtEpochMs: time2,
+        });
+        expect(result.event).toBeUndefined();
+      } finally {
+        membershipProbe.mockRestore();
+      }
+      if (!movingInside) expect(rootPathChecks).toBeLessThan((depth + moveCount) * 12);
+    }
+  });
+
   it.each([false, true])("reconciles many counted roots across placement moves (moving roots=%s)", async (movingRoots) => {
     const inventory = createTestInventory();
     const rootPrefix = "scale-root-";
@@ -3581,6 +3652,15 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
       operationId: "td-dispatch",
       transferId: "td-transfer-1",
       occurredAtEpochMs: time1 + 2,
+    });
+    // Transit debt must consume ordinary stock, never the separately dispatched transfer stock.
+    await inventory.stock.receive({
+      operationId: "td-transit-ordinary", occurredAtEpochMs: time1 + 3,
+      to: loosePosition("transfer-debt-transit", { lotId: "TRANSIT-ORDINARY" }), amount: stockAmount("5", "piece"),
+    });
+    await inventory.stock.issue({
+      operationId: "td-transit-deficit", occurredAtEpochMs: time1 + 4,
+      from: loosePosition("transfer-debt-transit", { lotId: "TRANSIT-DEBT" }), amount: stockAmount("5", "piece"),
     });
     await expect(
       inventory.reservations.reserve({
