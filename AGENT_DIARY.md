@@ -2751,3 +2751,14 @@ Complete depletion of nested selected carriers must not depend on their node IDs
 The same lifecycle investigation confirmed that an exact correction restoring both parent and child was refused before the existing restoration authority could run. Authorized positive embodiments now become active after final stock balances and serial indexes are derived, before stock-placement admission and retirement. The existing retirement-event, superseding-correction, and historical-omission checks move intact into that phase; no broader correction exemption or second balance projection is introduced.
 
 Existing native and canonical carrier controls now use parent-first identities and verify exact restoration and retry alongside retirement. The focused lifecycle selection passed all 13 existing cases, with source and test types also passing. Full source, formal, package, and installed-artifact qualification follows this development result.
+
+
+## 2026-11-30 — Preserve physical retries and scoped read results
+
+Kernel exact retries now compare physical event intent independently of the publisher-owned receipt stamp. The reducer still returns the retained event and state, while the full event fingerprint continues to authenticate journal receipt evidence. The existing public receipt retry control now exercises the original unstamped draft against the published fact and still rejects a changed quantity.
+
+First facade binding of a retained kernel event previously required the attempt clock to equal that event's record time. The coordinator now freezes the durable begin and final receipt at the retained committed fact's time; reservation feasibility continues to use the current planning time. All 24 existing binding cases fail with a later clock before this correction and pass afterward, preserving the original event, next receipt revision, changed-intent rejection and repeat receipt.
+
+Claim-free fungibility trials update direct-content postings only for selected depleted carriers after final debits. Co-located loose rows no longer repeatedly copy a source-placement list that no carrier check reads. All ten existing native/canonical carrier controls pass with selected-child retirement, restoration and remaining-content rejection preserved.
+
+Native summaries sort their selected rows by canonical position identity after the revision fence, keeping the same public result as canonical summaries without another full-world read. The existing summary fixture exposed the reversed-adapter-row mismatch and passes after the correction. Its first instrumentation attempt tried to spy on the frozen reference reader and failed before exercising the product; the corrected fixture substitutes a conforming plain reader and preserves that failed setup evidence. No new test cases, public API or allocation search expansion were added. Full frozen qualification follows these focused results.

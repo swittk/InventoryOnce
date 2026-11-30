@@ -185,7 +185,8 @@ export async function commitInventoryOperation({
         operationId,
         intentFingerprint,
         baseRevision: world.revision,
-        recordedAtEpochMs,
+        /** A retained kernel fact keeps its original record time when a durable receipt is first bound. */
+        recordedAtEpochMs: durablePlan.receipt.recordedAtEpochMs,
         plan: durablePlan,
       });
       const begun = beginResult.operation;
@@ -258,7 +259,7 @@ interface CreateDurableOperationPlanInput {
   readonly logicalPlan: InventoryOperationPlan;
 }
 
-/** Build one compact checked next-world manifest before the durable begin boundary. */
+/** Build a checked next-world manifest and bind its receipt to the committed fact's record time. */
 function createDurableOperationPlan({
   catalog,
   world,
@@ -413,7 +414,14 @@ function createDurableOperationPlan({
     ...(committedEvent === undefined ? {} : { event: committedEvent }),
     ...(reservationDelta === undefined ? {} : { reservationDelta }),
     ...(countDelta === undefined ? {} : { countDelta }),
-    receipt,
+    /** The reducer can return an existing kernel fact recorded before this binding attempt. */
+    receipt: committedEvent === undefined || committedEvent.recordedAtEpochMs === receipt.recordedAtEpochMs
+      ? receipt
+      : {
+          ...receipt,
+          /** Retain the fact's time without changing present-time reservation checks. */
+          recordedAtEpochMs: committedEvent.recordedAtEpochMs,
+        },
     nextRoots,
   };
   return {

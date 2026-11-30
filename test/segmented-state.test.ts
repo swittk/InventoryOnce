@@ -573,8 +573,9 @@ describe("segmented inventory position store", () => {
             projection: projectInventoryEvents({ catalog, events, deficitPolicy: policy }),
           };
           const backing = createInMemoryInventoryDurableStorage({ initialWorld });
+          // Binding a retained fact must not require the retry clock to match its original record time.
           const inventory = createTestInventory(
-            canonical ? canonicalForwardingStorage(backing) : backing, catalog, clockAt(time3), policy
+            canonical ? canonicalForwardingStorage(backing) : backing, catalog, clockAt(time3 + 1), policy
           );
           /** Retry with the same intent or a valid changed amount/destination. */
           const retry = (changed: boolean) => {

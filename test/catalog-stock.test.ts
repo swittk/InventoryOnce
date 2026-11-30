@@ -16,6 +16,13 @@ import {
   unitCode,
 } from "../src/index.js";
 import {
+  applyInventoryCommittedEvent,
+  commitInventoryEvent,
+  createInventoryReceiptEvent,
+  inventoryEventIntentFingerprint,
+  InventoryDeficitPolicy,
+} from "../src/kernel.js";
+import {
   createTabletCatalog,
   createTestInventory,
   loosePosition,
@@ -751,7 +758,8 @@ describe("catalogue, revisions, measurements, and stock verbs", () => {
   });
 
   it("replays exact intent once and rejects changed retry facts", async () => {
-    const inventory = createTestInventory();
+    const catalog = createTabletCatalog();
+    const inventory = createTestInventory(undefined, catalog);
     const command = {
       operationId: "retry-receipt",
       occurredAtEpochMs: time0,
@@ -763,6 +771,32 @@ describe("catalogue, revisions, measurements, and stock verbs", () => {
     expect(first.replayed).toBe(false);
     expect(replay.replayed).toBe(true);
     expect(replay.event.eventId).toBe(first.event.eventId);
+    /** The original physical command has no publisher-owned receipt stamp. */
+    const original = commitInventoryEvent(
+      createInventoryReceiptEvent({ catalog, ...command }),
+      first.event.recordedAtEpochMs,
+      first.event.recordSequence,
+    );
+    const world = await inventory.read.world();
+    expect(first.event.operationReplay).toBeDefined();
+    const kernelReplay = applyInventoryCommittedEvent({
+      catalog, state: world.projection, event: original, deficitPolicy: InventoryDeficitPolicy.Reject,
+    });
+    expect(kernelReplay.replayed).toBe(true);
+    expect(kernelReplay.state).toBe(world.projection);
+    expect(kernelReplay.event).toEqual(first.event);
+    // Durable integrity still binds the publisher stamp, independently of physical retry equality.
+    expect(inventoryEventIntentFingerprint(first.event)).not.toBe(inventoryEventIntentFingerprint(original));
+    expect(() => applyInventoryCommittedEvent({
+      catalog,
+      state: world.projection,
+      event: commitInventoryEvent(
+        createInventoryReceiptEvent({ catalog, ...command, amount: stockAmount("6", "piece") }),
+        first.event.recordedAtEpochMs,
+        first.event.recordSequence,
+      ),
+      deficitPolicy: InventoryDeficitPolicy.Reject,
+    })).toThrow("changed intent");
     await expect(
       inventory.stock.receive({
         ...command,

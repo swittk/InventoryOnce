@@ -11446,7 +11446,14 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
         if ((await storage.readSegmentedStockHead()).worldRevision !== head.worldRevision) continue;
         assertInventoryCatalogRetainsSnapshot(internals.catalog, head.catalog);
         const catalog = head.worldRevision === 0 ? internals.catalog : inventoryCatalogFromSnapshot(head.catalog);
-        return summarizeInventoryStockPositions({ catalog, selector: normalized, positions });
+        /** Match canonical summary order without depending on the adapter's index traversal. */
+        const orderedPositions = [...positions].sort(
+          /** Compare only the selected rows by their canonical position identity. */
+          (left, right) => compareInventoryIdentityText(
+            inventoryStockPositionIdentity(left.key), inventoryStockPositionIdentity(right.key),
+          ),
+        );
+        return summarizeInventoryStockPositions({ catalog, selector: normalized, positions: orderedPositions });
       }
     }
     const world = await this.world();

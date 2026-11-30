@@ -405,6 +405,14 @@ interface InventoryCountProjectionScope {
   readonly transferIds: ReadonlySet<string>;
 }
 
+/** Compare physical retry intent without publisher-owned receipt evidence; journal fingerprints retain it. */
+function inventoryPhysicalEventIntentFingerprint(event: InventoryEventDraft): string {
+  if (event.operationReplay === undefined) return inventoryEventIntentFingerprint(event);
+  // A retry returns the retained event unchanged; the caller need not reconstruct its publication receipt.
+  const { operationReplay: _receiptEvidence, ...physicalIntent } = event;
+  return inventoryEventIntentFingerprint(physicalIntent);
+}
+
 /**
  * Shared reducer. Whole-history replay owns a fresh private projection and may mutate its maps
  * to avoid cloning every growing index once per event; live commits always use copy-on-write.
@@ -433,8 +441,8 @@ function applyInventoryCommittedEventInternal(
       throw new Error("Inventory operation index references a missing event.");
     }
     if (
-      inventoryEventIntentFingerprint(earlier) !==
-      inventoryEventIntentFingerprint(normalizedEvent)
+      inventoryPhysicalEventIntentFingerprint(earlier) !==
+      inventoryPhysicalEventIntentFingerprint(normalizedEvent)
     ) {
       throw new Error("Inventory operationId was retried with changed intent.");
     }
@@ -446,8 +454,8 @@ function applyInventoryCommittedEventInternal(
   );
   if (existingEventWithSameId !== undefined) {
     if (
-      inventoryEventIntentFingerprint(existingEventWithSameId) !==
-      inventoryEventIntentFingerprint(normalizedEvent)
+      inventoryPhysicalEventIntentFingerprint(existingEventWithSameId) !==
+      inventoryPhysicalEventIntentFingerprint(normalizedEvent)
     ) {
       throw new Error("Inventory eventId was reused with changed intent.");
     }

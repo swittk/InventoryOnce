@@ -1028,7 +1028,7 @@ function fungibilityAllocationFitsProjection({
           identity
         );
       }
-      if ((preservesClaims || destinationKey === undefined) && current.key.placementNodeId !== undefined) {
+      if (preservesClaims && current.key.placementNodeId !== undefined) {
         removeFungibilitySimulationIndex(positionIdsByPlacementNodeId, current.key.placementNodeId, identity);
       }
       if (destinationKey === undefined && current.key.serialId !== undefined) {
@@ -1113,6 +1113,18 @@ function fungibilityAllocationFitsProjection({
     state: placement,
     nodeIds: depletedCarrierNodeIds,
   })) {
+    if (!preservesClaims) {
+      // Only a selected carrier's direct contents matter to this claim-free trial.
+      const directPositions = inventorySparseRecordValue(positionIdsByPlacementNodeId, nodeId);
+      if (directPositions !== undefined) {
+        const remainingPositions = directPositions.filter(
+          /** Retain every final nonzero balance, including deficits, inside this carrier. */
+          (identity) => inventorySparseRecordValue(positions, identity) !== undefined,
+        );
+        if (remainingPositions.length === 0) delete positionIdsByPlacementNodeId[nodeId];
+        else setInventorySparseRecordValue(positionIdsByPlacementNodeId, nodeId, remainingPositions);
+      }
+    }
     if (inventoryPlacementHasContents(placement, positionIdsByPlacementNodeId, nodeId)) return "physical-rejection";
     const fromParentNodeId = inventoryPlacementParentNodeId(placement, nodeId);
     if (fromParentNodeId !== undefined) {
