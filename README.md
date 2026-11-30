@@ -263,7 +263,7 @@ await inventory.stock.recordHistorical({
 
 Fungible under-accounting may become a typed recorded-deficit interval only under `InventoryDeficitPolicy.Record`; serialized negative identity is always rejected. Present-time physical truth remains the existing count lifecycle. See [`docs/historical-repair.md`](docs/historical-repair.md) and [`docs/performance-and-indexing.md`](docs/performance-and-indexing.md).
 
-Retained history is paged with `read.events(...)`. Use its opaque `nextCursor` for a stable traversal that excludes concurrent appends; set `direction: InventoryEventQueryDirection.Descending` for newest-first investigation. Equal-time assertions inside one repair retain caller order, while `afterEventId` supplies an explicit anchor when needed.
+Retained history is paged with `read.events(...)`. Use its opaque `nextCursor` for a stable traversal that excludes concurrent appends; set `direction: InventoryEventQueryDirection.Descending` for newest-first investigation. Equal-time assertions inside one repair retain caller priority subject to explicit `afterEventId` prerequisites.
 
 ## Package and measurement truth
 

@@ -163,6 +163,68 @@ describe("late historical repair", () => {
     },
   );
 
+
+  it.each([false, true].flatMap((canonical) =>
+    ["later-destination", "no-later-destination", "receipt-after-anchor"].map((order) => ({ canonical, order }))))(
+    "keeps a moved transfer's ordinary funding before its own anchor (canonical=$canonical, order=$order)",
+    async ({ canonical, order }) => {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing,
+        undefined, undefined, InventoryDeficitPolicy.Reject);
+      const one = stockAmount("1", "piece");
+      const physicalTime = time0 + 30;
+      const source = loosePosition("moved-P"), intermediate = loosePosition("moved-R"), destination = loosePosition("moved-Q");
+      const anchorA = await inventory.stock.receive({ operationId: "moved-A", occurredAtEpochMs: physicalTime,
+        to: loosePosition("moved-A"), amount: one });
+      if (order !== "no-later-destination") await inventory.stock.receive({
+        operationId: "moved-Q", occurredAtEpochMs: time0 + 40, to: destination, amount: one,
+      });
+      const earlyAnchorB = order === "receipt-after-anchor" ? await inventory.stock.receive({
+        operationId: "moved-B", occurredAtEpochMs: physicalTime, to: loosePosition("moved-B"), amount: one,
+      }) : undefined;
+      await inventory.stock.receive({ operationId: "moved-P", occurredAtEpochMs: physicalTime, to: source, amount: one });
+      const anchorB = earlyAnchorB ?? await inventory.stock.receive({
+        operationId: "moved-B", occurredAtEpochMs: physicalTime, to: loosePosition("moved-B"), amount: one,
+      });
+      const retainedInput: InventoryOnceHistoricalRepairInput = {
+        operationId: "moved-retained", occurredAtEpochMs: time1, reason: "The first transfer followed its own funding anchor.",
+        assertions: [{ assertionId: "moved-P-to-R", afterEventId: anchorB.event.eventId,
+          assert: (plans) => plans.transfer({ occurredAtEpochMs: physicalTime, from: source, toPlacementNodeId: "moved-R", amount: one }) }],
+      };
+      if (order === "receipt-after-anchor") {
+        const before = await backing.readWorld();
+        expect(await inventory.stock.planHistorical(retainedInput)).toMatchObject({ valid: false, conflict: { code: "negative-stock" } });
+        await expect(inventory.stock.recordHistorical(retainedInput)).rejects.toThrow("negative stock interval");
+        expect(await backing.readWorld()).toEqual(before);
+        expect(await backing.readOperation(retainedInput.operationId)).toBeUndefined();
+        return;
+      }
+      const retained = await inventory.stock.recordHistorical(retainedInput);
+      expect(retained.event.historicalImpact?.deficits).toEqual([]);
+      const input: InventoryOnceHistoricalRepairInput = {
+        operationId: "moved-insertion", occurredAtEpochMs: time2, reason: "The onward transfer followed the earlier anchor.",
+        assertions: [{ assertionId: "moved-R-to-Q", afterEventId: anchorA.event.eventId,
+          assert: (plans) => plans.transfer({ occurredAtEpochMs: physicalTime, from: intermediate, toPlacementNodeId: "moved-Q", amount: one }) }],
+      };
+      const before = await backing.readWorld();
+      expect(await inventory.stock.planHistorical(input)).toMatchObject({ valid: true, impact: { deficits: [] } });
+      expect(await backing.readWorld()).toEqual(before);
+      const recorded = await inventory.stock.recordHistorical(input);
+      expect(recorded.event.historicalImpact?.deficits).toEqual([]);
+      const after = await backing.readWorld();
+      expect(after.revision).toBe(before.revision + 1);
+      expect(after.projection.events[retained.event.eventId]).toEqual(retained.event);
+      const rows = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["moved-P", "moved-R", "moved-Q"] });
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.key).toEqual({ ...destination, itemRevisionId: "item-a-v2" });
+      expect(rows[0]?.measurements).toEqual({
+        primary: { axisId: "pieces", quantity: parseQuantity(order === "later-destination" ? "2" : "1", "piece") }, independent: [],
+      });
+      expect(await inventory.stock.recordHistorical(input)).toEqual({ ...recorded, replayed: true });
+      expect(await backing.readWorld()).toEqual(after);
+    },
+  );
+
   it.each([false, true].flatMap((canonical) =>
     ["omit-opening", "delay-opening", "deepen-before-peak"].map((change) => ({ canonical, change }))))(
     "compares retained shortage coverage at each occurrence boundary (canonical=$canonical, change=$change)",
@@ -361,7 +423,7 @@ describe("late historical repair", () => {
 
   it.each([false, true].flatMap((canonical) =>
     [InventoryDeficitPolicy.Reject, InventoryDeficitPolicy.Record].flatMap((deficitPolicy) =>
-      ["provider-first", "provider-last", "nested-last", "issue-first"].map((order) =>
+      ["provider-first", "provider-last", "nested-last", "issue-first", "unanchored-provider-last"].map((order) =>
         ({ canonical, deficitPolicy, order })))))(
     "preserves same-time caller funding around forward prerequisites (canonical=$canonical, policy=$deficitPolicy, order=$order)",
     async ({ canonical, deficitPolicy, order }) => {
@@ -371,10 +433,13 @@ describe("late historical repair", () => {
       );
       const position = loosePosition("caller-funded");
       const one = stockAmount("1", "piece");
-      /** Disjoint providers constrain order without funding the issue under test. */
+      /** In this opposition the unanchored provider follows the issue at the same stock position. */
+      const unanchoredShortage = order === "unanchored-provider-last";
+      /** Other providers constrain order without supplying the stock position under test. */
       const provider: InventoryOnceHistoricalRepairInput["assertions"][number] = {
         assertionId: "provider",
-        assert: (plans) => plans.receive({ occurredAtEpochMs: time1, to: loosePosition("provider"), amount: one }),
+        assert: (plans) => plans.receive({ occurredAtEpochMs: time1,
+          to: unanchoredShortage ? position : loosePosition("provider"), amount: one }),
       };
       const intermediate: InventoryOnceHistoricalRepairInput["assertions"][number] = {
         assertionId: "intermediate",
@@ -391,7 +456,8 @@ describe("late historical repair", () => {
       const receipt: InventoryOnceHistoricalRepairInput["assertions"][number] = {
         assertionId: "receipt",
         afterEventId: order === "nested-last" ? intermediateEvent.event.eventId : providerEvent.event.eventId,
-        assert: (plans) => plans.receive({ occurredAtEpochMs: time1, to: position, amount: one }),
+        assert: (plans) => plans.receive({ occurredAtEpochMs: time1,
+          to: unanchoredShortage ? loosePosition("provider") : position, amount: one }),
       };
       const issue: InventoryOnceHistoricalRepairInput["assertions"][number] = {
         assertionId: "issue",
@@ -408,7 +474,8 @@ describe("late historical repair", () => {
       const before = await backing.readWorld();
       const planned = await inventory.stock.planHistorical(input);
       expect(await backing.readWorld()).toEqual(before);
-      if (order === "issue-first" && deficitPolicy === InventoryDeficitPolicy.Reject) {
+      const expectShortage = order === "issue-first" || unanchoredShortage;
+      if (expectShortage && deficitPolicy === InventoryDeficitPolicy.Reject) {
         expect(planned).toMatchObject({ valid: false, conflict: { code: "negative-stock" } });
         await expect(inventory.stock.recordHistorical(input)).rejects.toThrow();
         expect(await backing.readWorld()).toEqual(before);
@@ -417,12 +484,14 @@ describe("late historical repair", () => {
       }
       if (!planned.valid) throw new Error(planned.conflict.code + ": " + planned.conflict.message);
       /** Equal timestamps retain real caller-ordered deficits, while funded histories must remain deficit-free. */
-      const expectedDeficits = order === "issue-first" ? [{
+      const expectedDeficits = expectShortage ? [{
         itemRevisionId: "item-a-v2", position: { ...position, itemRevisionId: "item-a-v2" },
         maximumDeficit: { primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") }, independent: [] },
         startedAtEpochMs: time1, endedAtEpochMs: time1,
         startedByEventId: planned.event.historicalRepair?.assertions.find(({ assertionId }) => assertionId === "issue")?.event.eventId,
-        endedByEventId: planned.event.historicalRepair?.assertions.find(({ assertionId }) => assertionId === "receipt")?.event.eventId,
+        endedByEventId: planned.event.historicalRepair?.assertions.find(
+          ({ assertionId }) => assertionId === (unanchoredShortage ? "provider" : "receipt"),
+        )?.event.eventId,
       }] : [];
       expect(planned.impact.deficits).toEqual(expectedDeficits);
       const recorded = await inventory.stock.recordHistorical(input);
@@ -3668,6 +3737,31 @@ describe("late historical repair", () => {
       expect(await inventory.stock.correct(input)).toEqual({ ...corrected, replayed: true });
       expect((await backing.readWorld()).projection.events[issued.event.eventId]).toEqual(issued.event);
     }
+  });
+
+  it.each([false, true])("rejects newly exposed shortage before narrowing its working peak (canonical=%s)", async (canonical) => {
+    const item = defineScalarInventoryItem({ itemId: "weight", revisionId: "weight-v1", axisId: "weight", unit: "kg" });
+    const catalog = defineInventoryCatalog({ itemRevisions: [item], activeItemRevisionIds: { weight: item.revisionId } });
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, catalog, undefined, InventoryDeficitPolicy.Reject);
+    const source = { itemId: item.itemId, placementNodeId: "store" };
+    const amount = stockAmount("5.000000000000001", "kg");
+    await inventory.stock.receive({ operationId: "first-receipt", occurredAtEpochMs: time0 + 30, to: source, amount });
+    await inventory.stock.issue({ operationId: "first-issue", occurredAtEpochMs: time0 + 10, from: source, amount });
+    const receipt = await inventory.stock.receive({ operationId: "second-receipt", occurredAtEpochMs: time0 + 15, to: source, amount });
+    await inventory.stock.issue({ operationId: "second-issue", occurredAtEpochMs: time0 + 20, from: source, amount });
+    const input: Parameters<typeof inventory.stock.correct>[0] = {
+      operationId: "delay-second-receipt", occurredAtEpochMs: time2, correctsEventId: receipt.event.eventId,
+      reason: "The replenishment followed both issues.",
+      replaceWith: (plans) => plans.receive({ occurredAtEpochMs: time0 + 40, to: source, amount }),
+    };
+    const before = await backing.readWorld();
+    expect(await inventory.stock.planCorrection(input)).toMatchObject({ valid: false, conflict: { code: "negative-stock" } });
+    expect(await backing.readWorld()).toEqual(before);
+    await expect(inventory.stock.correct(input)).rejects.toThrow("negative stock interval");
+    expect(await backing.readWorld()).toEqual(before);
+    expect(await backing.readOperation(input.operationId)).toBeUndefined();
+    expect(await inventory.read.positions({ itemId: item.itemId })).toEqual([]);
   });
 
   it.each([false, true])("orders an unanchored receipt before a later effective anchored issue in count replay (canonical=%s)", async (canonical) => {

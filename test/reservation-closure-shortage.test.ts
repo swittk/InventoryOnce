@@ -616,7 +616,7 @@ describe("reservation closure through an existing shortage", () => {
     }]);
   });
 
-  it("caps multi-claim simultaneous indivisible shortage via flow bound before searching large lots", async () => {
+  it("caps simultaneous indivisible shortage across disconnected claim components", async () => {
     const item = defineScalarInventoryItem({ itemId: "flow-pack", revisionId: "flow-pack-v1", axisId: "pieces", unit: "piece" });
     const pair = defineScalarInventoryPackaging({ revisionId: "flow-pair", item, packageUnit: "box", contains: "2" });
     const quad = defineScalarInventoryPackaging({ revisionId: "flow-quad", item, packageUnit: "case", contains: "4" });

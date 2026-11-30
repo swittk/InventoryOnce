@@ -1171,12 +1171,15 @@ function greatestStorableReservationStockSplit(
   { stockCount, limitedAxisDigits, maximumTake }: ReservationStockSplit,
   limit: bigint
 ): bigint {
+  /** Candidate debit from the original physical count; the remainder always uses that same count. */
   let take = limit < stockCount ? limit : stockCount;
   if (maximumTake !== undefined && take > maximumTake) take = maximumTake;
   while (take > 0n) {
     const remaining = stockCount - take;
     const larger = take > remaining ? take : remaining;
+    /** Shared movement multiple that keeps both split sides storable on every limited axis. */
     let stride = 1n;
+    /** Highest lower count band that the downward jump must examine with its looser stride. */
     let looserCeiling = 0n;
     for (const digits of limitedAxisDigits) {
       const { previousCeiling, stride: axisStride } = stockAxisCountBand(digits, larger);

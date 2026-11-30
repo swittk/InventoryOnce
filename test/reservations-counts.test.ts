@@ -1455,9 +1455,9 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
     const emptyIntent = { ...omission, operationId: "lot-empty", occurredAtEpochMs: time1 + 2 };
     const emptyReplacement = { ...emptyIntent, lot: {} };
     const empty = await inventory.lots.correct(emptyReplacement);
-    expect(await inventory.read.lot("item-a", "L")).toMatchObject({
-      rootEventId: original.event.eventId, definition: { itemId: "item-a", lotId: "L" },
-    });
+    const identityOnlyLot = await inventory.read.lot("item-a", "L");
+    expect(identityOnlyLot?.rootEventId).toBe(original.event.eventId);
+    expect(identityOnlyLot?.definition).toEqual({ itemId: "item-a", lotId: "L" });
     expect(await inventory.lots.correct(emptyReplacement)).toEqual({ ...empty, replayed: true });
     const afterReplacement = await backing.readWorld();
     await expect(inventory.lots.correct(emptyIntent)).rejects.toThrow("Inventory operationId was retried with changed intent.");
@@ -3510,11 +3510,25 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
     });
 
   it.each([false, true])("preserves counted path caches across disjoint subtree moves (canonical=%s)", async (canonical) => {
+    const root = "cache-counted-root";
+    const chainPrefix = "cache-counted-chain-";
+    // A small public count must exercise both probes before they bound the larger cached walk.
+    const controlBacking = createInMemoryInventoryDurableStorage();
+    const control = createTestInventory(canonical ? canonicalForwardingStorage(controlBacking) : controlBacking);
+    const controlChild = chainPrefix + "control";
+    await control.placement.move({ operationId: "probe-inside", occurredAtEpochMs: time0, nodeId: controlChild, into: root });
+    await control.placement.move({ operationId: "probe-outside", occurredAtEpochMs: time0,
+      nodeId: "cache-outside-control", into: "cache-outside-home" });
+    await control.stock.receive({ operationId: "probe-stock", occurredAtEpochMs: time0,
+      to: loosePosition(controlChild), amount: stockAmount("1", "piece") });
+    await control.counts.start({ operationId: "probe-start", countId: "probe-count", startedAtEpochMs: time1,
+      selector: { itemId: "item-a", withinPlacementNodeIds: [root] } });
+    await control.counts.observe({ operationId: "probe-observe", countId: "probe-count", observedAtEpochMs: time1,
+      observations: [{ position: { ...loosePosition(controlChild), itemRevisionId: "item-a-v2" },
+        measurements: { primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") }, independent: [] } }] });
     for (const movingInside of [false, true]) {
       const backing = createInMemoryInventoryDurableStorage();
       const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
-      const root = "cache-counted-root";
-      const chainPrefix = "cache-counted-chain-";
       const depth = 160;
       const moveCount = 81;
       const chain = Array.from({ length: depth }, (_, index) => chainPrefix + index);
@@ -3570,6 +3584,16 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
         }
       );
       try {
+        if (!movingInside) {
+          const positiveControl = await control.counts.reconcile({
+            countId: "probe-count", operationId: "probe-reconcile", completedAtEpochMs: time2,
+          });
+          expect(positiveControl.event).toBeUndefined();
+          expect(rootPathChecks).toBeGreaterThan(0);
+          expect(outsideBranchChecks).toBeGreaterThan(0);
+          rootPathChecks = 0;
+          outsideBranchChecks = 0;
+        }
         const result = await inventory.counts.reconcile({
           countId: "cache-count", operationId: "cache-reconcile", completedAtEpochMs: time2,
         });

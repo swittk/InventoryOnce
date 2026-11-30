@@ -83,7 +83,7 @@ A full unfiltered warehouse audit, export, or canonical rebuild is allowed to be
 
 ## Same-time historical assertions
 
-Historical replay orders assertions by physical occurrence time, then durable repair-envelope order, then caller order inside one atomic bundle. This preserves append-only evidence order and lets a same-time `markMissing` followed by `place(outputOf(...))` remain deterministic without sorting user intent by arbitrary assertion identity. Explicit `afterEventId` remains the fail-closed escape hatch when one retained event must be the exact ordering anchor.
+Historical replay gives priority to physical occurrence time, then durable repair-envelope order, then caller order inside one atomic bundle, subject to explicit anchor prerequisites. This preserves append-only evidence order and lets a same-time `markMissing` followed by `place(outputOf(...))` remain deterministic without sorting user intent by arbitrary assertion identity. Explicit `afterEventId` remains the fail-closed escape hatch when one retained event must be the exact ordering anchor. Its prerequisite walk retains same-position precedence between unanchored stock facts instead of choosing an order that hides a shortage. The existing maximum merged occurrence skips a left-prefix conflict scan only when every merged fact already occurred; mixed and backdated histories retain the full required scan.
 
 
 ## Scoped stock and claim evidence

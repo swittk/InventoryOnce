@@ -2075,10 +2075,15 @@ function countPlacementDependencies(
   const definitionRootByNodeId = new Map<string, string>();
   /** Nodes an owning metadata event bound to a serial, for later omission corrections. */
   const embodiedNodesByEventId = new Map<string, readonly string[]>();
+  /** Counted roots remain fixed while membership changes at successive history cuts. */
   const rootsSet = new Set(roots);
+  /** Nodes needed at any retained cut, including nodes no longer under a root. */
   const nodeIds = new Set(roots);
+  /** Events containing at least one placement transition needed by the scoped replay. */
   const placementEventIds = new Set<string>();
+  /** Event/node pairs whose placement transitions must survive the history projection. */
   const retainedPlacementEdgeKeys = new Set<string>();
+  /** Retained departures represented as detachments without importing outside subtrees. */
   const detachedPlacementEdgeKeys = new Set<string>();
   /** Entry facts restore outside descendant and ancestor links at that exact cut. */
   const returningPlacementChanges = new Map<string, Map<string, InventoryPlacementChange>>();
@@ -2088,6 +2093,7 @@ function countPlacementDependencies(
   const retainedDescendantSubtrees = new Set<string>();
   /** Lightweight parent pointers in cut order so moves out of roots stop pulling later outside moves. */
   const parentByNode = new Map<string, string>();
+  /** Child links at the current cut, used to invalidate only the moved subtree's cached paths. */
   const childrenByParent = new Map<string, Set<string>>();
   /** Root membership of previously examined parent chains. */
   const rootMembershipByNode = new Map<string, boolean>();

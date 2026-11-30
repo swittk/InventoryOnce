@@ -2731,3 +2731,14 @@ Existing recount, historical-membership and detached-cohort tests now compare co
 ### Preserve bounded reads during eligibility handoff
 
 The retained retry read-budget probe caught repeated reads when several pinned contributors shared one widened pool. The eligibility owner now holds only its latest pool, reuses that snapshot across same-pool contributors, and transfers it to planning on demand. Changing eligibility pools replaces the holder; unrelated planning pools retain their normal last-use eviction. All eight retained native/canonical issue/transfer controls pass, including the existing two-read native bound. The first frozen candidate was withheld after the counter failure, and the corrected source is being qualified afresh.
+
+
+## 2026-11-30 — Preserve stock chronology through forward anchors
+
+Forward embedded anchors now retain the caller order of unanchored stock facts sharing a complete position. An issue before its receipt therefore remains a real historical shortage, while a disjoint prerequisite can still move ahead of the receipt that genuinely funds a later caller. The existing iterative prerequisite walk handles both relationships without recursive anchor depth.
+
+Moving a retained anchored transfer ahead of a later conflict also retains ordinary funding that preceded the transfer's own anchor. That funding enters only through the selected predecessor, within its existing boundary; ordinary supplies after the anchor remain ineligible. Per-resource cursors consume each relevant tied prefix once. The assignment optimizer and its bounded search contracts are unchanged.
+
+Reject-policy previews classify newly exposed shortage using exact working totals before any public quantity narrowing. A rejected wide peak now returns the same negative-stock conflict as an ordinary peak. Accepted public evidence still uses the existing quantity representation. The replay insertion owner also reuses its existing maximum occurrence to skip a prefix scan only when no entry can be later than the assertion.
+
+The existing forward-funding fixture now includes the opposing unanchored shortage, and transfer controls cover a later destination receipt, its absence, and funding after the retained transfer's anchor on both storage routes. The count-path probe verifies both counters on a small real count before applying its existing deep-case bounds. The identity-only lot oracle now requires the complete empty definition. Development controls pass after correcting the new transfer fixture to use the public destination-placement field; full frozen qualification follows.

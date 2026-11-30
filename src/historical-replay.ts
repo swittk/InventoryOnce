@@ -197,6 +197,14 @@ export function replayInventoryHistoricalScenario({
       eventId: deficits[0]!.startedByEventId,
     });
   }
+  /** Public shortage evidence is narrowed only after identity and deficit policy accept it. */
+  const publicDeficits: InventoryHistoricalDeficitInterval[] = [];
+  for (const { primaryAxisId, maximumDeficit, ...evidence } of deficits) {
+    publicDeficits.push({
+      ...evidence,
+      maximumDeficit: materializeInventoryMeasurementTotals(maximumDeficit, primaryAxisId),
+    });
+  }
   let actualProjection: InventoryProjectionState;
   let desired: InventoryProjectionState;
   try {
@@ -230,7 +238,7 @@ export function replayInventoryHistoricalScenario({
         effectiveEvents,
         sameIntent
       ),
-      deficits,
+      deficits: publicDeficits,
     },
   };
 }
@@ -456,7 +464,7 @@ function effectiveInventoryHistoryEvents({
       continue;
     }
     latestMergedOccurrenceAt = Math.max(latestMergedOccurrenceAt,
-      insertHistoricalAssertion({ target: merged, pending: entry, embeddedEvents }));
+      insertHistoricalAssertion({ target: merged, pending: entry, embeddedEvents, latestMergedOccurrenceAt }));
   }
   const usedOperationIds = new Set<string>();
   for (const entry of merged) {
@@ -550,34 +558,64 @@ function orderPendingHistoricalAssertions(
     }
   }
   if (!needsAnchorOrdering) return pending;
-  // Pending assertions preserve authored/caller priority. Retained predecessors instead
-  // use occurrence ordering plus ordinary tie edges in orderHistoricalPredecessors.
-  /** Zero is unseen, one belongs to the current anchor chain, and two is already ordered. */
+  // A forward prerequisite may move across disjoint callers, but cannot reverse
+  // unanchored facts at the same stock position and erase their real shortage.
+  /** Previous unanchored stock fact at each position within the current physical-time group. */
+  const previousUnanchoredByPosition = new Map<string, number>();
+  /** Same-position caller predecessors that must accompany an unanchored forward prerequisite. */
+  const unanchoredPredecessorsByIndex = new Map<number, readonly number[]>();
+  /** Position precedence is local to equal authored timestamps. */
+  let previousOccurredAt: number | undefined;
+  for (let index = 0; index < pending.length; index += 1) {
+    const { assertion } = pending[index]!;
+    if (assertion.event.occurredAtEpochMs !== previousOccurredAt) {
+      previousUnanchoredByPosition.clear();
+      previousOccurredAt = assertion.event.occurredAtEpochMs;
+    }
+    if (assertion.afterEventId !== undefined) continue;
+    const predecessors = new Set<number>();
+    for (const effect of assertion.event.stockEffects) {
+      const positionId = inventoryStockPositionIdentity(effect.position);
+      const previous = previousUnanchoredByPosition.get(positionId);
+      // Multiple legs of one atomic fact never create a self-prerequisite.
+      if (previous !== undefined && previous !== index) predecessors.add(previous);
+      previousUnanchoredByPosition.set(positionId, index);
+    }
+    if (predecessors.size !== 0) unanchoredPredecessorsByIndex.set(index, [...predecessors].sort(
+      /** Visit independent prerequisites in their established caller order. */
+      (left, right) => left - right
+    ));
+  }
+  /** Zero is unseen, one is on the current prerequisite path, and two is already ordered. */
   const stateByIndex = new Uint8Array(pending.length);
-  /** Pull only a caller's unmet embedded prerequisites ahead of it. */
+  /** Pull only a caller's unmet explicit and same-position prerequisites ahead of it. */
   const ordered: InventoryPendingHistoricalAssertion[] = [];
   for (let index = 0; index < pending.length; index += 1) {
     if (stateByIndex[index] === 2) continue;
-    /** Each pending assertion has at most one explicit prerequisite, so no general ordering graph is needed. */
-    const chain: number[] = [];
-    /** Current un-emitted ancestor while walking this caller's one-anchor chain. */
-    let current = index;
-    while (stateByIndex[current] !== 2) {
-      if (stateByIndex[current] === 1) {
-        // Keep unresolved cycles in authored order; insertion remains the missing-anchor authority.
-        return pending;
+    /** Iterative prerequisite stack preserves caller priority without recursive anchor depth. */
+    const chain: number[] = [index];
+    while (chain.length !== 0) {
+      const current = chain[chain.length - 1]!;
+      if (stateByIndex[current] === 0) {
+        stateByIndex[current] = 1;
+        const anchorId = pending[current]!.assertion.afterEventId;
+        const anchorIndex = anchorId === undefined ? undefined : indexByEventId.get(anchorId);
+        const prerequisites = anchorIndex === undefined
+          ? unanchoredPredecessorsByIndex.get(current) ?? [] : [anchorIndex];
+        for (let prerequisite = prerequisites.length - 1; prerequisite >= 0; prerequisite -= 1) {
+          const required = prerequisites[prerequisite]!;
+          if (stateByIndex[required] === 1) {
+            // Keep unresolved cycles in authored order; insertion remains the missing-anchor authority.
+            return pending;
+          }
+          if (stateByIndex[required] === 0) chain.push(required);
+        }
+        continue;
       }
-      stateByIndex[current] = 1;
-      chain.push(current);
-      const anchorId = pending[current]!.assertion.afterEventId;
-      const anchorIndex = anchorId === undefined ? undefined : indexByEventId.get(anchorId);
-      if (anchorIndex === undefined) break;
-      current = anchorIndex;
-    }
-    while (chain.length > 0) {
-      const prerequisiteIndex = chain.pop()!;
-      stateByIndex[prerequisiteIndex] = 2;
-      ordered.push(pending[prerequisiteIndex]!);
+      chain.pop();
+      if (stateByIndex[current] === 2) continue;
+      stateByIndex[current] = 2;
+      ordered.push(pending[current]!);
     }
   }
   return ordered;
@@ -646,11 +684,13 @@ interface InsertHistoricalAssertionInput {
   readonly pending: InventoryPendingHistoricalAssertion;
   /** Embedded assertions whose durable order controls ordinary-event ties. */
   readonly embeddedEvents: ReadonlySet<InventoryEventDraft | InventoryCommittedEvent>;
+  /** Greatest effective occurrence among all current entries, unchanged by predecessor relocation. */
+  readonly latestMergedOccurrenceAt: number;
 }
 
 /** Insert after required earlier facts and return its effective occurrence for the shared tail bound. */
 function insertHistoricalAssertion({
-  target, pending, embeddedEvents,
+  target, pending, embeddedEvents, latestMergedOccurrenceAt,
 }: InsertHistoricalAssertionInput): number {
   const assertion = pending.assertion;
   /** Reuse the assertion's own derived keys after it joins the temporary replay sequence. */
@@ -679,23 +719,26 @@ function insertHistoricalAssertion({
     effectiveOccurredAtEpochMs = Math.max(occurredAt, anchorOccurredAt);
     // The anchor and assertion precede later shared facts even when the anchor delays
     // the authored assertion. Both sides of insertion use that same effective boundary.
-    for (let index = 0; index < insertionIndex; index += 1) {
-      const candidate = target[index]!;
-      if (isLaterConflictingHistoricalEntry(candidate, effectiveOccurredAtEpochMs, dependencies)) {
-        bringForwardHistoricalPredecessors({
-          target,
-          firstLater: index,
-          occurredAt: effectiveOccurredAtEpochMs,
-          dependencies,
-          anchoredTieAssertions: embeddedEvents,
-          requiredAnchorEventId: assertion.afterEventId,
-          ordinaryTieBeforeIndex: insertionIndex,
-        });
-        insertionIndex = target.findIndex(
-          /** Re-locate the anchor after bringing it ahead of the strictly later resource conflict. */
-          (entry) => entry.event.eventId === assertion.afterEventId
-        );
-        break;
+    // If every merged fact already occurred, no prefix entry can be a later conflict.
+    if (effectiveOccurredAtEpochMs < latestMergedOccurrenceAt) {
+      for (let index = 0; index < insertionIndex; index += 1) {
+        const candidate = target[index]!;
+        if (isLaterConflictingHistoricalEntry(candidate, effectiveOccurredAtEpochMs, dependencies)) {
+          bringForwardHistoricalPredecessors({
+            target,
+            firstLater: index,
+            occurredAt: effectiveOccurredAtEpochMs,
+            dependencies,
+            anchoredTieAssertions: embeddedEvents,
+            requiredAnchorEventId: assertion.afterEventId,
+            ordinaryTieBeforeIndex: insertionIndex,
+          });
+          insertionIndex = target.findIndex(
+            /** Re-locate the anchor after bringing it ahead of the strictly later resource conflict. */
+            (entry) => entry.event.eventId === assertion.afterEventId
+          );
+          break;
+        }
       }
     }
     // Same-time assertions in pending are already sorted by comparePendingHistoricalAssertion.
@@ -798,6 +841,10 @@ function bringForwardHistoricalPredecessors({
   const keysByIndex = new Map<number, readonly string[]>();
   /** Eligible earlier facts indexed by dependency key, including explicitly anchored supplies. */
   const indexesByKey = new Map<string, number[]>();
+  /** Disjoint ordinary ties available only as prerequisites of a moved entry's own anchor. */
+  const ordinaryTieIndexesByKey = new Map<string, number[]>();
+  /** Each ordinary tie is considered once per resource as selected anchor boundaries advance. */
+  const nextOrdinaryTieByKey = new Map<string, number>();
   /** Eligible in-slice positions by event id so anchored supplies can pull their anchor chain. */
   const eligibleIndexByEventId = new Map<string, number>();
   for (let index = firstLater; index < target.length; index += 1) {
@@ -821,11 +868,11 @@ function bringForwardHistoricalPredecessors({
     }
     keysByIndex.set(index, keys);
     eligibleIndexByEventId.set(event.eventId, index);
-    // Disjoint ordinary ties can be explicit prerequisites, but do not enter through dependency keys.
-    if (ordinaryTieAfterAnchor) continue;
+    // Ties after the requested anchor enter only through a selected predecessor's earlier funding.
+    const resourceIndexes = ordinaryTieAfterAnchor ? ordinaryTieIndexesByKey : indexesByKey;
     for (const key of keys) {
-      const indexes = indexesByKey.get(key);
-      if (indexes === undefined) indexesByKey.set(key, [index]);
+      const indexes = resourceIndexes.get(key);
+      if (indexes === undefined) resourceIndexes.set(key, [index]);
       else indexes.push(index);
     }
   }
@@ -869,6 +916,20 @@ function bringForwardHistoricalPredecessors({
         if (reached.has(dependency)) continue;
         reached.add(dependency);
         pendingKeys.push(dependency);
+      }
+      const ownAnchorId = target[selectedIndex]!.afterEventId;
+      const ownAnchorIndex = ownAnchorId === undefined ? undefined : eligibleIndexByEventId.get(ownAnchorId);
+      if (ownAnchorIndex === undefined) continue;
+      for (const dependency of keysByIndex.get(selectedIndex) ?? []) {
+        const tiedIndexes = ordinaryTieIndexesByKey.get(dependency);
+        if (tiedIndexes === undefined) continue;
+        let next = nextOrdinaryTieByKey.get(dependency) ?? 0;
+        while (next < tiedIndexes.length && tiedIndexes[next]! < ownAnchorIndex) {
+          const tiedIndex = tiedIndexes[next++]!;
+          nextOrdinaryTieByKey.set(dependency, next);
+          // Ordinary retained facts have no embedded anchor, so this selection cannot recurse into another chain.
+          selectPredecessor(tiedIndex);
+        }
       }
     }
   }
@@ -1224,8 +1285,8 @@ interface NewHistoricalDeficitIntervalsInput {
   readonly proposed: InventoryHistoricalDeficitAnalysis;
 }
 
-/** Find intervals that exceed retained shortage coverage at any effective occurrence boundary. */
-function newHistoricalDeficitIntervals({ actual, proposed }: NewHistoricalDeficitIntervalsInput): readonly InventoryHistoricalDeficitInterval[] {
+/** Find newly exposed intervals at working precision before checking policy or narrowing public evidence. */
+function newHistoricalDeficitIntervals({ actual, proposed }: NewHistoricalDeficitIntervalsInput): readonly InventoryWorkingHistoricalDeficitInterval[] {
   /** Proposed opening identities with a deeper or newly extended shortage, grouped by position. */
   const exposedByPosition = new Map<string, Set<string>>();
   for (const [positionId, proposedSteps] of proposed.coverageByPosition) {
@@ -1295,15 +1356,11 @@ function newHistoricalDeficitIntervals({ actual, proposed }: NewHistoricalDefici
     }
     if (exposedStarts.size !== 0) exposedByPosition.set(positionId, exposedStarts);
   }
-  /** Only newly exposed intervals cross the public quantity boundary. Covered debt stays private. */
-  const intervals: InventoryHistoricalDeficitInterval[] = [];
+  /** Policy needs opening identities and exact exposure, even when a rejected peak cannot be stored. */
+  const intervals: InventoryWorkingHistoricalDeficitInterval[] = [];
   for (const interval of proposed.intervals) {
     if (exposedByPosition.get(inventoryStockPositionIdentity(interval.position))?.has(interval.startedByEventId) !== true) continue;
-    const { primaryAxisId, maximumDeficit, ...evidence } = interval;
-    intervals.push({
-      ...evidence,
-      maximumDeficit: materializeInventoryMeasurementTotals(maximumDeficit, primaryAxisId),
-    });
+    intervals.push(interval);
   }
   return intervals;
 }
