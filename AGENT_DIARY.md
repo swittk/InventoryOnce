@@ -2771,3 +2771,10 @@ Public historical deficit materialization now shares the existing invalid-histor
 Reservation feasibility applies the existing whole-stock ceiling even when loose stock is available, then adds loose capacity and retains the earlier demand and eligibility bounds. It does not subtract loose capacity from demand before calculating the whole ceiling. The existing whole-pack control now observes the one-kilogram mixed shortage between its fully funded and whole-only states, retaining the disjoint frozen-weight controls and search budget.
 
 Correction carrier membership uses one Set of all replacement node identities before the existing ordered binding pass. The existing exact-transfer replay fixture now exercises a nonserialized native transfer and retains its serialized canonical case and both reopen policies.
+
+
+## 2026-12-01 — Reuse validation of retained catalogue snapshots
+
+The shared durable catalogue reader now reuses its validated catalogue for the same immutable snapshot object. Every unseen snapshot still runs the existing definition and digest validation before being retained in a weak identity cache. Publication, reopen and scoped revision fences keep their existing owners and behavior; adapters returning fresh snapshot objects still validate each object.
+
+A bounded public scoped-read characterization held one selected stock position constant while increasing unrelated catalogue definitions. Repeated reads rebuilt the complete retained catalogue, reaching about 35 milliseconds per read at 5,000 definitions in the reference adapter. The existing exact published-catalogue test now checks first-use digest rejection and an ordinary reopened world, while the existing publication controls cover genuinely new revisions. The unchanged characterization and full qualification are repeated against the successor artifact.

@@ -1894,16 +1894,22 @@ export function inventoryCatalogSnapshot(
   };
 }
 
-/** Rebuild and verify one durable catalogue snapshot before it interprets retained history. */
+/** Reuse validation while the same immutable durable snapshot remains reachable. */
+const catalogsBySnapshot = new WeakMap<InventoryCatalogSnapshot, InventoryCatalog>();
+
+/** Verify each durable snapshot identity before it interprets retained history. */
 export function inventoryCatalogFromSnapshot(
   snapshot: InventoryCatalogSnapshot
 ): InventoryCatalog {
+  const retained = catalogsBySnapshot.get(snapshot);
+  if (retained !== undefined) return retained;
   const catalog = defineInventoryCatalog(snapshot);
   if (catalog.digest !== snapshot.digest) {
     throw new Error(
       "Durable inventory catalogue snapshot digest does not match its definitions."
     );
   }
+  catalogsBySnapshot.set(snapshot, catalog);
   return catalog;
 }
 
