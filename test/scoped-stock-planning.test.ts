@@ -5891,9 +5891,12 @@ describe("indexed stock planning and availability", () => {
 
   it.each([false, true].flatMap((canonical) => [
     "earlier-alternative", "forced-c", "forced-e", "funded", "first-only", "same-witness",
+    "destination-debt", "destination-forced-e", "destination-no-e",
   ].map((scenario) => ({ canonical, scenario }))))(
-    "continues source-balance retry past an unrepairable contributor (canonical=$canonical, $scenario)",
+    "continues endpoint-balance retry past an unrepairable contributor (canonical=$canonical, $scenario)",
     async ({ canonical, scenario }) => {
+      /** These controls keep the source funded so only the grouped destination forces a retry. */
+      const destinationDebt = scenario.startsWith("destination-");
       const baseCatalog = measuredItemCatalog("pieces");
       const item = baseCatalog.itemRevision("measured-v1");
       const box = defineInventoryPackaging({
@@ -5923,19 +5926,28 @@ describe("indexed stock planning and availability", () => {
       });
       await inventory.stock.receive({
         operationId: "receive-settlement", occurredAtEpochMs: time1,
-        to: settlement, amount: amount("3", scenario === "funded" ? "6" : "4.5"),
+        to: settlement, amount: amount("3", scenario === "funded" || destinationDebt ? "6" : "4.5"),
       });
-      await inventory.stock.receive({
-        operationId: "receive-e", occurredAtEpochMs: time1 + 1,
-        to: { ...settlement, lotId: "e" }, amount: amount("1", "3"),
-      });
+      if (scenario !== "destination-no-e") {
+        await inventory.stock.receive({
+          operationId: "receive-e", occurredAtEpochMs: time1 + 1,
+          to: { ...settlement, lotId: "e" }, amount: amount("1", "3"),
+        });
+      }
+      if (destinationDebt) {
+        await inventory.stock.issue({
+          operationId: "destination-debt", occurredAtEpochMs: time1 + 2,
+          from: { itemId: "measured", placementNodeId: "out" }, amount: amount("3", "4"),
+        });
+      }
       const command = {
         operationId: "contributor-retry", occurredAtEpochMs: time2, toPlacementNodeId: "out",
         requests: [{
           requestId: "earlier", method: InventoryAllocationMethod.Fifo,
           selector: {
             itemId: "measured", placementNodeIds: ["source"],
-            lotIds: scenario === "forced-c" ? ["c"] : scenario === "forced-e" ? ["e"] : ["c", "e"],
+            lotIds: scenario === "forced-c" ? ["c"] :
+              scenario === "forced-e" || scenario === "destination-forced-e" ? ["e"] : ["c", "e"],
           },
           deficitPosition: settlement, amount: amount("2", "5"),
         }, ...(scenario === "first-only" ? [] : [{
@@ -5946,14 +5958,14 @@ describe("indexed stock planning and availability", () => {
         }])],
       };
       const before = await storage.readWorld();
-      if (scenario === "forced-c") {
+      if (scenario === "forced-c" || scenario === "destination-no-e") {
         await expect(inventory.stock.transferManyByPolicy(command)).rejects.toThrow(/cannot store its measured lines/);
         expect(await storage.readWorld()).toEqual(before);
         expect(await storage.readOperation(command.operationId)).toBeUndefined();
         return;
       }
       const result = await inventory.stock.transferManyByPolicy(command);
-      const useEarlierAlternative = scenario === "earlier-alternative" || scenario === "forced-e";
+      const useEarlierAlternative = scenario === "earlier-alternative" || scenario === "forced-e" || destinationDebt;
       expect(result.allocations[0]?.lines.map((line) => line.position.lotId))
         .toEqual([useEarlierAlternative ? "e" : "c"]);
       if (scenario !== "first-only") {
@@ -5964,13 +5976,23 @@ describe("indexed stock planning and availability", () => {
       const source = (await inventory.read.positions({ itemId: "measured", placementNodeIds: ["source"] }))
         .find((row) => row.key.lotId === undefined);
       const expected = scenario === "same-witness" ? ["-1", "-2.5"] :
-        scenario === "first-only" ? ["2", "0.5"] : scenario === "funded" ? ["1", "1"] : ["1", "1.5"];
+        scenario === "first-only" ? ["2", "0.5"] : destinationDebt ? ["1", "3"] :
+          scenario === "funded" ? ["1", "1"] : ["1", "1.5"];
       expect(source?.measurements).toEqual(inventoryMeasurementVector(
         { axisId: "pieces", quantity: parseQuantity(expected[0]!, "piece") },
         [{ axisId: "weight", quantity: parseQuantity(expected[1]!, "kg") }],
       ));
+      if (destinationDebt) {
+        const destinations = await inventory.read.positions({ itemId: "measured", placementNodeIds: ["out"] });
+        expect(destinations).toHaveLength(3);
+        expect(destinations.find(({ key }) => key.lotId === undefined)?.measurements).toEqual(inventoryMeasurementVector(
+          { axisId: "pieces", quantity: parseQuantity("-1", "piece") },
+          [{ axisId: "weight", quantity: parseQuantity("-1", "kg") }],
+        ));
+        expect(destinations.map(({ key }) => key.lotId)).toEqual(expect.arrayContaining(["d", "e"]));
+      }
       const after = await storage.readWorld();
-      expect((await inventory.stock.transferManyByPolicy(command)).replayed).toBe(true);
+      expect(await inventory.stock.transferManyByPolicy(command)).toEqual({ ...result, replayed: true });
       expect(await storage.readWorld()).toEqual(after);
     },
   );

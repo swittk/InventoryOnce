@@ -4689,16 +4689,25 @@ async function commitInventoryPolicyBatch(
         if (!destinationBalances.has(id)) destinationBalances.set(id, (await source.position(id))?.measurements);
         return destinationBalances.get(id);
       }
-      /** Reuse one fenced pool snapshot across the rare contributor trials. */
-      let retryPools: Map<string, InventoryScopedStockPool> | undefined;
-      /** Read the same fenced pool for alternative-source eligibility and the retry. */
+      /** Keep one eligibility snapshot while the descending walk visits contributors in that pool. */
+      let retryPool: {
+        /** Widened stock scope of the latest contributor checked. */
+        readonly id: string;
+        /** Fenced rows handed to planning when that pool is next needed. */
+        readonly pool: InventoryScopedStockPool;
+      } | undefined;
+      /** Reuse the latest eligibility pool without retaining earlier unrelated scopes. */
       async function readRetryPool(poolId: string, selection: ResolvedAllocationSelection): Promise<InventoryScopedStockPool> {
-        retryPools ??= new Map();
-        let pool = retryPools.get(poolId);
-        if (pool === undefined) {
-          pool = await source.pool(selection);
-          retryPools.set(poolId, pool);
+        if (retryPool?.id !== poolId) {
+          retryPool = { id: poolId, pool: await source.pool(selection) };
         }
+        return retryPool.pool;
+      }
+      /** Transfer an eligibility snapshot to this pass; other pools follow normal last-use eviction. */
+      async function takePlanningPool(poolId: string, selection: ResolvedAllocationSelection): Promise<InventoryScopedStockPool> {
+        if (retryPool?.id !== poolId) return source.pool(selection);
+        const { pool } = retryPool;
+        retryPool = undefined;
         return pool;
       }
       /** Plan requests in caller order through the same source overlay and allocation owner. */
@@ -4764,7 +4773,7 @@ async function commitInventoryPolicyBatch(
           const revisionId = selection.item.revisionId;
           // A different revision cannot settle either endpoint, so the published source remainder is final.
           if (requestCountsByRevision.get(revisionId) === 1) {
-            const pool = retry === undefined ? await source.pool(selection) : await readRetryPool(poolId, selection);
+            const pool = retry === undefined ? await source.pool(selection) : await takePlanningPool(poolId, selection);
             const standaloneInput: ScopedPolicyAllocationInput = { ...allocationInput, pool, checkSourceBalance: true };
             /** Settle a shortage against the same published pool as the witnesses. */
             const recordAgainstPublishedPool = (allocation: InventoryWorkingPolicyAllocationPlan) => recordDeficit(
@@ -4781,7 +4790,7 @@ async function commitInventoryPolicyBatch(
           const lastUse = lastRequestIndexByPool.get(poolId) === index;
           let initialPool = pools.get(poolId);
           if (initialPool === undefined) {
-            const pool = retry === undefined ? await source.pool(selection) : await readRetryPool(poolId, selection);
+            const pool = retry === undefined ? await source.pool(selection) : await takePlanningPool(poolId, selection);
             const rowsById = new Map<string, InventoryPolicyWorkingRow>();
             for (const row of pool.positions) rowsById.set(inventoryStockPositionIdentity(row.position.key), row);
             initialPool = { pool, rowsById };
@@ -4946,22 +4955,23 @@ async function commitInventoryPolicyBatch(
               first.changedSources.get(positionId)?.totals.get(selection.item.primaryAxis.axisId);
             if (postingId(row.position.key) !== failedPositionId && (prefix === undefined || prefix.minor > 0n)) return true;
           }
+          // Earlier contributors in this same pool can still have an eligible alternative.
           return false;
         },
       });
-      /** Preserve the failure if every source contributor's existing constrained trial is unusable. */
-      let failedSourceTrial: InventoryPolicyTrialUnstorableError | undefined;
+      /** Preserve the failure if every contributor's existing endpoint-constrained trial is unusable. */
+      let failedTrial: InventoryPolicyTrialUnstorableError | undefined;
       for await (const retry of retries) {
         try {
           return (await planRequests(retry, first)).event;
         } catch (error) {
-          if (retry.endpoint !== "source" || !(error instanceof InventoryPolicyTrialUnstorableError)) throw error;
+          if (!(error instanceof InventoryPolicyTrialUnstorableError)) throw error;
           // A pinned witness can contribute to the bad row without being able to repair it.
           // Continue this same descending contributor walk; search-limit and unrelated errors still propagate.
-          failedSourceTrial = error;
+          failedTrial = error;
         }
       }
-      if (failedSourceTrial !== undefined) throw failedSourceTrial;
+      if (failedTrial !== undefined) throw failedTrial;
       return first.event;
     },
   });
@@ -8514,6 +8524,8 @@ class InventoryOnceLotsImplementation implements InventoryOnceLotsApi {
       input.operationId,
       input.itemId,
       input.lotId,
+      // Omission removes the metadata assertion; an empty object retains the lot identity.
+      input.lot !== undefined,
       input.occurredAtEpochMs,
       input.actorId ?? null,
       input.sourcePartyId ?? null,

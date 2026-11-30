@@ -516,11 +516,15 @@ function projectInventoryEventsAtOrBefore(
   );
   // The cut can retain a movement while excluding the receipt that gave its source a FIFO age.
   const replay = {
+    /** Frozen item schemas for the retained count facts. */
     catalog,
-    // Rebase only included graph facts; excluded future edges cannot set earlier source parents.
+    /** Rebase included graph facts without letting future edges set earlier parents. */
     events: reconcileInventoryHistoricalGraphEvents(occurrenceCut),
+    /** Apply the caller's policy to signed historical rows. */
     deficitPolicy,
+    /** Select private occurrence-cut replay for stock age. */
     [replayEffectiveStockAge]: "occurrence-cut",
+    /** Limit replay dependencies to this count's stock scope. */
     [replayCountScope]: selector,
   };
   return projectInventoryEvents(replay);

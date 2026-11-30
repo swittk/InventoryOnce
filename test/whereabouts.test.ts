@@ -1429,7 +1429,7 @@ describe("detached and missing stock whereabouts", () => {
       /** Locate the newly detached cohort position. */
       (effect) => effect.position.whereaboutsId !== undefined,
     )?.position;
-    if (cohortPosition === undefined) {
+    if (cohortPosition?.whereaboutsId === undefined) {
       throw new Error("Expected detached multi-axis cohort.");
     }
 
@@ -1469,6 +1469,13 @@ describe("detached and missing stock whereabouts", () => {
         [{ axisId: "weight", quantity: parseQuantity("0.123456789012345", "kg") }])],
       ["split-c", inventoryMeasurementVector({ axisId: "pieces", quantity: parseQuantity("1", "piece") },
         [{ axisId: "weight", quantity: parseQuantity("0.876543210987655", "kg") }])],
+    ]));
+    const cohort = await inventory.read.positions({ itemId: measuredItem.itemId, whereaboutsIds: [cohortPosition.whereaboutsId] });
+    expect(cohort).toHaveLength(3);
+    expect(cohort.map(({ key }) => key)).toEqual(expect.arrayContaining([
+      { ...cohortPosition, lotId: "split-a" },
+      { ...cohortPosition, lotId: "split-b" },
+      { ...cohortPosition, lotId: "split-c" },
     ]));
   });
 

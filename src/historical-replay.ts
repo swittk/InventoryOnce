@@ -11,12 +11,9 @@ import {
 } from "./events.js";
 import {
   addInventoryMeasurements,
-  inventoryMeasurementAt,
-  inventoryMeasurementVector,
   inventoryMeasurementsAreZero,
   negateInventoryMeasurements,
   zeroInventoryMeasurements,
-  type InventoryMeasurement,
   type InventoryMeasurementVector,
 } from "./measurements.js";
 import {
@@ -30,7 +27,7 @@ import {
   type InventoryProjectionState,
 } from "./projection.js";
 import { inventoryTraceabilityRelationIdentity } from "./traceability.js";
-import { compareQuantity, zeroQuantity } from "./quantity.js";
+import { addExactQuantityDigits } from "./quantity-storage.js";
 import type { InventoryCatalog } from "./catalog.js";
 import { inventoryEventDependencyKeys } from "./event-query.js";
 import { inventorySparseRecordValue } from "./sparse-record.js";
@@ -1153,61 +1150,52 @@ function reconcileHistoricalTraceabilityChanges(
   return filtered ?? changes;
 }
 
-/** True when any measured axis reaches a deeper shortage, including optional axes. */
+/** True when any same-schema axis reaches a deeper shortage, without narrowing private totals. */
 function historicalDeficitMagnitudeIncreased(
-  earlier: InventoryMeasurementVector,
-  proposed: InventoryMeasurementVector
+  earlier: InventoryMeasurementTotals,
+  proposed: InventoryMeasurementTotals
 ): boolean {
-  if (compareQuantity(proposed.primary.quantity, earlier.primary.quantity) > 0) {
-    return true;
-  }
-  for (const measured of proposed.independent) {
-    const previous = inventoryMeasurementAt(
-      earlier,
-      measured.axisId,
-      measured.quantity.unit
-    );
-    if (compareQuantity(measured.quantity, previous) > 0) return true;
+  for (const [axisId, total] of proposed) {
+    const previous = earlier.get(axisId);
+    const difference = { minor: total.minor, decimals: total.decimals };
+    if (previous !== undefined) addExactQuantityDigits(difference, -previous.minor, previous.decimals);
+    if (difference.minor > 0n) return true;
   }
   return false;
 }
 
-/** Keep each axis's largest historical deficit even when the axes peak at different times. */
+/** Keep exact per-axis peaks while sharing unchanged private shortage values. */
 function historicalMaximumDeficitMeasurements(
-  earlier: InventoryMeasurementVector,
-  proposed: InventoryMeasurementVector
-): InventoryMeasurementVector {
-  const primaryIncreased =
-    compareQuantity(proposed.primary.quantity, earlier.primary.quantity) > 0;
-  const primary = primaryIncreased ? proposed.primary : earlier.primary;
-  // Most stocked items have only the primary axis; don't allocate a map for those.
-  if (earlier.independent.length === 0 && proposed.independent.length === 0) {
-    return primaryIncreased ? proposed : earlier;
-  }
-  const maximumByAxis = new Map<string, InventoryMeasurement>();
-  for (const measured of earlier.independent) {
-    maximumByAxis.set(measured.axisId, measured);
-  }
-  let changed = primaryIncreased;
-  for (const measured of proposed.independent) {
-    const previous = maximumByAxis.get(measured.axisId);
-    if (
-      previous === undefined ||
-      compareQuantity(measured.quantity, previous.quantity) > 0
-    ) {
-      maximumByAxis.set(measured.axisId, measured);
-      changed = true;
+  earlier: InventoryMeasurementTotals,
+  proposed: InventoryMeasurementTotals
+): InventoryMeasurementTotals {
+  /** Allocate another axis map only when a later effect increases a peak or introduces an axis. */
+  let maximum: InventoryMeasurementTotals | undefined;
+  for (const [axisId, total] of proposed) {
+    const previous = earlier.get(axisId);
+    if (previous !== undefined) {
+      const difference = { minor: total.minor, decimals: total.decimals };
+      addExactQuantityDigits(difference, -previous.minor, previous.decimals);
+      if (difference.minor <= 0n) continue;
     }
+    maximum ??= new Map(earlier);
+    maximum.set(axisId, total);
   }
-  return changed
-    ? inventoryMeasurementVector(primary, [...maximumByAxis.values()])
-    : earlier;
+  return maximum ?? earlier;
+}
+
+/** Private interval evidence whose peak may exceed the public quantity storage range. */
+interface InventoryWorkingHistoricalDeficitInterval extends Omit<InventoryHistoricalDeficitInterval, "maximumDeficit"> {
+  /** Exact per-axis peak, narrowed only when newly exposed shortage must be returned. */
+  maximumDeficit: InventoryMeasurementTotals;
+  /** Frozen primary axis needed when materializing the public measurement vector. */
+  readonly primaryAxisId: string;
 }
 
 /** One exact negative balance and the proposed interval to which it belongs. */
 interface InventoryHistoricalDeficitCoverage {
-  /** Positive missing magnitude for each measured axis at this point. */
-  readonly measurements: InventoryMeasurementVector;
+  /** Positive missing working digits for each measured axis at this point. */
+  readonly measurements: InventoryMeasurementTotals;
   /** Opening identity used only to report the interval containing new exposure. */
   readonly startedByEventId: string;
 }
@@ -1220,10 +1208,10 @@ interface InventoryHistoricalDeficitCoverageStep {
   readonly deficit?: InventoryHistoricalDeficitCoverage;
 }
 
-/** Public intervals and private shortage changes derived by the same balance walk. */
+/** Private intervals and shortage changes derived by the same exact balance walk. */
 interface InventoryHistoricalDeficitAnalysis {
-  /** Stable public summaries retaining their actual opening and closing event identities. */
-  readonly intervals: readonly InventoryHistoricalDeficitInterval[];
+  /** Working summaries retaining their actual opening and closing event identities. */
+  readonly intervals: readonly InventoryWorkingHistoricalDeficitInterval[];
   /** Chronological shortage changes grouped by complete stock position, including item revision. */
   readonly coverageByPosition: ReadonlyMap<string, readonly InventoryHistoricalDeficitCoverageStep[]>;
 }
@@ -1252,13 +1240,13 @@ function newHistoricalDeficitIntervals({ actual, proposed }: NewHistoricalDefici
     /** Opening identities local to this position that contain newly exposed shortage. */
     const exposedStarts = new Set<string>();
     /** Mark an actual proposed shortage only when retained coverage cannot contain every axis. */
-    function compareCoverage(deficit: InventoryHistoricalDeficitCoverage | undefined, available: InventoryMeasurementVector | undefined): void {
+    function compareCoverage(deficit: InventoryHistoricalDeficitCoverage | undefined, available: InventoryMeasurementTotals | undefined): void {
       if (deficit !== undefined && (available === undefined || historicalDeficitMagnitudeIncreased(available, deficit.measurements))) {
         exposedStarts.add(deficit.startedByEventId);
       }
     }
     /** Consume one actual time boundary, retaining its intra-boundary peak and its ending balance separately. */
-    function takeActualTime(): InventoryMeasurementVector | undefined {
+    function takeActualTime(): InventoryMeasurementTotals | undefined {
       const first = actualSteps[actualIndex];
       // At the end of the recorded changes, the last balance continues without a new boundary.
       if (first === undefined) return actualCurrent?.measurements;
@@ -1307,37 +1295,30 @@ function newHistoricalDeficitIntervals({ actual, proposed }: NewHistoricalDefici
     }
     if (exposedStarts.size !== 0) exposedByPosition.set(positionId, exposedStarts);
   }
-  return proposed.intervals.filter(
-    /** Preserve exact proposed interval evidence while omitting only fully covered historical debt. */
-    (interval) => exposedByPosition.get(inventoryStockPositionIdentity(interval.position))?.has(interval.startedByEventId) === true
-  );
+  /** Only newly exposed intervals cross the public quantity boundary. Covered debt stays private. */
+  const intervals: InventoryHistoricalDeficitInterval[] = [];
+  for (const interval of proposed.intervals) {
+    if (exposedByPosition.get(inventoryStockPositionIdentity(interval.position))?.has(interval.startedByEventId) !== true) continue;
+    const { primaryAxisId, maximumDeficit, ...evidence } = interval;
+    intervals.push({
+      ...evidence,
+      maximumDeficit: materializeInventoryMeasurementTotals(maximumDeficit, primaryAxisId),
+    });
+  }
+  return intervals;
 }
 
-/** Derive public intervals and exact coverage changes in one walk without manufacturing missing stock. */
+/** Derive exact working intervals and coverage changes without manufacturing missing stock. */
 function inventoryHistoricalDeficitIntervals(
   events: readonly InventoryCommittedEvent[],
   occurrenceByEventId: ReadonlyMap<string, number>
 ): InventoryHistoricalDeficitAnalysis {
   /** Private chronological prefixes can be wider than any retained or final stock balance. */
   const balances = new Map<string, InventoryMeasurementTotals>();
-  /** One active public interval per position, retaining its original opening evidence. */
-  const open = new Map<
-    string,
-    {
-      /** Item revision governing this deficit interval. */
-      readonly itemRevisionId: string;
-      /** Exact stock bucket that became negative. */
-      readonly position: InventoryCommittedEvent["stockEffects"][number]["position"];
-      /** Largest positive deficit magnitude reached while open. */
-      maximumDeficit: InventoryMeasurementVector;
-      /** Effective assertion that opened this interval. */
-      readonly startedByEventId: string;
-      /** Effective occurrence boundary when the interval opened. */
-      readonly startedAtEpochMs: number;
-    }
-  >();
-  /** Closed intervals followed by any still-open intervals before stable public ordering. */
-  const result: InventoryHistoricalDeficitInterval[] = [];
+  /** One private interval per position, retaining its original opening evidence. */
+  const open = new Map<string, InventoryWorkingHistoricalDeficitInterval>();
+  /** Closed intervals followed by still-open intervals before stable ordering. */
+  const result: InventoryWorkingHistoricalDeficitInterval[] = [];
   /** Retain only shortage changes, reusing the magnitudes already needed by interval summaries. */
   const coverageByPosition = new Map<string, InventoryHistoricalDeficitCoverageStep[]>();
   // Stock/graph replay retains durable dependencies; temporal shortages follow effective occurrence.
@@ -1374,20 +1355,20 @@ function inventoryHistoricalDeficitIntervals(
         for (const [axisId, total] of next) {
           shortage.set(axisId, { ...total, minor: total.minor < 0n ? -total.minor : 0n });
         }
-        const magnitude = materializeInventoryMeasurementTotals(shortage, effect.measurementsDelta.primary.axisId);
-        coverage = { measurements: magnitude, startedByEventId: current?.startedByEventId ?? event.eventId };
+        coverage = { measurements: shortage, startedByEventId: current?.startedByEventId ?? event.eventId };
         if (current === undefined) {
           open.set(identity, {
             itemRevisionId: effect.itemRevisionId,
             position: effect.position,
-            maximumDeficit: magnitude,
+            maximumDeficit: shortage,
+            primaryAxisId: effect.measurementsDelta.primary.axisId,
             startedByEventId: event.eventId,
             startedAtEpochMs: occurredAtEpochMs,
           });
         } else {
           current.maximumDeficit = historicalMaximumDeficitMeasurements(
             current.maximumDeficit,
-            magnitude
+            shortage
           );
         }
       } else if (current !== undefined) {
@@ -1412,8 +1393,8 @@ function inventoryHistoricalDeficitIntervals(
 
 /** Stable historical-deficit ordering. */
 function compareHistoricalDeficitInterval(
-  left: InventoryHistoricalDeficitInterval,
-  right: InventoryHistoricalDeficitInterval
+  left: InventoryWorkingHistoricalDeficitInterval,
+  right: InventoryWorkingHistoricalDeficitInterval
 ): number {
   const time = left.startedAtEpochMs - right.startedAtEpochMs;
   if (time !== 0) return time;

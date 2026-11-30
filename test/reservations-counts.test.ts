@@ -1443,10 +1443,27 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
     expect(await inventory.read.lot("item-a", "L")).toMatchObject({
       rootEventId: original.event.eventId, definition: { expiresAtEpochMs: time3 },
     });
-    await inventory.lots.correct({ operationId: "lot-omission", occurredAtEpochMs: time1 + 1,
-      itemId: "item-a", lotId: "L", reason: "Remove the metadata temporarily." });
+    const omission = { operationId: "lot-omission", occurredAtEpochMs: time1 + 1,
+      itemId: "item-a", lotId: "L", reason: "Remove the metadata temporarily." };
+    const omitted = await inventory.lots.correct(omission);
     expect(await inventory.read.lot("item-a", "L")).toBeUndefined();
-    await inventory.lots.correct({ operationId: "lot-restoration", occurredAtEpochMs: time1 + 2,
+    expect(await inventory.lots.correct(omission)).toEqual({ ...omitted, replayed: true });
+    const afterOmission = await backing.readWorld();
+    await expect(inventory.lots.correct({ ...omission, lot: {} })).rejects.toThrow("Inventory operationId was retried with changed intent.");
+    expect(await backing.readWorld()).toEqual(afterOmission);
+
+    const emptyIntent = { ...omission, operationId: "lot-empty", occurredAtEpochMs: time1 + 2 };
+    const emptyReplacement = { ...emptyIntent, lot: {} };
+    const empty = await inventory.lots.correct(emptyReplacement);
+    expect(await inventory.read.lot("item-a", "L")).toMatchObject({
+      rootEventId: original.event.eventId, definition: { itemId: "item-a", lotId: "L" },
+    });
+    expect(await inventory.lots.correct(emptyReplacement)).toEqual({ ...empty, replayed: true });
+    const afterReplacement = await backing.readWorld();
+    await expect(inventory.lots.correct(emptyIntent)).rejects.toThrow("Inventory operationId was retried with changed intent.");
+    expect(await backing.readWorld()).toEqual(afterReplacement);
+
+    await inventory.lots.correct({ operationId: "lot-restoration", occurredAtEpochMs: time1 + 3,
       itemId: "item-a", lotId: "L", lot: { expiresAtEpochMs: time3 }, reason: "The expiry was confirmed." });
     expect(await inventory.read.lot("item-a", "L")).toMatchObject({
       rootEventId: original.event.eventId, definition: { expiresAtEpochMs: time3 },
@@ -3127,7 +3144,8 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
   });
 
   it.each([false, true])("excludes former ancestor cycles but retains current ones (shared roots=%s)", async (sharedRoots) => {
-    const runScenario = async (stayUnderS: boolean) => {
+    /** The rejection control keeps at least one selected root beneath S and therefore inside its ancestor cycle. */
+    const runScenario = async (retainRootUnderS: boolean) => {
       const inventory = createTestInventory();
       await inventory.stock.receive({
         operationId: "fra-stock-r",
@@ -3149,7 +3167,7 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
           operationId: "fra-other-root", occurredAtEpochMs: time0 + 1, nodeId: "R2", into: "S",
         });
       }
-      if (!stayUnderS || sharedRoots) {
+      if (!retainRootUnderS || sharedRoots) {
         await inventory.placement.move({
           operationId: "fra-r-t",
           occurredAtEpochMs: time0 + 2,
@@ -3157,7 +3175,7 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
           into: "T",
         });
       }
-      if (sharedRoots && !stayUnderS) {
+      if (sharedRoots && !retainRootUnderS) {
         await inventory.placement.move({
           operationId: "fra-last-root-leaves", occurredAtEpochMs: time0 + 2, nodeId: "R2", into: "T",
         });
@@ -3871,7 +3889,8 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
     await inventory.placement.unplace({ operationId: "entry-unplace-child", occurredAtEpochMs: time2 + 20, nodeId: "B" });
     await inventory.placement.move({ operationId: "entry-outside-edge", occurredAtEpochMs: time1, nodeId: "X", into: "B" });
     await inventory.placement.move({ operationId: "entry-into-root", occurredAtEpochMs: time1 + 1, nodeId: "X", into: "R" });
-    await inventory.placement.move({ operationId: "entry-return", occurredAtEpochMs: time3, nodeId: "B", into: "X" });
+    // Live membership must differ from the observation cut, where B was beneath X and R.
+    await inventory.placement.move({ operationId: "entry-final-outside", occurredAtEpochMs: time3, nodeId: "B", into: "outside" });
     await inventory.counts.start({
       countId: "entry-count", operationId: "entry-start", startedAtEpochMs: time2,
       selector: { itemId: "item-a", withinPlacementNodeIds: ["R"] },

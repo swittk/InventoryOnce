@@ -2714,3 +2714,20 @@ Fungibility depletion now checks an embodied carrier after all selected stock de
 Six review oracles now check their actual contracts: ordinary funding precedes the retained tied issue; stock remains present immediately before a delayed issue; exact claim lookup avoids unrelated allocation records, with a full-scan negative control; retained event copies are counted inside operation records; changed retries fail specifically for changed intent; and exact whereabouts reads send only the requested cohorts to segmented storage. These retain the existing physical-result and rejection controls.
 
 The focused reservation suite passes 241 tests and the fungibility suite passes 134. The strengthened review oracles pass 24 focused cases. These are development results; complete formal, package, conformance, installed and representative-performance qualification follows before publication. The touched whole-stock bound now documents its capacity and rounded-demand tables. Optional shape-only rewrites, additional impossible-state guards and repeated fixture lookup guards add no demonstrated behavioral coverage and are not part of this correction.
+
+
+## 2026-11-30 — Preserve exact shortage coverage and finish bounded contributor retries
+
+Lot correction intent now distinguishes omission from an identity-only replacement. Exact retries retain the original receipt, while switching between those meanings under one operation identity rejects. Existing native and canonical lot-owner tests now cover both retry directions and unchanged published truth after rejection.
+
+Historical shortage coverage and interval peaks remain exact working totals until newly exposed intervals must be returned. Retained or fully covered debt no longer fails merely because its chronological subtotal exceeds a stored quantity's digit range. The public quantity envelope is unchanged. Native and canonical correction controls cover a precise negative prefix, pure planning, unchanged retained events, exact zero stock and idempotent publication under both deficit policies.
+
+The existing bounded batch retry now continues after an unusable trial at either endpoint. A failed latest destination contributor cannot hide an earlier usable contributor. Supported destination-debt, forced-alternative and no-alternative controls reuse the existing one-to-one route fixture. The one-contributor search, ordering, source fence and resource-limit errors are unchanged. Contributor eligibility hands its pool to the retry's existing per-pass owner; normal last-use eviction releases unrelated pools while the complete debit overlay remains available.
+
+Completed fungibility recording skips only the shared allocator's unused completed-pick increment diagnosis. Shortfall diagnoses and preview explanations remain enabled. No new solver or public API is introduced.
+
+Existing recount, historical-membership and detached-cohort tests now compare complete selected rows, different live and historical membership, and exact cohort identities. Thirty-one focused cases pass, including eighteen endpoint retry controls. Two initial lot-test expectations were corrected to use true property omission and the existing changed-intent error wording; they were fixture mistakes, not additional runtime defects. Full qualification follows this consolidated source.
+
+### Preserve bounded reads during eligibility handoff
+
+The retained retry read-budget probe caught repeated reads when several pinned contributors shared one widened pool. The eligibility owner now holds only its latest pool, reuses that snapshot across same-pool contributors, and transfers it to planning on demand. Changing eligibility pools replaces the holder; unrelated planning pools retain their normal last-use eviction. All eight retained native/canonical issue/transfer controls pass, including the existing two-read native bound. The first frozen candidate was withheld after the counter failure, and the corrected source is being qualified afresh.

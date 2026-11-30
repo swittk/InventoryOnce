@@ -81,6 +81,8 @@ export interface AllocateWorkingInventoryInput extends Omit<AllocateInventoryInp
   readonly candidates: readonly InventoryWorkingAllocationCandidate[];
   /** Run the increment diagnostic without changing which picks can be accepted. */
   readonly assessIncrementBlockage?: boolean;
+  /** Diagnose whether relaxed increments would improve a completed pick; shortfall diagnosis is separate. */
+  readonly assessCompletedIncrementBlockage?: boolean;
   /** Diagnose physical increments on a shortfall when no legal pick exists even without the predicate. */
   readonly diagnosePhysicalShortfall?: true;
   /** The reported movement needs a positive primary remainder for an unwitnessed axis. */
@@ -195,6 +197,7 @@ function allocateInventoryCandidates({
   allowExpired = false,
   acceptAllocations,
   assessIncrementBlockage = true,
+  assessCompletedIncrementBlockage = true,
   diagnosePhysicalShortfall,
   requiresPositiveShortfall = false,
   maximumWitnessPrimary,
@@ -244,7 +247,7 @@ function allocateInventoryCandidates({
       expiredStockWasExcluded,
       incrementBlockedStock: assessIncrementBlockage && (assignment.shortfall.amountMinor > 0
         ? partialAllocationHasBlockedIncrement(searchInput, assignment.shortfall)
-        : exactAllocationHasBlockedIncrement({ ...searchInput, ...witnessBudget }, assignment.allocations)),
+        : assessCompletedIncrementBlockage && exactAllocationHasBlockedIncrement({ ...searchInput, ...witnessBudget }, assignment.allocations)),
       allocationConstraintBlockedStock: false,
     };
   }

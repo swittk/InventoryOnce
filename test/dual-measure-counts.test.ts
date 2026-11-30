@@ -125,7 +125,7 @@ describe("historical shortages on independently measured stock", () => {
     expect(await backing.readWorld()).toEqual(before);
     await inventory.counts.replaceAbsolute({ operationId: "recount", countId: "recount", itemRevisionId,
       selector, observedMeasurements: measuredVector("1", "0.75"), occurredAtEpochMs: occurredAtEpochMs + 3, });
-    expect((await inventory.read.positions(selector))[0]?.measurements).toEqual(measuredVector("1", "0.75"));
+    expect(await inventory.read.positions(selector)).toEqual([{ key: position, measurements: measuredVector("1", "0.75") }]);
   });
 
   it("keeps an exact fixed-weight box claim fulfillable after identical stock merges", async () => {

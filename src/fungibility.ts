@@ -649,6 +649,8 @@ function planInventoryFungibilityAllocationWithHolds({
     nowEpochMs: atEpochMs,
     allowExpired: true,
     diagnosePhysicalShortfall: true,
+    // Recording uses a complete accepted movement directly; previews still explain displaced picks.
+    assessCompletedIncrementBlockage: !recording,
     acceptAllocations,
   });
   if (!recording) assertInventoryPolicyCanPickAroundIndependentHold(selectedIndependentHold, allocated.shortfall);

@@ -3642,6 +3642,34 @@ describe("late historical repair", () => {
     }
   });
 
+  it.each([false, true])("compares retained negative prefixes without narrowing covered shortage (canonical=%s)", async (canonical) => {
+    const item = defineScalarInventoryItem({ itemId: "weight", revisionId: "weight-v1", axisId: "weight", unit: "kg" });
+    const catalog = defineInventoryCatalog({ itemRevisions: [item], activeItemRevisionIds: { weight: item.revisionId } });
+    for (const policy of [InventoryDeficitPolicy.Reject, InventoryDeficitPolicy.Record]) {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, catalog, undefined, policy);
+      const source = { itemId: item.itemId, placementNodeId: "store" };
+      const amount = stockAmount("5.000000000000001", "kg");
+      await inventory.stock.receive({ operationId: "first-receipt", occurredAtEpochMs: time0 + 30, to: source, amount });
+      await inventory.stock.issue({ operationId: "first-issue", occurredAtEpochMs: time0 + 10, from: source, amount });
+      await inventory.stock.receive({ operationId: "second-receipt", occurredAtEpochMs: time0 + 40, to: source, amount });
+      const issued = await inventory.stock.issue({ operationId: "second-issue", occurredAtEpochMs: time0 + 20, from: source, amount });
+      const input: Parameters<typeof inventory.stock.correct>[0] = {
+        operationId: "delay-second-issue", occurredAtEpochMs: time2, correctsEventId: issued.event.eventId,
+        reason: "The second issue followed the second receipt.",
+        replaceWith: (plans) => plans.issue({ occurredAtEpochMs: time0 + 40, from: source, amount }),
+      };
+      const before = await backing.readWorld();
+      expect(await inventory.stock.planCorrection(input)).toMatchObject({ valid: true, impact: { deficits: [] } });
+      expect(await backing.readWorld()).toEqual(before);
+      const corrected = await inventory.stock.correct(input);
+      expect(corrected.event.historicalImpact?.deficits).toEqual([]);
+      expect(await inventory.read.positions({ itemId: item.itemId })).toEqual([]);
+      expect(await inventory.stock.correct(input)).toEqual({ ...corrected, replayed: true });
+      expect((await backing.readWorld()).projection.events[issued.event.eventId]).toEqual(issued.event);
+    }
+  });
+
   it.each([false, true])("orders an unanchored receipt before a later effective anchored issue in count replay (canonical=%s)", async (canonical) => {
     const backing = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
