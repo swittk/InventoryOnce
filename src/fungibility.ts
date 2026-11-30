@@ -467,7 +467,9 @@ function planInventoryFungibilityAllocationWithHolds({
   const expirySensitiveClaimRevisions = new Set<string>();
   /** Whether a transfer trial needs to account for claims affected by placement ancestry. */
   let protectsPlacementClaims = false;
-  /** A transfer must leave another placement; a carrier also needs a legal destination for its contents. */
+  /** Only pools containing embodied depletion candidates need to inspect selected carriers. */
+  let hasDepletionCarrierCandidates = false;
+  /** Transfer exclusions are local; carrier depletion depends on the complete selected debit. */
   const canSelectPosition = (position: InventoryStockPositionKey): boolean => {
     if (simulatesDestination && position.placementNodeId === toPlacementNodeId) return false;
     if (position.serialId === undefined) return true;
@@ -477,9 +479,8 @@ function planInventoryFungibilityAllocationWithHolds({
     );
     if (carrierNodeId === undefined) return true;
     if (toPlacementNodeId === undefined) {
-      return !inventoryPlacementHasContents(
-        world.projection.placement, world.projection.positionIdsByPlacementNodeId, carrierNodeId
-      );
+      hasDepletionCarrierCandidates = true;
+      return true;
     }
     transferDestinationAncestors ??= new Set(inventoryPlacementAncestry(world.projection.placement, toPlacementNodeId));
     if (transferDestinationAncestors.has(carrierNodeId)) return false;
@@ -609,7 +610,14 @@ function planInventoryFungibilityAllocationWithHolds({
     /** Keep legal source and destination balances and, when requested, existing claim capacity. */
     (allocations: readonly InventoryAllocation[]): boolean => {
       try {
-        if (!allowMeasuredSplitForAdvisory && !preservesClaims && !simulatesDestination) {
+        /** Carrier-free depletion keeps the balance-only trial even when an unselected carrier is in the pool. */
+        const checksCarrierDepletion = hasDepletionCarrierCandidates && allocations.some(
+          /** Resolve embodiment only for selected serialized stock. */
+          ({ position }) => position.serialId !== undefined && inventorySparseRecordValue(
+            world.projection.placementNodeIdByEmbodiedSerialIdentity,
+            inventorySerialIdentity(position.itemId, position.serialId),
+          ) !== undefined);
+        if (!allowMeasuredSplitForAdvisory && !preservesClaims && !simulatesDestination && !checksCarrierDepletion) {
           return fungibilityIssueBalancesAreStorable({ catalog, allocations, evidenceByPosition });
         }
         const fit = fungibilityAllocationFitsProjection({
@@ -967,6 +975,8 @@ function fungibilityAllocationFitsProjection({
   const changedItemRevisionIds = new Set<string>();
   /** Direct edges derived from selected embodied carriers, without changing their contents' stock rows. */
   const carrierChanges: InventoryPlacementChange[] = [];
+  /** Fully depleted carriers are checked after every selected stock row has its final balance. */
+  const depletedCarrierNodeIds: string[] = [];
   for (const allocation of allocations) {
     const identity = inventoryStockPositionIdentity(allocation.position);
     const evidence = evidenceByPosition.get(identity);
@@ -1014,9 +1024,16 @@ function fungibilityAllocationFitsProjection({
           current.key.itemRevisionId,
           identity
         );
-        if (current.key.placementNodeId !== undefined) {
-          removeFungibilitySimulationIndex(positionIdsByPlacementNodeId, current.key.placementNodeId, identity);
-        }
+      }
+      if ((preservesClaims || destinationKey === undefined) && current.key.placementNodeId !== undefined) {
+        removeFungibilitySimulationIndex(positionIdsByPlacementNodeId, current.key.placementNodeId, identity);
+      }
+      if (destinationKey === undefined && current.key.serialId !== undefined) {
+        const nodeId = inventorySparseRecordValue(
+          world.projection.placementNodeIdByEmbodiedSerialIdentity,
+          inventorySerialIdentity(current.key.itemId, current.key.serialId),
+        );
+        if (nodeId !== undefined) depletedCarrierNodeIds.push(nodeId);
       }
     } else {
       positions[identity] = {
@@ -1082,11 +1099,25 @@ function fungibilityAllocationFitsProjection({
       }
     }
   }
-  if (!preservesClaims) return "fits";
-  const placement = carrierChanges.length === 0
+  /** Reuse one private forest for carrier moves and retirements without copying unrelated placement rows. */
+  let placement = carrierChanges.length === 0
     ? world.projection.placement
-    : applyFungibilityCarrierPlacementTrial(world.projection, carrierChanges);
-  if (placement !== world.projection.placement) {
+    : applyFungibilityCarrierPlacementTrial({
+      projection: world.projection, placement: world.projection.placement, changes: carrierChanges,
+    });
+  // Match the reducer's deterministic embodiment order, including a selected child retiring before its parent.
+  depletedCarrierNodeIds.sort(compareInventoryIdentityText);
+  for (const nodeId of depletedCarrierNodeIds) {
+    if (inventoryPlacementHasContents(placement, positionIdsByPlacementNodeId, nodeId)) return "physical-rejection";
+    const fromParentNodeId = inventoryPlacementParentNodeId(placement, nodeId);
+    if (fromParentNodeId !== undefined) {
+      placement = applyFungibilityCarrierPlacementTrial({
+        projection: world.projection, placement, changes: [{ nodeId, fromParentNodeId }],
+      });
+    }
+  }
+  if (!preservesClaims) return "fits";
+  if (carrierChanges.length > 0) {
     addFungibilityPlacementClaimRevisions({
       projection: world.projection, after: placement, carrierChanges,
       timedClaims, expirySensitiveClaimRevisions, reservationAtEpochMs, changedItemRevisionIds,
@@ -1135,16 +1166,27 @@ function fungibilityAllocationFitsProjection({
   return "fits";
 }
 
-/** Apply only the carrier edges to a private indexed placement trial. */
-function applyFungibilityCarrierPlacementTrial(
-  projection: InventoryProjectionState,
-  changes: readonly InventoryPlacementChange[],
-): InventoryPlacementState {
+/** Carrier edge edits share a private placement forest within one allocation trial. */
+interface FungibilityCarrierPlacementTrialInput {
+  /** Published projection supplying the placement policy and first-copy boundary. */
+  readonly projection: InventoryProjectionState;
+  /** Original published placement or the private forest returned by an earlier trial edit. */
+  readonly placement: InventoryPlacementState;
+  /** Selected carrier moves or retirement detachments. */
+  readonly changes: readonly InventoryPlacementChange[];
+}
+
+/** Apply carrier edges, copying the published forest only on the first trial edit. */
+function applyFungibilityCarrierPlacementTrial({
+  projection,
+  placement,
+  changes,
+}: FungibilityCarrierPlacementTrialInput): InventoryPlacementState {
   return applyInventoryPlacementChanges({
-    state: {
-      relationByNodeId: createFungibilitySparseRecordOverlay(projection.placement.relationByNodeId),
-      childNodeIdsByParentNodeId: createFungibilitySparseRecordOverlay(projection.placement.childNodeIdsByParentNodeId),
-    },
+    state: placement === projection.placement ? {
+      relationByNodeId: createFungibilitySparseRecordOverlay(placement.relationByNodeId),
+      childNodeIdsByParentNodeId: createFungibilitySparseRecordOverlay(placement.childNodeIdsByParentNodeId),
+    } : placement,
     eventId: "fungibility-placement-trial",
     changes,
     mutatePrivateBatch: true,

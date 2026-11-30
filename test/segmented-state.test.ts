@@ -177,7 +177,7 @@ describe("segmented inventory position store", () => {
       expect(operation.state).toBe(retry === "applying-exact"
         ? InventoryDurableOperationState.Applying : InventoryDurableOperationState.Completed);
       const before = await storage.readWorld();
-      /** The observer counts direct copies of the real retained event; it never substitutes adapter records. */
+      /** Count copies of the real retained event both directly and inside its operation record. */
       const copies = vi.spyOn(globalThis, "structuredClone");
       let retainedEventCopies = 0;
       try {
@@ -198,10 +198,11 @@ describe("segmented inventory position store", () => {
             deficitPolicy: InventoryDeficitPolicy.Reject, event: operation.event,
           })).toBeUndefined();
         }
-        retainedEventCopies = copies.mock.calls.filter(([value]) =>
-          typeof value === "object" && value !== null && "eventId" in value && value.eventId === operation.event?.eventId &&
-          "recordSequence" in value && value.recordSequence === operation.event?.recordSequence,
-        ).length;
+        retainedEventCopies = copies.mock.calls.filter(([value]) => {
+          const event = typeof value === "object" && value !== null && "event" in value ? value.event : value;
+          return typeof event === "object" && event !== null && "eventId" in event && event.eventId === operation.event?.eventId &&
+            "recordSequence" in event && event.recordSequence === operation.event?.recordSequence;
+        }).length;
       } finally {
         copies.mockRestore();
       }

@@ -38,6 +38,7 @@ import { InventoryExactAllocationLimitError } from "../src/allocation.js";
 import { applyInventoryRecordedDeficitBurden } from "../src/deficits.js";
 import { createInventoryTransferManyEvent, defineInventoryEvent, planInventoryAllocation } from "../src/kernel.js";
 import { inventoryStockPositionIdentity } from "../src/model.js";
+import { InventoryStockClaimIndex } from "../src/stock-claim-index.js";
 import { projectInventoryEvents } from "../src/projection.js";
 import { InMemoryInventorySegmentedPlacementStore } from "../src/segmented-placement.js";
 import { replayEffectiveStockAge } from "../src/stock-age.js";
@@ -6003,6 +6004,36 @@ describe("indexed stock planning and availability", () => {
       selector: selected, itemRevisionId: "item-a-v2", reservationAtEpochMs: time2, exactHoldsOnly: true,
     };
     const pool = storage.readSegmentedStockPool(request);
+    if (full === undefined) throw new Error("Expected the published exact claim.");
+    /** Observe allocation reads on copies of real published records, after index construction. */
+    let unrelatedAllocationVisits = 0;
+    const observedClaim = {
+      ...full,
+      allocations: full.allocations.map((allocation) => ({
+        ...allocation,
+        /** A full scan must inspect unrelated position identities even when its result is scoped. */
+        get position() {
+          if (unrelated.has(inventoryStockPositionIdentity(allocation.position))) unrelatedAllocationVisits += 1;
+          return allocation.position;
+        },
+      })),
+    };
+    const book = (await storage.readWorld()).reservations;
+    const claimIndex = new InventoryStockClaimIndex({
+      ...book, reservations: { ...book.reservations, [observedClaim.reservationId]: observedClaim },
+    });
+    unrelatedAllocationVisits = 0;
+    const indexed = claimIndex.forPool({
+      revisionId: "item-a-v2", positions: pool.positions.map(({ position }) => position),
+      atEpochMs: time2, exactHoldsOnly: true,
+    });
+    expect(indexed[0]?.allocations).toEqual([allocations[0]]);
+    expect(unrelatedAllocationVisits).toBe(0);
+    // The same observer must catch a full-array filter even though it returns the correct one-row result.
+    const selectedIds = pool.positions.map(({ position }) => inventoryStockPositionIdentity(position.key));
+    expect(observedClaim.allocations.filter(({ position }) => selectedIds.includes(inventoryStockPositionIdentity(position))))
+      .toEqual([allocations[0]]);
+    expect(unrelatedAllocationVisits).toBe(allocationCount - 1);
     let unrelatedVisits = 0;
     const originalGet = Map.prototype.get;
     const originalHas = Map.prototype.has;

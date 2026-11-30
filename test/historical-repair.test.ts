@@ -121,7 +121,7 @@ describe("late historical repair", () => {
       const one = stockAmount("1", "piece");
       const anchorA = await inventory.stock.receive({ operationId: "funded-tie-A", occurredAtEpochMs: time0 + 10,
         to: loosePosition("funded-tie-A"), amount: one });
-      await inventory.stock.receive({ operationId: "funded-tie-receipt", occurredAtEpochMs: time0 + (strictlyEarlier ? 5 : 10),
+      const ordinaryReceipt = await inventory.stock.receive({ operationId: "funded-tie-receipt", occurredAtEpochMs: time0 + (strictlyEarlier ? 5 : 10),
         to: position, amount: one });
       const anchorB = await inventory.stock.receive({ operationId: "funded-tie-B", occurredAtEpochMs: time0 + 10,
         to: loosePosition("funded-tie-B"), amount: one });
@@ -145,6 +145,15 @@ describe("late historical repair", () => {
       const after = await backing.readWorld();
       expect(after.revision).toBe(before.revision + 1);
       expect(after.projection.events[retained.event.eventId]).toEqual(retained.event);
+      /** The new receipt must not hide a retained issue crossing its ordinary funding fact. */
+      const effective = expandInventoryCountHistory(
+        Object.values(after.projection.events).sort((left, right) => left.recordSequence - right.recordSequence), new Map()
+      );
+      const sequences = new Map(effective.map((event) => [event.eventId, event.recordSequence]));
+      const retainedIssue = retained.event.historicalRepair?.assertions.find(({ assertionId }) => assertionId === "funded-tie-issue");
+      if (retainedIssue === undefined) throw new Error("Expected the retained anchored issue.");
+      expect(requiredReplaySequence(sequences, ordinaryReceipt.event.eventId))
+        .toBeLessThan(requiredReplaySequence(sequences, retainedIssue.event.eventId));
       const rows = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["funded-tie-source"] });
       expect(rows).toHaveLength(1);
       expect(rows[0]?.key).toEqual({ ...position, itemRevisionId: "item-a-v2" });
@@ -3653,6 +3662,14 @@ describe("late historical repair", () => {
     expect(order.indexOf(arrival.event.eventId)).toBeGreaterThanOrEqual(0);
     expect(order.indexOf(arrival.event.eventId)).toBeLessThan(order.indexOf(departure.event.eventId));
     const selector = { itemId: "item-a", placementNodeIds: ["tail-source"] };
+    /** The delayed departure is absent from the immediately preceding physical-time cut. */
+    await inventory.counts.start({ operationId: "start-before", countId: "tail-before", selector, startedAtEpochMs: time0 + 99 });
+    await inventory.counts.observe({
+      operationId: "observe-before", countId: "tail-before", observedAtEpochMs: time0 + 99,
+      observations: [{ position: { ...source, itemRevisionId: "item-a-v2" },
+        measurements: { primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") }, independent: [] } }],
+    });
+    expect((await inventory.counts.reconcile({ operationId: "reconcile-before", countId: "tail-before", completedAtEpochMs: time2 })).event).toBeUndefined();
     await inventory.counts.start({ operationId: "start", countId: "tail", selector, startedAtEpochMs: time0 + 100 });
     await inventory.counts.observe({ operationId: "observe", countId: "tail", observedAtEpochMs: time0 + 100, observations: [] });
     expect((await inventory.counts.reconcile({ operationId: "reconcile", countId: "tail", completedAtEpochMs: time2 })).event).toBeUndefined();

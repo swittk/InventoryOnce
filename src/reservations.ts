@@ -1068,6 +1068,8 @@ interface ReservationIndivisibleGroup {
   readonly count: bigint;
   /** Claims that can take at least one whole piece from this position. */
   readonly eligibleReservationCount: number;
+  /** Row capacity capped by the sum of exact legal whole-claim ceilings. */
+  readonly eligibleCapacityMinor: bigint;
   /** Exact split restriction before any deficit burden. */
   readonly stockSplit?: ReservationStockSplit;
   /** Claim indexes for measured bindings that can use this row instead of a whole pick. */
@@ -1567,19 +1569,6 @@ function reservationGroupFeasibility(
 
   /** Merged package/serial capacities; ordinary package count does not create search nodes. */
   const indivisibleGroups: ReservationIndivisibleGroup[] = [];
-  /** At least one whole-stock row may instead honor the original measured binding. */
-  let hasCompetingFrozenWeights = false;
-  /** Total candidate capacity bounds any legal assignment after recorded deficits. */
-  let totalCapacity = 0n;
-  /** Capacity that can fill a remainder below a whole increment. */
-  let divisibleCapacity = 0n;
-  /** Sum of per-row indivisible capacities capped by exact legal claim-edge demand ceilings. */
-  let sharedIndivisibleCapacityBound = 0n;
-  /** Total stock across eligible indivisible rows and minimum unused increment when a pack must be left whole. */
-  let eligibleIndivisibleCapacity = 0n;
-  let smallestEligiblePack = 0n;
-  /** Every eligible whole assignment uses a multiple of this increment. */
-  let stockIncrement = 0n;
   /** Whole picks on each claim use a multiple of its eligible stock increments. */
   const wholeIncrementByReservation = new Array<bigint>(requestedByReservation.length).fill(0n);
   for (
@@ -1590,12 +1579,8 @@ function reservationGroupFeasibility(
     const candidate = positions[positionIndex];
     if (candidate === undefined) continue;
     const capacityMinor = divisibleCapacityByPosition[positionIndex] ?? quantityAtDecimals(candidate.capacity, decimals);
-    totalCapacity += capacityMinor;
     const increment = candidate.indivisibleIncrement;
-    if (increment === undefined) {
-      divisibleCapacity += capacityMinor;
-      continue;
-    }
+    if (increment === undefined) continue;
     const incrementMinor = quantityAtDecimals(increment, decimals);
     let slotCount = capacityMinor / incrementMinor;
     if (capacityMinor % incrementMinor !== 0n) {
@@ -1633,18 +1618,12 @@ function reservationGroupFeasibility(
       }
     }
     if (eligibleReservationCount === 0) continue;
-    hasCompetingFrozenWeights ||= candidate.frozenWeightClaims !== undefined;
-    eligibleIndivisibleCapacity += rowCapacity;
-    if (smallestEligiblePack === 0n || incrementMinor < smallestEligiblePack) {
-      smallestEligiblePack = incrementMinor;
-    }
-    sharedIndivisibleCapacityBound += rowEligibleDemand < rowCapacity ? rowEligibleDemand : rowCapacity;
-    if (stockIncrement !== 1n) stockIncrement = quantityGreatestCommonDivisor(stockIncrement, incrementMinor);
     indivisibleGroups.push({
       positionIndex,
       capacityMinor: incrementMinor,
       count: slotCount,
       eligibleReservationCount,
+      eligibleCapacityMinor: rowEligibleDemand < rowCapacity ? rowEligibleDemand : rowCapacity,
       ...(candidate.stockSplit === undefined ? {} : { stockSplit: candidate.stockSplit }),
       ...(candidate.frozenWeightClaims === undefined ? {} : { frozenWeightClaims: candidate.frozenWeightClaims }),
     });
@@ -1655,6 +1634,95 @@ function reservationGroupFeasibility(
     }
   }
   indivisibleGroups.sort(compareReservationIndivisibleGroup);
+  /** The prepared graph retains deficit attribution and legal edge ceilings before partitioning. */
+  const graph: ReservationFeasibilityGraph = {
+    positions, indivisibleGroups, requestedByReservation, edgeCapacityByReservation,
+    divisibleCapacityByPosition, divisibleCapacityByReservation, wholeIncrementByReservation,
+    allocatedByReservation: allocationsByReservation.map(
+      /** Exact bindings retain their own measured ceilings in the mixed bound. */
+      (allocations) => allocations.length > 0
+    ),
+    decimals,
+  };
+  /** Every independent component spends from this same original assignment budget. */
+  const visitAssignmentState = reservationAssignmentStateVisitor();
+  /** Loose-only graphs keep the ordinary single-flow route without component discovery. */
+  const components = indivisibleGroups.length > 0 && requestedByReservation.length > 1
+    ? independentReservationStockGraphs(graph) : [graph];
+  let fulfillableMinor = 0n;
+  for (const component of components) {
+    fulfillableMinor += maximumReservationGraphFulfillment({ graph: component, visitAssignmentState });
+  }
+  return { decimals, requestedMinor: totalRequested, fulfillableMinor };
+}
+
+/** Prepared capacities and legal claim edges for one independent feasibility search. */
+interface ReservationFeasibilityGraph {
+  /** Positive physical rows after shared deficit attribution. */
+  readonly positions: readonly ReservationFeasibilityPosition[];
+  /** Whole-stock groups in the existing constrained-first search order. */
+  readonly indivisibleGroups: readonly ReservationIndivisibleGroup[];
+  /** Exact outstanding demand in local claim order. */
+  readonly requestedByReservation: readonly bigint[];
+  /** Legal claim-to-position capacities in local graph coordinates. */
+  readonly edgeCapacityByReservation: bigint[][];
+  /** Scaled loose capacities; whole-stock positions have no entry. */
+  readonly divisibleCapacityByPosition: readonly bigint[];
+  /** Eligible loose capacity available to each claim. */
+  readonly divisibleCapacityByReservation: readonly bigint[];
+  /** Common legal whole increment for each claim. */
+  readonly wholeIncrementByReservation: readonly bigint[];
+  /** Whether each claim has retained exact allocations. */
+  readonly allocatedByReservation: readonly boolean[];
+  /** Shared decimal scale retained across independent components. */
+  readonly decimals: number;
+}
+
+/** One prepared component and the unchanged query-wide assignment budget. */
+interface ReservationGraphFulfillmentInput {
+  /** Deficit-adjusted physical capacities and eligible claim edges. */
+  readonly graph: ReservationFeasibilityGraph;
+  /** Charge every search branch to the original feasibility query. */
+  readonly visitAssignmentState: () => void;
+}
+
+/** Apply the existing whole or mixed bound only to stock sharing actual claim edges. */
+function maximumReservationGraphFulfillment({ graph, visitAssignmentState }: ReservationGraphFulfillmentInput): bigint {
+  const {
+    positions, indivisibleGroups, requestedByReservation, edgeCapacityByReservation,
+    divisibleCapacityByPosition, divisibleCapacityByReservation, wholeIncrementByReservation,
+    allocatedByReservation, decimals,
+  } = graph;
+  /** Demand and physical capacity are upper bounds independent of search choices. */
+  let totalRequested = 0n;
+  let totalCapacity = 0n;
+  /** Loose stock can fill remainders below a whole-stock increment. */
+  let divisibleCapacity = 0n;
+  for (const requested of requestedByReservation) totalRequested += requested;
+  for (const [index, position] of positions.entries()) {
+    const capacity = position.indivisibleIncrement === undefined
+      ? divisibleCapacityByPosition[index] ?? quantityAtDecimals(position.capacity, decimals)
+      : quantityAtDecimals(position.capacity, decimals);
+    totalCapacity += capacity;
+    if (position.indivisibleIncrement === undefined) divisibleCapacity += capacity;
+  }
+  /** Whole-row capacity is also capped by exact legal demand on its own edges. */
+  let sharedIndivisibleCapacityBound = 0n;
+  /** Stock and increments determine the existing whole-stock slack bound. */
+  let eligibleIndivisibleCapacity = 0n;
+  let smallestEligiblePack = 0n;
+  let stockIncrement = 0n;
+  /** A measured binding adds an alternative to the whole-row choice only in this component. */
+  let hasCompetingFrozenWeights = false;
+  for (const group of indivisibleGroups) {
+    sharedIndivisibleCapacityBound += group.eligibleCapacityMinor;
+    eligibleIndivisibleCapacity += group.count * group.capacityMinor;
+    if (smallestEligiblePack === 0n || group.capacityMinor < smallestEligiblePack) {
+      smallestEligiblePack = group.capacityMinor;
+    }
+    if (stockIncrement !== 1n) stockIncrement = quantityGreatestCommonDivisor(stockIncrement, group.capacityMinor);
+    hasCompetingFrozenWeights ||= group.frozenWeightClaims !== undefined;
+  }
   /** No assignment can exceed either total demand or available stock. */
   let fulfillableBound = totalRequested < totalCapacity ? totalRequested : totalCapacity;
   // Whole-only bounds round each row to its stock increment, which would omit a frozen-weight alternative.
@@ -1692,19 +1760,13 @@ function reservationGroupFeasibility(
         smallestEligiblePack,
       });
     }
-    if (requestedByReservation.length > 1) {
-      const componentBound = independentStockComponentBound({
-        requestedByReservation, edgeCapacityByReservation, divisibleCapacityByPosition, indivisibleGroups,
-      });
-      if (componentBound < fulfillableBound) fulfillableBound = componentBound;
-    }
   } else if (hasCompetingFrozenWeights && fulfillableBound > 0n) {
     let prospectiveDemand = 0n;
     let prospectiveWholeDemand = 0n;
     // Loose capacity beyond every allocated edge must share prospective demand with whole draws.
     let prospectiveLooseCapacity = divisibleCapacity;
-    for (const [index, allocations] of allocationsByReservation.entries()) {
-      if (allocations.length > 0) {
+    for (const [index, allocated] of allocatedByReservation.entries()) {
+      if (allocated) {
         prospectiveLooseCapacity -= divisibleCapacityByReservation[index] ?? 0n;
         continue;
       }
@@ -1728,19 +1790,9 @@ function reservationGroupFeasibility(
       decimals, target: fulfillableBound,
     });
   }
-  return {
-    decimals,
-    requestedMinor: totalRequested,
-    fulfillableMinor: maximumReservationAssignmentWithIndivisibleGroups(
-      positions,
-      indivisibleGroups,
-      requestedByReservation,
-      edgeCapacityByReservation,
-      decimals,
-      divisibleCapacity,
-      fulfillableBound
-    ),
-  };
+  return maximumReservationAssignmentWithIndivisibleGroups({
+    graph, divisibleCapacity, fulfillableUpperBound: fulfillableBound, visitAssignmentState,
+  });
 }
 
 /** Bound the extra fulfillment possible when whole draws replace frozen weights. */
@@ -1775,32 +1827,19 @@ function mixedWeightFulfillmentBound(
   return capacityWithoutWholeDraws + wholeGainBudget * bestGain / bestWholeWeight;
 }
 
-/** A connected set of claims that can use the same stock rows. */
+/** Original graph coordinates collected before independent searches are materialized. */
 interface ReservationStockComponent {
-  /** The combined maximum claim demand on the selected axis. */
-  demand: bigint;
-  /** Total divisible stock that can fill gaps for claims in this component. */
-  looseCapacity: bigint;
-  /** The component's eligible whole-package and serial positions. */
+  /** Claim indexes that share positive legal stock edges. */
+  readonly reservationIndices: number[];
+  /** Original position indexes belonging to those claims. */
+  readonly positionIndices: number[];
+  /** Whole groups retained in their existing search order. */
   readonly groups: ReservationIndivisibleGroup[];
 }
 
-/** Eligible claim edges and stock capacities used to find independent slack bounds. */
-interface IndependentStockComponentBoundInput {
-  /** Demand by claim index, including claims with no eligible stock. */
-  readonly requestedByReservation: readonly bigint[];
-  /** The eligible amount for each claim and stock position. */
-  readonly edgeCapacityByReservation: readonly (readonly bigint[])[];
-  /** Loose positions referenced by the eligibility matrix. */
-  readonly divisibleCapacityByPosition: readonly bigint[];
-  /** Whole-stock positions and their legal minimum increments. */
-  readonly indivisibleGroups: readonly ReservationIndivisibleGroup[];
-}
-
-/** Bound each independent claim component with only the stock it can actually use. */
-function independentStockComponentBound({
-  requestedByReservation, edgeCapacityByReservation, divisibleCapacityByPosition, indivisibleGroups,
-}: IndependentStockComponentBoundInput): bigint {
+/** Reuse claim connectivity to separate searches after physical deficit attribution. */
+function independentReservationStockGraphs(graph: ReservationFeasibilityGraph): readonly ReservationFeasibilityGraph[] {
+  const { positions, requestedByReservation, edgeCapacityByReservation, divisibleCapacityByPosition, indivisibleGroups } = graph;
   /** Path-compressed roots connect claims that can draw from the same stock position. */
   const parents = new Map<number, number>();
   /** Return the current component representative of a claim. */
@@ -1811,14 +1850,15 @@ function independentStockComponentBound({
     parents.set(claim, representative);
     return representative;
   }
-
-  /** Reuse the first eligible claim per stock row once the graph is fully connected. */
+  /** Resolve each usable position's component after every eligible edge is connected. */
   const firstClaimByPosition = new Map<number, number>();
-  /** Connect each quantity-bearing row using its smallest eligible edge. */
-  function connect(position: number, minimum: bigint): void {
+  /** Whole, loose and sub-increment frozen bindings all share their row's capacity. */
+  function connect(position: number, minimum: bigint, frozenClaims?: readonly number[]): void {
+    const frozen = frozenClaims === undefined ? undefined : new Set(frozenClaims);
     let first: number | undefined;
     for (const [claim, edges] of edgeCapacityByReservation.entries()) {
-      if ((edges[position] ?? 0n) < minimum) continue;
+      const capacity = edges[position] ?? 0n;
+      if (capacity <= 0n || (capacity < minimum && frozen?.has(claim) !== true)) continue;
       if (first === undefined) {
         first = claim;
         firstClaimByPosition.set(position, claim);
@@ -1832,52 +1872,99 @@ function independentStockComponentBound({
   for (const [position, capacity] of divisibleCapacityByPosition.entries()) {
     if (capacity > 0n) connect(position, 1n);
   }
-  for (const group of indivisibleGroups) connect(group.positionIndex, group.capacityMinor);
-
-  /** Aggregate demand and stock after every shared position has connected its claims. */
+  for (const group of indivisibleGroups) connect(group.positionIndex, group.capacityMinor, group.frozenWeightClaims);
+  /** Collect independent graph coordinates without revisiting projection or reservation state. */
   const components = new Map<number, ReservationStockComponent>();
-  for (const [index, requested] of requestedByReservation.entries()) {
+  for (const [index] of requestedByReservation.entries()) {
     const representative = root(index);
     const component = components.get(representative);
     if (component === undefined) {
-      components.set(representative, { demand: requested, looseCapacity: 0n, groups: [] });
+      components.set(representative, { reservationIndices: [index], positionIndices: [], groups: [] });
     } else {
-      component.demand += requested;
+      component.reservationIndices.push(index);
     }
   }
-  for (const [position, capacity] of divisibleCapacityByPosition.entries()) {
-    if (!(capacity > 0n)) continue;
-    const claim = firstClaimByPosition.get(position);
-    const component = claim === undefined ? undefined : components.get(root(claim));
-    if (component !== undefined) component.looseCapacity += capacity;
+  if (components.size === 1 && firstClaimByPosition.size === positions.length) return [graph];
+  for (const [index] of positions.entries()) {
+    const claim = firstClaimByPosition.get(index);
+    if (claim !== undefined) components.get(root(claim))?.positionIndices.push(index);
   }
   for (const group of indivisibleGroups) {
     const claim = firstClaimByPosition.get(group.positionIndex);
     if (claim !== undefined) components.get(root(claim))?.groups.push(group);
   }
-
-  let result = 0n;
+  /** Only disconnected searches need compact local claim and position coordinates. */
+  const result: ReservationFeasibilityGraph[] = [];
   for (const component of components.values()) {
-    let capacity = component.looseCapacity;
-    let smallest = 0n;
-    let increment = 0n;
-    for (const group of component.groups) {
-      const weight = group.capacityMinor;
-      capacity += weight * group.count;
-      if (component.looseCapacity > 0n) continue;
-      if (smallest === 0n || weight < smallest) smallest = weight;
-      if (increment !== 1n) increment = quantityGreatestCommonDivisor(increment, weight);
+    // A claim without an eligible row contributes its full demand to shortage without search.
+    if (component.positionIndices.length === 0) continue;
+    /** Compact coordinates preserve every frozen binding and whole-group reference. */
+    const localClaim = new Map(component.reservationIndices.map(
+      /** Translate an original claim index to its component coordinate. */
+      (original, local) => [original, local]
+    ));
+    const localPosition = new Map(component.positionIndices.map(
+      /** Translate an original stock position to its component coordinate. */
+      (original, local) => [original, local]
+    ));
+    /** Preserve the measured binding order while replacing original claim indexes. */
+    function remapFrozenClaims(claims: readonly number[]): readonly number[] {
+      const mapped: number[] = [];
+      for (const claim of claims) {
+        const local = localClaim.get(claim);
+        if (local !== undefined) mapped.push(local);
+      }
+      return mapped;
     }
-    const demandBound = component.demand < capacity ? component.demand : capacity;
-    if (component.looseCapacity > 0n) {
-      // A local loose shortage cannot offset the tighter ceiling of another component.
-      result += demandBound;
-      continue;
-    }
-    result += wholeStockFulfillmentBound({
-      indivisibleGroups: component.groups, eligibleIndivisibleCapacity: capacity,
-      demandBound,
-      stockIncrement: increment, smallestEligiblePack: smallest,
+    const localPositions = component.positionIndices.map(
+      /** Every retained position was selected from the prepared graph above. */
+      (index) => {
+        const position = positions[index];
+        if (position === undefined) throw new Error("Reservation component lost a prepared stock position.");
+        return position.frozenWeightClaims === undefined ? position
+          : { ...position, frozenWeightClaims: remapFrozenClaims(position.frozenWeightClaims) };
+      }
+    );
+    const localGroups = component.groups.map(
+      /** Groups and their frozen alternatives use the same local stock and claim coordinates. */
+      (group) => {
+        const positionIndex = localPosition.get(group.positionIndex);
+        if (positionIndex === undefined) throw new Error("Reservation component lost a whole-stock position.");
+        return { ...group, positionIndex, ...(group.frozenWeightClaims === undefined ? {}
+          : { frozenWeightClaims: remapFrozenClaims(group.frozenWeightClaims) }) };
+      }
+    );
+    result.push({
+      positions: localPositions,
+      indivisibleGroups: localGroups,
+      requestedByReservation: component.reservationIndices.map(
+        /** Retain this component's exact claim demand. */
+        (index) => requestedByReservation[index] ?? 0n
+      ),
+      edgeCapacityByReservation: component.reservationIndices.map(
+        /** Each original edge remains exact while unrelated components are omitted. */
+        (claim) => component.positionIndices.map(
+          /** Preserve the prepared legal capacity on this local claim/stock edge. */
+          (position) => edgeCapacityByReservation[claim]?.[position] ?? 0n
+        )
+      ),
+      divisibleCapacityByPosition: component.positionIndices.map(
+        /** Retain each local stock row's prepared loose capacity. */
+        (index) => divisibleCapacityByPosition[index] ?? 0n
+      ),
+      divisibleCapacityByReservation: component.reservationIndices.map(
+        /** Retain the loose capacity reachable by each local claim. */
+        (index) => graph.divisibleCapacityByReservation[index] ?? 0n
+      ),
+      wholeIncrementByReservation: component.reservationIndices.map(
+        /** Retain the common whole-stock increment for each local claim. */
+        (index) => graph.wholeIncrementByReservation[index] ?? 0n
+      ),
+      allocatedByReservation: component.reservationIndices.map(
+        /** Preserve which local claims already carry exact allocations. */
+        (index) => graph.allocatedByReservation[index] ?? false
+      ),
+      decimals: graph.decimals,
     });
   }
   return result;
@@ -2342,16 +2429,19 @@ function reservationAssignmentStateVisitor(): () => void {
   return visitAssignmentState;
 }
 
+/** Existing assignment search with component-local bounds and a shared query budget. */
+interface ReservationAssignmentInput extends ReservationGraphFulfillmentInput {
+  /** Loose capacity available at the terminal continuous flow. */
+  readonly divisibleCapacity: bigint;
+  /** Proven ceiling for this independent component's complete fulfillment. */
+  readonly fulfillableUpperBound: bigint;
+}
+
 /** Assign whole packages and serials exactly, pruning branches that cannot improve the witness. */
-function maximumReservationAssignmentWithIndivisibleGroups(
-  positions: readonly ReservationFeasibilityPosition[],
-  groups: readonly ReservationIndivisibleGroup[],
-  requestedByReservation: readonly bigint[],
-  edgeCapacityByReservation: readonly bigint[][],
-  decimals: number,
-  divisibleCapacity: bigint,
-  fulfillableUpperBound: bigint
-): bigint {
+function maximumReservationAssignmentWithIndivisibleGroups({
+  graph, divisibleCapacity, fulfillableUpperBound, visitAssignmentState,
+}: ReservationAssignmentInput): bigint {
+  const { positions, indivisibleGroups: groups, requestedByReservation, edgeCapacityByReservation, decimals } = graph;
   /** Precompute stock and increments for each suffix of the existing search order. */
   const wholeStockByGroup: ReservationWholeStockBound[] = [];
   let suffixCapacity = 0n;
@@ -2392,7 +2482,6 @@ function maximumReservationAssignmentWithIndivisibleGroups(
   let best = 0n;
   /** Equivalent suffix choices retain the greatest fulfillment already earned by their prefix. */
   const seen = new Map<string, bigint>();
-  const visitAssignmentState = reservationAssignmentStateVisitor();
   /** Yield one branch at a time in the original large-assignment-first order. */
   function* assignGroup({
     groupIndex, remainingDemand, edgeCapacityByReservation: edgeMatrix, assignedMinor,
@@ -2599,7 +2688,9 @@ function maximumBoundedReservationFulfillmentFlow({
   const firstPositionNode = firstWholeNode + reservationCount;
   const sink = firstPositionNode + positions.length;
   const network = new BigIntFlowNetwork();
+  /** Total capacity of legal whole-stock edges for each claim. */
   const wholeCapacityByReservation = new Array<bigint>(reservationCount).fill(0n);
+  /** Claim demand rounded down to its common whole-stock increment. */
   const wholeDemandByReservation = new Array<bigint>(reservationCount).fill(0n);
   for (let reservationIndex = 0; reservationIndex < reservationCount; reservationIndex += 1) {
     const requested = requestedByReservation[reservationIndex] ?? 0n;

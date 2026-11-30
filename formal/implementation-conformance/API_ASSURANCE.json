@@ -3,8 +3,8 @@
     "authorityMethods": 14,
     "callAndConstructSignatures": 632,
     "classMethods": 115,
-    "compilerCallGraphCallables": 5374,
-    "compilerCallGraphEdges": 16610,
+    "compilerCallGraphCallables": 5401,
+    "compilerCallGraphEdges": 16665,
     "compilerCallGraphTestRoots": 62,
     "compilerCallGraphUnresolvedApis": 0,
     "compilerCallGraphWitnessedApis": 632,
@@ -11075,20 +11075,20 @@
               "column": 53,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:5585:<anonymous@134>",
+              "id": "test/scoped-stock-planning.test.ts:5657:<anonymous@135>",
               "kind": "ArrowFunction",
-              "line": 134,
-              "name": "<anonymous@134>",
+              "line": 135,
+              "name": "<anonymous@135>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 92,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:306076:<anonymous@4897>",
+              "id": "test/scoped-stock-planning.test.ts:306148:<anonymous@4898>",
               "kind": "ArrowFunction",
-              "line": 4897,
-              "name": "<anonymous@4897>",
+              "line": 4898,
+              "name": "<anonymous@4898>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -11427,10 +11427,10 @@
               "column": 77,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:100629:<anonymous@1782>",
+              "id": "test/historical-repair.test.ts:101431:<anonymous@1791>",
               "kind": "ArrowFunction",
-              "line": 1782,
-              "name": "<anonymous@1782>",
+              "line": 1791,
+              "name": "<anonymous@1791>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -11721,20 +11721,20 @@
               "column": 53,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:5585:<anonymous@134>",
+              "id": "test/scoped-stock-planning.test.ts:5657:<anonymous@135>",
               "kind": "ArrowFunction",
-              "line": 134,
-              "name": "<anonymous@134>",
+              "line": 135,
+              "name": "<anonymous@135>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 92,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:306076:<anonymous@4897>",
+              "id": "test/scoped-stock-planning.test.ts:306148:<anonymous@4898>",
               "kind": "ArrowFunction",
-              "line": 4897,
-              "name": "<anonymous@4897>",
+              "line": 4898,
+              "name": "<anonymous@4898>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -11843,7 +11843,7 @@
           "path": "src/facade.ts"
         },
         {
-          "occurrences": 4,
+          "occurrences": 5,
           "path": "src/fungibility.ts"
         },
         {
@@ -11891,7 +11891,7 @@
           "path": "src/recorded-movement.ts"
         },
         {
-          "occurrences": 1,
+          "occurrences": 2,
           "path": "src/reservations.ts"
         },
         {
@@ -12209,10 +12209,10 @@
               "column": 96,
               "file": "test/segmented-state.test.ts",
               "hasBody": true,
-              "id": "test/segmented-state.test.ts:20438:<anonymous@434>",
+              "id": "test/segmented-state.test.ts:20548:<anonymous@435>",
               "kind": "ArrowFunction",
-              "line": 434,
-              "name": "<anonymous@434>",
+              "line": 435,
+              "name": "<anonymous@435>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -12366,10 +12366,10 @@
               "column": 96,
               "file": "test/segmented-state.test.ts",
               "hasBody": true,
-              "id": "test/segmented-state.test.ts:20438:<anonymous@434>",
+              "id": "test/segmented-state.test.ts:20548:<anonymous@435>",
               "kind": "ArrowFunction",
-              "line": 434,
-              "name": "<anonymous@434>",
+              "line": 435,
+              "name": "<anonymous@435>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -13735,10 +13735,10 @@
               "column": 76,
               "file": "test/reservations-counts.test.ts",
               "hasBody": true,
-              "id": "test/reservations-counts.test.ts:214286:<anonymous@4329>",
+              "id": "test/reservations-counts.test.ts:216865:<anonymous@4369>",
               "kind": "ArrowFunction",
-              "line": 4329,
-              "name": "<anonymous@4329>",
+              "line": 4369,
+              "name": "<anonymous@4369>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -14210,20 +14210,20 @@
               "column": 53,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:5585:<anonymous@134>",
+              "id": "test/scoped-stock-planning.test.ts:5657:<anonymous@135>",
               "kind": "ArrowFunction",
-              "line": 134,
-              "name": "<anonymous@134>",
+              "line": 135,
+              "name": "<anonymous@135>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 82,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:328088:<anonymous@5227>",
+              "id": "test/scoped-stock-planning.test.ts:328160:<anonymous@5228>",
               "kind": "ArrowFunction",
-              "line": 5227,
-              "name": "<anonymous@5227>",
+              "line": 5228,
+              "name": "<anonymous@5228>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -14713,20 +14713,20 @@
               "column": 53,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:5585:<anonymous@134>",
+              "id": "test/scoped-stock-planning.test.ts:5657:<anonymous@135>",
               "kind": "ArrowFunction",
-              "line": 134,
-              "name": "<anonymous@134>",
+              "line": 135,
+              "name": "<anonymous@135>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 82,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:328088:<anonymous@5227>",
+              "id": "test/scoped-stock-planning.test.ts:328160:<anonymous@5228>",
               "kind": "ArrowFunction",
-              "line": 5227,
-              "name": "<anonymous@5227>",
+              "line": 5228,
+              "name": "<anonymous@5228>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -19083,10 +19083,10 @@
               "column": 75,
               "file": "test/segmented-state.test.ts",
               "hasBody": true,
-              "id": "test/segmented-state.test.ts:50027:<anonymous@1119>",
+              "id": "test/segmented-state.test.ts:50137:<anonymous@1120>",
               "kind": "ArrowFunction",
-              "line": 1119,
-              "name": "<anonymous@1119>",
+              "line": 1120,
+              "name": "<anonymous@1120>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -19240,10 +19240,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:88119:<anonymous@1461>",
+              "id": "test/historical-repair.test.ts:88921:<anonymous@1470>",
               "kind": "ArrowFunction",
-              "line": 1461,
-              "name": "<anonymous@1461>",
+              "line": 1470,
+              "name": "<anonymous@1470>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -19397,10 +19397,10 @@
               "column": 79,
               "file": "test/segmented-state.test.ts",
               "hasBody": true,
-              "id": "test/segmented-state.test.ts:18073:<anonymous@388>",
+              "id": "test/segmented-state.test.ts:18183:<anonymous@389>",
               "kind": "ArrowFunction",
-              "line": 388,
-              "name": "<anonymous@388>",
+              "line": 389,
+              "name": "<anonymous@389>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -19701,10 +19701,10 @@
               "column": 5,
               "file": "test/segmented-state.test.ts",
               "hasBody": true,
-              "id": "test/segmented-state.test.ts:10892:<anonymous@255>",
+              "id": "test/segmented-state.test.ts:11002:<anonymous@256>",
               "kind": "ArrowFunction",
-              "line": 255,
-              "name": "<anonymous@255>",
+              "line": 256,
+              "name": "<anonymous@256>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -19813,7 +19813,7 @@
           "path": "src/facade.ts"
         },
         {
-          "occurrences": 97,
+          "occurrences": 101,
           "path": "src/fungibility.ts"
         },
         {
@@ -19853,7 +19853,7 @@
           "path": "src/recorded-movement.ts"
         },
         {
-          "occurrences": 143,
+          "occurrences": 160,
           "path": "src/reservations.ts"
         },
         {
@@ -19998,10 +19998,10 @@
               "column": 83,
               "file": "test/segmented-state.test.ts",
               "hasBody": true,
-              "id": "test/segmented-state.test.ts:51010:<anonymous@1142>",
+              "id": "test/segmented-state.test.ts:51120:<anonymous@1143>",
               "kind": "ArrowFunction",
-              "line": 1142,
-              "name": "<anonymous@1142>",
+              "line": 1143,
+              "name": "<anonymous@1143>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -20155,10 +20155,10 @@
               "column": 83,
               "file": "test/segmented-state.test.ts",
               "hasBody": true,
-              "id": "test/segmented-state.test.ts:51010:<anonymous@1142>",
+              "id": "test/segmented-state.test.ts:51120:<anonymous@1143>",
               "kind": "ArrowFunction",
-              "line": 1142,
-              "name": "<anonymous@1142>",
+              "line": 1143,
+              "name": "<anonymous@1143>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -20465,10 +20465,10 @@
               "column": 5,
               "file": "test/segmented-state.test.ts",
               "hasBody": true,
-              "id": "test/segmented-state.test.ts:10892:<anonymous@255>",
+              "id": "test/segmented-state.test.ts:11002:<anonymous@256>",
               "kind": "ArrowFunction",
-              "line": 255,
-              "name": "<anonymous@255>",
+              "line": 256,
+              "name": "<anonymous@256>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -20793,10 +20793,10 @@
               "column": 79,
               "file": "test/segmented-state.test.ts",
               "hasBody": true,
-              "id": "test/segmented-state.test.ts:46369:<anonymous@1053>",
+              "id": "test/segmented-state.test.ts:46479:<anonymous@1054>",
               "kind": "ArrowFunction",
-              "line": 1053,
-              "name": "<anonymous@1053>",
+              "line": 1054,
+              "name": "<anonymous@1054>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -20964,10 +20964,10 @@
               "column": 75,
               "file": "test/segmented-state.test.ts",
               "hasBody": true,
-              "id": "test/segmented-state.test.ts:50027:<anonymous@1119>",
+              "id": "test/segmented-state.test.ts:50137:<anonymous@1120>",
               "kind": "ArrowFunction",
-              "line": 1119,
-              "name": "<anonymous@1119>",
+              "line": 1120,
+              "name": "<anonymous@1120>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -21652,10 +21652,10 @@
               "column": 126,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:146535:<anonymous@3002>",
+              "id": "test/historical-repair.test.ts:147337:<anonymous@3011>",
               "kind": "ArrowFunction",
-              "line": 3002,
-              "name": "<anonymous@3002>",
+              "line": 3011,
+              "name": "<anonymous@3011>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -22724,10 +22724,10 @@
               "column": 94,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:81997:<anonymous@1294>",
+              "id": "test/historical-repair.test.ts:82799:<anonymous@1303>",
               "kind": "ArrowFunction",
-              "line": 1294,
-              "name": "<anonymous@1294>",
+              "line": 1303,
+              "name": "<anonymous@1303>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -24051,10 +24051,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:88119:<anonymous@1461>",
+              "id": "test/historical-repair.test.ts:88921:<anonymous@1470>",
               "kind": "ArrowFunction",
-              "line": 1461,
-              "name": "<anonymous@1461>",
+              "line": 1470,
+              "name": "<anonymous@1470>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -25091,10 +25091,10 @@
               "column": 94,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:81997:<anonymous@1294>",
+              "id": "test/historical-repair.test.ts:82799:<anonymous@1303>",
               "kind": "ArrowFunction",
-              "line": 1294,
-              "name": "<anonymous@1294>",
+              "line": 1303,
+              "name": "<anonymous@1303>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -25887,10 +25887,10 @@
               "column": 115,
               "file": "test/fungibility.test.ts",
               "hasBody": true,
-              "id": "test/fungibility.test.ts:17947:<anonymous@403>",
+              "id": "test/fungibility.test.ts:21797:<anonymous@467>",
               "kind": "ArrowFunction",
-              "line": 403,
-              "name": "<anonymous@403>",
+              "line": 467,
+              "name": "<anonymous@467>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -26463,10 +26463,10 @@
               "column": 94,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:81997:<anonymous@1294>",
+              "id": "test/historical-repair.test.ts:82799:<anonymous@1303>",
               "kind": "ArrowFunction",
-              "line": 1294,
-              "name": "<anonymous@1294>",
+              "line": 1303,
+              "name": "<anonymous@1303>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -27228,10 +27228,10 @@
               "column": 126,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:146535:<anonymous@3002>",
+              "id": "test/historical-repair.test.ts:147337:<anonymous@3011>",
               "kind": "ArrowFunction",
-              "line": 3002,
-              "name": "<anonymous@3002>",
+              "line": 3011,
+              "name": "<anonymous@3011>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -27518,10 +27518,10 @@
               "column": 126,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:146535:<anonymous@3002>",
+              "id": "test/historical-repair.test.ts:147337:<anonymous@3011>",
               "kind": "ArrowFunction",
-              "line": 3002,
-              "name": "<anonymous@3002>",
+              "line": 3011,
+              "name": "<anonymous@3011>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -28824,10 +28824,10 @@
               "column": 94,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:81997:<anonymous@1294>",
+              "id": "test/historical-repair.test.ts:82799:<anonymous@1303>",
               "kind": "ArrowFunction",
-              "line": 1294,
-              "name": "<anonymous@1294>",
+              "line": 1303,
+              "name": "<anonymous@1303>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -28975,10 +28975,10 @@
               "column": 126,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:146535:<anonymous@3002>",
+              "id": "test/historical-repair.test.ts:147337:<anonymous@3011>",
               "kind": "ArrowFunction",
-              "line": 3002,
-              "name": "<anonymous@3002>",
+              "line": 3011,
+              "name": "<anonymous@3011>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -30600,20 +30600,20 @@
               "column": 53,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:5585:<anonymous@134>",
+              "id": "test/scoped-stock-planning.test.ts:5657:<anonymous@135>",
               "kind": "ArrowFunction",
-              "line": 134,
-              "name": "<anonymous@134>",
+              "line": 135,
+              "name": "<anonymous@135>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 73,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:302535:<anonymous@4839>",
+              "id": "test/scoped-stock-planning.test.ts:302607:<anonymous@4840>",
               "kind": "ArrowFunction",
-              "line": 4839,
-              "name": "<anonymous@4839>",
+              "line": 4840,
+              "name": "<anonymous@4840>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -34864,10 +34864,10 @@
               "column": 115,
               "file": "test/fungibility.test.ts",
               "hasBody": true,
-              "id": "test/fungibility.test.ts:17947:<anonymous@403>",
+              "id": "test/fungibility.test.ts:21797:<anonymous@467>",
               "kind": "ArrowFunction",
-              "line": 403,
-              "name": "<anonymous@403>",
+              "line": 467,
+              "name": "<anonymous@467>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -36346,10 +36346,10 @@
               "column": 94,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:81997:<anonymous@1294>",
+              "id": "test/historical-repair.test.ts:82799:<anonymous@1303>",
               "kind": "ArrowFunction",
-              "line": 1294,
-              "name": "<anonymous@1294>",
+              "line": 1303,
+              "name": "<anonymous@1303>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -40701,7 +40701,7 @@
           "path": "src/facade.ts"
         },
         {
-          "occurrences": 2,
+          "occurrences": 3,
           "path": "src/fungibility.ts"
         },
         {
@@ -41968,7 +41968,7 @@
           "path": "src/facade.ts"
         },
         {
-          "occurrences": 3,
+          "occurrences": 5,
           "path": "src/fungibility.ts"
         },
         {
@@ -44969,10 +44969,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:88119:<anonymous@1461>",
+              "id": "test/historical-repair.test.ts:88921:<anonymous@1470>",
               "kind": "ArrowFunction",
-              "line": 1461,
-              "name": "<anonymous@1461>",
+              "line": 1470,
+              "name": "<anonymous@1470>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -45281,10 +45281,10 @@
               "column": 115,
               "file": "test/fungibility.test.ts",
               "hasBody": true,
-              "id": "test/fungibility.test.ts:17947:<anonymous@403>",
+              "id": "test/fungibility.test.ts:21797:<anonymous@467>",
               "kind": "ArrowFunction",
-              "line": 403,
-              "name": "<anonymous@403>",
+              "line": 467,
+              "name": "<anonymous@467>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -46483,10 +46483,10 @@
               "column": 115,
               "file": "test/fungibility.test.ts",
               "hasBody": true,
-              "id": "test/fungibility.test.ts:17947:<anonymous@403>",
+              "id": "test/fungibility.test.ts:21797:<anonymous@467>",
               "kind": "ArrowFunction",
-              "line": 403,
-              "name": "<anonymous@403>",
+              "line": 467,
+              "name": "<anonymous@467>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -47241,7 +47241,7 @@
           "path": "src/recorded-movement.ts"
         },
         {
-          "occurrences": 62,
+          "occurrences": 61,
           "path": "src/reservations.ts"
         },
         {
@@ -50376,10 +50376,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:88119:<anonymous@1461>",
+              "id": "test/historical-repair.test.ts:88921:<anonymous@1470>",
               "kind": "ArrowFunction",
-              "line": 1461,
-              "name": "<anonymous@1461>",
+              "line": 1470,
+              "name": "<anonymous@1470>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -53903,10 +53903,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:88119:<anonymous@1461>",
+              "id": "test/historical-repair.test.ts:88921:<anonymous@1470>",
               "kind": "ArrowFunction",
-              "line": 1461,
-              "name": "<anonymous@1461>",
+              "line": 1470,
+              "name": "<anonymous@1470>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -55211,10 +55211,10 @@
               "column": 115,
               "file": "test/fungibility.test.ts",
               "hasBody": true,
-              "id": "test/fungibility.test.ts:17947:<anonymous@403>",
+              "id": "test/fungibility.test.ts:21797:<anonymous@467>",
               "kind": "ArrowFunction",
-              "line": 403,
-              "name": "<anonymous@403>",
+              "line": 467,
+              "name": "<anonymous@467>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -58464,10 +58464,10 @@
               "column": 115,
               "file": "test/fungibility.test.ts",
               "hasBody": true,
-              "id": "test/fungibility.test.ts:17947:<anonymous@403>",
+              "id": "test/fungibility.test.ts:21797:<anonymous@467>",
               "kind": "ArrowFunction",
-              "line": 403,
-              "name": "<anonymous@403>",
+              "line": 467,
+              "name": "<anonymous@467>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -63260,10 +63260,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:88119:<anonymous@1461>",
+              "id": "test/historical-repair.test.ts:88921:<anonymous@1470>",
               "kind": "ArrowFunction",
-              "line": 1461,
-              "name": "<anonymous@1461>",
+              "line": 1470,
+              "name": "<anonymous@1470>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -63413,10 +63413,10 @@
               "column": 115,
               "file": "test/fungibility.test.ts",
               "hasBody": true,
-              "id": "test/fungibility.test.ts:17947:<anonymous@403>",
+              "id": "test/fungibility.test.ts:21797:<anonymous@467>",
               "kind": "ArrowFunction",
-              "line": 403,
-              "name": "<anonymous@403>",
+              "line": 467,
+              "name": "<anonymous@467>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -64012,10 +64012,10 @@
               "column": 115,
               "file": "test/fungibility.test.ts",
               "hasBody": true,
-              "id": "test/fungibility.test.ts:17947:<anonymous@403>",
+              "id": "test/fungibility.test.ts:21797:<anonymous@467>",
               "kind": "ArrowFunction",
-              "line": 403,
-              "name": "<anonymous@403>",
+              "line": 467,
+              "name": "<anonymous@467>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -64895,7 +64895,7 @@
           "path": "src/recorded-movement.ts"
         },
         {
-          "occurrences": 62,
+          "occurrences": 61,
           "path": "src/reservations.ts"
         },
         {
@@ -67601,10 +67601,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:88119:<anonymous@1461>",
+              "id": "test/historical-repair.test.ts:88921:<anonymous@1470>",
               "kind": "ArrowFunction",
-              "line": 1461,
-              "name": "<anonymous@1461>",
+              "line": 1470,
+              "name": "<anonymous@1470>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -68404,10 +68404,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:88119:<anonymous@1461>",
+              "id": "test/historical-repair.test.ts:88921:<anonymous@1470>",
               "kind": "ArrowFunction",
-              "line": 1461,
-              "name": "<anonymous@1461>",
+              "line": 1470,
+              "name": "<anonymous@1470>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -68893,10 +68893,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:88119:<anonymous@1461>",
+              "id": "test/historical-repair.test.ts:88921:<anonymous@1470>",
               "kind": "ArrowFunction",
-              "line": 1461,
-              "name": "<anonymous@1461>",
+              "line": 1470,
+              "name": "<anonymous@1470>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -70149,10 +70149,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:88119:<anonymous@1461>",
+              "id": "test/historical-repair.test.ts:88921:<anonymous@1470>",
               "kind": "ArrowFunction",
-              "line": 1461,
-              "name": "<anonymous@1461>",
+              "line": 1470,
+              "name": "<anonymous@1470>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -72746,20 +72746,20 @@
               "column": 53,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:5585:<anonymous@134>",
+              "id": "test/scoped-stock-planning.test.ts:5657:<anonymous@135>",
               "kind": "ArrowFunction",
-              "line": 134,
-              "name": "<anonymous@134>",
+              "line": 135,
+              "name": "<anonymous@135>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 85,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:83765:<anonymous@1368>",
+              "id": "test/scoped-stock-planning.test.ts:83837:<anonymous@1369>",
               "kind": "ArrowFunction",
-              "line": 1368,
-              "name": "<anonymous@1368>",
+              "line": 1369,
+              "name": "<anonymous@1369>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -77174,10 +77174,10 @@
               "column": 114,
               "file": "test/fungibility.test.ts",
               "hasBody": true,
-              "id": "test/fungibility.test.ts:14883:<anonymous@352>",
+              "id": "test/fungibility.test.ts:18733:<anonymous@416>",
               "kind": "ArrowFunction",
-              "line": 352,
-              "name": "<anonymous@352>",
+              "line": 416,
+              "name": "<anonymous@416>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -77601,7 +77601,7 @@
           "path": "src/facade.ts"
         },
         {
-          "occurrences": 10,
+          "occurrences": 9,
           "path": "src/fungibility.ts"
         },
         {
@@ -82251,7 +82251,7 @@
           "path": "src/read-model.ts"
         },
         {
-          "occurrences": 51,
+          "occurrences": 57,
           "path": "src/reservations.ts"
         },
         {
@@ -82483,7 +82483,7 @@
           "path": "src/reservation-feasibility-limit.ts"
         },
         {
-          "occurrences": 203,
+          "occurrences": 204,
           "path": "src/reservations.ts"
         },
         {
@@ -83583,7 +83583,7 @@
           "path": "src/facade.ts"
         },
         {
-          "occurrences": 32,
+          "occurrences": 33,
           "path": "src/fungibility.ts"
         },
         {
@@ -84653,10 +84653,10 @@
               "column": 81,
               "file": "test/fungibility.test.ts",
               "hasBody": true,
-              "id": "test/fungibility.test.ts:72987:<anonymous@1499>",
+              "id": "test/fungibility.test.ts:76837:<anonymous@1563>",
               "kind": "ArrowFunction",
-              "line": 1499,
-              "name": "<anonymous@1499>",
+              "line": 1563,
+              "name": "<anonymous@1563>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -88164,7 +88164,7 @@
           "path": "src/read-model.ts"
         },
         {
-          "occurrences": 51,
+          "occurrences": 57,
           "path": "src/reservations.ts"
         },
         {
@@ -88394,7 +88394,7 @@
           "path": "src/reservation-feasibility-limit.ts"
         },
         {
-          "occurrences": 203,
+          "occurrences": 204,
           "path": "src/reservations.ts"
         },
         {
@@ -92241,7 +92241,7 @@
           "path": "src/facade.ts"
         },
         {
-          "occurrences": 6,
+          "occurrences": 5,
           "path": "src/reservations.ts"
         }
       ],
@@ -92642,10 +92642,10 @@
               "column": 79,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:69691:<anonymous@1094>",
+              "id": "test/historical-repair.test.ts:70493:<anonymous@1103>",
               "kind": "ArrowFunction",
-              "line": 1094,
-              "name": "<anonymous@1094>",
+              "line": 1103,
+              "name": "<anonymous@1103>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -94123,7 +94123,7 @@
           "path": "src/facade.ts"
         },
         {
-          "occurrences": 10,
+          "occurrences": 9,
           "path": "src/fungibility.ts"
         },
         {
@@ -94568,20 +94568,20 @@
               "column": 53,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:5585:<anonymous@134>",
+              "id": "test/scoped-stock-planning.test.ts:5657:<anonymous@135>",
               "kind": "ArrowFunction",
-              "line": 134,
-              "name": "<anonymous@134>",
+              "line": 135,
+              "name": "<anonymous@135>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 102,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:15993:<anonymous@284>",
+              "id": "test/scoped-stock-planning.test.ts:16065:<anonymous@285>",
               "kind": "ArrowFunction",
-              "line": 284,
-              "name": "<anonymous@284>",
+              "line": 285,
+              "name": "<anonymous@285>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -95725,10 +95725,6 @@
         {
           "occurrences": 1,
           "path": "src/picking.ts"
-        },
-        {
-          "occurrences": 1,
-          "path": "src/reservations.ts"
         },
         {
           "occurrences": 1,
@@ -97884,20 +97880,20 @@
               "column": 53,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:5585:<anonymous@134>",
+              "id": "test/scoped-stock-planning.test.ts:5657:<anonymous@135>",
               "kind": "ArrowFunction",
-              "line": 134,
-              "name": "<anonymous@134>",
+              "line": 135,
+              "name": "<anonymous@135>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 92,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:306076:<anonymous@4897>",
+              "id": "test/scoped-stock-planning.test.ts:306148:<anonymous@4898>",
               "kind": "ArrowFunction",
-              "line": 4897,
-              "name": "<anonymous@4897>",
+              "line": 4898,
+              "name": "<anonymous@4898>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -98224,20 +98220,20 @@
               "column": 53,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:5585:<anonymous@134>",
+              "id": "test/scoped-stock-planning.test.ts:5657:<anonymous@135>",
               "kind": "ArrowFunction",
-              "line": 134,
-              "name": "<anonymous@134>",
+              "line": 135,
+              "name": "<anonymous@135>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 92,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:306076:<anonymous@4897>",
+              "id": "test/scoped-stock-planning.test.ts:306148:<anonymous@4898>",
               "kind": "ArrowFunction",
-              "line": 4897,
-              "name": "<anonymous@4897>",
+              "line": 4898,
+              "name": "<anonymous@4898>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -98346,7 +98342,7 @@
           "path": "src/facade.ts"
         },
         {
-          "occurrences": 4,
+          "occurrences": 5,
           "path": "src/fungibility.ts"
         },
         {
@@ -98394,7 +98390,7 @@
           "path": "src/recorded-movement.ts"
         },
         {
-          "occurrences": 1,
+          "occurrences": 2,
           "path": "src/reservations.ts"
         },
         {
@@ -98710,10 +98706,10 @@
               "column": 96,
               "file": "test/segmented-state.test.ts",
               "hasBody": true,
-              "id": "test/segmented-state.test.ts:20438:<anonymous@434>",
+              "id": "test/segmented-state.test.ts:20548:<anonymous@435>",
               "kind": "ArrowFunction",
-              "line": 434,
-              "name": "<anonymous@434>",
+              "line": 435,
+              "name": "<anonymous@435>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -98866,10 +98862,10 @@
               "column": 96,
               "file": "test/segmented-state.test.ts",
               "hasBody": true,
-              "id": "test/segmented-state.test.ts:20438:<anonymous@434>",
+              "id": "test/segmented-state.test.ts:20548:<anonymous@435>",
               "kind": "ArrowFunction",
-              "line": 434,
-              "name": "<anonymous@434>",
+              "line": 435,
+              "name": "<anonymous@435>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -99644,20 +99640,20 @@
               "column": 53,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:5585:<anonymous@134>",
+              "id": "test/scoped-stock-planning.test.ts:5657:<anonymous@135>",
               "kind": "ArrowFunction",
-              "line": 134,
-              "name": "<anonymous@134>",
+              "line": 135,
+              "name": "<anonymous@135>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 82,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:328088:<anonymous@5227>",
+              "id": "test/scoped-stock-planning.test.ts:328160:<anonymous@5228>",
               "kind": "ArrowFunction",
-              "line": 5227,
-              "name": "<anonymous@5227>",
+              "line": 5228,
+              "name": "<anonymous@5228>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -100144,20 +100140,20 @@
               "column": 53,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:5585:<anonymous@134>",
+              "id": "test/scoped-stock-planning.test.ts:5657:<anonymous@135>",
               "kind": "ArrowFunction",
-              "line": 134,
-              "name": "<anonymous@134>",
+              "line": 135,
+              "name": "<anonymous@135>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 82,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:328088:<anonymous@5227>",
+              "id": "test/scoped-stock-planning.test.ts:328160:<anonymous@5228>",
               "kind": "ArrowFunction",
-              "line": 5227,
-              "name": "<anonymous@5227>",
+              "line": 5228,
+              "name": "<anonymous@5228>",
               "reason": "external-callback-dispatch"
             },
             {

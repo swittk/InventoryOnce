@@ -1236,13 +1236,27 @@ describe("detached and missing stock whereabouts", () => {
     const snapshot = await inventory.read.snapshot();
     const readWorldSpy = vi.spyOn(storage, "readWorld");
     const targetIds = [directId, correctedId, historicalOnly.whereaboutsId];
+    /** Each segment request must stay inside the caller's current cohort selection. */
+    let requestedIds = targetIds;
+    const reader = storage.readPositionSegment();
+    const queryPositions = vi.fn((query: Parameters<typeof reader.queryPositions>[0]) => {
+      expect(query.whereaboutsIds).toBeDefined();
+      expect(query.whereaboutsIds?.length).toBeGreaterThan(0);
+      for (const id of query.whereaboutsIds ?? []) expect(requestedIds).toContain(id);
+      return reader.queryPositions(query);
+    });
+    const capability: InventorySegmentedPositionStorageCapability = storage;
+    const segmentRead = vi.spyOn(capability, "readPositionSegment").mockReturnValue({ ...reader, queryPositions });
 
     const exactCurrent = await inventory.read.whereabouts({ whereaboutsIds: targetIds });
     const exactHistory = await inventory.read.whereaboutsHistory({ whereaboutsIds: targetIds });
+    requestedIds = [historicalOnly.whereaboutsId];
     const exactOmittedHistory = await inventory.read.whereaboutsHistory({
-      whereaboutsIds: [historicalOnly.whereaboutsId],
+      whereaboutsIds: requestedIds,
     });
 
+    expect(queryPositions).toHaveBeenCalled();
+    segmentRead.mockRestore();
     expect(readWorldSpy).not.toHaveBeenCalled();
     expect(exactCurrent).toEqual(snapshot.whereabouts({ whereaboutsIds: targetIds }));
     expect(exactHistory).toEqual(snapshot.whereaboutsHistory({ whereaboutsIds: targetIds }));

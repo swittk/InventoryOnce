@@ -56,12 +56,12 @@ describe("adapter-native standalone topology events", () => {
       const completed = await inventory.placement.move(input);
       const published = await backing.readWorld();
       expect(await inventory.placement.move(input)).toEqual({ ...completed, replayed: true });
-      await expect(inventory.placement.move(changed)).rejects.toThrow();
+      await expect(inventory.placement.move(changed)).rejects.toThrow("changed intent");
       expect(await backing.readWorld()).toEqual(published);
       const reopenedBacking = createInMemoryInventoryDurableStorage({ initialWorld: published });
       const reopened = createTestInventory(canonical ? canonicalForwardingStorage(reopenedBacking) : reopenedBacking);
       expect(await reopened.placement.move(input)).toEqual({ ...completed, replayed: true });
-      await expect(reopened.placement.move(changed)).rejects.toThrow();
+      await expect(reopened.placement.move(changed)).rejects.toThrow("changed intent");
       expect(await reopened.read.placementParent("child")).toBe("destination");
       expect(await reopenedBacking.readWorld()).toEqual(published);
     },

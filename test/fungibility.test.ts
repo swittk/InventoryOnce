@@ -349,6 +349,70 @@ describe("revision-frozen mutual-fungibility catalogue", () => {
 });
 
 describe("derived pool summaries and exact member movements", () => {
+  it.each([false, true].flatMap((canonical) =>
+    ["same-event", "empty", "cargo-remains", "child-remains", "retired-child"].map((contents) => ({ canonical, contents }))))(
+    "checks carrier contents after the complete fungible depletion (canonical=$canonical, contents=$contents)",
+    async ({ canonical, contents }) => {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createInventoryOnce({
+        catalog: fungibilityCatalog("brand-pool-v1"),
+        storage: canonical ? canonicalForwardingStorage(backing) : backing,
+        clock: clockAt(time3),
+      });
+      const carrier = { itemId: "old-brand", placementNodeId: "store", serialId: "carrier-1" };
+      const cargo = { itemId: "new-brand", placementNodeId: "Z-carrier",
+        ...(contents === "retired-child" ? { serialId: "cargo-1" } : {}) };
+      const one = stockAmount("1", "piece");
+      await inventory.stock.receive({ operationId: "carrier-receive", occurredAtEpochMs: time0, to: carrier, amount: one });
+      await inventory.placement.define({
+        operationId: "carrier-define", occurredAtEpochMs: time0, nodeId: "Z-carrier",
+        placementNode: { acceptsPlacement: true, embodiedBy: { itemId: carrier.itemId, serialId: carrier.serialId } },
+      });
+      if (contents !== "empty") {
+        await inventory.stock.receive({ operationId: "cargo-receive", occurredAtEpochMs: time1, to: cargo, amount: one });
+      }
+      if (contents === "child-remains") {
+        await inventory.placement.move({ operationId: "child-place", occurredAtEpochMs: time1, nodeId: "A-child", into: "Z-carrier" });
+      } else if (contents === "retired-child") {
+        await inventory.placement.define({
+          operationId: "child-define", occurredAtEpochMs: time1, nodeId: "A-child",
+          placementNode: { acceptsPlacement: true, embodiedBy: { itemId: cargo.itemId, serialId: "cargo-1" } },
+        });
+      }
+      const reject = contents === "cargo-remains" || contents === "child-remains";
+      const request = {
+        fungibilityRevisionId: "brand-pool-v1",
+        requested: parseQuantity(contents === "empty" || contents === "cargo-remains" ? "1" : "2", "dose-equivalent"),
+        method: InventoryAllocationMethod.Fifo,
+        ...(contents === "cargo-remains" ? { scope: { placementNodeIds: ["store"] } } : {}),
+      };
+      const before = await backing.readWorld();
+      const preview = await inventory.fungibility.plan({
+        ...request, atEpochMs: time2, reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Deplete },
+      });
+      expect(await backing.readWorld()).toEqual(before);
+      expect(preview.shortfall.amountMinor === 0).toBe(!reject);
+      const command = { ...request, operationId: "carrier-scrap", occurredAtEpochMs: time2,
+        reason: "Discard the selected physical stock together." };
+      if (reject) {
+        await expect(inventory.fungibility.scrap(command)).rejects.toThrow("insufficient eligible stock");
+        expect(await backing.readOperation(command.operationId)).toBeUndefined();
+        expect(await backing.readWorld()).toEqual(before);
+        return;
+      }
+      const result = await inventory.fungibility.scrap(command);
+      const after = await backing.readWorld();
+      expect(Object.values(after.projection.positions)).toEqual([]);
+      expect(result.event.stockEffects).toHaveLength(contents === "empty" ? 1 : 2);
+      expect(after.projection.placementNodes["Z-carrier"]?.retiredByEventId).toBe(result.event.eventId);
+      if (contents === "retired-child") {
+        expect(after.projection.placementNodes["A-child"]?.retiredByEventId).toBe(result.event.eventId);
+      }
+      expect(await inventory.fungibility.scrap(command)).toEqual({ ...result, replayed: true });
+      expect(await backing.readWorld()).toEqual(after);
+    },
+  );
+
   it.each([false, true])("keeps a nonempty carrier eligible for transfer and skips it for scrap (canonical=%s)", async (canonical) => {
     for (const contents of ["stock", "child", "empty"] as const) {
       const backing = createInMemoryInventoryDurableStorage();

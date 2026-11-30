@@ -4157,7 +4157,7 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
     ).rejects.toThrow("Inventory reservations cannot all be fulfilled simultaneously");
   });
 
-  it.each(["none", "feasible", "short", "whole-native", "whole-canonical"] as const)("reports unreachable whole-pack slack with %s disjoint claims", async (disjoint) => {
+  it.each(["none", "feasible", "short", "whole-native", "whole-canonical", "frozen-native", "frozen-canonical"] as const)("reports unreachable whole-pack slack with %s disjoint claims", async (disjoint) => {
     const heavyItem = defineInventoryItem({
       itemId: "heavy-slab",
       revisionId: "heavy-slab-v1",
@@ -4216,15 +4216,20 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
         [{ axisId: "weight", quantity: parseQuantity("2", "kg") }],
       ),
     }, heavyItem);
+    const catchWeightPack = defineInventoryPackaging({
+      revisionId: "heavy-slab-catch", itemId: heavyItem.itemId, itemRevisionId: heavyItem.revisionId,
+      packageUnit: unitCode("box"),
+      fixedContents: inventoryMeasurementVector({ axisId: "pieces", quantity: parseQuantity("1", "piece") }),
+    }, heavyItem);
     const catalog = defineInventoryCatalog({
       itemRevisions: [heavyItem],
       activeItemRevisionIds: { [heavyItem.itemId]: heavyItem.revisionId },
-      packagingRevisions: [tenKgPack, fourKgPack, twoKgPack],
+      packagingRevisions: [tenKgPack, fourKgPack, twoKgPack, catchWeightPack],
     });
     const backing = createInMemoryInventoryDurableStorage();
     const inventory = createInventoryOnce({
       catalog,
-      storage: disjoint === "whole-canonical" ? canonicalForwardingStorage(backing) : backing,
+      storage: disjoint.endsWith("canonical") ? canonicalForwardingStorage(backing) : backing,
       clock: { nowEpochMs: () => time3 },
     });
     await inventory.stock.receive({
@@ -4262,10 +4267,38 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
       ]),
     });
     const otherWhole = disjoint === "whole-native" || disjoint === "whole-canonical";
-    const extra = disjoint === "none" ? 0 : otherWhole ? 2 : 1;
-    const otherDemand = disjoint === "short" ? 5 : extra;
+    const frozen = disjoint === "frozen-native" || disjoint === "frozen-canonical";
+    const extra = disjoint === "none" ? 0 : frozen ? 6 : otherWhole ? 2 : 1;
+    const otherDemand = frozen ? 9 : disjoint === "short" ? 5 : extra;
     const otherPosition = { itemId: heavyItem.itemId, placementNodeId: "other-store" };
-    if (otherDemand > 0) {
+    if (frozen) {
+      const boxPosition = { ...otherPosition, lotId: "FROZEN" };
+      const three = parseQuantity("3", "kg");
+      const boxAmount = packageAmount(1, catchWeightPack.revisionId, [{ axisId: "weight", value: "3", unit: "kg" }]);
+      await inventory.stock.receive({ operationId: "frozen-first", occurredAtEpochMs: time0, to: boxPosition, amount: boxAmount });
+      const [row] = await inventory.read.positions({ itemId: heavyItem.itemId, lotIds: ["FROZEN"] });
+      if (row === undefined) throw new Error("Expected the first measured box.");
+      await inventory.reservations.reserve({
+        operationId: "frozen-reserve", reservationId: "frozen-claim", itemRevisionId: heavyItem.revisionId,
+        selector: { itemId: heavyItem.itemId, placementNodeIds: ["other-store"] },
+        requested: three, createdAtEpochMs: time1,
+      });
+      await inventory.reservations.allocate({
+        operationId: "frozen-bind", reservationId: "frozen-claim", occurredAtEpochMs: time1,
+        allocations: [{ position: row.key, quantity: three }],
+      });
+      await inventory.stock.receive({ operationId: "frozen-second", occurredAtEpochMs: time1, to: boxPosition, amount: boxAmount });
+      await inventory.stock.receive({
+        operationId: "frozen-loose", occurredAtEpochMs: time1,
+        to: { ...otherPosition, lotId: "SLAB-LOOSE" },
+        amount: measuredStockAmount("6", "piece", [{ axisId: "weight", value: "6", unit: "kg" }]),
+      });
+      await inventory.reservations.reserve({
+        operationId: "frozen-broad-reserve", reservationId: "frozen-broad", itemRevisionId: heavyItem.revisionId,
+        selector: { itemId: heavyItem.itemId, placementNodeIds: ["other-store"] },
+        requested: parseQuantity("6", "kg"), createdAtEpochMs: time1,
+      });
+    } else if (otherDemand > 0) {
       await inventory.stock.receive({
         operationId: "slab-other-loose", occurredAtEpochMs: time0,
         to: otherWhole ? { ...otherPosition, packagingRevisionId: twoKgPack.revisionId } : otherPosition,
@@ -4303,6 +4336,13 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
       shortage: parseQuantity("0", "kg"),
     });
 
+    if (frozen) {
+      await inventory.stock.issue({
+        operationId: "frozen-loose-loss", occurredAtEpochMs: time2,
+        from: { ...otherPosition, lotId: "SLAB-LOOSE" },
+        amount: measuredStockAmount("6", "piece", [{ axisId: "weight", value: "6", unit: "kg" }]),
+      });
+    }
     // After a count removes the loose stock, only 10 kg and 4 kg whole packs remain; 6 kg unused is unreachable (nearest >= 6 is 8 kg), reporting a 2 kg shortage.
     await inventory.counts.replaceAbsolute({
       countId: "slab-remove-loose-count",
