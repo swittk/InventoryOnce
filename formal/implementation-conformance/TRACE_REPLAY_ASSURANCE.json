@@ -1099,6 +1099,7 @@
         "entrypoint.kernel.emptyInventoryPlacementState",
         "entrypoint.kernel.inventoryPlacementAncestry",
         "entrypoint.kernel.inventoryPlacementNodeIsWithin",
+        "entrypoint.kernel.inventoryPlacementNodesChildrenFirst",
         "entrypoint.kernel.inventoryPlacementParentNodeId",
         "entrypoint.kernel.inventoryPlacementSubtreeNodeIds",
         "entrypoint.kernel.normalizeInventoryPlacementChange",

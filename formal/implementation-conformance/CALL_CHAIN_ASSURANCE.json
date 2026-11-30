@@ -1,10 +1,10 @@
 {
   "counts": {
-    "callables": 5414,
-    "edges": 16721,
-    "publicEntries": 632,
-    "publicEntriesWithTargets": 632,
-    "publicEntriesWithWitnesses": 632,
+    "callables": 5418,
+    "edges": 16731,
+    "publicEntries": 633,
+    "publicEntriesWithTargets": 633,
+    "publicEntriesWithWitnesses": 633,
     "testRoots": 62,
     "unresolvedPublicEntries": 0
   },
@@ -10442,9 +10442,9 @@
           "column": 1,
           "file": "src/projection.ts",
           "hasBody": true,
-          "id": "src/projection.ts:10496:applyInventoryCommittedEvent",
+          "id": "src/projection.ts:10536:applyInventoryCommittedEvent",
           "kind": "FunctionDeclaration",
-          "line": 237,
+          "line": 238,
           "name": "applyInventoryCommittedEvent"
         }
       ],
@@ -10455,9 +10455,9 @@
             "column": 1,
             "file": "src/projection.ts",
             "hasBody": true,
-            "id": "src/projection.ts:10496:applyInventoryCommittedEvent",
+            "id": "src/projection.ts:10536:applyInventoryCommittedEvent",
             "kind": "FunctionDeclaration",
-            "line": 237,
+            "line": 238,
             "name": "applyInventoryCommittedEvent"
           },
           "witness": {
@@ -10495,9 +10495,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:10496:applyInventoryCommittedEvent",
+                "id": "src/projection.ts:10536:applyInventoryCommittedEvent",
                 "kind": "FunctionDeclaration",
-                "line": 237,
+                "line": 238,
                 "name": "applyInventoryCommittedEvent",
                 "reason": "resolved-call"
               }
@@ -10513,9 +10513,9 @@
           "column": 1,
           "file": "src/projection.ts",
           "hasBody": true,
-          "id": "src/projection.ts:11641:applyInventoryCommittedEvents",
+          "id": "src/projection.ts:11681:applyInventoryCommittedEvents",
           "kind": "FunctionDeclaration",
-          "line": 261,
+          "line": 262,
           "name": "applyInventoryCommittedEvents"
         }
       ],
@@ -10526,9 +10526,9 @@
             "column": 1,
             "file": "src/projection.ts",
             "hasBody": true,
-            "id": "src/projection.ts:11641:applyInventoryCommittedEvents",
+            "id": "src/projection.ts:11681:applyInventoryCommittedEvents",
             "kind": "FunctionDeclaration",
-            "line": 261,
+            "line": 262,
             "name": "applyInventoryCommittedEvents"
           },
           "witness": {
@@ -10566,9 +10566,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:11641:applyInventoryCommittedEvents",
+                "id": "src/projection.ts:11681:applyInventoryCommittedEvents",
                 "kind": "FunctionDeclaration",
-                "line": 261,
+                "line": 262,
                 "name": "applyInventoryCommittedEvents",
                 "reason": "resolved-call"
               }
@@ -11729,9 +11729,9 @@
           "column": 1,
           "file": "src/projection.ts",
           "hasBody": true,
-          "id": "src/projection.ts:116718:compareCommittedEventSequence",
+          "id": "src/projection.ts:117931:compareCommittedEventSequence",
           "kind": "FunctionDeclaration",
-          "line": 2727,
+          "line": 2753,
           "name": "compareCommittedEventSequence"
         }
       ],
@@ -11742,9 +11742,9 @@
             "column": 1,
             "file": "src/projection.ts",
             "hasBody": true,
-            "id": "src/projection.ts:116718:compareCommittedEventSequence",
+            "id": "src/projection.ts:117931:compareCommittedEventSequence",
             "kind": "FunctionDeclaration",
-            "line": 2727,
+            "line": 2753,
             "name": "compareCommittedEventSequence"
           },
           "witness": {
@@ -11782,9 +11782,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:105457:projectInventoryEvents",
+                "id": "src/projection.ts:106670:projectInventoryEvents",
                 "kind": "FunctionDeclaration",
-                "line": 2419,
+                "line": 2445,
                 "name": "projectInventoryEvents",
                 "reason": "resolved-call"
               },
@@ -11792,9 +11792,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:107300:inventoryEventsInRecordSequence",
+                "id": "src/projection.ts:108513:inventoryEventsInRecordSequence",
                 "kind": "FunctionDeclaration",
-                "line": 2464,
+                "line": 2490,
                 "name": "inventoryEventsInRecordSequence",
                 "reason": "resolved-call"
               },
@@ -11802,9 +11802,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:116718:compareCommittedEventSequence",
+                "id": "src/projection.ts:117931:compareCommittedEventSequence",
                 "kind": "FunctionDeclaration",
-                "line": 2727,
+                "line": 2753,
                 "name": "compareCommittedEventSequence",
                 "reason": "external-callback-dispatch"
               }
@@ -12096,19 +12096,19 @@
                 "column": 115,
                 "file": "test/fungibility.test.ts",
                 "hasBody": true,
-                "id": "test/fungibility.test.ts:21797:<anonymous@467>",
+                "id": "test/fungibility.test.ts:23481:<anonymous@492>",
                 "kind": "ArrowFunction",
-                "line": 467,
-                "name": "<anonymous@467>",
+                "line": 492,
+                "name": "<anonymous@492>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:16003:planInventoryFungibilityAllocation",
+                "id": "src/fungibility.ts:16043:planInventoryFungibilityAllocation",
                 "kind": "FunctionDeclaration",
-                "line": 375,
+                "line": 376,
                 "name": "planInventoryFungibilityAllocation",
                 "reason": "resolved-call"
               },
@@ -12116,9 +12116,9 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:17632:planInventoryFungibilityAllocationWithHolds",
+                "id": "src/fungibility.ts:17672:planInventoryFungibilityAllocationWithHolds",
                 "kind": "FunctionDeclaration",
-                "line": 407,
+                "line": 408,
                 "name": "planInventoryFungibilityAllocationWithHolds",
                 "reason": "resolved-call"
               },
@@ -16077,9 +16077,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:9208:emptyInventoryProjectionState",
+                "id": "src/projection.ts:9248:emptyInventoryProjectionState",
                 "kind": "FunctionDeclaration",
-                "line": 209,
+                "line": 210,
                 "name": "emptyInventoryProjectionState",
                 "reason": "resolved-call"
               },
@@ -16105,9 +16105,9 @@
           "column": 1,
           "file": "src/projection.ts",
           "hasBody": true,
-          "id": "src/projection.ts:9208:emptyInventoryProjectionState",
+          "id": "src/projection.ts:9248:emptyInventoryProjectionState",
           "kind": "FunctionDeclaration",
-          "line": 209,
+          "line": 210,
           "name": "emptyInventoryProjectionState"
         }
       ],
@@ -16118,9 +16118,9 @@
             "column": 1,
             "file": "src/projection.ts",
             "hasBody": true,
-            "id": "src/projection.ts:9208:emptyInventoryProjectionState",
+            "id": "src/projection.ts:9248:emptyInventoryProjectionState",
             "kind": "FunctionDeclaration",
-            "line": 209,
+            "line": 210,
             "name": "emptyInventoryProjectionState"
           },
           "witness": {
@@ -16158,9 +16158,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:9208:emptyInventoryProjectionState",
+                "id": "src/projection.ts:9248:emptyInventoryProjectionState",
                 "kind": "FunctionDeclaration",
-                "line": 209,
+                "line": 210,
                 "name": "emptyInventoryProjectionState",
                 "reason": "resolved-call"
               }
@@ -16622,9 +16622,9 @@
           "column": 1,
           "file": "src/projection.ts",
           "hasBody": true,
-          "id": "src/projection.ts:107778:findInventoryPositions",
+          "id": "src/projection.ts:108991:findInventoryPositions",
           "kind": "FunctionDeclaration",
-          "line": 2480,
+          "line": 2506,
           "name": "findInventoryPositions"
         }
       ],
@@ -16635,9 +16635,9 @@
             "column": 1,
             "file": "src/projection.ts",
             "hasBody": true,
-            "id": "src/projection.ts:107778:findInventoryPositions",
+            "id": "src/projection.ts:108991:findInventoryPositions",
             "kind": "FunctionDeclaration",
-            "line": 2480,
+            "line": 2506,
             "name": "findInventoryPositions"
           },
           "witness": {
@@ -16675,9 +16675,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:107778:findInventoryPositions",
+                "id": "src/projection.ts:108991:findInventoryPositions",
                 "kind": "FunctionDeclaration",
-                "line": 2480,
+                "line": 2506,
                 "name": "findInventoryPositions",
                 "reason": "resolved-call"
               }
@@ -16888,19 +16888,19 @@
                 "column": 115,
                 "file": "test/fungibility.test.ts",
                 "hasBody": true,
-                "id": "test/fungibility.test.ts:21797:<anonymous@467>",
+                "id": "test/fungibility.test.ts:23481:<anonymous@492>",
                 "kind": "ArrowFunction",
-                "line": 467,
-                "name": "<anonymous@467>",
+                "line": 492,
+                "name": "<anonymous@492>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:16003:planInventoryFungibilityAllocation",
+                "id": "src/fungibility.ts:16043:planInventoryFungibilityAllocation",
                 "kind": "FunctionDeclaration",
-                "line": 375,
+                "line": 376,
                 "name": "planInventoryFungibilityAllocation",
                 "reason": "resolved-call"
               },
@@ -16908,9 +16908,9 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:17632:planInventoryFungibilityAllocationWithHolds",
+                "id": "src/fungibility.ts:17672:planInventoryFungibilityAllocationWithHolds",
                 "kind": "FunctionDeclaration",
-                "line": 407,
+                "line": 408,
                 "name": "planInventoryFungibilityAllocationWithHolds",
                 "reason": "resolved-call"
               },
@@ -18191,9 +18191,9 @@
           "column": 1,
           "file": "src/projection.ts",
           "hasBody": true,
-          "id": "src/projection.ts:107300:inventoryEventsInRecordSequence",
+          "id": "src/projection.ts:108513:inventoryEventsInRecordSequence",
           "kind": "FunctionDeclaration",
-          "line": 2464,
+          "line": 2490,
           "name": "inventoryEventsInRecordSequence"
         }
       ],
@@ -18204,9 +18204,9 @@
             "column": 1,
             "file": "src/projection.ts",
             "hasBody": true,
-            "id": "src/projection.ts:107300:inventoryEventsInRecordSequence",
+            "id": "src/projection.ts:108513:inventoryEventsInRecordSequence",
             "kind": "FunctionDeclaration",
-            "line": 2464,
+            "line": 2490,
             "name": "inventoryEventsInRecordSequence"
           },
           "witness": {
@@ -18244,9 +18244,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:105457:projectInventoryEvents",
+                "id": "src/projection.ts:106670:projectInventoryEvents",
                 "kind": "FunctionDeclaration",
-                "line": 2419,
+                "line": 2445,
                 "name": "projectInventoryEvents",
                 "reason": "resolved-call"
               },
@@ -18254,9 +18254,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:107300:inventoryEventsInRecordSequence",
+                "id": "src/projection.ts:108513:inventoryEventsInRecordSequence",
                 "kind": "FunctionDeclaration",
-                "line": 2464,
+                "line": 2490,
                 "name": "inventoryEventsInRecordSequence",
                 "reason": "resolved-call"
               }
@@ -18272,9 +18272,9 @@
           "column": 1,
           "file": "src/fungibility.ts",
           "hasBody": true,
-          "id": "src/fungibility.ts:5042:inventoryFungibilityScopeIdentity",
+          "id": "src/fungibility.ts:5082:inventoryFungibilityScopeIdentity",
           "kind": "FunctionDeclaration",
-          "line": 149,
+          "line": 150,
           "name": "inventoryFungibilityScopeIdentity"
         }
       ],
@@ -18285,9 +18285,9 @@
             "column": 1,
             "file": "src/fungibility.ts",
             "hasBody": true,
-            "id": "src/fungibility.ts:5042:inventoryFungibilityScopeIdentity",
+            "id": "src/fungibility.ts:5082:inventoryFungibilityScopeIdentity",
             "kind": "FunctionDeclaration",
-            "line": 149,
+            "line": 150,
             "name": "inventoryFungibilityScopeIdentity"
           },
           "witness": {
@@ -18355,9 +18355,9 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:5042:inventoryFungibilityScopeIdentity",
+                "id": "src/fungibility.ts:5082:inventoryFungibilityScopeIdentity",
                 "kind": "FunctionDeclaration",
-                "line": 149,
+                "line": 150,
                 "name": "inventoryFungibilityScopeIdentity",
                 "reason": "resolved-call"
               }
@@ -19568,9 +19568,9 @@
           "column": 1,
           "file": "src/placement.ts",
           "hasBody": true,
-          "id": "src/placement.ts:9518:inventoryPlacementAncestry",
+          "id": "src/placement.ts:11951:inventoryPlacementAncestry",
           "kind": "FunctionDeclaration",
-          "line": 246,
+          "line": 299,
           "name": "inventoryPlacementAncestry"
         }
       ],
@@ -19581,9 +19581,9 @@
             "column": 1,
             "file": "src/placement.ts",
             "hasBody": true,
-            "id": "src/placement.ts:9518:inventoryPlacementAncestry",
+            "id": "src/placement.ts:11951:inventoryPlacementAncestry",
             "kind": "FunctionDeclaration",
-            "line": 246,
+            "line": 299,
             "name": "inventoryPlacementAncestry"
           },
           "witness": {
@@ -19631,9 +19631,9 @@
                 "column": 1,
                 "file": "src/placement.ts",
                 "hasBody": true,
-                "id": "src/placement.ts:9518:inventoryPlacementAncestry",
+                "id": "src/placement.ts:11951:inventoryPlacementAncestry",
                 "kind": "FunctionDeclaration",
-                "line": 246,
+                "line": 299,
                 "name": "inventoryPlacementAncestry",
                 "reason": "resolved-call"
               }
@@ -19821,9 +19821,9 @@
           "column": 1,
           "file": "src/placement.ts",
           "hasBody": true,
-          "id": "src/placement.ts:8705:inventoryPlacementNodeIsWithin",
+          "id": "src/placement.ts:11138:inventoryPlacementNodeIsWithin",
           "kind": "FunctionDeclaration",
-          "line": 222,
+          "line": 275,
           "name": "inventoryPlacementNodeIsWithin"
         }
       ],
@@ -19834,9 +19834,9 @@
             "column": 1,
             "file": "src/placement.ts",
             "hasBody": true,
-            "id": "src/placement.ts:8705:inventoryPlacementNodeIsWithin",
+            "id": "src/placement.ts:11138:inventoryPlacementNodeIsWithin",
             "kind": "FunctionDeclaration",
-            "line": 222,
+            "line": 275,
             "name": "inventoryPlacementNodeIsWithin"
           },
           "witness": {
@@ -19874,9 +19874,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:107778:findInventoryPositions",
+                "id": "src/projection.ts:108991:findInventoryPositions",
                 "kind": "FunctionDeclaration",
-                "line": 2480,
+                "line": 2506,
                 "name": "findInventoryPositions",
                 "reason": "resolved-call"
               },
@@ -19904,14 +19904,115 @@
                 "column": 1,
                 "file": "src/placement.ts",
                 "hasBody": true,
-                "id": "src/placement.ts:8705:inventoryPlacementNodeIsWithin",
+                "id": "src/placement.ts:11138:inventoryPlacementNodeIsWithin",
                 "kind": "FunctionDeclaration",
-                "line": 222,
+                "line": 275,
                 "name": "inventoryPlacementNodeIsWithin",
                 "reason": "resolved-call"
               }
             ],
             "test": "test/projection-index-scale.test.ts"
+          }
+        }
+      ]
+    },
+    "entrypoint.kernel.inventoryPlacementNodesChildrenFirst": {
+      "targets": [
+        {
+          "column": 1,
+          "file": "src/placement.ts",
+          "hasBody": true,
+          "id": "src/placement.ts:9154:inventoryPlacementNodesChildrenFirst",
+          "kind": "FunctionDeclaration",
+          "line": 230,
+          "name": "inventoryPlacementNodesChildrenFirst"
+        }
+      ],
+      "unresolvedTargets": [],
+      "witnesses": [
+        {
+          "target": {
+            "column": 1,
+            "file": "src/placement.ts",
+            "hasBody": true,
+            "id": "src/placement.ts:9154:inventoryPlacementNodesChildrenFirst",
+            "kind": "FunctionDeclaration",
+            "line": 230,
+            "name": "inventoryPlacementNodesChildrenFirst"
+          },
+          "witness": {
+            "chain": [
+              {
+                "column": 1,
+                "file": "test/catalog-publication.test.ts",
+                "hasBody": true,
+                "id": "test-root:test/catalog-publication.test.ts",
+                "kind": "TestRoot",
+                "line": 1,
+                "name": "test/catalog-publication.test.ts"
+              },
+              {
+                "column": 56,
+                "file": "test/catalog-publication.test.ts",
+                "hasBody": true,
+                "id": "test/catalog-publication.test.ts:871:<anonymous@33>",
+                "kind": "ArrowFunction",
+                "line": 33,
+                "name": "<anonymous@33>",
+                "reason": "external-callback-dispatch"
+              },
+              {
+                "column": 96,
+                "file": "test/catalog-publication.test.ts",
+                "hasBody": true,
+                "id": "test/catalog-publication.test.ts:3468:<anonymous@106>",
+                "kind": "ArrowFunction",
+                "line": 106,
+                "name": "<anonymous@106>",
+                "reason": "external-callback-dispatch"
+              },
+              {
+                "column": 1,
+                "file": "src/projection.ts",
+                "hasBody": true,
+                "id": "src/projection.ts:106670:projectInventoryEvents",
+                "kind": "FunctionDeclaration",
+                "line": 2445,
+                "name": "projectInventoryEvents",
+                "reason": "resolved-call"
+              },
+              {
+                "column": 1,
+                "file": "src/projection.ts",
+                "hasBody": true,
+                "id": "src/projection.ts:17858:applyInventoryCommittedEventInternal",
+                "kind": "FunctionDeclaration",
+                "line": 412,
+                "name": "applyInventoryCommittedEventInternal",
+                "reason": "resolved-call"
+              },
+              {
+                "column": 1,
+                "file": "src/projection.ts",
+                "hasBody": true,
+                "id": "src/projection.ts:62431:reconcileInventoryPlacementEmbodiments",
+                "kind": "FunctionDeclaration",
+                "line": 1497,
+                "name": "reconcileInventoryPlacementEmbodiments",
+                "reason": "resolved-call"
+              },
+              {
+                "column": 1,
+                "file": "src/placement.ts",
+                "hasBody": true,
+                "id": "src/placement.ts:9154:inventoryPlacementNodesChildrenFirst",
+                "kind": "FunctionDeclaration",
+                "line": 230,
+                "name": "inventoryPlacementNodesChildrenFirst",
+                "reason": "resolved-call"
+              }
+            ],
+            "test": "test/catalog-publication.test.ts"
           }
         }
       ]
@@ -20013,9 +20114,9 @@
           "column": 1,
           "file": "src/placement.ts",
           "hasBody": true,
-          "id": "src/placement.ts:10271:inventoryPlacementSubtreeNodeIds",
+          "id": "src/placement.ts:12704:inventoryPlacementSubtreeNodeIds",
           "kind": "FunctionDeclaration",
-          "line": 269,
+          "line": 322,
           "name": "inventoryPlacementSubtreeNodeIds"
         }
       ],
@@ -20026,9 +20127,9 @@
             "column": 1,
             "file": "src/placement.ts",
             "hasBody": true,
-            "id": "src/placement.ts:10271:inventoryPlacementSubtreeNodeIds",
+            "id": "src/placement.ts:12704:inventoryPlacementSubtreeNodeIds",
             "kind": "FunctionDeclaration",
-            "line": 269,
+            "line": 322,
             "name": "inventoryPlacementSubtreeNodeIds"
           },
           "witness": {
@@ -20066,9 +20167,9 @@
                 "column": 1,
                 "file": "src/placement.ts",
                 "hasBody": true,
-                "id": "src/placement.ts:10271:inventoryPlacementSubtreeNodeIds",
+                "id": "src/placement.ts:12704:inventoryPlacementSubtreeNodeIds",
                 "kind": "FunctionDeclaration",
-                "line": 269,
+                "line": 322,
                 "name": "inventoryPlacementSubtreeNodeIds",
                 "reason": "resolved-call"
               }
@@ -20815,9 +20916,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:107778:findInventoryPositions",
+                "id": "src/projection.ts:108991:findInventoryPositions",
                 "kind": "FunctionDeclaration",
-                "line": 2480,
+                "line": 2506,
                 "name": "findInventoryPositions",
                 "reason": "resolved-call"
               },
@@ -22332,9 +22433,9 @@
           "column": 1,
           "file": "src/fungibility.ts",
           "hasBody": true,
-          "id": "src/fungibility.ts:4603:normalizeInventoryFungibilityScope",
+          "id": "src/fungibility.ts:4643:normalizeInventoryFungibilityScope",
           "kind": "FunctionDeclaration",
-          "line": 135,
+          "line": 136,
           "name": "normalizeInventoryFungibilityScope"
         }
       ],
@@ -22345,9 +22446,9 @@
             "column": 1,
             "file": "src/fungibility.ts",
             "hasBody": true,
-            "id": "src/fungibility.ts:4603:normalizeInventoryFungibilityScope",
+            "id": "src/fungibility.ts:4643:normalizeInventoryFungibilityScope",
             "kind": "FunctionDeclaration",
-            "line": 135,
+            "line": 136,
             "name": "normalizeInventoryFungibilityScope"
           },
           "witness": {
@@ -22375,19 +22476,19 @@
                 "column": 115,
                 "file": "test/fungibility.test.ts",
                 "hasBody": true,
-                "id": "test/fungibility.test.ts:21797:<anonymous@467>",
+                "id": "test/fungibility.test.ts:23481:<anonymous@492>",
                 "kind": "ArrowFunction",
-                "line": 467,
-                "name": "<anonymous@467>",
+                "line": 492,
+                "name": "<anonymous@492>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:16003:planInventoryFungibilityAllocation",
+                "id": "src/fungibility.ts:16043:planInventoryFungibilityAllocation",
                 "kind": "FunctionDeclaration",
-                "line": 375,
+                "line": 376,
                 "name": "planInventoryFungibilityAllocation",
                 "reason": "resolved-call"
               },
@@ -22395,9 +22496,9 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:17632:planInventoryFungibilityAllocationWithHolds",
+                "id": "src/fungibility.ts:17672:planInventoryFungibilityAllocationWithHolds",
                 "kind": "FunctionDeclaration",
-                "line": 407,
+                "line": 408,
                 "name": "planInventoryFungibilityAllocationWithHolds",
                 "reason": "resolved-call"
               },
@@ -22405,9 +22506,9 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:4603:normalizeInventoryFungibilityScope",
+                "id": "src/fungibility.ts:4643:normalizeInventoryFungibilityScope",
                 "kind": "FunctionDeclaration",
-                "line": 135,
+                "line": 136,
                 "name": "normalizeInventoryFungibilityScope",
                 "reason": "resolved-call"
               }
@@ -22900,9 +23001,9 @@
           "column": 1,
           "file": "src/fungibility.ts",
           "hasBody": true,
-          "id": "src/fungibility.ts:16003:planInventoryFungibilityAllocation",
+          "id": "src/fungibility.ts:16043:planInventoryFungibilityAllocation",
           "kind": "FunctionDeclaration",
-          "line": 375,
+          "line": 376,
           "name": "planInventoryFungibilityAllocation"
         }
       ],
@@ -22913,9 +23014,9 @@
             "column": 1,
             "file": "src/fungibility.ts",
             "hasBody": true,
-            "id": "src/fungibility.ts:16003:planInventoryFungibilityAllocation",
+            "id": "src/fungibility.ts:16043:planInventoryFungibilityAllocation",
             "kind": "FunctionDeclaration",
-            "line": 375,
+            "line": 376,
             "name": "planInventoryFungibilityAllocation"
           },
           "witness": {
@@ -22943,19 +23044,19 @@
                 "column": 115,
                 "file": "test/fungibility.test.ts",
                 "hasBody": true,
-                "id": "test/fungibility.test.ts:21797:<anonymous@467>",
+                "id": "test/fungibility.test.ts:23481:<anonymous@492>",
                 "kind": "ArrowFunction",
-                "line": 467,
-                "name": "<anonymous@467>",
+                "line": 492,
+                "name": "<anonymous@492>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:16003:planInventoryFungibilityAllocation",
+                "id": "src/fungibility.ts:16043:planInventoryFungibilityAllocation",
                 "kind": "FunctionDeclaration",
-                "line": 375,
+                "line": 376,
                 "name": "planInventoryFungibilityAllocation",
                 "reason": "resolved-call"
               }
@@ -23133,9 +23234,9 @@
           "column": 1,
           "file": "src/projection.ts",
           "hasBody": true,
-          "id": "src/projection.ts:105457:projectInventoryEvents",
+          "id": "src/projection.ts:106670:projectInventoryEvents",
           "kind": "FunctionDeclaration",
-          "line": 2419,
+          "line": 2445,
           "name": "projectInventoryEvents"
         }
       ],
@@ -23146,9 +23247,9 @@
             "column": 1,
             "file": "src/projection.ts",
             "hasBody": true,
-            "id": "src/projection.ts:105457:projectInventoryEvents",
+            "id": "src/projection.ts:106670:projectInventoryEvents",
             "kind": "FunctionDeclaration",
-            "line": 2419,
+            "line": 2445,
             "name": "projectInventoryEvents"
           },
           "witness": {
@@ -23186,9 +23287,9 @@
                 "column": 1,
                 "file": "src/projection.ts",
                 "hasBody": true,
-                "id": "src/projection.ts:105457:projectInventoryEvents",
+                "id": "src/projection.ts:106670:projectInventoryEvents",
                 "kind": "FunctionDeclaration",
-                "line": 2419,
+                "line": 2445,
                 "name": "projectInventoryEvents",
                 "reason": "resolved-call"
               }
@@ -24613,9 +24714,9 @@
           "column": 1,
           "file": "src/fungibility.ts",
           "hasBody": true,
-          "id": "src/fungibility.ts:7813:summarizeInventoryFungibility",
+          "id": "src/fungibility.ts:7853:summarizeInventoryFungibility",
           "kind": "FunctionDeclaration",
-          "line": 206,
+          "line": 207,
           "name": "summarizeInventoryFungibility"
         }
       ],
@@ -24626,9 +24727,9 @@
             "column": 1,
             "file": "src/fungibility.ts",
             "hasBody": true,
-            "id": "src/fungibility.ts:7813:summarizeInventoryFungibility",
+            "id": "src/fungibility.ts:7853:summarizeInventoryFungibility",
             "kind": "FunctionDeclaration",
-            "line": 206,
+            "line": 207,
             "name": "summarizeInventoryFungibility"
           },
           "witness": {
@@ -24686,9 +24787,9 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:7813:summarizeInventoryFungibility",
+                "id": "src/fungibility.ts:7853:summarizeInventoryFungibility",
                 "kind": "FunctionDeclaration",
-                "line": 206,
+                "line": 207,
                 "name": "summarizeInventoryFungibility",
                 "reason": "resolved-call"
               }
@@ -27382,19 +27483,19 @@
                 "column": 115,
                 "file": "test/fungibility.test.ts",
                 "hasBody": true,
-                "id": "test/fungibility.test.ts:21797:<anonymous@467>",
+                "id": "test/fungibility.test.ts:23481:<anonymous@492>",
                 "kind": "ArrowFunction",
-                "line": 467,
-                "name": "<anonymous@467>",
+                "line": 492,
+                "name": "<anonymous@492>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:16003:planInventoryFungibilityAllocation",
+                "id": "src/fungibility.ts:16043:planInventoryFungibilityAllocation",
                 "kind": "FunctionDeclaration",
-                "line": 375,
+                "line": 376,
                 "name": "planInventoryFungibilityAllocation",
                 "reason": "resolved-call"
               },
@@ -27402,9 +27503,9 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:17632:planInventoryFungibilityAllocationWithHolds",
+                "id": "src/fungibility.ts:17672:planInventoryFungibilityAllocationWithHolds",
                 "kind": "FunctionDeclaration",
-                "line": 407,
+                "line": 408,
                 "name": "planInventoryFungibilityAllocationWithHolds",
                 "reason": "resolved-call"
               },
@@ -29106,19 +29207,19 @@
                 "column": 115,
                 "file": "test/fungibility.test.ts",
                 "hasBody": true,
-                "id": "test/fungibility.test.ts:21797:<anonymous@467>",
+                "id": "test/fungibility.test.ts:23481:<anonymous@492>",
                 "kind": "ArrowFunction",
-                "line": 467,
-                "name": "<anonymous@467>",
+                "line": 492,
+                "name": "<anonymous@492>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:16003:planInventoryFungibilityAllocation",
+                "id": "src/fungibility.ts:16043:planInventoryFungibilityAllocation",
                 "kind": "FunctionDeclaration",
-                "line": 375,
+                "line": 376,
                 "name": "planInventoryFungibilityAllocation",
                 "reason": "resolved-call"
               },
@@ -29126,9 +29227,9 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:17632:planInventoryFungibilityAllocationWithHolds",
+                "id": "src/fungibility.ts:17672:planInventoryFungibilityAllocationWithHolds",
                 "kind": "FunctionDeclaration",
-                "line": 407,
+                "line": 408,
                 "name": "planInventoryFungibilityAllocationWithHolds",
                 "reason": "resolved-call"
               },
@@ -29630,9 +29731,9 @@
           "column": 1,
           "file": "src/fungibility.ts",
           "hasBody": true,
-          "id": "src/fungibility.ts:5042:inventoryFungibilityScopeIdentity",
+          "id": "src/fungibility.ts:5082:inventoryFungibilityScopeIdentity",
           "kind": "FunctionDeclaration",
-          "line": 149,
+          "line": 150,
           "name": "inventoryFungibilityScopeIdentity"
         }
       ],
@@ -29643,9 +29744,9 @@
             "column": 1,
             "file": "src/fungibility.ts",
             "hasBody": true,
-            "id": "src/fungibility.ts:5042:inventoryFungibilityScopeIdentity",
+            "id": "src/fungibility.ts:5082:inventoryFungibilityScopeIdentity",
             "kind": "FunctionDeclaration",
-            "line": 149,
+            "line": 150,
             "name": "inventoryFungibilityScopeIdentity"
           },
           "witness": {
@@ -29713,9 +29814,9 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:5042:inventoryFungibilityScopeIdentity",
+                "id": "src/fungibility.ts:5082:inventoryFungibilityScopeIdentity",
                 "kind": "FunctionDeclaration",
-                "line": 149,
+                "line": 150,
                 "name": "inventoryFungibilityScopeIdentity",
                 "reason": "resolved-call"
               }
@@ -31635,9 +31736,9 @@
           "column": 1,
           "file": "src/fungibility.ts",
           "hasBody": true,
-          "id": "src/fungibility.ts:4603:normalizeInventoryFungibilityScope",
+          "id": "src/fungibility.ts:4643:normalizeInventoryFungibilityScope",
           "kind": "FunctionDeclaration",
-          "line": 135,
+          "line": 136,
           "name": "normalizeInventoryFungibilityScope"
         }
       ],
@@ -31648,9 +31749,9 @@
             "column": 1,
             "file": "src/fungibility.ts",
             "hasBody": true,
-            "id": "src/fungibility.ts:4603:normalizeInventoryFungibilityScope",
+            "id": "src/fungibility.ts:4643:normalizeInventoryFungibilityScope",
             "kind": "FunctionDeclaration",
-            "line": 135,
+            "line": 136,
             "name": "normalizeInventoryFungibilityScope"
           },
           "witness": {
@@ -31678,19 +31779,19 @@
                 "column": 115,
                 "file": "test/fungibility.test.ts",
                 "hasBody": true,
-                "id": "test/fungibility.test.ts:21797:<anonymous@467>",
+                "id": "test/fungibility.test.ts:23481:<anonymous@492>",
                 "kind": "ArrowFunction",
-                "line": 467,
-                "name": "<anonymous@467>",
+                "line": 492,
+                "name": "<anonymous@492>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:16003:planInventoryFungibilityAllocation",
+                "id": "src/fungibility.ts:16043:planInventoryFungibilityAllocation",
                 "kind": "FunctionDeclaration",
-                "line": 375,
+                "line": 376,
                 "name": "planInventoryFungibilityAllocation",
                 "reason": "resolved-call"
               },
@@ -31698,9 +31799,9 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:17632:planInventoryFungibilityAllocationWithHolds",
+                "id": "src/fungibility.ts:17672:planInventoryFungibilityAllocationWithHolds",
                 "kind": "FunctionDeclaration",
-                "line": 407,
+                "line": 408,
                 "name": "planInventoryFungibilityAllocationWithHolds",
                 "reason": "resolved-call"
               },
@@ -31708,9 +31809,9 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:4603:normalizeInventoryFungibilityScope",
+                "id": "src/fungibility.ts:4643:normalizeInventoryFungibilityScope",
                 "kind": "FunctionDeclaration",
-                "line": 135,
+                "line": 136,
                 "name": "normalizeInventoryFungibilityScope",
                 "reason": "resolved-call"
               }
@@ -31919,9 +32020,9 @@
           "column": 1,
           "file": "src/fungibility.ts",
           "hasBody": true,
-          "id": "src/fungibility.ts:16003:planInventoryFungibilityAllocation",
+          "id": "src/fungibility.ts:16043:planInventoryFungibilityAllocation",
           "kind": "FunctionDeclaration",
-          "line": 375,
+          "line": 376,
           "name": "planInventoryFungibilityAllocation"
         }
       ],
@@ -31932,9 +32033,9 @@
             "column": 1,
             "file": "src/fungibility.ts",
             "hasBody": true,
-            "id": "src/fungibility.ts:16003:planInventoryFungibilityAllocation",
+            "id": "src/fungibility.ts:16043:planInventoryFungibilityAllocation",
             "kind": "FunctionDeclaration",
-            "line": 375,
+            "line": 376,
             "name": "planInventoryFungibilityAllocation"
           },
           "witness": {
@@ -31962,19 +32063,19 @@
                 "column": 115,
                 "file": "test/fungibility.test.ts",
                 "hasBody": true,
-                "id": "test/fungibility.test.ts:21797:<anonymous@467>",
+                "id": "test/fungibility.test.ts:23481:<anonymous@492>",
                 "kind": "ArrowFunction",
-                "line": 467,
-                "name": "<anonymous@467>",
+                "line": 492,
+                "name": "<anonymous@492>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:16003:planInventoryFungibilityAllocation",
+                "id": "src/fungibility.ts:16043:planInventoryFungibilityAllocation",
                 "kind": "FunctionDeclaration",
-                "line": 375,
+                "line": 376,
                 "name": "planInventoryFungibilityAllocation",
                 "reason": "resolved-call"
               }
@@ -33470,9 +33571,9 @@
           "column": 1,
           "file": "src/fungibility.ts",
           "hasBody": true,
-          "id": "src/fungibility.ts:7813:summarizeInventoryFungibility",
+          "id": "src/fungibility.ts:7853:summarizeInventoryFungibility",
           "kind": "FunctionDeclaration",
-          "line": 206,
+          "line": 207,
           "name": "summarizeInventoryFungibility"
         }
       ],
@@ -33483,9 +33584,9 @@
             "column": 1,
             "file": "src/fungibility.ts",
             "hasBody": true,
-            "id": "src/fungibility.ts:7813:summarizeInventoryFungibility",
+            "id": "src/fungibility.ts:7853:summarizeInventoryFungibility",
             "kind": "FunctionDeclaration",
-            "line": 206,
+            "line": 207,
             "name": "summarizeInventoryFungibility"
           },
           "witness": {
@@ -33543,9 +33644,9 @@
                 "column": 1,
                 "file": "src/fungibility.ts",
                 "hasBody": true,
-                "id": "src/fungibility.ts:7813:summarizeInventoryFungibility",
+                "id": "src/fungibility.ts:7853:summarizeInventoryFungibility",
                 "kind": "FunctionDeclaration",
-                "line": 206,
+                "line": 207,
                 "name": "summarizeInventoryFungibility",
                 "reason": "resolved-call"
               }
@@ -38546,10 +38647,10 @@
                 "column": 114,
                 "file": "test/fungibility.test.ts",
                 "hasBody": true,
-                "id": "test/fungibility.test.ts:18733:<anonymous@416>",
+                "id": "test/fungibility.test.ts:20417:<anonymous@441>",
                 "kind": "ArrowFunction",
-                "line": 416,
-                "name": "<anonymous@416>",
+                "line": 441,
+                "name": "<anonymous@441>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -41767,10 +41868,10 @@
                 "column": 81,
                 "file": "test/fungibility.test.ts",
                 "hasBody": true,
-                "id": "test/fungibility.test.ts:76837:<anonymous@1563>",
+                "id": "test/fungibility.test.ts:78521:<anonymous@1588>",
                 "kind": "ArrowFunction",
-                "line": 1563,
-                "name": "<anonymous@1563>",
+                "line": 1588,
+                "name": "<anonymous@1588>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -49303,5 +49404,5 @@
     }
   },
   "schemaVersion": 1,
-  "surfaceSha256": "fe45ceca78983ca0b795143c4d64ed89155dc6049ee9cabd14a7915540701187"
+  "surfaceSha256": "8696f40121699882af89a66fd8361929f01d19e20a44f6328799a3a3499d54e7"
 }

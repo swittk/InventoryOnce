@@ -4,7 +4,7 @@ This file is generated from the exact TypeScript surface plus the checked API, f
 
 Use the repository `.nvmrc` when one exists; otherwise run the assurance command with a Node version permitted by `package.json#engines`. Edit only checked source/manifests, run `pnpm assurance:generate` when generated evidence must change, then run `pnpm assurance --write-report`.
 
-Surface SHA-256: `fe45ceca78983ca0b795143c4d64ed89155dc6049ee9cabd14a7915540701187`
+Surface SHA-256: `8696f40121699882af89a66fd8361929f01d19e20a44f6328799a3a3499d54e7`
 
 ## Mechanically covered surface
 
@@ -15,10 +15,10 @@ Surface SHA-256: `fe45ceca78983ca0b795143c4d64ed89155dc6049ee9cabd14a79155407011
 - Root callable exports: 102
 - Storage callable exports: 38
 - Migration callable exports: 15
-- Kernel callable exports: 194
-- Reachable public data types: 486
-- Classified public fields: 2897
-- Input-reachable fields: 2389
+- Kernel callable exports: 195
+- Reachable public data types: 487
+- Classified public fields: 2899
+- Input-reachable fields: 2391
 - Output-reachable fields: 1156
 - Callback-argument-reachable fields: 428
 - Callback-result-reachable fields: 453
@@ -26,9 +26,9 @@ Surface SHA-256: `fe45ceca78983ca0b795143c4d64ed89155dc6049ee9cabd14a79155407011
 - Optional fields: 1160
 - Explicit undefined-union fields: 11
 - Explicit nullable fields: 9
-- Public call/construct overload signatures: 632
+- Public call/construct overload signatures: 633
 - Directly executed public APIs: 276
-- Public APIs exercised through tested internal call chains: 352
+- Public APIs exercised through tested internal call chains: 353
 - Explicit-gap public APIs: 4
 - Unreferenced public APIs: 0
 - Explicit recursive type edges: 5
@@ -63,7 +63,7 @@ Any added/removed method, callable export, class method, type field, field type,
 | migration-publication | 3 | CatalogPublication, InventoryOperation, PublishedHeadCAS, RepairLiveness, PlacementGraph, TraceabilityGraph, SnapshotSupersededWorkflow | covered | GAP-LEGACY-SOURCE-INTERPRETATION, GAP-DB-IMPLEMENTATION-UNBOUNDED |
 | operation-result-helper | 11 | InventoryOperation, PublishedHeadCAS | covered | — |
 | packaging-reclassification | 4 | PackagingIdentity, ReclassificationConservation, DualMeasure, InventoryOperation | covered | — |
-| placement-command | 18 | PlacementGraph, ResourceDimensions, UseByReservation, CorrectionHistory, InventoryOperation | covered | — |
+| placement-command | 19 | PlacementGraph, ResourceDimensions, UseByReservation, CorrectionHistory, InventoryOperation | covered | — |
 | pure-exact-value | 90 | DualMeasure, PackagingIdentity | covered | — |
 | read-current | 39 | PublishedHeadCAS, ResourceDimensions, PlacementGraph, UseByReservation, ReservationScope, CollectionView, FungibilityPool, CorrectionHistory | covered | — |
 | read-history | 18 | HistoricalRepair, CorrectionHistory, PublishedHeadCAS | covered | — |
@@ -86,9 +86,9 @@ Any added/removed method, callable export, class method, type field, field type,
 
 | Classification | Fields |
 |---|---:|
-| abstract-semantic | 1416 |
+| abstract-semantic | 1417 |
 | application decoration | 13 |
-| identity/retry-semantic | 856 |
+| identity/retry-semantic | 857 |
 | observational/audit-only | 595 |
 | unsupported/unmodelled | 17 |
 

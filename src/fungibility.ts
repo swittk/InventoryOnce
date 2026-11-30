@@ -57,6 +57,7 @@ import {
 import {
   applyInventoryPlacementChanges,
   inventoryPlacementAncestry,
+  inventoryPlacementNodesChildrenFirst,
   inventoryPlacementParentNodeId,
   inventoryPlacementSubtreeNodeIds,
   type InventoryPlacementChange,
@@ -1107,9 +1108,11 @@ function fungibilityAllocationFitsProjection({
     : applyFungibilityCarrierPlacementTrial({
       projection: world.projection, placement: world.projection.placement, changes: carrierChanges,
     });
-  // Match the reducer's deterministic embodiment order, including a selected child retiring before its parent.
-  depletedCarrierNodeIds.sort(compareInventoryIdentityText);
-  for (const nodeId of depletedCarrierNodeIds) {
+  // Match the reducer's selected child-before-parent order after all stock debits.
+  for (const nodeId of inventoryPlacementNodesChildrenFirst({
+    state: placement,
+    nodeIds: depletedCarrierNodeIds,
+  })) {
     if (inventoryPlacementHasContents(placement, positionIdsByPlacementNodeId, nodeId)) return "physical-rejection";
     const fromParentNodeId = inventoryPlacementParentNodeId(placement, nodeId);
     if (fromParentNodeId !== undefined) {

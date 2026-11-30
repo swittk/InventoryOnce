@@ -2742,3 +2742,12 @@ Moving a retained anchored transfer ahead of a later conflict also retains ordin
 Reject-policy previews classify newly exposed shortage using exact working totals before any public quantity narrowing. A rejected wide peak now returns the same negative-stock conflict as an ordinary peak. Accepted public evidence still uses the existing quantity representation. The replay insertion owner also reuses its existing maximum occurrence to skip a prefix scan only when no entry can be later than the assertion.
 
 The existing forward-funding fixture now includes the opposing unanchored shortage, and transfer controls cover a later destination receipt, its absence, and funding after the retained transfer's anchor on both storage routes. The count-path probe verifies both counters on a small real count before applying its existing deep-case bounds. The identity-only lot oracle now requires the complete empty definition. Development controls pass after correcting the new transfer fixture to use the public destination-placement field; full frozen qualification follows.
+
+
+## 2026-11-30 — Order carrier lifecycle consequences by placement
+
+Complete depletion of nested selected carriers must not depend on their node IDs. One internal placement helper now orders selected children before selected parents for both fungibility trials and committed embodiment reconciliation. It visits only selected direct-parent edges after one identity sort. Remaining unselected cargo or children still prevent retirement, and the allocation search bounds are unchanged.
+
+The same lifecycle investigation confirmed that an exact correction restoring both parent and child was refused before the existing restoration authority could run. Authorized positive embodiments now become active after final stock balances and serial indexes are derived, before stock-placement admission and retirement. The existing retirement-event, superseding-correction, and historical-omission checks move intact into that phase; no broader correction exemption or second balance projection is introduced.
+
+Existing native and canonical carrier controls now use parent-first identities and verify exact restoration and retry alongside retirement. The focused lifecycle selection passed all 13 existing cases, with source and test types also passing. Full source, formal, package, and installed-artifact qualification follows this development result.

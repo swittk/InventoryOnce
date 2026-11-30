@@ -48,6 +48,7 @@ import {
 import {
   applyInventoryPlacementChanges,
   emptyInventoryPlacementState,
+  inventoryPlacementNodesChildrenFirst,
   inventoryPlacementParentNodeId,
   type InventoryPlacementChange,
   type InventoryPlacementState,
@@ -997,9 +998,6 @@ function applyInventoryCommittedEventInternal(
         touchedEmbodiedNodeIds.add(embodiedNodeId);
       }
     }
-    if (effect.position.placementNodeId !== undefined) {
-      assertInventoryStockPlacementAcceptsStock(placementNodes, effect.position.placementNodeId);
-    }
     const identity = inventoryStockPositionIdentity(effect.position);
     const earlier = positions[identity];
     const current =
@@ -1176,6 +1174,20 @@ function applyInventoryCommittedEventInternal(
     touchedPositionIdsBySerialIdentity,
     positivePositionIdBySerialIdentity,
   });
+  restoreAuthorizedInventoryPlacementEmbodiments({
+    placementNodes,
+    positivePositionIdBySerialIdentity,
+    touchedEmbodiedNodeIds,
+    event: normalizedEvent,
+    retainedEvents: state.events,
+  });
+  // Restored parents are active here; carriers depleted by this event have not
+  // retired yet, so their selected child debits still use the original admission.
+  for (const effect of stockEvent.stockEffects) {
+    if (effect.position.placementNodeId !== undefined) {
+      assertInventoryStockPlacementAcceptsStock(placementNodes, effect.position.placementNodeId);
+    }
+  }
   const eventPlacementChanges = normalizedEvent.placementChanges ?? [];
   const placementChanges = countScope === undefined
     ? eventPlacementChanges
@@ -1222,21 +1234,6 @@ function applyInventoryCommittedEventInternal(
     placement,
     mutatePrivateBatch: ownsPlacement || placement !== state.placement,
     eventId: normalizedEvent.eventId,
-    ...(normalizedEvent.correction === undefined
-      ? {}
-      : {
-          correctsEventId: normalizedEvent.correction.correctsEventId,
-          ...(normalizedEvent.correction.supersedesCorrectionEventId === undefined
-            ? {}
-            : {
-                supersedesCorrectionEventId:
-                  normalizedEvent.correction.supersedesCorrectionEventId,
-              }),
-        }),
-    ...(normalizedEvent.historicalRepair === undefined
-      ? {}
-      : { omittedHistoricalAssertionIds: normalizedEvent.historicalRepair.omittedAssertionIds }),
-    retainedEvents: state.events,
     ...(countScope === undefined ? {} : { countScope }),
   });
   const returning = countScope?.returningPlacementChanges?.get(normalizedEvent.eventId);
@@ -1364,7 +1361,7 @@ interface ReconcileInventoryPlacementEmbodimentsInput {
     string,
     InventoryProjectedPlacementNodeDefinition | undefined
   >;
-  /** Mutable next node projection, including any metadata assertions from this event. */
+  /** Private event-final node projection with authorized restorations already active. */
   readonly placementNodes: Record<
     string,
     InventoryProjectedPlacementNodeDefinition
@@ -1389,14 +1386,6 @@ interface ReconcileInventoryPlacementEmbodimentsInput {
   readonly mutatePrivateBatch: boolean;
   /** Event responsible for any derived parent synchronization or retirement. */
   readonly eventId: string;
-  /** Exact retired event being append-only corrected, when this is a correction. */
-  readonly correctsEventId?: string;
-  /** Prior correction replaced by this correction of the same retained root. */
-  readonly supersedesCorrectionEventId?: string;
-  /** Exact historical assertions explicitly omitted by this repair, if any. */
-  readonly omittedHistoricalAssertionIds?: readonly string[];
-  /** Previously published events used to authenticate a retrospective omission. */
-  readonly retainedEvents: Readonly<Record<string, InventoryCommittedEvent>>;
   /** Count topology scope when replaying embodied carrier edges inside a scoped count cut. */
   readonly countScope?: InventoryCountProjectionScope;
 }
@@ -1441,7 +1430,70 @@ function historicalRepairOmitsEmbodiedRetirement({
   return false;
 }
 
-/** Reconcile embodied node placement state within the shared reducer and active count scope. */
+/** Inputs for activating event-final embodiments through their exact retirement authority. */
+interface RestoreAuthorizedInventoryPlacementEmbodimentsInput {
+  /** Private next node projection, including this event's metadata assertions. */
+  readonly placementNodes: Record<string, InventoryProjectedPlacementNodeDefinition>;
+  /** Validated positive serial positions after every stock effect in this event. */
+  readonly positivePositionIdBySerialIdentity: Readonly<Record<string, string>>;
+  /** Only definitions and embodied serials changed by this event. */
+  readonly touchedEmbodiedNodeIds: ReadonlySet<string>;
+  /** Current committed event carrying exact correction or historical omission authority. */
+  readonly event: InventoryCommittedEvent;
+  /** Retained events used to authenticate an omitted historical retirement. */
+  readonly retainedEvents: Readonly<Record<string, InventoryCommittedEvent>>;
+}
+
+/** Activate authorized live embodiments before stock or child placement checks use their parents. */
+function restoreAuthorizedInventoryPlacementEmbodiments({
+  placementNodes,
+  positivePositionIdBySerialIdentity,
+  touchedEmbodiedNodeIds,
+  event,
+  retainedEvents,
+}: RestoreAuthorizedInventoryPlacementEmbodimentsInput): void {
+  for (const nodeId of touchedEmbodiedNodeIds) {
+    let projected = inventorySparseRecordValue(placementNodes, nodeId);
+    const embodiment = projected?.definition.embodiedBy;
+    if (projected === undefined || projected.retiredByEventId === undefined ||
+        embodiment === undefined) continue;
+    const serialIdentity = inventorySerialIdentity(
+      embodiment.itemId,
+      embodiment.serialId
+    );
+    const positivePositionId = inventorySparseRecordValue(
+      positivePositionIdBySerialIdentity,
+      serialIdentity
+    );
+    if (positivePositionId === undefined) continue;
+    if (
+      event.correction?.correctsEventId !== projected.retiredByEventId &&
+      event.correction?.supersedesCorrectionEventId !== projected.retiredByEventId &&
+      !historicalRepairOmitsEmbodiedRetirement({
+        omittedAssertionIds: event.historicalRepair?.omittedAssertionIds,
+        retainedEvents,
+        retirementEventId: projected.retiredByEventId,
+        itemId: embodiment.itemId,
+        serialId: embodiment.serialId,
+      })
+    ) {
+      throw new Error(
+        `Retired embodied serial ${serialIdentity} cannot become current stock again without correcting its retirement event.`
+      );
+    }
+    const {
+      retiredByEventId: _retiredByEventId,
+      ...restoredProjection
+    } = projected;
+    projected = {
+      ...restoredProjection,
+      assertedByEventId: event.eventId,
+    };
+    setInventorySparseRecordValue(placementNodes, nodeId, projected);
+  }
+}
+
+/** Reconcile selected embodiment topology after authorized restorations are active. */
 function reconcileInventoryPlacementEmbodiments({
   previousPlacementNodes,
   previousPlacementNodeById,
@@ -1454,20 +1506,19 @@ function reconcileInventoryPlacementEmbodiments({
   placement,
   mutatePrivateBatch,
   eventId,
-  correctsEventId,
-  supersedesCorrectionEventId,
-  omittedHistoricalAssertionIds,
-  retainedEvents,
   countScope,
 }: ReconcileInventoryPlacementEmbodimentsInput): InventoryPlacementState {
   let nextPlacement = placement;
   // An initial copy-on-write transition creates the private batch forest;
   // additional embodied-node moves within the same event can reuse it.
   let ownsPlacement = mutatePrivateBatch;
-  const nodeIds = [...touchedEmbodiedNodeIds];
-  nodeIds.sort(compareInventoryIdentityText);
+  /** Selected children must leave before their selected parents are checked for contents. */
+  const nodeIds = inventoryPlacementNodesChildrenFirst({
+    state: placement,
+    nodeIds: [...touchedEmbodiedNodeIds],
+  });
   for (const nodeId of nodeIds) {
-    let projected = inventorySparseRecordValue(placementNodes, nodeId);
+    const projected = inventorySparseRecordValue(placementNodes, nodeId);
     const embodiment = projected?.definition.embodiedBy;
     if (projected === undefined || embodiment === undefined) continue;
     const serialIdentity = inventorySerialIdentity(
@@ -1487,33 +1538,8 @@ function reconcileInventoryPlacementEmbodiments({
       positivePositionIdBySerialIdentity,
       serialIdentity
     );
-    if (projected.retiredByEventId !== undefined) {
-      if (positivePositionId === undefined) continue;
-      if (
-        correctsEventId !== projected.retiredByEventId &&
-        supersedesCorrectionEventId !== projected.retiredByEventId &&
-        !historicalRepairOmitsEmbodiedRetirement({
-          omittedAssertionIds: omittedHistoricalAssertionIds,
-          retainedEvents,
-          retirementEventId: projected.retiredByEventId,
-          itemId: embodiment.itemId,
-          serialId: embodiment.serialId,
-        })
-      ) {
-        throw new Error(
-          `Retired embodied serial ${serialIdentity} cannot become current stock again without correcting its retirement event.`
-        );
-      }
-      const {
-        retiredByEventId: _retiredByEventId,
-        ...restoredProjection
-      } = projected;
-      projected = {
-        ...restoredProjection,
-        assertedByEventId: eventId,
-      };
-      setInventorySparseRecordValue(placementNodes, nodeId, projected);
-    }
+    // Authorized restorations were activated before stock and placement admission.
+    if (projected.retiredByEventId !== undefined) continue;
     if (positivePositionId === undefined) {
       const previous =
         previousPlacementNodeById?.has(nodeId) === true

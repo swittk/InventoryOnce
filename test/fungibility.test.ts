@@ -359,23 +359,24 @@ describe("derived pool summaries and exact member movements", () => {
         storage: canonical ? canonicalForwardingStorage(backing) : backing,
         clock: clockAt(time3),
       });
+      // The parent sorts before its child, so complete retirement must follow topology.
       const carrier = { itemId: "old-brand", placementNodeId: "store", serialId: "carrier-1" };
-      const cargo = { itemId: "new-brand", placementNodeId: "Z-carrier",
+      const cargo = { itemId: "new-brand", placementNodeId: "A-carrier",
         ...(contents === "retired-child" ? { serialId: "cargo-1" } : {}) };
       const one = stockAmount("1", "piece");
       await inventory.stock.receive({ operationId: "carrier-receive", occurredAtEpochMs: time0, to: carrier, amount: one });
       await inventory.placement.define({
-        operationId: "carrier-define", occurredAtEpochMs: time0, nodeId: "Z-carrier",
+        operationId: "carrier-define", occurredAtEpochMs: time0, nodeId: "A-carrier",
         placementNode: { acceptsPlacement: true, embodiedBy: { itemId: carrier.itemId, serialId: carrier.serialId } },
       });
       if (contents !== "empty") {
         await inventory.stock.receive({ operationId: "cargo-receive", occurredAtEpochMs: time1, to: cargo, amount: one });
       }
       if (contents === "child-remains") {
-        await inventory.placement.move({ operationId: "child-place", occurredAtEpochMs: time1, nodeId: "A-child", into: "Z-carrier" });
+        await inventory.placement.move({ operationId: "child-place", occurredAtEpochMs: time1, nodeId: "Z-child", into: "A-carrier" });
       } else if (contents === "retired-child") {
         await inventory.placement.define({
-          operationId: "child-define", occurredAtEpochMs: time1, nodeId: "A-child",
+          operationId: "child-define", occurredAtEpochMs: time1, nodeId: "Z-child",
           placementNode: { acceptsPlacement: true, embodiedBy: { itemId: cargo.itemId, serialId: "cargo-1" } },
         });
       }
@@ -404,12 +405,36 @@ describe("derived pool summaries and exact member movements", () => {
       const after = await backing.readWorld();
       expect(Object.values(after.projection.positions)).toEqual([]);
       expect(result.event.stockEffects).toHaveLength(contents === "empty" ? 1 : 2);
-      expect(after.projection.placementNodes["Z-carrier"]?.retiredByEventId).toBe(result.event.eventId);
+      expect(after.projection.placementNodes["A-carrier"]?.retiredByEventId).toBe(result.event.eventId);
       if (contents === "retired-child") {
-        expect(after.projection.placementNodes["A-child"]?.retiredByEventId).toBe(result.event.eventId);
+        expect(after.projection.placementNodes["Z-child"]?.retiredByEventId).toBe(result.event.eventId);
       }
       expect(await inventory.fungibility.scrap(command)).toEqual({ ...result, replayed: true });
       expect(await backing.readWorld()).toEqual(after);
+      if (contents === "retired-child") {
+        /** Correct the exact retirement and reuse its unchanged intent for the replay. */
+        const restore = () => inventory.stock.correct({
+          /** Stable identity for this append-only correction and its exact retry. */
+          operationId: "restore-selected-carriers",
+          /** Correction observation after the mistaken complete depletion. */
+          occurredAtEpochMs: time3,
+          /** Only this retained event authorizes revival of both embodiments. */
+          correctsEventId: result.event.eventId,
+          /** Record why the earlier physical claim is withdrawn. */
+          reason: "Both selected carriers still exist.",
+          /** Omit the mistaken retirement without inventing replacement stock. */
+          replaceWith: (plans) => plans.omit(),
+        });
+        const restored = await restore();
+        const restoredWorld = await backing.readWorld();
+        expect(restoredWorld.projection.positions).toEqual(before.projection.positions);
+        expect(restoredWorld.projection.placementNodes["A-carrier"]?.retiredByEventId).toBeUndefined();
+        expect(restoredWorld.projection.placementNodes["Z-child"]?.retiredByEventId).toBeUndefined();
+        expect(await inventory.read.placementAncestry("A-carrier")).toEqual(["A-carrier", "store"]);
+        expect(await inventory.read.placementAncestry("Z-child")).toEqual(["Z-child", "A-carrier", "store"]);
+        expect(await restore()).toEqual({ ...restored, replayed: true });
+        expect(await backing.readWorld()).toEqual(restoredWorld);
+      }
     },
   );
 

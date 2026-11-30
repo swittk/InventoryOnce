@@ -100,6 +100,12 @@ A predecessor walk remembers blocked anchor chains only within its fixed inserti
 
 A subtree count retains a live carrier's stock history through the definition or topology fact that needs it. Departure from the counted component does not make every later outside movement a count dependency. Restored ancestors and descendants carry the prefix required at their return, and related serial provenance remains strict.
 
+## Selected carrier retirement and restoration
+
+When one event empties selected nested carriers, the planner and reducer process selected children before their selected parents. This ordering depends on the current placement edges, not the spelling of node IDs. For k selected nodes, it sorts those identities once and visits only their selected direct-parent edges; ordering uses O(k log k) time and O(k) space. It does not read unrelated placement rows or broaden the bounded allocation search. Existing contents checks still reject retirement when unselected stock or children remain.
+
+An exact authorized correction can restore a retired parent and its embodied child together. The reducer first derives final stock balances and serial indexes, activates only authorized positive embodiments, then applies stock-placement admission before any new retirements. The existing exact retirement, superseding correction, and authenticated historical omission rules remain the restoration authority. A parent without a final positive embodiment stays retired and cannot receive child stock.
+
 ## Seeded FIFO evidence
 
 The segmented position-store seed may retain positive stock with unknown age. A receipt or conserved arrival that tops up that stock cannot infer its earlier origin. Conserved sources still require known age; an empty destination receives the source age, and a destination with a known age retains the older source or destination start.

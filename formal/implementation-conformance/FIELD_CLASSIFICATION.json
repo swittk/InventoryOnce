@@ -4,14 +4,14 @@
     "callableFields": 12,
     "callbackArgumentFields": 428,
     "callbackResultFields": 453,
-    "fields": 2897,
-    "inputFields": 2389,
+    "fields": 2899,
+    "inputFields": 2391,
     "nullableFields": 9,
     "optionalFields": 1160,
     "outputFields": 1156,
     "recursiveTypeReferences": 5,
     "truncatedTypes": 0,
-    "types": 486,
+    "types": 487,
     "undefinedFields": 11
   },
   "entries": {
@@ -52984,6 +52984,52 @@
       "optional": true,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
+    "InventoryPlacementNodesChildrenFirstInput.nodeIds": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "identity/retry-semantic",
+      "declaration": "src/placement.ts",
+      "directions": [
+        "input"
+      ],
+      "discoveredType": "readonly string[]",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "PlacementGraph",
+        "ResourceDimensions"
+      ],
+      "gaps": [],
+      "optional": false,
+      "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
+    },
+    "InventoryPlacementNodesChildrenFirstInput.state": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "abstract-semantic",
+      "declaration": "src/placement.ts",
+      "directions": [
+        "input"
+      ],
+      "discoveredType": "InventoryPlacementState",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "PlacementGraph",
+        "ResourceDimensions"
+      ],
+      "gaps": [],
+      "optional": false,
+      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
+    },
     "InventoryPlacementRelation.createdByEventId": {
       "allowsNull": false,
       "allowsUndefined": false,
@@ -69366,5 +69412,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "fe45ceca78983ca0b795143c4d64ed89155dc6049ee9cabd14a7915540701187"
+  "surfaceSha256": "8696f40121699882af89a66fd8361929f01d19e20a44f6328799a3a3499d54e7"
 }
