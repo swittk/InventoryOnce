@@ -178,37 +178,7 @@ export function replayInventoryHistoricalScenario({
   );
   const actualDeficits = inventoryHistoricalDeficitIntervals(actualEvents, actualOccurrenceByEventId);
   const proposedDeficits = inventoryHistoricalDeficitIntervals(effectiveEvents, proposedOccurrenceByEventId);
-  const actualDeficitsByIdentity = new Map(
-    actualDeficits.map(
-      /** Key existing shortages independently of their severity and eventual resolution. */
-      (deficit) => [inventoryHistoricalDeficitIdentity(deficit), deficit]
-    )
-  );
-  const deficits = proposedDeficits.filter(
-    /** Report a genuinely new or longer/deeper interval, not an improvement. */
-    (deficit) => {
-      const previous = actualDeficitsByIdentity.get(
-        inventoryHistoricalDeficitIdentity(deficit)
-      );
-      if (previous === undefined) return true;
-      if (
-        historicalDeficitMagnitudeIncreased(
-          previous.maximumDeficit,
-          deficit.maximumDeficit
-        ) ||
-        deficit.startedAtEpochMs < previous.startedAtEpochMs
-      ) {
-        return true;
-      }
-      if (deficit.endedAtEpochMs === undefined) {
-        return previous.endedAtEpochMs !== undefined;
-      }
-      return (
-        previous.endedAtEpochMs !== undefined &&
-        deficit.endedAtEpochMs > previous.endedAtEpochMs
-      );
-    }
-  );
+  const deficits = newHistoricalDeficitIntervals({ actual: actualDeficits, proposed: proposedDeficits });
   // An existing recorded serialized shortage is retained historical truth;
   // only a newly exposed negative serialized interval is a new identity error.
   for (const deficit of deficits) {
@@ -241,34 +211,6 @@ export function replayInventoryHistoricalScenario({
       code: "invalid-history",
       message: error instanceof Error ? error.message : String(error),
     });
-  }
-  if (deficitPolicy === InventoryDeficitPolicy.Reject) {
-    // An already-open interval may retain its historical peak while a changed
-    // receipt deepens the current shortage. Reject this new burden using only
-    // indexed positions for open intervals, not a second full-history replay.
-    for (const interval of proposedDeficits) {
-      if (interval.endedByEventId !== undefined) continue;
-      const positionId = inventoryStockPositionIdentity(interval.position);
-      const before = inventorySparseRecordValue(
-        actualProjection.positions,
-        positionId
-      )?.measurements;
-      const after = inventorySparseRecordValue(
-        desired.positions,
-        positionId
-      )?.measurements;
-      if (
-        after !== undefined &&
-        (before === undefined ||
-          historicalSignedBalanceDecreased(before, after))
-      ) {
-        throw new InventoryHistoricalReplayConflictError({
-          code: "negative-stock",
-          message: "Historical replay would deepen an existing recorded shortage.",
-          ...(rootReplacement === undefined ? {} : { eventId: rootReplacement.rootEventId }),
-        });
-      }
-    }
   }
   /** Compare retained intent and effective occurrence without exposing private reducer aliases. */
   const sameIntent = (before: InventoryCommittedEvent, after: InventoryCommittedEvent): boolean =>
@@ -823,7 +765,7 @@ function insertHistoricalAssertion({
 interface BringForwardHistoricalPredecessorsInput {
   /** Mutable replay entry sequence ordered up to the current effective point. */
   readonly target: InventoryHistoricalReplayEntry[];
-  /** Index of the first strictly later conflicting event blocking direct insertion. */
+  /** First later resource conflict or ordinary tie blocking direct insertion. */
   readonly firstLater: number;
   /** Effective physical cutoff for facts and their explicit-anchor tie rule. */
   readonly occurredAt: number;
@@ -852,6 +794,9 @@ function bringForwardHistoricalPredecessors({
   for (let index = 0; index < firstLater; index += 1) {
     priorEventIds.add(target[index]!.event.eventId);
   }
+  /** Equal-time retained facts stay behind an ordinary tie that can already fund them. */
+  const ordinaryTieBoundary = anchoredTieAssertions !== undefined &&
+    isOrdinaryHistoricalTie(target[firstLater]!, occurredAt, anchoredTieAssertions);
   /** Earlier facts can be connected through ordinary keys or already-selected anchors. */
   const keysByIndex = new Map<number, readonly string[]>();
   /** Eligible earlier facts indexed by dependency key, including explicitly anchored supplies. */
@@ -862,6 +807,8 @@ function bringForwardHistoricalPredecessors({
     const entry = target[index]!;
     const { event } = entry;
     if (!historicalEntryOccurredBy(entry, occurredAt)) continue;
+    // Only strictly earlier facts may cross an ordinary tie fixed by the requested anchor.
+    if (ordinaryTieBoundary && entry.effectiveOccurredAtEpochMs === occurredAt) continue;
     if (index === firstLater) continue;
     const keys = historicalEntryDependencyKeys(entry);
     // An ordinary tie after the requested anchor cannot fund the assertion through another fact's anchor chain.
@@ -1257,32 +1204,123 @@ function historicalMaximumDeficitMeasurements(
     : earlier;
 }
 
-/** True when a currently open deficit loses stock on any measured axis. */
-function historicalSignedBalanceDecreased(
-  earlier: InventoryMeasurementVector,
-  proposed: InventoryMeasurementVector
-): boolean {
-  if (compareQuantity(proposed.primary.quantity, earlier.primary.quantity) < 0) {
-    return true;
-  }
-  for (const measured of proposed.independent) {
-    const previous = inventoryMeasurementAt(
-      earlier,
-      measured.axisId,
-      measured.quantity.unit
-    );
-    if (compareQuantity(measured.quantity, previous) < 0) return true;
-  }
-  return false;
+/** One exact negative balance and the proposed interval to which it belongs. */
+interface InventoryHistoricalDeficitCoverage {
+  /** Positive missing magnitude for each measured axis at this point. */
+  readonly measurements: InventoryMeasurementVector;
+  /** Opening identity used only to report the interval containing new exposure. */
+  readonly startedByEventId: string;
 }
 
-/** Derive every negative-balance interval without manufacturing missing physical stock. */
+/** A shortage change at an effective occurrence boundary; absence means the shortage closed. */
+interface InventoryHistoricalDeficitCoverageStep {
+  /** Effective physical time of this balance change. */
+  readonly occurredAtEpochMs: number;
+  /** Exact shortage after this effect, absent when every axis is nonnegative. */
+  readonly deficit?: InventoryHistoricalDeficitCoverage;
+}
+
+/** Public intervals and private shortage changes derived by the same balance walk. */
+interface InventoryHistoricalDeficitAnalysis {
+  /** Stable public summaries retaining their actual opening and closing event identities. */
+  readonly intervals: readonly InventoryHistoricalDeficitInterval[];
+  /** Chronological shortage changes grouped by complete stock position, including item revision. */
+  readonly coverageByPosition: ReadonlyMap<string, readonly InventoryHistoricalDeficitCoverageStep[]>;
+}
+
+/** Actual and proposed shortage walks for one correction or historical insertion. */
+interface NewHistoricalDeficitIntervalsInput {
+  /** Retained historical shortage coverage before the proposal. */
+  readonly actual: InventoryHistoricalDeficitAnalysis;
+  /** Proposed shortage coverage and the intervals whose exposure must be classified. */
+  readonly proposed: InventoryHistoricalDeficitAnalysis;
+}
+
+/** Find intervals that exceed retained shortage coverage at any effective occurrence boundary. */
+function newHistoricalDeficitIntervals({ actual, proposed }: NewHistoricalDeficitIntervalsInput): readonly InventoryHistoricalDeficitInterval[] {
+  /** Proposed opening identities with a deeper or newly extended shortage, grouped by position. */
+  const exposedByPosition = new Map<string, Set<string>>();
+  for (const [positionId, proposedSteps] of proposed.coverageByPosition) {
+    /** Retained changes for this same complete position; an absent history offers no shortage coverage. */
+    const actualSteps = actual.coverageByPosition.get(positionId) ?? [];
+    /** Each actual change is consumed once while the proposed changes advance in time. */
+    let actualIndex = 0;
+    /** Actual coverage continuing between occurrence boundaries. */
+    let actualCurrent: InventoryHistoricalDeficitCoverage | undefined;
+    /** Proposed coverage continuing between occurrence boundaries. */
+    let proposedCurrent: InventoryHistoricalDeficitCoverage | undefined;
+    /** Opening identities local to this position that contain newly exposed shortage. */
+    const exposedStarts = new Set<string>();
+    /** Mark an actual proposed shortage only when retained coverage cannot contain every axis. */
+    function compareCoverage(deficit: InventoryHistoricalDeficitCoverage | undefined, available: InventoryMeasurementVector | undefined): void {
+      if (deficit !== undefined && (available === undefined || historicalDeficitMagnitudeIncreased(available, deficit.measurements))) {
+        exposedStarts.add(deficit.startedByEventId);
+      }
+    }
+    /** Consume one actual time boundary, retaining its intra-boundary peak and its ending balance separately. */
+    function takeActualTime(): InventoryMeasurementVector | undefined {
+      const first = actualSteps[actualIndex];
+      // At the end of the recorded changes, the last balance continues without a new boundary.
+      if (first === undefined) return actualCurrent?.measurements;
+      /** Largest deficit touched within this occurrence boundary, including its entering balance. */
+      let peak = actualCurrent?.measurements;
+      /** Next retained change within the same occurrence boundary. */
+      let step: InventoryHistoricalDeficitCoverageStep | undefined = first;
+      while (step !== undefined && step.occurredAtEpochMs === first.occurredAtEpochMs) {
+        actualCurrent = step.deficit;
+        if (actualCurrent !== undefined) peak = peak === undefined ? actualCurrent.measurements
+          : historicalMaximumDeficitMeasurements(peak, actualCurrent.measurements);
+        actualIndex += 1;
+        step = actualSteps[actualIndex];
+      }
+      return peak;
+    }
+    /** Proposed changes are already chronological; equal-time effects retain their established order. */
+    let proposedIndex = 0;
+    /** Next proposed change, advanced once after its coverage comparison. */
+    let proposedStep = proposedSteps[proposedIndex];
+    while (proposedStep !== undefined) {
+      const occurredAt = proposedStep.occurredAtEpochMs;
+      /** Next retained change that may tighten coverage before the proposal changes again. */
+      let actualStep = actualSteps[actualIndex];
+      while (actualStep !== undefined && actualStep.occurredAtEpochMs < occurredAt) {
+        takeActualTime();
+        compareCoverage(proposedCurrent, actualCurrent?.measurements);
+        actualStep = actualSteps[actualIndex];
+      }
+      // A transient shortage at a tied occurrence is bounded by that time's actual peak;
+      // a shortage continuing beyond the tie must also fit the actual ending balance.
+      const availableAtTime = actualStep?.occurredAtEpochMs === occurredAt
+        ? takeActualTime() : actualCurrent?.measurements;
+      while (proposedStep !== undefined && proposedStep.occurredAtEpochMs === occurredAt) {
+        proposedCurrent = proposedStep.deficit;
+        compareCoverage(proposedCurrent, availableAtTime);
+        proposedIndex += 1;
+        proposedStep = proposedSteps[proposedIndex];
+      }
+      compareCoverage(proposedCurrent, actualCurrent?.measurements);
+    }
+    // An open proposed interval cannot outlive an actual closure or deepen after a later actual receipt.
+    while (proposedCurrent !== undefined && actualIndex < actualSteps.length) {
+      takeActualTime();
+      compareCoverage(proposedCurrent, actualCurrent?.measurements);
+    }
+    if (exposedStarts.size !== 0) exposedByPosition.set(positionId, exposedStarts);
+  }
+  return proposed.intervals.filter(
+    /** Preserve exact proposed interval evidence while omitting only fully covered historical debt. */
+    (interval) => exposedByPosition.get(inventoryStockPositionIdentity(interval.position))?.has(interval.startedByEventId) === true
+  );
+}
+
+/** Derive public intervals and exact coverage changes in one walk without manufacturing missing stock. */
 function inventoryHistoricalDeficitIntervals(
   events: readonly InventoryCommittedEvent[],
   occurrenceByEventId: ReadonlyMap<string, number>
-): readonly InventoryHistoricalDeficitInterval[] {
+): InventoryHistoricalDeficitAnalysis {
   /** Private chronological prefixes can be wider than any retained or final stock balance. */
   const balances = new Map<string, InventoryMeasurementTotals>();
+  /** One active public interval per position, retaining its original opening evidence. */
   const open = new Map<
     string,
     {
@@ -1298,7 +1336,10 @@ function inventoryHistoricalDeficitIntervals(
       readonly startedAtEpochMs: number;
     }
   >();
+  /** Closed intervals followed by any still-open intervals before stable public ordering. */
   const result: InventoryHistoricalDeficitInterval[] = [];
+  /** Retain only shortage changes, reusing the magnitudes already needed by interval summaries. */
+  const coverageByPosition = new Map<string, InventoryHistoricalDeficitCoverageStep[]>();
   // Stock/graph replay retains durable dependencies; temporal shortages follow effective occurrence.
   // Equal-time facts retain that replay's established order, including explicit anchors.
   const chronological = [...events].sort(
@@ -1325,6 +1366,8 @@ function inventoryHistoricalDeficitIntervals(
         }
       }
       const current = open.get(identity);
+      /** Exact coverage after this effect, absent when the open shortage closes. */
+      let coverage: InventoryHistoricalDeficitCoverage | undefined;
       if (negative) {
         /** Shortage evidence records only each axis's missing magnitude, never a positive surplus. */
         const shortage: InventoryMeasurementTotals = new Map();
@@ -1332,6 +1375,7 @@ function inventoryHistoricalDeficitIntervals(
           shortage.set(axisId, { ...total, minor: total.minor < 0n ? -total.minor : 0n });
         }
         const magnitude = materializeInventoryMeasurementTotals(shortage, effect.measurementsDelta.primary.axisId);
+        coverage = { measurements: magnitude, startedByEventId: current?.startedByEventId ?? event.eventId };
         if (current === undefined) {
           open.set(identity, {
             itemRevisionId: effect.itemRevisionId,
@@ -1354,11 +1398,16 @@ function inventoryHistoricalDeficitIntervals(
         });
         open.delete(identity);
       }
+      if (negative || current !== undefined) {
+        let steps = coverageByPosition.get(identity);
+        if (steps === undefined) coverageByPosition.set(identity, steps = []);
+        steps.push({ occurredAtEpochMs, ...(coverage === undefined ? {} : { deficit: coverage }) });
+      }
     }
   }
   for (const interval of open.values()) result.push(interval);
   result.sort(compareHistoricalDeficitInterval);
-  return result;
+  return { intervals: result, coverageByPosition };
 }
 
 /** Stable historical-deficit ordering. */
@@ -1378,17 +1427,6 @@ function compareHistoricalDeficitInterval(
         inventoryStockPositionIdentity(left.position),
         inventoryStockPositionIdentity(right.position)
       );
-}
-
-/** Match one retained shortage by its opening assertion, regardless of later improvement. */
-function inventoryHistoricalDeficitIdentity(
-  deficit: InventoryHistoricalDeficitInterval
-): string {
-  return JSON.stringify([
-    deficit.itemRevisionId,
-    inventoryStockPositionIdentity(deficit.position),
-    deficit.startedByEventId,
-  ]);
 }
 
 /** Cohort identities named by changed effective assertions before or after repair. */

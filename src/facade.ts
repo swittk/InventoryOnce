@@ -7795,12 +7795,13 @@ async function commitInventoryPlacementTopologyChange(
   const internals = requireInventoryOnceInternals(owner);
   inventoryPlacementNodeIdentity(input.nodeId);
   if (toParentNodeId !== undefined) inventoryPlacementNodeIdentity(toParentNodeId);
+  /** Keep omitted, explicitly unplaced, and literal parent identities distinct in replay intent. */
   const expectedParentIntent =
     input.expectedParent === undefined
-      ? "<unspecified>"
+      ? "unspecified"
       : input.expectedParent === null
-        ? "<unplaced>"
-        : input.expectedParent;
+        ? "unplaced"
+        : "parent";
   const destinationMetadata =
     "destination" in input ? input.destination : undefined;
   const intentFingerprint = inventoryIntentFingerprint([
@@ -7809,6 +7810,7 @@ async function commitInventoryPlacementTopologyChange(
     input.nodeId,
     toParentNodeId ?? null,
     expectedParentIntent,
+    input.expectedParent ?? null,
     input.occurredAtEpochMs,
     input.actorId ?? null,
     input.sourcePartyId ?? null,

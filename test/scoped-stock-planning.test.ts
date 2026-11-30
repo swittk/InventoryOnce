@@ -1324,7 +1324,9 @@ describe("indexed stock planning and availability", () => {
       const move = () => kind === "issue" ? inventory.stock.issueManyByPolicy(command)
         : inventory.stock.transferManyByPolicy({ ...command, toPlacementNodeId: "destination" });
       if (scenario === "pinned remainder") {
+        const before = await backing.readWorld();
         await expect(move()).rejects.toThrow();
+        expect(await backing.readWorld()).toEqual(before);
         expect(await backing.readOperation(command.operationId)).toBeUndefined();
         expect(await inventory.read.planAllocation({
           selector: { ...selector, lotIds: ["later"] }, amount: packageAmount(2, box.revisionId), method,
@@ -3303,7 +3305,8 @@ describe("indexed stock planning and availability", () => {
         expect((await inventory.read.positions(selector)).map(({ measurements }) => measurements)).toEqual([observed]);
       }
     }
-    const inventory = createTestInventory(policyPickingStorage(canonical), catalog, clockAt(time3));
+    const lateCountStorage = policyPickingStorage(canonical);
+    const inventory = createTestInventory(lateCountStorage, catalog, clockAt(time3));
     await inventory.stock.receive({ operationId: "initial-late-count-stock", occurredAtEpochMs: time0, to: position,
       amount: measuredStockAmount("2", "piece", [{ axisId: "weight", value: "20", unit: "kg" }]) });
     await inventory.counts.start({ countId: "late-count", operationId: "start-late-count", selector, startedAtEpochMs: time0 });
@@ -3311,8 +3314,11 @@ describe("indexed stock planning and availability", () => {
       observations: [{ position, measurements: vector("3", "19") }] });
     await inventory.stock.issue({ operationId: "later-issue", occurredAtEpochMs: time2, from: position,
       amount: measuredStockAmount("1", "piece", [{ axisId: "weight", value: "20", unit: "kg" }]) });
+    const beforeReconciliation = await lateCountStorage.readWorld();
     await expect(inventory.counts.reconcile({ countId: "late-count", operationId: "reconcile-late-count", completedAtEpochMs: time3 }))
       .rejects.toThrow("cannot be negative while primary is positive");
+    expect(await lateCountStorage.readWorld()).toEqual(beforeReconciliation);
+    expect(await lateCountStorage.readOperation("reconcile-late-count")).toBeUndefined();
     expect((await inventory.read.positions(selector)).map(({ measurements }) => measurements)).toEqual([vector("1", "0")]);
   });
 
@@ -6407,7 +6413,8 @@ describe("indexed stock planning and availability", () => {
       activeItemRevisionIds: { [item.itemId]: item.revisionId },
       packagingRevisions: [widePkg],
     });
-    const inventory = createTestInventory(undefined, catalog, undefined, InventoryDeficitPolicy.Record);
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(backing, catalog, undefined, InventoryDeficitPolicy.Record);
     await inventory.stock.receive({
       operationId: "wide-pkg-receive",
       occurredAtEpochMs: time0,
@@ -6415,6 +6422,7 @@ describe("indexed stock planning and availability", () => {
       amount: packageAmount(10, widePkg.revisionId),
     });
 
+    const beforeTransfer = await backing.readWorld();
     await expect(
       inventory.stock.transferByPolicy({
         operationId: "wide-pkg-transfer",
@@ -6425,6 +6433,8 @@ describe("indexed stock planning and availability", () => {
         method: InventoryAllocationMethod.Fifo,
       }),
     ).rejects.toThrow("Accepted allocation cannot store its measured lines.");
+    expect(await backing.readWorld()).toEqual(beforeTransfer);
+    expect(await backing.readOperation("wide-pkg-transfer")).toBeUndefined();
     expect(await inventory.read.positions({ itemId: item.itemId, placementNodeIds: ["out"] })).toEqual([]);
   });
 

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { InventoryDeficitPolicy, InventoryEventKind, InventoryReservationFeasibilityStatus, parseQuantity, stockAmount } from "../src/index.js";
 import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
 import {
+  canonicalForwardingStorage,
   clockAt,
   createTestInventory,
   loosePosition,
@@ -28,6 +29,43 @@ async function defineStandaloneNode(
 }
 
 describe("adapter-native standalone topology events", () => {
+
+  it.each([false, true].flatMap((canonical) =>
+    [undefined, null, "<unspecified>", "<unplaced>"].map((expectedParent) => ({ canonical, expectedParent }))))(
+    "keeps tagged placement expectations distinct across exact and changed retries (canonical=$canonical, parent=$expectedParent)",
+    async ({ canonical, expectedParent }) => {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+      for (const nodeId of ["child", "destination", "A", "<unspecified>", "<unplaced>"]) {
+        await defineStandaloneNode(inventory, nodeId);
+      }
+      const originalParent = expectedParent === null ? undefined : expectedParent ?? "A";
+      if (originalParent !== undefined) await inventory.placement.move({
+        operationId: "parent-retry-initial", occurredAtEpochMs: time0, nodeId: "child", into: originalParent,
+      });
+      const input = { operationId: "parent-retry-move", occurredAtEpochMs: time1, nodeId: "child", into: "destination",
+        ...(expectedParent === undefined ? {} : { expectedParent }),
+      };
+      /** Every old sentinel spelling is also a valid literal placement node identity. */
+      const changedExpectedParent = expectedParent === undefined ? "<unspecified>"
+        : expectedParent === null ? "<unplaced>" : expectedParent === "<unspecified>" ? undefined : null;
+      const changed = { operationId: input.operationId, occurredAtEpochMs: input.occurredAtEpochMs,
+        nodeId: input.nodeId, into: input.into,
+        ...(changedExpectedParent === undefined ? {} : { expectedParent: changedExpectedParent }),
+      };
+      const completed = await inventory.placement.move(input);
+      const published = await backing.readWorld();
+      expect(await inventory.placement.move(input)).toEqual({ ...completed, replayed: true });
+      await expect(inventory.placement.move(changed)).rejects.toThrow();
+      expect(await backing.readWorld()).toEqual(published);
+      const reopenedBacking = createInMemoryInventoryDurableStorage({ initialWorld: published });
+      const reopened = createTestInventory(canonical ? canonicalForwardingStorage(reopenedBacking) : reopenedBacking);
+      expect(await reopened.placement.move(input)).toEqual({ ...completed, replayed: true });
+      await expect(reopened.placement.move(changed)).rejects.toThrow();
+      expect(await reopened.read.placementParent("child")).toBe("destination");
+      expect(await reopenedBacking.readWorld()).toEqual(published);
+    },
+  );
   it("records a loaded cart move out of a reserved subtree without a world read", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage, undefined, undefined, InventoryDeficitPolicy.Record);

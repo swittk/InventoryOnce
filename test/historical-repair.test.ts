@@ -56,6 +56,155 @@ function requiredReplaySequence(sequences: ReadonlyMap<string, number>, identity
 
 describe("late historical repair", () => {
 
+  it.each([false, true].flatMap((canonical) => [false, true].map((delayOpening) => ({ canonical, delayOpening }))))(
+    "compares optional-axis shortage coverage while the primary stays funded (canonical=$canonical, delay=$delayOpening)",
+    async ({ canonical, delayOpening }) => {
+      const item = defineInventoryItem({
+        itemId: "coverage-measured", revisionId: "coverage-measured-v1",
+        primaryAxis: { axisId: "pieces", role: InventoryMeasurementAxisRole.Primary, unit: unitCode("piece"), requirement: InventoryMeasurementRequirement.Required },
+        independentAxes: [{ axisId: "weight", role: InventoryMeasurementAxisRole.Independent, unit: unitCode("kg"), requirement: InventoryMeasurementRequirement.Optional }],
+        reservationAxisId: "pieces", qualifiedDimensions: [],
+        tracking: { lot: InventoryTrackingRequirement.Optional, serial: InventoryTrackingRequirement.Optional },
+      });
+      const catalog = defineInventoryCatalog({ itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId } });
+      const backing = createInMemoryInventoryDurableStorage();
+      const routed = canonical ? canonicalForwardingStorage(backing) : backing;
+      const recorder = createTestInventory(routed, catalog, undefined, InventoryDeficitPolicy.Record);
+      const position = { itemId: item.itemId, placementNodeId: "coverage-measured-source" };
+      /** Keep primary stock funded while temporal weight shortages change independently. */
+      const amount = (pieces: string, kg: string) => measuredStockAmount(pieces, "piece", [{ axisId: "weight", value: kg, unit: "kg" }]);
+      await recorder.stock.receive({ operationId: "measured-coverage-early", occurredAtEpochMs: time0, to: position, amount: amount("5", "1") });
+      await recorder.stock.receive({ operationId: "measured-coverage-late", occurredAtEpochMs: time0 + 30, to: position, amount: amount("1", "3") });
+      const first = await recorder.stock.issue({ operationId: "measured-coverage-first", occurredAtEpochMs: time0 + 10, from: position, amount: amount("1", "2") });
+      const second = await recorder.stock.issue({ operationId: "measured-coverage-second", occurredAtEpochMs: time0 + 20, from: position, amount: amount("1", "2") });
+      const strict = createTestInventory(routed, catalog);
+      const input: Parameters<typeof strict.stock.correct>[0] = {
+        operationId: "measured-coverage-correction", occurredAtEpochMs: time2,
+        correctsEventId: (delayOpening ? first : second).event.eventId,
+        reason: "Classify the optional measured shortage without treating funded primary stock as coverage.",
+        replaceWith: (plans) => plans.issue({ occurredAtEpochMs: time0 + (delayOpening ? 25 : 15), from: position, amount: amount("1", "2") }),
+      };
+      const before = await backing.readWorld();
+      const planned = await strict.stock.planCorrection(input);
+      expect(await backing.readWorld()).toEqual(before);
+      if (!delayOpening) {
+        expect(planned).toMatchObject({ valid: false, conflict: { code: "negative-stock" } });
+        await expect(strict.stock.correct(input)).rejects.toThrow("negative stock interval");
+        expect(await backing.readOperation(input.operationId)).toBeUndefined();
+        expect(await backing.readWorld()).toEqual(before);
+      } else {
+        if (!planned.valid) throw new Error(planned.conflict.code + ": " + planned.conflict.message);
+        expect(planned.impact.deficits).toEqual([]);
+        const corrected = await strict.stock.correct(input);
+        expect(corrected.event.historicalImpact?.deficits).toEqual([]);
+        const after = await backing.readWorld();
+        expect(after.revision).toBe(before.revision + 1);
+        expect(await strict.stock.correct(input)).toEqual({ ...corrected, replayed: true });
+        expect(await backing.readWorld()).toEqual(after);
+      }
+      const rows = await strict.read.positions({ itemId: item.itemId });
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.key).toEqual({ ...position, itemRevisionId: item.revisionId });
+      expect(rows[0]?.measurements).toEqual({ primary: { axisId: "pieces", quantity: parseQuantity("4", "piece") },
+        independent: [{ axisId: "weight", quantity: parseQuantity("0", "kg") }] });
+    },
+  );
+
+  it.each([false, true].flatMap((canonical) =>
+    [InventoryDeficitPolicy.Reject, InventoryDeficitPolicy.Record].flatMap((deficitPolicy) =>
+      [false, true].map((strictlyEarlier) => ({ canonical, deficitPolicy, strictlyEarlier })))))(
+    "keeps retained anchored issues behind their ordinary funding tie (canonical=$canonical, policy=$deficitPolicy, earlier=$strictlyEarlier)",
+    async ({ canonical, deficitPolicy, strictlyEarlier }) => {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, undefined, undefined, deficitPolicy);
+      const position = loosePosition("funded-tie-source");
+      const one = stockAmount("1", "piece");
+      const anchorA = await inventory.stock.receive({ operationId: "funded-tie-A", occurredAtEpochMs: time0 + 10,
+        to: loosePosition("funded-tie-A"), amount: one });
+      await inventory.stock.receive({ operationId: "funded-tie-receipt", occurredAtEpochMs: time0 + (strictlyEarlier ? 5 : 10),
+        to: position, amount: one });
+      const anchorB = await inventory.stock.receive({ operationId: "funded-tie-B", occurredAtEpochMs: time0 + 10,
+        to: loosePosition("funded-tie-B"), amount: one });
+      const retained = await inventory.stock.recordHistorical({ operationId: "funded-tie-retained", occurredAtEpochMs: time1,
+        reason: "The issue follows its already funded ordinary receipt.",
+        assertions: [{ assertionId: "funded-tie-issue", afterEventId: anchorB.event.eventId,
+          assert: (plans) => plans.issue({ occurredAtEpochMs: time0 + 10, from: position, amount: one }) }],
+      });
+      const input: InventoryOnceHistoricalRepairInput = { operationId: "funded-tie-insertion", occurredAtEpochMs: time2,
+        reason: "An additional receipt occurred after the earlier disjoint anchor.",
+        assertions: [{ assertionId: "funded-tie-new-receipt", afterEventId: anchorA.event.eventId,
+          assert: (plans) => plans.receive({ occurredAtEpochMs: time0 + 10, to: position, amount: one }) }],
+      };
+      const before = await backing.readWorld();
+      const planned = await inventory.stock.planHistorical(input);
+      expect(await backing.readWorld()).toEqual(before);
+      if (!planned.valid) throw new Error(planned.conflict.code + ": " + planned.conflict.message);
+      expect(planned.impact.deficits).toEqual([]);
+      const recorded = await inventory.stock.recordHistorical(input);
+      expect(recorded.event.historicalImpact?.deficits).toEqual([]);
+      const after = await backing.readWorld();
+      expect(after.revision).toBe(before.revision + 1);
+      expect(after.projection.events[retained.event.eventId]).toEqual(retained.event);
+      const rows = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["funded-tie-source"] });
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.key).toEqual({ ...position, itemRevisionId: "item-a-v2" });
+      expect(rows[0]?.measurements).toEqual({ primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") }, independent: [] });
+      expect(await inventory.stock.recordHistorical(input)).toEqual({ ...recorded, replayed: true });
+      expect(await backing.readWorld()).toEqual(after);
+    },
+  );
+
+  it.each([false, true].flatMap((canonical) =>
+    ["omit-opening", "delay-opening", "deepen-before-peak"].map((change) => ({ canonical, change }))))(
+    "compares retained shortage coverage at each occurrence boundary (canonical=$canonical, change=$change)",
+    async ({ canonical, change }) => {
+      const backing = createInMemoryInventoryDurableStorage();
+      const routed = canonical ? canonicalForwardingStorage(backing) : backing;
+      const recorder = createTestInventory(routed, undefined, undefined, InventoryDeficitPolicy.Record);
+      const position = loosePosition("coverage-source");
+      await recorder.stock.receive({ operationId: "coverage-receipt", occurredAtEpochMs: time0 + 30,
+        to: position, amount: stockAmount("2", "piece") });
+      const first = await recorder.stock.issue({ operationId: "coverage-first", occurredAtEpochMs: time0 + 10,
+        from: position, amount: stockAmount("1", "piece") });
+      const second = await recorder.stock.issue({ operationId: "coverage-second", occurredAtEpochMs: time0 + 20,
+        from: position, amount: stockAmount("1", "piece") });
+      const strict = createTestInventory(routed);
+      const input: Parameters<typeof strict.stock.correct>[0] = {
+        operationId: "coverage-correction", occurredAtEpochMs: time2,
+        correctsEventId: (change === "deepen-before-peak" ? second : first).event.eventId,
+        reason: "Compare physical shortage coverage independently of the opening event identity.",
+        replaceWith: (plans) => change === "omit-opening" ? plans.omit() : plans.issue({
+          occurredAtEpochMs: time0 + (change === "delay-opening" ? 25 : 15),
+          from: position, amount: stockAmount("1", "piece"),
+        }),
+      };
+      const before = await backing.readWorld();
+      const planned = await strict.stock.planCorrection(input);
+      expect(await backing.readWorld()).toEqual(before);
+      if (change === "deepen-before-peak") {
+        expect(planned).toMatchObject({ valid: false, conflict: { code: "negative-stock" } });
+        await expect(strict.stock.correct(input)).rejects.toThrow("negative stock interval");
+        expect(await backing.readOperation(input.operationId)).toBeUndefined();
+        expect(await backing.readWorld()).toEqual(before);
+        return;
+      }
+      if (!planned.valid) throw new Error(planned.conflict.code + ": " + planned.conflict.message);
+      expect(planned.impact.deficits).toEqual([]);
+      const corrected = await strict.stock.correct(input);
+      expect(corrected.event.historicalImpact?.deficits).toEqual([]);
+      const after = await backing.readWorld();
+      expect(after.revision).toBe(before.revision + 1);
+      const rows = await strict.read.positions({ itemId: "item-a", placementNodeIds: ["coverage-source"] });
+      if (change === "omit-opening") {
+        expect(rows).toHaveLength(1);
+        expect(rows[0]?.key).toEqual({ ...position, itemRevisionId: "item-a-v2" });
+        expect(rows[0]?.measurements).toEqual({ primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") }, independent: [] });
+      } else expect(rows).toEqual([]);
+      expect(await strict.stock.correct(input)).toEqual({ ...corrected, replayed: true });
+      expect(await backing.readWorld()).toEqual(after);
+    },
+  );
+
   it.each([false, true].flatMap((canonical) =>
     [InventoryDeficitPolicy.Reject, InventoryDeficitPolicy.Record].map((deficitPolicy) => ({ canonical, deficitPolicy }))))(
     "preserves earlier measured funding before ordinary anchor ties (canonical=$canonical, policy=$deficitPolicy)",

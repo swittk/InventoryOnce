@@ -459,20 +459,55 @@ describe("historical shortages on independently measured stock", () => {
       ).amountMinor,
     ).toBe(1025);
 
-    // Worsening the intermediate piece count alone stays within the old peak.
-    const safe = await strict.stock.planCorrection({
+    const before = await strict.read.world();
+    // The piece peak stays five, but debt after the receipt grows from one piece to two.
+    const deeperPrimary: Parameters<typeof strict.stock.correct>[0] = {
       ...correction,
-      operationId: "measured-correction-preserves-both-peaks",
+      operationId: "measured-correction-deepens-intermediate-pieces",
       replaceWith: (plans) =>
         plans.receive({
           occurredAtEpochMs: occurredAtEpochMs + 1_000,
           to: position,
           amount: measuredShortageAmount("3", "4"),
         }),
+    };
+    expect(await strict.stock.planCorrection(deeperPrimary)).toMatchObject({
+      valid: false, conflict: { code: "negative-stock" },
     });
+    await expect(strict.stock.correct(deeperPrimary)).rejects.toThrow("negative");
+    expect(await strict.read.world()).toEqual(before);
+
+    // Increasing the receipt reduces primary debt and leaves every weight balance unchanged.
+    const improving: Parameters<typeof strict.stock.correct>[0] = {
+      ...correction,
+      operationId: "measured-correction-reduces-intermediate-pieces",
+      replaceWith: (plans) =>
+        plans.receive({
+          occurredAtEpochMs: occurredAtEpochMs + 1_000,
+          to: position,
+          amount: measuredShortageAmount("4.5", "4"),
+        }),
+    };
+    const safe = await strict.stock.planCorrection(improving);
     expect(safe.valid).toBe(true);
     if (!safe.valid) throw new Error(safe.conflict.message);
     expect(safe.impact.deficits).toEqual([]);
+    expect(await strict.read.world()).toEqual(before);
+    const committed = await strict.stock.correct(improving);
+    const positions = await strict.read.positions({ itemId });
+    expect(positions).toHaveLength(1);
+    const current = positions[0];
+    if (current === undefined) throw new Error("Expected the improved measured position.");
+    expect(current.key).toMatchObject({ ...position, itemRevisionId });
+    // The retained weight scale is evidence; compare exact values instead of decimal formatting.
+    expect(compareQuantity(current.measurements.primary.quantity, parseQuantity("2.5", "piece"))).toBe(0);
+    expect(compareQuantity(
+      inventoryMeasurementAt(current.measurements, "weight", unitCode("kg")),
+      parseQuantity("1", "kg"),
+    )).toBe(0);
+    const after = await strict.read.world();
+    expect(await strict.stock.correct(improving)).toEqual({ ...committed, replayed: true });
+    expect(await strict.read.world()).toEqual(after);
   });
 });
 
