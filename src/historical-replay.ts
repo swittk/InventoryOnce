@@ -199,15 +199,15 @@ export function replayInventoryHistoricalScenario({
   }
   /** Public shortage evidence is narrowed only after identity and deficit policy accept it. */
   const publicDeficits: InventoryHistoricalDeficitInterval[] = [];
-  for (const { primaryAxisId, maximumDeficit, ...evidence } of deficits) {
-    publicDeficits.push({
-      ...evidence,
-      maximumDeficit: materializeInventoryMeasurementTotals(maximumDeficit, primaryAxisId),
-    });
-  }
   let actualProjection: InventoryProjectionState;
   let desired: InventoryProjectionState;
   try {
+    for (const { primaryAxisId, maximumDeficit, ...evidence } of deficits) {
+      publicDeficits.push({
+        ...evidence,
+        maximumDeficit: materializeInventoryMeasurementTotals(maximumDeficit, primaryAxisId),
+      });
+    }
     actualProjection = projectEffectiveInventoryEvents(catalog, actualEvents);
     desired = projectEffectiveInventoryEvents(catalog, effectiveEvents);
   } catch (error) {

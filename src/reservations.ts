@@ -1754,15 +1754,15 @@ function maximumReservationGraphFulfillment({ graph, visitAssignmentState }: Res
       });
       if (flowBound < fulfillableBound) fulfillableBound = flowBound;
     }
-    if (divisibleCapacity === 0n) {
-      fulfillableBound = wholeStockFulfillmentBound({
-        indivisibleGroups,
-        eligibleIndivisibleCapacity,
-        demandBound: fulfillableBound,
-        stockIncrement,
-        smallestEligiblePack,
-      });
-    }
+    // Whole picks cannot exceed the existing bound; loose stock may add to that whole maximum.
+    const wholeAndLooseBound = wholeStockFulfillmentBound({
+      indivisibleGroups,
+      eligibleIndivisibleCapacity,
+      demandBound: fulfillableBound,
+      stockIncrement,
+      smallestEligiblePack,
+    }) + divisibleCapacity;
+    if (wholeAndLooseBound < fulfillableBound) fulfillableBound = wholeAndLooseBound;
   } else if (hasCompetingFrozenWeights && fulfillableBound > 0n) {
     let prospectiveDemand = 0n;
     let prospectiveWholeDemand = 0n;

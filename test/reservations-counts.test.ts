@@ -4379,6 +4379,18 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
       shortage: parseQuantity("0", "kg"),
     });
 
+    // One remaining loose kilogram narrows the whole-pack shortage without exhausting the search.
+    await inventory.stock.issue({
+      operationId: "slab-issue-one-loose", occurredAtEpochMs: time2,
+      from: { itemId: heavyItem.itemId, lotId: "SLAB-LOOSE", placementNodeId: "slab-store" },
+      amount: measuredStockAmount("0.5", "piece", [{ axisId: "weight", value: "1", unit: "kg" }]),
+    });
+    const mixedFeasibility = await inventory.read.reservationFeasibility();
+    expect(mixedFeasibility.groups[0]).toMatchObject({
+      fulfillable: parseQuantity(String(7_999_999 + otherDemand), "kg"),
+      shortage: parseQuantity("1", "kg"),
+    });
+
     if (frozen) {
       await inventory.stock.issue({
         operationId: "frozen-loose-loss", occurredAtEpochMs: time2,

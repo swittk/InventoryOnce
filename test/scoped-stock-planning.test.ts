@@ -5124,7 +5124,7 @@ describe("indexed stock planning and availability", () => {
   it.each([false, true])("replays a Reject-mode exact transfer from the journal under either deficit policy (canonical=%s)", async (canonical) => {
     const storage = createInMemoryInventoryDurableStorage(canonical ? { failpoint: () => undefined } : undefined);
     const inventory = createTestInventory(storage, undefined, undefined, InventoryDeficitPolicy.Reject);
-    const from = loosePosition("store", { serialId: "reject-replay-serial" });
+    const from = loosePosition("store", canonical ? { serialId: "reject-replay-serial" } : undefined);
     await inventory.stock.receive({
       operationId: "receive-reject-replay-serial", occurredAtEpochMs: time0,
       to: from, amount: stockAmount("1", "piece"),
@@ -5133,7 +5133,14 @@ describe("indexed stock planning and availability", () => {
       operationId: "reject-replay-transfer", occurredAtEpochMs: time1,
       from, toPlacementNodeId: "destination", amount: stockAmount("1", "piece"),
     };
+    const begin = vi.spyOn(storage, "begin");
     const moved = await inventory.stock.transfer(command);
+    const usedCanonicalBegin = begin.mock.calls.some(
+      /** Observe the initial transfer path before either journal reopen. */
+      ([input]) => input.operationId === command.operationId
+    );
+    begin.mockRestore();
+    expect(usedCanonicalBegin).toBe(canonical);
     const world = await inventory.read.world();
     for (const deficitPolicy of [InventoryDeficitPolicy.Record, InventoryDeficitPolicy.Reject]) {
       const coldStorage = createInMemoryInventoryDurableStorage({ initialWorld: world });

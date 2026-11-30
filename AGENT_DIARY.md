@@ -2762,3 +2762,12 @@ First facade binding of a retained kernel event previously required the attempt 
 Claim-free fungibility trials update direct-content postings only for selected depleted carriers after final debits. Co-located loose rows no longer repeatedly copy a source-placement list that no carrier check reads. All ten existing native/canonical carrier controls pass with selected-child retirement, restoration and remaining-content rejection preserved.
 
 Native summaries sort their selected rows by canonical position identity after the revision fence, keeping the same public result as canonical summaries without another full-world read. The existing summary fixture exposed the reversed-adapter-row mismatch and passes after the correction. Its first instrumentation attempt tried to spy on the frozen reference reader and failed before exercising the product; the corrected fixture substitutes a conforming plain reader and preserves that failed setup evidence. No new test cases, public API or allocation search expansion were added. Full frozen qualification follows these focused results.
+
+
+## 2026-12-01 — Keep historical planner conflicts and mixed-stock bounds exact
+
+Public historical deficit materialization now shares the existing invalid-history mapping with projection. Serialized-deficit and Reject negative-stock checks still run first. Record-mode previews return a structured conflict when newly exposed evidence cannot fit the public quantity representation; failed commits remain atomic. The existing wide-shortage correction control now checks both policies.
+
+Reservation feasibility applies the existing whole-stock ceiling even when loose stock is available, then adds loose capacity and retains the earlier demand and eligibility bounds. It does not subtract loose capacity from demand before calculating the whole ceiling. The existing whole-pack control now observes the one-kilogram mixed shortage between its fully funded and whole-only states, retaining the disjoint frozen-weight controls and search budget.
+
+Correction carrier membership uses one Set of all replacement node identities before the existing ordered binding pass. The existing exact-transfer replay fixture now exercises a nonserialized native transfer and retains its serialized canonical case and both reopen policies.

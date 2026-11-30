@@ -2343,13 +2343,14 @@ function countPlacementDependencies(
       const definitions = event.placementNodeDefinitions ?? [];
       const correction = event.correction;
       if (correction !== undefined) {
+        /** Every explicit replacement keeps its binding until the ordered definition pass. */
+        const replacementNodeIds = new Set<string>();
+        for (const { nodeId } of definitions) replacementNodeIds.add(nodeId);
         const prior = correction.supersedesCorrectionEventId ?? correction.correctsEventId;
         for (const nodeId of embodiedNodesByEventId.get(prior) ?? []) {
           const previousSerial = serialByNodeId.get(nodeId);
-          if (previousSerial === undefined || definitions.some(
-            /** Explicit replacements update their binding below. */
-            (definition) => definition.nodeId === nodeId
-          )) continue;
+          // Explicit replacements update their binding in the ordered pass below.
+          if (previousSerial === undefined || replacementNodeIds.has(nodeId)) continue;
           releaseBinding(nodeId, previousSerial, event.recordSequence);
         }
       }
