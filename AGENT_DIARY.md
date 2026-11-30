@@ -2629,3 +2629,12 @@ An independent opposing control found that an identical carrier definition outsi
 ### Transient scoped evidence ownership
 
 Scoped claim reads return a fresh evidence shell and allocation list. Neither is retained by the claim index or reservation book, so they do not need runtime freezing. The selected allocation entries remain immutable retained facts, and the read contract stays readonly. The extra shell and list freezes were removed without replacement copying or validation.
+
+
+## 2026-11-30 — Whole-package displacement advice and historical evidence
+
+The existing completed-plan diagnostic now lets a fully selected later package shrink in its hypothetical comparison when unused earlier capacity can grow. Previously the unused-capacity guard excluded both roles, hiding a FIFO displacement warning for two older two-piece packages and one newer three-piece package requested as five pieces. The growth gate still avoids a trial when no eligible unused capacity can improve the plan; reservation admission, exact conversion, and actual whole-package selection remain with their existing owners.
+
+The ordinary package producer failed on both storage routes before correction. Opposing cases retain a false warning when earlier stock is exhausted or a reservation prevents using more of it. The measured destination control also has a valid exact fractional counterfactual: half of the older three-piece, fifteen-kilogram package and half of the newer three-piece, twenty-kilogram package improve FIFO while leaving valid balances. Its previous false warning assertion incorrectly excluded that existing advisory meaning. The test now checks the warning and exact physical source/destination vectors for the intact newer package; preview remains pure.
+
+Historical tests observe funded serial stock before its later debit, and delayed-anchor tests reverse bundled caller order as well as exercising separate envelopes. Whole-row fungible transfer tests assert both signed measurement axes by placement. The search-limit test name states its public guarantee: preview exhaustion followed by successful physical recording. No new search, range, runtime validation, or public contract is introduced. Complete qualification follows on the consolidated candidate before publication.

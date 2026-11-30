@@ -485,12 +485,80 @@ describe("derived pool summaries and exact member movements", () => {
       const complete = await inventory.fungibility.transfer({ ...request, requested: parseQuantity("2", "equivalent"),
         operationId: "whole-transfer", occurredAtEpochMs: time2, toPlacementNodeId: "destination" });
       expect(Object.fromEntries(complete.event.stockEffects.map((effect) =>
-        [effect.position.placementNodeId, effect.measurementsDelta.primary.quantity])))
-        .toEqual({ source: parseQuantity("-2", "piece"), destination: parseQuantity("2", "piece") });
+        [effect.position.placementNodeId, effect.measurementsDelta])))
+        .toEqual({
+          source: {
+            primary: { axisId: "pieces", quantity: parseQuantity("-2", "piece") },
+            independent: [{ axisId: "weight", quantity: parseQuantity("-2", "kg") }],
+          },
+          destination: {
+            primary: { axisId: "pieces", quantity: parseQuantity("2", "piece") },
+            independent: [{ axisId: "weight", quantity: parseQuantity("2", "kg") }],
+          },
+        });
     }
   );
 
-  it.each([false, true])("does not mistake a destination balance rejection for a package increment (canonical=%s)", async (canonical) => {
+  it.each([false, true].flatMap((canonical) => [
+    { earlierCount: 2, laterCount: 1, requested: "5", earlierPick: "2", laterPick: "3", blocked: true, heldEarlier: false },
+    { earlierCount: 2, laterCount: 1, requested: "7", earlierPick: "4", laterPick: "3", blocked: false, heldEarlier: false },
+    { earlierCount: 1, laterCount: 1, requested: "5", earlierPick: "2", laterPick: "3", blocked: false, heldEarlier: false },
+    { earlierCount: 1, laterCount: 2, requested: "5", earlierPick: "2", laterPick: "3", blocked: false, heldEarlier: false },
+    { earlierCount: 2, laterCount: 1, requested: "5", earlierPick: "2", laterPick: "3", blocked: false, heldEarlier: true },
+  ].map((scenario) => ({ canonical, ...scenario }))))(
+    "diagnoses a fully used later package only when it displaces earlier stock (canonical=$canonical, earlier=$earlierCount, later=$laterCount, requested=$requested, heldEarlier=$heldEarlier)",
+    async ({ canonical, earlierCount, laterCount, requested, earlierPick, laterPick, blocked, heldEarlier }) => {
+      const item = oldBrand();
+      const substitute = newBrand();
+      const earlierPack = defineScalarInventoryPackaging({
+        revisionId: "earlier-pair", item, packageUnit: "pack", contains: "2",
+      });
+      const laterPack = defineScalarInventoryPackaging({
+        revisionId: "later-triple", item, packageUnit: "pack", contains: "3",
+      });
+      const pool = defineScalarInventoryFungibilityPool({
+        poolId: "package-order", revisionId: "package-order-v1", basisUnit: "equivalent",
+        members: [{ item }, { item: substitute }],
+      });
+      const catalog = defineInventoryCatalog({
+        itemRevisions: [item, substitute],
+        activeItemRevisionIds: { [item.itemId]: item.revisionId, [substitute.itemId]: substitute.revisionId },
+        packagingRevisions: [earlierPack, laterPack], fungibilityRevisions: [pool],
+        activeFungibilityRevisionIds: { [pool.poolId]: pool.revisionId },
+      });
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createInventoryOnce({
+        catalog, storage: canonical ? canonicalForwardingStorage(backing) : backing, clock: clockAt(time3),
+      });
+      await inventory.stock.receive({ operationId: "receive-earlier-pack", occurredAtEpochMs: time0,
+        to: { itemId: item.itemId, placementNodeId: "store", lotId: "A" },
+        amount: packageAmount(earlierCount, earlierPack.revisionId) });
+      await inventory.stock.receive({ operationId: "receive-later-pack", occurredAtEpochMs: time1,
+        to: { itemId: item.itemId, placementNodeId: "store", lotId: "B" },
+        amount: packageAmount(laterCount, laterPack.revisionId) });
+      if (heldEarlier) await inventory.reservations.reserve({
+        operationId: "reserve-earlier", reservationId: "earlier-claim", itemRevisionId: item.revisionId,
+        createdAtEpochMs: time1 + 1, selector: { itemId: item.itemId, placementNodeIds: ["store"], lotIds: ["A"] },
+        requested: parseQuantity("2", "piece"),
+      });
+      const before = await backing.readWorld();
+      const plan = await inventory.fungibility.plan({ fungibilityRevisionId: pool.revisionId,
+        requested: parseQuantity(requested, "equivalent"), method: InventoryAllocationMethod.Fifo,
+        scope: { placementNodeIds: ["store"] }, atEpochMs: time2 });
+      expect(plan.shortfall).toEqual(parseQuantity("0", "equivalent"));
+      expect(Object.fromEntries(plan.lines.map((line) => [line.position.lotId, {
+        quantity: line.memberQuantity, amount: line.amount,
+      }]))).toEqual({
+        A: { quantity: parseQuantity(earlierPick, "piece"),
+          amount: packageAmount(earlierPick === "4" ? 2 : 1, earlierPack.revisionId) },
+        B: { quantity: parseQuantity(laterPick, "piece"), amount: packageAmount(1, laterPack.revisionId) },
+      });
+      expect(plan.incrementBlockedStock).toBe(blocked);
+      expect(await backing.readWorld()).toEqual(before);
+    },
+  );
+
+  it.each([false, true])("keeps a measured transfer whole while diagnosing earlier fractional package capacity (canonical=%s)", async (canonical) => {
     const item = defineInventoryItem({
       ...oldBrand(),
       independentAxes: [{
@@ -533,19 +601,34 @@ describe("derived pool summaries and exact member movements", () => {
       fungibilityRevisionId: pool.revisionId, requested: parseQuantity("3", "equivalent"),
       method: InventoryAllocationMethod.Fifo, scope: { placementNodeIds: ["source"] },
     };
+    const before = await backing.readWorld();
     const planned = await inventory.fungibility.plan({
       ...request, atEpochMs: time2,
       reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Transfer, toPlacementNodeId: "destination" },
     });
+    // Splitting each package in half would improve FIFO with exact 1.5-piece / 7.5-kg
+    // and 1.5-piece / 10-kg parts. The actual transfer must still use an intact package.
     expect(planned).toMatchObject({
       lines: [{ position: { lotId: "new" } }],
-      incrementBlockedStock: false,
+      incrementBlockedStock: true,
       allocationConstraintBlockedStock: false,
     });
+    expect(await backing.readWorld()).toEqual(before);
     const moved = await inventory.fungibility.transfer({
       ...request, operationId: "move", occurredAtEpochMs: time2, toPlacementNodeId: "destination",
     });
-    expect(moved.event.stockEffects.map(({ position }) => position.lotId)).toEqual(["new", "new"]);
+    expect(Object.fromEntries(moved.event.stockEffects.map((effect) => [
+      `${effect.position.placementNodeId}:${effect.position.lotId}`, effect.measurementsDelta,
+    ]))).toEqual({
+      "source:new": {
+        primary: { axisId: "pieces", quantity: parseQuantity("-3", "piece") },
+        independent: [{ axisId: "weight", quantity: parseQuantity("-20", "kg") }],
+      },
+      "destination:new": {
+        primary: { axisId: "pieces", quantity: parseQuantity("3", "piece") },
+        independent: [{ axisId: "weight", quantity: parseQuantity("20", "kg") }],
+      },
+    });
   });
 
   it("orders summary members by locale-independent exact revision identity", async () => {
@@ -2096,7 +2179,7 @@ describe("derived pool summaries and exact member movements", () => {
     expect(await inventory.read.reservation("odd-claim")).toEqual(claim);
   });
 
-  it("records a fungible transfer after claim-preserving picks exhaust the exact search budget", async () => {
+  it("records a fungible transfer when its claim-preserving preview reaches the exact search limit", async () => {
     const inventory = createInventoryOnce({
       catalog: fungibilityCatalog(), storage: createInMemoryInventoryDurableStorage(), clock: clockAt(time3),
     });

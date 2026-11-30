@@ -742,7 +742,7 @@ interface FungibilityIncrementDiagnosticInput {
   readonly acceptAllocations: (allocations: readonly InventoryAllocation[]) => boolean;
   /** Which rows may relax physical increments without invalidating claim evidence. */
   readonly canRelaxPhysicalIncrement?: (position: InventoryStockPositionKey) => boolean;
-  /** Preserve full picks when testing whether unused whole-row capacity displaced an earlier choice. */
+  /** Require unused legal capacity before testing whole-row displacement. */
   readonly requireUnusedWholeCapacity?: boolean;
 }
 
@@ -758,7 +758,7 @@ function relaxedCapacityImprovesFungibilityPlan({
   for (const candidate of candidates) rawByPosition.set(candidate.position, candidate);
   const lastCandidate = rawByPosition.get(last.position);
   if (lastCandidate === undefined) return false;
-  /** A partly used row may grow; exhausting a chosen row leaves no capacity to displace later picks. */
+  /** Unused whole-row capacity may grow; a fully used later row may still shrink. */
   const pickedQuantities = requireUnusedWholeCapacity
     ? new Map<InventoryStockPositionKey, Quantity>(allocations.map(
         /** Preserve each original chosen amount while evaluating remaining whole-row capacity. */
@@ -770,18 +770,18 @@ function relaxedCapacityImprovesFungibilityPlan({
   for (const { member, candidates: sources } of memberStock) {
     for (const source of sources) {
       const legal = rawByPosition.get(source.position);
-      if (pickedQuantities !== undefined) {
-        const picked = pickedQuantities.get(source.position);
-        if (legal === undefined || source.allocationIncrement === undefined ||
-            (picked !== undefined && compareWorkingQuantities(picked, legal.available) >= 0)) continue;
-      }
+      const picked = pickedQuantities?.get(source.position);
+      if (pickedQuantities !== undefined &&
+          (legal === undefined || source.allocationIncrement === undefined)) continue;
       // Keep the legal choice without enumerating fractions the existing claim trial cannot use.
       if (canRelaxPhysicalIncrement !== undefined && !canRelaxPhysicalIncrement(source.position)) continue;
       const relaxPhysicalIncrement = canRelaxPhysicalIncrement !== undefined;
       const raw = representableFungibilityDiagnosticCandidate(source, member, relaxPhysicalIncrement);
       if (raw === undefined) continue;
       rawByPosition.set(source.position, raw);
-      if (compareWorkingAllocationCandidates(raw, lastCandidate, method) <= 0 &&
+      // Fully used rows can supply a smaller complement, but cannot justify a displacement trial alone.
+      if ((picked === undefined || (legal !== undefined && compareWorkingQuantities(picked, legal.available) < 0)) &&
+          compareWorkingAllocationCandidates(raw, lastCandidate, method) <= 0 &&
           (legal === undefined || compareWorkingQuantities(raw.available, legal.available) > 0 ||
            (relaxPhysicalIncrement && source.allocationIncrement !== undefined))) capacityRelaxed = true;
     }

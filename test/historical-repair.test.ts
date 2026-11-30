@@ -358,9 +358,10 @@ describe("late historical repair", () => {
     }
   );
 
-  it.each([false, true].flatMap((canonical) => [false, true].map((separate) => ({ canonical, separate }))))(
-    "keeps receipt before issue at the same delayed anchor (canonical=$canonical, separate=$separate)",
-    async ({ canonical, separate }) => {
+  it.each([false, true].flatMap((canonical) =>
+    ["bundle", "reversed-bundle", "separate"].map((order) => ({ canonical, order }))))(
+    "keeps receipt before issue at the same delayed anchor (canonical=$canonical, order=$order)",
+    async ({ canonical, order }) => {
       const backing = createInMemoryInventoryDurableStorage();
       const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
       const one = stockAmount("1", "piece");
@@ -375,14 +376,15 @@ describe("late historical repair", () => {
           /** The same anchor delays both assertions without reversing their physical order. */
           assert: (plans) => plans.issue({ occurredAtEpochMs: time0 + 20, from: loosePosition("delayed-stock"), amount: one }) },
       ];
-      if (separate) {
+      if (order === "separate") {
         for (const [index, assertion] of assertions.entries()) {
           await inventory.stock.recordHistorical({ operationId: "delayed-" + index, occurredAtEpochMs: time2,
             reason: "Retain receipt-before-issue ordering at one delayed anchor.", assertions: [assertion] });
         }
       } else {
         await inventory.stock.recordHistorical({ operationId: "delayed-bundle", occurredAtEpochMs: time2,
-          reason: "Retain receipt-before-issue ordering at one delayed anchor.", assertions });
+          reason: "Retain receipt-before-issue ordering at one delayed anchor.",
+          assertions: order === "reversed-bundle" ? [...assertions].reverse() : assertions });
       }
       expect(await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["delayed-stock"] })).toEqual([]);
       const world = await backing.readWorld();
@@ -3920,6 +3922,14 @@ describe("late historical repair", () => {
       await inventory.stock.recordHistorical({ operationId: "issue", occurredAtEpochMs: time0 + 50,
         reason: "The serial left before the later barrier.", assertions: [{ assertionId: "issue",
           assert: (plans) => plans.issue({ occurredAtEpochMs: time0 + 30, from: atC, amount: one }) }] });
+      // A positive cut before the debit must retain the funded arrival, not just its later empty net result.
+      await inventory.counts.start({ operationId: "start-funded", countId: "funded-cut", startedAtEpochMs: time0 + 29,
+        selector: { itemId: "item-a", placementNodeIds: ["dependent-C"] } });
+      await inventory.counts.observe({ operationId: "observe-funded", countId: "funded-cut", observedAtEpochMs: time0 + 29,
+        observations: [{ position: { ...atC, itemRevisionId: "item-a-v2" },
+          measurements: { primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") }, independent: [] } }] });
+      expect((await inventory.counts.reconcile({ operationId: "reconcile-funded", countId: "funded-cut",
+        completedAtEpochMs: time0 + 30 })).event).toBeUndefined();
       await inventory.counts.start({ operationId: "start", countId: "cut", startedAtEpochMs: time0 + 35,
         selector: { itemId: "item-a", placementNodeIds: ["dependent-C"] } });
       await inventory.counts.observe({ operationId: "observe", countId: "cut", observedAtEpochMs: time0 + 35, observations: [] });
@@ -3986,6 +3996,15 @@ describe("late historical repair", () => {
           },
         ],
       });
+      // Observe the funded serial while it is still present, then retain the post-debit empty control.
+      await inventory.counts.start({ countId: "fund-count-t29", operationId: "fund-count-start-t29",
+        startedAtEpochMs: time0 + 29, selector: { itemId: "item-a", placementNodeIds: ["fund-C"] } });
+      await inventory.counts.observe({ countId: "fund-count-t29", operationId: "fund-count-observe-t29",
+        observedAtEpochMs: time0 + 29,
+        observations: [{ position: { ...posC, itemRevisionId: "item-a-v2" },
+          measurements: { primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") }, independent: [] } }] });
+      expect((await inventory.counts.reconcile({ countId: "fund-count-t29", operationId: "fund-count-reconcile-t29",
+        completedAtEpochMs: time0 + 30 })).event).toBeUndefined();
       await inventory.counts.start({
         countId: "fund-count-t35",
         operationId: "fund-count-start",

@@ -3,8 +3,8 @@
     "authorityMethods": 14,
     "callAndConstructSignatures": 632,
     "classMethods": 115,
-    "compilerCallGraphCallables": 5275,
-    "compilerCallGraphEdges": 16290,
+    "compilerCallGraphCallables": 5279,
+    "compilerCallGraphEdges": 16311,
     "compilerCallGraphTestRoots": 62,
     "compilerCallGraphUnresolvedApis": 0,
     "compilerCallGraphWitnessedApis": 632,
@@ -11419,10 +11419,10 @@
               "column": 77,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:63059:<anonymous@1204>",
+              "id": "test/historical-repair.test.ts:63168:<anonymous@1206>",
               "kind": "ArrowFunction",
-              "line": 1204,
-              "name": "<anonymous@1204>",
+              "line": 1206,
+              "name": "<anonymous@1206>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -19232,10 +19232,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:50549:<anonymous@883>",
+              "id": "test/historical-repair.test.ts:50658:<anonymous@885>",
               "kind": "ArrowFunction",
-              "line": 883,
-              "name": "<anonymous@883>",
+              "line": 885,
+              "name": "<anonymous@885>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -21644,10 +21644,10 @@
               "column": 126,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:108965:<anonymous@2424>",
+              "id": "test/historical-repair.test.ts:109074:<anonymous@2426>",
               "kind": "ArrowFunction",
-              "line": 2424,
-              "name": "<anonymous@2424>",
+              "line": 2426,
+              "name": "<anonymous@2426>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -22716,10 +22716,10 @@
               "column": 94,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:44427:<anonymous@716>",
+              "id": "test/historical-repair.test.ts:44536:<anonymous@718>",
               "kind": "ArrowFunction",
-              "line": 716,
-              "name": "<anonymous@716>",
+              "line": 718,
+              "name": "<anonymous@718>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -24043,10 +24043,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:50549:<anonymous@883>",
+              "id": "test/historical-repair.test.ts:50658:<anonymous@885>",
               "kind": "ArrowFunction",
-              "line": 883,
-              "name": "<anonymous@883>",
+              "line": 885,
+              "name": "<anonymous@885>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -25083,10 +25083,10 @@
               "column": 94,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:44427:<anonymous@716>",
+              "id": "test/historical-repair.test.ts:44536:<anonymous@718>",
               "kind": "ArrowFunction",
-              "line": 716,
-              "name": "<anonymous@716>",
+              "line": 718,
+              "name": "<anonymous@718>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -26455,10 +26455,10 @@
               "column": 94,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:44427:<anonymous@716>",
+              "id": "test/historical-repair.test.ts:44536:<anonymous@718>",
               "kind": "ArrowFunction",
-              "line": 716,
-              "name": "<anonymous@716>",
+              "line": 718,
+              "name": "<anonymous@718>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -27220,10 +27220,10 @@
               "column": 126,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:108965:<anonymous@2424>",
+              "id": "test/historical-repair.test.ts:109074:<anonymous@2426>",
               "kind": "ArrowFunction",
-              "line": 2424,
-              "name": "<anonymous@2424>",
+              "line": 2426,
+              "name": "<anonymous@2426>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -27510,10 +27510,10 @@
               "column": 126,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:108965:<anonymous@2424>",
+              "id": "test/historical-repair.test.ts:109074:<anonymous@2426>",
               "kind": "ArrowFunction",
-              "line": 2424,
-              "name": "<anonymous@2424>",
+              "line": 2426,
+              "name": "<anonymous@2426>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -28816,10 +28816,10 @@
               "column": 94,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:44427:<anonymous@716>",
+              "id": "test/historical-repair.test.ts:44536:<anonymous@718>",
               "kind": "ArrowFunction",
-              "line": 716,
-              "name": "<anonymous@716>",
+              "line": 718,
+              "name": "<anonymous@718>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -28967,10 +28967,10 @@
               "column": 126,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:108965:<anonymous@2424>",
+              "id": "test/historical-repair.test.ts:109074:<anonymous@2426>",
               "kind": "ArrowFunction",
-              "line": 2424,
-              "name": "<anonymous@2424>",
+              "line": 2426,
+              "name": "<anonymous@2426>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -36338,10 +36338,10 @@
               "column": 94,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:44427:<anonymous@716>",
+              "id": "test/historical-repair.test.ts:44536:<anonymous@718>",
               "kind": "ArrowFunction",
-              "line": 716,
-              "name": "<anonymous@716>",
+              "line": 718,
+              "name": "<anonymous@718>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -44961,10 +44961,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:50549:<anonymous@883>",
+              "id": "test/historical-repair.test.ts:50658:<anonymous@885>",
               "kind": "ArrowFunction",
-              "line": 883,
-              "name": "<anonymous@883>",
+              "line": 885,
+              "name": "<anonymous@885>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -50364,10 +50364,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:50549:<anonymous@883>",
+              "id": "test/historical-repair.test.ts:50658:<anonymous@885>",
               "kind": "ArrowFunction",
-              "line": 883,
-              "name": "<anonymous@883>",
+              "line": 885,
+              "name": "<anonymous@885>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -53891,10 +53891,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:50549:<anonymous@883>",
+              "id": "test/historical-repair.test.ts:50658:<anonymous@885>",
               "kind": "ArrowFunction",
-              "line": 883,
-              "name": "<anonymous@883>",
+              "line": 885,
+              "name": "<anonymous@885>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -63248,10 +63248,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:50549:<anonymous@883>",
+              "id": "test/historical-repair.test.ts:50658:<anonymous@885>",
               "kind": "ArrowFunction",
-              "line": 883,
-              "name": "<anonymous@883>",
+              "line": 885,
+              "name": "<anonymous@885>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -67585,10 +67585,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:50549:<anonymous@883>",
+              "id": "test/historical-repair.test.ts:50658:<anonymous@885>",
               "kind": "ArrowFunction",
-              "line": 883,
-              "name": "<anonymous@883>",
+              "line": 885,
+              "name": "<anonymous@885>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -68388,10 +68388,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:50549:<anonymous@883>",
+              "id": "test/historical-repair.test.ts:50658:<anonymous@885>",
               "kind": "ArrowFunction",
-              "line": 883,
-              "name": "<anonymous@883>",
+              "line": 885,
+              "name": "<anonymous@885>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -68877,10 +68877,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:50549:<anonymous@883>",
+              "id": "test/historical-repair.test.ts:50658:<anonymous@885>",
               "kind": "ArrowFunction",
-              "line": 883,
-              "name": "<anonymous@883>",
+              "line": 885,
+              "name": "<anonymous@885>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -70133,10 +70133,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:50549:<anonymous@883>",
+              "id": "test/historical-repair.test.ts:50658:<anonymous@885>",
               "kind": "ArrowFunction",
-              "line": 883,
-              "name": "<anonymous@883>",
+              "line": 885,
+              "name": "<anonymous@885>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -84637,10 +84637,10 @@
               "column": 81,
               "file": "test/fungibility.test.ts",
               "hasBody": true,
-              "id": "test/fungibility.test.ts:67018:<anonymous@1405>",
+              "id": "test/fungibility.test.ts:72083:<anonymous@1488>",
               "kind": "ArrowFunction",
-              "line": 1405,
-              "name": "<anonymous@1405>",
+              "line": 1488,
+              "name": "<anonymous@1488>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -92626,10 +92626,10 @@
               "column": 79,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:32121:<anonymous@516>",
+              "id": "test/historical-repair.test.ts:32230:<anonymous@518>",
               "kind": "ArrowFunction",
-              "line": 516,
-              "name": "<anonymous@516>",
+              "line": 518,
+              "name": "<anonymous@518>",
               "reason": "external-callback-dispatch"
             },
             {
