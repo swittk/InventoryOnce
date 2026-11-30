@@ -300,6 +300,7 @@ function summarizeOptionalIdentity(
   positions: readonly InventoryStockPosition[],
   readValueId: (position: InventoryStockPosition) => string | undefined
 ): readonly InventoryStockDimensionBucket[] {
+  /** Exact totals grouped by optional dimension value, including a separate absence bucket. */
   const buckets = new Map<string, MutableInventoryStockDimensionBucket>();
   for (const position of positions) {
     const valueId = readValueId(position);

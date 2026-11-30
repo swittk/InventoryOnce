@@ -209,6 +209,7 @@ import {
   inventoryMeasurementsAreZero,
   inventoryMeasurementsFingerprint,
   negateInventoryMeasurements,
+  nonNegativeInventoryMeasurements,
   subtractInventoryMeasurements,
   zeroInventoryMeasurements,
   type InventoryMeasurementVector,
@@ -5334,15 +5335,7 @@ function createPolicyBatchMovementEvent(
       catalog,
       ...header,
       lines: [
-        ...selectedLines.map(
-          /** Do not attach FIFO evidence to the unwitnessed part of a shared posting. */
-          (selected) => {
-            const { metadata, ...effect } = policyIssueLine(selected);
-            return metadata === undefined || (deficitPositionIds.size !== 0 &&
-              deficitPositionIds.has(inventoryStockPositionIdentity(selected.position)))
-              ? effect : { ...effect, metadata };
-          }
-        ),
+        ...policyIssueLines({ lines: selectedLines, deficitPositionIds }),
         ...deficitLines,
       ],
     });
@@ -5615,12 +5608,14 @@ function inventoryPolicyDeficitFromEvent(
       inventoryStockPositionIdentity(unwitnessed.from) !== evidence.positionIdentity) {
     throw new Error("Inventory policy shortfall disagrees with its unwitnessed source.");
   }
-  if (
-    !inventoryMeasurementsEqual(
-      resolved,
-      unwitnessed?.measurements ?? negateInventoryMeasurements(effect.measurementsDelta)
-    )
-  ) {
+  if (unwitnessed === undefined) {
+    // Issue may combine consumed stock and shortfall at one source identity.
+    // The compact deficit receipt names only the shortfall; its remainder must be valid witnessed stock.
+    nonNegativeInventoryMeasurements(
+      subtractInventoryMeasurements(negateInventoryMeasurements(effect.measurementsDelta), resolved),
+      "Inventory policy witnessed source remainder"
+    );
+  } else if (!inventoryMeasurementsEqual(resolved, unwitnessed.measurements)) {
     throw new Error(
       `Inventory policy deficit evidence does not match source effect '${evidence.positionIdentity}'.`
     );
@@ -6389,13 +6384,13 @@ interface PolicyRecordedDeficitInput {
   readonly input: InventoryOncePolicyMovementInput;
   /** Exact native allocation/shortfall result. */
   readonly allocation: InventoryWorkingPolicyAllocationPlan;
-  /** Current exact settlement balance and expiry from the signed allocation pool. */
+  /** Signed settlement balance after earlier requests, before this allocation debits its own witnesses. */
   settlementRow(positionId: string): InventoryPolicyWorkingRow | undefined;
   /** Resolve exact placement ancestry from the signed planning view. */
   readonly ancestry: InventoryPolicyStockSource["ancestry"];
 }
 
-/** Resolve the exact signed source for a recordable physical shortfall. */
+/** Resolve a shortfall against the exact source balance remaining after this allocation witnesses stock. */
 async function policyRecordedDeficit({
   catalog,
   kind,
@@ -6439,10 +6434,22 @@ async function policyRecordedDeficit({
     throw new Error("Inventory policy deficit position is outside the selected placement scope or whereabouts.");
   }
   const settlementScope = policyDeficitSettlementSelector(allocation.selector);
-  const row = settlementRow(inventoryStockPositionIdentity(position));
-  if (row !== undefined && inventoryPolicyPositionMeasurement(
-    row.position, item.primaryAxis.axisId, item.primaryAxis.unit
-  ).amountMinor > 0n) {
+  const positionId = inventoryStockPositionIdentity(position);
+  const row = settlementRow(positionId);
+  const primary = row === undefined ? undefined
+    : inventoryPolicyPositionMeasurement(row.position, item.primaryAxis.axisId, item.primaryAxis.unit);
+  /** This request's witnesses may empty the settlement row; earlier batch state remains untouched. */
+  let positiveAfterWitness = false;
+  if (primary !== undefined && primary.amountMinor > 0n) {
+    /** Compare working digits without narrowing a wide batch balance or copying the whole pool. */
+    const remainingPrimary: ExactQuantityDigits = { minor: BigInt(primary.amountMinor), decimals: primary.decimals };
+    for (const line of allocation.lines) {
+      if (inventoryStockPositionIdentity(line.position) !== positionId) continue;
+      addExactQuantityDigits(remainingPrimary, -BigInt(line.allocatedPrimary.amountMinor), line.allocatedPrimary.decimals);
+    }
+    positiveAfterWitness = remainingPrimary.minor > 0n;
+  }
+  if (row !== undefined && positiveAfterWitness) {
     if (!unwitnessed) {
       throw new Error("Inventory policy deficit position currently contains allocatable physical stock.");
     }
@@ -6607,7 +6614,10 @@ function createPolicyMovementEvent(
               ),
             }),
       },
-      lines: [...lines.map(policyIssueLine), ...(deficit === undefined ? [] : [deficit.line])],
+      lines: [...policyIssueLines({
+        lines,
+        ...(deficit === undefined ? {} : { deficitPositionIds: new Set([inventoryStockPositionIdentity(deficit.evidence.position)]) }),
+      }), ...(deficit === undefined ? [] : [deficit.line])],
     });
   }
   const eventKind = kind === InventoryPolicyMovementKind.Transfer
@@ -6682,6 +6692,28 @@ function inventoryCommandHeaderFromPolicyInput(
     ...(input.reason === undefined ? {} : { reason: input.reason }),
     ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
   };
+}
+
+/** Witnessed source lines and any identities whose posting also includes an unwitnessed deficit. */
+interface PolicyIssueLinesInput {
+  /** Exact selected amounts with their independent FIFO/expiry evidence. */
+  readonly lines: readonly InventoryPolicyAllocationLine[];
+  /** Shared postings whose merged quantity cannot claim allocation evidence for every unit. */
+  readonly deficitPositionIds?: ReadonlySet<string>;
+}
+
+/** Share single/batch posting metadata rules without attributing FIFO evidence to unwitnessed quantity. */
+function policyIssueLines({ lines, deficitPositionIds }: PolicyIssueLinesInput): readonly CreateInventoryIssueManyInput["lines"][number][] {
+  if (deficitPositionIds === undefined || deficitPositionIds.size === 0) return lines.map(policyIssueLine);
+  return lines.map(
+    /** Keep ordinary witness metadata unless a deficit shares this complete position identity. */
+    (selected) => {
+      const effect = policyIssueLine(selected);
+      if (!deficitPositionIds.has(inventoryStockPositionIdentity(selected.position))) return effect;
+      const { metadata: _metadata, ...posting } = effect;
+      return posting;
+    },
+  );
 }
 
 /** Convert one policy selection to a normal exact issue/scrap/transfer source line. */

@@ -1643,14 +1643,17 @@ export class InMemoryInventoryDurableStorage
     intentFingerprint: string,
   ): CommitInventorySegmentedStockEventResult | null | undefined {
     const stored = this.operations.get(operationId)?.value;
-    const event = stored?.event === undefined
-      ? this.eventJournal.eventByOperation(operationId)
-      : structuredClone(stored.event);
-    const operation = stored ?? retainedInventoryOperation(event);
+    /** Only journal-only receipts require the event before their intent/state can be resolved. */
+    const retainedEvent = stored === undefined ? this.eventJournal.eventByOperation(operationId) : undefined;
+    const operation = stored ?? retainedInventoryOperation(retainedEvent);
     // A kernel-projected journal may contain a fact without an originating durable receipt.
-    if (operation === undefined) return event === undefined ? undefined : null;
+    if (operation === undefined) return retainedEvent === undefined ? undefined : null;
     assertSameInventoryOperationIntent(operation, intentFingerprint);
-    if (operation.state !== InventoryDurableOperationState.Completed || event === undefined) return null;
+    if (operation.state !== InventoryDurableOperationState.Completed) return null;
+    /** A completed exact retry needs a defensive payload copy; changed or applying retries do not. */
+    const event = stored === undefined ? retainedEvent
+      : stored.event === undefined ? this.eventJournal.eventByOperation(operationId) : structuredClone(stored.event);
+    if (event === undefined) return null;
     return {
       worldRevision: operation.receipt.worldRevision,
       recordedAtEpochMs: operation.recordedAtEpochMs,

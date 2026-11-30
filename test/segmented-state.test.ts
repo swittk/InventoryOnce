@@ -145,6 +145,85 @@ async function expectSegmentMatchesPublishedWorld(
 }
 
 describe("segmented inventory position store", () => {
+
+  it.each(["completed-changed", "completed-exact", "applying-exact"])(
+    "reads retained event payloads only for completed exact retries (%s)",
+    async (retry) => {
+      /** A real interrupted facade command supplies the Applying record without hand-built storage state. */
+      let interrupt = retry === "applying-exact";
+      const storage = createInMemoryInventoryDurableStorage({
+        failpoint: ({ operationId, stage, timing }) => {
+          if (interrupt && operationId === "large-retry" && stage === InventoryStorageWriteStage.Event && timing === "after") {
+            interrupt = false;
+            throw new Error("interrupt after retained event");
+          }
+        },
+      });
+      const catalog = createTabletCatalog();
+      const inventory = createTestInventory(storage, catalog);
+      const command = {
+        operationId: "large-retry", occurredAtEpochMs: time0,
+        lines: Array.from({ length: 32 }, (_, index) => ({
+          to: loosePosition("retry-bin-" + index), amount: stockAmount("1", "piece"),
+        })),
+      };
+      if (retry === "applying-exact") {
+        await expect(inventory.stock.receiveMany(command)).rejects.toThrow("interrupt after retained event");
+      } else {
+        await inventory.stock.receiveMany(command);
+      }
+      const operation = await storage.readOperation(command.operationId);
+      if (operation?.event === undefined) throw new Error("Expected the retained public receipt event.");
+      expect(operation.state).toBe(retry === "applying-exact"
+        ? InventoryDurableOperationState.Applying : InventoryDurableOperationState.Completed);
+      const before = await storage.readWorld();
+      /** The observer counts direct copies of the real retained event; it never substitutes adapter records. */
+      const copies = vi.spyOn(globalThis, "structuredClone");
+      let retainedEventCopies = 0;
+      try {
+        if (retry === "completed-changed") {
+          await expect(inventory.stock.receiveMany({
+            ...command,
+            lines: command.lines.map((line, index) => index === 0 ? { ...line, amount: stockAmount("2", "piece") } : line),
+          })).rejects.toThrow();
+        } else if (retry === "completed-exact") {
+          const result = await inventory.stock.receiveMany(command);
+          expect(result.replayed).toBe(true);
+          expect(result.event).toEqual(operation.event);
+        } else {
+          // Exercise the native decline with the facade's own admitted event and frozen intent.
+          expect(await storage.commitSegmentedStockEvent({
+            catalog: inventoryCatalogSnapshot(catalog), operationId: operation.operationId,
+            intentFingerprint: operation.intentFingerprint, recordedAtEpochMs: operation.recordedAtEpochMs,
+            deficitPolicy: InventoryDeficitPolicy.Reject, event: operation.event,
+          })).toBeUndefined();
+        }
+        retainedEventCopies = copies.mock.calls.filter(([value]) =>
+          typeof value === "object" && value !== null && "eventId" in value && value.eventId === operation.event?.eventId &&
+          "recordSequence" in value && value.recordSequence === operation.event?.recordSequence,
+        ).length;
+      } finally {
+        copies.mockRestore();
+      }
+      expect(await storage.readWorld()).toEqual(before);
+      console.log(JSON.stringify({ retry, retainedEventCopies, retainedEffects: operation.event.stockEffects.length }));
+      if (retry === "completed-exact") expect(retainedEventCopies).toBeGreaterThan(0);
+      else expect(retainedEventCopies).toBe(0);
+      if (retry === "applying-exact") {
+        expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Applying);
+        await inventory.stock.receiveMany(command);
+        expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
+      }
+      const after = await storage.readWorld();
+      expect(after.revision).toBe(before.revision + (retry === "applying-exact" ? 1 : 0));
+      expect(await inventory.stock.receiveMany(command)).toMatchObject({ replayed: true });
+      expect(await storage.readWorld()).toEqual(after);
+      const rows = await inventory.read.positions({ itemId: "item-a" });
+      expect(rows).toHaveLength(32);
+      for (const row of rows) expect(row.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
+    },
+  );
+
   it("reports a stale stock-effects revision before evaluating its old placement witness", async () => {
     const planner = createTestInventory(undefined, undefined, undefined, InventoryDeficitPolicy.Record);
     const concurrent = createTestInventory(undefined, undefined, undefined, InventoryDeficitPolicy.Record);

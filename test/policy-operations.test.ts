@@ -17,7 +17,9 @@ import {
   unitCode,
 } from "../src/index.js";
 import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
+import { inventoryStockPositionIdentity } from "../src/model.js";
 import {
+  canonicalForwardingStorage,
   createTestInventory,
   loosePosition,
   time0,
@@ -53,6 +55,160 @@ async function quantityByLot(
 }
 
 describe("native FIFO/FEFO movement policy", () => {
+
+  it.each([false, true].flatMap((canonical) =>
+    ["single", "batch-one", "batch-repeated", "batch-drain", "separate", "sufficient", "occupied-other", "reject"]
+      .map((mode) => ({ canonical, mode }))))(
+    "settles Issue deficits after the current request witness (canonical=$canonical, mode=$mode)",
+    async ({ canonical, mode }) => {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing,
+        undefined, undefined, mode === "reject" ? InventoryDeficitPolicy.Reject : InventoryDeficitPolicy.Record);
+      const source = loosePosition("own-witness", mode === "occupied-other" ? { lotId: "selected" } : {});
+      const deficitPosition = mode === "separate" || mode === "occupied-other"
+        ? loosePosition("own-witness", { lotId: "debt" }) : source;
+      const available = mode === "sufficient" ? 5 : 1;
+      await inventory.stock.receive({
+        operationId: "witness-stock", occurredAtEpochMs: time0, to: source, amount: stockAmount(String(available), "piece"),
+      });
+      if (mode === "occupied-other") {
+        await inventory.stock.receive({
+          operationId: "other-identity", occurredAtEpochMs: time0, to: deficitPosition, amount: stockAmount("1", "piece"),
+        });
+      }
+      if (mode === "batch-repeated") {
+        await inventory.stock.receive({
+          operationId: "auxiliary-stock", occurredAtEpochMs: time0, to: loosePosition("auxiliary"), amount: stockAmount("1", "piece"),
+        });
+      }
+      /** The explicit shortage identity is also this request's source, except in the identity controls. */
+      const request = {
+        selector: inventoryStockSelector("item-a", { placementNodeIds: ["own-witness"],
+          ...(mode === "occupied-other" ? { lotIds: ["selected"] } : {}) }),
+        amount: stockAmount("3", "piece"), method: InventoryAllocationMethod.Fifo, deficitPosition,
+      };
+      const single = { ...request, operationId: "witness-issue", occurredAtEpochMs: time1 };
+      const batch = {
+        operationId: "witness-issue", occurredAtEpochMs: time1,
+        requests: mode === "batch-drain"
+          ? [{ ...request, requestId: "drain", amount: stockAmount("1", "piece") },
+            { ...request, requestId: "shortage", amount: stockAmount("2", "piece") }]
+          : [{ ...request, requestId: "shortage" }, ...(mode === "batch-repeated" ? [{
+            requestId: "auxiliary", selector: inventoryStockSelector("item-a", { placementNodeIds: ["auxiliary"] }),
+            amount: stockAmount("1", "piece"), method: InventoryAllocationMethod.Fifo,
+          }] : [])],
+      };
+      /** Both facade forms reach the same deficit-settlement rule. */
+      const execute = () => mode.startsWith("batch")
+        ? inventory.stock.issueManyByPolicy(batch) : inventory.stock.issueByPolicy(single);
+      const before = await backing.readWorld();
+      if (mode === "reject" || mode === "occupied-other") {
+        await expect(execute()).rejects.toThrow();
+        expect(await backing.readWorld()).toEqual(before);
+        expect(await backing.readOperation("witness-issue")).toBeUndefined();
+        return;
+      }
+      const batchResult = mode.startsWith("batch") ? await inventory.stock.issueManyByPolicy(batch) : undefined;
+      const result = batchResult ?? await inventory.stock.issueByPolicy(single);
+      /** Compare exact physical debits by full identity, independently of normalized event-array order. */
+      const effects = new Map<string, number>();
+      for (const effect of result.event.stockEffects) {
+        const id = inventoryStockPositionIdentity(effect.position);
+        effects.set(id, (effects.get(id) ?? 0) + effect.measurementsDelta.primary.quantity.amountMinor);
+      }
+      const expectedSource = { ...source, itemRevisionId: "item-a-v2" };
+      const expectedDeficit = { ...deficitPosition, itemRevisionId: "item-a-v2" };
+      const expectedEffects = new Map([[inventoryStockPositionIdentity(expectedSource), mode === "separate" ? -1 : -3]]);
+      if (mode === "separate") expectedEffects.set(inventoryStockPositionIdentity(expectedDeficit), -2);
+      if (mode === "batch-repeated") expectedEffects.set(inventoryStockPositionIdentity({
+        ...loosePosition("auxiliary"), itemRevisionId: "item-a-v2",
+      }), -1);
+      expect(effects).toEqual(expectedEffects);
+      for (const effect of result.event.stockEffects) {
+        const sharesDeficit = mode !== "sufficient" &&
+          inventoryStockPositionIdentity(effect.position) === inventoryStockPositionIdentity(expectedDeficit);
+        expect(effect.metadata?.allocationLayerStartedAtEpochMs).toBe(sharesDeficit ? undefined : time0);
+      }
+      const rows = await inventory.read.positions({ itemId: "item-a" });
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.key).toEqual(mode === "separate" ? expectedDeficit : expectedSource);
+      expect(rows[0]?.measurements).toEqual({
+        primary: { axisId: "pieces", quantity: parseQuantity(String(available - 3), "piece") }, independent: [],
+      });
+      if (mode !== "sufficient") {
+        const expected = { position: expectedDeficit, primary: parseQuantity("2", "piece") };
+        if (batchResult !== undefined) {
+          expect(batchResult.allocations.filter((allocation) => allocation.deficit !== undefined)).toMatchObject([
+            { requestId: "shortage", deficit: expected },
+          ]);
+        } else {
+          expect(result.deficit).toMatchObject(expected);
+          expect(result.event.metadata).toMatchObject({ inventoryOncePolicyDeficit: {
+            positionIdentity: inventoryStockPositionIdentity(expectedDeficit), primary: expected.primary,
+          } });
+        }
+      }
+      const after = await backing.readWorld();
+      expect(after.revision).toBe(before.revision + 1);
+      expect(await execute()).toEqual({ ...result, replayed: true });
+      expect(await backing.readWorld()).toEqual(after);
+    },
+  );
+
+  it.each([false, true])("retains measured Issue shortage separately from the combined source debit (canonical=%s)", async (canonical) => {
+    const catalog = defineInventoryCatalog({
+      itemRevisions: [{
+        itemId: "material", revisionId: "material-v1",
+        primaryAxis: { axisId: "pieces", role: InventoryMeasurementAxisRole.Primary,
+          unit: unitCode("piece"), requirement: InventoryMeasurementRequirement.Required },
+        independentAxes: [{ axisId: "weight", role: InventoryMeasurementAxisRole.Independent,
+          unit: unitCode("kg"), requirement: InventoryMeasurementRequirement.Required }],
+        reservationAxisId: "pieces",
+        tracking: { lot: InventoryTrackingRequirement.Optional, serial: InventoryTrackingRequirement.Optional },
+        qualifiedDimensions: [],
+      }],
+      activeItemRevisionIds: { material: "material-v1" },
+    });
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing,
+      catalog, undefined, InventoryDeficitPolicy.Record);
+    const source = { itemId: "material", itemRevisionId: "material-v1", placementNodeId: "store" };
+    await inventory.stock.receive({
+      operationId: "measured-witness", occurredAtEpochMs: time0, to: source,
+      amount: measuredStockAmount("1", "piece", [{ axisId: "weight", value: "2", unit: "kg" }]),
+    });
+    const command = {
+      operationId: "measured-shortage", occurredAtEpochMs: time1,
+      selector: inventoryStockSelector("material", { placementNodeIds: ["store"] }),
+      amount: measuredStockAmount("3", "piece", [{ axisId: "weight", value: "7", unit: "kg" }]),
+      method: InventoryAllocationMethod.Fifo, deficitPosition: source,
+    };
+    const before = await backing.readWorld();
+    const result = await inventory.stock.issueByPolicy(command);
+    expect(result.deficit).toEqual({
+      position: source, primary: parseQuantity("2", "piece"),
+      amount: measuredStockAmount("2", "piece", [{ axisId: "weight", value: "5", unit: "kg" }]),
+    });
+    expect(result.event.stockEffects).toHaveLength(1);
+    expect(result.event.stockEffects[0]).toMatchObject({
+      position: source, measurementsDelta: {
+        primary: { axisId: "pieces", quantity: parseQuantity("-3", "piece") },
+        independent: [{ axisId: "weight", quantity: parseQuantity("-7", "kg") }],
+      },
+    });
+    expect(result.event.stockEffects[0]?.metadata?.allocationLayerStartedAtEpochMs).toBeUndefined();
+    expect(await inventory.read.positions({ itemId: "material" })).toMatchObject([{
+      key: source, measurements: {
+        primary: { axisId: "pieces", quantity: parseQuantity("-2", "piece") },
+        independent: [{ axisId: "weight", quantity: parseQuantity("-5", "kg") }],
+      },
+    }]);
+    const after = await backing.readWorld();
+    expect(after.revision).toBe(before.revision + 1);
+    expect(await inventory.stock.issueByPolicy(command)).toEqual({ ...result, replayed: true });
+    expect(await backing.readWorld()).toEqual(after);
+  });
+
   it.each([false, true])("replays a recorded deficit under Reject mode (canonical=%s)", async (canonical) => {
     const storage = createInMemoryInventoryDurableStorage(canonical ? {
       /** Keep both façades on the canonical coordinator for this case. */

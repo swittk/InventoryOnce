@@ -68628,7 +68628,7 @@
       "optional": false,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/facade.ts:838:5.deficitPosition": {
+    "anonymous@src/facade.ts:839:5.deficitPosition": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -68653,7 +68653,7 @@
       "optional": true,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/facade.ts:838:5.groupId": {
+    "anonymous@src/facade.ts:839:5.groupId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -68677,7 +68677,7 @@
       "optional": true,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/facade.ts:838:5.requestId": {
+    "anonymous@src/facade.ts:839:5.requestId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -69366,5 +69366,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "e9a1a84128843a14bc5fb56d8e9308b91cee97b935a9c2f1cea4259c0fd1aa8a"
+  "surfaceSha256": "c440cdbc659cf211bc5ebf2499cd03b3425f924f89bc5a504b68d74417ec42b8"
 }

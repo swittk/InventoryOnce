@@ -3877,6 +3877,75 @@ describe("indexed stock planning and availability", () => {
   });
 
   it.each([false, true].flatMap((canonical) =>
+    ["single-axis", "redundant-axis", "no-distractor", "one-dry", "unreachable"].map(
+      (scenario) => ({ canonical, scenario }),
+    ),
+  ))("uses the existing whole-contributor proof for $scenario reports (canonical=$canonical)", async ({ canonical, scenario }) => {
+    const { item, inventory } = threeAxisPickingFixture(canonical, InventoryDeficitPolicy.Reject);
+    const dual = scenario === "redundant-axis";
+    /** Optional unmeasured stock stays axis-free; every measured contributor remains indivisible. */
+    const amount = (weight: string, volume?: string) => volume === undefined ? stockAmount(weight, "kg")
+      : measuredStockAmount(weight, "kg", [
+        { axisId: "volume", value: volume, unit: "L" },
+        ...(dual ? [{ axisId: "length", value: volume, unit: "m" }] : []),
+      ]);
+    /** These exact source identities distinguish two dry rows and three whole measured rows. */
+    const position = (lotId: string) => ({ itemId: item.itemId, itemRevisionId: item.revisionId, placementNodeId: "store", lotId });
+    const stock = [
+      ["dry-a", "5", undefined],
+      ...(scenario === "one-dry" ? [] : [["dry-b", "5", undefined] as const]),
+      ...(scenario === "no-distractor" ? [] : [["five-liters", "1", "5"] as const]),
+      ["three-a", "1.5", "3"], ["three-b", "1.5", "3"],
+    ] as const;
+    for (const [index, [lotId, weight, volume]] of stock.entries()) {
+      await inventory.stock.receive({
+        operationId: "whole-control-" + lotId, occurredAtEpochMs: time0 + index,
+        to: position(lotId), amount: amount(weight, volume),
+      });
+    }
+    const request = {
+      selector: { itemId: item.itemId, placementNodeIds: ["store"] },
+      amount: amount("5.000001", scenario === "unreachable" ? "7" : "6"),
+      method: InventoryAllocationMethod.Fifo,
+    };
+    const command = { ...request, operationId: "whole-control-issue", occurredAtEpochMs: time1 };
+    const before = await inventory.read.world();
+    if (scenario === "unreachable") {
+      await expect(inventory.stock.issueByPolicy(command)).rejects.toThrow();
+      expect(await inventory.read.world()).toEqual(before);
+      return;
+    }
+    const preview = await inventory.read.planAllocation(request);
+    expect(await inventory.read.world()).toEqual(before);
+    expect(preview.shortfall.amountMinor).toBe(0);
+    expect(preview.lines.map((line) => line.position)).toEqual(["dry-a", "three-a", "three-b"].map(position));
+    for (const line of preview.lines) {
+      expect(compareQuantity(line.allocatedPrimary, parseQuantity(line.position.lotId === "dry-a" ? "2.000001" : "1.5", "kg"))).toBe(0);
+    }
+    const result = await inventory.stock.issueByPolicy(command);
+    expect(result.event.unwitnessedStockMovements).toBeUndefined();
+    /** Physical results are keyed by full source identity, not incidental event-array order. */
+    const effects = new Map(result.event.stockEffects.map((effect) => [inventoryStockPositionIdentity(effect.position), effect.measurementsDelta]));
+    expect([...effects.keys()].sort()).toEqual(["dry-a", "three-a", "three-b"].map(
+      (lotId) => inventoryStockPositionIdentity(position(lotId)),
+    ).sort());
+    for (const lotId of ["dry-a", "three-a", "three-b"]) {
+      const measurements = effects.get(inventoryStockPositionIdentity(position(lotId)));
+      if (measurements === undefined) throw new Error("Missing physical source effect.");
+      expect(measurements.primary.axisId).toBe("weight");
+      expect(compareQuantity(measurements.primary.quantity, parseQuantity(lotId === "dry-a" ? "-2.000001" : "-1.5", "kg"))).toBe(0);
+      expect(measurements.independent.map(({ axisId }) => axisId)).toEqual(lotId === "dry-a" ? [] : dual ? ["length", "volume"] : ["volume"]);
+      for (const measured of measurements.independent) {
+        expect(compareQuantity(measured.quantity, parseQuantity("-3", measured.axisId === "volume" ? "L" : "m"))).toBe(0);
+      }
+    }
+    const after = await inventory.read.world();
+    expect(after.revision).toBe(before.revision + 1);
+    expect(await inventory.stock.issueByPolicy(command)).toEqual({ ...result, replayed: true });
+    expect(await inventory.read.world()).toEqual(after);
+  });
+
+  it.each([false, true].flatMap((canonical) =>
     [InventoryDeficitPolicy.Reject, InventoryDeficitPolicy.Record].flatMap((policy) =>
       ["disjoint", "shared", "thin-first", "thin-shared", "paired-halves", "thin-with-disjoint", "ineligible-first", "ineligible-last"]
         .map((support) => ({ canonical, policy, support })),

@@ -611,25 +611,37 @@ function orderPendingHistoricalAssertions(
     }
   }
   if (!needsAnchorOrdering) return pending;
-  // Reuse the predecessor ordering owner so explicit edges and stable physical ties have one rule.
-  const ordered = orderHistoricalPredecessors({
-    selectedEntries: pending.map(
-      /** Project pending evidence into the temporary ordering view without changing its payload. */
-      ({ assertion, recordedAtEpochMs }) => ({
-        event: assertion.event,
-        recordedAtEpochMs,
-        ...(assertion.afterEventId === undefined ? {} : { afterEventId: assertion.afterEventId }),
-        // Authored time orders peers here; insertion resolves the anchor-delayed boundary.
-        effectiveOccurredAtEpochMs: assertion.event.occurredAtEpochMs,
-      }),
-    ),
-    requiredAnchorEventId: undefined,
-    ordinaryTiesBeforeAnchor: [],
-  });
-  return ordered.map(
-    /** Restore the original durable and caller-order evidence after prerequisite ordering. */
-    ({ event }) => pending[indexByEventId.get(event.eventId)!]!,
-  );
+  // Pending assertions preserve authored/caller priority. Retained predecessors instead
+  // use occurrence ordering plus ordinary tie edges in orderHistoricalPredecessors.
+  /** Zero is unseen, one belongs to the current anchor chain, and two is already ordered. */
+  const stateByIndex = new Uint8Array(pending.length);
+  /** Pull only a caller's unmet embedded prerequisites ahead of it. */
+  const ordered: InventoryPendingHistoricalAssertion[] = [];
+  for (let index = 0; index < pending.length; index += 1) {
+    if (stateByIndex[index] === 2) continue;
+    /** Each pending assertion has at most one explicit prerequisite, so no general ordering graph is needed. */
+    const chain: number[] = [];
+    /** Current un-emitted ancestor while walking this caller's one-anchor chain. */
+    let current = index;
+    while (stateByIndex[current] !== 2) {
+      if (stateByIndex[current] === 1) {
+        // Keep unresolved cycles in authored order; insertion remains the missing-anchor authority.
+        return pending;
+      }
+      stateByIndex[current] = 1;
+      chain.push(current);
+      const anchorId = pending[current]!.assertion.afterEventId;
+      const anchorIndex = anchorId === undefined ? undefined : indexByEventId.get(anchorId);
+      if (anchorIndex === undefined) break;
+      current = anchorIndex;
+    }
+    while (chain.length > 0) {
+      const prerequisiteIndex = chain.pop()!;
+      stateByIndex[prerequisiteIndex] = 2;
+      ordered.push(pending[prerequisiteIndex]!);
+    }
+  }
+  return ordered;
 }
 
 /** A retained fact in the temporary effective history. */
@@ -642,14 +654,21 @@ interface InventoryHistoricalReplayEntry {
   readonly afterEventId?: string;
   /** Earliest occurrence consistent with the authored time and every explicit anchor. */
   readonly effectiveOccurredAtEpochMs: number;
+  /** Dependency keys cached only on this temporary entry for the current history expansion. */
+  dependencyKeys?: readonly string[];
+}
+
+/** Derive an immutable event's resource keys at most once during this temporary expansion. */
+function historicalEntryDependencyKeys(entry: InventoryHistoricalReplayEntry): readonly string[] {
+  return entry.dependencyKeys ??= inventoryEventDependencyKeys(entry.event);
 }
 
 /** True when a candidate replay entry shares at least one dependency key with the target assertion. */
-function eventSharesHistoricalDependency(
-  event: InventoryEventDraft | InventoryCommittedEvent,
+function historicalEntrySharesDependency(
+  entry: InventoryHistoricalReplayEntry,
   dependencies: ReadonlySet<string>
 ): boolean {
-  for (const key of inventoryEventDependencyKeys(event)) {
+  for (const key of historicalEntryDependencyKeys(entry)) {
     if (dependencies.has(key)) return true;
   }
   return false;
@@ -677,7 +696,7 @@ function isLaterConflictingHistoricalEntry(
   dependencies: ReadonlySet<string>
 ): boolean {
   return !historicalEntryOccurredBy(entry, occurredAt) &&
-    eventSharesHistoricalDependency(entry.event, dependencies);
+    historicalEntrySharesDependency(entry, dependencies);
 }
 
 /** One assertion and the retained evidence used to establish its replay boundary. */
@@ -695,9 +714,14 @@ function insertHistoricalAssertion({
   target, pending, embeddedEvents,
 }: InsertHistoricalAssertionInput): number {
   const assertion = pending.assertion;
-  const dependencies = new Set(inventoryEventDependencyKeys(assertion.event));
+  /** Reuse the assertion's own derived keys after it joins the temporary replay sequence. */
+  const dependencyKeys = inventoryEventDependencyKeys(assertion.event);
+  /** Resource membership used by both sides of the same physical insertion boundary. */
+  const dependencies = new Set(dependencyKeys);
   const occurredAt = assertion.event.occurredAtEpochMs;
+  /** Last retained predecessor that must remain before this assertion. */
   let insertionIndex = -1;
+  /** Explicit anchors can delay the assertion without rewriting its authored timestamp. */
   let effectiveOccurredAtEpochMs = occurredAt;
   if (assertion.afterEventId !== undefined) {
     insertionIndex = target.findIndex(
@@ -745,11 +769,11 @@ function insertHistoricalAssertion({
         continue;
       }
       const ordinaryTieBlocksInsertion = isOrdinaryHistoricalTie(nextEntry, effectiveOccurredAtEpochMs, embeddedEvents) &&
-        eventSharesHistoricalDependency(nextEntry.event, dependencies);
+        historicalEntrySharesDependency(nextEntry, dependencies);
       // An explicit anchor orders the tie. Stock recorded later can still have arrived earlier.
       if (
         nextEntry.effectiveOccurredAtEpochMs < effectiveOccurredAtEpochMs &&
-        eventSharesHistoricalDependency(nextEntry.event, dependencies)
+        historicalEntrySharesDependency(nextEntry, dependencies)
       ) {
         insertionIndex = scanIndex;
         continue;
@@ -790,6 +814,7 @@ function insertHistoricalAssertion({
     recordedAtEpochMs: pending.recordedAtEpochMs,
     ...(assertion.afterEventId === undefined ? {} : { afterEventId: assertion.afterEventId }),
     effectiveOccurredAtEpochMs,
+    dependencyKeys,
   });
   return effectiveOccurredAtEpochMs;
 }
@@ -838,7 +863,7 @@ function bringForwardHistoricalPredecessors({
     const { event } = entry;
     if (!historicalEntryOccurredBy(entry, occurredAt)) continue;
     if (index === firstLater) continue;
-    const keys = inventoryEventDependencyKeys(event);
+    const keys = historicalEntryDependencyKeys(entry);
     // An ordinary tie after the requested anchor cannot fund the assertion through another fact's anchor chain.
     const ordinaryTieAfterAnchor = anchoredTieAssertions !== undefined &&
       (ordinaryTieBeforeIndex === undefined || index >= ordinaryTieBeforeIndex) &&

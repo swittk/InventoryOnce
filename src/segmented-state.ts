@@ -73,7 +73,7 @@ export interface ApplyInventorySegmentedStockEffectsInput {
   readonly nextRevision: number;
   /** Committed event whose signed effects and FIFO origins publish together. */
   readonly event: InventoryCommittedEvent;
-  /** Whether this command may leave a signed physical deficit. */
+  /** Configured ordinary policy; validated Correction/HistoricalRepair envelopes retain their separate deficit rules even under Reject. */
   readonly deficitPolicy: InventoryDeficitPolicy;
 }
 
@@ -91,7 +91,7 @@ export interface CommitInventorySegmentedStockEventInput {
   readonly expectedWorldRevision?: number;
   /** Optional exact event-journal head used to derive a state-dependent event. */
   readonly expectedRecordSequence?: number;
-  /** Whether this command may leave a signed physical deficit. */
+  /** Configured ordinary policy; validated Correction/HistoricalRepair envelopes retain their separate deficit rules even under Reject. */
   readonly deficitPolicy: InventoryDeficitPolicy;
   /** Domain-validated stock or direct-contents placement event draft. */
   readonly event: InventoryEventDraft;

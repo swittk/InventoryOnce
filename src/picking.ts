@@ -743,8 +743,8 @@ function measuredWitnessBounds({
   };
   /** Shared support and combined contribution matter only for a multi-axis report. */
   const supportByPosition = report.independent.length > 1 ? new Map<InventoryStockPositionKey, MeasuredWitnessRowSupport>() : undefined;
-  /** Whole measured contributors for a small complete-witness proof. Mixed or larger support uses the general bounds. */
-  let wholeProofRows = report.independent.length > 1 ? new Map<InventoryStockPositionKey, WholeMeasuredProofRow>() : undefined;
+  /** Whole measured contributors on any reported axis for the existing bounded proof; mixed or larger support uses general bounds. */
+  let wholeProofRows = report.independent.length > 0 ? new Map<InventoryStockPositionKey, WholeMeasuredProofRow>() : undefined;
   /** Subset feasibility transferred to the existing ordered allocation search. */
   let wholeMeasuredSubsets: InventoryWholeMeasuredSubsets | undefined;
   /** Rows that leave an axis remainder below every other row's smallest contribution. */
