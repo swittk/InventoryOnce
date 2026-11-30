@@ -87,9 +87,9 @@ Every assertion has a stable `assertionId`. A later repair may remove an earlier
 
 - `occurredAtEpochMs` is the physical/effective time of the embedded assertion.
 - The repair envelope's `recordedAtEpochMs` and `recordSequence` remain when the system learned and durably stored the evidence.
-- Earlier physical time replays first.
+- Earlier physical time replays first, subject to explicit anchor prerequisites.
 - When several assertions share one physical time, earlier durable repair envelopes replay first and assertions inside one atomic bundle retain caller order.
-- `afterEventId` may anchor an assertion after one exact retained/effective event when same-time ordering must be explicit.
+- `afterEventId` anchors an assertion after one exact retained/effective event, including an embedded assertion. If that anchor occurs later, the dependent waits until the anchor's effective time while retaining its authored timestamp.
 - A missing anchor rejects; InventoryOnce never invents causality.
 - Occurrence-time counts use the latest corrected meaning of each physical event, including histories without repair envelopes. A later correction changes what happened at the replacement's physical time; its envelope is not a second physical movement.
 - Counts include an assertion only after its timestamp and its explicit anchor prerequisites, resolved through that same corrected history. A delayed anchor preserves receipt-before-issue order among assertions sharing it. Retained timestamps remain unchanged.

@@ -490,8 +490,7 @@ function effectiveInventoryHistoryEvents({
     }
     active.set(id, pending);
   }
-  const pending = [...active.values()];
-  pending.sort(comparePendingHistoricalAssertion);
+  const pending = orderPendingHistoricalAssertions([...active.values()]);
   /** Greatest effective occurrence already merged, including corrected anchors. */
   let latestMergedOccurrenceAt = -Infinity;
   const merged: InventoryHistoricalReplayEntry[] = base.map(
@@ -509,7 +508,7 @@ function effectiveInventoryHistoryEvents({
   );
   for (const entry of pending) {
     const { assertion, recordedAtEpochMs } = entry;
-    // Pending assertions are sorted by authored occurrence. A later unanchored assertion
+    // Explicit embedded prerequisites may precede authored order. An unanchored assertion
     // can append only past every effective time already merged.
     if (assertion.afterEventId === undefined &&
         assertion.event.occurredAtEpochMs >= latestMergedOccurrenceAt) {
@@ -587,6 +586,49 @@ function comparePendingHistoricalAssertion(
   return compareInventoryIdentityText(
     left.assertion.assertionId,
     right.assertion.assertionId
+  );
+}
+
+/** Keep authored/durable order unless an embedded anchor must be inserted before its dependent. */
+function orderPendingHistoricalAssertions(
+  pending: InventoryPendingHistoricalAssertion[],
+): readonly InventoryPendingHistoricalAssertion[] {
+  pending.sort(comparePendingHistoricalAssertion);
+  if (pending.length < 2) return pending;
+  /** Locate embedded prerequisites without searching the retained ordinary event sequence. */
+  const indexByEventId = new Map<string, number>();
+  for (let index = 0; index < pending.length; index += 1) {
+    indexByEventId.set(pending[index]!.assertion.event.eventId, index);
+  }
+  /** Most histories already insert every embedded prerequisite first and need no ordering graph. */
+  let needsAnchorOrdering = false;
+  for (let index = 0; index < pending.length; index += 1) {
+    const anchorId = pending[index]!.assertion.afterEventId;
+    const anchorIndex = anchorId === undefined ? undefined : indexByEventId.get(anchorId);
+    if (anchorIndex !== undefined && anchorIndex > index) {
+      needsAnchorOrdering = true;
+      break;
+    }
+  }
+  if (!needsAnchorOrdering) return pending;
+  // Reuse the predecessor ordering owner so explicit edges and stable physical ties have one rule.
+  const ordered = orderHistoricalPredecessors({
+    selectedEntries: pending.map(
+      /** Project pending evidence into the temporary ordering view without changing its payload. */
+      ({ assertion, recordedAtEpochMs }) => ({
+        event: assertion.event,
+        recordedAtEpochMs,
+        ...(assertion.afterEventId === undefined ? {} : { afterEventId: assertion.afterEventId }),
+        // Authored time orders peers here; insertion resolves the anchor-delayed boundary.
+        effectiveOccurredAtEpochMs: assertion.event.occurredAtEpochMs,
+      }),
+    ),
+    requiredAnchorEventId: undefined,
+    ordinaryTiesBeforeAnchor: [],
+  });
+  return ordered.map(
+    /** Restore the original durable and caller-order evidence after prerequisite ordering. */
+    ({ event }) => pending[indexByEventId.get(event.eventId)!]!,
   );
 }
 
@@ -821,6 +863,7 @@ function bringForwardHistoricalPredecessors({
   /** Expand reached dependency keys while keeping anchored supplies contingent on eligible anchors. */
   const reached = new Set(dependencies);
   const pendingKeys = [...reached];
+  /** Eligible suffix entries, including their anchors, selected to move before the blocking fact. */
   const predecessors = new Set<number>();
   /** Failed chains remain blocked within this fixed insertion boundary and eligibility map. */
   const blockedIndexes = new Set<number>();
@@ -870,7 +913,9 @@ function bringForwardHistoricalPredecessors({
   }
   if (predecessors.size === 0) return 0;
 
+  /** Selected entries collected in their retained order before prerequisite ordering. */
   const earlier: InventoryHistoricalReplayEntry[] = [];
+  /** Unselected suffix entries that stay after the inserted assertion. */
   const remaining: InventoryHistoricalReplayEntry[] = [];
   /** Selected ordinary facts that must still precede the moved explicit anchor. */
   const ordinaryTiesBeforeAnchor: string[] = [];
@@ -958,9 +1003,9 @@ function popHistoricalReadyIndex(
   return root;
 }
 
-/** The selected slice and the original replay sequence used by its funding indexes. */
+/** Replay entries and additional ordinary prerequisites that constrain their order. */
 interface OrderHistoricalPredecessorsInput {
-  /** Entries moving ahead of the blocking fact. */
+  /** Replay entries whose in-slice anchors must precede their dependents. */
   readonly selectedEntries: readonly InventoryHistoricalReplayEntry[];
   /** Explicit anchor being moved when the assertion names one. */
   readonly requiredAnchorEventId: string | undefined;
@@ -968,16 +1013,18 @@ interface OrderHistoricalPredecessorsInput {
   readonly ordinaryTiesBeforeAnchor: readonly string[];
 }
 
-/** Order moved predecessors by occurrence time while retaining in-slice anchor dependencies. */
+/** Order replay entries by occurrence time while retaining in-slice anchor dependencies. */
 function orderHistoricalPredecessors({
   selectedEntries: earlier, requiredAnchorEventId, ordinaryTiesBeforeAnchor,
 }: OrderHistoricalPredecessorsInput): readonly InventoryHistoricalReplayEntry[] {
+  /** Resolve explicit anchor identities to indexes within the selected slice. */
   const indexByEventId = new Map<string, number>();
   for (let index = 0; index < earlier.length; index += 1) {
     indexByEventId.set(earlier[index]!.event.eventId, index);
   }
   /** Direct prerequisite edges between the selected physical facts. */
   const dependentsByIndex = new Map<number, number[]>();
+  /** Unemitted prerequisite counts that determine when each selected entry becomes ready. */
   const inDegree = new Array<number>(earlier.length).fill(0);
   /** Add one explicit prerequisite edge among selected facts. */
   function addDependency(predecessorIndex: number, dependentIndex: number): void {
@@ -1004,6 +1051,7 @@ function orderHistoricalPredecessors({
     );
     return sorted;
   }
+  /** Ready selected indexes ordered by physical time and retained tie order. */
   const readyHeap: number[] = [];
   for (let index = 0; index < earlier.length; index += 1) {
     if (inDegree[index] === 0) pushHistoricalReadyIndex(readyHeap, earlier, index);

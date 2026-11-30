@@ -49,6 +49,144 @@ function requiredReplaySequence(sequences: ReadonlyMap<string, number>, identity
 
 describe("late historical repair", () => {
 
+  it.each([false, true].flatMap((canonical) =>
+    ["missing", "omitted", "cyclic"].map((anchor) => ({ canonical, anchor }))))(
+    "rejects unresolved embedded prerequisites without publishing (canonical=$canonical, anchor=$anchor)",
+    async ({ canonical, anchor }) => {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+      /** Independent receipts let the public planner expose both identities before anchors are attached. */
+      const assertions: InventoryOnceHistoricalRepairInput["assertions"] = ["first", "second"].map(
+        /** Each receipt has physical stock even when no ordering constraint is needed. */
+        (assertionId, index) => ({
+          assertionId,
+          assert: (plans) => plans.receive({
+            occurredAtEpochMs: time0 + (index === 0 ? 10 : 30),
+            to: loosePosition(assertionId), amount: stockAmount("1", "piece"),
+          }),
+        }),
+      );
+      const seed = {
+        operationId: anchor === "cyclic" ? "rejected-anchor" : "anchor-provider",
+        occurredAtEpochMs: time1, reason: "Obtain exact public anchor identities.", assertions,
+      };
+      const plannedSeed = await inventory.stock.planHistorical(seed);
+      if (!plannedSeed.valid) throw new Error(plannedSeed.conflict.message);
+      const [first, second] = plannedSeed.event.historicalRepair?.assertions ?? [];
+      if (first === undefined || second === undefined) throw new Error("Expected both planned receipt identities.");
+      if (anchor === "omitted") {
+        await inventory.stock.recordHistorical(seed);
+        await inventory.stock.recordHistorical({
+          operationId: "omit-provider", occurredAtEpochMs: time2,
+          reason: "The first receipt did not occur.", assertions: [], omittedAssertionIds: ["first"],
+        });
+      }
+      const input: InventoryOnceHistoricalRepairInput = {
+        operationId: "rejected-anchor", occurredAtEpochMs: time2,
+        reason: "An absent, omitted or circular prerequisite cannot establish causality.",
+        assertions: anchor === "cyclic"
+          ? [{ ...assertions[0]!, afterEventId: second.event.eventId },
+            { ...assertions[1]!, afterEventId: first.event.eventId }]
+          : [{ assertionId: "dependent",
+            afterEventId: anchor === "omitted" ? first.event.eventId : "inventory:event:absent",
+            assert: (plans) => plans.receive({
+              occurredAtEpochMs: time0, to: loosePosition("dependent"), amount: stockAmount("1", "piece"),
+            }) }],
+      };
+      const before = await backing.readWorld();
+      expect((await inventory.stock.planHistorical(input)).valid).toBe(false);
+      expect(await backing.readWorld()).toEqual(before);
+      await expect(inventory.stock.recordHistorical(input)).rejects.toThrow();
+      expect(await backing.readWorld()).toEqual(before);
+      expect(await backing.readOperation(input.operationId)).toBeUndefined();
+    },
+  );
+
+  it.each([false, true].flatMap((canonical) =>
+    ["ordinary", "retained", "bundled", "reversed-bundle"].flatMap((provider) =>
+      [10, 30].map((authored) => ({ canonical, provider, authored })))))(
+    "resolves delayed embedded anchors at their effective count boundary (canonical=$canonical, provider=$provider, authored=$authored)",
+    async ({ canonical, provider, authored }) => {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+      const source = loosePosition("embedded-source", { serialId: "S" });
+      const destination = loosePosition("embedded-destination", { serialId: "S" });
+      const one = stockAmount("1", "piece");
+      /** One receipt that may already be ordinary, retained in a repair, or part of the new bundle. */
+      const receipt: InventoryOnceHistoricalRepairInput["assertions"][number] = {
+        assertionId: "provider",
+        assert: (plans) => plans.receive({ occurredAtEpochMs: time0 + 30, to: source, amount: one }),
+      };
+      /** Use only a published or publicly planned event identity for the explicit prerequisite. */
+      let anchorEventId: string;
+      if (provider === "ordinary") {
+        anchorEventId = (await inventory.stock.receive({
+          operationId: "ordinary-provider", occurredAtEpochMs: time0 + 30, to: source, amount: one,
+        })).event.eventId;
+      } else {
+        const seed = {
+          operationId: provider === "retained" ? "retained-provider" : "embedded-movement",
+          occurredAtEpochMs: time1, reason: "Identify the receipt that supplies the serial.",
+          assertions: [receipt],
+        };
+        const planned = await inventory.stock.planHistorical(seed);
+        if (!planned.valid) throw new Error(planned.conflict.message);
+        const eventId = planned.event.historicalRepair?.assertions[0]?.event.eventId;
+        if (eventId === undefined) throw new Error("Expected a public embedded receipt identity.");
+        anchorEventId = eventId;
+        if (provider === "retained") await inventory.stock.recordHistorical(seed);
+      }
+      /** The movement may be authored earlier, but the explicit receipt bounds when it can take effect. */
+      const movement: InventoryOnceHistoricalRepairInput["assertions"][number] = {
+        assertionId: "movement", afterEventId: anchorEventId,
+        assert: (plans) => plans.transfer({
+          occurredAtEpochMs: time0 + authored, from: source, toPlacementNodeId: "embedded-destination", amount: one,
+        }),
+      };
+      const input: InventoryOnceHistoricalRepairInput = {
+        operationId: "embedded-movement", occurredAtEpochMs: time2,
+        reason: "Retain the explicit receipt prerequisite without changing authored time.",
+        assertions: provider === "bundled" ? [receipt, movement]
+          : provider === "reversed-bundle" ? [movement, receipt] : [movement],
+      };
+      const before = await backing.readWorld();
+      const planned = await inventory.stock.planHistorical(input);
+      expect(await backing.readWorld()).toEqual(before);
+      if (!planned.valid) throw new Error(planned.conflict.code + ": " + planned.conflict.message);
+      const committed = await inventory.stock.recordHistorical(input);
+      const after = await backing.readWorld();
+      expect(after.revision).toBe(before.revision + 1);
+      expect(await inventory.stock.recordHistorical(input)).toEqual({ ...committed, replayed: true });
+      expect(await backing.readWorld()).toEqual(after);
+      expect(committed.event.historicalRepair?.assertions.find(
+        /** Read the dependent assertion independently of bundle position. */
+        ({ assertionId }) => assertionId === "movement",
+      )).toMatchObject({ afterEventId: anchorEventId, event: { occurredAtEpochMs: time0 + authored } });
+      /** Fixture-derived identity and quantity remain independent of live stock and count output. */
+      const expectedPosition = { ...destination, itemRevisionId: "item-a-v2" };
+      const expectedMeasurements = {
+        primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") }, independent: [],
+      };
+      const selector = { itemId: "item-a", placementNodeIds: ["embedded-destination"] };
+      const rows = await inventory.read.positions(selector);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.key).toEqual(expectedPosition);
+      expect(rows[0]?.measurements).toEqual(expectedMeasurements);
+      for (const cut of [29, 30]) {
+        const countId = "embedded-cut-" + cut;
+        await inventory.counts.start({ operationId: countId + "-start", countId, selector, startedAtEpochMs: time0 + cut });
+        await inventory.counts.observe({ operationId: countId + "-observe", countId, observedAtEpochMs: time0 + cut,
+          observations: cut < 30 ? [] : [{ position: expectedPosition, measurements: expectedMeasurements }] });
+        const reconciled = await inventory.counts.reconcile({
+          operationId: countId + "-finish", countId, completedAtEpochMs: time3,
+        });
+        expect(reconciled.event).toBeUndefined();
+      }
+    },
+  );
+
+
+
   it.each([false, true].flatMap((canonical) => [false, true].flatMap((dependent) =>
     [1, 2].map((replacementPieces) => ({ canonical, dependent, replacementPieces })))))(
     "compares physical historical intent without publisher receipts (canonical=$canonical, dependent=$dependent, replacementPieces=$replacementPieces)",
@@ -108,7 +246,7 @@ describe("late historical repair", () => {
     { canonical, anchor: "first", amount: 2, valid: false },
     { canonical, anchor: "blocker", amount: 66, valid: true },
   ]))(
-    "bounds tied anchor-chain work without admitting blocked supplies (canonical=$canonical, anchor=$anchor, amount=$amount)",
+    "bounds tied anchor-chain map lookups without admitting blocked supplies (canonical=$canonical, anchor=$anchor, amount=$amount)",
     async ({ canonical, anchor, amount, valid }) => {
       const backing = createInMemoryInventoryDurableStorage();
       const storage = canonical ? canonicalForwardingStorage(backing) : backing;

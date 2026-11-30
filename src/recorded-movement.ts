@@ -140,6 +140,7 @@ function addReportedPosting(
     return;
   }
   const first = current.effect.measurementsDelta;
+  // Netting opposing portions would erase a movement direction from the recorded physical evidence.
   if ((first.primary.quantity.amountMinor < 0) !== (effect.measurementsDelta.primary.quantity.amountMinor < 0)) {
     throw new Error("An unwitnessed movement cannot merge opposing changes at one stock position.");
   }

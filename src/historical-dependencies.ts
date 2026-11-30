@@ -43,10 +43,15 @@ export async function loadInventoryHistoricalDependencies({
   readonly InventoryCommittedEvent[] | undefined
 > {
   if (!inventoryStorageSupportsEventQuery(storage)) return undefined;
+  /** Dependency keys waiting for a scoped journal query. */
   const pendingKeys = new Set<string>();
+  /** Retained assertions being removed, whose anchored dependents also need replay. */
   const omittedAssertionIds = new Set<string>(assertionIds);
+  /** Changed event identities whose reverse anchor edges extend the closure. */
   const reverseTargets = new Set<string>(reverseAnchorEventIds);
+  /** Only removal or correction needs reverse dependents beyond the ordinary resource closure. */
   const followReverseAnchors = reverseAnchorEventIds.length !== 0 || assertionIds.length !== 0;
+  /** Reverse anchor edges found while loading the current dependency closure. */
   const dependentEventIdsByAnchor = new Map<string, Set<string>>();
   for (const event of seedEvents) {
     for (const key of inventoryEventDependencyKeys(event)) pendingKeys.add(key);
@@ -64,7 +69,9 @@ export async function loadInventoryHistoricalDependencies({
     pendingKeys.add("dep:anchored-to:" + eventId);
   }
   if (pendingKeys.size === 0) return [];
+  /** Keys already queried so each dependency posting list is read once. */
   const queriedKeys = new Set<string>();
+  /** Retained events deduplicated across overlapping dependency posting lists. */
   const events = new Map<string, InventoryCommittedEvent>();
   /** Enqueue one dependency key unless it was already queried in this closure walk. */
   function enqueueKey(key: string): void {

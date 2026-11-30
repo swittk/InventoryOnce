@@ -134,7 +134,7 @@ function threeAxisPickingFixture(canonical: boolean, policy: InventoryDeficitPol
 describe("indexed stock planning and availability", () => {
 
   it.each([false, true].flatMap((canonical) => [false, true].flatMap((batch) =>
-    ["partial", "required-missing", "compatible-debt", "no-debt", "exact", "reported", "no-witness"].map(
+    ["partial", "required-missing", "compatible-debt", "no-debt", "exact", "exact-shortfall", "reported", "no-witness"].map(
       (scenario) => ({ canonical, batch, scenario }),
     ))))(
     "retries a storable partial Record witness without weakening exact requests (canonical=$canonical, batch=$batch, scenario=$scenario)",
@@ -166,9 +166,10 @@ describe("indexed stock planning and availability", () => {
         to: position("S", "A"), amount: amount(1, 5) });
       await recorder.stock.receive({ operationId: "source-B", occurredAtEpochMs: time0 + 2,
         to: position("S", "B"), amount: amount(1, 5) });
-      const policy = scenario === "exact" ? InventoryDeficitPolicy.Reject : InventoryDeficitPolicy.Record;
+      const policy = scenario === "exact" || scenario === "exact-shortfall"
+        ? InventoryDeficitPolicy.Reject : InventoryDeficitPolicy.Record;
       const inventory = createTestInventory(storage, catalog, undefined, policy);
-      const pieces = scenario === "exact" ? 1 : 3;
+      const pieces = scenario === "exact" ? 1 : scenario === "exact-shortfall" ? 2 : 3;
       const weight = scenario === "reported" ? 15 : undefined;
       const request = { selector: { itemId: "measured", placementNodeIds: ["S"] },
         amount: amount(pieces, weight), method: InventoryAllocationMethod.Fifo };
@@ -178,7 +179,7 @@ describe("indexed stock planning and availability", () => {
         ? owner.stock.transferManyByPolicy({ ...header, requests: [{ requestId: "one", ...request }] })
         : owner.stock.transferByPolicy({ ...header, ...request });
       const before = await backing.readWorld();
-      if (scenario === "required-missing" || scenario === "no-witness") {
+      if (scenario === "required-missing" || scenario === "no-witness" || scenario === "exact-shortfall") {
         await expect(execute()).rejects.toThrow(scenario === "required-missing"
           ? "Required item measurement axis" : "Accepted allocation cannot store its measured lines");
         expect(await backing.readWorld()).toEqual(before);

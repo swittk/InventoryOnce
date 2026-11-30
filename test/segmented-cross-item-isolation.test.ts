@@ -93,6 +93,7 @@ describe("segmented writes with unrelated reservation/count scopes", () => {
         if (keyA === undefined || keyB === undefined) throw new Error("Expected both original transfer identities.");
         const moved = await inventory.stock.transferMany(command);
         expect(moved.replayed).toBe(false);
+        expect(storage.readPositionSegment().revision()).toBe(before + 1);
         const one = parseQuantity("1", "piece");
         const expected = [
           [[keyA, one]], [[keyB, one]],

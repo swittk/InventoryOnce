@@ -234,11 +234,18 @@ describe("broad reservations and physical truth", () => {
         assert: (plans) => plans.transfer({ occurredAtEpochMs: time0 + 10, from: loosePosition("b", { serialId: "S" }),
           toPlacementNodeId: "c", amount: one }) }] });
     const selector = { itemId: "item-a", placementNodeIds: ["c"] };
-    const [row] = await inventory.read.positions(selector);
-    if (row === undefined) throw new Error("Expected the anchored serial at C.");
+    /** The corrected serial must reach C with exactly the quantity stated by the fixture. */
+    const expectedPosition = { ...loosePosition("c", { serialId: "S" }), itemRevisionId: "item-a-v2" };
+    const expectedMeasurements = inventoryMeasurementVector({
+      axisId: "pieces", quantity: parseQuantity("1", "piece"),
+    });
+    const rows = await inventory.read.positions(selector);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.key).toEqual(expectedPosition);
+    expect(rows[0]?.measurements).toEqual(expectedMeasurements);
     await inventory.counts.start({ operationId: "start", countId: "cut", selector, startedAtEpochMs: time0 + cut });
     await inventory.counts.observe({ operationId: "observe", countId: "cut", observedAtEpochMs: time0 + cut,
-      observations: cut < 30 ? [] : [{ position: row.key, measurements: row.measurements }] });
+      observations: cut < 30 ? [] : [{ position: expectedPosition, measurements: expectedMeasurements }] });
     const result = await inventory.counts.reconcile({ operationId: "reconcile", countId: "cut", completedAtEpochMs: time3 });
     expect(result.event).toBeUndefined();
     expect(moved.event.historicalRepair?.assertions[0]?.event.occurredAtEpochMs).toBe(time0 + 10);
