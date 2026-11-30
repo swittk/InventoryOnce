@@ -49,6 +49,60 @@ function requiredReplaySequence(sequences: ReadonlyMap<string, number>, identity
 
 describe("late historical repair", () => {
 
+  it.each([false, true].flatMap((canonical) => [false, true].flatMap((dependent) =>
+    [1, 2].map((replacementPieces) => ({ canonical, dependent, replacementPieces })))))(
+    "compares physical historical intent without publisher receipts (canonical=$canonical, dependent=$dependent, replacementPieces=$replacementPieces)",
+    async ({ canonical, dependent, replacementPieces }) => {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+      const position = loosePosition("physical-receipt");
+      const metadata = { document: "source-receipt" };
+      const input = { operationId: "physical-receipt", occurredAtEpochMs: time0,
+        to: position, amount: stockAmount("1", "piece"), metadata };
+      const receipt = await inventory.stock.receive(input);
+      const issue = dependent ? await inventory.stock.issue({
+        operationId: "dependent-issue", occurredAtEpochMs: time1,
+        from: position, amount: stockAmount("1", "piece"),
+      }) : undefined;
+      const before = await backing.readWorld();
+      const receiptOperation = await backing.readOperation(input.operationId);
+      expect(before.projection.events[receipt.event.eventId]!.operationReplay).toBeDefined();
+      const plan = await inventory.stock.planCorrection({
+        operationId: "physical-correction-preview", occurredAtEpochMs: time2,
+        correctsEventId: receipt.event.eventId,
+        reason: "Compare an identical receipt with a changed-quantity control.",
+        replaceWith: (plans) => plans.receive({
+          occurredAtEpochMs: time0, to: position,
+          amount: stockAmount(String(replacementPieces), "piece"), metadata,
+        }),
+      });
+      expect(plan.valid).toBe(true);
+      if (!plan.valid) throw new Error("Expected a valid receipt correction plan.");
+      const expectedAffected = replacementPieces === 1 ? [] :
+        [receipt.event.eventId, ...(issue === undefined ? [] : [issue.event.eventId])];
+      expect([...plan.impact.affectedEventIds].sort()).toEqual(expectedAffected.sort());
+      expect(plan.impact.whereaboutsIds).toEqual([]);
+      expect(plan.impact.deficits).toEqual([]);
+      if (replacementPieces === 1) {
+        expect(plan.event.stockEffects).toEqual([]);
+      } else {
+        expect(plan.event.stockEffects).toHaveLength(1);
+        expect(plan.event.stockEffects[0]).toMatchObject({
+          position: { ...position, itemRevisionId: "item-a-v2" },
+          measurementsDelta: {
+            primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") }, independent: [],
+          },
+        });
+      }
+      expect(await backing.readWorld()).toEqual(before);
+      expect(await backing.readOperation(input.operationId)).toEqual(receiptOperation);
+      expect(await backing.readOperation("physical-correction-preview")).toBeUndefined();
+      expect(await inventory.stock.receive(input)).toEqual({ ...receipt, replayed: true });
+      expect(await backing.readWorld()).toEqual(before);
+    },
+  );
+
+
   it.each([false, true].flatMap((canonical) => [
     { canonical, anchor: "first", amount: 1, valid: true },
     { canonical, anchor: "first", amount: 2, valid: false },

@@ -1,7 +1,7 @@
 {
   "counts": {
-    "callables": 5279,
-    "edges": 16311,
+    "callables": 5297,
+    "edges": 16356,
     "publicEntries": 632,
     "publicEntriesWithTargets": 632,
     "publicEntriesWithWitnesses": 632,
@@ -5468,10 +5468,10 @@
                 "column": 92,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:295655:<anonymous@4734>",
+                "id": "test/scoped-stock-planning.test.ts:301304:<anonymous@4821>",
                 "kind": "ArrowFunction",
-                "line": 4734,
-                "name": "<anonymous@4734>",
+                "line": 4821,
+                "name": "<anonymous@4821>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -5630,10 +5630,10 @@
                 "column": 77,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:63168:<anonymous@1206>",
+                "id": "test/historical-repair.test.ts:66248:<anonymous@1260>",
                 "kind": "ArrowFunction",
-                "line": 1206,
-                "name": "<anonymous@1206>",
+                "line": 1260,
+                "name": "<anonymous@1260>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -5762,10 +5762,10 @@
                 "column": 92,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:295655:<anonymous@4734>",
+                "id": "test/scoped-stock-planning.test.ts:301304:<anonymous@4821>",
                 "kind": "ArrowFunction",
-                "line": 4734,
-                "name": "<anonymous@4734>",
+                "line": 4821,
+                "name": "<anonymous@4821>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -6614,10 +6614,10 @@
                 "column": 76,
                 "file": "test/reservations-counts.test.ts",
                 "hasBody": true,
-                "id": "test/reservations-counts.test.ts:213477:<anonymous@4317>",
+                "id": "test/reservations-counts.test.ts:213874:<anonymous@4322>",
                 "kind": "ArrowFunction",
-                "line": 4317,
-                "name": "<anonymous@4317>",
+                "line": 4322,
+                "name": "<anonymous@4322>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -6837,10 +6837,10 @@
                 "column": 82,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:317667:<anonymous@5064>",
+                "id": "test/scoped-stock-planning.test.ts:323316:<anonymous@5151>",
                 "kind": "ArrowFunction",
-                "line": 5064,
-                "name": "<anonymous@5064>",
+                "line": 5151,
+                "name": "<anonymous@5151>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -7090,10 +7090,10 @@
                 "column": 82,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:317667:<anonymous@5064>",
+                "id": "test/scoped-stock-planning.test.ts:323316:<anonymous@5151>",
                 "kind": "ArrowFunction",
-                "line": 5064,
-                "name": "<anonymous@5064>",
+                "line": 5151,
+                "name": "<anonymous@5151>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -8881,9 +8881,9 @@
           "column": 3,
           "file": "src/segmented-state.ts",
           "hasBody": true,
-          "id": "src/segmented-state.ts:27255:applyDelta",
+          "id": "src/segmented-state.ts:27570:applyDelta",
           "kind": "MethodDeclaration",
-          "line": 657,
+          "line": 660,
           "name": "applyDelta"
         }
       ],
@@ -8894,9 +8894,9 @@
             "column": 3,
             "file": "src/segmented-state.ts",
             "hasBody": true,
-            "id": "src/segmented-state.ts:27255:applyDelta",
+            "id": "src/segmented-state.ts:27570:applyDelta",
             "kind": "MethodDeclaration",
-            "line": 657,
+            "line": 660,
             "name": "applyDelta"
           },
           "witness": {
@@ -8934,9 +8934,9 @@
                 "column": 3,
                 "file": "src/segmented-state.ts",
                 "hasBody": true,
-                "id": "src/segmented-state.ts:27255:applyDelta",
+                "id": "src/segmented-state.ts:27570:applyDelta",
                 "kind": "MethodDeclaration",
-                "line": 657,
+                "line": 660,
                 "name": "applyDelta",
                 "reason": "resolved-call"
               }
@@ -8952,9 +8952,9 @@
           "column": 3,
           "file": "src/segmented-state.ts",
           "hasBody": true,
-          "id": "src/segmented-state.ts:31998:applyStockEffects",
+          "id": "src/segmented-state.ts:32313:applyStockEffects",
           "kind": "MethodDeclaration",
-          "line": 784,
+          "line": 787,
           "name": "applyStockEffects"
         }
       ],
@@ -8965,9 +8965,9 @@
             "column": 3,
             "file": "src/segmented-state.ts",
             "hasBody": true,
-            "id": "src/segmented-state.ts:31998:applyStockEffects",
+            "id": "src/segmented-state.ts:32313:applyStockEffects",
             "kind": "MethodDeclaration",
-            "line": 784,
+            "line": 787,
             "name": "applyStockEffects"
           },
           "witness": {
@@ -8995,19 +8995,19 @@
                 "column": 92,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:50658:<anonymous@885>",
+                "id": "test/historical-repair.test.ts:53738:<anonymous@939>",
                 "kind": "ArrowFunction",
-                "line": 885,
-                "name": "<anonymous@885>",
+                "line": 939,
+                "name": "<anonymous@939>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 3,
                 "file": "src/segmented-state.ts",
                 "hasBody": true,
-                "id": "src/segmented-state.ts:31998:applyStockEffects",
+                "id": "src/segmented-state.ts:32313:applyStockEffects",
                 "kind": "MethodDeclaration",
-                "line": 784,
+                "line": 787,
                 "name": "applyStockEffects",
                 "reason": "resolved-call"
               }
@@ -9023,9 +9023,9 @@
           "column": 3,
           "file": "src/segmented-state.ts",
           "hasBody": true,
-          "id": "src/segmented-state.ts:20018:contentRoot",
+          "id": "src/segmented-state.ts:20333:contentRoot",
           "kind": "MethodDeclaration",
-          "line": 449,
+          "line": 452,
           "name": "contentRoot"
         }
       ],
@@ -9036,9 +9036,9 @@
             "column": 3,
             "file": "src/segmented-state.ts",
             "hasBody": true,
-            "id": "src/segmented-state.ts:20018:contentRoot",
+            "id": "src/segmented-state.ts:20333:contentRoot",
             "kind": "MethodDeclaration",
-            "line": 449,
+            "line": 452,
             "name": "contentRoot"
           },
           "witness": {
@@ -9076,9 +9076,9 @@
                 "column": 3,
                 "file": "src/segmented-state.ts",
                 "hasBody": true,
-                "id": "src/segmented-state.ts:20018:contentRoot",
+                "id": "src/segmented-state.ts:20333:contentRoot",
                 "kind": "MethodDeclaration",
-                "line": 449,
+                "line": 452,
                 "name": "contentRoot",
                 "reason": "resolved-call"
               }
@@ -9094,9 +9094,9 @@
           "column": 3,
           "file": "src/segmented-state.ts",
           "hasBody": true,
-          "id": "src/segmented-state.ts:37662:materialize",
+          "id": "src/segmented-state.ts:37977:materialize",
           "kind": "MethodDeclaration",
-          "line": 894,
+          "line": 897,
           "name": "materialize"
         }
       ],
@@ -9107,9 +9107,9 @@
             "column": 3,
             "file": "src/segmented-state.ts",
             "hasBody": true,
-            "id": "src/segmented-state.ts:37662:materialize",
+            "id": "src/segmented-state.ts:37977:materialize",
             "kind": "MethodDeclaration",
-            "line": 894,
+            "line": 897,
             "name": "materialize"
           },
           "witness": {
@@ -9137,9 +9137,9 @@
                 "column": 3,
                 "file": "src/segmented-state.ts",
                 "hasBody": true,
-                "id": "src/segmented-state.ts:37662:materialize",
+                "id": "src/segmented-state.ts:37977:materialize",
                 "kind": "MethodDeclaration",
-                "line": 894,
+                "line": 897,
                 "name": "materialize",
                 "reason": "resolved-call"
               }
@@ -9155,9 +9155,9 @@
           "column": 3,
           "file": "src/segmented-state.ts",
           "hasBody": true,
-          "id": "src/segmented-state.ts:20394:position",
+          "id": "src/segmented-state.ts:20709:position",
           "kind": "MethodDeclaration",
-          "line": 461,
+          "line": 464,
           "name": "position"
         }
       ],
@@ -9168,9 +9168,9 @@
             "column": 3,
             "file": "src/segmented-state.ts",
             "hasBody": true,
-            "id": "src/segmented-state.ts:20394:position",
+            "id": "src/segmented-state.ts:20709:position",
             "kind": "MethodDeclaration",
-            "line": 461,
+            "line": 464,
             "name": "position"
           },
           "witness": {
@@ -9208,9 +9208,9 @@
                 "column": 3,
                 "file": "src/segmented-state.ts",
                 "hasBody": true,
-                "id": "src/segmented-state.ts:20394:position",
+                "id": "src/segmented-state.ts:20709:position",
                 "kind": "MethodDeclaration",
-                "line": 461,
+                "line": 464,
                 "name": "position",
                 "reason": "resolved-call"
               }
@@ -9226,9 +9226,9 @@
           "column": 3,
           "file": "src/segmented-state.ts",
           "hasBody": true,
-          "id": "src/segmented-state.ts:21279:positionsByItem",
+          "id": "src/segmented-state.ts:21594:positionsByItem",
           "kind": "MethodDeclaration",
-          "line": 485,
+          "line": 488,
           "name": "positionsByItem"
         }
       ],
@@ -9239,9 +9239,9 @@
             "column": 3,
             "file": "src/segmented-state.ts",
             "hasBody": true,
-            "id": "src/segmented-state.ts:21279:positionsByItem",
+            "id": "src/segmented-state.ts:21594:positionsByItem",
             "kind": "MethodDeclaration",
-            "line": 485,
+            "line": 488,
             "name": "positionsByItem"
           },
           "witness": {
@@ -9279,9 +9279,9 @@
                 "column": 3,
                 "file": "src/segmented-state.ts",
                 "hasBody": true,
-                "id": "src/segmented-state.ts:21279:positionsByItem",
+                "id": "src/segmented-state.ts:21594:positionsByItem",
                 "kind": "MethodDeclaration",
-                "line": 485,
+                "line": 488,
                 "name": "positionsByItem",
                 "reason": "resolved-call"
               }
@@ -9297,9 +9297,9 @@
           "column": 3,
           "file": "src/segmented-state.ts",
           "hasBody": true,
-          "id": "src/segmented-state.ts:21503:positionsByItemRevision",
+          "id": "src/segmented-state.ts:21818:positionsByItemRevision",
           "kind": "MethodDeclaration",
-          "line": 490,
+          "line": 493,
           "name": "positionsByItemRevision"
         }
       ],
@@ -9310,9 +9310,9 @@
             "column": 3,
             "file": "src/segmented-state.ts",
             "hasBody": true,
-            "id": "src/segmented-state.ts:21503:positionsByItemRevision",
+            "id": "src/segmented-state.ts:21818:positionsByItemRevision",
             "kind": "MethodDeclaration",
-            "line": 490,
+            "line": 493,
             "name": "positionsByItemRevision"
           },
           "witness": {
@@ -9350,9 +9350,9 @@
                 "column": 3,
                 "file": "src/segmented-state.ts",
                 "hasBody": true,
-                "id": "src/segmented-state.ts:21503:positionsByItemRevision",
+                "id": "src/segmented-state.ts:21818:positionsByItemRevision",
                 "kind": "MethodDeclaration",
-                "line": 490,
+                "line": 493,
                 "name": "positionsByItemRevision",
                 "reason": "resolved-call"
               }
@@ -9368,9 +9368,9 @@
           "column": 3,
           "file": "src/segmented-state.ts",
           "hasBody": true,
-          "id": "src/segmented-state.ts:21761:positionsByPlacement",
+          "id": "src/segmented-state.ts:22076:positionsByPlacement",
           "kind": "MethodDeclaration",
-          "line": 499,
+          "line": 502,
           "name": "positionsByPlacement"
         }
       ],
@@ -9381,9 +9381,9 @@
             "column": 3,
             "file": "src/segmented-state.ts",
             "hasBody": true,
-            "id": "src/segmented-state.ts:21761:positionsByPlacement",
+            "id": "src/segmented-state.ts:22076:positionsByPlacement",
             "kind": "MethodDeclaration",
-            "line": 499,
+            "line": 502,
             "name": "positionsByPlacement"
           },
           "witness": {
@@ -9421,9 +9421,9 @@
                 "column": 3,
                 "file": "src/segmented-state.ts",
                 "hasBody": true,
-                "id": "src/segmented-state.ts:21761:positionsByPlacement",
+                "id": "src/segmented-state.ts:22076:positionsByPlacement",
                 "kind": "MethodDeclaration",
-                "line": 499,
+                "line": 502,
                 "name": "positionsByPlacement",
                 "reason": "resolved-call"
               }
@@ -9439,9 +9439,9 @@
           "column": 3,
           "file": "src/segmented-state.ts",
           "hasBody": true,
-          "id": "src/segmented-state.ts:21094:positiveLayerStart",
+          "id": "src/segmented-state.ts:21409:positiveLayerStart",
           "kind": "MethodDeclaration",
-          "line": 480,
+          "line": 483,
           "name": "positiveLayerStart"
         }
       ],
@@ -9452,9 +9452,9 @@
             "column": 3,
             "file": "src/segmented-state.ts",
             "hasBody": true,
-            "id": "src/segmented-state.ts:21094:positiveLayerStart",
+            "id": "src/segmented-state.ts:21409:positiveLayerStart",
             "kind": "MethodDeclaration",
-            "line": 480,
+            "line": 483,
             "name": "positiveLayerStart"
           },
           "witness": {
@@ -9492,9 +9492,9 @@
                 "column": 3,
                 "file": "src/segmented-state.ts",
                 "hasBody": true,
-                "id": "src/segmented-state.ts:21094:positiveLayerStart",
+                "id": "src/segmented-state.ts:21409:positiveLayerStart",
                 "kind": "MethodDeclaration",
-                "line": 480,
+                "line": 483,
                 "name": "positiveLayerStart",
                 "reason": "resolved-call"
               }
@@ -9510,9 +9510,9 @@
           "column": 3,
           "file": "src/segmented-state.ts",
           "hasBody": true,
-          "id": "src/segmented-state.ts:20693:positivePositionBySerial",
+          "id": "src/segmented-state.ts:21008:positivePositionBySerial",
           "kind": "MethodDeclaration",
-          "line": 469,
+          "line": 472,
           "name": "positivePositionBySerial"
         }
       ],
@@ -9523,9 +9523,9 @@
             "column": 3,
             "file": "src/segmented-state.ts",
             "hasBody": true,
-            "id": "src/segmented-state.ts:20693:positivePositionBySerial",
+            "id": "src/segmented-state.ts:21008:positivePositionBySerial",
             "kind": "MethodDeclaration",
-            "line": 469,
+            "line": 472,
             "name": "positivePositionBySerial"
           },
           "witness": {
@@ -9563,9 +9563,9 @@
                 "column": 3,
                 "file": "src/segmented-state.ts",
                 "hasBody": true,
-                "id": "src/segmented-state.ts:20693:positivePositionBySerial",
+                "id": "src/segmented-state.ts:21008:positivePositionBySerial",
                 "kind": "MethodDeclaration",
-                "line": 469,
+                "line": 472,
                 "name": "positivePositionBySerial",
                 "reason": "resolved-call"
               }
@@ -9581,9 +9581,9 @@
           "column": 3,
           "file": "src/segmented-state.ts",
           "hasBody": true,
-          "id": "src/segmented-state.ts:22049:queryPositions",
+          "id": "src/segmented-state.ts:22364:queryPositions",
           "kind": "MethodDeclaration",
-          "line": 508,
+          "line": 511,
           "name": "queryPositions"
         }
       ],
@@ -9594,9 +9594,9 @@
             "column": 3,
             "file": "src/segmented-state.ts",
             "hasBody": true,
-            "id": "src/segmented-state.ts:22049:queryPositions",
+            "id": "src/segmented-state.ts:22364:queryPositions",
             "kind": "MethodDeclaration",
-            "line": 508,
+            "line": 511,
             "name": "queryPositions"
           },
           "witness": {
@@ -9634,9 +9634,9 @@
                 "column": 3,
                 "file": "src/segmented-state.ts",
                 "hasBody": true,
-                "id": "src/segmented-state.ts:22049:queryPositions",
+                "id": "src/segmented-state.ts:22364:queryPositions",
                 "kind": "MethodDeclaration",
-                "line": 508,
+                "line": 511,
                 "name": "queryPositions",
                 "reason": "resolved-call"
               }
@@ -9652,9 +9652,9 @@
           "column": 3,
           "file": "src/segmented-state.ts",
           "hasBody": true,
-          "id": "src/segmented-state.ts:36968:replaceExactPosition",
+          "id": "src/segmented-state.ts:37283:replaceExactPosition",
           "kind": "MethodDeclaration",
-          "line": 875,
+          "line": 878,
           "name": "replaceExactPosition"
         }
       ],
@@ -9665,9 +9665,9 @@
             "column": 3,
             "file": "src/segmented-state.ts",
             "hasBody": true,
-            "id": "src/segmented-state.ts:36968:replaceExactPosition",
+            "id": "src/segmented-state.ts:37283:replaceExactPosition",
             "kind": "MethodDeclaration",
-            "line": 875,
+            "line": 878,
             "name": "replaceExactPosition"
           },
           "witness": {
@@ -9705,9 +9705,9 @@
                 "column": 3,
                 "file": "src/segmented-state.ts",
                 "hasBody": true,
-                "id": "src/segmented-state.ts:36968:replaceExactPosition",
+                "id": "src/segmented-state.ts:37283:replaceExactPosition",
                 "kind": "MethodDeclaration",
-                "line": 875,
+                "line": 878,
                 "name": "replaceExactPosition",
                 "reason": "resolved-call"
               }
@@ -9723,9 +9723,9 @@
           "column": 3,
           "file": "src/segmented-state.ts",
           "hasBody": true,
-          "id": "src/segmented-state.ts:19874:revision",
+          "id": "src/segmented-state.ts:20189:revision",
           "kind": "MethodDeclaration",
-          "line": 444,
+          "line": 447,
           "name": "revision"
         }
       ],
@@ -9736,9 +9736,9 @@
             "column": 3,
             "file": "src/segmented-state.ts",
             "hasBody": true,
-            "id": "src/segmented-state.ts:19874:revision",
+            "id": "src/segmented-state.ts:20189:revision",
             "kind": "MethodDeclaration",
-            "line": 444,
+            "line": 447,
             "name": "revision"
           },
           "witness": {
@@ -9776,9 +9776,9 @@
                 "column": 3,
                 "file": "src/segmented-state.ts",
                 "hasBody": true,
-                "id": "src/segmented-state.ts:19874:revision",
+                "id": "src/segmented-state.ts:20189:revision",
                 "kind": "MethodDeclaration",
-                "line": 444,
+                "line": 447,
                 "name": "revision",
                 "reason": "resolved-call"
               }
@@ -9918,10 +9918,10 @@
                 "column": 126,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:109074:<anonymous@2426>",
+                "id": "test/historical-repair.test.ts:112154:<anonymous@2480>",
                 "kind": "ArrowFunction",
-                "line": 2426,
-                "name": "<anonymous@2426>",
+                "line": 2480,
+                "name": "<anonymous@2480>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -10485,10 +10485,10 @@
                 "column": 94,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:44536:<anonymous@718>",
+                "id": "test/historical-repair.test.ts:47616:<anonymous@772>",
                 "kind": "ArrowFunction",
-                "line": 718,
-                "name": "<anonymous@718>",
+                "line": 772,
+                "name": "<anonymous@772>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -11134,19 +11134,19 @@
                 "column": 92,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:50658:<anonymous@885>",
+                "id": "test/historical-repair.test.ts:53738:<anonymous@939>",
                 "kind": "ArrowFunction",
-                "line": 885,
-                "name": "<anonymous@885>",
+                "line": 939,
+                "name": "<anonymous@939>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 3,
                 "file": "src/segmented-state.ts",
                 "hasBody": true,
-                "id": "src/segmented-state.ts:31998:applyStockEffects",
+                "id": "src/segmented-state.ts:32313:applyStockEffects",
                 "kind": "MethodDeclaration",
-                "line": 784,
+                "line": 787,
                 "name": "applyStockEffects",
                 "reason": "resolved-call"
               },
@@ -11701,10 +11701,10 @@
                 "column": 94,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:44536:<anonymous@718>",
+                "id": "test/historical-repair.test.ts:47616:<anonymous@772>",
                 "kind": "ArrowFunction",
-                "line": 718,
-                "name": "<anonymous@718>",
+                "line": 772,
+                "name": "<anonymous@772>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -12430,10 +12430,10 @@
                 "column": 94,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:44536:<anonymous@718>",
+                "id": "test/historical-repair.test.ts:47616:<anonymous@772>",
                 "kind": "ArrowFunction",
-                "line": 718,
-                "name": "<anonymous@718>",
+                "line": 772,
+                "name": "<anonymous@772>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -12855,10 +12855,10 @@
                 "column": 126,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:109074:<anonymous@2426>",
+                "id": "test/historical-repair.test.ts:112154:<anonymous@2480>",
                 "kind": "ArrowFunction",
-                "line": 2426,
-                "name": "<anonymous@2426>",
+                "line": 2480,
+                "name": "<anonymous@2480>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -13007,10 +13007,10 @@
                 "column": 126,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:109074:<anonymous@2426>",
+                "id": "test/historical-repair.test.ts:112154:<anonymous@2480>",
                 "kind": "ArrowFunction",
-                "line": 2426,
-                "name": "<anonymous@2426>",
+                "line": 2480,
+                "name": "<anonymous@2480>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -13513,10 +13513,10 @@
                 "column": 103,
                 "file": "test/reservations-counts.test.ts",
                 "hasBody": true,
-                "id": "test/reservations-counts.test.ts:168611:<anonymous@3238>",
+                "id": "test/reservations-counts.test.ts:169008:<anonymous@3243>",
                 "kind": "ArrowFunction",
-                "line": 3238,
-                "name": "<anonymous@3238>",
+                "line": 3243,
+                "name": "<anonymous@3243>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -13736,10 +13736,10 @@
                 "column": 94,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:44536:<anonymous@718>",
+                "id": "test/historical-repair.test.ts:47616:<anonymous@772>",
                 "kind": "ArrowFunction",
-                "line": 718,
-                "name": "<anonymous@718>",
+                "line": 772,
+                "name": "<anonymous@772>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -13817,10 +13817,10 @@
                 "column": 126,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:109074:<anonymous@2426>",
+                "id": "test/historical-repair.test.ts:112154:<anonymous@2480>",
                 "kind": "ArrowFunction",
-                "line": 2426,
-                "name": "<anonymous@2426>",
+                "line": 2480,
+                "name": "<anonymous@2480>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -14698,10 +14698,10 @@
                 "column": 73,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:292114:<anonymous@4676>",
+                "id": "test/scoped-stock-planning.test.ts:297763:<anonymous@4763>",
                 "kind": "ArrowFunction",
-                "line": 4676,
-                "name": "<anonymous@4676>",
+                "line": 4763,
+                "name": "<anonymous@4763>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -16845,9 +16845,9 @@
           "column": 1,
           "file": "src/picking.ts",
           "hasBody": true,
-          "id": "src/picking.ts:95436:inventoryAmountForPrimaryAllocation",
+          "id": "src/picking.ts:95673:inventoryAmountForPrimaryAllocation",
           "kind": "FunctionDeclaration",
-          "line": 1953,
+          "line": 1955,
           "name": "inventoryAmountForPrimaryAllocation"
         }
       ],
@@ -16858,9 +16858,9 @@
             "column": 1,
             "file": "src/picking.ts",
             "hasBody": true,
-            "id": "src/picking.ts:95436:inventoryAmountForPrimaryAllocation",
+            "id": "src/picking.ts:95673:inventoryAmountForPrimaryAllocation",
             "kind": "FunctionDeclaration",
-            "line": 1953,
+            "line": 1955,
             "name": "inventoryAmountForPrimaryAllocation"
           },
           "witness": {
@@ -16918,9 +16918,9 @@
                 "column": 1,
                 "file": "src/picking.ts",
                 "hasBody": true,
-                "id": "src/picking.ts:95436:inventoryAmountForPrimaryAllocation",
+                "id": "src/picking.ts:95673:inventoryAmountForPrimaryAllocation",
                 "kind": "FunctionDeclaration",
-                "line": 1953,
+                "line": 1955,
                 "name": "inventoryAmountForPrimaryAllocation",
                 "reason": "resolved-call"
               }
@@ -17698,10 +17698,10 @@
                 "column": 94,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:44536:<anonymous@718>",
+                "id": "test/historical-repair.test.ts:47616:<anonymous@772>",
                 "kind": "ArrowFunction",
-                "line": 718,
-                "name": "<anonymous@718>",
+                "line": 772,
+                "name": "<anonymous@772>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -19074,10 +19074,10 @@
                 "column": 90,
                 "file": "test/dual-measure-counts.test.ts",
                 "hasBody": true,
-                "id": "test/dual-measure-counts.test.ts:22687:<anonymous@397>",
+                "id": "test/dual-measure-counts.test.ts:22771:<anonymous@398>",
                 "kind": "ArrowFunction",
-                "line": 397,
-                "name": "<anonymous@397>",
+                "line": 398,
+                "name": "<anonymous@398>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -22193,19 +22193,19 @@
                 "column": 92,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:50658:<anonymous@885>",
+                "id": "test/historical-repair.test.ts:53738:<anonymous@939>",
                 "kind": "ArrowFunction",
-                "line": 885,
-                "name": "<anonymous@885>",
+                "line": 939,
+                "name": "<anonymous@939>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 3,
                 "file": "src/segmented-state.ts",
                 "hasBody": true,
-                "id": "src/segmented-state.ts:31998:applyStockEffects",
+                "id": "src/segmented-state.ts:32313:applyStockEffects",
                 "kind": "MethodDeclaration",
-                "line": 784,
+                "line": 787,
                 "name": "applyStockEffects",
                 "reason": "resolved-call"
               },
@@ -24909,19 +24909,19 @@
                 "column": 92,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:50658:<anonymous@885>",
+                "id": "test/historical-repair.test.ts:53738:<anonymous@939>",
                 "kind": "ArrowFunction",
-                "line": 885,
-                "name": "<anonymous@885>",
+                "line": 939,
+                "name": "<anonymous@939>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 3,
                 "file": "src/segmented-state.ts",
                 "hasBody": true,
-                "id": "src/segmented-state.ts:31998:applyStockEffects",
+                "id": "src/segmented-state.ts:32313:applyStockEffects",
                 "kind": "MethodDeclaration",
-                "line": 784,
+                "line": 787,
                 "name": "applyStockEffects",
                 "reason": "resolved-call"
               },
@@ -24990,10 +24990,10 @@
                 "column": 90,
                 "file": "test/dual-measure-counts.test.ts",
                 "hasBody": true,
-                "id": "test/dual-measure-counts.test.ts:22687:<anonymous@397>",
+                "id": "test/dual-measure-counts.test.ts:22771:<anonymous@398>",
                 "kind": "ArrowFunction",
-                "line": 397,
-                "name": "<anonymous@397>",
+                "line": 398,
+                "name": "<anonymous@398>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -26693,19 +26693,19 @@
                 "column": 92,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:50658:<anonymous@885>",
+                "id": "test/historical-repair.test.ts:53738:<anonymous@939>",
                 "kind": "ArrowFunction",
-                "line": 885,
-                "name": "<anonymous@885>",
+                "line": 939,
+                "name": "<anonymous@939>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 3,
                 "file": "src/segmented-state.ts",
                 "hasBody": true,
-                "id": "src/segmented-state.ts:31998:applyStockEffects",
+                "id": "src/segmented-state.ts:32313:applyStockEffects",
                 "kind": "MethodDeclaration",
-                "line": 784,
+                "line": 787,
                 "name": "applyStockEffects",
                 "reason": "resolved-call"
               },
@@ -29063,9 +29063,9 @@
           "column": 1,
           "file": "src/picking.ts",
           "hasBody": true,
-          "id": "src/picking.ts:95436:inventoryAmountForPrimaryAllocation",
+          "id": "src/picking.ts:95673:inventoryAmountForPrimaryAllocation",
           "kind": "FunctionDeclaration",
-          "line": 1953,
+          "line": 1955,
           "name": "inventoryAmountForPrimaryAllocation"
         }
       ],
@@ -29076,9 +29076,9 @@
             "column": 1,
             "file": "src/picking.ts",
             "hasBody": true,
-            "id": "src/picking.ts:95436:inventoryAmountForPrimaryAllocation",
+            "id": "src/picking.ts:95673:inventoryAmountForPrimaryAllocation",
             "kind": "FunctionDeclaration",
-            "line": 1953,
+            "line": 1955,
             "name": "inventoryAmountForPrimaryAllocation"
           },
           "witness": {
@@ -29136,9 +29136,9 @@
                 "column": 1,
                 "file": "src/picking.ts",
                 "hasBody": true,
-                "id": "src/picking.ts:95436:inventoryAmountForPrimaryAllocation",
+                "id": "src/picking.ts:95673:inventoryAmountForPrimaryAllocation",
                 "kind": "FunctionDeclaration",
-                "line": 1953,
+                "line": 1955,
                 "name": "inventoryAmountForPrimaryAllocation",
                 "reason": "resolved-call"
               }
@@ -30108,10 +30108,10 @@
                 "column": 90,
                 "file": "test/dual-measure-counts.test.ts",
                 "hasBody": true,
-                "id": "test/dual-measure-counts.test.ts:22687:<anonymous@397>",
+                "id": "test/dual-measure-counts.test.ts:22771:<anonymous@398>",
                 "kind": "ArrowFunction",
-                "line": 397,
-                "name": "<anonymous@397>",
+                "line": 398,
+                "name": "<anonymous@398>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -31597,19 +31597,19 @@
                 "column": 92,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:50658:<anonymous@885>",
+                "id": "test/historical-repair.test.ts:53738:<anonymous@939>",
                 "kind": "ArrowFunction",
-                "line": 885,
-                "name": "<anonymous@885>",
+                "line": 939,
+                "name": "<anonymous@939>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 3,
                 "file": "src/segmented-state.ts",
                 "hasBody": true,
-                "id": "src/segmented-state.ts:31998:applyStockEffects",
+                "id": "src/segmented-state.ts:32313:applyStockEffects",
                 "kind": "MethodDeclaration",
-                "line": 784,
+                "line": 787,
                 "name": "applyStockEffects",
                 "reason": "resolved-call"
               },
@@ -33766,19 +33766,19 @@
                 "column": 92,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:50658:<anonymous@885>",
+                "id": "test/historical-repair.test.ts:53738:<anonymous@939>",
                 "kind": "ArrowFunction",
-                "line": 885,
-                "name": "<anonymous@885>",
+                "line": 939,
+                "name": "<anonymous@939>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 3,
                 "file": "src/segmented-state.ts",
                 "hasBody": true,
-                "id": "src/segmented-state.ts:31998:applyStockEffects",
+                "id": "src/segmented-state.ts:32313:applyStockEffects",
                 "kind": "MethodDeclaration",
-                "line": 784,
+                "line": 787,
                 "name": "applyStockEffects",
                 "reason": "resolved-call"
               },
@@ -33847,10 +33847,10 @@
                 "column": 90,
                 "file": "test/dual-measure-counts.test.ts",
                 "hasBody": true,
-                "id": "test/dual-measure-counts.test.ts:22687:<anonymous@397>",
+                "id": "test/dual-measure-counts.test.ts:22771:<anonymous@398>",
                 "kind": "ArrowFunction",
-                "line": 397,
-                "name": "<anonymous@397>",
+                "line": 398,
+                "name": "<anonymous@398>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -34108,9 +34108,9 @@
           "column": 3,
           "file": "src/segmented-state.ts",
           "hasBody": true,
-          "id": "src/segmented-state.ts:18856:InMemoryInventorySegmentedPositionStore",
+          "id": "src/segmented-state.ts:19171:InMemoryInventorySegmentedPositionStore",
           "kind": "Constructor",
-          "line": 419,
+          "line": 422,
           "name": "InMemoryInventorySegmentedPositionStore"
         }
       ],
@@ -34121,9 +34121,9 @@
             "column": 3,
             "file": "src/segmented-state.ts",
             "hasBody": true,
-            "id": "src/segmented-state.ts:18856:InMemoryInventorySegmentedPositionStore",
+            "id": "src/segmented-state.ts:19171:InMemoryInventorySegmentedPositionStore",
             "kind": "Constructor",
-            "line": 419,
+            "line": 422,
             "name": "InMemoryInventorySegmentedPositionStore"
           },
           "witness": {
@@ -34151,19 +34151,19 @@
                 "column": 92,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:50658:<anonymous@885>",
+                "id": "test/historical-repair.test.ts:53738:<anonymous@939>",
                 "kind": "ArrowFunction",
-                "line": 885,
-                "name": "<anonymous@885>",
+                "line": 939,
+                "name": "<anonymous@939>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 1,
                 "file": "src/segmented-state.ts",
                 "hasBody": true,
-                "id": "src/segmented-state.ts:51780:createInMemoryInventorySegmentedPositionStore",
+                "id": "src/segmented-state.ts:52095:createInMemoryInventorySegmentedPositionStore",
                 "kind": "FunctionDeclaration",
-                "line": 1346,
+                "line": 1349,
                 "name": "createInMemoryInventorySegmentedPositionStore",
                 "reason": "resolved-call"
               },
@@ -34171,9 +34171,9 @@
                 "column": 3,
                 "file": "src/segmented-state.ts",
                 "hasBody": true,
-                "id": "src/segmented-state.ts:18856:InMemoryInventorySegmentedPositionStore",
+                "id": "src/segmented-state.ts:19171:InMemoryInventorySegmentedPositionStore",
                 "kind": "Constructor",
-                "line": 419,
+                "line": 422,
                 "name": "InMemoryInventorySegmentedPositionStore",
                 "reason": "resolved-call"
               }
@@ -34371,9 +34371,9 @@
           "column": 3,
           "file": "src/segmented-state.ts",
           "hasBody": true,
-          "id": "src/segmented-state.ts:14845:InventorySegmentRevisionConflictError",
+          "id": "src/segmented-state.ts:15160:InventorySegmentRevisionConflictError",
           "kind": "Constructor",
-          "line": 324,
+          "line": 327,
           "name": "InventorySegmentRevisionConflictError"
         }
       ],
@@ -34384,9 +34384,9 @@
             "column": 3,
             "file": "src/segmented-state.ts",
             "hasBody": true,
-            "id": "src/segmented-state.ts:14845:InventorySegmentRevisionConflictError",
+            "id": "src/segmented-state.ts:15160:InventorySegmentRevisionConflictError",
             "kind": "Constructor",
-            "line": 324,
+            "line": 327,
             "name": "InventorySegmentRevisionConflictError"
           },
           "witness": {
@@ -34414,19 +34414,19 @@
                 "column": 92,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:50658:<anonymous@885>",
+                "id": "test/historical-repair.test.ts:53738:<anonymous@939>",
                 "kind": "ArrowFunction",
-                "line": 885,
-                "name": "<anonymous@885>",
+                "line": 939,
+                "name": "<anonymous@939>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 3,
                 "file": "src/segmented-state.ts",
                 "hasBody": true,
-                "id": "src/segmented-state.ts:31998:applyStockEffects",
+                "id": "src/segmented-state.ts:32313:applyStockEffects",
                 "kind": "MethodDeclaration",
-                "line": 784,
+                "line": 787,
                 "name": "applyStockEffects",
                 "reason": "resolved-call"
               },
@@ -34434,9 +34434,9 @@
                 "column": 3,
                 "file": "src/segmented-state.ts",
                 "hasBody": true,
-                "id": "src/segmented-state.ts:27579:assertStockWriteRevision",
+                "id": "src/segmented-state.ts:27894:assertStockWriteRevision",
                 "kind": "MethodDeclaration",
-                "line": 665,
+                "line": 668,
                 "name": "assertStockWriteRevision",
                 "reason": "resolved-call"
               },
@@ -34444,9 +34444,9 @@
                 "column": 3,
                 "file": "src/segmented-state.ts",
                 "hasBody": true,
-                "id": "src/segmented-state.ts:14845:InventorySegmentRevisionConflictError",
+                "id": "src/segmented-state.ts:15160:InventorySegmentRevisionConflictError",
                 "kind": "Constructor",
-                "line": 324,
+                "line": 327,
                 "name": "InventorySegmentRevisionConflictError",
                 "reason": "resolved-call"
               }
@@ -35049,9 +35049,9 @@
           "column": 1,
           "file": "src/segmented-state.ts",
           "hasBody": true,
-          "id": "src/segmented-state.ts:51780:createInMemoryInventorySegmentedPositionStore",
+          "id": "src/segmented-state.ts:52095:createInMemoryInventorySegmentedPositionStore",
           "kind": "FunctionDeclaration",
-          "line": 1346,
+          "line": 1349,
           "name": "createInMemoryInventorySegmentedPositionStore"
         }
       ],
@@ -35062,9 +35062,9 @@
             "column": 1,
             "file": "src/segmented-state.ts",
             "hasBody": true,
-            "id": "src/segmented-state.ts:51780:createInMemoryInventorySegmentedPositionStore",
+            "id": "src/segmented-state.ts:52095:createInMemoryInventorySegmentedPositionStore",
             "kind": "FunctionDeclaration",
-            "line": 1346,
+            "line": 1349,
             "name": "createInMemoryInventorySegmentedPositionStore"
           },
           "witness": {
@@ -35092,19 +35092,19 @@
                 "column": 92,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:50658:<anonymous@885>",
+                "id": "test/historical-repair.test.ts:53738:<anonymous@939>",
                 "kind": "ArrowFunction",
-                "line": 885,
-                "name": "<anonymous@885>",
+                "line": 939,
+                "name": "<anonymous@939>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 1,
                 "file": "src/segmented-state.ts",
                 "hasBody": true,
-                "id": "src/segmented-state.ts:51780:createInMemoryInventorySegmentedPositionStore",
+                "id": "src/segmented-state.ts:52095:createInMemoryInventorySegmentedPositionStore",
                 "kind": "FunctionDeclaration",
-                "line": 1346,
+                "line": 1349,
                 "name": "createInMemoryInventorySegmentedPositionStore",
                 "reason": "resolved-call"
               }
@@ -35921,9 +35921,9 @@
           "column": 1,
           "file": "src/segmented-state.ts",
           "hasBody": true,
-          "id": "src/segmented-state.ts:11126:inventoryStorageSupportsSegmentedPositions",
+          "id": "src/segmented-state.ts:11441:inventoryStorageSupportsSegmentedPositions",
           "kind": "FunctionDeclaration",
-          "line": 244,
+          "line": 247,
           "name": "inventoryStorageSupportsSegmentedPositions"
         }
       ],
@@ -35934,9 +35934,9 @@
             "column": 1,
             "file": "src/segmented-state.ts",
             "hasBody": true,
-            "id": "src/segmented-state.ts:11126:inventoryStorageSupportsSegmentedPositions",
+            "id": "src/segmented-state.ts:11441:inventoryStorageSupportsSegmentedPositions",
             "kind": "FunctionDeclaration",
-            "line": 244,
+            "line": 247,
             "name": "inventoryStorageSupportsSegmentedPositions"
           },
           "witness": {
@@ -35984,9 +35984,9 @@
                 "column": 1,
                 "file": "src/segmented-state.ts",
                 "hasBody": true,
-                "id": "src/segmented-state.ts:11126:inventoryStorageSupportsSegmentedPositions",
+                "id": "src/segmented-state.ts:11441:inventoryStorageSupportsSegmentedPositions",
                 "kind": "FunctionDeclaration",
-                "line": 244,
+                "line": 247,
                 "name": "inventoryStorageSupportsSegmentedPositions",
                 "reason": "resolved-call"
               }
@@ -36002,9 +36002,9 @@
           "column": 1,
           "file": "src/segmented-state.ts",
           "hasBody": true,
-          "id": "src/segmented-state.ts:5434:inventoryStorageSupportsSegmentedStockEventCommit",
+          "id": "src/segmented-state.ts:5749:inventoryStorageSupportsSegmentedStockEventCommit",
           "kind": "FunctionDeclaration",
-          "line": 126,
+          "line": 129,
           "name": "inventoryStorageSupportsSegmentedStockEventCommit"
         }
       ],
@@ -36015,9 +36015,9 @@
             "column": 1,
             "file": "src/segmented-state.ts",
             "hasBody": true,
-            "id": "src/segmented-state.ts:5434:inventoryStorageSupportsSegmentedStockEventCommit",
+            "id": "src/segmented-state.ts:5749:inventoryStorageSupportsSegmentedStockEventCommit",
             "kind": "FunctionDeclaration",
-            "line": 126,
+            "line": 129,
             "name": "inventoryStorageSupportsSegmentedStockEventCommit"
           },
           "witness": {
@@ -36085,9 +36085,9 @@
                 "column": 1,
                 "file": "src/segmented-state.ts",
                 "hasBody": true,
-                "id": "src/segmented-state.ts:5434:inventoryStorageSupportsSegmentedStockEventCommit",
+                "id": "src/segmented-state.ts:5749:inventoryStorageSupportsSegmentedStockEventCommit",
                 "kind": "FunctionDeclaration",
-                "line": 126,
+                "line": 129,
                 "name": "inventoryStorageSupportsSegmentedStockEventCommit",
                 "reason": "resolved-call"
               }
@@ -36490,10 +36490,10 @@
                 "column": 85,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:77875:<anonymous@1278>",
+                "id": "test/scoped-stock-planning.test.ts:83524:<anonymous@1365>",
                 "kind": "ArrowFunction",
-                "line": 1278,
-                "name": "<anonymous@1278>",
+                "line": 1365,
+                "name": "<anonymous@1365>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -36518,9 +36518,9 @@
           "column": 1,
           "file": "src/segmented-state.ts",
           "hasBody": true,
-          "id": "src/segmented-state.ts:11939:readInventorySegmentedPositionSnapshot",
+          "id": "src/segmented-state.ts:12254:readInventorySegmentedPositionSnapshot",
           "kind": "FunctionDeclaration",
-          "line": 263,
+          "line": 266,
           "name": "readInventorySegmentedPositionSnapshot"
         }
       ],
@@ -36531,9 +36531,9 @@
             "column": 1,
             "file": "src/segmented-state.ts",
             "hasBody": true,
-            "id": "src/segmented-state.ts:11939:readInventorySegmentedPositionSnapshot",
+            "id": "src/segmented-state.ts:12254:readInventorySegmentedPositionSnapshot",
             "kind": "FunctionDeclaration",
-            "line": 263,
+            "line": 266,
             "name": "readInventorySegmentedPositionSnapshot"
           },
           "witness": {
@@ -36581,9 +36581,9 @@
                 "column": 1,
                 "file": "src/segmented-state.ts",
                 "hasBody": true,
-                "id": "src/segmented-state.ts:11939:readInventorySegmentedPositionSnapshot",
+                "id": "src/segmented-state.ts:12254:readInventorySegmentedPositionSnapshot",
                 "kind": "FunctionDeclaration",
-                "line": 263,
+                "line": 266,
                 "name": "readInventorySegmentedPositionSnapshot",
                 "reason": "resolved-call"
               }
@@ -41443,7 +41443,7 @@
                 "column": 110,
                 "file": "test/dual-measure-counts.test.ts",
                 "hasBody": true,
-                "id": "test/dual-measure-counts.test.ts:7948:<anonymous@169>",
+                "id": "test/dual-measure-counts.test.ts:7950:<anonymous@169>",
                 "kind": "ArrowFunction",
                 "line": 169,
                 "name": "<anonymous@169>",
@@ -41767,10 +41767,10 @@
                 "column": 81,
                 "file": "test/fungibility.test.ts",
                 "hasBody": true,
-                "id": "test/fungibility.test.ts:72083:<anonymous@1488>",
+                "id": "test/fungibility.test.ts:72987:<anonymous@1499>",
                 "kind": "ArrowFunction",
-                "line": 1488,
-                "name": "<anonymous@1488>",
+                "line": 1499,
+                "name": "<anonymous@1499>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -45441,10 +45441,10 @@
                 "column": 103,
                 "file": "test/reservations-counts.test.ts",
                 "hasBody": true,
-                "id": "test/reservations-counts.test.ts:168611:<anonymous@3238>",
+                "id": "test/reservations-counts.test.ts:169008:<anonymous@3243>",
                 "kind": "ArrowFunction",
-                "line": 3238,
-                "name": "<anonymous@3238>",
+                "line": 3243,
+                "name": "<anonymous@3243>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -45522,10 +45522,10 @@
                 "column": 90,
                 "file": "test/dual-measure-counts.test.ts",
                 "hasBody": true,
-                "id": "test/dual-measure-counts.test.ts:22687:<anonymous@397>",
+                "id": "test/dual-measure-counts.test.ts:22771:<anonymous@398>",
                 "kind": "ArrowFunction",
-                "line": 397,
-                "name": "<anonymous@397>",
+                "line": 398,
+                "name": "<anonymous@398>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -45603,10 +45603,10 @@
                 "column": 79,
                 "file": "test/historical-repair.test.ts",
                 "hasBody": true,
-                "id": "test/historical-repair.test.ts:32230:<anonymous@518>",
+                "id": "test/historical-repair.test.ts:35310:<anonymous@572>",
                 "kind": "ArrowFunction",
-                "line": 518,
-                "name": "<anonymous@518>",
+                "line": 572,
+                "name": "<anonymous@572>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -45988,7 +45988,7 @@
                 "column": 79,
                 "file": "test/dual-measure-counts.test.ts",
                 "hasBody": true,
-                "id": "test/dual-measure-counts.test.ts:10284:<anonymous@212>",
+                "id": "test/dual-measure-counts.test.ts:10286:<anonymous@212>",
                 "kind": "ArrowFunction",
                 "line": 212,
                 "name": "<anonymous@212>",
@@ -46555,10 +46555,10 @@
                 "column": 102,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:10212:<anonymous@196>",
+                "id": "test/scoped-stock-planning.test.ts:15861:<anonymous@283>",
                 "kind": "ArrowFunction",
-                "line": 196,
-                "name": "<anonymous@196>",
+                "line": 283,
+                "name": "<anonymous@283>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -47028,10 +47028,10 @@
                 "reason": "external-callback-dispatch"
               },
               {
-                "column": 114,
+                "column": 136,
                 "file": "test/reservations-counts.test.ts",
                 "hasBody": true,
-                "id": "test/reservations-counts.test.ts:131738:<anonymous@2346>",
+                "id": "test/reservations-counts.test.ts:131804:<anonymous@2346>",
                 "kind": "ArrowFunction",
                 "line": 2346,
                 "name": "<anonymous@2346>",
@@ -47271,10 +47271,10 @@
                 "reason": "external-callback-dispatch"
               },
               {
-                "column": 114,
+                "column": 136,
                 "file": "test/reservations-counts.test.ts",
                 "hasBody": true,
-                "id": "test/reservations-counts.test.ts:131738:<anonymous@2346>",
+                "id": "test/reservations-counts.test.ts:131804:<anonymous@2346>",
                 "kind": "ArrowFunction",
                 "line": 2346,
                 "name": "<anonymous@2346>",
@@ -48185,10 +48185,10 @@
                 "column": 92,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:295655:<anonymous@4734>",
+                "id": "test/scoped-stock-planning.test.ts:301304:<anonymous@4821>",
                 "kind": "ArrowFunction",
-                "line": 4734,
-                "name": "<anonymous@4734>",
+                "line": 4821,
+                "name": "<anonymous@4821>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -48347,10 +48347,10 @@
                 "column": 92,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:295655:<anonymous@4734>",
+                "id": "test/scoped-stock-planning.test.ts:301304:<anonymous@4821>",
                 "kind": "ArrowFunction",
-                "line": 4734,
-                "name": "<anonymous@4734>",
+                "line": 4821,
+                "name": "<anonymous@4821>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -48935,10 +48935,10 @@
                 "column": 82,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:317667:<anonymous@5064>",
+                "id": "test/scoped-stock-planning.test.ts:323316:<anonymous@5151>",
                 "kind": "ArrowFunction",
-                "line": 5064,
-                "name": "<anonymous@5064>",
+                "line": 5151,
+                "name": "<anonymous@5151>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -49188,10 +49188,10 @@
                 "column": 82,
                 "file": "test/scoped-stock-planning.test.ts",
                 "hasBody": true,
-                "id": "test/scoped-stock-planning.test.ts:317667:<anonymous@5064>",
+                "id": "test/scoped-stock-planning.test.ts:323316:<anonymous@5151>",
                 "kind": "ArrowFunction",
-                "line": 5064,
-                "name": "<anonymous@5064>",
+                "line": 5151,
+                "name": "<anonymous@5151>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -49303,5 +49303,5 @@
     }
   },
   "schemaVersion": 1,
-  "surfaceSha256": "465f40110e843adab3643691c60b16f2205e07acfb022739fbc6d65d45e9a823"
+  "surfaceSha256": "e9a1a84128843a14bc5fb56d8e9308b91cee97b935a9c2f1cea4259c0fd1aa8a"
 }

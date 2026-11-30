@@ -1361,13 +1361,15 @@ function inventoryChangedHistoricalWhereaboutsIds(
   return [...result].sort(compareInventoryIdentityText);
 }
 
-/** Fingerprint durable intent after restoring any temporary reducer operation alias. */
+/** Compare physical intent without publisher receipts or temporary reducer operation aliases. */
 function inventoryHistoricalIntentFingerprint(
   event: InventoryCommittedEvent,
   originalOperationIds: ReadonlyMap<string, string>,
 ): string {
+  const { operationReplay: _operationReplay, ...intent } = event;
   const operationId = originalOperationIds.get(event.eventId);
-  return inventoryEventIntentFingerprint(operationId === undefined ? event : { ...event, operationId });
+  if (operationId !== undefined) intent.operationId = operationId;
+  return inventoryEventIntentFingerprint(intent);
 }
 
 /** Find the transitive event cone connected to modified resource identities. */

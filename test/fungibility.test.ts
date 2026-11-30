@@ -484,6 +484,11 @@ describe("derived pool summaries and exact member movements", () => {
       // The known intact row can publish at either destination without inventing a partial weight.
       const complete = await inventory.fungibility.transfer({ ...request, requested: parseQuantity("2", "equivalent"),
         operationId: "whole-transfer", occurredAtEpochMs: time2, toPlacementNodeId: "destination" });
+      expect(complete.event.stockEffects).toHaveLength(2);
+      expect(complete.event.stockEffects.map((effect) => effect.position)).toEqual(expect.arrayContaining([
+        { itemId: item.itemId, itemRevisionId: item.revisionId, placementNodeId: "source", lotId: "weighed" },
+        { itemId: item.itemId, itemRevisionId: item.revisionId, placementNodeId: "destination", lotId: "weighed" },
+      ]));
       expect(Object.fromEntries(complete.event.stockEffects.map((effect) =>
         [effect.position.placementNodeId, effect.measurementsDelta])))
         .toEqual({
@@ -546,6 +551,7 @@ describe("derived pool summaries and exact member movements", () => {
         requested: parseQuantity(requested, "equivalent"), method: InventoryAllocationMethod.Fifo,
         scope: { placementNodeIds: ["store"] }, atEpochMs: time2 });
       expect(plan.shortfall).toEqual(parseQuantity("0", "equivalent"));
+      expect(plan.lines).toHaveLength(2);
       expect(Object.fromEntries(plan.lines.map((line) => [line.position.lotId, {
         quantity: line.memberQuantity, amount: line.amount,
       }]))).toEqual({
@@ -617,6 +623,11 @@ describe("derived pool summaries and exact member movements", () => {
     const moved = await inventory.fungibility.transfer({
       ...request, operationId: "move", occurredAtEpochMs: time2, toPlacementNodeId: "destination",
     });
+    expect(moved.event.stockEffects).toHaveLength(2);
+    expect(moved.event.stockEffects.map((effect) => effect.position)).toEqual(expect.arrayContaining([
+      { itemId: item.itemId, itemRevisionId: item.revisionId, packagingRevisionId: pack.revisionId, placementNodeId: "source", lotId: "new" },
+      { itemId: item.itemId, itemRevisionId: item.revisionId, packagingRevisionId: pack.revisionId, placementNodeId: "destination", lotId: "new" },
+    ]));
     expect(Object.fromEntries(moved.event.stockEffects.map((effect) => [
       `${effect.position.placementNodeId}:${effect.position.lotId}`, effect.measurementsDelta,
     ]))).toEqual({

@@ -436,7 +436,8 @@ export function planWorkingInventoryAllocation({
       choices !== undefined && (!validateReportedAxes || inventoryPolicyMovementRemainder({
         catalog, item: selected.item, report: resolved.measurements, lines: choices,
       }) !== undefined);
-    const canRecordPartial = recordingMeasuredMovement && allowMeasuredShortfall;
+    // Record retries may retain a legal partial witness even when optional axes were not reported.
+    const canRecordPartial = recordingAttempt !== undefined && allowMeasuredShortfall;
     const needsCompleteMeasuredWitness = validateReportedAxes && !canRecordPartial;
     // A genuine physical shortage may leave no usable witness, including when a whole pick cannot leave a storable remainder.
     const primaryWasFilled = allocated?.shortfall.amountMinor === 0;
@@ -444,7 +445,8 @@ export function planWorkingInventoryAllocation({
     // Exhausting the primary search leaves the increment question open. The exact remainder can still prove a split.
     const rawCapacityCoversBlockedRequest = canRecordPartial && (incrementBlocked || allocated === undefined) &&
       policyPrimaryCapacityCoversRequest(allocationInput);
-    const canRecordWithoutWitness = canRecordPartial && allocated !== undefined &&
+    // A primary-only alternate trial still needs a nonempty witness before it can replace a rejected pick.
+    const canRecordWithoutWitness = canRecordPartial && validateReportedAxes && allocated !== undefined &&
       allocated.shortfall.amountMinor > 0 && !rawCapacityCoversBlockedRequest;
     // A compatible greedy prefix can still leave a larger gap than a different whole assignment.
     const couldImprovePartial = canRecordPartial && incrementBlocked;

@@ -124,8 +124,8 @@ describe("historical shortages on independently measured stock", () => {
     expect(await backing.readOperation("reconcile")).toBeUndefined();
     expect(await backing.readWorld()).toEqual(before);
     await inventory.counts.replaceAbsolute({ operationId: "recount", countId: "recount", itemRevisionId,
-      selector, observedMeasurements: measuredVector("1", "0.5"), occurredAtEpochMs: occurredAtEpochMs + 3, });
-    expect((await inventory.read.positions(selector))[0]?.measurements).toEqual(measuredVector("1", "0.5"));
+      selector, observedMeasurements: measuredVector("1", "0.75"), occurredAtEpochMs: occurredAtEpochMs + 3, });
+    expect((await inventory.read.positions(selector))[0]?.measurements).toEqual(measuredVector("1", "0.75"));
   });
 
   it("keeps an exact fixed-weight box claim fulfillable after identical stock merges", async () => {
@@ -328,7 +328,8 @@ describe("historical shortages on independently measured stock", () => {
       }
       expect(plan.valid).toBe(true);
       if (!plan.valid) throw new Error(plan.conflict.message);
-      const key = debit.event.stockEffects[0]!.position;
+      const key = { ...position, itemRevisionId };
+      expect(debit.event.stockEffects.map((effect) => effect.position)).toEqual([key]);
       expect(plan.impact.deficits).toEqual(deficient ? [{
         itemRevisionId, position: key, maximumDeficit: measuredVector("0", "4"),
         startedByEventId: debit.event.eventId, startedAtEpochMs: occurredAtEpochMs + 20,

@@ -2341,11 +2341,12 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
   });
 
   it.each([
-    { canonical: false, structured: false }, { canonical: true, structured: false },
-    { canonical: false, structured: true }, { canonical: true, structured: true },
-  ])("bounds transfer funding to the last route that needs it (canonical: $canonical, structured: $structured)", async ({ canonical, structured }) => {
+    { canonicalPublication: false, structured: false }, { canonicalPublication: true, structured: false },
+    { canonicalPublication: false, structured: true }, { canonicalPublication: true, structured: true },
+  ])("bounds transfer funding to the last route that needs it (canonicalPublication: $canonicalPublication, structured: $structured)", async ({ canonicalPublication, structured }) => {
     for (const policy of [InventoryDeficitPolicy.Record, InventoryDeficitPolicy.Reject]) {
-      const storage = createInMemoryInventoryDurableStorage(canonical ? { failpoint: () => undefined } : {});
+      // The failpoint selects canonical publication while retaining segmented read capabilities.
+      const storage = createInMemoryInventoryDurableStorage(canonicalPublication ? { failpoint: () => undefined } : {});
       const inventory = createTestInventory(storage, undefined, undefined, policy);
       const source = loosePosition("funding-source", { lotId: "FUNDING" });
       const relay = loosePosition("funding-relay", { lotId: "FUNDING" });
@@ -3227,12 +3228,16 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
         position, measurements: { primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") }, independent: [] },
       }],
     });
+    await inventory.placement.move({
+      operationId: "leave-after-count-cut", occurredAtEpochMs: time0 + 46, nodeId: "R", into: "T",
+    });
+    expect(await inventory.read.placementAncestry("R")).toEqual(["R", "T"]);
     const result = await inventory.counts.reconcile({
-      countId: "return-count", operationId: "reconcile-return-count", completedAtEpochMs: time0 + 46,
+      countId: "return-count", operationId: "reconcile-return-count", completedAtEpochMs: time0 + 47,
     });
     expect(result.event).toBeUndefined();
     expect(result.count.status).toBe(InventoryCountStatus.Completed);
-    expect(await inventory.read.placementAncestry("R")).toEqual(["R", "X", "Y", "Z"]);
+    expect(await inventory.read.placementAncestry("R")).toEqual(["R", "T"]);
   });
 
   it("preserves exact embodied carrier counts across direct, structured, and detach/reattach routes", async () => {

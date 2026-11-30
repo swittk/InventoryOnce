@@ -132,6 +132,93 @@ function threeAxisPickingFixture(canonical: boolean, policy: InventoryDeficitPol
 }
 
 describe("indexed stock planning and availability", () => {
+
+  it.each([false, true].flatMap((canonical) => [false, true].flatMap((batch) =>
+    ["partial", "required-missing", "compatible-debt", "no-debt", "exact", "reported", "no-witness"].map(
+      (scenario) => ({ canonical, batch, scenario }),
+    ))))(
+    "retries a storable partial Record witness without weakening exact requests (canonical=$canonical, batch=$batch, scenario=$scenario)",
+    async ({ canonical, batch, scenario }) => {
+      const required = scenario === "required-missing" || scenario === "reported";
+      const catalog = measuredItemCatalog("pieces",
+        required ? InventoryMeasurementRequirement.Required : InventoryMeasurementRequirement.Optional);
+      const backing = createInMemoryInventoryDurableStorage();
+      const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+      const recorder = createTestInventory(storage, catalog, undefined, InventoryDeficitPolicy.Record);
+      /** Fixture-derived complete position identity for every witnessed or unlabelled posting. */
+      const position = (placementNodeId: string, lotId?: string) => ({
+        itemId: "measured", itemRevisionId: "measured-v1", placementNodeId,
+        ...(lotId === undefined ? {} : { lotId }),
+      });
+      /** Keep optional unobserved weight absent rather than inventing a per-piece conversion. */
+      const amount = (pieces: number, weight?: number) => weight === undefined
+        ? stockAmount(String(pieces), "piece")
+        : measuredStockAmount(String(pieces), "piece", [{ axisId: "weight", value: String(weight), unit: "kg" }]);
+      if (scenario !== "no-debt") {
+        await recorder.stock.issue({ operationId: "debt-A", occurredAtEpochMs: time0,
+          from: position("D", "A"), amount: amount(scenario === "compatible-debt" ? 2 : 1, 10) });
+      }
+      if (scenario === "no-witness") {
+        await recorder.stock.issue({ operationId: "debt-B", occurredAtEpochMs: time0,
+          from: position("D", "B"), amount: amount(1, 10) });
+      }
+      await recorder.stock.receive({ operationId: "source-A", occurredAtEpochMs: time0 + 1,
+        to: position("S", "A"), amount: amount(1, 5) });
+      await recorder.stock.receive({ operationId: "source-B", occurredAtEpochMs: time0 + 2,
+        to: position("S", "B"), amount: amount(1, 5) });
+      const policy = scenario === "exact" ? InventoryDeficitPolicy.Reject : InventoryDeficitPolicy.Record;
+      const inventory = createTestInventory(storage, catalog, undefined, policy);
+      const pieces = scenario === "exact" ? 1 : 3;
+      const weight = scenario === "reported" ? 15 : undefined;
+      const request = { selector: { itemId: "measured", placementNodeIds: ["S"] },
+        amount: amount(pieces, weight), method: InventoryAllocationMethod.Fifo };
+      const header = { operationId: "partial-report", occurredAtEpochMs: time2, toPlacementNodeId: "D" };
+      /** Exercise the same request through either public movement owner. */
+      const execute = (owner = inventory) => batch
+        ? owner.stock.transferManyByPolicy({ ...header, requests: [{ requestId: "one", ...request }] })
+        : owner.stock.transferByPolicy({ ...header, ...request });
+      const before = await backing.readWorld();
+      if (scenario === "required-missing" || scenario === "no-witness") {
+        await expect(execute()).rejects.toThrow(scenario === "required-missing"
+          ? "Required item measurement axis" : "Accepted allocation cannot store its measured lines");
+        expect(await backing.readWorld()).toEqual(before);
+        expect(await backing.readOperation(header.operationId)).toBeUndefined();
+        return;
+      }
+      const result = await execute();
+      const lots = scenario === "compatible-debt" || scenario === "no-debt" ? ["A", "B"] : ["B"];
+      const shortfall = pieces - lots.length;
+      /** Compare complete signed evidence independently of journal array order. */
+      const vector = (primary: number, independent?: number) => inventoryMeasurementVector(
+        { axisId: "pieces", quantity: parseQuantity(String(primary), "piece") },
+        independent === undefined ? [] : [{ axisId: "weight", quantity: parseQuantity(String(independent), "kg") }],
+      );
+      const expected = lots.flatMap((lotId) => [
+        { position: position("S", lotId), measurementsDelta: vector(-1, -5) },
+        { position: position("D", lotId), measurementsDelta: vector(1, 5) },
+      ]);
+      if (shortfall > 0) {
+        const remainderWeight = weight === undefined ? undefined : weight - lots.length * 5;
+        expected.push(
+          { position: position("S"), measurementsDelta: vector(-shortfall, remainderWeight === undefined ? undefined : -remainderWeight) },
+          { position: position("D"), measurementsDelta: vector(shortfall, remainderWeight) },
+        );
+      }
+      expect(result.event.stockEffects).toHaveLength(expected.length);
+      expect(result.event.stockEffects.map(({ position, measurementsDelta }) => ({ position, measurementsDelta })))
+        .toEqual(expect.arrayContaining(expected));
+      const after = await backing.readWorld();
+      expect(after.revision).toBe(before.revision + 1);
+      const reopenedBacking = createInMemoryInventoryDurableStorage({ initialWorld: after });
+      const reopened = createTestInventory(
+        canonical ? canonicalForwardingStorage(reopenedBacking) : reopenedBacking, catalog, clockAt(time3 + 1), policy,
+      );
+      const reopenedBefore = await reopenedBacking.readWorld();
+      expect(await execute(reopened)).toEqual({ ...result, replayed: true });
+      expect(await reopenedBacking.readWorld()).toEqual(reopenedBefore);
+    },
+  );
+
   it.each([false, true].flatMap((canonical) => [false, true].map((reverse) => ({ canonical, reverse }))))(
     "skips an unchangeable destination remainder during batch retry (canonical=$canonical, reverse=$reverse)", async ({ canonical, reverse }) => {
       const backing = createInMemoryInventoryDurableStorage();

@@ -115,7 +115,10 @@ export interface InventorySegmentedStockEventCommitCapability {
    * Commit stock effects and direct-contents placement changes as one atomic event.
    * A direct-contents placement event may contain only child placement changes.
    * Preserve the completed operation receipt for same-intent retries after reopening the adapter.
-   * Return undefined without publishing any part when the event needs the canonical whole-world coordinator.
+   * An already-completed exact retry may return its original result before checking current fences.
+   * For new publication, return undefined without writing when a supplied world or journal fence is stale.
+   * A changed world head makes the facade replan; an unchanged-head decline requests the canonical coordinator.
+   * Also return undefined without publishing when the event needs canonical whole-world coordination.
    */
   commitSegmentedStockEvent(
     input: CommitInventorySegmentedStockEventInput
