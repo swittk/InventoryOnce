@@ -2899,3 +2899,8 @@ Direct executable witnesses cover zero-stock lot metadata, the earliest lot or a
 The catalogue-publication fixture expected wording from the former whole-catalogue guard. Both current planners resolve the selected pool from the accepted published catalogue and reject its missing retained revision earlier. The fixture now asserts that exact missing revision, an unchanged published stock head, and the existing absence of a durable operation. Its subsequent checks still publish the new pool and exercise both the new definition and the retained old definition.
 
 The first complete qualification attempt stopped at this diagnostic assertion after 1,406 trace cases passed; later runtime, build and formal phases were not reached. The corrected fixture and regenerated correspondence will be committed before the complete gate is rerun.
+
+
+## 2026-12-01 — Package every assurance input and exclude execution receipts
+
+The complete trace suite passed all 1,407 cases. Package self-testing then detected that npm omits its own nested ignore file even when the file is tracked under the formal input directory. The exact generated-report exclusion now lives in the package files manifest, and the nested ignore file is removed. Both npm and pnpm retain every required input while excluding the execution receipt. The strict package completeness assertion and repository fingerprint rules are unchanged.
