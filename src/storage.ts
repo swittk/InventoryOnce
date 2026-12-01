@@ -754,7 +754,7 @@ interface PublishInventoryRevisionDependencyInput<Row> {
   readonly row: Row;
 }
 
-/** Selected current rows kept in the same identity/insertion order as their canonical book. */
+/** Exact revision buckets expose unordered current dependency memberships. */
 class InventoryRevisionDependencyPostings<Row> {
   /** Exact revision buckets contain only current nonterminal rows. */
   private readonly rowsByRevision = new Map<string, Record<string, Row>>();

@@ -154,11 +154,19 @@ import {
 } from "./commands.js";
 import {
   assertInventoryRevisionTransitionPlanIntent,
-  inventoryRevisionTransitionPlansEqual,
+  assertInventoryRevisionTransitionPlanCurrent,
+  inventoryRevisionTransitionContextFromWorld,
   planInventoryRevisionTransition,
   type InventoryRevisionTransitionPlan,
   type InventoryRevisionTransitionRequest,
 } from "./revision-transitions.js";
+import {
+  assertInventoryScopedRevisionTransitionClaims,
+  inventoryRevisionTransitionCatalogKeys,
+  inventoryStorageSupportsScopedRevisionTransitions,
+  readInventoryScopedRevisionTransitionContext,
+  readInventoryScopedRevisionTransitionPlan,
+} from "./scoped-revision-transitions.js";
 import { createInventoryCorrectionEvent } from "./corrections.js";
 import {
   InventoryHistoricalReplayConflictError,
@@ -3360,8 +3368,11 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
   async planRevisionTransition(
     request: InventoryRevisionTransitionRequest
   ): Promise<InventoryRevisionTransitionPlan> {
-    const { storage } = requireInventoryOnceInternals(this.owner);
-    return planInventoryRevisionTransition(await storage.readWorld(), request);
+    const { storage, configuredCatalog } = requireInventoryOnceInternals(this.owner);
+    const selected = await readInventoryScopedRevisionTransitionPlan({
+      storage, request, ...(configuredCatalog === undefined ? {} : { configuredCatalog }),
+    });
+    return selected ?? planInventoryRevisionTransition(await storage.readWorld(), request);
   }
 
   /** Apply one exact, reviewed revision transition with normal atomic/idempotent durability. */
@@ -3372,57 +3383,45 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
     if (!input.plan.applicable) {
       throw new Error("Revision-transition preview is blocked; resolve its reported dependencies first.");
     }
-    // Retained operation replay bypasses the world-planning callback. Validate
-    // the plan's own untrusted request/evidence relationship even on retries.
+    // Exact operation replay still validates the caller's own request/evidence relationship.
     const context = await prepareInventoryScopedCatalog({
       storage: internals.storage,
       ...(internals.configuredCatalog === undefined ? {} : { configuredCatalog: internals.configuredCatalog }),
       keys: [
-        { kind: InventoryCatalogRecordKind.ItemRevision, id: input.plan.request.fromRevisionId },
-        { kind: InventoryCatalogRecordKind.ItemRevision, id: input.plan.request.toRevisionId },
+        ...inventoryRevisionTransitionCatalogKeys(input.plan.request),
         ...inventoryCatalogKeysForStockLines(input.plan.lines.map(/** Retain exact package definitions from the approved rows. */ (line) => ({ position: line.from, itemRevisionId: line.from.itemRevisionId }))),
       ],
     });
     assertInventoryRevisionTransitionPlanIntent(input.plan, context.catalog);
     const event = createInventoryRevisionTransitionEvent({
-      ...input,
-      catalog: context.catalog,
-      transition: input.plan.evidence,
-      lines: input.plan.lines,
+      ...input, catalog: context.catalog, transition: input.plan.evidence, lines: input.plan.lines,
     });
-    const result = await commitInventoryOperation({
-      /** Resolve definitions from this attempt's accepted publication. */
-      catalog: (world) => inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
-      storage: internals.storage,
-      operationId: input.operationId,
-      intentFingerprint: inventoryEventIntentFingerprint(event),
-      clock: internals.clock,
-      deficitPolicy: internals.deficitPolicy,
-      /** Only newly committed intents replan under the current world lock.
-       * An already completed exact retry is recognized before this callback.
-       */
-      plan: ({ world }) => {
-        if (world.revision !== input.plan.worldRevision) {
-          throw new Error(
-            "Revision-transition preview is stale; re-preview after the current inventory world changed."
-          );
-        }
-        const fresh = planInventoryRevisionTransition(
-          world,
-          input.plan.request
-        );
-        if (!inventoryRevisionTransitionPlansEqual(input.plan, fresh)) {
-          throw new Error(
-            "Revision-transition preview no longer matches exact current stock and dependencies."
-          );
-        }
-        return {
-          event,
-          reservationProtection: InventoryReservationProtection.ProtectClaims,
-        };
+    const nativeStorage = inventoryStorageSupportsScopedRevisionTransitions(internals.storage) ? internals.storage : undefined;
+    const planScoped = nativeStorage === undefined ? undefined :
+      /** Recheck the approved facts and protect their complete claim component at the accepted native head. */
+      async (catalogContext: InventoryScopedCatalogContext, recordedAtEpochMs: number): Promise<InventoryEventDraft> => {
+        const current = await readInventoryScopedRevisionTransitionContext({
+          storage: nativeStorage, catalogContext, request: input.plan.request,
+        });
+        assertInventoryRevisionTransitionPlanCurrent({ plan: input.plan, context: current });
+        await assertInventoryScopedRevisionTransitionClaims({
+          storage: nativeStorage, catalogContext, event, recordedAtEpochMs, deficitPolicy: internals.deficitPolicy,
+        });
+        return event;
+      };
+    return commitInventoryScopedMovement({
+      internals, operationId: input.operationId, intentFingerprint: inventoryEventIntentFingerprint(event),
+      requestedEvent: event, catalogKeys: inventoryRevisionTransitionCatalogKeys(input.plan.request),
+      reservationProtection: InventoryReservationProtection.ProtectClaims,
+      ...(planScoped === undefined ? {} : { planScoped }),
+      /** The canonical route supplies its actual complete world to the same reviewed-plan checks. */
+      planCanonical: (world) => {
+        assertInventoryRevisionTransitionPlanCurrent({
+          plan: input.plan, context: inventoryRevisionTransitionContextFromWorld(world, input.plan.request),
+        });
+        return event;
       },
     });
-    return createInventoryOnceEventResult(result);
   }
 
   /** Convert loose/inner stock into exact intact package stock. */

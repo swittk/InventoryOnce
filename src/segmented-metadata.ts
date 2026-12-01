@@ -15,7 +15,7 @@ export interface ReadInventorySegmentedEmbodimentNodeInput {
   readonly serialId: string;
 }
 
-/** Current nonterminal lifecycle rows that retain one exact item revision. */
+/** Unordered exact memberships of current nonterminal lifecycle rows retaining one item revision. */
 export interface InventoryRevisionDependencies {
   /** Raw Active reservations, including claims whose expiry time elapsed without a terminal operation. */
   readonly reservations: readonly InventoryReservation[];
@@ -57,7 +57,7 @@ export interface InventorySegmentedMetadataStorageCapability extends Pick<Invent
   listSegmentedLots(itemId?: string): InventorySegmentedResult<readonly InventoryProjectedLotDefinition[]>;
   /** Read one current first-class transfer lifecycle row. */
   readSegmentedTransfer(transferId: string): InventorySegmentedResult<InventoryTransfer | undefined>;
-  /** Read current revision dependencies from maintained exact postings, preserving each book's row order. */
+  /** Read unordered current revision memberships from exact postings; the shared planner orders its results. */
   readSegmentedRevisionDependencies(itemRevisionId: string): InventorySegmentedResult<InventoryRevisionDependencies>;
   /** Read one immutable committed physical fact by exact event identity. */
   readSegmentedEvent(eventId: string): InventorySegmentedResult<InventoryCommittedEvent | undefined>;

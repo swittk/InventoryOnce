@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { createInventoryTraceabilityEvent } from "../src/kernel.js";
+import { createTabletCatalog, time0 } from "./test-fixtures.js";
 import {
+  InventoryEventKind,
   InventoryTraceabilityRelationAction,
   InventoryTraceabilityRelationKind,
   type InventoryEventDraft,
@@ -96,8 +99,8 @@ function invalidateGenealogy(
 /** Supply only the already-built event fields owned by scoped admission. */
 function admissionEvent(
   traceabilityChanges: readonly InventoryTraceabilityRelationChange[],
-): Pick<InventoryEventDraft, "eventId" | "traceabilityChanges"> {
-  return { eventId: "admitted-transformation", traceabilityChanges };
+): Pick<InventoryEventDraft, "eventId" | "kind" | "traceabilityChanges"> {
+  return { eventId: "admitted-transformation", kind: InventoryEventKind.Transformation, traceabilityChanges };
 }
 
 /** Match the retained resource index's deliberately coarse kind/id lookup key. */
@@ -182,6 +185,32 @@ describe("scoped transformation admission", () => {
       })).rejects.toThrow("unplaced and have no child nodes");
     },
   );
+
+  it("admits pure Traceability genealogy from an attached placement without consuming it", async () => {
+    const from: InventoryTraceabilityNodeRef = {
+      kind: InventoryTraceabilityNodeKind.PlacementNode,
+      id: "attached-source",
+    };
+    const to = externalNode("genealogy-output");
+    const { reader, parentReads, childReads } = admissionFixture({
+      parents: new Map([[from.id, "installed-parent"]]),
+    });
+    const event = createInventoryTraceabilityEvent({
+      catalog: createTabletCatalog(),
+      operationId: "trace-attached-source",
+      occurredAtEpochMs: time0,
+      changes: [addGenealogy({ from, to })],
+    });
+
+    await expect(assertInventoryScopedTransformationAdmission({ event, reader })).resolves.toStrictEqual([{
+      identity: inventoryTraceabilityRelationIdentity(InventoryTraceabilityRelationKind.Genealogy, from, to),
+      relation: retainedGenealogy({ from, to, createdByEventId: event.eventId }),
+    }]);
+    expect(event.kind).toBe(InventoryEventKind.Traceability);
+    expect(event.stockEffects).toEqual([]);
+    expect(parentReads).toEqual([]);
+    expect(childReads).toEqual([]);
+  });
 
   it("rejects an exact genealogy edge already retained by another event", async () => {
     const edge = retainedGenealogy({ from: externalNode("input"), to: externalNode("output") });

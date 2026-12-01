@@ -1,4 +1,5 @@
 import {
+  InventoryEventKind,
   InventoryTraceabilityRelationAction,
   InventoryTraceabilityRelationKind,
   type InventoryEventDraft,
@@ -44,16 +45,16 @@ export interface InventoryScopedTransformationRelationDelta {
   readonly relation?: InventoryTraceabilityRelation;
 }
 
-/** Admission inputs for one already-built transformation or composition event. */
+/** Admission inputs for one already-built graph-bearing inventory event. */
 export interface AssertInventoryScopedTransformationAdmissionInput {
-  /** Normalized graph changes whose quantities and lineage come from the existing event builder. */
-  readonly event: Pick<InventoryEventDraft, "eventId" | "traceabilityChanges">;
+  /** Actual event kind and normalized graph changes from the existing event builder. */
+  readonly event: Pick<InventoryEventDraft, "eventId" | "kind" | "traceabilityChanges">;
   /** Effective relation and topology reads from one accepted published revision. */
   readonly reader: InventoryScopedTransformationAdmissionReader;
 }
 
 /**
- * Check consumed topology and return touched relation deltas without materializing unrelated inventory.
+ * Check graph changes and consumed transformation topology without materializing unrelated inventory.
  * The caller owns the shared head checks around these reads and subsequent publication.
  */
 export async function assertInventoryScopedTransformationAdmission({
@@ -62,7 +63,7 @@ export async function assertInventoryScopedTransformationAdmission({
 }: AssertInventoryScopedTransformationAdmissionInput): Promise<readonly InventoryScopedTransformationRelationDelta[]> {
   if (event.traceabilityChanges.length === 0) return [];
 
-  /** Consumed placement identities use the same rule as ordinary transformation admission. */
+  /** Only actual transformations consume placement identities and require detached input topology. */
   const consumedPlacementNodeIds = new Set<string>();
   /** Every proposed genealogy output can lead back to an input through retained edges. */
   const pendingGenealogyNodes: InventoryTraceabilityNodeRef[] = [];
@@ -74,7 +75,8 @@ export async function assertInventoryScopedTransformationAdmission({
       continue;
     }
     pendingGenealogyNodes.push(change.to);
-    if (change.from.kind === InventoryTraceabilityNodeKind.PlacementNode) {
+    if (event.kind === InventoryEventKind.Transformation &&
+        change.from.kind === InventoryTraceabilityNodeKind.PlacementNode) {
       consumedPlacementNodeIds.add(change.from.id);
     }
   }

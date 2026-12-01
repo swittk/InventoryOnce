@@ -8,6 +8,15 @@ import {
 } from "../src/storage-api.js";
 import { canonicalForwardingStorage, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
+/** Preserve every row and duplicate while comparing unordered dependency memberships. */
+function orderedDependencies(dependencies: InventoryRevisionDependencies): InventoryRevisionDependencies {
+  return {
+    reservations: [...dependencies.reservations].sort((left, right) => left.reservationId.localeCompare(right.reservationId)),
+    counts: [...dependencies.counts].sort((left, right) => left.countId.localeCompare(right.countId)),
+    transfers: [...dependencies.transfers].sort((left, right) => left.transferId.localeCompare(right.transferId)),
+  };
+}
+
 describe("indexed current revision dependencies", () => {
   it.each([false, true])("keeps exact current lifecycle rows and bootstraps their retained state (canonical=%s)", async (canonical) => {
     const backing = createInMemoryInventoryDurableStorage();
@@ -44,9 +53,9 @@ describe("indexed current revision dependencies", () => {
         requested: parseQuantity("1", "piece"), createdAtEpochMs: time0,
       });
       now = time3;
-      /** Numeric and string identities retain canonical sparse-book enumeration order. */
+      /** Numeric and string identities belong to the exact revision regardless of storage iteration order. */
       const selected: InventoryRevisionDependencies = backing.readSegmentedRevisionDependencies(oldRevision);
-      expect(selected.reservations.map((row) => row.reservationId)).toEqual(["2", "10", "z-active", "a-active"]);
+      expect(selected.reservations.map((row) => row.reservationId).sort()).toEqual(["10", "2", "a-active", "z-active"]);
       expect(selected.reservations.find((row) => row.reservationId === "z-active")).toMatchObject({
         status: InventoryReservationStatus.Active, expiresAtEpochMs: time1,
       });
@@ -58,11 +67,11 @@ describe("indexed current revision dependencies", () => {
         operationId: "refine-current", reservationId: "a-active", occurredAtEpochMs: time1,
         selector: { itemId: "item-a", itemRevisionIds: [oldRevision], placementNodeIds: ["source"] },
       });
-      expect(backing.readSegmentedRevisionDependencies(oldRevision).reservations.at(-1)?.selector.placementNodeIds).toEqual(["source"]);
+      expect(backing.readSegmentedRevisionDependencies(oldRevision).reservations.find((row) => row.reservationId === "a-active")?.selector.placementNodeIds).toEqual(["source"]);
       await inventory.reservations.release({ operationId: "release-current", reservationId: "10", occurredAtEpochMs: time2 });
       await inventory.reservations.expire({ operationId: "expire-current", reservationId: "2", occurredAtEpochMs: time2 });
-      expect(backing.readSegmentedRevisionDependencies(oldRevision).reservations.map((row) => row.reservationId))
-        .toEqual(["z-active", "a-active"]);
+      expect(backing.readSegmentedRevisionDependencies(oldRevision).reservations.map((row) => row.reservationId).sort())
+        .toEqual(["a-active", "z-active"]);
 
       for (const [countId, itemRevisionId] of [["C-old", oldRevision], ["C-abandon", oldRevision], ["C-observe", newRevision]] as const) {
         await inventory.counts.start({
@@ -70,7 +79,7 @@ describe("indexed current revision dependencies", () => {
           selector: { itemId: "item-a", itemRevisionIds: [itemRevisionId], placementNodeIds: ["empty-count-scope"] },
         });
       }
-      expect(backing.readSegmentedRevisionDependencies(oldRevision).counts.map((row) => row.countId)).toEqual(["C-old", "C-abandon"]);
+      expect(backing.readSegmentedRevisionDependencies(oldRevision).counts.map((row) => row.countId).sort()).toEqual(["C-abandon", "C-old"]);
       await inventory.counts.observe({
         operationId: "observe-current", countId: "C-observe", observedAtEpochMs: time1, observations: [],
       });
@@ -102,7 +111,7 @@ describe("indexed current revision dependencies", () => {
         transitPlacementNodeId: "transit", destinationPlacementNodeId: "destination",
         lines: [{ lineId: "new", from: source, itemRevisionId: newRevision, amount: stockAmount("1", "piece") }],
       });
-      expect(backing.readSegmentedRevisionDependencies(newRevision).transfers.map((row) => row.transferId)).toEqual(["T-mixed", "T-release"]);
+      expect(backing.readSegmentedRevisionDependencies(newRevision).transfers.map((row) => row.transferId).sort()).toEqual(["T-mixed", "T-release"]);
       const dispatched = await inventory.transfers.dispatch({
         operationId: "dispatch-mixed", transferId: "T-mixed", occurredAtEpochMs: time2,
       });
@@ -134,9 +143,9 @@ describe("indexed current revision dependencies", () => {
     /** Explicit export/import must preserve current rows while excluding all retained terminal history. */
     const beforeMaterialization = backing.readSegmentedRevisionDependencies(oldRevision);
     const world = await backing.readWorld();
-    expect(backing.readSegmentedRevisionDependencies(oldRevision)).toEqual(beforeMaterialization);
-    expect(beforeMaterialization).toEqual({
-      reservations: [world.reservations.reservations["z-active"], world.reservations.reservations["a-active"]],
+    expect(orderedDependencies(backing.readSegmentedRevisionDependencies(oldRevision))).toEqual(orderedDependencies(beforeMaterialization));
+    expect(orderedDependencies(beforeMaterialization)).toEqual({
+      reservations: [world.reservations.reservations["a-active"], world.reservations.reservations["z-active"]],
       counts: [world.counts.counts["C-old"]],
       transfers: [world.projection.transfers["T-retained"]],
     });
@@ -146,7 +155,8 @@ describe("indexed current revision dependencies", () => {
     });
     try {
       for (const revision of [oldRevision, newRevision]) {
-        expect(imported.readSegmentedRevisionDependencies(revision)).toEqual(backing.readSegmentedRevisionDependencies(revision));
+        expect(orderedDependencies(imported.readSegmentedRevisionDependencies(revision)))
+          .toEqual(orderedDependencies(backing.readSegmentedRevisionDependencies(revision)));
       }
       expect(importedRead).not.toHaveBeenCalled();
     } finally {
