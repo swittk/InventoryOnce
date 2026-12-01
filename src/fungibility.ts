@@ -253,7 +253,7 @@ export function summarizeInventoryFungibilityFromPositions({
   const members: InventoryFungibilityMemberSummary[] = [];
   for (const member of definition.members) {
     const item = catalog.itemRevision(member.itemRevisionId);
-    const selector = selectorForFungibilityMember(item, normalizedScope);
+    const selector = inventoryFungibilityMemberSelector(item, normalizedScope);
     const positions = positionsForSelector(selector);
     /** Separate signed, physical, and deficit measures for this exact member. */
     const memberTotal: ExactQuantityDigits = { minor: 0n, decimals: 0 };
@@ -409,6 +409,8 @@ export interface InventoryFungibilityContext {
   readonly parentNodeId: (nodeId: string) => string | undefined;
   /** Complete immediate children for selected carrier contents, pre-event cargo, and claim-scope traversal. */
   readonly childNodeIds: (nodeId: string) => readonly string[];
+  /** Optional complete topology postings; selected contexts use their complete revision rows. */
+  readonly deficitChildren?: (nodeId: string) => InventorySubtreeStockPostings;
   /** Retained serial binding, including bindings reserved by retired placement nodes. */
   readonly boundNodeId: (serialIdentity: string) => string | undefined;
   /** Lot-only expiry for existing and empty exact positions; trial ancestry supplies placement cutoffs. */
@@ -504,6 +506,11 @@ function fungibilityPlanningInputFromWorld({
       parentNodeId: (nodeId) => inventorySparseRecordValue(projection.placement.relationByNodeId, nodeId)?.parentNodeId,
       /** Read only the selected node's immediate children. */
       childNodeIds: (nodeId) => inventorySparseRecordValue(projection.placement.childNodeIdsByParentNodeId, nodeId) ?? [],
+      /** Canonical state has complete postings for the bounded hierarchy chooser. */
+      deficitChildren: (nodeId) => {
+        const ids = inventorySparseRecordValue(projection.placement.childNodeIdsByParentNodeId, nodeId) ?? [];
+        return { size: ids.length, ids };
+      },
       /** Preserve retired serial reservations as well as live bindings. */
       boundNodeId: (identity) => inventorySparseRecordValue(projection.placementNodeIdByEmbodiedSerialIdentity, identity),
       /** Keep raw lot expiry separate from ancestry that a trial may change. */
@@ -607,7 +614,7 @@ function planInventoryFungibilityAllocationWithHolds({
         `Automatic fungibility allocation requires member '${member.itemRevisionId}' to use its primary axis; select exact measured lines for independent-axis fungibility.`
       );
     }
-    const selector = selectorForFungibilityMember(item, normalizedScope);
+    const selector = inventoryFungibilityMemberSelector(item, normalizedScope);
     const selection = { item, selector };
     const positions = context.memberRows(inventoryAllocationPoolSelector(selection));
     if (!recording) {
@@ -1239,8 +1246,8 @@ function fungibilityAllocationFitsStock({
     positionIdsByPlacementNodeId,
     /** Every claim selector sees the complete final trial topology. */
     ancestry: placement.ancestry,
-    /** Keep canonical hierarchy deficit reads bounded against the final trial children. */
-    childNodeIds: placement.childNodeIds,
+    // Canonical topology keeps the bounded chooser; selected contexts use their complete revision component.
+    ...(placement.deficitChildNodeIds === undefined ? {} : { childNodeIds: placement.deficitChildNodeIds }),
     /** Recompute the cutoff because a moved carrier may lose an earlier ancestor's expiry. */
     effectiveUseByEpochMs: (position) => inventoryEffectiveUseByFromAncestry(
       context.lotExpiresAtEpochMs(position),
@@ -1292,6 +1299,8 @@ interface FungibilityPlacementTrial {
   readonly ancestry: (nodeId: string) => readonly string[];
   /** Complete final child postings and their count, without materializing changed sets. */
   readonly childNodeIds: (nodeId: string) => InventorySubtreeStockPostings;
+  /** Complete topology postings when supplied by the captured context. */
+  readonly deficitChildNodeIds?: (nodeId: string) => InventorySubtreeStockPostings;
   /** Validate one complete final batch through the shared placement owner, then retain its edge deltas. */
   readonly applyChanges: (changes: readonly InventoryPlacementChange[]) => void;
 }
@@ -1304,65 +1313,65 @@ function fungibilityPlacementAncestry(
   return typeof placement === "function" ? placement(nodeId) : inventoryPlacementAncestry(placement, nodeId);
 }
 
-/** Retain only changed parents and touched child memberships after shared batch validation. */
+/** Retain selected parents and membership deltas without reading unrelated siblings. */
 function createFungibilityPlacementTrial(context: InventoryFungibilityContext): FungibilityPlacementTrial {
-  /** Explicit undefined values detach selected nodes without hiding the captured parent fallback. */
+  /** Explicit undefined values detach nodes instead of using their captured parent. */
   const parentByNodeId = new Map<string, string | undefined>();
-  /** Copy a complete direct-child set only when this trial changes its membership. */
-  const childrenByNodeId = new Map<string, Set<string>>();
-  /** Read an accepted trial parent or the original captured edge. */
+  /** Added child memberships relative to the accepted original topology. */
+  const addedByParent = new Map<string, Set<string>>();
+  /** Removed memberships known from validated original parent edges. */
+  const removedByParent = new Map<string, Set<string>>();
+  /** Optional complete postings used only by canonical deficit candidate selection. */
+  const deficitChildren = context.deficitChildren;
+  /** Read the accepted trial parent or original captured edge. */
   const parentNodeId = (nodeId: string): string | undefined =>
     parentByNodeId.has(nodeId) ? parentByNodeId.get(nodeId) : context.parentNodeId(nodeId);
-  /** Obtain one private child set before retaining a validated edge delta. */
-  const writableChildren = (nodeId: string): Set<string> => {
-    let children = childrenByNodeId.get(nodeId);
-    if (children === undefined) {
-      children = new Set(context.childNodeIds(nodeId));
-      childrenByNodeId.set(nodeId, children);
+  /** Record membership relative to its original parent without copying a sibling list. */
+  function setChildMembership(parent: string, nodeId: string, present: boolean): void {
+    const original = context.parentNodeId(nodeId) === parent;
+    const index = original ? removedByParent : addedByParent;
+    if (original === present) { index.get(parent)?.delete(nodeId); return; }
+    let changes = index.get(parent);
+    if (changes === undefined) { changes = new Set(); index.set(parent, changes); }
+    changes.add(nodeId);
+  }
+  /** Apply selected membership deltas to one complete posting when it is actually requested. */
+  function changedChildren(nodeId: string, base: InventorySubtreeStockPostings): InventorySubtreeStockPostings {
+    const added = addedByParent.get(nodeId);
+    const removed = removedByParent.get(nodeId);
+    if ((added?.size ?? 0) === 0 && (removed?.size ?? 0) === 0) return base;
+    /** Yield final children only when the caller traverses this node. */
+    function* identities(): IterableIterator<string> {
+      for (const child of base.ids) if (!removed?.has(child)) yield child;
+      if (added !== undefined) yield* added;
     }
-    return children;
-  };
+    return { size: base.size + (added?.size ?? 0) - (removed?.size ?? 0), ids: identities() };
+  }
   return {
-    /** Use the same accepted parent reader for ordering, ancestry, and subsequent batches. */
+    /** Share the same parent authority for ordering, paths and later batches. */
     parentNodeId,
-    /** Walk only accepted edges; the shared batch owner has already established final acyclicity. */
+    /** Walk only accepted edges after the shared batch owner establishes acyclicity. */
     ancestry: (nodeId) => {
       if (parentByNodeId.size === 0) return fungibilityPlacementAncestry(context.stock.placement, nodeId);
       const ancestry: string[] = [];
       let current: string | undefined = nodeId;
-      while (current !== undefined) {
-        ancestry.push(current);
-        current = parentNodeId(current);
-      }
+      while (current !== undefined) { ancestry.push(current); current = parentNodeId(current); }
       return ancestry;
     },
-    /** Read final child membership without materializing or sorting unrelated topology. */
+    /** Carrier contents require complete children only at the selected node. */
     childNodeIds: (nodeId) => {
-      const changed = childrenByNodeId.get(nodeId);
-      if (changed !== undefined) return {
-        /** Count accepted trial memberships before any traversal. */
-        size: changed.size,
-        /** Iterate the private final set without copying it. */
-        ids: changed,
-      };
       const ids = context.childNodeIds(nodeId);
-      return {
-        /** Keep the complete captured child count when no edge changed. */
-        size: ids.length,
-        /** Reuse the captured immutable child row. */
-        ids,
-      };
+      return changedChildren(nodeId, { size: ids.length, ids });
     },
-    /** Validate the whole requested forest before changing any private edge or child posting. */
+    ...(deficitChildren === undefined ? {} : {
+      /** Canonical deficit selection retains complete final topology postings. */
+      deficitChildNodeIds: (nodeId: string) => changedChildren(nodeId, deficitChildren(nodeId)),
+    }),
+    /** Validate the complete final forest before retaining private edge changes. */
     applyChanges: (changes) => {
       const planned = planInventoryPlacementChanges({
-        /** Retain the existing trial event identity used by placement validation. */
-        eventId: "fungibility-placement-trial",
-        /** All carrier moves in this trial are validated together. */
-        changes,
-        /** Expected-parent and cycle checks share the current accepted overlay. */
-        parentNodeId,
-        /** Preserve the same live parent policy as the committed reducer. */
+        eventId: "fungibility-placement-trial", changes, parentNodeId,
+        /** Preserve the committed reducer's live placement policy. */
         acceptsPlacement: (nodeId) => {
           const parent = inventorySparseRecordValue(context.placementNodes, nodeId);
           return parent?.retiredByEventId === undefined && parent?.definition.acceptsPlacement !== false;
@@ -1370,8 +1379,8 @@ function createFungibilityPlacementTrial(context: InventoryFungibilityContext): 
       });
       for (const change of planned) {
         parentByNodeId.set(change.nodeId, change.toParentNodeId);
-        if (change.fromParentNodeId !== undefined) writableChildren(change.fromParentNodeId).delete(change.nodeId);
-        if (change.toParentNodeId !== undefined) writableChildren(change.toParentNodeId).add(change.nodeId);
+        if (change.fromParentNodeId !== undefined) setChildMembership(change.fromParentNodeId, change.nodeId, false);
+        if (change.toParentNodeId !== undefined) setChildMembership(change.toParentNodeId, change.nodeId, true);
       }
     },
   };
@@ -1853,7 +1862,7 @@ function positionHasUnfixedIndependentMeasuredContents(
 }
 
 /** Build one exact member selector from common orthogonal dimensions. */
-function selectorForFungibilityMember(
+export function inventoryFungibilityMemberSelector(
   item: InventoryItemDefinitionRevision,
   scope: InventoryFungibilityScope
 ): InventoryStockSelector {
