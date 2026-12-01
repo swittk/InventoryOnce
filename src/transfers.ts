@@ -1043,6 +1043,40 @@ function transferLifecycleEvent(
   });
 }
 
+/** Freeze authored prepare intent with the existing raw-position encoder before selecting catalogue definitions. */
+export function inventoryTransferPrepareIntentFingerprint(
+  input: Omit<CreateInventoryTransferPrepareEventInput, "catalog">,
+  sourcePositionFingerprint: (position: InventoryStockPositionInput) => InventoryIntentFingerprintValue
+): string {
+  /** Prepare lifecycle lines are normalized by stable line identity, independent of caller array order. */
+  const orderedLines = [...input.lines];
+  orderedLines.sort(
+    /** Match the existing prepare-event line normalization. */
+    (left, right) => compareInventoryIdentityText(left.lineId, right.lineId)
+  );
+  /** Keep explicit revision/amount choices distinct while reusing source-dimension normalization. */
+  const encodedLines = orderedLines.map(
+    /** Freeze one authored line without resolving an active item or package definition. */
+    (line) => [
+      line.lineId,
+      sourcePositionFingerprint(line.from),
+      line.itemRevisionId ?? null,
+      inventoryTransferAmountIntentValue(line.amount),
+    ] as const
+  );
+  return inventoryTransferActionIntentFingerprint(
+    input,
+    InventoryTransferLifecycleAction.Prepare,
+    input.transferId,
+    [
+      input.transitPlacementNodeId,
+      input.destinationPlacementNodeId,
+      input.destinationCustodianId ?? null,
+      encodedLines,
+    ]
+  );
+}
+
 /** Stable caller-intent fingerprint for state-dependent dispatch planning. */
 export function inventoryTransferDispatchIntentFingerprint(
   header: InventoryCommandHeader,

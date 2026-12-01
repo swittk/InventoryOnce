@@ -2865,3 +2865,5 @@ Publication retains the existing readonly lifecycle facts and updates the row an
 
 
 The temporal pool intake reuses lifecycle intervals for exact holds and bounded distinct broad representatives, with physical-only reads excluding claim work. Strict source and test typing passed; the affected runtime run passed466 cases and exposed one fixture that used serial failpoint behavior to force canonical execution. That fixture now uses the existing canonical adapter explicitly, preserving its retry and journal assertions as native serial publication is supported. Pool claim assertions compare retained values and historical authority rather than requiring runtime freezing.
+
+Transfer intent is now captured from authored fields before catalogue selection; canonical retries resolve definitions from their accepted world. The existing lifecycle suite passes all24 cases with strict source and test typing. Native publication capabilities now document the ordinary-event guarantee explicitly, retaining stale-head replanning and separate historical/global coordination.

@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { InventoryCatalog } from "../src/catalog.js";
 import {
   createInventoryTransferDispatchEvent,
   createInventoryTransferPrepareEvent,
@@ -948,5 +949,164 @@ describe("custody collapse is atomically rejected at the publishing boundary", (
       await expect(inventory.transfers.dispatch({ operationId: "dispatch-collapsed", occurredAtEpochMs: time1, transferId: "collapse-transfer", carrierCustodianId: "carrier" })).rejects.toThrow("Inventory event repeats stock position");
       expect(await inventory.read.world()).toEqual(before);
     }
+  });
+
+  it("uses published catalogue definitions for canonical transfer attempts and every lifecycle action", async () => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const storage = canonicalForwardingStorage(backing);
+    const inventory = createInventoryOnce({ storage, catalog: createTabletCatalog(), clock: clockAt(time3) });
+    expect("commitSegmentedStockEvent" in storage).toBe(false);
+    await inventory.stock.receive({
+      operationId: "transfer-catalog-base", occurredAtEpochMs: time0,
+      to: loosePosition("unrelated"), amount: stockAmount("1", "piece"),
+    });
+    const item = defineScalarInventoryItem({
+      itemId: "published-transfer", revisionId: "published-transfer-v1", axisId: "pieces", unit: "piece",
+    });
+    await inventory.catalog.extend({
+      operationId: "transfer-catalog-append", occurredAtEpochMs: time0,
+      extension: { itemRevisions: [item], activeItemRevisionIds: { "published-transfer": item.revisionId } },
+    });
+    const from = { itemId: item.itemId, placementNodeId: "A" };
+    await inventory.stock.receive({
+      operationId: "transfer-catalog-stock", occurredAtEpochMs: time0,
+      to: from, amount: stockAmount("10", "piece"),
+    });
+    const peer = defineScalarInventoryItem({
+      itemId: "transfer-peer", revisionId: "transfer-peer-v1", axisId: "pieces", unit: "piece",
+    });
+    /** Interleave one supported publication at the first canonical begin fence, as existing catalogue tests do. */
+    const begin = storage.begin.bind(storage);
+    const interleaving = vi.spyOn(storage, "begin").mockImplementationOnce(async input => {
+      await inventory.catalog.extend({
+        operationId: "transfer-catalog-peer", occurredAtEpochMs: time0,
+        extension: { itemRevisions: [peer], activeItemRevisionIds: { "transfer-peer": peer.revisionId } },
+      });
+      return begin(input);
+    });
+    try {
+      const prepared = await inventory.transfers.prepare({
+        operationId: "transfer-catalog-prepare", occurredAtEpochMs: time1, transferId: "CATALOG-T",
+        transitPlacementNodeId: "TRANSIT", destinationPlacementNodeId: "B",
+        lines: [{ lineId: "stock", from, amount: stockAmount("6", "piece") }],
+      });
+      expect(prepared.transfer.status).toBe(InventoryTransferStatus.Prepared);
+      expect(prepared.transfer.lines[0]?.sourcePosition.itemRevisionId).toBe(item.revisionId);
+    } finally {
+      interleaving.mockRestore();
+    }
+    expect((await inventory.catalog.activeItem(peer.itemId)).revisionId).toBe(peer.revisionId);
+    const dispatched = await inventory.transfers.dispatch({
+      operationId: "transfer-catalog-dispatch", occurredAtEpochMs: time2, transferId: "CATALOG-T",
+    });
+    expect(dispatched.transfer.status).toBe(InventoryTransferStatus.InTransit);
+    const received = await inventory.transfers.receive({
+      operationId: "transfer-catalog-receive", occurredAtEpochMs: time3, transferId: "CATALOG-T",
+      lines: [{ lineId: "stock", amount: stockAmount("6", "piece") }],
+    });
+    expect(received.transfer.status).toBe(InventoryTransferStatus.Received);
+    expect((await inventory.read.positions({ itemId: item.itemId, placementNodeIds: ["B"] }))[0]?.measurements.primary.quantity.amountMinor).toBe(6);
+    /** Published definitions also authorize a facade reopened without a configured catalogue. */
+    const reopened = createInventoryOnce({ storage, clock: clockAt(time3) });
+    await reopened.transfers.prepare({
+      operationId: "transfer-catalog-release-prepare", occurredAtEpochMs: time3, transferId: "CATALOG-REL",
+      transitPlacementNodeId: "TRANSIT", destinationPlacementNodeId: "B",
+      lines: [{ lineId: "stock", from, amount: stockAmount("4", "piece") }],
+    });
+    const released = await reopened.transfers.release({
+      operationId: "transfer-catalog-release", occurredAtEpochMs: time3, transferId: "CATALOG-REL",
+    });
+    expect(released.transfer.status).toBe(InventoryTransferStatus.Released);
+    const sourceRows = await reopened.read.positions({ itemId: item.itemId, placementNodeIds: ["A"] });
+    expect(sourceRows).toHaveLength(1);
+    expect(sourceRows[0]?.measurements.primary.quantity.amountMinor).toBe(4);
+    expect(sourceRows[0]?.key.transferId).toBeUndefined();
+  });
+
+  it("replays authored prepare intent before catalogue and clock reads after an active revision changes", async () => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const storage = canonicalForwardingStorage(backing);
+    const dimensions = [
+      { dimensionId: "grade", description: "Physical grade." },
+      { dimensionId: "color", description: "Physical color." },
+    ];
+    const firstItem = defineScalarInventoryItem({
+      itemId: "prepare-intent", revisionId: "prepare-intent-v1",
+      axisId: "pieces", unit: "piece", qualifiedDimensions: dimensions,
+    });
+    const firstCatalog = defineInventoryCatalog({
+      itemRevisions: [firstItem], activeItemRevisionIds: { "prepare-intent": firstItem.revisionId },
+    });
+    const inventory = createInventoryOnce({ storage, catalog: firstCatalog, clock: clockAt(time3) });
+    const sources = [
+      { itemId: firstItem.itemId, placementNodeId: "A", ownerId: "one", qualifiedDimensions: [
+        { dimensionId: "grade", valueId: "a" }, { dimensionId: "color", valueId: "blue" },
+      ] },
+      { itemId: firstItem.itemId, placementNodeId: "A", ownerId: "two", qualifiedDimensions: [
+        { dimensionId: "color", valueId: "blue" }, { dimensionId: "grade", valueId: "a" },
+      ] },
+    ];
+    for (const [index, source] of sources.entries()) {
+      await inventory.stock.receive({
+        operationId: "prepare-intent-seed-" + index, occurredAtEpochMs: time0,
+        to: source, amount: stockAmount("2", "piece"),
+      });
+    }
+    const command = {
+      operationId: "prepare-authored", occurredAtEpochMs: time1, transferId: "AUTHORED-T",
+      transitPlacementNodeId: "TRANSIT", destinationPlacementNodeId: "B",
+      destinationCustodianId: "destination", actorId: "operator",
+      sourcePartyId: "source-party", destinationPartyId: "destination-party",
+      sourceReference: "shipping-note", reason: "dispatch stock", metadata: { purpose: "authored-prepare" },
+      lines: sources.map((from, index) => ({
+        lineId: index === 0 ? "line-b" : "line-a", from, amount: stockAmount("1", "piece"),
+      })),
+    };
+    const prepared = await inventory.transfers.prepare(command);
+    const nextItem = defineScalarInventoryItem({
+      itemId: firstItem.itemId, revisionId: "prepare-intent-v2",
+      axisId: "pieces", unit: "piece", qualifiedDimensions: dimensions,
+    });
+    await inventory.catalog.extend({
+      operationId: "prepare-intent-advance", occurredAtEpochMs: time2,
+      extension: { itemRevisions: [nextItem], activeItemRevisionIds: { "prepare-intent": nextItem.revisionId } },
+    });
+    const currentCatalog = defineInventoryCatalog({
+      itemRevisions: [firstItem, nextItem], activeItemRevisionIds: { "prepare-intent": nextItem.revisionId },
+    });
+    const clock = clockAt(time3);
+    const reopened = createInventoryOnce({ storage, catalog: currentCatalog, clock });
+    const dispatched = await reopened.transfers.dispatch({
+      operationId: "prepare-intent-dispatch", occurredAtEpochMs: time2, transferId: "AUTHORED-T",
+    });
+    const before = await storage.readWorld();
+    /** Reordering semantic sets must not alter authored intent. */
+    const reordered = {
+      ...command,
+      lines: [...command.lines].reverse().map(line => ({
+        ...line, from: { ...line.from, qualifiedDimensions: [...line.from.qualifiedDimensions].reverse() },
+      })),
+    };
+    const activeReads = vi.spyOn(InventoryCatalog.prototype, "activeItem");
+    const clockReads = vi.spyOn(clock, "nowEpochMs").mockImplementation(() => {
+      throw new Error("Prepare retry consulted the clock.");
+    });
+    try {
+      const replayed = await reopened.transfers.prepare(reordered);
+      expect(replayed.replayed).toBe(true);
+      expect(replayed.receipt).toEqual(prepared.receipt);
+      expect(replayed.event).toEqual(prepared.event);
+      expect(replayed.transfer).toEqual(dispatched.transfer);
+      expect(replayed.event.stockEffects.every(effect => effect.itemRevisionId === firstItem.revisionId)).toBe(true);
+      await expect(reopened.transfers.prepare({
+        ...reordered, destinationCustodianId: "changed-destination",
+      })).rejects.toThrow("changed intent");
+      expect(activeReads).not.toHaveBeenCalled();
+      expect(clockReads).not.toHaveBeenCalled();
+    } finally {
+      activeReads.mockRestore();
+      clockReads.mockRestore();
+    }
+    expect(await storage.readWorld()).toEqual(before);
   });
 });

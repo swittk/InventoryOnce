@@ -122,8 +122,11 @@ export interface InventorySegmentedStockEventCommitCapability {
    * Preserve the completed operation receipt for same-intent retries after reopening the adapter.
    * An already-completed exact retry may return its original result before checking current fences.
    * For new publication, return undefined without writing when a supplied world or journal fence is stale.
-   * A changed world head makes the facade replan; an unchanged-head decline requests the canonical coordinator.
-   * Also return undefined without publishing when the event needs canonical whole-world coordination.
+   * A changed world head makes the facade replan.
+   * When the corresponding segmented planning reads are exposed, ordinary stock,
+   * placement metadata, reservation consumption and transfer lifecycle events must
+   * commit through this capability; a decline at an unchanged head is a contract error.
+   * Only explicitly historical or global operations may require canonical coordination.
    */
   commitSegmentedStockEvent(
     input: CommitInventorySegmentedStockEventInput

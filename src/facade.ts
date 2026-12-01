@@ -366,6 +366,7 @@ import {
   createInventoryTransferReceiveEvent,
   createInventoryTransferReleaseEvent,
   inventoryTransferDispatchIntentFingerprint,
+  inventoryTransferPrepareIntentFingerprint,
   inventoryTransferReceiveIntentFingerprint,
   inventoryTransferReleaseIntentFingerprint,
   type CreateInventoryTransferPrepareEventInput,
@@ -2436,17 +2437,18 @@ function assertTransformationInputsAreDetached(
   }
 }
 
-/** Commit one state-dependent transfer lifecycle transition through normal durable publication. */
+/** Plan each transfer attempt with the accepted world's catalogue and retain the existing publication/result semantics. */
 async function commitInventoryTransferOperation(
   owner: InventoryOnce,
   operationId: string,
   intentFingerprint: string,
   transferId: string,
-  planEvent: (world: InventoryWorldState) => InventoryEventDraft
+  planEvent: (catalog: InventoryCatalogLookup, world: InventoryWorldState) => InventoryEventDraft
 ): Promise<InventoryOnceTransferResult> {
   const internals = requireInventoryOnceInternals(owner);
   const result = await commitInventoryOperation({
-    catalog: internals.catalog,
+    /** Resolve definitions from this attempt's accepted publication. */
+    catalog: (world) => inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
     storage: internals.storage,
     operationId,
     intentFingerprint,
@@ -2454,7 +2456,8 @@ async function commitInventoryTransferOperation(
     deficitPolicy: internals.deficitPolicy,
     /** Only Prepare removes ordinary stock from the claim pool. */
     plan: ({ world }) => {
-      const event = planEvent(world);
+      const catalog = inventoryCatalogForPublishedWorld(world, internals.configuredCatalog);
+      const event = planEvent(catalog, world);
       return {
         event,
         reservationProtection: event.transferLifecycle?.action === InventoryTransferLifecycleAction.Prepare
@@ -8808,28 +8811,22 @@ class InventoryOnceTransfersImplementation
     this.owner = owner;
   }
 
-  /** Execute the prepare transfer-lifecycle operation. */ async prepare(
+  /** Freeze authored prepare intent before reading the accepted catalogue or current transfer truth. */ async prepare(
     input: InventoryOncePrepareTransferInput
   ): Promise<InventoryOnceTransferResult> {
-    const internals = requireInventoryOnceInternals(this.owner);
-    const event = createInventoryTransferPrepareEvent({
-      ...input,
-      catalog: internals.catalog,
-    });
     return commitInventoryTransferOperation(
       this.owner,
       input.operationId,
-      inventoryEventIntentFingerprint(event),
+      inventoryTransferPrepareIntentFingerprint(input, policyDeficitPositionFingerprint),
       input.transferId,
-      /** Process one transfer-lifecycle collection entry deterministically. */ () =>
-        event
+      /** Build the original request only after replay has been ruled out for this attempt. */
+      (catalog) => createInventoryTransferPrepareEvent({ ...input, catalog })
     );
   }
 
   /** Execute the dispatch transfer-lifecycle operation. */ async dispatch(
     input: InventoryOnceDispatchTransferInput
   ): Promise<InventoryOnceTransferResult> {
-    const internals = requireInventoryOnceInternals(this.owner);
     return commitInventoryTransferOperation(
       this.owner,
       input.operationId,
@@ -8839,12 +8836,11 @@ class InventoryOnceTransfersImplementation
         input.carrierCustodianId
       ),
       input.transferId,
-      /** Process one transfer-lifecycle collection entry deterministically. */ (
-        world
-      ) =>
+      /** Retained line definitions and lifecycle state come from the same accepted world. */
+      (catalog, world) =>
         createInventoryTransferDispatchEvent({
           ...input,
-          catalog: internals.catalog,
+          catalog,
           transfer: requirePublishedInventoryTransfer(world, input.transferId),
         })
     );
@@ -8853,7 +8849,6 @@ class InventoryOnceTransfersImplementation
   /** Execute the receive transfer-lifecycle operation. */ async receive(
     input: InventoryOnceReceiveTransferInput
   ): Promise<InventoryOnceTransferResult> {
-    const internals = requireInventoryOnceInternals(this.owner);
     return commitInventoryTransferOperation(
       this.owner,
       input.operationId,
@@ -8863,12 +8858,11 @@ class InventoryOnceTransfersImplementation
         input.lines
       ),
       input.transferId,
-      /** Process one transfer-lifecycle collection entry deterministically. */ (
-        world
-      ) =>
+      /** Resolve named quantities using the same published definitions as the lifecycle row. */
+      (catalog, world) =>
         createInventoryTransferReceiveEvent({
           ...input,
-          catalog: internals.catalog,
+          catalog,
           transfer: requirePublishedInventoryTransfer(world, input.transferId),
         })
     );
@@ -8877,18 +8871,16 @@ class InventoryOnceTransfersImplementation
   /** Execute the release transfer-lifecycle operation. */ async release(
     input: InventoryOnceReleaseTransferInput
   ): Promise<InventoryOnceTransferResult> {
-    const internals = requireInventoryOnceInternals(this.owner);
     return commitInventoryTransferOperation(
       this.owner,
       input.operationId,
       inventoryTransferReleaseIntentFingerprint(input, input.transferId),
       input.transferId,
-      /** Process one transfer-lifecycle collection entry deterministically. */ (
-        world
-      ) =>
+      /** Release exact retained lines under the accepted published catalogue. */
+      (catalog, world) =>
         createInventoryTransferReleaseEvent({
           ...input,
-          catalog: internals.catalog,
+          catalog,
           transfer: requirePublishedInventoryTransfer(world, input.transferId),
         })
     );
