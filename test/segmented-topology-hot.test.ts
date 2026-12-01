@@ -372,7 +372,7 @@ describe("adapter-native standalone topology events", () => {
     );
   });
 
-  it("uses the canonical coordinator when an embodied node owns the movement", async () => {
+  it("moves an embodied node and its serial through native publication", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
     await inventory.stock.receive({
@@ -392,34 +392,46 @@ describe("adapter-native standalone topology events", () => {
         acceptsPlacement: true,
       },
     });
-    const readWorld = vi.spyOn(storage, "readWorld").mockImplementation(async () => {
-      throw new Error("Embodied topology must use coupled canonical planning.");
-    });
-    try {
-      await expect(
-        inventory.placement.move({
-          operationId: "topology-hot-embodied-move",
-          occurredAtEpochMs: time2,
-          nodeId: "TOP-CAB",
-          into: "ROOM",
-        })
-      ).rejects.toThrow("Embodied topology must use coupled canonical planning.");
-    } finally {
-      readWorld.mockRestore();
-    }
-    await inventory.placement.move({
+    const before = storage.readSegmentedStockHead();
+    const command = {
       operationId: "topology-hot-embodied-move",
       occurredAtEpochMs: time2,
       nodeId: "TOP-CAB",
       into: "ROOM",
+    };
+    const readWorld = vi.spyOn(storage, "readWorld").mockImplementation(async () => {
+      throw new Error("Embodied topology requested the whole world.");
     });
-    expect(await inventory.read.placementParent("TOP-CAB")).toBe("ROOM");
-    expect(storage.readPlacementSegment().parentNodeId("TOP-CAB")).toBe("ROOM");
+    try {
+      const moved = await inventory.placement.move(command);
+      expect(moved.event.kind).toBe(InventoryEventKind.Transfer);
+      expect(moved.event.stockEffects).toHaveLength(2);
+      expect(moved.event.stockEffects.every((effect) => effect.position.serialId === "TOP-CAB")).toBe(true);
+      expect(await inventory.read.placementParent("TOP-CAB")).toBe("ROOM");
+      expect(storage.readPlacementSegment().parentNodeId("TOP-CAB")).toBe("ROOM");
+      expect(storage.readPositionSegment().positivePositionBySerial("item-a", "TOP-CAB")).toMatchObject({
+        key: { serialId: "TOP-CAB", placementNodeId: "ROOM" },
+        measurements: { primary: { quantity: parseQuantity("1", "piece") } },
+      });
+      expect(storage.readSegmentedStockHead()).toEqual({
+        ...before, worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1,
+      });
+      const published = storage.readSegmentedStockHead();
+      expect(await inventory.placement.move(command)).toEqual({ ...moved, replayed: true });
+      await expect(inventory.placement.move({ ...command, into: "OTHER-ROOM" })).rejects.toThrow("changed intent");
+      expect(storage.readSegmentedStockHead()).toEqual(published);
+      expect(readWorld).not.toHaveBeenCalled();
+    } finally {
+      readWorld.mockRestore();
+    }
+    expect((await storage.readWorld()).projection.placement).toEqual(storage.readPlacementSegment().materialize());
   });
 
-  it("retries an async ancestry read when canonical publication replaces the segment reader", async () => {
+  it.each([false, true])("retries an async ancestry read across an interleaved publication (canonical=%s)", async (canonical) => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
+    /** Canonical replacement is an explicit adapter contract, independent of command metadata. */
+    const publisher = canonical ? createTestInventory(canonicalForwardingStorage(storage)) : inventory;
     await defineStandaloneNode(inventory, "A");
     await defineStandaloneNode(inventory, "B");
     await defineStandaloneNode(inventory, "TRAY");
@@ -430,31 +442,26 @@ describe("adapter-native standalone topology events", () => {
       into: "A",
     });
 
-    const retiredReader = storage.readPlacementSegment();
+    const capturedReader = storage.readPlacementSegment();
+    const beforeHead = storage.readSegmentedStockHead();
     let injected = false;
-    const fakeReader: typeof retiredReader = {
-      revision: () => retiredReader.revision(),
-      contentRoot: () => retiredReader.contentRoot(),
-      parentNodeId: (nodeId) => retiredReader.parentNodeId(nodeId),
-      childNodeIds: (nodeId) => retiredReader.childNodeIds(nodeId),
-      subtreeNodeIds: (nodeId) => retiredReader.subtreeNodeIds(nodeId),
-      materialize: () => retiredReader.materialize(),
+    const fakeReader: typeof capturedReader = {
+      revision: () => capturedReader.revision(),
+      contentRoot: () => capturedReader.contentRoot(),
+      parentNodeId: (nodeId) => capturedReader.parentNodeId(nodeId),
+      childNodeIds: (nodeId) => capturedReader.childNodeIds(nodeId),
+      subtreeNodeIds: (nodeId) => capturedReader.subtreeNodeIds(nodeId),
+      materialize: () => capturedReader.materialize(),
       ancestry: async (nodeId) => {
-        const before = await retiredReader.ancestry(nodeId);
+        const before = await capturedReader.ancestry(nodeId);
         if (!injected) {
           injected = true;
-          await inventory.placement.move({
+          await publisher.placement.move({
             operationId: "topology-hot-reader-interleaved",
             occurredAtEpochMs: time2,
             nodeId: "TRAY",
             into: "B",
             expectedParent: "A",
-            // Metadata forces the canonical publication path, replacing the
-            // reference adapter's placement-segment generation.
-            node: {
-              category: "warehouse-location",
-              acceptsPlacement: true,
-            },
           });
         }
         return before;
@@ -464,15 +471,23 @@ describe("adapter-native standalone topology events", () => {
     const intercepted = vi
       .spyOn(storage, "readPlacementSegment")
       .mockImplementation(() => (injected ? realRead() : fakeReader));
+    const readWorld = canonical ? undefined : vi.spyOn(storage, "readWorld").mockImplementation(async () => {
+      throw new Error("Native ancestry retry requested the whole world.");
+    });
     try {
       expect(await inventory.read.placementAncestry("TRAY")).toEqual([
         "TRAY",
         "B",
       ]);
       expect(injected).toBe(true);
-      expect(storage.readPlacementSegment()).not.toBe(retiredReader);
+      expect(storage.readSegmentedStockHead()).toEqual({
+        ...beforeHead, worldRevision: beforeHead.worldRevision + 1, recordSequence: beforeHead.recordSequence + 1,
+      });
+      if (canonical) expect(storage.readPlacementSegment()).not.toBe(capturedReader);
+      else expect(readWorld).not.toHaveBeenCalled();
     } finally {
       intercepted.mockRestore();
+      readWorld?.mockRestore();
     }
     expect((await inventory.read.world()).projection.placement).toEqual(
       storage.readPlacementSegment().materialize()

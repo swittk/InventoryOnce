@@ -40,7 +40,7 @@ export const FORMAL_IMPLEMENTATION_TRACE_IDS = [
   "TRACE-PLACEMENT-COMMAND-ATOMIC",
 ] as const;
 
-it("declines standalone unplacement and independent routes through the stock commit hook", async () => {
+it.each(["unplacement", "independent routes"])("publishes %s through the native stock commit hook", async (route) => {
   const storage = createInMemoryInventoryDurableStorage();
   const catalog = createTabletCatalog();
   const inventory = createTestInventory(storage, catalog);
@@ -53,66 +53,110 @@ it("declines standalone unplacement and independent routes through the stock com
     nodeId: "other-child", into: "other-parent",
   });
   const before = storage.readSegmentedStockHead();
-  const event = createInventoryPlacementEvent({
+  const beforePositions = storage.readPositionSegment().materialize();
+  const unplacement = createInventoryPlacementEvent({
     catalog, operationId: "unplace-child", occurredAtEpochMs: time1,
     nodeId: "child", fromParentNodeId: "parent",
   });
-  const independent = defineInventoryEvent({
+  const event = route === "unplacement" ? unplacement : defineInventoryEvent({
     catalog,
     event: {
-      ...event, eventId: "independent-moves", operationId: "independent-moves",
+      ...unplacement, eventId: "independent-moves", operationId: "independent-moves",
       placementChanges: [
         { nodeId: "child", fromParentNodeId: "parent", toParentNodeId: "next-parent" },
         { nodeId: "other-child", fromParentNodeId: "other-parent", toParentNodeId: "next-other-parent" },
       ],
     },
   });
-  for (const draft of [event, independent]) {
-    expect(await storage.commitSegmentedStockEvent({
-      catalogRoot: storage.readSegmentedStockHead().catalogRoot, operationId: draft.operationId,
-      intentFingerprint: inventoryEventIntentFingerprint(draft), recordedAtEpochMs: time2,
-      expectedWorldRevision: before.worldRevision, expectedRecordSequence: before.recordSequence,
-      deficitPolicy: InventoryDeficitPolicy.Reject, event: draft,
-    })).toBeUndefined();
-  }
-  expect(storage.readSegmentedStockHead()).toEqual(before);
-  await inventory.placement.unplace({
-    operationId: event.operationId, occurredAtEpochMs: time1,
-    nodeId: "child", expectedParent: "parent",
+  const command = {
+    catalogRoot: before.catalogRoot, operationId: event.operationId,
+    intentFingerprint: inventoryEventIntentFingerprint(event), recordedAtEpochMs: time2,
+    expectedWorldRevision: before.worldRevision, expectedRecordSequence: before.recordSequence,
+    deficitPolicy: InventoryDeficitPolicy.Reject, event,
+  };
+  const readWorld = vi.spyOn(storage, "readWorld").mockImplementation(async () => {
+    throw new Error("Native placement publication requested the whole world.");
   });
-  expect(storage.readPlacementSegment().parentNodeId("child")).toBeUndefined();
+  try {
+    const committed = await storage.commitSegmentedStockEvent(command);
+    expect(committed).toMatchObject({
+      replayed: false, worldRevision: before.worldRevision + 1,
+      event: { placementChanges: event.placementChanges, recordSequence: before.recordSequence + 1 },
+    });
+    expect(storage.readSegmentedStockHead()).toEqual({
+      ...before, worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1,
+    });
+    expect(storage.readPositionSegment().materialize()).toEqual(beforePositions);
+    expect(storage.readPlacementSegment().parentNodeId("child")).toBe(
+      route === "unplacement" ? undefined : "next-parent",
+    );
+    expect(storage.readPlacementSegment().parentNodeId("other-child")).toBe(
+      route === "unplacement" ? "other-parent" : "next-other-parent",
+    );
+    expect(await storage.readOperation(event.operationId)).toMatchObject({
+      event: committed?.event, receipt: { worldRevision: before.worldRevision + 1 },
+    });
+    const published = storage.readSegmentedStockHead();
+    expect(await storage.commitSegmentedStockEvent(command)).toEqual({ ...committed, replayed: true });
+    const changed = defineInventoryEvent({ catalog, event: { ...event, reason: "Changed retained placement." } });
+    await expect(storage.commitSegmentedStockEvent({
+      ...command, event: changed, intentFingerprint: inventoryEventIntentFingerprint(changed),
+    })).rejects.toThrow("changed intent");
+    expect(storage.readSegmentedStockHead()).toEqual(published);
+    expect(readWorld).not.toHaveBeenCalled();
+  } finally {
+    readWorld.mockRestore();
+  }
+  expect((await storage.readWorld()).projection.placement).toEqual(storage.readPlacementSegment().materialize());
 });
 
-it("declines a single-node move into its sibling through the contents commit hook", async () => {
+it("nests one sibling through native publication without moving the other edge", async () => {
   const storage = createInMemoryInventoryDurableStorage();
   const catalog = createTabletCatalog();
   const inventory = createTestInventory(storage, catalog);
   for (const nodeId of ["child", "sibling"]) {
     await inventory.placement.move({
-      operationId: `place-${nodeId}`, occurredAtEpochMs: time0, nodeId, into: "parent",
+      operationId: "place-" + nodeId, occurredAtEpochMs: time0, nodeId, into: "parent",
     });
   }
   const before = storage.readSegmentedStockHead();
+  const beforePositions = storage.readPositionSegment().materialize();
   const event = createInventoryPlacementEvent({
     catalog, operationId: "nest-child", occurredAtEpochMs: time1,
     nodeId: "child", fromParentNodeId: "parent", toParentNodeId: "sibling",
   });
-  await expect(storage.commitSegmentedStockEvent({
-    catalogRoot: storage.readSegmentedStockHead().catalogRoot, operationId: event.operationId,
+  const command = {
+    catalogRoot: before.catalogRoot, operationId: event.operationId,
     intentFingerprint: inventoryEventIntentFingerprint(event), recordedAtEpochMs: time2,
     expectedWorldRevision: before.worldRevision, expectedRecordSequence: before.recordSequence,
     deficitPolicy: InventoryDeficitPolicy.Reject, event,
-  })).resolves.toBeUndefined();
-  expect(storage.readSegmentedStockHead()).toEqual(before);
-  expect(await storage.readOperation(event.operationId)).toBeUndefined();
-  expect(await inventory.read.placementAncestry("child")).toEqual(["child", "parent"]);
-
-  const moved = await inventory.placement.move({
-    operationId: event.operationId, occurredAtEpochMs: time1, nodeId: "child", into: "sibling",
+  };
+  const readWorld = vi.spyOn(storage, "readWorld").mockImplementation(async () => {
+    throw new Error("Native sibling publication requested the whole world.");
   });
-  expect(moved.event.placementChanges).toEqual(event.placementChanges);
-  expect(await inventory.read.placementAncestry("child")).toEqual(["child", "sibling", "parent"]);
-  expect(storage.readSegmentedStockHead().worldRevision).toBe(before.worldRevision + 1);
+  try {
+    const committed = await storage.commitSegmentedStockEvent(command);
+    expect(committed).toMatchObject({
+      replayed: false, worldRevision: before.worldRevision + 1,
+      event: { placementChanges: event.placementChanges, recordSequence: before.recordSequence + 1 },
+    });
+    expect(await inventory.read.placementAncestry("child")).toEqual(["child", "sibling", "parent"]);
+    expect(storage.readPlacementSegment().parentNodeId("sibling")).toBe("parent");
+    expect(storage.readSegmentedStockHead()).toEqual({
+      ...before, worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1,
+    });
+    expect(storage.readPositionSegment().materialize()).toEqual(beforePositions);
+    expect(await storage.readOperation(event.operationId)).toMatchObject({
+      event: committed?.event, receipt: { worldRevision: before.worldRevision + 1 },
+    });
+    const published = storage.readSegmentedStockHead();
+    expect(await storage.commitSegmentedStockEvent(command)).toEqual({ ...committed, replayed: true });
+    expect(storage.readSegmentedStockHead()).toEqual(published);
+    expect(readWorld).not.toHaveBeenCalled();
+  } finally {
+    readWorld.mockRestore();
+  }
+  expect((await storage.readWorld()).projection.placement).toEqual(storage.readPlacementSegment().materialize());
 });
 
 it("replays a contents move published between the operation lookup and head read", async () => {
