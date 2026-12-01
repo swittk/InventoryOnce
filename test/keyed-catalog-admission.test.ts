@@ -839,3 +839,43 @@ describe("prepared keyed catalogue lookup", () => {
     expect(fixture.queryCalls.every((call) => call.catalogRoot === fixture.catalogRoot)).toBe(true);
   });
 });
+
+
+it("does not expand inactive transformation dependencies for active From and To queries", async () => {
+  const from = pieceItem("medicine", "source-old");
+  const to = pieceItem("medicine", "output-old");
+  const otherFrom = pieceItem("other", "source-current");
+  const otherTo = pieceItem("other", "output-current");
+  const historical = lookupTransformation({ transformationId: "convert", revisionId: "convert-v1", from, to, outputQuantity: "1" });
+  const active = lookupTransformation({ transformationId: "convert", revisionId: "convert-v2", from: otherFrom, to: otherTo, outputQuantity: "1" });
+  const catalog = defineInventoryCatalog({ itemRevisions: [from, to, otherFrom, otherTo],
+    activeItemRevisionIds: { medicine: to.revisionId, other: otherTo.revisionId },
+    transformationRevisions: [historical, active], activeTransformationRevisionIds: { convert: active.revisionId } });
+  const fixture = lookupCatalogFixture(catalog);
+  const lookup = await prepareInventoryCatalogLookup({ reader: fixture.reader, catalogRoot: fixture.catalogRoot, keys: [], indexes: [
+    { index: InventoryCatalogQueryIndex.TransformationsFromRevision, id: from.revisionId },
+    { index: InventoryCatalogQueryIndex.TransformationsToRevision, id: to.revisionId },
+  ] });
+  expect(lookup.transformationsFromRevision(from.revisionId)).toEqual([]);
+  expect(lookup.transformationsToRevision(to.revisionId)).toEqual([]);
+  expect(fixture.readKeys.length).toBeGreaterThan(0);
+  expect(fixture.readKeys.every((key) => key.kind === InventoryCatalogRecordKind.ActiveTransformation)).toBe(true);
+});
+
+
+it("normalizes a deep parent-first collection without depending on the JavaScript call stack", () => {
+  const item = pieceItem("deep-item", "deep-item-v1");
+  const collections: InventoryCollectionDefinitionRevision[] = [];
+  const active: Record<string, string> = {};
+  for (let index = 0; index < 5000; index += 1) {
+    const revisionId = `deep-${index}`;
+    collections.push({ collectionId: revisionId, revisionId, members: [index === 4999
+      ? { kind: InventoryCollectionMemberKind.ItemRevision, revisionId: item.revisionId }
+      : { kind: InventoryCollectionMemberKind.CollectionRevision, revisionId: `deep-${index + 1}` }] });
+    active[revisionId] = revisionId;
+  }
+  const catalog = defineInventoryCatalog({ itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId },
+    collectionRevisions: collections, activeCollectionRevisionIds: active });
+  expect(catalog.collectionItemRevisionIds("deep-0")).toEqual([item.revisionId]);
+  expect(catalog.collectionItemRevisionIds("deep-4999")).toEqual([item.revisionId]);
+});

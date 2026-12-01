@@ -1188,85 +1188,77 @@ function normalizeInventoryCollectionDefinitions(
   >();
   const visiting = new Set<InventoryCollectionRevisionId>();
 
-  /** Resolve one collection recursively so nested definitions may appear in any caller order. */
-  const resolve = (
-    revisionId: InventoryCollectionRevisionId
-  ): InventoryCollectionDefinitionRevision => {
-    const existing = normalizedByRevisionId.get(revisionId);
-    if (existing !== undefined) return existing;
-    if (visiting.has(revisionId)) {
-      throw new Error(
-        `Inventory collection graph contains a cycle at '${revisionId}'.`
-      );
-    }
-    const raw = rawByRevisionId.get(revisionId);
-    if (raw === undefined) {
-      throw new Error(
-        `Unknown nested inventory collection revision '${revisionId}'.`
-      );
-    }
-    visiting.add(revisionId);
-    const members: InventoryCollectionMemberDefinition[] = [];
-    const seenMembers = new Set<string>();
-    for (const member of raw.members) {
-      assertInventoryIdentity(
-        member.revisionId,
-        "collection member revisionId"
-      );
-      const identity = inventoryIntentFingerprint([
-        member.kind,
-        member.revisionId,
-      ]);
-      if (seenMembers.has(identity)) {
-        throw new Error(
-          `Inventory collection '${revisionId}' repeats member '${member.revisionId}'.`
-        );
-      }
-      seenMembers.add(identity);
-      if (member.kind === InventoryCollectionMemberKind.ItemRevision) {
-        if (!itemByRevisionId.has(member.revisionId)) {
-          throw new Error(
-            `Inventory collection '${revisionId}' references unknown item revision '${member.revisionId}'.`
-          );
+  /** One pending parent, retaining its validated members while its children finish. */
+  interface CollectionFrame {
+    /** Definition currently being normalized. */
+    readonly raw: InventoryCollectionDefinitionRevision;
+    /** Accepted direct members, sorted only after every child is complete. */
+    readonly members: InventoryCollectionMemberDefinition[];
+    /** Direct member identities already accepted for this parent. */
+    readonly seenMembers: Set<string>;
+    /** Next direct member to validate. */
+    nextMember: number;
+  }
+
+  /** Resolve arbitrary declaration order with explicit postorder frames rather than call-stack depth. */
+  const resolve = (revisionId: InventoryCollectionRevisionId): void => {
+    if (normalizedByRevisionId.has(revisionId)) return;
+    /** Only the current ancestry is pending; completed children remain memoized across roots. */
+    const pending: CollectionFrame[] = [];
+    /** Enter one missing child while retaining the same missing-reference and cycle authority. */
+    const enter = (id: InventoryCollectionRevisionId): void => {
+      if (visiting.has(id)) throw new Error(`Inventory collection graph contains a cycle at '${id}'.`);
+      const raw = rawByRevisionId.get(id);
+      if (raw === undefined) throw new Error(`Unknown nested inventory collection revision '${id}'.`);
+      visiting.add(id);
+      pending.push({ raw, members: [], seenMembers: new Set(), nextMember: 0 });
+    };
+    enter(revisionId);
+    for (;;) {
+      const frame = pending.at(-1);
+      if (frame === undefined) break;
+      const { raw, members } = frame;
+      const currentRevisionId = raw.revisionId;
+      const member = raw.members[frame.nextMember];
+      if (member !== undefined) {
+        frame.nextMember += 1;
+        assertInventoryIdentity(member.revisionId, "collection member revisionId");
+        const identity = inventoryIntentFingerprint([member.kind, member.revisionId]);
+        if (frame.seenMembers.has(identity)) {
+          throw new Error(`Inventory collection '${currentRevisionId}' repeats member '${member.revisionId}'.`);
         }
-      } else {
-        resolve(member.revisionId);
-      }
-      members.push(Object.freeze({ ...member }));
-    }
-    members.sort(compareCollectionMember);
-    const flattenedItems = inventoryCollectionMemberItemRevisionIds({
-      members,
-      /** Every nested collection has already passed the shared recursive resolver. */
-      nestedItemRevisionIds: (nestedRevisionId) => {
-        const nestedItems = flattenedByRevisionId.get(nestedRevisionId);
-        if (nestedItems === undefined) {
-          throw new Error("Nested inventory collection lost its flattened item set.");
+        frame.seenMembers.add(identity);
+        if (member.kind === InventoryCollectionMemberKind.ItemRevision && !itemByRevisionId.has(member.revisionId)) {
+          throw new Error(`Inventory collection '${currentRevisionId}' references unknown item revision '${member.revisionId}'.`);
         }
-        return nestedItems;
-      },
-    });
-    const flattened = new Set(flattenedItems);
-    const rollups = normalizeInventoryCollectionRollups(
-      raw.rollups ?? [],
-      flattened,
-      itemByRevisionId,
-      revisionId
-    );
-    const normalized = cloneAndFreezeInventoryCollectionRevision({
-      collectionId: raw.collectionId,
-      revisionId: raw.revisionId,
-      members,
-      ...(rollups.length === 0 ? {} : { rollups }),
-      ...(raw.identifiers === undefined
-        ? {}
-        : { identifiers: raw.identifiers }),
-      ...(raw.metadata === undefined ? {} : { metadata: raw.metadata }),
-    });
-    visiting.delete(revisionId);
-    normalizedByRevisionId.set(revisionId, normalized);
-    flattenedByRevisionId.set(revisionId, Object.freeze(flattenedItems));
-    return normalized;
+        members.push(Object.freeze({ ...member }));
+        if (member.kind === InventoryCollectionMemberKind.CollectionRevision && !normalizedByRevisionId.has(member.revisionId)) enter(member.revisionId);
+        continue;
+      }
+      members.sort(compareCollectionMember);
+      const flattenedItems = inventoryCollectionMemberItemRevisionIds({
+        members,
+        /** Postorder guarantees every selected child has completed normalization. */
+        nestedItemRevisionIds: (nestedRevisionId) => {
+          const nestedItems = flattenedByRevisionId.get(nestedRevisionId);
+          if (nestedItems === undefined) throw new Error("Nested inventory collection lost its flattened item set.");
+          return nestedItems;
+        },
+      });
+      const rollups = normalizeInventoryCollectionRollups(raw.rollups ?? [], new Set(flattenedItems), itemByRevisionId, currentRevisionId);
+      const normalized = cloneAndFreezeInventoryCollectionRevision({
+        collectionId: raw.collectionId,
+        revisionId: currentRevisionId,
+        members,
+        ...(rollups.length === 0 ? {} : { rollups }),
+        ...(raw.identifiers === undefined ? {} : { identifiers: raw.identifiers }),
+        ...(raw.metadata === undefined ? {} : { metadata: raw.metadata }),
+      });
+      visiting.delete(currentRevisionId);
+      normalizedByRevisionId.set(currentRevisionId, normalized);
+      flattenedByRevisionId.set(currentRevisionId, Object.freeze(flattenedItems));
+      pending.pop();
+    }
   };
 
   for (const revisionId of rawByRevisionId.keys()) resolve(revisionId);
@@ -1520,6 +1512,8 @@ export class InventoryCatalog {
     string,
     InventoryPackagingDefinitionRevision
   >;
+  /** Retained package buckets indexed once by their exact item definition revision. */
+  private readonly packagingByItemRevisionId: ReadonlyMap<ItemRevisionId, readonly InventoryPackagingDefinitionRevision[]>;
   /** Exact heterogeneous composition revision lookup. */
   private readonly compositionByRevisionId: ReadonlyMap<
     InventoryCompositionRevisionId,
@@ -1585,6 +1579,14 @@ export class InventoryCatalog {
     this.itemByRevisionId = args.itemByRevisionId;
     this.activeItemById = args.activeItemById;
     this.packagingByRevisionId = args.packagingByRevisionId;
+    /** Canonical package inspection reuses exact buckets instead of rescanning every package. */
+    const packagingByItemRevisionId = new Map<ItemRevisionId, InventoryPackagingDefinitionRevision[]>();
+    for (const packaging of args.packagingRevisions) {
+      const bucket = packagingByItemRevisionId.get(packaging.itemRevisionId);
+      if (bucket === undefined) packagingByItemRevisionId.set(packaging.itemRevisionId, [packaging]);
+      else bucket.push(packaging);
+    }
+    this.packagingByItemRevisionId = packagingByItemRevisionId;
     this.compositionByRevisionId = args.compositionByRevisionId;
     this.compositionBySourcePackagingRevisionId =
       args.compositionBySourcePackagingRevisionId;
@@ -1659,10 +1661,7 @@ export class InventoryCatalog {
   packagingRevisionsForItemRevision(
     itemRevisionId: ItemRevisionId
   ): readonly InventoryPackagingDefinitionRevision[] {
-    return this.packagingRevisions.filter(
-      /** Keep packages bound to this exact item revision. */
-      (packaging) => packaging.itemRevisionId === itemRevisionId
-    );
+    return this.packagingByItemRevisionId.get(itemRevisionId) ?? [];
   }
 
   /** Return the active heterogeneous composition revision for one stable composition. */
@@ -2436,20 +2435,13 @@ function inventoryCatalogDigest(input: InventoryCatalogInput): string {
       ([poolId, revisionId]) => [poolId, revisionId]
     ),
   ];
-  // Old durable catalogues did not have transformation-definition fields. Keep their digest
-  // byte-for-byte stable when the new family is empty, then append the new family when present.
-  if (
-    transformationDigests.length !== 0 ||
-    activeTransformationEntries.length !== 0
-  ) {
-    fingerprintParts.push(
-      transformationDigests,
-      activeTransformationEntries.map(
-        /** Turn one active transformation row into stable fingerprint parts. */
-        ([transformationId, revisionId]) => [transformationId, revisionId]
-      )
-    );
-  }
+  fingerprintParts.push(
+    transformationDigests,
+    activeTransformationEntries.map(
+      /** Turn one active transformation row into stable fingerprint parts. */
+      ([transformationId, revisionId]) => [transformationId, revisionId]
+    )
+  );
   return inventorySha256(inventoryIntentFingerprint(fingerprintParts));
 }
 

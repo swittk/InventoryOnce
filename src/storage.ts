@@ -1175,6 +1175,7 @@ export class InMemoryInventoryDurableStorage
     const relations: InventoryTraceabilityRelation[] = [];
     /** Repeated assertions and invalidations of one edge need one current-row lookup. */
     const seen = new Set<string>();
+    /** Advance through journal postings even when assertions collapse to one effective edge. */
     let afterRecordSequence: number | undefined;
     do {
       const page = await this.queryInventoryEventsByResourceKeys({
@@ -1306,8 +1307,7 @@ export class InMemoryInventoryDurableStorage
   async commitSegmentedStockEvent(
     input: CommitInventorySegmentedStockEventInput
   ): Promise<CommitInventorySegmentedStockEventResult | undefined> {
-    if (input.event.kind === InventoryEventKind.Transformation ||
-        (input.event.kind === InventoryEventKind.Receipt && (input.event.lotDefinitions?.length ?? 0) > 0)) {
+    if (inventoryStockEventNeedsStagedPublication(input.event)) {
       for (let attempt = 0; attempt < 8; attempt += 1) {
         /** Retained plans finish through the same staged repair owner as counts and canonical operations. */
         let begun: boolean | undefined;
@@ -2481,7 +2481,7 @@ export class InMemoryInventoryDurableStorage
     const event = input.event;
     const lotReceipt = event.kind === InventoryEventKind.Receipt && (event.lotDefinitions?.length ?? 0) > 0;
     // Lot receipts and transformations retain the shared staged repair plan.
-    if (this.failpoint !== undefined && !lotReceipt && event.kind !== InventoryEventKind.Transformation) return false;
+    if (this.failpoint !== undefined && !inventoryStockEventNeedsStagedPublication(event)) return false;
     const compositeContents = event.kind === InventoryEventKind.Placement &&
       input.expectedWorldRevision !== undefined && input.expectedRecordSequence !== undefined &&
       inventorySegmentedEventMovesDirectContents(event);
@@ -3416,4 +3416,11 @@ function assertPositiveSafeInteger(value: number, label: string): void {
   if (!Number.isSafeInteger(value) || value <= 0) {
     throw new Error(`Inventory ${label} must be a positive safe integer.`);
   }
+}
+
+
+/** Stock events carrying new lot or transformation facts share the frozen staged publisher and failpoints. */
+function inventoryStockEventNeedsStagedPublication(event: InventoryEventDraft): boolean {
+  return event.kind === InventoryEventKind.Transformation ||
+    (event.kind === InventoryEventKind.Receipt && (event.lotDefinitions?.length ?? 0) > 0);
 }

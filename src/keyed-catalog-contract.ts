@@ -174,7 +174,7 @@ export interface QueryInventoryCatalogRecordsInput {
   readonly id: string;
   /** Exclusive last revision identity from the prior page. */
   readonly afterRevisionId?: string;
-  /** Maximum returned records in this page. */
+  /** Maximum returned records in this page; callers supply a positive safe integer. */
   readonly limit: number;
 }
 

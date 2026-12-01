@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import * as selectors from "../src/selectors.js";
 import { InventoryCountStatus, parseQuantity, stockAmount } from "../src/index.js";
 import { createInMemoryInventoryDurableStorage, InMemoryInventoryDurableStorage, InventoryStorageWriteStage, repairInventoryDurableOperations, type PrepareInventorySegmentedCountStartInput, type CommitInventorySegmentedCountOperationInput, type CommitInventoryCountOperationResult } from "../src/storage-api.js";
 import { createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
@@ -161,15 +162,34 @@ describe("indexed physical count lifecycle", () => {
     expect(world).not.toHaveBeenCalled();
   });
 
-  it("reads the same exact event scope as unrelated positions and history grow", async () => {
+  it("traverses branching provenance once as unrelated positions and history grow", async () => {
+    /** Compare selected storage work and route matching with and without unrelated history. */
     const rowCounts: number[] = [];
-    for (const unrelated of [0, 200]) {
+    /** Include the shared count reducers when measuring selected provenance work. */
+    const routeChecks: number[] = [];
+    /** Doubling a modest chain distinguishes repeated traversal from selected linear work. */
+    for (const [chainLength, unrelated] of [[12, 0], [24, 0], [24, 200]] as const) {
       const storage = createInMemoryInventoryDurableStorage();
       const inventory = createTestInventory(storage);
-      await inventory.stock.receive({ operationId: "selected", occurredAtEpochMs: time0, to: loosePosition("store"), amount: stockAmount("10", "piece") });
+      await inventory.stock.receive({ operationId: "source-a", occurredAtEpochMs: time0, to: loosePosition("a0"), amount: stockAmount("4", "piece") });
+      await inventory.stock.receive({ operationId: "source-b", occurredAtEpochMs: time0, to: loosePosition("b0"), amount: stockAmount("6", "piece") });
+      await inventory.stock.transferMany({
+        operationId: "branch", occurredAtEpochMs: time0,
+        lines: [
+          { from: loosePosition("a0"), toPlacementNodeId: "a1", amount: stockAmount("4", "piece") },
+          { from: loosePosition("b0"), toPlacementNodeId: "a2", amount: stockAmount("6", "piece") },
+        ],
+      });
+      await inventory.stock.transfer({ operationId: "merge", occurredAtEpochMs: time0, from: loosePosition("a1"), toPlacementNodeId: "a2", amount: stockAmount("4", "piece") });
+      await inventory.stock.transfer({ operationId: "chain-start", occurredAtEpochMs: time0, from: loosePosition("a2"), toPlacementNodeId: "chain-0", amount: stockAmount("10", "piece") });
+      for (let index = 1; index < chainLength; index += 1) {
+        await inventory.stock.transfer({ operationId: "chain-" + index, occurredAtEpochMs: time0, from: loosePosition("chain-" + (index - 1)), toPlacementNodeId: "chain-" + index, amount: stockAmount("10", "piece") });
+      }
+      await inventory.stock.transfer({ operationId: "selected", occurredAtEpochMs: time0, from: loosePosition("chain-" + (chainLength - 1)), toPlacementNodeId: "store", amount: stockAmount("10", "piece") });
       for (let index = 0; index < unrelated; index += 1) {
         await inventory.stock.receive({ operationId: "other-" + index, occurredAtEpochMs: time0, to: loosePosition("other-" + index), amount: stockAmount("1", "piece") });
       }
+      /** Count rows read through exact position postings, including overlapping facts. */
       let returnedRows = 0;
       const read = storage.queryInventoryEventsByResourceKeys.bind(storage);
       vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(async (input) => {
@@ -181,12 +201,29 @@ describe("indexed physical count lifecycle", () => {
       });
       const broad = vi.spyOn(storage, "queryInventoryEvents");
       const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Count requested unrelated stock/history."));
-      await inventory.counts.replaceAbsolute({ operationId: "count", countId: "count", selector: { itemId: "item-a", placementNodeIds: ["store"] }, observedMeasurements: observed("8"), occurredAtEpochMs: time1 });
+      /** Observe selector calls without replacing the selector or altering retained records. */
+      const matches = vi.spyOn(selectors, "inventoryStockPositionMatchesNormalizedSelector");
+      /** Exact retry retains the discrepancy from the complete incoming provenance closure. */
+      const command = { operationId: "count", countId: "count", selector: { itemId: "item-a", placementNodeIds: ["store"] }, observedMeasurements: observed("8"), occurredAtEpochMs: time1 };
+      const result = await inventory.counts.replaceAbsolute(command);
+      routeChecks.push(matches.mock.calls.length);
+      matches.mockRestore();
+      expect(result.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("-2", "piece"));
+      expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["store"] }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("8", "piece"));
+      expect(await inventory.counts.replaceAbsolute(command)).toEqual({ ...result, replayed: true });
       expect(world).not.toHaveBeenCalled();
       expect(broad).not.toHaveBeenCalled();
       rowCounts.push(returnedRows);
     }
-    expect(rowCounts).toEqual([2, 2]);
+    expect(rowCounts[0]).toBeGreaterThan(2);
+    expect(rowCounts[2]).toBe(rowCounts[1]);
+    expect(routeChecks[2]).toBe(routeChecks[1]);
+    // The branch route to a1 arrives before a1 is relevant and must still be available when a1 is discovered.
+    // Doubling the chain must not more than double selected work, including the unchanged count reducers.
+    const shorterChainChecks = routeChecks[0];
+    if (shorterChainChecks === undefined) throw new Error("Missing shorter-chain work observation.");
+    expect(shorterChainChecks).toBeGreaterThan(0);
+    expect(routeChecks[1]).toBeLessThan(shorterChainChecks * 2);
   });
   it("keeps ordinary receive, issue, transfer and scrap indexed while a count is open", async () => {
     const storage = createInMemoryInventoryDurableStorage();

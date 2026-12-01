@@ -1,5 +1,5 @@
 import { inventoryCatalogFromSnapshot, inventoryCatalogSnapshot, type InventoryCatalog, type InventoryCatalogSnapshot } from "./catalog.js";
-import { prepareInventoryCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
+import { prepareInventoryExtensibleCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
 import { INVENTORY_EMPTY_CATALOG_ROOT } from "./keyed-catalog-admission.js";
 import {
   InventoryCatalogRecordKind,
@@ -44,6 +44,8 @@ export interface PrepareInventoryScopedCatalogInput {
 export interface InventoryScopedCatalogContext {
   /** Only the exact lookup methods consumed by pure semantic owners. */
   readonly catalog: InventoryCatalogLookup;
+  /** Extend this captured lookup with only newly discovered exact dependencies. */
+  readonly catalogForKeys: (keys: readonly InventoryCatalogKey[]) => Promise<InventoryCatalogLookup>;
   /** Accepted shared publication fence. */
   readonly head: InventorySegmentedStockHead;
   /** Complete definitions only when the caller deliberately establishes genesis. */
@@ -59,6 +61,7 @@ export async function prepareInventoryScopedCatalog(input: PrepareInventoryScope
     const catalog = world.revision === 0 && input.configuredCatalog !== undefined ? input.configuredCatalog : inventoryCatalogFromSnapshot(world.catalog);
     return {
       catalog,
+      catalogForKeys: async () => catalog,
       head: { worldRevision: world.revision, recordSequence: world.projection.lastRecordSequence, catalogRoot: world.catalogCommitment },
       ...(world.revision === 0 ? { initialCatalog: inventoryCatalogSnapshot(catalog) } : {}),
     };
@@ -69,15 +72,16 @@ export async function prepareInventoryScopedCatalog(input: PrepareInventoryScope
       if (head.worldRevision === 0 && head.catalogRoot === INVENTORY_EMPTY_CATALOG_ROOT && input.configuredCatalog !== undefined) {
         const after = await storage.readSegmentedStockHead();
         if (after.worldRevision !== head.worldRevision || after.catalogRoot !== head.catalogRoot) continue;
-        return { catalog: input.configuredCatalog, head, initialCatalog: inventoryCatalogSnapshot(input.configuredCatalog) };
+        const catalog = input.configuredCatalog;
+        return { catalog, catalogForKeys: async () => catalog, head, initialCatalog: inventoryCatalogSnapshot(catalog) };
       }
-      const catalog = await prepareInventoryCatalogLookup({
+      const prepared = await prepareInventoryExtensibleCatalogLookup({
         reader: storage, catalogRoot: head.catalogRoot, keys: input.keys,
         ...(input.indexes === undefined ? {} : { indexes: input.indexes }),
       });
       const after = await storage.readSegmentedStockHead();
       if (after.worldRevision !== head.worldRevision || after.recordSequence !== head.recordSequence || after.catalogRoot !== head.catalogRoot) continue;
-      return { catalog, head };
+      return { catalog: prepared.catalog, catalogForKeys: prepared.catalogForKeys, head };
     } catch (error) {
       if (error instanceof InventoryCatalogRevisionConflictError) continue;
       throw error;

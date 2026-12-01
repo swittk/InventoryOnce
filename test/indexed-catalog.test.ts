@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  createInventoryOnce, defineScalarInventoryItem, defineScalarInventoryPackaging, inventoryCatalogFromSnapshot,
+  InventoryAllocationMethod, InventoryDeficitPolicy, defineInventoryCatalog, createInventoryOnce, defineScalarInventoryItem, defineScalarInventoryPackaging, inventoryCatalogFromSnapshot,
   publishInventoryCatalogExtension, publishInventoryCatalogIfChanged, stockAmount,
 } from "../src/index.js";
 import {
@@ -8,7 +8,7 @@ import {
   inventoryStorageSupportsSegmentedCatalog, InventoryStorageWriteStage, repairInventoryDurableOperations,
   type CommitInventorySegmentedCatalogOperationInput, type InventoryDurableStorage,
 } from "../src/storage-api.js";
-import { createTabletCatalog, time0, time1, time2 } from "./test-fixtures.js";
+import { canonicalForwardingStorage, clockAt, createTabletCatalog, time0, time1, time2 } from "./test-fixtures.js";
 
 /** One immutable additional item with an explicit activation, matching first-use application declarations. */
 function itemExtension(itemId: string) {
@@ -225,6 +225,9 @@ describe("indexed catalogue declarations", () => {
     await repairInventoryDurableOperations({ storage });
     const result = await publishInventoryCatalogExtension(command);
     expect(result).toMatchObject({ replayed: true, published: !noOp, receipt: { recordedAtEpochMs: time1, worldRevision: before.worldRevision + 1 } });
+    expect(storage.readSegmentedStockHead()).toMatchObject({
+      worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + (noOp ? 0 : 1),
+    });
     expect(world).not.toHaveBeenCalled();
   });
 
@@ -273,4 +276,108 @@ describe("indexed catalogue declarations", () => {
       expect(left?.intentFingerprint).toEqual(right?.intentFingerprint);
     }
   });
+});
+
+
+it.each([false, true])("resolves a canonical stock command from published definitions with configured catalogue %s", async (configured) => {
+  const backing = createInMemoryInventoryDurableStorage();
+  const storage = canonicalForwardingStorage(backing);
+  const catalog = createTabletCatalog();
+  await publishInventoryCatalogIfChanged({ storage, catalog, operationId: "canonical-base", occurredAtEpochMs: time0 });
+  const inventory = createInventoryOnce({ storage, clock: clockAt(time2), ...(configured ? { catalog } : {}) });
+  const extension = itemExtension("canonical-new");
+  await inventory.catalog.extend({ operationId: "canonical-append", occurredAtEpochMs: time0, extension });
+  const command = { operationId: "canonical-receipt", occurredAtEpochMs: time1,
+    to: { itemId: "canonical-new", placementNodeId: "store" }, itemRevisionId: "canonical-new-v1", amount: stockAmount("5", "piece") };
+  const received = await inventory.stock.receive(command);
+  expect((await inventory.stock.receive(command)).receipt).toEqual(received.receipt);
+  expect((await inventory.read.positions({ itemId: "canonical-new" }))[0]?.measurements.primary.quantity.amountMinor).toBe(5);
+});
+
+it.each([false, true])("builds a snapshot from published definitions with configured catalogue %s", async (configured) => {
+  const storage = createInMemoryInventoryDurableStorage();
+  const catalog = createTabletCatalog();
+  await publishInventoryCatalogIfChanged({ storage, catalog, operationId: "snapshot-base", occurredAtEpochMs: time0 });
+  const inventory = createInventoryOnce({ storage, clock: clockAt(time2), ...(configured ? { catalog } : {}) });
+  await inventory.catalog.extend({ operationId: "snapshot-append", occurredAtEpochMs: time0, extension: itemExtension("snapshot-new") });
+  await inventory.stock.receive({ operationId: "snapshot-receipt", occurredAtEpochMs: time1,
+    to: { itemId: "snapshot-new", placementNodeId: "store" }, amount: stockAmount("7", "piece") });
+  const snapshot = await inventory.read.snapshot();
+  expect((await snapshot.positions({ itemId: "snapshot-new" }))[0]?.measurements.primary.quantity.amountMinor).toBe(7);
+});
+
+
+it("rebases a canonical stock command after another declaration wins its first publication fence", async () => {
+  const backing = createInMemoryInventoryDurableStorage();
+  const storage = canonicalForwardingStorage(backing);
+  const catalog = createTabletCatalog();
+  await publishInventoryCatalogIfChanged({ storage, catalog, operationId: "canonical-race-base", occurredAtEpochMs: time0 });
+  const inventory = createInventoryOnce({ storage, clock: clockAt(time2) });
+  const begin = storage.begin.bind(storage);
+  vi.spyOn(storage, "begin").mockImplementationOnce(async (input) => {
+    await inventory.catalog.extend({ operationId: "canonical-race-peer", occurredAtEpochMs: time0, extension: itemExtension("canonical-race-new") });
+    return begin(input);
+  });
+  const received = await inventory.stock.receive({ operationId: "canonical-race-receive", occurredAtEpochMs: time1,
+    to: { itemId: "item-a", placementNodeId: "store" }, amount: stockAmount("3", "piece") });
+  expect(received.receipt.worldRevision).toBe(3);
+  expect((await inventory.read.positions({ itemId: "item-a" }))[0]?.measurements.primary.quantity.amountMinor).toBe(3);
+  expect((await inventory.catalog.activeItem("canonical-race-new")).revisionId).toBe("canonical-race-new-v1");
+});
+
+
+it("reads a policy batch catalogue in proportion to its distinct requested definitions", async () => {
+  const items = Array.from({ length: 16 }, (_, index) => defineScalarInventoryItem({
+    itemId: `batch-${index}`, revisionId: `batch-${index}-v1`, axisId: "pieces", unit: "piece",
+  }));
+  const catalog = defineInventoryCatalog({ itemRevisions: items,
+    activeItemRevisionIds: Object.fromEntries(items.map((item) => [item.itemId, item.revisionId])) });
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({ storage, catalog, clock: clockAt(time2) });
+  await inventory.stock.receiveMany({ operationId: "batch-seed", occurredAtEpochMs: time0,
+    lines: items.map((item) => ({ to: { itemId: item.itemId, placementNodeId: "store" }, amount: stockAmount("2", "piece") })) });
+  const read = storage.readInventoryCatalogRecords.bind(storage);
+  let keyReads = 0;
+  vi.spyOn(storage, "readInventoryCatalogRecords").mockImplementation((input) => {
+    keyReads += input.keys.length;
+    return read(input);
+  });
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Batch requested the complete world."));
+  const result = await inventory.stock.issueManyByPolicy({ operationId: "batch-issue", occurredAtEpochMs: time1,
+    requests: items.map((item) => ({ requestId: item.itemId, selector: { itemId: item.itemId, placementNodeIds: ["store"] },
+      amount: stockAmount("1", "piece"), method: InventoryAllocationMethod.Fifo })) });
+  expect(result.allocations).toHaveLength(items.length);
+  expect(result.event.stockEffects).toHaveLength(items.length);
+  expect(keyReads).toBeLessThanOrEqual(items.length * 8);
+  expect(world).not.toHaveBeenCalled();
+});
+
+it.each(["single", "batch"] as const)("decodes a %s policy winner from its retained event after active definitions change", async (mode) => {
+  const first = itemExtension("policy-replay");
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({ storage, clock: clockAt(time2), deficitPolicy: InventoryDeficitPolicy.Record });
+  await inventory.catalog.extend({ operationId: "policy-replay-base", occurredAtEpochMs: time0, extension: first });
+  await inventory.stock.receive({ operationId: "policy-replay-seed-v1", occurredAtEpochMs: time0,
+    to: { itemId: "policy-replay", placementNodeId: "store" }, amount: stockAmount("2", "piece") });
+  const request = { selector: { itemId: "policy-replay", placementNodeIds: ["store"] }, amount: stockAmount("3", "piece"),
+    method: InventoryAllocationMethod.Fifo, deficitPosition: { itemId: "policy-replay", placementNodeId: "store" } };
+  const header = { operationId: "policy-replay-issue", occurredAtEpochMs: time1 };
+  const execute = () => mode === "batch" ? inventory.stock.issueManyByPolicy({ ...header, requests: [{ ...request, requestId: "take" }] })
+    : inventory.stock.issueByPolicy({ ...header, ...request });
+  const commit = storage.commitSegmentedStockEvent.bind(storage);
+  vi.spyOn(storage, "commitSegmentedStockEvent").mockImplementationOnce(async (input) => {
+    const second = defineScalarInventoryItem({ itemId: "policy-replay", revisionId: "policy-replay-v2", axisId: "pieces", unit: "piece" });
+    await inventory.catalog.extend({ operationId: "policy-replay-activate", occurredAtEpochMs: time0,
+      extension: { itemRevisions: [second], activeItemRevisionIds: { [second.itemId]: second.revisionId } } });
+    await inventory.stock.receive({ operationId: "policy-replay-seed-v2", occurredAtEpochMs: time0,
+      to: { itemId: second.itemId, placementNodeId: "store" }, itemRevisionId: second.revisionId, amount: stockAmount("2", "piece") });
+    await execute();
+    return commit(input);
+  });
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Policy replay requested the complete world."));
+  const result = await execute();
+  expect(result.replayed).toBe(true);
+  expect(result.event.stockEffects.every((effect) => effect.position.itemRevisionId === "policy-replay-v2")).toBe(true);
+  expect(await execute()).toEqual(result);
+  expect(world).not.toHaveBeenCalled();
 });

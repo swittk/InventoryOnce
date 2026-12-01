@@ -328,11 +328,24 @@ async function readScopedCountEvents(
   const events = new Map<string, InventoryCommittedEvent>();
   /** Incoming provenance can need an earlier source prefix even when its source is outside the count. */
   const sourcePositions = new Map<string, InventoryStockPositionKey>();
+  /** Newly required source prefixes form an append-only queue. */
+  const pendingSourcePositions: InventoryStockPositionKey[] = [];
+  /** Incoming routes retained before their destination becomes part of the required source prefix. */
+  const waitingSourcesByDestination = new Map<string, InventoryStockPositionKey[]>();
   /** Exact source postings already loaded. */
   const queriedPositions = new Set<string>();
+  /** Queue each newly required source once, including sources discovered through already loaded routes. */
+  const enqueueSourcePosition = (position: InventoryStockPositionKey): void => {
+    const identity = inventoryStockPositionIdentity(position);
+    if (sourcePositions.has(identity)) return;
+    sourcePositions.set(identity, position);
+    pendingSourcePositions.push(position);
+  };
   /** Accept only ordinary additive stock histories; complex historical scopes retain their canonical owner. */
   const addEvents = (values: readonly InventoryCommittedEvent[]): void => {
     for (const event of values) {
+      // Overlapping position indexes return the same immutable fact; admit its routes only once.
+      if (events.has(event.eventId)) continue;
       if (event.stockEffects.length === 0 && event.correction === undefined && event.historicalRepair === undefined) continue;
       // An edge subset of retained additive genealogy remains acyclic. The count reducer
       // can replay these ordinary transformation facts without unrelated graph history.
@@ -353,6 +366,20 @@ async function readScopedCountEvents(
         throw new InventoryCountScopeUnavailableError();
       }
       events.set(event.eventId, event);
+      for (const route of event.positiveLayerProvenanceTransfers ?? []) {
+        const destinationId = inventoryStockPositionIdentity(route.to);
+        if (inventoryStockPositionMatchesNormalizedSelector(route.to, selector) || sourcePositions.has(destinationId)) {
+          enqueueSourcePosition(route.from);
+          continue;
+        }
+        // Another route can make this destination relevant after this event has already been read.
+        let waitingSources = waitingSourcesByDestination.get(destinationId);
+        if (waitingSources === undefined) {
+          waitingSources = [];
+          waitingSourcesByDestination.set(destinationId, waitingSources);
+        }
+        waitingSources.push(route.from);
+      }
     }
   };
   /** Read one exact position's retained postings at the expected journal head. */
@@ -395,20 +422,13 @@ async function readScopedCountEvents(
       cursor = page.nextCursor;
     } while (cursor !== undefined);
   }
-  let expanded = true;
-  while (expanded) {
-    expanded = false;
-    for (const event of events.values()) {
-      for (const route of event.positiveLayerProvenanceTransfers ?? []) {
-        if (!inventoryStockPositionMatchesNormalizedSelector(route.to, selector) &&
-            !sourcePositions.has(inventoryStockPositionIdentity(route.to))) continue;
-        const sourceId = inventoryStockPositionIdentity(route.from);
-        if (sourcePositions.has(sourceId)) continue;
-        sourcePositions.set(sourceId, route.from);
-        expanded = true;
-      }
-    }
-    for (const position of sourcePositions.values()) await readPosition(position);
+  // Array iteration includes sources appended by each read without revisiting earlier queue entries.
+  for (const position of pendingSourcePositions) {
+    const identity = inventoryStockPositionIdentity(position);
+    const waitingSources = waitingSourcesByDestination.get(identity);
+    waitingSourcesByDestination.delete(identity);
+    for (const source of waitingSources ?? []) enqueueSourcePosition(source);
+    await readPosition(position);
   }
   const ordered = [...events.values()];
   ordered.sort(

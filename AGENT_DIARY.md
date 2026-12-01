@@ -2832,3 +2832,12 @@ The lightweight availability reader now retries a catalogue-root conflict during
 ## 2026-12-01 — Coherent keyed catalogue assurance
 
 Application and storage catalogue extensions now share one declaration type. Assurance maps keyed admission, selected definition reads and publication commitments to their existing semantic models. Typed positive workflow tests cover pure package/serial/whereabouts event reconstruction and optional ownership-dimension clearing with exact conservation and replay. Source/test typing, the full test suite, build, executable conformance and formal model/control checks pass; database adapter qualification remains separate.
+
+
+## 2026-12-01 — Resolve catalogue authority and scoped review findings
+
+Canonical operations now resolve definitions from the accepted published world before retention checks and on each publication retry. Snapshot, composition and embodied movement use that same authority without requiring a separately configured catalogue. A competing operation’s replay is decoded with its retained event definitions. Selected lookup contexts extend one captured dependency closure, active transformation relationships filter before dependency expansion, and concrete catalogues index package membership once. Count occurrence evidence visits each provenance route once.
+
+Removed the obsolete empty-transformation digest branch and replaced recursive collection normalization with explicit postorder traversal. The page-size contract now states a positive safe integer; conforming adapters do not gain redundant runtime guards. Shared staged-stock eligibility and journal cursor comments clarify their existing meaning, and repair assertions include final live-head revision and sequence.
+
+Supported regressions reproduced catalogue-authority, replay, repeated lookup and deep-collection failures before correction. Both TypeScript checks, 139 focused cases across nine files and the build pass this development checkpoint. A local identical 16-item batch probe reduced exact catalogue key reads from 560 to 48; repeated package-bucket queries now use the constructor index. Full integrated qualification remains pending. The continuing capability audit is addressing ordinary reservation, count, preview and exact-identity paths that still materialize more state than their result requires.

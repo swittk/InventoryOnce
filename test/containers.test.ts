@@ -5,6 +5,7 @@ import {
   InventoryEventKind,
   InventoryReservationFeasibilityStatus,
   InventoryReservationStatus,
+  createInventoryOnce,
   defineScalarInventoryItem,
   extendInventoryCatalog,
   packageAmount,
@@ -1450,4 +1451,21 @@ describe("generic placement topology", () => {
     });
     expect(await quantityAtNode(inventory, "LEGACY-VIAL")).toBe(4);
   });
+});
+
+
+it("moves a metadata-bearing embodied node without a configured catalogue", async () => {
+  const storage = createInMemoryInventoryDurableStorage();
+  const setup = createTestInventory(storage);
+  await setup.stock.receive({ operationId: "metadata-node-receive", occurredAtEpochMs: time0,
+    to: loosePosition("store"), amount: stockAmount("1", "piece") });
+  await setup.stock.individualize({ operationId: "metadata-node-individualize", occurredAtEpochMs: time0,
+    from: loosePosition("store"), amount: stockAmount("1", "piece"), serialId: "metadata-node", asPlacementNode: { acceptsPlacement: true } });
+  const inventory = createInventoryOnce({ storage, clock: clockAt(time3) });
+  const command = { operationId: "metadata-node-move", occurredAtEpochMs: time1,
+    nodeId: "metadata-node", into: "room", metadata: { reason: "relocation" } };
+  const moved = await inventory.placement.move(command);
+  expect((await inventory.placement.move(command)).receipt).toEqual(moved.receipt);
+  expect(storage.readPlacementSegment().parentNodeId("metadata-node")).toBe("room");
+  expect((await inventory.read.positions({ itemId: "item-a", serialIds: ["metadata-node"] }))[0]?.key.placementNodeId).toBe("room");
 });

@@ -18,7 +18,8 @@ import {
 } from "./keyed-catalog-contract.js";
 import {
   inventoryCatalogKeyIdentity,
-  readInventoryCatalogClosure,
+  createInventoryCatalogClosureState,
+  extendInventoryCatalogClosure,
 } from "./keyed-catalog-admission.js";
 import type { ItemRevisionId } from "./model.js";
 
@@ -59,19 +60,32 @@ function inventoryCatalogLookupBucketIdentity({
   return JSON.stringify([index, id]);
 }
 
+/** A semantic lookup and its private same-root dependency loader for one planning attempt. */
+export interface InventoryExtensibleCatalogLookup {
+  /** Synchronous access to definitions already prepared for this attempt. */
+  readonly catalog: InventoryCatalogLookup;
+  /** Load only unseen exact keys and dependencies, retaining the same semantic lookup. */
+  readonly catalogForKeys: (keys: readonly InventoryCatalogKey[]) => Promise<InventoryCatalogLookup>;
+}
+
 /** Read selected buckets and their exact dependency closure once, then expose synchronous catalogue methods. */
-export async function prepareInventoryCatalogLookup({
+export async function prepareInventoryCatalogLookup(input: PrepareInventoryCatalogLookupInput): Promise<InventoryCatalogLookup> {
+  return (await prepareInventoryExtensibleCatalogLookup(input)).catalog;
+}
+
+/** Prepare a captured-root lookup whose selected stock pools can add only their new dependencies. */
+export async function prepareInventoryExtensibleCatalogLookup({
   reader,
   catalogRoot,
   keys,
   indexes = [],
-}: PrepareInventoryCatalogLookupInput): Promise<InventoryCatalogLookup> {
+}: PrepareInventoryCatalogLookupInput): Promise<InventoryExtensibleCatalogLookup> {
   /** Complete bucket results stay distinct from incidental definition rows in the dependency closure. */
   const buckets = new Map<string, readonly InventoryCatalogRecord[]>();
   /** Same-root page rows seed the shared exact reader without requesting those rows again. */
   const pageRecords: InventoryCatalogRecord[] = [];
-  /** Active transformation pointers distinguish current From/To results from retained historical revisions. */
-  const closureKeys: InventoryCatalogKey[] = [...keys];
+  /** Active pointers are read before deciding which transformation dependencies are relevant. */
+  const transformationPointers = new Map<string, InventoryCatalogRecord | undefined>();
   for (const selection of indexes) {
     const identity = inventoryCatalogLookupBucketIdentity(selection);
     if (buckets.has(identity)) continue;
@@ -85,23 +99,42 @@ export async function prepareInventoryCatalogLookup({
         limit: catalogLookupPageSize,
         ...(afterRevisionId === undefined ? {} : { afterRevisionId }),
       });
-      for (const record of page.records) {
-        records.push(record);
-        pageRecords.push(record);
-        if ((selection.index === InventoryCatalogQueryIndex.TransformationsFromRevision ||
-             selection.index === InventoryCatalogQueryIndex.TransformationsToRevision) &&
-            record.kind === InventoryCatalogRecordKind.TransformationRevision) {
-          closureKeys.push({
-            kind: InventoryCatalogRecordKind.ActiveTransformation,
-            id: record.definition.transformationId,
-          });
-        }
-      }
+      for (const record of page.records) records.push(record);
       afterRevisionId = page.nextAfterRevisionId;
     } while (afterRevisionId !== undefined);
-    buckets.set(identity, records);
+    if (selection.index === InventoryCatalogQueryIndex.TransformationsFromRevision ||
+        selection.index === InventoryCatalogQueryIndex.TransformationsToRevision) {
+      /** Repeated historical rows share one exact active-pointer read. */
+      const pointerKeys = new Map<string, InventoryCatalogKey>();
+      for (const record of records) {
+        if (record.kind !== InventoryCatalogRecordKind.TransformationRevision) continue;
+        const id = record.definition.transformationId;
+        if (!transformationPointers.has(id)) pointerKeys.set(id, { kind: InventoryCatalogRecordKind.ActiveTransformation, id });
+      }
+      if (pointerKeys.size > 0) {
+        const requested = [...pointerKeys.values()];
+        const pointers = await reader.readInventoryCatalogRecords({ catalogRoot, keys: requested });
+        for (const [index, key] of requested.entries()) transformationPointers.set(key.id, pointers[index]);
+      }
+      /** Inactive matches do not load either their own dependencies or an unrelated active recipe. */
+      const activeRecords: InventoryCatalogRecord[] = [];
+      for (const record of records) {
+        if (record.kind !== InventoryCatalogRecordKind.TransformationRevision) continue;
+        const pointer = transformationPointers.get(record.definition.transformationId);
+        if (pointer?.kind !== InventoryCatalogRecordKind.ActiveTransformation || pointer.revisionId !== record.id) continue;
+        activeRecords.push(record);
+        pageRecords.push(pointer, record);
+      }
+      buckets.set(identity, activeRecords);
+    } else {
+      buckets.set(identity, records);
+      for (const record of records) pageRecords.push(record);
+    }
   }
-  const retained = await readInventoryCatalogClosure({ reader, catalogRoot, keys: closureKeys, records: pageRecords });
+  /** Exact rows, known absences and visited dependencies survive only within this lookup attempt. */
+  const closure = createInventoryCatalogClosureState();
+  await extendInventoryCatalogClosure({ reader, catalogRoot, keys, records: pageRecords }, closure);
+  const retained = closure.retained;
   /** Derived collection membership is cached only within this captured lookup. */
   const collectionItemsByRevisionId = new Map<InventoryCollectionRevisionId, readonly ItemRevisionId[]>();
 
@@ -135,8 +168,6 @@ export async function prepareInventoryCatalogLookup({
     for (const record of readBucket(index, id)) {
       if (record.kind !== InventoryCatalogRecordKind.TransformationRevision) continue;
       const definition = record.definition;
-      if (index !== InventoryCatalogQueryIndex.TransformationsForItem &&
-          lookup.activeTransformation(definition.transformationId).revisionId !== definition.revisionId) continue;
       definitions.push(definition);
     }
     definitions.sort(compareTransformationRevision);
@@ -297,5 +328,12 @@ export async function prepareInventoryCatalogLookup({
     /** Resolve a declared axis through the existing catalogue semantic helper. */
     measurementAxis: findItemMeasurementAxis,
   };
-  return lookup;
+  return {
+    catalog: lookup,
+    /** Later selected pools share the captured root and only follow unseen exact dependencies. */
+    catalogForKeys: async (additionalKeys) => {
+      await extendInventoryCatalogClosure({ reader, catalogRoot, keys: additionalKeys }, closure);
+      return lookup;
+    },
+  };
 }

@@ -111,8 +111,8 @@ export interface CommitInventoryOperationResult {
 
 /** Inputs for planning/freezing/publishing one inventory operation. */
 export interface CommitInventoryOperationInput {
-  /** Frozen catalogue used by event/claim validation. */
-  readonly catalog: InventoryCatalog;
+  /** Explicit declaration catalogue, or definitions resolved from each captured planning world. */
+  readonly catalog: InventoryCatalog | ((world: InventoryWorldState) => InventoryCatalog);
   /** Durable adapter. */
   readonly storage: InventoryDurableStorage;
   /** Stable operation/idempotency identity. */
@@ -172,9 +172,11 @@ export async function commitInventoryOperation({
     assertInventoryEpochMilliseconds(recordedAtEpochMs, "inventory durable record time");
     let durablePlan: InventoryDurableOperationPlan;
     try {
-      assertInventoryCatalogRetainsSnapshot(catalog, world.catalog);
+      /** Ordinary canonical commands follow the current world after each publication conflict. */
+      const planningCatalog = typeof catalog === "function" ? catalog(world) : catalog;
+      assertInventoryCatalogRetainsSnapshot(planningCatalog, world.catalog);
       const logicalPlan = await plan({ world, recordedAtEpochMs });
-      durablePlan = createDurableOperationPlan({ catalog, world, recordedAtEpochMs, operationId, intentFingerprint, deficitPolicy, logicalPlan });
+      durablePlan = createDurableOperationPlan({ catalog: planningCatalog, world, recordedAtEpochMs, operationId, intentFingerprint, deficitPolicy, logicalPlan });
     } catch (error) {
       // A matching caller may have published before this attempt read its planning world.
       const concurrent = await readReplay();

@@ -2265,7 +2265,7 @@ async function commitInventoryEventDraft(
     if (segmented !== undefined) return segmented;
   }
   const result = await commitInventoryOperation({
-    catalog: internals.configuredCatalog ?? inventoryCatalogFromSnapshot((await internals.storage.readWorld()).catalog),
+    catalog: (world) => inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
     storage: internals.storage,
     operationId: event.operationId,
     intentFingerprint: inventoryEventIntentFingerprint(event),
@@ -2731,7 +2731,7 @@ class InventoryOnceCompositionsImplementation
     const indexed = await commitInventoryIndexedCompositionOpen(this.owner, input, intentFingerprint);
     if (indexed !== undefined) return indexed;
     const result = await commitInventoryOperation({
-      catalog: internals.configuredCatalog ?? inventoryCatalogFromSnapshot((await internals.storage.readWorld()).catalog),
+      catalog: (world) => inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
       storage: internals.storage,
       operationId: input.operationId,
       intentFingerprint,
@@ -2746,7 +2746,7 @@ class InventoryOnceCompositionsImplementation
         );
         const catalog = inventoryCatalogForPublishedWorld(
           world,
-          internals.catalog
+          internals.configuredCatalog
         );
         return {
           event: createInventoryCompositionOpenEvent({
@@ -4484,22 +4484,15 @@ function canonicalPolicyStockSource(
 function segmentedPolicyStockSource(
   storage: InventorySegmentedStockPlanningCapability,
   recordedAtEpochMs: number,
-  context: InventoryScopedCatalogContext,
-  initialKeys: readonly InventoryCatalogKey[]
+  context: InventoryScopedCatalogContext
 ): InventoryPolicyStockSource {
   /** Reuse the same reader for exact positions in this scoped planning attempt. */
   let positions: ReturnType<InventorySegmentedStockPlanningCapability["readPositionSegment"]> | undefined;
-  /** Retain all exact dependencies discovered by earlier requests in this one batch. */
-  const keys = new Map(initialKeys.map(/** Index exact requirements by record namespace and identity. */ (key) => [JSON.stringify([key.kind, key.id]), key]));
   return {
-    /** Related positions extend the scoped lookup without enumerating an item or catalogue. */
-    catalogForPositions: async (selected) => {
-      if (context.initialCatalog !== undefined) return context.catalog;
-      for (const key of inventoryCatalogKeysForStockLines(selected.map(/** Pin selected positions to their retained item revisions. */ (position) => ({ position, itemRevisionId: position.itemRevisionId })))) {
-        keys.set(JSON.stringify([key.kind, key.id]), key);
-      }
-      return prepareInventoryCatalogLookup({ reader: storage, catalogRoot: context.head.catalogRoot, keys: [...keys.values()] });
-    },
+    /** Related positions extend this captured lookup without resubmitting previously resolved keys. */
+    catalogForPositions: (selected) => context.catalogForKeys(inventoryCatalogKeysForStockLines(
+      selected.map(/** Pin selected positions to their retained item revisions. */ (position) => ({ position, itemRevisionId: position.itemRevisionId }))
+    )),
     /** Read the complete affected pool with the claim and FIFO evidence it needs. */
     pool: (selection) => storage.readSegmentedStockPool({
       selector: inventoryAllocationPoolSelector(selection),
@@ -4583,7 +4576,7 @@ async function commitInventoryScopedMovement({
         if (exactEvent !== undefined) event = exactEvent(context.catalog);
         else {
           if (planningStorage === undefined) break;
-          const source = segmentedPolicyStockSource(planningStorage, recordedAtEpochMs, context, requestedEvent === undefined ? catalogKeys : [...catalogKeys, ...inventoryCatalogKeysForEvent(requestedEvent)]);
+          const source = segmentedPolicyStockSource(planningStorage, recordedAtEpochMs, context);
           event = await plan(source, recordedAtEpochMs, context.catalog);
         }
         publicationAttempted = true;
@@ -4624,11 +4617,12 @@ async function commitInventoryScopedMovement({
   const replay = await readScopedReplay();
   if (replay !== undefined && replay !== null) return replay;
   /** Unsupported topology/history and canonical adapters use one real complete catalogue. */
-  const catalog = internals.configuredCatalog ?? inventoryCatalogFromSnapshot((await storage.readWorld()).catalog);
   return createInventoryOnceEventResult(await commitInventoryOperation({
-    catalog, storage, operationId, intentFingerprint, clock, deficitPolicy,
+    catalog: (world) => inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
+    storage, operationId, intentFingerprint, clock, deficitPolicy,
     /** Compare an existing exact fact before planning new effects from current stock. */
     plan: async ({ world, recordedAtEpochMs }) => {
+      const catalog = inventoryCatalogForPublishedWorld(world, internals.configuredCatalog);
       const retainedFact = inventorySparseRecordValue(world.projection.eventIdByOperationId, operationId) !== undefined;
       let event: InventoryEventDraft;
       if (retainedFact && requestedEvent !== undefined) event = requestedEvent;
@@ -5135,7 +5129,8 @@ async function commitInventoryPolicyBatch(
     },
   });
   const allocations = inventoryPolicyBatchAllocationsFromEvent(
-    resultCatalog ?? await readInventoryCatalogForFacade(internals, inventoryCatalogKeysForEvent(eventResult.event)),
+    !eventResult.replayed && resultCatalog !== undefined ? resultCatalog
+      : await readInventoryCatalogForFacade(internals, inventoryCatalogKeysForEvent(eventResult.event)),
     eventResult.event
   );
   return {
@@ -6238,7 +6233,8 @@ async function commitInventoryPolicyMovement(
     },
   });
   const deficit = inventoryPolicyDeficitFromEvent(
-    resultCatalog ?? await readInventoryCatalogForFacade(internals, inventoryCatalogKeysForEvent(eventResult.event)),
+    !eventResult.replayed && resultCatalog !== undefined ? resultCatalog
+      : await readInventoryCatalogForFacade(internals, inventoryCatalogKeysForEvent(eventResult.event)),
     eventResult.event
   );
   return {
@@ -8062,10 +8058,8 @@ async function commitInventoryPlacementTopologyChange(
     if (attempt === 8) throw new Error(`Inventory operation '${input.operationId}' could not freeze a current placement revision.`);
   }
   /** Metadata-bearing and embodied topology changes keep their existing complete-world owner. */
-  const catalog = internals.configuredCatalog ?? inventoryCatalogFromSnapshot((await storage.readWorld()).catalog);
-
   const result = await commitInventoryOperation({
-    catalog,
+    catalog: (world) => inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
     storage: internals.storage,
     operationId: input.operationId,
     intentFingerprint,
@@ -8073,6 +8067,7 @@ async function commitInventoryPlacementTopologyChange(
     deficitPolicy: internals.deficitPolicy,
     /** Resolve the exact current parent inside the same fenced published world. */
     plan: ({ world, recordedAtEpochMs }) => {
+      const catalog = inventoryCatalogForPublishedWorld(world, internals.configuredCatalog);
       assertInventoryLifecycleTimeWasRecorded(
         input.occurredAtEpochMs,
         recordedAtEpochMs,
@@ -8106,7 +8101,7 @@ async function commitInventoryPlacementTopologyChange(
       );
       if (embodiedPosition !== undefined) {
         const source = placementContentsSourceLine(
-          internals.catalog,
+          catalog,
           embodiedPosition
         );
         const header = inventoryCommandHeaderFromPlacementInput(input);
@@ -11532,7 +11527,6 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
   async snapshot(): Promise<InventoryOnceReadSnapshotApi> {
     const internals = requireInventoryOnceInternals(this.owner);
     const world = await internals.storage.readWorld();
-    assertInventoryCatalogRetainsSnapshot(internals.catalog, world.catalog);
     return new InventoryOnceReadSnapshotImplementation(
       world,
       inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
@@ -11626,7 +11620,7 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
         try {
           const positions = await (await storage.readPositionSegment()).queryPositions(normalized);
           if (positions === undefined) break;
-          const source = segmentedPolicyStockSource(storage, 0, context, keys);
+          const source = segmentedPolicyStockSource(storage, 0, context);
           const catalog = await source.catalogForPositions(positions.map(/** Resolve definitions used by the selected physical rows. */ (position) => position.key));
           if ((await storage.readSegmentedStockHead()).worldRevision !== context.head.worldRevision) continue;
           /** Match canonical order without depending on adapter index traversal. */
@@ -11697,7 +11691,7 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
           const atEpochMs = requestedAt ?? internals.clock.nowEpochMs();
           const reservationAtEpochMs = requestedReservationAt ?? atEpochMs;
           const selection = resolveAllocationItemAndSelector(context.catalog, selector, amount, itemRevisionId);
-          const source = segmentedPolicyStockSource(storage, reservationAtEpochMs, context, keys);
+          const source = segmentedPolicyStockSource(storage, reservationAtEpochMs, context);
           const pool = await source.pool(selection);
           const catalog = await source.catalogForPositions(pool.positions.map(/** Resolve definitions only for physical positions in this pool. */ ({ position }) => position.key));
           if ((await storage.readSegmentedStockHead()).worldRevision !== context.head.worldRevision) continue;

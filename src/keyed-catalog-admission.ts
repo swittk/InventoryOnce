@@ -337,20 +337,40 @@ export interface ReadInventoryCatalogClosureInput {
   readonly proposed?: readonly InventoryCatalogDeclaredContent[];
 }
 
+/** Mutable traversal state owned by one captured catalogue root and planning attempt. */
+export interface InventoryCatalogClosureState {
+  /** Exact rows and captured absences already read at this root. */
+  readonly retained: Map<string, InventoryCatalogRecord | undefined>;
+  /** Exact identities whose outgoing dependencies have already been followed. */
+  readonly visited: Set<string>;
+}
+
+/** Start an isolated dependency traversal without any process-global catalogue cache. */
+export function createInventoryCatalogClosureState(): InventoryCatalogClosureState {
+  return { retained: new Map(), visited: new Set() };
+}
+
 /** Read each exact collision or dependency once, retaining absence without materializing a catalogue. */
-export async function readInventoryCatalogClosure({
+export async function readInventoryCatalogClosure(input: ReadInventoryCatalogClosureInput): Promise<ReadonlyMap<string, InventoryCatalogRecord | undefined>> {
+  const state = createInventoryCatalogClosureState();
+  await extendInventoryCatalogClosure(input, state);
+  return state.retained;
+}
+
+/** Extend one captured-root closure, visiting only dependencies not completed by earlier calls. */
+export async function extendInventoryCatalogClosure({
   reader,
   catalogRoot,
   keys,
   records = [],
   proposed = [],
-}: ReadInventoryCatalogClosureInput): Promise<ReadonlyMap<string, InventoryCatalogRecord | undefined>> {
+}: ReadInventoryCatalogClosureInput, state: InventoryCatalogClosureState): Promise<void> {
   /** Proposed definitions resolve forward references; retained rows still prove immutable identity. */
   const proposedByKey = new Map<string, InventoryCatalogDeclaredContent>();
   /** Page results and exact reads share one cache, including accepted absence. */
-  const retained = new Map<string, InventoryCatalogRecord | undefined>();
+  const retained = state.retained;
   /** Outgoing dependencies of each exact identity are visited once. */
-  const visited = new Set<string>();
+  const visited = state.visited;
   /** The next exact dependency frontier preserves deterministic declaration order. */
   const pending = new Map<string, InventoryCatalogKey>();
 
@@ -391,7 +411,6 @@ export async function readInventoryCatalogClosure({
       if (effective !== undefined) enqueueInventoryCatalogDependencies(effective, enqueue);
     }
   }
-  return retained;
 }
 
 /** Admit an extension through captured-root exact reads and the shared catalogue semantic owners. */

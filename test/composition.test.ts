@@ -23,7 +23,7 @@ import {
   type InventoryPackagingDefinitionRevision,
 } from "../src/index.js";
 import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
-import { clockAt, time0, time1, time2, time3 } from "./test-fixtures.js";
+import { canonicalForwardingStorage, clockAt, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 /** Machine-audited bounded operation-family trace identities. */
 export const FORMAL_IMPLEMENTATION_TRACE_IDS = [
@@ -1145,4 +1145,22 @@ describe("indexed composition preview and opening", () => {
     expect(await itemQuantity({ inventory, itemId: "active-a", itemRevisionId: "active-a-v1", placementNodeId: "room", lotId: "PACK-LOT" })).toBe(20);
     expect(world).not.toHaveBeenCalled();
   });
+});
+
+
+it("opens a retained composition through a canonical facade without configured definitions", async () => {
+  const fixture = ocpCatalog();
+  const backing = createInMemoryInventoryDurableStorage();
+  const configured = createInventoryOnce({ storage: backing, catalog: fixture.catalog, clock: clockAt(time3) });
+  await configured.stock.receive({ operationId: "canonical-composition-seed", occurredAtEpochMs: time0,
+    to: { itemId: fixture.oldPackItem.itemId, placementNodeId: "store", lotId: "retained-lot" },
+    amount: packageAmount(1, fixture.oldPack.revisionId) });
+  const inventory = createInventoryOnce({ storage: canonicalForwardingStorage(backing), clock: clockAt(time3) });
+  const command = { operationId: "canonical-composition-open", occurredAtEpochMs: time1,
+    from: { itemId: fixture.oldPackItem.itemId, placementNodeId: "store", lotId: "retained-lot", packagingRevisionId: fixture.oldPack.revisionId },
+    packageCount: 1 };
+  const opened = await inventory.compositions.open(command);
+  expect((await inventory.compositions.open(command)).receipt).toEqual(opened.receipt);
+  expect(await itemQuantity({ inventory, itemId: "active-a", itemRevisionId: "active-a-v1", placementNodeId: "store", lotId: "retained-lot" })).toBe(21);
+  expect(await itemQuantity({ inventory, itemId: "placebo-a", itemRevisionId: "placebo-a-v1", placementNodeId: "store", lotId: "retained-lot" })).toBe(7);
 });
