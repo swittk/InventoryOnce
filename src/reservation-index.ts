@@ -418,6 +418,8 @@ export class InMemoryInventoryReservationIndex {
 
   /** Yield distinct residual-matched claims from already closed lifecycle intervals at one occurrence cut. */
   private * matchingIntervals(input: QueryInventorySegmentedReservationsInput): Iterable<InventoryReservationInterval> {
+    // An empty retained index has no candidates, including before the configured catalogue is first published.
+    if (this.intervals.size === 0) return;
     /** A claim may be reached by several selected positions or alternative postings. */
     const seen = new Set<string>();
     for (const clause of inventoryReservationIndexClauses(input, this.qualifiedDimensionIdsForRevision)) {
