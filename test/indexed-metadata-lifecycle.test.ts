@@ -265,7 +265,13 @@ describe("indexed metadata lifecycle", () => {
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Relation repair read the complete world."));
     const inventory = createInventoryOnce({ storage, clock });
     const endpoints = { from: { kind: InventoryTraceabilityNodeKind.Serial, id: "DEVICE" }, to: { kind: InventoryTraceabilityNodeKind.PlacementNode, id: "HOLDER" } };
-    await inventory.traceability.associate({ ...endpoints, operationId: "relation-original", occurredAtEpochMs: time1 });
+    const associated = await inventory.traceability.associate({ ...endpoints, operationId: "relation-original", occurredAtEpochMs: time1 });
+    const relationIdentity = inventoryTraceabilityRelationIdentity(
+      InventoryTraceabilityRelationKind.Association, endpoints.from, endpoints.to,
+    );
+    expect(storage["segmentedTraceabilityRelation"](relationIdentity)).toEqual({
+      ...endpoints, kind: InventoryTraceabilityRelationKind.Association, createdByEventId: associated.event.eventId,
+    });
     const before = storage.readSegmentedStockHead();
     const command = { ...endpoints, operationId: "relation-interrupted", occurredAtEpochMs: time2 };
     await expect(inventory.traceability.disassociate(command)).rejects.toThrow("Interrupted association removal.");
@@ -274,9 +280,7 @@ describe("indexed metadata lifecycle", () => {
     const published = storage.readSegmentedStockHead();
     expect(published).toMatchObject({ worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1 });
     // Read the current indexed relation before recovery can conceal an incomplete publication.
-    expect(storage["segmentedTraceabilityRelation"](inventoryTraceabilityRelationIdentity(
-      InventoryTraceabilityRelationKind.Association, endpoints.from, endpoints.to,
-    ))).toBeUndefined();
+    expect(storage["segmentedTraceabilityRelation"](relationIdentity)).toBeUndefined();
     await repairInventoryDurableOperations({ storage });
     expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
     const fresh = createInventoryOnce({ storage, clock });

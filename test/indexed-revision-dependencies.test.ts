@@ -184,21 +184,26 @@ describe("indexed current revision dependencies", () => {
       operationId: "repair-dependency-stock", occurredAtEpochMs: time0,
       to: loosePosition("source"), amount: stockAmount("4", "piece"),
     });
-    await inventory.transfers.prepare({
+    const prepared = await inventory.transfers.prepare({
       operationId: "repair-dependency-prepare", transferId: "T-repair", occurredAtEpochMs: time1,
       transitPlacementNodeId: "transit", destinationPlacementNodeId: "destination",
       lines: [{ lineId: "stock", from: loosePosition("source"), amount: stockAmount("2", "piece") }],
     });
     const before = storage.readSegmentedStockHead();
+    expect(storage.readSegmentedRevisionDependencies("item-a-v2").transfers).toEqual([prepared.transfer]);
     const command = { operationId: "release-dependency", transferId: "T-repair", occurredAtEpochMs: time2 };
     const worldRead = vi.spyOn(storage, "readWorld").mockImplementation(async () => {
       throw new Error("Dependency repair requested the whole world.");
     });
     try {
       await expect(inventory.transfers.release(command)).rejects.toThrow("Interrupted dependency publication.");
-      expect(storage.readSegmentedRevisionDependencies("item-a-v2").transfers.map((row) => row.transferId))
-        .toEqual(timing === "before" ? ["T-repair"] : []);
-      expect(storage.readSegmentedStockHead().worldRevision).toBe(before.worldRevision + (timing === "before" ? 0 : 1));
+      expect(storage.readSegmentedRevisionDependencies("item-a-v2").transfers)
+        .toEqual(timing === "before" ? [prepared.transfer] : []);
+      expect(storage.readSegmentedStockHead()).toEqual({
+        ...before,
+        worldRevision: before.worldRevision + (timing === "before" ? 0 : 1),
+        recordSequence: before.recordSequence + (timing === "before" ? 0 : 1),
+      });
       expect(storage.readSegmentedTransfer("T-repair")?.status)
         .toBe(timing === "before" ? InventoryTransferStatus.Prepared : InventoryTransferStatus.Released);
       await repairInventoryDurableOperations({ storage });

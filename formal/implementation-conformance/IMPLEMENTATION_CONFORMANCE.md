@@ -4,7 +4,7 @@ This file is generated from the exact TypeScript surface plus the checked API, f
 
 Use the repository `.nvmrc` when one exists; otherwise run the assurance command with a Node version permitted by `package.json#engines`. Edit only checked source/manifests, run `pnpm assurance:generate` when generated evidence must change, then run `pnpm assurance --write-report`.
 
-Surface SHA-256: `0176049555c8469f2353e52eed65f80ad8967eced4d48b0b1273cb7100fa4b5f`
+Surface SHA-256: `9cb639c5a05ee04a97b86a164553fa3eaac524c6d115f3804db970cf8892adbf`
 
 ## Mechanically covered surface
 
@@ -17,18 +17,18 @@ Surface SHA-256: `0176049555c8469f2353e52eed65f80ad8967eced4d48b0b1273cb7100fa4b
 - Migration callable exports: 15
 - Kernel callable exports: 218
 - Reachable public data types: 576
-- Classified public fields: 3279
-- Input-reachable fields: 2623
-- Output-reachable fields: 1354
+- Classified public fields: 3280
+- Input-reachable fields: 2624
+- Output-reachable fields: 1355
 - Callback-argument-reachable fields: 464
-- Callback-result-reachable fields: 490
+- Callback-result-reachable fields: 491
 - Callable-field overload signatures: 23
 - Optional fields: 1248
 - Explicit undefined-union fields: 11
 - Explicit nullable fields: 9
 - Public call/construct overload signatures: 728
-- Directly executed public APIs: 350
-- Public APIs exercised through tested internal call chains: 374
+- Directly executed public APIs: 354
+- Public APIs exercised through tested internal call chains: 370
 - Explicit-gap public APIs: 4
 - Unreferenced public APIs: 0
 - Explicit recursive type edges: 6
@@ -88,7 +88,7 @@ Any added/removed method, callable export, class method, type field, field type,
 |---|---:|
 | abstract-semantic | 1659 |
 | application decoration | 14 |
-| identity/retry-semantic | 978 |
+| identity/retry-semantic | 979 |
 | observational/audit-only | 611 |
 | unsupported/unmodelled | 17 |
 

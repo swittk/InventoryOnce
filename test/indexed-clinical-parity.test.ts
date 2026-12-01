@@ -40,6 +40,8 @@ async function clinicalWorkflow(storage: InMemoryInventoryDurableStorage) {
   const returned = await inventory.stock.receive({ operationId: "return", occurredAtEpochMs: time2, to: firstPosition,
     amount: stockAmount("2", "piece"), lot: { expiresAtEpochMs: time3 }, metadata: { receiptCostEvidence: "original-return-source" } });
   const reconcile = await inventory.counts.reconcile({ operationId: "reconcile", countId: "count", completedAtEpochMs: time3 });
+  expect(reconcile.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("-1", "piece"));
+  expect((await inventory.read.positions({ itemId: "item-a", lotIds: ["lot-a"] }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("9", "piece"));
   const matching = await inventory.counts.replaceAbsolute({ operationId: "matching", countId: "matching", occurredAtEpochMs: time3,
     selector: { itemId: "item-a", placementNodeIds: ["store"], lotIds: ["lot-b"] }, observedMeasurements: observed("4") });
   const surplus = await inventory.counts.replaceAbsolute({ operationId: "surplus", countId: "surplus", occurredAtEpochMs: time3,
@@ -69,6 +71,50 @@ async function clinicalWorkflow(storage: InMemoryInventoryDurableStorage) {
 }
 
 describe("indexed clinical publication parity", () => {
+  it.each([false, true])("replays equivalent parsed receipt quantities (canonical=%s)", async (canonical) => {
+    const storage = canonical ? new CanonicalPublicationStorage() : new InMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    const command = { operationId: "normalized-receive", occurredAtEpochMs: time0,
+      to: loosePosition("store"), amount: stockAmount("2", "piece") };
+    const first = await inventory.stock.receive(command);
+    const head = storage.readSegmentedStockHead();
+    expect(await inventory.stock.receive({ ...command, amount: stockAmount("+02", "piece") })).toEqual({ ...first, replayed: true });
+    await expect(inventory.stock.receive({ ...command, amount: stockAmount("3", "piece") })).rejects.toThrow("changed intent");
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+  });
+
+  it.each([false, true])("replays the normalized placement destination (canonical=%s)", async (canonical) => {
+    const storage = canonical ? new CanonicalPublicationStorage() : new InMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    const amount = stockAmount("1", "piece");
+    await inventory.stock.receive({ operationId: "place-seed", occurredAtEpochMs: time0, to: loosePosition("store"), amount });
+    await inventory.stock.detach({ operationId: "place-detach", occurredAtEpochMs: time1, from: loosePosition("store"), amount });
+    const from = (await inventory.read.positions({ itemId: "item-a" }))[0]?.key;
+    if (from === undefined) throw new Error("Detached stock was not published.");
+    const command = { operationId: "normalized-place", occurredAtEpochMs: time2, from, amount, into: " store-b " };
+    const first = await inventory.stock.place(command);
+    const head = storage.readSegmentedStockHead();
+    expect(await inventory.stock.place({ ...command, into: "store-b" })).toEqual({ ...first, replayed: true });
+    await expect(inventory.stock.place({ ...command, into: "store-c" })).rejects.toThrow("changed intent");
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+    expect((await inventory.read.positions({ itemId: "item-a" }))[0]?.key.placementNodeId).toBe("store-b");
+  });
+
+  it.each([false, true])("replays the default embodiment identity and retains its presence (canonical=%s)", async (canonical) => {
+    const storage = canonical ? new CanonicalPublicationStorage() : new InMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    const amount = stockAmount("1", "piece");
+    await inventory.stock.receive({ operationId: "individualize-seed", occurredAtEpochMs: time0, to: loosePosition("store"), amount });
+    const command = { operationId: "normalized-individualize", occurredAtEpochMs: time1, from: loosePosition("store"), amount,
+      serialId: "SERIAL", asPlacementNode: {} };
+    const first = await inventory.stock.individualize(command);
+    const head = storage.readSegmentedStockHead();
+    expect(await inventory.stock.individualize({ ...command, asPlacementNode: { nodeId: "SERIAL" } })).toEqual({ ...first, replayed: true });
+    await expect(inventory.stock.individualize({ ...command, asPlacementNode: { nodeId: "OTHER" } })).rejects.toThrow("changed intent");
+    await expect(inventory.stock.individualize({ operationId: command.operationId, occurredAtEpochMs: command.occurredAtEpochMs,
+      from: command.from, amount, serialId: command.serialId })).rejects.toThrow("changed intent");
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+  });
   it("matches canonical quantities, lot ownership, count rows, journal and receipts exactly", async () => {
     const canonical = new CanonicalPublicationStorage();
     const indexed = new InMemoryInventoryDurableStorage();

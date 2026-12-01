@@ -500,6 +500,11 @@ describe("native metadata and lifecycle publication", () => {
       const rows = await inventory.read.positions({ itemId: "item-a" });
       expect(rows.find((row) => row.key.transferId === undefined)?.measurements.primary.quantity.amountMinor).toBe(published ? 4 : 10);
       expect(rows.find((row) => row.key.transferId === "shipment")?.measurements.primary.quantity.amountMinor).toBe(published ? 6 : undefined);
+      expect(await storage.readSegmentedStockHead()).toEqual({
+        catalogRoot: input.catalogRoot,
+        worldRevision: input.expectedWorldRevision + (published ? 1 : 0),
+        recordSequence: input.expectedRecordSequence + (published ? 1 : 0),
+      });
       await repairInventoryDurableOperations({ storage });
       expect((await storage.readOperation(event.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
       expect((await inventory.transfers.find({ transferId: "shipment" }))?.status).toBe(InventoryTransferStatus.Prepared);

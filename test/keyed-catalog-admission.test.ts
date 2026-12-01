@@ -965,36 +965,144 @@ it.each(["same-key", "new-parent"] as const)("awaits overlapping same-root catal
     { kind: InventoryCatalogRecordKind.ItemRevision, id: item.revisionId },
   ];
   const first = context.catalogForKeys(firstKeys);
-  await dependencyEntered;
-  /** The second consumer either reuses the pending root or reaches it through a newly requested parent. */
-  const second = context.catalogForKeys([
-    { kind: InventoryCatalogRecordKind.PackagingRevision, id: overlap === "same-key" ? outer.revisionId : parent.revisionId },
-    { kind: InventoryCatalogRecordKind.ItemRevision, id: item.revisionId },
-  ]).then(
-    /** Synchronous semantic reads are legal as soon as this call reports that preparation completed. */
-    (prepared) => ({ inner: prepared.packagingRevision(inner.revisionId), item: prepared.itemRevision(item.revisionId) })
-  );
-  let secondSettled = false;
-  void second.then(
-    /** Record whether preparation finished before the deliberately held dependency. */
-    () => { secondSettled = true; },
-    /** A preparation error is also an early settlement and remains visible in allSettled below. */
-    () => { secondSettled = true; }
-  );
-  const results = Promise.allSettled([first, second]);
-  // Drain the runnable consumers while the dependency remains behind an explicit reader barrier.
-  await new Promise<void>((resolve) => { setImmediate(resolve); });
-  const settledBeforeDependency = secondSettled;
-  releaseDependency();
-  const [firstResult, secondResult] = await results;
-  expect(firstResult?.status).toBe("fulfilled");
-  expect(secondResult).toMatchObject({ status: "fulfilled", value: { inner, item } });
-  expect(settledBeforeDependency).toBe(false);
-  expect(await context.catalogForKeys(firstKeys)).toBe(context.catalog);
-  expect(new Set(readKeys.map(inventoryCatalogKeyIdentity)).size).toBe(readKeys.length);
-  expect(readKeys.some((key) => key.id === unrelated.itemId || key.id === unrelated.revisionId)).toBe(false);
-  expect(world).not.toHaveBeenCalled();
-  expect(query).not.toHaveBeenCalled();
+  try {
+    await Promise.race([
+      dependencyEntered,
+      first.then(
+        /** Successful preparation before the barrier means the intended overlap was not exercised. */
+        () => { throw new Error("Catalogue preparation completed before entering the dependency read."); },
+      ),
+    ]);
+    /** The second consumer either reuses the pending root or reaches it through a newly requested parent. */
+    const second = context.catalogForKeys([
+      { kind: InventoryCatalogRecordKind.PackagingRevision, id: overlap === "same-key" ? outer.revisionId : parent.revisionId },
+      { kind: InventoryCatalogRecordKind.ItemRevision, id: item.revisionId },
+    ]).then(
+      /** Synchronous semantic reads are legal as soon as this call reports that preparation completed. */
+      (prepared) => ({ inner: prepared.packagingRevision(inner.revisionId), item: prepared.itemRevision(item.revisionId) })
+    );
+    let secondSettled = false;
+    void second.then(
+      /** Record whether preparation finished before the deliberately held dependency. */
+      () => { secondSettled = true; },
+      /** A preparation error is also an early settlement and remains visible in allSettled below. */
+      () => { secondSettled = true; }
+    );
+    const results = Promise.allSettled([first, second]);
+    // Drain the runnable consumers while the dependency remains behind an explicit reader barrier.
+    await new Promise<void>((resolve) => { setImmediate(resolve); });
+    const settledBeforeDependency = secondSettled;
+    releaseDependency();
+    const [firstResult, secondResult] = await results;
+    expect(firstResult?.status).toBe("fulfilled");
+    expect(secondResult).toMatchObject({ status: "fulfilled", value: { inner, item } });
+    expect(settledBeforeDependency).toBe(false);
+    expect(await context.catalogForKeys(firstKeys)).toBe(context.catalog);
+    expect(new Set(readKeys.map(inventoryCatalogKeyIdentity)).size).toBe(readKeys.length);
+    expect(readKeys.some((key) => key.id === unrelated.itemId || key.id === unrelated.revisionId)).toBe(false);
+    expect(world).not.toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
+  } finally { releaseDependency(); }
+});
+
+
+it("continues separate same-root catalogue reads after a transient dependency failure", async () => {
+  const item = pieceItem("recoverable-closure-item", "recoverable-closure-item-v1");
+  const unrelated = pieceItem("recoverable-unrelated", "recoverable-unrelated-v1");
+  const inner = defineScalarInventoryPackaging({
+    revisionId: "recoverable-inner", item, packageUnit: "box", contains: "2",
+  });
+  const outer = defineScalarInventoryPackaging({
+    revisionId: "recoverable-outer", item, packageUnit: "case", contains: "6",
+    innerPackage: { packagingRevisionId: inner.revisionId, count: 3 },
+  });
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [item, unrelated],
+    activeItemRevisionIds: { [item.itemId]: item.revisionId, [unrelated.itemId]: unrelated.revisionId },
+    packagingRevisions: [inner, outer],
+  });
+  const storage = createInMemoryInventoryDurableStorage();
+  await createInventoryOnce({ storage, catalog }).catalog.publish({
+    operationId: "publish-recoverable-closure", occurredAtEpochMs: 0,
+  });
+  const head = storage.readSegmentedStockHead();
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Dependency recovery materialized the world."));
+  const query = vi.spyOn(storage, "queryInventoryCatalogRecords").mockImplementation(() => {
+    throw new Error("Exact dependency recovery queried unrelated buckets.");
+  });
+  const context = await prepareInventoryScopedCatalog({
+    storage, keys: [{ kind: InventoryCatalogRecordKind.ItemRevision, id: item.revisionId }],
+  });
+  /** Hold the one failed inner-package read until the independent request is queued behind it. */
+  let releaseDependency = (): void => {};
+  const dependencyGate = new Promise<void>((resolve) => { releaseDependency = resolve; });
+  let announceDependency = (): void => {};
+  const dependencyEntered = new Promise<void>((resolve) => { announceDependency = resolve; });
+  /** The failure belongs only to the first exact dependency read at this unchanged root. */
+  const transientFailure = new Error("Transient catalogue dependency read failed.");
+  /** Later explicit reads reach the real adapter after the one deliberately failed request. */
+  let failInnerOnce = true;
+  /** The public reader permits an asynchronous failure without changing retained catalogue truth. */
+  const reader: InventoryCatalogKeyedReader = storage;
+  const read = reader.readInventoryCatalogRecords.bind(reader);
+  /** Exact requests distinguish an explicit retry from automatically repeating the failed operation. */
+  const readKeys: InventoryCatalogKey[] = [];
+  vi.spyOn(reader, "readInventoryCatalogRecords").mockImplementation(async (input) => {
+    readKeys.push(...input.keys);
+    if (failInnerOnce && input.keys.some((key) =>
+      key.kind === InventoryCatalogRecordKind.PackagingRevision && key.id === inner.revisionId)) {
+      failInnerOnce = false;
+      announceDependency();
+      await dependencyGate;
+      throw transientFailure;
+    }
+    return read(input);
+  });
+  const firstKeys: readonly InventoryCatalogKey[] = [
+    { kind: InventoryCatalogRecordKind.PackagingRevision, id: outer.revisionId },
+  ];
+  const first = context.catalogForKeys(firstKeys);
+  try {
+    await Promise.race([
+      dependencyEntered,
+      first.then(
+        /** The failing dependency must be reached before another request is queued. */
+        () => { throw new Error("Catalogue preparation completed before its transient dependency failure."); },
+      ),
+    ]);
+    const second = context.catalogForKeys([
+      { kind: InventoryCatalogRecordKind.ItemRevision, id: unrelated.revisionId },
+    ]);
+    const results = Promise.allSettled([first, second]);
+    releaseDependency();
+    const [firstResult, secondResult] = await results;
+    expect(firstResult?.status).toBe("rejected");
+    if (firstResult?.status === "rejected") expect(firstResult.reason).toBe(transientFailure);
+    expect(secondResult).toEqual({ status: "fulfilled", value: context.catalog });
+    expect(context.catalog.itemRevision(unrelated.revisionId)).toEqual(unrelated);
+    expect(readKeys).toEqual([
+      { kind: InventoryCatalogRecordKind.PackagingRevision, id: outer.revisionId },
+      { kind: InventoryCatalogRecordKind.PackagingRevision, id: inner.revisionId },
+      { kind: InventoryCatalogRecordKind.ItemRevision, id: unrelated.revisionId },
+    ]);
+
+    /** The later explicit retry must finish the earlier root's dependency that never returned a row. */
+    const retried = await context.catalogForKeys(firstKeys);
+    expect(retried).toBe(context.catalog);
+    expect(retried.packagingRevision(outer.revisionId)).toEqual(outer);
+    expect(retried.packagingRevision(inner.revisionId)).toEqual(inner);
+    expect(retried.itemRevision(item.revisionId)).toEqual(item);
+    expect(await context.catalogForKeys(firstKeys)).toBe(context.catalog);
+    expect(readKeys).toEqual([
+      { kind: InventoryCatalogRecordKind.PackagingRevision, id: outer.revisionId },
+      { kind: InventoryCatalogRecordKind.PackagingRevision, id: inner.revisionId },
+      { kind: InventoryCatalogRecordKind.ItemRevision, id: unrelated.revisionId },
+      { kind: InventoryCatalogRecordKind.PackagingRevision, id: inner.revisionId },
+    ]);
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+    expect(world).not.toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
+  } finally { releaseDependency(); }
 });
 
 

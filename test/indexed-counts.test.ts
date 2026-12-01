@@ -21,6 +21,22 @@ function observed(quantity: string) {
 }
 
 describe("indexed physical count lifecycle", () => {
+  it.each(["readPlacementSegment", "readPositionSegment"])("uses canonical counts when %s is unavailable", async (missingReader) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    await inventory.stock.receive({ operationId: "partial-count-seed", occurredAtEpochMs: time0,
+      to: loosePosition("store"), amount: stockAmount("3", "piece") });
+    // Optional capability discovery must reject a partial protocol before any native planning.
+    Reflect.defineProperty(storage, missingReader, { value: undefined });
+    const native = vi.spyOn(storage, "commitSegmentedCountOperation");
+    const world = vi.spyOn(storage, "readWorld");
+    const result = await inventory.counts.replaceAbsolute({ operationId: "partial-count", countId: "partial-count",
+      selector: { itemId: "item-a", placementNodeIds: ["store"] }, observedMeasurements: observed("2"), occurredAtEpochMs: time1 });
+    expect(result.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("-1", "piece"));
+    expect(result.count.status).toBe(InventoryCountStatus.Completed);
+    expect(native).not.toHaveBeenCalled();
+    expect(world).toHaveBeenCalled();
+  });
 
   it("keeps ordinary count application metadata opaque during reconciliation", async () => {
     const storage = createInMemoryInventoryDurableStorage();
@@ -724,7 +740,10 @@ describe("indexed physical count lifecycle", () => {
       expect(broad).not.toHaveBeenCalled();
       rowCounts.push(returnedRows);
     }
-    expect(rowCounts[0]).toBeGreaterThan(2);
+    const shorterChainRows = rowCounts[0];
+    if (shorterChainRows === undefined) throw new Error("Missing shorter-chain returned-row observation.");
+    expect(shorterChainRows).toBeGreaterThan(2);
+    expect(rowCounts[1]).toBeLessThanOrEqual(shorterChainRows * 2);
     expect(rowCounts[2]).toBe(rowCounts[1]);
     expect(routeChecks[2]).toBe(routeChecks[1]);
     // The branch route to a1 arrives before a1 is relevant and must still be available when a1 is discovered.

@@ -127,6 +127,9 @@ describe("indexed transformation previews", () => {
       for (const key of request.keys) expect(key.id.startsWith("unrelated-")).toBe(false);
       return readCatalog(request);
     });
+    const catalogQueries = vi.spyOn(storage, "queryInventoryCatalogRecords").mockImplementation(
+      /** Reject paged catalogue traversal throughout the indexed preview. */
+      () => { throw new Error("Physical previews must not enumerate catalogue records."); });
     vi.spyOn(storage, "readWorld").mockImplementation(() => { throw new Error("Unexpected whole-world read"); });
     vi.spyOn(storage, "readSegmentedStockPool").mockImplementation(() => { throw new Error("Physical previews do not need claim side results"); });
     const actual = await cold.transformations.plan(input);
@@ -140,6 +143,7 @@ describe("indexed transformation previews", () => {
       ...input,
       selectorsByInputLine: { a: { itemId: "selected-b" } },
     })).rejects.toThrow("selector belongs to another item");
+    expect(catalogQueries).not.toHaveBeenCalled();
   });
 
   it("retries a topology publication between exact input reads instead of returning a mixed plan", async () => {

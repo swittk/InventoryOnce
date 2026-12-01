@@ -91,9 +91,18 @@ describe("indexed revision transition", () => {
       return readPool(input);
     });
     const readWorld = canonical ? undefined : vi.spyOn(storage, "readWorld").mockImplementation(() => { throw new Error("Unexpected world read"); });
+    const before = storage.readSegmentedStockHead();
     const plan = await inventory.stock.planRevisionTransition(selectedRequest);
     expect(plan).toEqual(expected);
-    const before = storage.readSegmentedStockHead();
+    // A second real preview supplies coherent request, evidence and lines for the changed-intent retry.
+    const changedPlan = await inventory.stock.planRevisionTransition({
+      ...selectedRequest, conversion: { sourceAmount: "2", targetAmount: "1" },
+    });
+    expect(changedPlan.applicable).toBe(true);
+    expect(changedPlan.worldRevision).toBe(plan.worldRevision);
+    expect(changedPlan.evidence).not.toEqual(plan.evidence);
+    expect(changedPlan.lines).not.toEqual(plan.lines);
+    expect(storage.readSegmentedStockHead()).toEqual(before);
     const command = { operationId: "transition-selected", occurredAtEpochMs: time3, plan };
     const result = await inventory.stock.transitionRevision(command);
     expect(result.event.kind).toBe(InventoryEventKind.RevisionTransition);
@@ -114,9 +123,9 @@ describe("indexed revision transition", () => {
     const dependencies = vi.spyOn(storage, "readSegmentedRevisionDependencies").mockImplementation(() => { throw new Error("Replay must not replan current dependencies"); });
     expect(await inventory.stock.transitionRevision(command)).toEqual({ ...result, replayed: true });
     expect(storage.readSegmentedStockHead()).toEqual(replayHead);
-    await expect(inventory.stock.transitionRevision({ ...command, plan: { ...plan,
-      request: { ...plan.request, conversion: { sourceAmount: "2", targetAmount: "1" } } } }))
-      .rejects.toThrow(/ratio|approved|conflicting/);
+    await expect(inventory.stock.transitionRevision({ ...command, plan: changedPlan }))
+      .rejects.toThrow("Inventory operationId was retried with changed intent.");
+    expect(storage.readSegmentedStockHead()).toEqual(replayHead);
     expect(dependencies).not.toHaveBeenCalled();
     if (!canonical) expect(readWorld).not.toHaveBeenCalled();
   });

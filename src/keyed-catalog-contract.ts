@@ -188,9 +188,15 @@ export interface InventoryCatalogRecordPage {
 
 /** Exact persistent catalogue reads without whole-snapshot materialization. */
 export interface InventoryCatalogKeyedReader {
-  /** Return one record or absence per requested key, in request order at the captured root. */
+  /**
+   * Return one record per requested key in request order, with undefined for missing keys at the captured root.
+   * Throw InventoryCatalogRevisionConflictError when the requested root no longer matches the published root.
+   */
   readInventoryCatalogRecords(input: ReadInventoryCatalogRecordsInput): InventorySegmentedResult<readonly (InventoryCatalogRecord | undefined)[]>;
-  /** Read one relationship bucket without scanning unrelated catalogue rows. */
+  /**
+   * Read one relationship bucket without scanning unrelated catalogue rows; an empty bucket is a successful page.
+   * Throw InventoryCatalogRevisionConflictError when the requested root no longer matches the published root.
+   */
   queryInventoryCatalogRecords(input: QueryInventoryCatalogRecordsInput): InventorySegmentedResult<InventoryCatalogRecordPage>;
 }
 

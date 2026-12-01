@@ -468,12 +468,15 @@ describe("native selected summary acquisition and read contention", () => {
   it.each(["collection", "fungibility", "summary", "positions"] as const)("retries the complete %s read after actual catalogue, stock, and hierarchy publication", async (kind) => {
     const { backing, writer, canonical } = await nativeSummaryFixture();
     const before = await readNativeSummaryFixture(kind, canonical);
+    const beforeHead = await backing.readSegmentedStockHead();
+    const catalogReads = vi.fn(backing.readInventoryCatalogRecords.bind(backing));
     let changed = false;
     const world = vi.fn(async () => { throw new Error("A contended selected read fell through to the whole world."); });
     const reader = new Proxy(backing, {
       /** Preserve the real adapter while publishing after its first captured selector result. */
       get(target, property, receiver) {
         if (property === "readWorld") return world;
+        if (property === "readInventoryCatalogRecords") return catalogReads;
         if (property === "readPositionSegment") return () => {
           const segment = target.readPositionSegment();
           return { ...segment,
@@ -499,6 +502,20 @@ describe("native selected summary acquisition and read contention", () => {
       },
     });
     const result = await readNativeSummaryFixture(kind, createInventoryOnce({ storage: reader, clock: clockAt(time2) }));
+    const afterHead = await backing.readSegmentedStockHead();
+    expect(afterHead.catalogRoot).not.toBe(beforeHead.catalogRoot);
+    if (kind !== "positions") {
+      /** Every selected definition from the discarded attempt must be acquired under the accepted root. */
+      const originalKeys = catalogReads.mock.calls.flatMap(
+        /** Retain only exact keys requested before the genuine catalogue publication. */
+        ([request]) => request.catalogRoot === beforeHead.catalogRoot ? request.keys : []);
+      expect(originalKeys.length).toBeGreaterThan(0);
+      for (const key of originalKeys) {
+        expect(catalogReads).toHaveBeenCalledWith(expect.objectContaining({
+          catalogRoot: afterHead.catalogRoot, keys: expect.arrayContaining([key]),
+        }));
+      }
+    }
     expect(result).toEqual(await readNativeSummaryFixture(kind, canonical));
     expect(result).not.toEqual(before);
     expect(changed).toBe(true);
@@ -514,6 +531,8 @@ describe("native selected summary acquisition and read contention", () => {
       (kind) => ({ kind, decline: true })),
   ])("rejects exhausted $kind publication contention without a whole-world fallback (decline=$decline)", async ({ kind, decline }) => {
     const { backing, writer } = await nativeSummaryFixture();
+    /** Count captured attempts independently of multiple member queries in one attempt. */
+    let attempts = 0;
     let publications = 0;
     /** Change real topology after each queried value so every bounded attempt spans publications. */
     const publish = async () => {
@@ -528,9 +547,15 @@ describe("native selected summary acquisition and read contention", () => {
         if (property === "readWorld") return world;
         if (property === "readPositionSegment") return () => {
           const segment = target.readPositionSegment();
+          /** A captured segment counts once even when its summary contains several member selectors. */
+          let queried = false;
           return { ...segment,
             /** A supported selector keeps returning real signed rows while publication prevents a stable fence. */
             queryPositions: async (selector: Parameters<typeof segment.queryPositions>[0]) => {
+              if (!queried) {
+                queried = true;
+                attempts += 1;
+              }
               const rows = await segment.queryPositions(selector);
               await publish();
               return decline ? undefined : rows;
@@ -542,12 +567,15 @@ describe("native selected summary acquisition and read contention", () => {
           /** Interleave only the requested topology method and keep every other capability intact. */
           get(segment, method, segmentReceiver) {
             if (kind === "parent" && method === "parentNodeId") return async (nodeId: string) => {
+              attempts += 1;
               const value = await segment.parentNodeId(nodeId); await publish(); return value;
             };
             if (kind === "children" && method === "childNodeIds") return async (nodeId: string) => {
+              attempts += 1;
               const value = await segment.childNodeIds(nodeId); await publish(); return value;
             };
             if (kind === "ancestry" && method === "ancestry") return async (nodeId: string) => {
+              attempts += 1;
               const value = await segment.ancestry(nodeId); await publish(); return value;
             };
             const value = Reflect.get(segment, method, segmentReceiver);
@@ -560,7 +588,12 @@ describe("native selected summary acquisition and read contention", () => {
     });
     await expect(readNativeSummaryFixture(kind, createInventoryOnce({ storage: reader, clock: clockAt(time2) })))
       .rejects.toThrow("could not capture one published revision after 3 attempts");
-    expect(publications).toBeGreaterThanOrEqual(3);
+    expect(attempts).toBe(3);
+    if (kind === "parent" || kind === "children" || kind === "ancestry") {
+      expect(publications).toBe(3);
+    } else {
+      expect(publications).toBeGreaterThanOrEqual(attempts);
+    }
     expect(world).not.toHaveBeenCalled();
   });
 

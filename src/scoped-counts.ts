@@ -110,6 +110,8 @@ export interface InventorySegmentedCountStorageCapability extends InventorySegme
 /** Discover the complete scoped count protocol on an ordinary durable adapter. */
 export function inventoryStorageSupportsSegmentedCounts(storage: InventoryDurableStorage): storage is InventoryDurableStorage & InventorySegmentedCountStorageCapability {
   return inventoryStorageSupportsSegmentedStockPlanning(storage) && inventoryStorageSupportsEventQuery(storage) &&
+    typeof Reflect.get(storage, "readPlacementSegment") === "function" &&
+    typeof Reflect.get(storage, "readPositionSegment") === "function" &&
     typeof Reflect.get(storage, "readSegmentedCountState") === "function" &&
     typeof Reflect.get(storage, "commitSegmentedCountOperation") === "function";
 }

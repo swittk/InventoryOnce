@@ -272,6 +272,7 @@ describe("indexed ordinary reservation lifecycle", () => {
     expect(broadAt(time1 + 1).map(({ reservationId }) => reservationId)).toEqual(["b"]);
     const representatives = broadAt(time1 + 2);
     expect(representatives).toHaveLength(2);
+    for (const { reservationId } of representatives) expect(["b", "c", "e"]).toContain(reservationId);
     expect(new Set(representatives.map(({ reservationId }) => reservationId)).size).toBe(2);
     expect(representatives.every(({ reservationAfter }) => reservationAfter.allocations.length === 0)).toBe(true);
     expect(representatives.map(({ reservationId }) => reservationId)).toEqual(
@@ -404,18 +405,19 @@ describe("indexed ordinary reservation lifecycle", () => {
     const inventory = createInventoryOnce({ catalog: createTabletCatalog(),
       storage: canonical ? canonicalForwardingStorage(storage) : storage,
       clock: { nowEpochMs: () => time3 }, deficitPolicy: InventoryDeficitPolicy.Record });
-    await inventory.stock.receive({ operationId: "older-a", to: loosePosition("a"), amount: stockAmount("3", "piece"), occurredAtEpochMs: time0 });
-    await inventory.stock.receive({ operationId: "newer-b", to: loosePosition("b"), amount: stockAmount("3", "piece"), occurredAtEpochMs: time1 });
+    // The oldest stock sorts after the newer stock, so identity order cannot satisfy FIFO.
+    await inventory.stock.receive({ operationId: "older-b", to: loosePosition("b"), amount: stockAmount("3", "piece"), occurredAtEpochMs: time0 });
+    await inventory.stock.receive({ operationId: "newer-a", to: loosePosition("a"), amount: stockAmount("3", "piece"), occurredAtEpochMs: time1 });
     await inventory.reservations.reserve({ operationId: "reserve", reservationId: "claim", itemRevisionId: "item-a-v2",
       selector: { itemId: "item-a" }, requested: parseQuantity("2", "piece"), createdAtEpochMs: time1 });
-    await inventory.reservations.allocate({ operationId: "bind-b", reservationId: "claim", occurredAtEpochMs: time1,
-      allocations: [{ position: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "b" }, quantity: parseQuantity("2", "piece") }] });
+    await inventory.reservations.allocate({ operationId: "bind-a", reservationId: "claim", occurredAtEpochMs: time1,
+      allocations: [{ position: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "a" }, quantity: parseQuantity("2", "piece") }] });
     const world = canonical ? undefined : vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Policy reallocation materialized the world."));
     try {
       const input = { operationId: "rebind", reservationId: "claim", method: InventoryAllocationMethod.Fifo, occurredAtEpochMs: time2 };
       const rebound = await inventory.reservations.allocateByPolicy(input);
       expect(rebound.reservation.allocations).toEqual([{
-        position: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "a" }, quantity: parseQuantity("2", "piece"),
+        position: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "b" }, quantity: parseQuantity("2", "piece"),
       }]);
       expect(await inventory.reservations.allocateByPolicy(input)).toMatchObject({ receipt: rebound.receipt, replayed: true });
       if (world !== undefined) expect(world).not.toHaveBeenCalled();

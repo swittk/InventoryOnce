@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { planInventoryFungibilityAllocationInContext, type InventoryFungibilityContext } from "../src/fungibility.js";
 import { inventorySerialIdentity } from "../src/model.js";
+import * as inventoryModel from "../src/model.js";
 import { inventoryStockPoolRowsFromProjection } from "../src/picking.js";
 import { inventoryPlacementAncestry } from "../src/placement.js";
 import { createInventoryReservationStockContext } from "../src/reservation-stock.js";
@@ -27,12 +28,14 @@ import {
   inventoryMeasurementVector,
   inventoryStockSelector,
   measuredStockAmount,
+  normalizeInventoryCatalogAdmission,
   packageAmount,
   parseQuantity,
   planInventoryFungibilityAllocation,
   stockAmount,
   unitCode,
   type InventoryItemDefinitionRevision,
+  type InventoryFungibilityPoolDefinitionRevision,
 } from "../src/index.js";
 import {
   createInMemoryInventoryDurableStorage,
@@ -280,6 +283,101 @@ describe("revision-frozen mutual-fungibility catalogue", () => {
     const issue = await inventory.fungibility.issue({ ...scope, operationId: "issue-from-mixed-scale-pool",
       occurredAtEpochMs: time1, requested: parseQuantity("1", "dose-equivalent"), method: InventoryAllocationMethod.Fifo });
     expect(issue.event.stockEffects).toMatchObject([{ position: { lotId: "a" }, measurementsDelta: { primary: { quantity: parseQuantity("-1", "piece") } } }]);
+  });
+
+  it("normalizes disjoint pool admissions with linear member validation work", () => {
+    /** Distinct pool members make repeated validation across pools visible. */
+    const itemRevisions: InventoryItemDefinitionRevision[] = [];
+    /** Each pool refers to two of the retained items and no other pool's members. */
+    const pools: InventoryFungibilityPoolDefinitionRevision[] = [];
+    /** Establish the retained catalogue before measuring admission work. */
+    const activeItemRevisionIds: Record<string, string> = {};
+    /** Explicitly activate each newly appended pool and verify its retained pointer. */
+    const expectedPoolPointers: Record<string, string> = {};
+    for (let index = 0; index < 8; index += 1) {
+      const left = defineScalarInventoryItem({
+        itemId: `pool-${index}-left`, revisionId: `pool-${index}-left-v1`, unit: "piece",
+      });
+      const right = defineScalarInventoryItem({
+        itemId: `pool-${index}-right`, revisionId: `pool-${index}-right-v1`, unit: "piece",
+      });
+      itemRevisions.push(left, right);
+      activeItemRevisionIds[left.itemId] = left.revisionId;
+      activeItemRevisionIds[right.itemId] = right.revisionId;
+      const pool = defineScalarInventoryFungibilityPool({
+        poolId: `pool-${index}`, revisionId: `pool-${index}-v1`, basisUnit: "equivalent",
+        members: [{ item: left }, { item: right, poolQuantity: "2" }],
+      });
+      pools.push(pool);
+      expectedPoolPointers[pool.poolId] = pool.revisionId;
+    }
+    const retained = defineInventoryCatalog({ itemRevisions, activeItemRevisionIds });
+    const context = { ...inventoryCatalogSnapshot(retained), sourceCompositionRevisionIds: {} };
+    // This spy delegates to the real validator and counts supplied item revisions, without changing caller data.
+    const identityChecks = vi.spyOn(inventoryModel, "assertInventoryIdentity");
+    try {
+      const admitted = normalizeInventoryCatalogAdmission({
+        context,
+        extension: { fungibilityRevisions: pools, activeFungibilityRevisionIds: expectedPoolPointers },
+      });
+      expect(admitted.fungibilityRevisions).toEqual(pools);
+      expect(admitted.activeFungibilityRevisionIds).toEqual(expectedPoolPointers);
+      expect(admitted.itemRevisions).toEqual([]);
+
+      /** Count only actual item-definition checks performed during pool admission. */
+      const validatedRevisionIds: string[] = [];
+      for (const [identity, label] of identityChecks.mock.calls) {
+        if (label === "item revisionId") validatedRevisionIds.push(identity);
+      }
+      /** Every declared member must still pass the shared domain validator. */
+      const expectedRevisionIds = new Set<string>();
+      for (const item of itemRevisions) expectedRevisionIds.add(item.revisionId);
+      expect(new Set(validatedRevisionIds)).toEqual(expectedRevisionIds);
+      // Permit another linear pass while rejecting every pool revalidating all sixteen dependencies.
+      expect(validatedRevisionIds.length).toBeGreaterThanOrEqual(itemRevisions.length);
+      expect(validatedRevisionIds.length).toBeLessThanOrEqual(itemRevisions.length * 2);
+    } finally {
+      identityChecks.mockRestore();
+    }
+  });
+
+  it("preserves missing-member, axis, and positive-quantity admission checks for pool subsets", () => {
+    const old = oldBrand();
+    const newer = newBrand();
+    const retained = defineInventoryCatalog({
+      itemRevisions: [old, newer],
+      activeItemRevisionIds: { [old.itemId]: old.revisionId, [newer.itemId]: newer.revisionId },
+    });
+    const pool = defineScalarInventoryFungibilityPool({
+      poolId: "admission-controls", revisionId: "admission-controls-v1", basisUnit: "equivalent",
+      members: [{ item: old }, { item: newer }],
+    });
+    const [first, second] = pool.members;
+    if (first === undefined || second === undefined) throw new Error("Expected two exact pool members.");
+    const context = { ...inventoryCatalogSnapshot(retained), sourceCompositionRevisionIds: {} };
+    const invalidMembers = [
+      {
+        member: { ...first, itemRevisionId: "absent-member-v1" },
+        diagnostic: "references unknown item revision 'absent-member-v1'",
+      },
+      {
+        member: { ...first, measurementAxisId: "absent-axis" },
+        diagnostic: "has no measurement axis 'absent-axis'",
+      },
+      {
+        member: { ...first, memberQuantity: parseQuantity("0", "piece") },
+        diagnostic: "Fungibility member reference quantity must be greater than zero.",
+      },
+    ];
+    for (const { member, diagnostic } of invalidMembers) {
+      expect(() => normalizeInventoryCatalogAdmission({
+        context,
+        extension: {
+          fungibilityRevisions: [{ ...pool, members: [member, second] }],
+          activeFungibilityRevisionIds: { [pool.poolId]: pool.revisionId },
+        },
+      })).toThrow(diagnostic);
+    }
   });
 
   it("retains old pool revisions while active publication advances independently", () => {

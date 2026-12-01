@@ -66,11 +66,11 @@ describe("indexed first-class transfer lifecycle", () => {
       expect(prepared.event.stockEffects).toHaveLength(2);
       const sourceRows = await at("A");
       expect(sourceRows).toHaveLength(2);
-      expect(sourceRows.find(row => row.key.transferId === undefined)?.measurements.primary.quantity.amountMinor).toBe(4);
+      expect(sourceRows.find(row => row.key.transferId === undefined)?.measurements.primary.quantity).toEqual(parseQuantity("4", "piece"));
       expect(sourceRows.find(row => row.key.transferId === "NATIVE-T")).toMatchObject({
         key: { ownerId: "clinic", custodianId: "source-custodian" },
-        measurements: { primary: { quantity: { amountMinor: 6 } } },
       });
+      expect(sourceRows.find(row => row.key.transferId === "NATIVE-T")?.measurements.primary.quantity).toEqual(parseQuantity("6", "piece"));
       const afterPrepare = await storage.readSegmentedStockHead();
       expect(afterPrepare.worldRevision).toBe(before.worldRevision + 1);
       const replayedPrepare = await inventory.transfers.prepare(prepare);
@@ -91,13 +91,17 @@ describe("indexed first-class transfer lifecycle", () => {
       expect(transitRows).toHaveLength(1);
       expect(transitRows[0]).toMatchObject({
         key: { transferId: "NATIVE-T", ownerId: "clinic", custodianId: "carrier" },
-        measurements: { primary: { quantity: { amountMinor: 6 } } },
       });
+      expect(transitRows[0]?.measurements.primary.quantity).toEqual(parseQuantity("6", "piece"));
+      const sourceAfterDispatch = await at("A");
+      expect(sourceAfterDispatch).toHaveLength(1);
+      expect(sourceAfterDispatch[0]?.key.transferId).toBeUndefined();
+      expect(sourceAfterDispatch[0]?.measurements.primary.quantity).toEqual(parseQuantity("4", "piece"));
       expect((await storage.readSegmentedStockHead()).worldRevision).toBe(before.worldRevision + 2);
 
       const received = await inventory.transfers.receive(receive);
       expect(received.transfer.status).toBe(InventoryTransferStatus.Received);
-      expect(received.transfer.lines[0]?.receivedMeasurements.primary.quantity.amountMinor).toBe(6);
+      expect(received.transfer.lines[0]?.receivedMeasurements.primary.quantity).toEqual(parseQuantity("6", "piece"));
       expect(received.event.transferLifecycle?.action).toBe("receive");
       expect(received.event.stockEffects).toHaveLength(2);
       expect(await inventory.transfers.find({ transferId: "NATIVE-T" })).toEqual(received.transfer);
@@ -106,13 +110,13 @@ describe("indexed first-class transfer lifecycle", () => {
       expect(destination).toHaveLength(1);
       expect(destination[0]).toMatchObject({
         key: { ownerId: "clinic", custodianId: "destination-custodian" },
-        measurements: { primary: { quantity: { amountMinor: 6 } } },
       });
+      expect(destination[0]?.measurements.primary.quantity).toEqual(parseQuantity("6", "piece"));
       expect(destination[0]?.key.transferId).toBeUndefined();
       const remaining = await at("A");
       expect(remaining).toHaveLength(1);
       expect(remaining[0]?.key.transferId).toBeUndefined();
-      expect(remaining[0]?.measurements.primary.quantity.amountMinor).toBe(4);
+      expect(remaining[0]?.measurements.primary.quantity).toEqual(parseQuantity("4", "piece"));
       const afterReceive = await storage.readSegmentedStockHead();
       expect(afterReceive.worldRevision).toBe(before.worldRevision + 3);
       expect(afterReceive.recordSequence).toBe(before.recordSequence + 3);

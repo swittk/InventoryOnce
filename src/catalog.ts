@@ -1502,6 +1502,11 @@ export class InventoryCatalog {
     ItemRevisionId,
     InventoryItemDefinitionRevision
   >;
+  /** Retained item revisions indexed once by stable item identity in canonical revision order. */
+  private readonly itemRevisionsByItemId: ReadonlyMap<
+    ItemId,
+    readonly InventoryItemDefinitionRevision[]
+  >;
   /** Active item revision lookup by stable item identity. */
   private readonly activeItemById: ReadonlyMap<
     ItemId,
@@ -1577,6 +1582,15 @@ export class InventoryCatalog {
     this.fungibilityRevisions = args.fungibilityRevisions;
     this.activeFungibilityRevisionIds = args.activeFungibilityRevisionIds;
     this.itemByRevisionId = args.itemByRevisionId;
+    /** Canonical item-wide reads reuse ordered buckets without scanning unrelated revisions. */
+    const itemRevisionsByItemId = new Map<ItemId, InventoryItemDefinitionRevision[]>();
+    for (const item of args.itemRevisions) {
+      const bucket = itemRevisionsByItemId.get(item.itemId);
+      if (bucket === undefined) itemRevisionsByItemId.set(item.itemId, [item]);
+      else bucket.push(item);
+    }
+    for (const revisions of itemRevisionsByItemId.values()) Object.freeze(revisions);
+    this.itemRevisionsByItemId = itemRevisionsByItemId;
     this.activeItemById = args.activeItemById;
     this.packagingByRevisionId = args.packagingByRevisionId;
     /** Canonical package inspection reuses exact buckets instead of rescanning every package. */
@@ -1637,15 +1651,11 @@ export class InventoryCatalog {
     return item;
   }
 
-  /** List every retained immutable form/item revision for one stable item identity. */
+  /** Return the ordered retained revision bucket for one stable item identity. */
   itemRevisionsForItem(
     itemId: ItemId
   ): readonly InventoryItemDefinitionRevision[] {
-    const result = this.itemRevisions.filter(
-      /** Keep only exact revisions belonging to this stable item identity. */
-      (item) => item.itemId === itemId
-    );
-    return Object.freeze(result);
+    return this.itemRevisionsByItemId.get(itemId) ?? Object.freeze([]);
   }
 
   /** Return one exact package definition revision or fail closed. */
@@ -3152,7 +3162,13 @@ export function normalizeInventoryCatalogAdmission({
     retained: context.fungibilityRevisions, appended: extension.fungibilityRevisions ?? [],
     digest: inventoryFungibilityRevisionDigest, label: "fungibility",
   })) {
-    fungibilityRevisions.push(defineInventoryFungibilityPool({ definition, itemRevisions: allItemRevisions }));
+    /** Supply this pool's exact members; missing references and axis/quantity validity remain the normalizer's decision. */
+    const itemDependencies: InventoryItemDefinitionRevision[] = [];
+    for (const member of definition.members) {
+      const item = itemByRevisionId.get(member.itemRevisionId);
+      if (item !== undefined) itemDependencies.push(item);
+    }
+    fungibilityRevisions.push(defineInventoryFungibilityPool({ definition, itemRevisions: itemDependencies }));
   }
   fungibilityRevisions.sort(compareFungibilityRevision);
 

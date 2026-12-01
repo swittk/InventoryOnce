@@ -318,6 +318,8 @@ describe("indexed catalogue declarations", () => {
     expect(await native.readWorld()).toEqual(await canonical.readWorld());
     for (const operationId of ["base", "append", "no-op", "activate"]) {
       const left = await native.readOperation(operationId), right = await canonical.readOperation(operationId);
+      expect(left).toMatchObject({ state: InventoryDurableOperationState.Completed });
+      expect(right).toMatchObject({ state: InventoryDurableOperationState.Completed });
       expect(left?.receipt).toEqual(right?.receipt);
       expect(left?.event).toEqual(right?.event);
       expect(left?.intentFingerprint).toEqual(right?.intentFingerprint);

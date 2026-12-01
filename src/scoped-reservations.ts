@@ -10,13 +10,14 @@ import { commitInventoryOperation, resumeInventoryDurableOperation, assertReserv
 import { assertInventoryEpochMilliseconds, commitInventoryEvent, type InventoryEventDraft } from "./events.js";
 import { createInventoryReservationBookDelta } from "./integrity.js";
 import { inventoryStockPositionIdentity, type InventoryStockPositionKey } from "./model.js";
+import { compareInventoryIdentityText } from "./ordering.js";
 import { InventoryDeficitPolicy } from "./projection.js";
 import { inventoryRecordedDeficitPoolSelector } from "./deficits.js";
 import { inventoryLotAndPlacementUseBy } from "./usability.js";
 import { InventoryOptionalIdentityConstraintKind, normalizeInventoryStockSelector, inventoryStockSelectorIdentity, type InventoryStockSelector } from "./selectors.js";
 import { createInventorySparseRecord, inventorySparseRecordValue, setInventorySparseRecordValue } from "./sparse-record.js";
 import { inventoryReservationStockContext, createInventoryReservationStockContext, type InventoryReservationStockContext } from "./reservation-stock.js";
-import { emptyInventoryReservationBook, inventoryReservationsAt, inspectInventoryReservationFeasibility, type InventoryReservationFeasibilityReport, assertInventoryReservationsFeasible, assertInventoryAffectedReservationsFeasible, InventoryReservationOperationKind, type InventoryReservation, type InventoryReservationBook, type InventoryReservationBookResult, type InventoryReservationOperation } from "./reservations.js";
+import { emptyInventoryReservationBook, inspectInventoryReservationFeasibility, type InventoryReservationFeasibilityReport, assertInventoryReservationsFeasible, assertInventoryAffectedReservationsFeasible, InventoryReservationOperationKind, type InventoryReservation, type InventoryReservationBook, type InventoryReservationBookResult, type InventoryReservationOperation } from "./reservations.js";
 import { inventoryStorageSupportsSegmentedReservations, type InventorySegmentedReservationStorageCapability, type InventorySegmentedReservationState, type CommitInventoryReservationOperationResult, type InventoryReservationPositionQuery } from "./reservation-storage.js";
 import { inventoryStorageSupportsSegmentedMetadata, type InventorySegmentedMetadataStorageCapability } from "./segmented-metadata.js";
 import { createInMemoryInventorySegmentedPositionStore } from "./segmented-state.js";
@@ -86,8 +87,10 @@ export type InventoryReservationDependencyStorage = InventoryDurableStorage & In
 
 /** A coherent complete selected claim component and its exact physical evidence. */
 export interface InventoryReservationDependencies {
-  /** Current selected rows plus latest eligible operations at both authority cuts. */
+  /** Current selected rows and retained lifecycle evidence for reducers and current publication. */
   readonly book: InventoryReservationBook;
+  /** Read authoritative active selected claims at one of the two captured lifecycle cuts. */
+  readonly reservationsAt: (atEpochMs: number) => readonly InventoryReservation[];
   /** Exact signed rows used by both feasibility and policy binding. */
   readonly rows: readonly InventoryScopedStockPosition[];
   /** Shared stock context indexing the captured dependency component. */
@@ -145,10 +148,10 @@ export async function commitInventoryReservationOperation(input: CommitInventory
             const publicationTime = request.reservationAtEpochMs ?? request.atEpochMs;
             return planInventoryReservationBindingInPool({ ...request, catalog: context.catalog,
               selection: resolveAllocationItemAndSelector(context.catalog, request.selector, request.amount, request.itemRevisionId),
-              pool: { positions: rows, reservations: inventoryReservationsAt(book, publicationTime),
+              pool: { positions: rows, reservations: dependencies.reservationsAt(publicationTime),
                 ...(request.atEpochMs >= publicationTime ? {} : {
                   stockAtPublicationEpochMs: publicationTime,
-                  reservationsAtOccurrence: inventoryReservationsAt(book, request.atEpochMs),
+                  reservationsAtOccurrence: dependencies.reservationsAt(request.atEpochMs),
                 }),
               },
             });
@@ -272,6 +275,11 @@ export interface InventoryReservationPoolScope {
 export async function readInventoryReservationDependencies(input: ReadInventoryReservationDependenciesInput): Promise<InventoryReservationDependencies> {
   const { storage } = input;
   const book = emptyInventoryReservationBook();
+  /** Empty selected evidence at either cut remains authoritative even when another cut finds a claim. */
+  const cuts = input.atEpochMs === input.recordedAtEpochMs ? [input.atEpochMs] : [input.atEpochMs, input.recordedAtEpochMs];
+  /** Lifecycle sequences are compared only within one authoritative selected cut. */
+  const operationsByCut = new Map<number, Map<string, InventoryReservationOperation>>();
+  for (const cut of cuts) operationsByCut.set(cut, new Map());
   /** Each exact current row is read once even when many physical dependencies reach it. */
   const currentClaimIds = new Set<string>();
   /** Each immutable active lifecycle scope contributes dependencies once. */
@@ -409,7 +417,12 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
     if (state.operation !== undefined) setInventorySparseRecordValue(book.operations, state.operation.operationId, state.operation);
   }
   /** Add the latest eligible operation at an authority cut and follow its true scope once. */
-  async function retainActiveOperation(operation: InventoryReservationOperation): Promise<void> {
+  async function retainActiveOperation(operation: InventoryReservationOperation, atEpochMs: number): Promise<void> {
+    const selected = operationsByCut.get(atEpochMs);
+    if (selected === undefined) throw new Error("Reservation dependency operation is outside the captured lifecycle cuts.");
+    const previous = selected.get(operation.reservationId);
+    if (previous === undefined || previous.lifecycleSequence < operation.lifecycleSequence) selected.set(operation.reservationId, operation);
+    // The union retains recovery metadata only; historical absence belongs to the separate cut maps.
     setInventorySparseRecordValue(book.operations, operation.operationId, operation);
     if (input.activeOperations !== undefined) {
       // An explicit report already owns every active row at its one requested cut.
@@ -431,7 +444,7 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
   if (input.state.reservation !== undefined) await addClaimScope(input.state.reservation);
   if (input.selector !== undefined && input.itemRevisionId !== undefined) await addScope(input.selector, input.itemRevisionId);
   for (const scope of input.additionalScopes ?? []) await addScope(scope.selector, scope.itemRevisionId);
-  for (const operation of input.activeOperations ?? []) await retainActiveOperation(operation);
+  for (const operation of input.activeOperations ?? []) await retainActiveOperation(operation, input.atEpochMs);
   let nextScope = 0;
   while (nextScope < scopes.length || frontier.size > 0) {
     while (nextScope < scopes.length) {
@@ -470,10 +483,9 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
     const positions = [...frontier.values()];
     for (const identity of frontier.keys()) queried.add(identity);
     frontier.clear();
-    const cuts = input.atEpochMs === input.recordedAtEpochMs ? [input.atEpochMs] : [input.atEpochMs, input.recordedAtEpochMs];
     for (const atEpochMs of cuts) {
       const selected = await storage.querySegmentedReservations({ positions, atEpochMs });
-      for (const operation of selected.operations) await retainActiveOperation(operation);
+      for (const operation of selected.operations) await retainActiveOperation(operation, atEpochMs);
     }
   }
   await input.context.catalogForKeys([...catalogKeys.values()]);
@@ -484,7 +496,18 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
     /** Read the cutoff captured for this exact position. */
     effectiveUseByEpochMs: (position) => expiry.get(inventoryStockPositionIdentity(position)),
   });
-  return { book, rows: selectedRows, stock };
+  return { book, rows: selectedRows, stock,
+    /** Resolve one captured cut directly; a partial lifecycle union cannot reconstruct another time. */
+    reservationsAt: (atEpochMs) => {
+      const selected = operationsByCut.get(atEpochMs);
+      if (selected === undefined) throw new Error("Reservation dependency read is outside the captured lifecycle cuts.");
+      const reservations: InventoryReservation[] = [];
+      for (const operation of selected.values()) reservations.push(operation.reservationAfter);
+      reservations.sort(/** Match canonical reservation identity ordering. */
+        (left, right) => compareInventoryIdentityText(left.reservationId, right.reservationId));
+      return reservations;
+    },
+  };
 }
 
 /** Inputs for an explicitly global claim report with selected physical dependencies. */
@@ -555,13 +578,20 @@ export async function readInventoryScopedGlobalAvailability(input: ReadInventory
         });
         if (!inventoryPublicationHeadsMatch(context.head, await storage.readSegmentedStockHead())) continue;
         const activeReservations = active.operations.map(/** The interval index already selected the latest eligible active row at this cut. */ (operation) => operation.reservationAfter);
+        /** Group captured rows once, retaining their order within each requested revision. */
+        const rowsByRevision = new Map<string, InventoryScopedStockPosition[]>();
+        for (const row of dependencies.rows) {
+          const revisionId = row.position.key.itemRevisionId;
+          let revisionRows = rowsByRevision.get(revisionId);
+          if (revisionRows === undefined) { revisionRows = []; rowsByRevision.set(revisionId, revisionRows); }
+          revisionRows.push(row);
+        }
         return { selector, atEpochMs,
           revisions: revisionIds.map(/** Build this revision's availability from its captured signed pool. */ (revisionId) => {
             const poolSelector = inventoryRecordedDeficitPoolSelector(selector, revisionId);
             const signedRows: InventoryScopedStockPosition[] = [];
             const positions = [];
-            for (const row of dependencies.rows) {
-              if (row.position.key.itemRevisionId !== revisionId) continue;
+            for (const row of rowsByRevision.get(revisionId) ?? []) {
               if (inventoryScopedStockMatches(row.position.key, poolSelector, row.ancestry)) signedRows.push(row);
               if (inventoryScopedStockMatches(row.position.key, selector, row.ancestry)) positions.push(row.position);
             }

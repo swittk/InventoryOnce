@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createInventoryOnce, InventoryEventKind, negateInventoryMeasurements, packageAmount, parseQuantity, stockAmount } from "../src/index.js";
+import { createInventoryOnce, InventoryEventKind, negateInventoryMeasurements, packageAmount, parseQuantity, scalarInventoryMeasurements, stockAmount } from "../src/index.js";
 import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
 import { createTabletCatalog, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
@@ -37,6 +37,10 @@ describe("indexed placement subtree contents", () => {
     expect(claim?.allocations).toHaveLength(1);
     const outsideSelector = { itemId: "item-a", placementNodeIds: ["ELSEWHERE"] };
     const outside = await configured.read.positions(outsideSelector);
+    expect(outside).toEqual([{
+      key: { ...loosePosition("ELSEWHERE", { ownerId: "outside-owner", custodianId: "outside-custodian", lotId: "OUTSIDE" }), itemRevisionId: "item-a-v2" },
+      measurements: scalarInventoryMeasurements("pieces", parseQuantity("7", "piece")),
+    }]);
     const scrapSelector = { itemId: "item-a", placementNodeIds: ["SCRAP"] };
     const scrapRows = await configured.read.positions(scrapSelector);
     const before = storage.readSegmentedStockHead();
@@ -184,6 +188,10 @@ describe("indexed placement subtree contents", () => {
     await configured.placement.move({ operationId: "race-child", occurredAtEpochMs: time0, nodeId: "CHILD", into: "TRAY" });
     const outsideSelector = { itemId: "item-a", placementNodeIds: ["OUTSIDE"] };
     const outside = await configured.read.positions(outsideSelector);
+    expect(outside).toEqual([{
+      key: { ...loosePosition("OUTSIDE"), itemRevisionId: "item-a-v2" },
+      measurements: scalarInventoryMeasurements("pieces", parseQuantity("4", "piece")),
+    }]);
     const before = storage.readSegmentedStockHead();
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Contended subtree read the complete world."));
     const catalogue = vi.spyOn(storage, "queryInventoryCatalogRecords").mockImplementation(() => { throw new Error("Contended subtree enumerated catalogue definitions."); });

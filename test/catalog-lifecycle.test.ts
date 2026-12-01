@@ -467,9 +467,10 @@ it.each([false, true])("fences an implicit first-revision activation after a com
   const readWorld = canonical ? undefined : vi.spyOn(backing, "readWorld").mockImplementation(() => {
     throw new Error("Scalar catalogue race read the complete world.");
   });
-  /** Freeze the losing declaration before the real durable compare-and-swap. */
+  /** Release the losing declaration after the peer wins the durable compare-and-swap. */
   let release = (): void => {};
   const gate = new Promise<void>((resolve) => { release = resolve; });
+  /** Signal that the losing operation reached the publication fence before starting its peer. */
   let entered = (): void => {};
   const atPublication = new Promise<void>((resolve) => { entered = resolve; });
   /** Only the stale first attempt waits; the peer publication proceeds normally. */
@@ -536,11 +537,13 @@ it.each([false, true])("fences an implicit first-revision activation after a com
 it.each([false, true])("allows an explicit first-revision activation to rebase after a competing publication (canonical=%s)", async (canonical) => {
   const backing = createInMemoryInventoryDurableStorage();
   const storage = canonical ? canonicalForwardingStorage(backing) : backing;
-  /** Stop only the first authored activation before its durable publication fence. */
+  /** Release the first authored activation after the peer crosses its publication fence. */
   let release = (): void => {};
   const gate = new Promise<void>((resolve) => { release = resolve; });
+  /** Signal that the losing operation reached the publication fence before starting its peer. */
   let entered = (): void => {};
   const atPublication = new Promise<void>((resolve) => { entered = resolve; });
+  /** Hold only the first authored attempt; its peer and later retry proceed normally. */
   let held = false;
   if (canonical) {
     const begin = storage.begin.bind(storage);

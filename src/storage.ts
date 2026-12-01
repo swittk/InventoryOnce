@@ -2306,7 +2306,7 @@ export class InMemoryInventoryDurableStorage
         this.eventJournal.append(appendEvent);
       }
       this.world = publishedWorld;
-      this.refreshPlacementMetadata(publishedWorld);
+      this.refreshPlacementMetadata(publishedWorld, baseWorld);
       if (this.catalogStore.root() !== publishedWorld.catalogCommitment) this.catalogStore = new InMemoryInventoryKeyedCatalogStore({ snapshot: publishedWorld.catalog, catalogRoot: publishedWorld.catalogCommitment });
       const publishedReservation = plan.reservationDelta === undefined ? undefined :
         inventorySparseRecordValue(publishedWorld.reservations.operations, plan.reservationDelta.operation.operationId);
@@ -2908,11 +2908,19 @@ export class InMemoryInventoryDurableStorage
     return true;
   }
 
-  /** Initialize exact metadata indexes from an explicitly materialized canonical world. */
-  private refreshPlacementMetadata(world: InventoryWorldState): void {
-    this.placementNodeRows = cloneInventorySparseRecord(world.projection.placementNodes);
-    this.placementNodeRootEventIds = cloneInventorySparseRecord(world.projection.placementNodeRootEventIdByNodeId);
-    this.embodimentNodeIds = cloneInventorySparseRecord(world.projection.placementNodeIdByEmbodiedSerialIdentity);
+  /** Initialize canonical metadata indexes, retaining records unchanged from the accepted publication base. */
+  private refreshPlacementMetadata(world: InventoryWorldState, baseWorld?: InventoryWorldState): void {
+    const projection = world.projection;
+    const previous = baseWorld?.projection;
+    if (projection.placementNodes !== previous?.placementNodes) {
+      this.placementNodeRows = cloneInventorySparseRecord(projection.placementNodes);
+    }
+    if (projection.placementNodeRootEventIdByNodeId !== previous?.placementNodeRootEventIdByNodeId) {
+      this.placementNodeRootEventIds = cloneInventorySparseRecord(projection.placementNodeRootEventIdByNodeId);
+    }
+    if (projection.placementNodeIdByEmbodiedSerialIdentity !== previous?.placementNodeIdByEmbodiedSerialIdentity) {
+      this.embodimentNodeIds = cloneInventorySparseRecord(projection.placementNodeIdByEmbodiedSerialIdentity);
+    }
   }
 
   /** Publish only the frozen changed metadata/ownership/binding rows with stock and topology. */

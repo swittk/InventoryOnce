@@ -361,15 +361,14 @@ export async function readInventoryCatalogClosure(input: ReadInventoryCatalogClo
   return state.retained;
 }
 
-/** Extend one captured-root closure only after earlier calls have completed their dependency reads. */
+/** Extend one captured-root closure only after the earlier call has completed or rejected. */
 export function extendInventoryCatalogClosure(
   input: ReadInventoryCatalogClosureInput,
   state: InventoryCatalogClosureState,
 ): Promise<void> {
-  state.pendingExtension = state.pendingExtension.then(
-    /** Shared visitation cannot make a pending dependency appear ready to an overlapping consumer. */
-    () => loadInventoryCatalogClosure(input, state)
-  );
+  /** An earlier read failure stays on that caller's promise without blocking this separate request. */
+  const loadNext = (): Promise<void> => loadInventoryCatalogClosure(input, state);
+  state.pendingExtension = state.pendingExtension.then(loadNext, loadNext);
   return state.pendingExtension;
 }
 
@@ -386,8 +385,8 @@ async function loadInventoryCatalogClosure({
   const proposedByKey = new Map<string, InventoryCatalogDeclaredContent>();
   /** Page results and exact reads share one cache, including accepted absence. */
   const retained = state.retained;
-  /** Outgoing dependencies of each exact identity are visited once. */
-  const visited = state.visited;
+  /** Publish these newly visited identities only after every dependency in this extension succeeds. */
+  const visited = new Set<string>();
   /** The next exact dependency frontier preserves deterministic declaration order. */
   const pending = new Map<string, InventoryCatalogKey>();
   /** Presence-only requests are promoted if an actual dependency needs the same row. */
@@ -397,7 +396,7 @@ async function loadInventoryCatalogClosure({
   const enqueue = (key: InventoryCatalogKey): void => {
     const identity = inventoryCatalogKeyIdentity(key);
     presenceOnly.delete(identity);
-    if (!visited.has(identity)) pending.set(identity, { kind: key.kind, id: key.id });
+    if (!state.visited.has(identity) && !visited.has(identity)) pending.set(identity, { kind: key.kind, id: key.id });
   };
 
   for (const key of presenceKeys) {
@@ -442,6 +441,7 @@ async function loadInventoryCatalogClosure({
       if (effective !== undefined) enqueueInventoryCatalogDependencies(effective, enqueue);
     }
   }
+  for (const identity of visited) state.visited.add(identity);
 }
 
 /** Admit an extension through captured-root exact reads and the shared catalogue semantic owners. */

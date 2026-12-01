@@ -81,6 +81,7 @@ export function inventoryReservationIndexClauses(input: QueryInventorySegmentedR
       ["owner", position.ownerId], ["custodian", position.custodianId], ["authority", position.dispositionAuthorityId],
     ];
     for (const [dimension, value] of values) {
+      // Recorded debt shares backing across lots, packages and owners, but placement and whereabouts remain distinct.
       if (deficitPool && dimension !== "placement" && dimension !== "whereabouts") continue;
       groups.push({
         keys: value === undefined
@@ -123,7 +124,7 @@ export function inventoryReservationMatchesQuery(
     if (reservation.itemRevisionId !== position.itemRevisionId) continue;
     if (reservation.allocations.length > 0) {
       const identity = inventoryStockPositionIdentity(position);
-      if (input.selection === InventoryReservationQuerySelection.ExactAllocations && allocationPositions !== undefined) {
+      if ((!deficitPool || input.selection === InventoryReservationQuerySelection.ExactAllocations) && allocationPositions !== undefined) {
         if (allocationPositions.has(identity)) return true;
         continue;
       }

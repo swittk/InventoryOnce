@@ -189,7 +189,11 @@ export function packageAmount(
   };
 }
 
-/** Resolve one normalized primary/package unit to exact measured or package identity. */
+/**
+ * Resolve one normalized primary/package unit to exact measured or package identity.
+ * Prepared lookups must include the PackagingByItemRevision index for the selected
+ * item revision when resolving a package unit; exact definition keys alone are insufficient.
+ */
 export function inventoryAmountFromUnit({
   catalog,
   itemId,

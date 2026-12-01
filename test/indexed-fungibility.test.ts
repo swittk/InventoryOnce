@@ -20,6 +20,88 @@ function definitions() {
 }
 
 describe("scoped fungibility dependency capture", () => {
+  it("keeps each historical claim cut separate after a later rebind and release", async () => {
+    const catalog = definitions();
+    const backing = createInMemoryInventoryDurableStorage();
+    /** Publish real lifecycle facts in chronological order before reopening historical previews. */
+    let now = time0;
+    const inventory = createInventoryOnce({ catalog, storage: backing, clock: { nowEpochMs: () => now } });
+    await inventory.stock.receiveMany({ operationId: "cut-stock", occurredAtEpochMs: now, lines: [
+      { to: { itemId: "first", placementNodeId: "A" }, amount: stockAmount("1", "piece") },
+      { to: { itemId: "first", placementNodeId: "B" }, amount: stockAmount("1", "piece") },
+    ] });
+    now = time1;
+    await inventory.reservations.reserve({ operationId: "cut-reserve", reservationId: "cut-claim", itemRevisionId: "first-v1",
+      createdAtEpochMs: now, selector: { itemId: "first", placementNodeIds: ["A", "B"] }, requested: parseQuantity("1", "piece") });
+    /** Bind through the public owner so each cut has a conformant immutable lifecycle operation. */
+    const bind = (placementNodeId: string, operationId: string) => inventory.reservations.allocate({
+      operationId, reservationId: "cut-claim", occurredAtEpochMs: now,
+      allocations: [{ position: { itemId: "first", itemRevisionId: "first-v1", placementNodeId }, quantity: parseQuantity("1", "piece") }],
+    });
+    await bind("A", "cut-bind-A");
+    now = time2;
+    await bind("B", "cut-bind-B");
+    now = time3;
+    await inventory.reservations.release({ operationId: "cut-release", reservationId: "cut-claim", occurredAtEpochMs: now });
+    /** The temporal index correctly proves absence at A after the rebind, even before the release. */
+    const atPosition = (placementNodeId: string, atEpochMs: number) => backing.querySegmentedReservations({
+      positions: [{ position: { itemId: "first", itemRevisionId: "first-v1", placementNodeId }, ancestry: [placementNodeId] }], atEpochMs,
+    }).operations.map((operation) => operation.operationId);
+    expect(atPosition("A", time1)).toEqual(["cut-bind-A"]);
+    expect(atPosition("A", time2)).toEqual([]);
+    expect(atPosition("B", time2)).toEqual(["cut-bind-B"]);
+    expect(atPosition("B", time3)).toEqual([]);
+    const world = await backing.readWorld();
+    const reopened = createInventoryOnce({ storage: backing, clock: { nowEpochMs: () => now } });
+    const readWorld = vi.spyOn(backing, "readWorld").mockRejectedValue(new Error("Historical claim cuts requested the world."));
+    for (const [placementNodeId, atEpochMs, reservationAtEpochMs, shortfall] of [
+      ["A", time1, time1, "1"], ["A", time1, time2, "0"],
+      ["B", time1, time2, "1"], ["B", time1, time1, "0"],
+      ["A", time2, time1, "1"], ["A", time3, time3, "0"],
+    ] as const) {
+      const request = { fungibilityRevisionId: "pool-v1", requested: parseQuantity("1", "equivalent"),
+        method: InventoryAllocationMethod.Fifo, scope: { placementNodeIds: [placementNodeId] }, atEpochMs, reservationAtEpochMs };
+      const expected = planInventoryFungibilityAllocation({ catalog, world, ...request });
+      expect(expected.shortfall).toEqual(parseQuantity(shortfall, "equivalent"));
+      expect(await reopened.fungibility.plan(request)).toEqual(expected);
+    }
+    expect(readWorld).not.toHaveBeenCalled();
+  });
+
+  it("retains revision-wide broad presence without adding unrelated claims to the selected pool", async () => {
+    const catalog = definitions();
+    const backing = createInMemoryInventoryDurableStorage();
+    let now = time0;
+    const inventory = createInventoryOnce({ catalog, storage: backing, clock: { nowEpochMs: () => now } });
+    await inventory.stock.receiveMany({ operationId: "broad-stock", occurredAtEpochMs: now, lines: [
+      { to: { itemId: "first", placementNodeId: "A" }, amount: stockAmount("1", "piece") },
+      { to: { itemId: "first", placementNodeId: "B" }, amount: stockAmount("1", "piece") },
+    ] });
+    now = time1;
+    await inventory.reservations.reserve({ operationId: "broad-reserve", reservationId: "broad-B", itemRevisionId: "first-v1",
+      selector: { itemId: "first", placementNodeIds: ["B"] }, requested: parseQuantity("1", "piece"), createdAtEpochMs: now });
+    now = time2;
+    await inventory.reservations.release({ operationId: "broad-release", reservationId: "broad-B", occurredAtEpochMs: now });
+    const world = await backing.readWorld();
+    const readPool = backing.readSegmentedStockPool.bind(backing);
+    const pools = vi.spyOn(backing, "readSegmentedStockPool").mockImplementation((input) => {
+      const pool = readPool(input);
+      for (const row of pool.positions) expect(row.position.key.placementNodeId).toBe("A");
+      return pool;
+    });
+    const readWorld = vi.spyOn(backing, "readWorld").mockRejectedValue(new Error("Broad diagnostic requested the world."));
+    const reopened = createInventoryOnce({ storage: backing, clock: clockAt(time3) });
+    for (const [reservationAtEpochMs, present] of [[time1, true], [time2, false], [time3, false]] as const) {
+      const request = { fungibilityRevisionId: "pool-v1", requested: parseQuantity("1", "equivalent"),
+        method: InventoryAllocationMethod.Fifo, scope: { placementNodeIds: ["A"] }, atEpochMs: time3, reservationAtEpochMs };
+      const expected = planInventoryFungibilityAllocation({ catalog, world, ...request });
+      expect(expected.unallocatedReservationsPresent).toBe(present);
+      expect(expected.shortfall).toEqual(parseQuantity("0", "equivalent"));
+      expect(await reopened.fungibility.plan(request)).toEqual(expected);
+    }
+    expect(pools).toHaveBeenCalled();
+    expect(readWorld).not.toHaveBeenCalled();
+  });
   it("preserves complete local claim competition without reading unrelated warehouse pools or a world", async () => {
     const catalog = definitions();
     const backing = createInMemoryInventoryDurableStorage();

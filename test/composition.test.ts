@@ -1037,6 +1037,22 @@ describe("composition amount discriminator admission", () => {
 });
 
 describe("indexed composition preview and opening", () => {
+  it.each([false, true])("freezes explicit output placement assertion presence (present=%s)", async (assertNode) => {
+    const fixture = ocpCatalog();
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({ catalog: fixture.catalog, storage, clock: clockAt(time3) });
+    const from = { itemId: fixture.oldPackItem.itemId, placementNodeId: "store", lotId: "SOURCE", packagingRevisionId: fixture.oldPack.revisionId };
+    await inventory.stock.receive({ operationId: "node-assertion-seed", occurredAtEpochMs: time0,
+      to: from, amount: packageAmount(1, fixture.oldPack.revisionId), lot: { expiresAtEpochMs: time3 } });
+    const command = { operationId: "open-node-assertion", occurredAtEpochMs: time1, from, packageCount: 1,
+      outputPlacements: { "active-a": assertNode ? { placementNode: {} } : {} } };
+    const first = await inventory.compositions.open(command);
+    const head = storage.readSegmentedStockHead();
+    expect(await inventory.compositions.open(command)).toEqual({ ...first, replayed: true });
+    await expect(inventory.compositions.open({ ...command,
+      outputPlacements: { "active-a": assertNode ? {} : { placementNode: {} } } })).rejects.toThrow("changed intent");
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+  });
   it.each([false, true])("freezes whether an explicit output lot was asserted (lot present=%s)", async (assertLot) => {
     const fixture = ocpCatalog();
     const composition = fixture.catalog.compositionRevision("brand-x-composition-v1");
@@ -1104,7 +1120,10 @@ describe("indexed composition preview and opening", () => {
       { position: { itemId: "placebo-a", itemRevisionId: "placebo-a-v1", placementNodeId: "room", lotId: "PACK-LOT" }, quantity: parseQuantity("7", "tablet") },
     ]);
     expect(preview.event.lotDefinitions).toHaveLength(2);
-    expect(preview.event.lotDefinitions?.every((lot) => lot.expiresAtEpochMs === time3 && lot.manufacturedAtEpochMs === time0)).toBe(true);
+    expect(preview.event.lotDefinitions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ itemId: "active-a", lotId: "PACK-LOT", expiresAtEpochMs: time3, manufacturedAtEpochMs: time0 }),
+      expect.objectContaining({ itemId: "placebo-a", lotId: "PACK-LOT", expiresAtEpochMs: time3, manufacturedAtEpochMs: time0 }),
+    ]));
     expect(await storage.readOperation("open-pack")).toBeUndefined();
     expect(storage.readSegmentedStockHead()).toEqual(before);
     const result = await inventory.compositions.open(command);

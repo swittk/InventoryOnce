@@ -1531,6 +1531,7 @@ it("moves an embodied node with move metadata and no configured catalogue", asyn
     /** Audit metadata belongs to this move; it does not redefine the retained node. */
     metadata: { reason: "relocation" } };
   const moved = await inventory.placement.move(command);
+  expect((await storage.readOperation(command.operationId))?.event?.metadata).toEqual(command.metadata);
   expect((await inventory.placement.move(command)).receipt).toEqual(moved.receipt);
   expect(storage.readPlacementSegment().parentNodeId("metadata-node")).toBe("room");
   expect((await inventory.read.positions({ itemId: "item-a", serialIds: ["metadata-node"] }))[0]?.key.placementNodeId).toBe("room");

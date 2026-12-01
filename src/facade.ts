@@ -2250,13 +2250,13 @@ function commitInventoryPhysicalCommand(input: CommitInventoryPhysicalCommandInp
   });
 }
 
-/** Normalize only physical declaration order; active pointers and current stock never enter retry intent. */
+/** Normalize physical declarations through their shared value owners without consulting active pointers or stock. */
 function inventoryPhysicalCommandLineFingerprint(line: InventoryPhysicalCommandLine): string {
   const lot = line.lot;
   const node = line.placementNode;
   return inventoryIntentFingerprint([
     line.role, policyDeficitPositionFingerprint(line.position), line.itemRevisionId ?? null,
-    line.amount === undefined ? null : inventoryAmountFingerprint(line.amount), line.toPlacementNodeId?.trim() ?? null,
+    line.amount === undefined ? null : inventoryParsedAmountIntent(line.amount), line.toPlacementNodeId?.trim() ?? null,
     lot === undefined ? null : [lot.manufacturedAtEpochMs ?? null, lot.expiresAtEpochMs ?? null, inventoryMetadataFingerprint(lot.metadata)],
     node === undefined ? null : [node.category ?? null, node.acceptsPlacement ?? null,
       node.embodiedBy?.itemId ?? null, node.embodiedBy?.serialId ?? null, inventoryMetadataFingerprint(node.identifiers),
@@ -3145,7 +3145,7 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
     return commitInventoryPhysicalCommand({
       owner: this.owner, kind: "place", header: input,
       lines: [{ ...input, position: input.from, role: "from" }],
-      extraIntent: [input.into],
+      extraIntent: [input.into.trim()],
       /** Resolve this public verb through its existing pure builder. */
       buildEvent: (catalog) => createInventoryPlaceEvent({ ...input, catalog }),
     });
@@ -3337,7 +3337,7 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
     return commitInventoryPhysicalCommand({
       owner: this.owner, kind: "individualize", header: input,
       lines: [{ ...input, position: input.from, role: "from", ...(input.asPlacementNode === undefined ? {} : { placementNode: input.asPlacementNode }) }],
-      extraIntent: [input.serialId, input.asPlacementNode?.nodeId ?? null],
+      extraIntent: [input.serialId, input.asPlacementNode === undefined ? null : input.asPlacementNode.nodeId ?? input.serialId],
       catalogKeys: input.asPlacementNode === undefined ? [] : [{ kind: InventoryCatalogRecordKind.ActiveItem, id: input.from.itemId }],
       /** Existing serial and embodiment semantics determine the exact event. */
       buildEvent: (catalog) => createInventoryIndividualizeEvent({ ...input, catalog }),
@@ -7027,7 +7027,7 @@ function inventoryReplacementAuthoredValue(
 }
 
 /** Preserve exact decimal parsing and independent-axis normalization without resolving an active revision. */
-function inventoryReplacementAmountIntent(amount: InventoryAmount): string {
+function inventoryParsedAmountIntent(amount: InventoryAmount): string {
   const normalized = normalizeFacadeAmount(amount);
   const independent = normalized.independent.map(
     /** Parse each authored decimal with the same exact quantity owner as event construction. */
@@ -7149,7 +7149,7 @@ class InventoryOnceReplacementPlansImplementation
     input: InventoryOnceOpeningReplacementInput
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "opening", InventoryEventKind.Opening, { ...input, to: policyDeficitPositionFingerprint(input.to), amount: inventoryReplacementAmountIntent(input.amount) },
+      "opening", InventoryEventKind.Opening, { ...input, to: policyDeficitPositionFingerprint(input.to), amount: inventoryParsedAmountIntent(input.amount) },
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryOpeningEvent({
         ...input,
@@ -7164,7 +7164,7 @@ class InventoryOnceReplacementPlansImplementation
     input: Omit<InventoryOnceReceiveInput, "operationId">
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "receive", InventoryEventKind.Receipt, { ...input, to: policyDeficitPositionFingerprint(input.to), amount: inventoryReplacementAmountIntent(input.amount) },
+      "receive", InventoryEventKind.Receipt, { ...input, to: policyDeficitPositionFingerprint(input.to), amount: inventoryParsedAmountIntent(input.amount) },
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryReceiptEvent({
         ...input,
@@ -7179,7 +7179,7 @@ class InventoryOnceReplacementPlansImplementation
     input: Omit<InventoryOnceIssueInput, "operationId">
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "issue", InventoryEventKind.Issue, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryReplacementAmountIntent(input.amount) },
+      "issue", InventoryEventKind.Issue, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryParsedAmountIntent(input.amount) },
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryIssueEvent({
         ...input,
@@ -7194,7 +7194,7 @@ class InventoryOnceReplacementPlansImplementation
     input: Omit<InventoryOnceTransferInput, "operationId">
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "transfer", InventoryEventKind.Transfer, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryReplacementAmountIntent(input.amount) },
+      "transfer", InventoryEventKind.Transfer, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryParsedAmountIntent(input.amount) },
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryTransferEvent({
         ...input,
@@ -7209,7 +7209,7 @@ class InventoryOnceReplacementPlansImplementation
     input: Omit<InventoryOnceDetachInput, "operationId">
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "detach", InventoryEventKind.Reclassification, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryReplacementAmountIntent(input.amount) },
+      "detach", InventoryEventKind.Reclassification, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryParsedAmountIntent(input.amount) },
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryDetachEvent({
         ...input,
@@ -7227,7 +7227,7 @@ class InventoryOnceReplacementPlansImplementation
     input: Omit<InventoryOncePlaceInput, "operationId">
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "place", InventoryEventKind.Reclassification, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryReplacementAmountIntent(input.amount) },
+      "place", InventoryEventKind.Reclassification, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryParsedAmountIntent(input.amount) },
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryPlaceEvent({
         ...input,
@@ -7242,7 +7242,7 @@ class InventoryOnceReplacementPlansImplementation
     input: Omit<InventoryOnceMarkMissingInput, "operationId">
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "markMissing", InventoryEventKind.Reclassification, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryReplacementAmountIntent(input.amount) },
+      "markMissing", InventoryEventKind.Reclassification, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryParsedAmountIntent(input.amount) },
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryMarkMissingEvent({
         ...input,
@@ -7372,7 +7372,7 @@ class InventoryOnceReplacementPlansImplementation
     input: Omit<InventoryOnceIndividualizeInput, "operationId">
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "individualize", InventoryEventKind.Reclassification, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryReplacementAmountIntent(input.amount) },
+      "individualize", InventoryEventKind.Reclassification, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryParsedAmountIntent(input.amount) },
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryIndividualizeEvent({
         ...input,
@@ -7387,7 +7387,7 @@ class InventoryOnceReplacementPlansImplementation
     input: Omit<InventoryOnceDeindividualizeInput, "operationId">
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "deindividualize", InventoryEventKind.Reclassification, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryReplacementAmountIntent(input.amount) },
+      "deindividualize", InventoryEventKind.Reclassification, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryParsedAmountIntent(input.amount) },
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryDeindividualizeEvent({
         ...input,
@@ -7404,8 +7404,8 @@ class InventoryOnceReplacementPlansImplementation
     return this.createPlan(
       "reclassifyMany", InventoryEventKind.Reclassification, {
         ...input,
-        consume: input.consume.map(/** Preserve consumption order and normalize exact amounts. */ (line) => ({ ...line, from: policyDeficitPositionFingerprint(line.from), amount: inventoryReplacementAmountIntent(line.amount) })),
-        produce: input.produce.map(/** Preserve production order and normalize exact amounts. */ (line) => ({ ...line, to: policyDeficitPositionFingerprint(line.to), amount: inventoryReplacementAmountIntent(line.amount) })),
+        consume: input.consume.map(/** Preserve consumption order and normalize exact amounts. */ (line) => ({ ...line, from: policyDeficitPositionFingerprint(line.from), amount: inventoryParsedAmountIntent(line.amount) })),
+        produce: input.produce.map(/** Preserve production order and normalize exact amounts. */ (line) => ({ ...line, to: policyDeficitPositionFingerprint(line.to), amount: inventoryParsedAmountIntent(line.amount) })),
       },
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryReclassificationManyEvent({
@@ -7476,8 +7476,8 @@ class InventoryOnceReplacementPlansImplementation
     return this.createPlan(
       "transform", InventoryEventKind.Transformation, {
         ...input,
-        consume: input.consume.map(/** Preserve consumption order and normalize exact amounts. */ (line) => ({ ...line, position: policyDeficitPositionFingerprint(line.position), amount: inventoryReplacementAmountIntent(line.amount) })),
-        produce: input.produce.map(/** Preserve production order and normalize exact amounts. */ (line) => ({ ...line, position: policyDeficitPositionFingerprint(line.position), amount: inventoryReplacementAmountIntent(line.amount) })),
+        consume: input.consume.map(/** Preserve consumption order and normalize exact amounts. */ (line) => ({ ...line, position: policyDeficitPositionFingerprint(line.position), amount: inventoryParsedAmountIntent(line.amount) })),
+        produce: input.produce.map(/** Preserve production order and normalize exact amounts. */ (line) => ({ ...line, position: policyDeficitPositionFingerprint(line.position), amount: inventoryParsedAmountIntent(line.amount) })),
       },
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryTransformationEvent({
@@ -7493,7 +7493,7 @@ class InventoryOnceReplacementPlansImplementation
     input: Omit<InventoryOnceScrapInput, "operationId">
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "scrap", InventoryEventKind.Scrap, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryReplacementAmountIntent(input.amount) },
+      "scrap", InventoryEventKind.Scrap, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryParsedAmountIntent(input.amount) },
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryScrapEvent({
         ...input,
@@ -7636,7 +7636,7 @@ class InventoryOnceReplacementPlansImplementation
     to: InventoryStockPositionInput
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "reclassification", InventoryEventKind.Reclassification, { ...input, from: policyDeficitPositionFingerprint(input.from), to: policyDeficitPositionFingerprint(to), amount: inventoryReplacementAmountIntent(input.amount) },
+      "reclassification", InventoryEventKind.Reclassification, { ...input, from: policyDeficitPositionFingerprint(input.from), to: policyDeficitPositionFingerprint(to), amount: inventoryParsedAmountIntent(input.amount) },
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryReclassificationEvent({
         ...input,

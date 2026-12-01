@@ -403,6 +403,8 @@ export interface InventoryFungibilityContext {
   readonly stock: InventoryReservationStockContext;
   /** Resolve full captured claims only when a member needs them, at the supplied lifecycle authority time. */
   readonly reservationsAt: (atEpochMs: number) => readonly InventoryReservation[];
+  /** Revision-wide broad presence at the captured claim cut when quantitative evidence is scoped. */
+  readonly hasUnallocatedReservations?: (itemRevisionId: string) => boolean;
   /** Captured retirement, destination-policy, and use-by metadata for every selected before/after path. */
   readonly placementNodes: Readonly<Record<string, InventoryProjectedPlacementNodeDefinition>>;
   /** Exact captured direct parent for each selected carrier and ancestor; undefined means unplaced. */
@@ -658,7 +660,8 @@ function planInventoryFungibilityAllocationWithHolds({
       expiredStockWasExcluded || deficitAdjusted.expiredStockWasExcluded;
     unallocatedReservationsPresent =
       unallocatedReservationsPresent ||
-      candidateResult.unallocatedReservationsPresent;
+      candidateResult.unallocatedReservationsPresent ||
+      context.hasUnallocatedReservations?.(member.itemRevisionId) === true;
     selectedIndependentHold ||= candidateResult.selectedIndependentHold;
     memberStock.push({ member, candidates: deficitAdjusted.candidates });
     // Convert each eligible row separately. The sum is needed only by the common-basis allocator.

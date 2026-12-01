@@ -13,8 +13,8 @@ import { compareInventoryIdentityText } from "./ordering.js";
 import { inventoryAllocationPoolSelector } from "./picking.js";
 import type { InventoryDeficitPolicy, InventoryProjectedPlacementNodeDefinition } from "./projection.js";
 import { createInventoryReservationStockContext } from "./reservation-stock.js";
-import { inventoryStorageSupportsSegmentedReservations, type InventoryReservationPositionQuery, type InventorySegmentedReservationStorageCapability } from "./reservation-storage.js";
-import { inventoryReservationsAt, type InventoryReservationBook } from "./reservations.js";
+import { InventoryReservationQuerySelection, inventoryStorageSupportsSegmentedReservations, type InventoryReservationPositionQuery, type InventorySegmentedReservationStorageCapability } from "./reservation-storage.js";
+import type { InventoryReservation, InventoryReservationBook } from "./reservations.js";
 import { inventoryPublicationHeadsMatch, prepareInventoryScopedCatalog, type InventoryScopedCatalogContext } from "./scoped-catalog-context.js";
 import { readInventoryReservationDependencies, type InventoryReservationPoolScope } from "./scoped-reservations.js";
 import { inventoryStorageSupportsSegmentedMetadata, type InventorySegmentedMetadataStorageCapability } from "./segmented-metadata.js";
@@ -64,6 +64,15 @@ export async function readInventoryScopedFungibilityContext(input: ReadInventory
   }
   const first = await readInventoryReservationDependencies({ storage, context: catalogContext, state: {},
     atEpochMs: input.atEpochMs, recordedAtEpochMs, needsStock: true, additionalScopes: initialScopes });
+  /** Additional carrier dependencies must merge authoritative claim views at the same cut. */
+  const claimCaptures = [first];
+  /** Broad presence is revision-wide diagnostic evidence, separate from quantitative competition. */
+  const broadReservationRevisions = new Set<string>();
+  for (const revisionId of memberSelectors.keys()) {
+    const broad = await storage.querySegmentedReservations({ selection: InventoryReservationQuerySelection.BroadRepresentatives,
+      itemRevisionId: revisionId, atEpochMs: recordedAtEpochMs });
+    if (broad.operations.length > 0) broadReservationRevisions.add(revisionId);
+  }
   const placement = await storage.readPlacementSegment();
   const positions = await storage.readPositionSegment();
   /** Read each accepted direct-to-root path once, without loading sibling topology. */
@@ -180,6 +189,7 @@ export async function readInventoryScopedFungibilityContext(input: ReadInventory
       atEpochMs: input.atEpochMs, recordedAtEpochMs, needsStock: true, initialQueries: additionalQueries });
     for (const row of extra.rows) rows.set(inventoryStockPositionIdentity(row.position.key), row);
     mergeReservationDependencies(book, extra.book);
+    claimCaptures.push(extra);
   }
   for (const row of rows.values()) await capturePosition(row.position.key);
   for (const reservation of Object.values(book.reservations)) {
@@ -222,8 +232,17 @@ export async function readInventoryScopedFungibilityContext(input: ReadInventory
       memberPools.set(identity, selected);
       return selected;
     },
-    /** Resolve the retained complete component at the requested lifecycle authority cut. */
-    reservationsAt: (atEpochMs) => inventoryReservationsAt(book, atEpochMs),
+    /** Merge only same-cut selected claims; current recovery rows cannot fill historical absence. */
+    reservationsAt: (atEpochMs) => {
+      const selected = new Map<string, InventoryReservation>();
+      for (const capture of claimCaptures) {
+        for (const reservation of capture.reservationsAt(atEpochMs)) selected.set(reservation.reservationId, reservation);
+      }
+      return [...selected.values()].sort(/** Keep the shared planner's canonical claim order. */
+        (left, right) => compareInventoryIdentityText(left.reservationId, right.reservationId));
+    },
+    /** Report bounded revision-wide presence without adding unrelated claims to feasibility. */
+    hasUnallocatedReservations: (revisionId) => broadReservationRevisions.has(revisionId),
     placementNodes: nodes,
     /** Every selected node and ancestor has an accepted parent fact. */
     parentNodeId: (nodeId) => parents.get(nodeId),
