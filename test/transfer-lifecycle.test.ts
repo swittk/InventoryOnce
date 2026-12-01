@@ -29,6 +29,7 @@ import {
 } from "./formal-implementation-abstraction.js";
 import {
   clockAt,
+  canonicalForwardingStorage,
   createTabletCatalog,
   createTestInventory,
   loosePosition,
@@ -173,6 +174,37 @@ describe("first-class physical transfer lifecycle", () => {
       expect(rows.map(({ measurements }) => measurements.primary.quantity)).toEqual([parseQuantity("1", "piece")]);
     }
     expect(await inventory.read.reservationFeasibility()).toEqual(before);
+  });
+
+  it.each([false, true])("prepares only when its pre-event claim component remains feasible (canonical=%s)", async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, createTabletCatalog(), clockAt(time3));
+    for (const node of ["short", "claimed", "free"]) {
+      await inventory.stock.receive({ operationId: "seed-" + node, occurredAtEpochMs: time0, to: loosePosition(node), amount: stockAmount("1", "piece") });
+    }
+    for (const node of ["short", "claimed"]) {
+      await inventory.reservations.reserve({
+        operationId: "reserve-" + node, reservationId: "hold-" + node, itemRevisionId: "item-a-v2",
+        selector: inventoryStockSelector("item-a", { placementNodeIds: [node] }),
+        requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+      });
+    }
+    await inventory.stock.issue({ operationId: "physical-shortage", occurredAtEpochMs: time2, from: loosePosition("short"), amount: stockAmount("1", "piece") });
+    const shortage = await inventory.read.reservationFeasibility();
+    const prepared = await inventory.transfers.prepare({
+      operationId: "prepare-free", occurredAtEpochMs: time2, transferId: "free-transfer",
+      transitPlacementNodeId: "transit", destinationPlacementNodeId: "destination",
+      lines: [{ lineId: "free-line", from: loosePosition("free"), amount: stockAmount("1", "piece") }],
+    });
+    expect(prepared.transfer.status).toBe(InventoryTransferStatus.Prepared);
+    expect(await inventory.read.reservationFeasibility()).toEqual(shortage);
+    const beforeRejected = await inventory.read.world();
+    await expect(inventory.transfers.prepare({
+      operationId: "prepare-claimed", occurredAtEpochMs: time2, transferId: "claimed-transfer",
+      transitPlacementNodeId: "transit", destinationPlacementNodeId: "destination",
+      lines: [{ lineId: "claimed-line", from: loosePosition("claimed"), amount: stockAmount("1", "piece") }],
+    })).rejects.toThrow(/cannot all be fulfilled/);
+    expect(await inventory.read.world()).toEqual(beforeRejected);
   });
 
   it("never manufactures prepared stock through Record-mode deficits", async () => {

@@ -23,6 +23,7 @@ import {
   assertInventoryEpochMilliseconds,
   commitInventoryEvent,
   InventoryEventKind,
+  InventoryTransferLifecycleAction,
   type InventoryCommittedEvent,
   type InventoryEventDraft,
 } from "./events.js";
@@ -33,6 +34,7 @@ import {
 import {
   assertInventoryReservationsFeasible,
   assertInventoryAffectedReservationsFeasible,
+  inventoryReservationCompetitionBookForPositions,
   inspectWorkingInventoryReservationFeasibility,
   InventoryReservationFeasibilityStatus,
   InventoryReservationOperationKind,
@@ -398,7 +400,16 @@ function createDurableOperationPlan({
     // Physical-only recording leaves retained claims and their derived shortages intact.
     // A physical event can remove the very resource that connected surviving claims.
     // Keep its pre-event competition proof; do not rediscover membership from depleted stock.
-    if (reservationDelta === undefined || committedEvent !== undefined) {
+    if (reservationDelta === undefined && committedEvent?.transferLifecycle?.action === InventoryTransferLifecycleAction.Prepare) {
+      // Preparation partitions available stock; its original component must remain fully feasible.
+      const competition = inventoryReservationCompetitionBookForPositions({
+        catalog, projection: world.projection, book: world.reservations, atEpochMs: recordedAtEpochMs,
+        positions: committedEvent.transferLifecycle.lines.map(
+          /** Retain the physical sources before preparation removes their available capacity. */
+          (line) => line.sourcePosition),
+      });
+      assertInventoryReservationsFeasible({ catalog, projection, book: competition, atEpochMs: recordedAtEpochMs });
+    } else if (reservationDelta === undefined || committedEvent !== undefined) {
       assertInventoryReservationsFeasible({ catalog, projection, book: reservations, atEpochMs: recordedAtEpochMs });
     } else {
       const previousReservation = inventorySparseRecordValue(world.reservations.reservations, reservationDelta.reservation.reservationId);

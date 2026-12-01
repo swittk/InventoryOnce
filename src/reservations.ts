@@ -377,24 +377,53 @@ export function assertInventoryAffectedReservationsFeasible(input: InventoryAffe
   assertInventoryReservationsFeasible({ ...input, book: inventoryReservationCompetitionBook(input) });
 }
 
+/** Exact pre-event resources whose complete claim competition component must remain feasible. */
+export interface InventoryPhysicalReservationCompetitionInput extends AssertInventoryReservationsFeasibleInput {
+  /** Physical source identities captured before their available stock can disappear. */
+  readonly positions: readonly InventoryStockPositionKey[];
+}
+
+/** Retain the complete pre-event claim component of a protected physical partition. */
+export function inventoryReservationCompetitionBookForPositions(input: InventoryPhysicalReservationCompetitionInput): InventoryReservationBook {
+  return reservationCompetitionBookFromSeeds(input);
+}
+
 /** Retain all transitively competing claims, including shared recorded-deficit backing dependencies. */
 export function inventoryReservationCompetitionBook(input: InventoryAffectedReservationsInput): InventoryReservationBook {
+  return reservationCompetitionBookFromSeeds(input);
+}
+
+/** Claim changes and physical source resources seed the same capacity graph. */
+interface InventoryReservationCompetitionSeedsInput extends AssertInventoryReservationsFeasibleInput {
+  /** Changed claim identity, when admission changes one logical claim. */
+  readonly reservationId?: string;
+  /** Prior scope keeps dependencies removed by refinement in the admission component. */
+  readonly previousReservation?: InventoryReservation;
+  /** Exact pre-event resources affected by physical preparation. */
+  readonly positions?: readonly InventoryStockPositionKey[];
+}
+
+/** Follow the shared resource graph from explicit claim or pre-event physical seeds. */
+function reservationCompetitionBookFromSeeds(input: InventoryReservationCompetitionSeedsInput): InventoryReservationBook {
   const projection = inventoryReservationStockContext(input.projection);
-  const changed = inventorySparseRecordValue(input.book.reservations, input.reservationId);
+  const changed = input.reservationId === undefined ? undefined : inventorySparseRecordValue(input.book.reservations, input.reservationId);
+  /** Only retained revisions touched by this admission can connect its claim graph. */
+  const revisionIds = new Set<string>();
+  if (changed !== undefined) revisionIds.add(changed.itemRevisionId);
+  if (input.previousReservation !== undefined) revisionIds.add(input.previousReservation.itemRevisionId);
+  for (const position of input.positions ?? []) revisionIds.add(position.itemRevisionId);
   /** Claims connected by a physical capacity or shared negative direct-placement pool. */
   const claims = new Map<string, InventoryReservation>();
   for (const claim of inventoryReservationsAt(input.book, input.atEpochMs)) {
     if (inventoryReservationIsActiveAt(claim, input.atEpochMs) &&
-        (claim.itemRevisionId === changed?.itemRevisionId || claim.itemRevisionId === input.previousReservation?.itemRevisionId)) {
+        revisionIds.has(claim.itemRevisionId)) {
       claims.set(claim.reservationId, claim);
     }
   }
   if (changed !== undefined) claims.set(changed.reservationId, changed);
   /** Only negative pools couple otherwise distinct positive lot/package capacities. */
   const debtPools = new Set<string>();
-  const revisionIds = new Set([changed?.itemRevisionId, input.previousReservation?.itemRevisionId]);
   for (const revisionId of revisionIds) {
-    if (revisionId === undefined) continue;
     for (const identity of projection.positionIdsByItemRevisionId[revisionId] ?? []) {
       const position = projection.positions[identity]!;
       if (position.key.transferId === undefined && position.key.placementNodeId !== undefined && position.measurements.primary.quantity.amountMinor < 0) {
@@ -445,8 +474,23 @@ export function inventoryReservationCompetitionBook(input: InventoryAffectedRese
   };
   for (const claim of claims.values()) addClaimResources(claim);
   if (input.previousReservation !== undefined) addClaimResources(input.previousReservation);
-  const selected = new Set([input.reservationId]);
-  const pending = [input.reservationId];
+  /** Selected claims retain the pre-event graph even after a source row is depleted. */
+  const selected = new Set<string>();
+  /** Each selected claim's capacity edges are traversed at most once. */
+  const pending: string[] = [];
+  if (input.reservationId !== undefined) { selected.add(input.reservationId); pending.push(input.reservationId); }
+  for (const position of input.positions ?? []) {
+    const resources = ["position:" + inventoryStockPositionIdentity(position)];
+    if (position.transferId === undefined && position.placementNodeId !== undefined) {
+      const pool = JSON.stringify([position.itemRevisionId, position.placementNodeId]);
+      if (debtPools.has(pool)) resources.push("debt:" + pool);
+    }
+    for (const resource of resources) {
+      for (const owner of claimsByResource.get(resource) ?? []) {
+        if (!selected.has(owner)) { selected.add(owner); pending.push(owner); }
+      }
+    }
+  }
   for (const id of pending) {
     for (const resource of resourcesByClaim.get(id) ?? []) {
       const owners = claimsByResource.get(resource);

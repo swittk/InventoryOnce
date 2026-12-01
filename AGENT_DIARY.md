@@ -2841,3 +2841,10 @@ Canonical operations now resolve definitions from the accepted published world b
 Removed the obsolete empty-transformation digest branch and replaced recursive collection normalization with explicit postorder traversal. The page-size contract now states a positive safe integer; conforming adapters do not gain redundant runtime guards. Shared staged-stock eligibility and journal cursor comments clarify their existing meaning, and repair assertions include final live-head revision and sequence.
 
 Supported regressions reproduced catalogue-authority, replay, repeated lookup and deep-collection failures before correction. Both TypeScript checks, 139 focused cases across nine files and the build pass this development checkpoint. A local identical 16-item batch probe reduced exact catalogue key reads from 560 to 48; repeated package-bucket queries now use the constructor index. Full integrated qualification remains pending. The continuing capability audit is addressing ordinary reservation, count, preview and exact-identity paths that still materialize more state than their result requires.
+
+
+## 2026-12-01 — Preserve local competition during transfer preparation
+
+Transfer preparation now uses the complete reservation competition component selected from its physical source rows before the event. The shared capacity graph handles logical claim changes and physical seeds; unrelated shortages remain reportable without vetoing a disjoint preparation. Preparation still requires full post-event feasibility and cannot borrow consumption's non-worsening exception. The indexed dependency reader also accepts prospective ancestry so carrier moves retain claims newly affected at their destination.
+
+Source types and 44 transfer/reservation cases pass, including canonical and reference preparation controls for unrelated shortage and depletion of the last claimed source. Native transfer publication and full integrated qualification remain in progress.
