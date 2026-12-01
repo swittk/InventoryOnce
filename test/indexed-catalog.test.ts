@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   InventoryAllocationMethod, InventoryDeficitPolicy, defineInventoryCatalog, createInventoryOnce, defineScalarInventoryItem, defineScalarInventoryPackaging, inventoryCatalogFromSnapshot,
-  publishInventoryCatalogExtension, publishInventoryCatalogIfChanged, stockAmount,
+  publishInventoryCatalogExtension, publishInventoryCatalogIfChanged, parseQuantity, stockAmount,
 } from "../src/index.js";
 import {
   createInMemoryInventoryDurableStorage, InMemoryInventoryDurableStorage,
@@ -440,6 +440,20 @@ it.each(["single", "batch"] as const)("decodes a %s policy winner from its retai
   const winner = winners[0];
   expect(winner?.replayed).toBe(false);
   expect(result).toEqual({ ...winner, replayed: true });
+  if (mode === "batch") {
+    /** Independent requested/available arithmetic must not share the winner/replay result decoder. */
+    expect(result).toMatchObject({ allocations: [{
+      requestId: "take",
+      lines: [{
+        position: { itemId: "policy-replay", itemRevisionId: "policy-replay-v2", placementNodeId: "store" },
+        amount: stockAmount("2", "piece"), allocatedPrimary: parseQuantity("2", "piece"),
+      }],
+      deficit: {
+        position: { itemId: "policy-replay", itemRevisionId: "policy-replay-v2", placementNodeId: "store" },
+        amount: stockAmount("1", "piece"), primary: parseQuantity("1", "piece"),
+      },
+    }] });
+  }
   expect(result.replayed).toBe(true);
   expect(result.event.stockEffects.length).toBeGreaterThan(0);
   expect(result.event.stockEffects.every((effect) => effect.position.itemRevisionId === "policy-replay-v2")).toBe(true);

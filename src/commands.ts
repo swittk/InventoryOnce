@@ -1,7 +1,7 @@
 import type { InventoryCatalogDelta } from "./keyed-catalog-contract.js";
 import type { InventoryCatalog } from "./catalog.js";
 import type { InventoryCatalogLookup } from "./catalog-lookup.js";
-import { findCommandItem } from "./stock-amount-rules.js";
+import { inventoryPositionWithAmountPackaging, findCommandItem } from "./stock-amount-rules.js";
 import {
   packageAmount,
   resolveInventoryAmount,
@@ -2392,29 +2392,9 @@ function positionWithAmountPackaging(
   itemRevisionId: string
 ): InventoryStockPositionKey {
   assertCommandPositionIsNotTransferBound(rawPosition);
-  if (amount.packaging === undefined) {
-    if (rawPosition.packagingRevisionId !== undefined) {
-      throw new Error(
-        "Movement from intact packaged stock must use packageAmount with that exact revision."
-      );
-    }
-    return normalizeInventoryStockPositionKey({
-      ...rawPosition,
-      itemRevisionId,
-    });
-  }
-  if (
-    rawPosition.packagingRevisionId !== undefined &&
-    rawPosition.packagingRevisionId !== amount.packaging.revisionId
-  ) {
-    throw new Error(
-      "Stock position packaging revision differs from package amount."
-    );
-  }
   return normalizeInventoryStockPositionKey({
-    ...rawPosition,
+    ...inventoryPositionWithAmountPackaging(rawPosition, amount.packaging?.revisionId),
     itemRevisionId,
-    packagingRevisionId: amount.packaging.revisionId,
   });
 }
 

@@ -39,8 +39,21 @@ async function revisionFixture(canonical = false, storage = createInMemoryInvent
 }
 
 /** Stable source-to-target intent shared by exact scoped fixtures. */
-const request = { itemId: "subject", fromRevisionId: "subject-v1", toRevisionId: "subject-v2",
-  conversion: { sourceAmount: "10", targetAmount: "1" } };
+const request = {
+  /** Item identity preserved when its physical stock changes revision. */
+  itemId: "subject",
+  /** Frozen source definition measures the selected stock in pieces. */
+  fromRevisionId: "subject-v1",
+  /** Published target definition measures the converted stock in boxes. */
+  toRevisionId: "subject-v2",
+  /** Ten source-revision pieces are exactly equivalent to one target-revision box. */
+  conversion: {
+    /** Quantity in the primary unit of fromRevisionId. */
+    sourceAmount: "10",
+    /** Equivalent quantity in the primary unit of toRevisionId. */
+    targetAmount: "1",
+  },
+};
 
 describe("indexed revision transition", () => {
   it.each([false, true])("protects source claims at an earlier durable cut after a later recorded release (canonical=%s)", async (canonical) => {
@@ -213,9 +226,14 @@ describe("indexed revision transition", () => {
       to: { itemId: "unrelated", placementNodeId: "carrier" }, amount: stockAmount("2", "piece") });
     await inventory.catalog.publish({ operationId: "publish-target", occurredAtEpochMs: time2 });
     const cargo = storage.readPositionSegment().positionsByPlacement("carrier");
-    const placement = storage.readPlacementSegment();
+    /** Read the current published placement generation on every call, including after transition. */
+    const readPlacement = storage.readPlacementSegment.bind(storage);
     const children = vi.fn(() => { throw new Error("Unrelated child enumeration"); });
-    vi.spyOn(storage, "readPlacementSegment").mockReturnValue({ ...placement, childNodeIds: children });
+    vi.spyOn(storage, "readPlacementSegment").mockImplementation(() => ({
+      ...readPlacement(),
+      /** Keep the enumeration trap while forwarding parent reads to the current generation. */
+      childNodeIds: children,
+    }));
     const readWorld = vi.spyOn(storage, "readWorld").mockImplementation(() => { throw new Error("Unexpected world read"); });
     const plan = await inventory.stock.planRevisionTransition({ ...request, conversion: { sourceAmount: "1", targetAmount: "1" } });
     expect(plan.applicable).toBe(true);

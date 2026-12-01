@@ -529,7 +529,9 @@ export function dryRunInventoryMigration({
   }
   assertInventoryCatalogRetainsSnapshot(catalog, targetWorld.catalog);
   const catalogSnapshot = inventoryCatalogSnapshot(catalog);
-  const catalogCommitment = inventoryCatalogRootFromSnapshot(catalogSnapshot);
+  /** Stock-only migration keeps the already published catalogue commitment chain. */
+  const catalogCommitment = catalogSnapshot.digest === targetWorld.catalog.digest
+    ? targetWorld.catalogCommitment : inventoryCatalogRootFromSnapshot(catalogSnapshot);
   /** Reviewed result starts at the same single publication cut used by durable apply. */
   let world: InventoryWorldState = {
     ...targetWorld,
@@ -946,7 +948,9 @@ function createDurableInventoryMigrationPlan(
   let world = baseWorld;
   assertInventoryCatalogRetainsSnapshot(catalog, world.catalog);
   const catalogSnapshot = inventoryCatalogSnapshot(catalog);
-  const catalogCommitment = inventoryCatalogRootFromSnapshot(catalogSnapshot);
+  /** Stock-only migration keeps the already published catalogue commitment chain. */
+  const catalogCommitment = catalogSnapshot.digest === baseWorld.catalog.digest
+    ? baseWorld.catalogCommitment : inventoryCatalogRootFromSnapshot(catalogSnapshot);
   /** Complete committed event batch retained for restart repair. */
   const committedEvents: InventoryCommittedEvent[] = [];
   for (const event of plan.events) {

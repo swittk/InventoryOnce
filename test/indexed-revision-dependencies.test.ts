@@ -23,6 +23,7 @@ function orderedDependencies(dependencies: InventoryRevisionDependencies): Inven
 describe("indexed current revision dependencies", () => {
   it.each([false, true])("keeps exact current lifecycle rows and bootstraps their retained state (canonical=%s)", async (canonical) => {
     const backing = createInMemoryInventoryDurableStorage();
+    /** Advance recording time past expiry without changing earlier occurrence times or explicitly expiring the Active row. */
     let now = time0;
     const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing,
       undefined, { nowEpochMs: () => now });
@@ -206,6 +207,13 @@ describe("indexed current revision dependencies", () => {
       });
       expect(storage.readSegmentedTransfer("T-repair")?.status)
         .toBe(timing === "before" ? InventoryTransferStatus.Prepared : InventoryTransferStatus.Released);
+      /** Free and transfer-tagged stock must agree with the same publication cut before repair. */
+      const sourceRows = storage.readPositionSegment().positionsByPlacement("source");
+      expect(sourceRows).toHaveLength(timing === "before" ? 2 : 1);
+      expect(sourceRows.find((row) => row.key.transferId === undefined)?.measurements.primary.quantity)
+        .toEqual(parseQuantity(timing === "before" ? "2" : "4", "piece"));
+      expect(sourceRows.find((row) => row.key.transferId === "T-repair")?.measurements.primary.quantity)
+        .toEqual(timing === "before" ? parseQuantity("2", "piece") : undefined);
       await repairInventoryDurableOperations({ storage });
       expect(storage.readSegmentedRevisionDependencies("item-a-v2").transfers).toEqual([]);
       expect(storage.readSegmentedTransfer("T-repair")?.status).toBe(InventoryTransferStatus.Released);

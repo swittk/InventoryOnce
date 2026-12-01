@@ -19,8 +19,11 @@ export interface InventoryReservationIndexClause {
   readonly positionQuery?: InventoryReservationPositionQuery;
 }
 
+/** Exact immutable item dimensions used to complete wildcard and absent-value posting groups. */
+export type InventoryReservationQualifiedDimensionsForRevision = (itemRevisionId: string) => readonly string[];
+
 /** Build core-owned physical posting keys for one retained active lifecycle row. */
-export function inventoryReservationIndexKeys(reservation: InventoryReservation): readonly string[] {
+export function inventoryReservationIndexKeys(reservation: InventoryReservation, qualifiedDimensionIds: readonly string[]): readonly string[] {
   if (reservation.status !== InventoryReservationStatus.Active) return [];
   const keys = [reservationIndexKey("active"), reservationIndexKey("revision", reservation.itemRevisionId)];
   if (reservation.allocations.length > 0) {
@@ -44,6 +47,18 @@ export function inventoryReservationIndexKeys(reservation: InventoryReservation)
       for (const value of constraint.valueIds ?? []) keys.push(reservationIndexKey("broad", revisionId, dimension, "value", value));
     } else keys.push(reservationIndexKey("broad", revisionId, dimension, constraint.kind));
   }
+  /** Every declared dimension needs an explicit wildcard when this selector leaves it unconstrained. */
+  const qualified = new Map((selector.qualifiedDimensions ?? []).map(
+    /** Resolve the selector's normalized constraint once for each declared dimension. */
+    (constraint) => [constraint.dimensionId, constraint],
+  ));
+  for (const dimensionId of qualifiedDimensionIds) {
+    const constraint = qualified.get(dimensionId);
+    if (constraint === undefined) keys.push(reservationIndexKey("broad", revisionId, "qualified", dimensionId, "any"));
+    else if ((constraint.kind ?? InventoryOptionalIdentityConstraintKind.Allowed) === InventoryOptionalIdentityConstraintKind.Allowed) {
+      for (const value of constraint.valueIds ?? []) keys.push(reservationIndexKey("broad", revisionId, "qualified", dimensionId, "value", value));
+    } else keys.push(reservationIndexKey("broad", revisionId, "qualified", dimensionId, constraint.kind ?? InventoryOptionalIdentityConstraintKind.Allowed));
+  }
   if (selector.withinPlacementNodeIds === undefined) keys.push(reservationIndexKey("broad", revisionId, "within", "any"));
   else for (const root of selector.withinPlacementNodeIds) keys.push(reservationIndexKey("broad", revisionId, "within", "value", root));
   if (selector.whereaboutsStates === undefined) keys.push(reservationIndexKey("broad", revisionId, "whereabouts-state", "any"));
@@ -52,7 +67,7 @@ export function inventoryReservationIndexKeys(reservation: InventoryReservation)
 }
 
 /** Describe indexed candidate intersections; adapters still use the shared exact semantic matcher. */
-export function inventoryReservationIndexClauses(input: QueryInventorySegmentedReservationsInput): readonly InventoryReservationIndexClause[] {
+export function inventoryReservationIndexClauses(input: QueryInventorySegmentedReservationsInput, qualifiedDimensionIdsForRevision: InventoryReservationQualifiedDimensionsForRevision): readonly InventoryReservationIndexClause[] {
   if (input.selection === InventoryReservationQuerySelection.BroadRepresentatives) return [{
     groups: [{ keys: [reservationIndexKey("broad-revision", input.itemRevisionId)] }],
   }];
@@ -69,6 +84,8 @@ export function inventoryReservationIndexClauses(input: QueryInventorySegmentedR
   }];
   /** Exact and broad alternatives retain the originating position for residual matching. */
   const clauses: InventoryReservationIndexClause[] = [];
+  /** Immutable definitions are read once per revision, even when many frontier rows share it. */
+  const dimensionsByRevision = new Map<string, readonly string[]>();
   for (const positionQuery of input.positions) {
     const { position, ancestry, deficitPool } = positionQuery;
     const revisionId = position.itemRevisionId;
@@ -88,6 +105,24 @@ export function inventoryReservationIndexClauses(input: QueryInventorySegmentedR
           ? [reservationIndexKey("broad", revisionId, dimension, "any"), reservationIndexKey("broad", revisionId, dimension, "absent")]
           : [reservationIndexKey("broad", revisionId, dimension, "any"), reservationIndexKey("broad", revisionId, dimension, "present"), reservationIndexKey("broad", revisionId, dimension, "value", value)],
       });
+    }
+    if (!deficitPool) {
+      let dimensionIds = dimensionsByRevision.get(revisionId);
+      if (dimensionIds === undefined) {
+        dimensionIds = qualifiedDimensionIdsForRevision(revisionId);
+        dimensionsByRevision.set(revisionId, dimensionIds);
+      }
+      /** Missing declared dimensions are meaningful absence, not omitted query conditions. */
+      const valuesByDimension = new Map((position.qualifiedDimensions ?? []).map(
+        /** Share each position's exact value across all qualified groups. */
+        (dimension) => [dimension.dimensionId, dimension.valueId],
+      ));
+      for (const dimensionId of dimensionIds) {
+        const value = valuesByDimension.get(dimensionId);
+        groups.push({ keys: value === undefined
+          ? [reservationIndexKey("broad", revisionId, "qualified", dimensionId, "any"), reservationIndexKey("broad", revisionId, "qualified", dimensionId, "absent")]
+          : [reservationIndexKey("broad", revisionId, "qualified", dimensionId, "any"), reservationIndexKey("broad", revisionId, "qualified", dimensionId, "present"), reservationIndexKey("broad", revisionId, "qualified", dimensionId, "value", value)] });
+      }
     }
     groups.push({ keys: [
       reservationIndexKey("broad", revisionId, "within", "any"),
@@ -277,16 +312,30 @@ export class InMemoryInventoryReservationIndex {
   /** Physical selector postings with indexed occurrence/expiry windows. */
   private readonly postings = new Map<string, InventoryReservationIntervalNode>();
 
+  /** Read only the immutable dimensions of the exact revision addressed by a publication or query. */
+  private readonly qualifiedDimensionIdsForRevision: InventoryReservationQualifiedDimensionsForRevision;
+
   /** Build physical/time indexes during explicit snapshot adoption. */
-  constructor(book: InventoryReservationBook) {
+  constructor(book: InventoryReservationBook, qualifiedDimensionIdsForRevision: InventoryReservationQualifiedDimensionsForRevision) {
+    this.qualifiedDimensionIdsForRevision = qualifiedDimensionIdsForRevision;
+    /** Snapshot adoption shares each immutable revision lookup across its retained lifecycle rows. */
+    const dimensionsByRevision = new Map<string, readonly string[]>();
     const operations = Object.values(book.operations).sort(
       /** Durable lifecycle order determines equal-time transition ownership. */
       (left, right) => left.lifecycleSequence - right.lifecycleSequence);
-    for (const operation of operations) this.publish(operation);
+    for (const operation of operations) {
+      const row = operation.reservationAfter;
+      let dimensions = dimensionsByRevision.get(row.itemRevisionId);
+      if (dimensions === undefined && row.status === InventoryReservationStatus.Active && row.allocations.length === 0) {
+        dimensions = qualifiedDimensionIdsForRevision(row.itemRevisionId);
+        dimensionsByRevision.set(row.itemRevisionId, dimensions);
+      }
+      this.publish(operation, dimensions ?? []);
+    }
   }
 
   /** Publish one transition, closing the previous row before indexing the new active interval. */
-  publish(operation: InventoryReservationOperation): void {
+  publish(operation: InventoryReservationOperation, qualifiedDimensionIds?: readonly string[]): void {
     const previous = this.current.get(operation.reservationId);
     if (previous?.operationId === operation.operationId) return;
     if (previous !== undefined) {
@@ -308,7 +357,7 @@ export class InMemoryInventoryReservationIndex {
       operation,
       from: row.lastChangedAtEpochMs,
       until: row.expiresAtEpochMs ?? Infinity,
-      keys: new Set(inventoryReservationIndexKeys(row)),
+      keys: new Set(inventoryReservationIndexKeys(row, row.allocations.length > 0 ? [] : qualifiedDimensionIds ?? this.qualifiedDimensionIdsForRevision(row.itemRevisionId))),
       allocationsByPosition,
     });
   }
@@ -371,7 +420,7 @@ export class InMemoryInventoryReservationIndex {
   private * matchingIntervals(input: QueryInventorySegmentedReservationsInput): Iterable<InventoryReservationInterval> {
     /** A claim may be reached by several selected positions or alternative postings. */
     const seen = new Set<string>();
-    for (const clause of inventoryReservationIndexClauses(input)) {
+    for (const clause of inventoryReservationIndexClauses(input, this.qualifiedDimensionIdsForRevision)) {
       const residualInput = input.selection === InventoryReservationQuerySelection.BroadRepresentatives || clause.positionQuery === undefined
         ? input : { ...input, positions: [clause.positionQuery] };
       let smallest: InventoryReservationIndexKeyGroup | undefined;

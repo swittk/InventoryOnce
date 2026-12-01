@@ -75,14 +75,39 @@ async function transformationPreviewFixture() {
     amount: stockAmount("2", "piece"),
   });
   const definition: InventoryTransformationDefinitionRevision = {
+    /** Stable transformation identity whose active definition is published below. */
     transformationId: "combine",
+    /** Exact immutable definition revision selected by the preview. */
     revisionId: "combine-v1",
+    /** Required input quantities for one execution of this definition. */
     inputs: [
-      { lineId: "a", itemRevisionId: a.revisionId, amount: scalarInventoryMeasurements("pieces", parseQuantity("4", "piece")) },
-      { lineId: "b", itemRevisionId: b.revisionId, amount: scalarInventoryMeasurements("pieces", parseQuantity("4", "piece")) },
+      {
+        /** Identity of the first input line within this definition. */
+        lineId: "a",
+        /** Frozen item revision that gives this input its measurement schema. */
+        itemRevisionId: a.revisionId,
+        /** Exactly four pieces of the first item are required. */
+        amount: scalarInventoryMeasurements("pieces", parseQuantity("4", "piece")),
+      },
+      {
+        /** Distinct identity of the second required input line. */
+        lineId: "b",
+        /** Frozen revision of the second input item. */
+        itemRevisionId: b.revisionId,
+        /** Exactly four pieces of the second item are required. */
+        amount: scalarInventoryMeasurements("pieces", parseQuantity("4", "piece")),
+      },
     ],
+    /** Produced quantities for the same single execution. */
     outputs: [
-      { lineId: "out", itemRevisionId: output.revisionId, amount: scalarInventoryMeasurements("pieces", parseQuantity("1", "piece")) },
+      {
+        /** Stable output-line identity used by the published definition. */
+        lineId: "out",
+        /** Frozen item revision that defines the output's measurement schema. */
+        itemRevisionId: output.revisionId,
+        /** The two inputs produce exactly one piece of this item. */
+        amount: scalarInventoryMeasurements("pieces", parseQuantity("1", "piece")),
+      },
     ],
   };
   await inventory.catalog.extend({

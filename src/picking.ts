@@ -214,7 +214,7 @@ function planInventoryAllocationFromWorld(
     stockAtPublicationEpochMs: reservationAtEpochMs,
     ...(reservationsAtOccurrence === undefined ? {} : { reservationsAtOccurrence }),
   };
-  return planInventoryReservationBindingInPool({ ...input, selection, pool: bindingPool });
+  return planInventoryReservationBindingFromScopedPool({ ...input, selection, pool: bindingPool });
 }
 
 /** Choose one binding from explicit signed stock and complete claim evidence at both authority cuts. */
@@ -233,12 +233,17 @@ export function planInventoryReservationBindingInPool(input: PlanInventoryAlloca
           poolSelector.withinPlacementNodeIds === undefined ? [] : row.ancestry)),
     },
   };
-  const selected = planInventoryAllocationInPool(scoped);
-  if (scoped.pool.reservationsAtOccurrence === undefined || selected.shortfall.amountMinor === 0 ||
+  return planInventoryReservationBindingFromScopedPool(scoped);
+}
+
+/** Apply the common two-cut retry policy to a pool already restricted to this binding's signed scope. */
+function planInventoryReservationBindingFromScopedPool(input: PlanInventoryAllocationInPoolInput): InventoryPolicyAllocationPlan {
+  const selected = planInventoryAllocationInPool(input);
+  if (input.pool.reservationsAtOccurrence === undefined || selected.shortfall.amountMinor === 0 ||
       selected.recordedDeficit.amountMinor === 0) return selected;
   // A complete ordinary pick keeps its order. A short pick may have put the same debt on different eligible lots.
   const shared = planInventoryAllocationInPool({
-    ...scoped, pool: { ...scoped.pool, useExclusiveDeficitBacking: true },
+    ...input, pool: { ...input.pool, useExclusiveDeficitBacking: true },
   });
   return shared.shortfall.amountMinor === 0 ? shared : selected;
 }

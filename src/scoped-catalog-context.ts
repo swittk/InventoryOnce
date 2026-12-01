@@ -52,25 +52,30 @@ export interface InventoryScopedCatalogContext {
   readonly initialCatalog?: InventoryCatalogSnapshot;
 }
 
+/** Configured definitions may establish the first catalogue after eventless receipts advance the world. */
+export function inventoryCatalogBootstrapIsAvailable(catalogRoot: string, recordSequence: number): boolean {
+  return catalogRoot === INVENTORY_EMPTY_CATALOG_ROOT && recordSequence === 0;
+}
+
 /** Resolve requested definitions and dependencies at one head without loading unrelated catalogue rows. */
 export async function prepareInventoryScopedCatalog(input: PrepareInventoryScopedCatalogInput): Promise<InventoryScopedCatalogContext> {
   const { storage } = input;
   if (!inventoryStorageSupportsKeyedCatalog(storage)) {
     // A caller that deliberately binds a complete canonical adapter supplies its real world.
     const world = await storage.readWorld();
-    const catalog = world.revision === 0 && input.configuredCatalog !== undefined ? input.configuredCatalog : inventoryCatalogFromSnapshot(world.catalog);
+    const catalog = inventoryCatalogBootstrapIsAvailable(world.catalogCommitment, world.projection.lastRecordSequence) && input.configuredCatalog !== undefined ? input.configuredCatalog : inventoryCatalogFromSnapshot(world.catalog);
     return {
       catalog,
       /** Keep canonical lookup requests on this captured complete catalogue. */
       catalogForKeys: async () => catalog,
       head: { worldRevision: world.revision, recordSequence: world.projection.lastRecordSequence, catalogRoot: world.catalogCommitment },
-      ...(world.revision === 0 ? { initialCatalog: inventoryCatalogSnapshot(catalog) } : {}),
+      ...(inventoryCatalogBootstrapIsAvailable(world.catalogCommitment, world.projection.lastRecordSequence) ? { initialCatalog: inventoryCatalogSnapshot(catalog) } : {}),
     };
   }
   for (let attempt = 0; attempt < 8; attempt += 1) {
     const head = await storage.readSegmentedStockHead();
     try {
-      if (head.worldRevision === 0 && head.catalogRoot === INVENTORY_EMPTY_CATALOG_ROOT && input.configuredCatalog !== undefined) {
+      if (inventoryCatalogBootstrapIsAvailable(head.catalogRoot, head.recordSequence) && input.configuredCatalog !== undefined) {
         const after = await storage.readSegmentedStockHead();
         if (after.worldRevision !== head.worldRevision || after.catalogRoot !== head.catalogRoot) continue;
         const catalog = input.configuredCatalog;

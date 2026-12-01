@@ -1,3 +1,6 @@
+import { inventoryReservationIndexKeys, inventoryReservationIndexClauses } from "./reservation-index.js";
+import { inventoryPlacementAncestry } from "./placement.js";
+import type { InventoryReservationPositionQuery } from "./reservation-storage.js";
 import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import {
@@ -14,6 +17,7 @@ import {
 
 import {
   applyInventoryRecordedDeficitBurden,
+  inventoryRecordedDeficitPoolSelector,
 } from "./deficits.js";
 import { assertInventoryEpochMilliseconds } from "./events.js";
 import { inventoryMeasurementAt, type InventoryMeasurementVector } from "./measurements.js";
@@ -403,7 +407,33 @@ interface InventoryReservationCompetitionSeedsInput extends AssertInventoryReser
   readonly positions?: readonly InventoryStockPositionKey[];
 }
 
-/** Follow the shared resource graph from explicit claim or pre-event physical seeds. */
+/** One disjoint claim component, joined only by actual eligible stock or negative backing pools. */
+interface ReservationCompetitionComponent {
+  /** Parent component after a capacity joins previously separate claims. */
+  parent?: ReservationCompetitionComponent;
+  /** Number of distinct claim identities used for shallow union trees. */
+  size: number;
+  /** Active claim counts under the existing exact competing-axis group identity. */
+  readonly groups: Map<string, number>;
+  /** Whether a changed claim or pre-event physical resource reaches this component. */
+  seeded: boolean;
+}
+
+/** A current or prior scope fragment sharing one logical claim component. */
+interface ReservationCompetitionScope {
+  /** Real retained claim whose selector and expiry rules govern this fragment. */
+  readonly claim: InventoryReservation;
+  /** Positive posting keys produced by the shared reservation index owner. */
+  readonly keys: ReadonlySet<string>;
+  /** Exact allocation identities, prepared once rather than scanned for every physical row. */
+  readonly allocationPositions: ReadonlySet<string>;
+  /** Exact direct placement pools retained even when an allocated positive row is absent. */
+  readonly allocationPlacementNodes: ReadonlySet<string>;
+  /** Prior and current scope fragments point to the same distinct claim identity. */
+  readonly component: ReservationCompetitionComponent;
+}
+
+/** Follow shared capacity once per physical row, joining only the component reached by the admission seeds. */
 function reservationCompetitionBookFromSeeds(input: InventoryReservationCompetitionSeedsInput): InventoryReservationBook {
   const projection = inventoryReservationStockContext(input.projection);
   const changed = input.reservationId === undefined ? undefined : inventorySparseRecordValue(input.book.reservations, input.reservationId);
@@ -412,93 +442,170 @@ function reservationCompetitionBookFromSeeds(input: InventoryReservationCompetit
   if (changed !== undefined) revisionIds.add(changed.itemRevisionId);
   if (input.previousReservation !== undefined) revisionIds.add(input.previousReservation.itemRevisionId);
   for (const position of input.positions ?? []) revisionIds.add(position.itemRevisionId);
-  /** Claims connected by a physical capacity or shared negative direct-placement pool. */
+  /** Current authority rows supply distinct claim identities and the final selected book. */
   const claims = new Map<string, InventoryReservation>();
   for (const claim of inventoryReservationsAt(input.book, input.atEpochMs)) {
-    if (inventoryReservationIsActiveAt(claim, input.atEpochMs) &&
-        revisionIds.has(claim.itemRevisionId)) {
-      claims.set(claim.reservationId, claim);
-    }
+    if (inventoryReservationIsActiveAt(claim, input.atEpochMs) && revisionIds.has(claim.itemRevisionId)) claims.set(claim.reservationId, claim);
   }
   if (changed !== undefined) claims.set(changed.reservationId, changed);
-  /** Only negative pools couple otherwise distinct positive lot/package capacities. */
-  const debtPools = new Set<string>();
+  /** Prior and current fragments share this identity map and are never counted twice. */
+  const components = new Map<string, ReservationCompetitionComponent>();
+  /** Resolve one claim's component before any resource traversal begins. */
+  function componentFor(id: string): ReservationCompetitionComponent {
+    let component = components.get(id);
+    if (component === undefined) {
+      component = { size: 1, groups: new Map(), seeded: id === input.reservationId };
+      components.set(id, component);
+    }
+    return component;
+  }
+  /** Compress joined paths without materializing per-resource claim adjacency. */
+  function rootOf(component: ReservationCompetitionComponent): ReservationCompetitionComponent {
+    let root = component;
+    while (root.parent !== undefined) root = root.parent;
+    let current = component;
+    while (current.parent !== undefined) {
+      const parent = current.parent;
+      current.parent = root;
+      current = parent;
+    }
+    return root;
+  }
+  /** Reject only a reached component, preserving unrelated large groups for their own admissions. */
+  function checkReachedLimit(component: ReservationCompetitionComponent): void {
+    if (!component.seeded) return;
+    for (const count of component.groups.values()) {
+      if (count > MAXIMUM_RESERVATION_FEASIBILITY_RESERVATIONS) {
+        throw new InventoryReservationFeasibilityLimitError("Reservation feasibility group has too many claims; narrow or partition the scope.");
+      }
+    }
+  }
+  /** Join a real capacity edge and immediately enforce the existing group bound when seeded. */
+  function join(left: ReservationCompetitionComponent, right: ReservationCompetitionComponent): ReservationCompetitionComponent {
+    let first = rootOf(left);
+    let second = rootOf(right);
+    if (first === second) return first;
+    if (first.size < second.size) [first, second] = [second, first];
+    second.parent = first;
+    first.size += second.size;
+    first.seeded ||= second.seeded;
+    for (const [group, count] of second.groups) first.groups.set(group, (first.groups.get(group) ?? 0) + count);
+    checkReachedLimit(first);
+    return first;
+  }
+  /** Use the same grouping as the downstream solver, including exact eligible revision sets and units. */
+  const active = [...claims.values()].filter(
+    /** Expired or terminal current rows contribute prior edges but no active claim to the bound. */
+    (claim) => inventoryReservationIsActiveAt(claim, input.atEpochMs),
+  );
+  for (const [group, rows] of groupReservationsByCompetingAxis(input.catalog, active)) {
+    for (const claim of rows) componentFor(claim.reservationId).groups.set(group, 1);
+  }
+  /** Read declared dimensions once for each exact immutable revision in this calculation. */
+  const dimensionsByRevision = new Map<string, readonly string[]>();
+  /** Shared posting helpers need the complete declared universe, including absent dimensions. */
+  function qualifiedDimensions(revisionId: string): readonly string[] {
+    let ids = dimensionsByRevision.get(revisionId);
+    if (ids === undefined) {
+      ids = input.catalog.itemRevision(revisionId).qualifiedDimensions.map(
+        /** Preserve the immutable declaration's exact dimension identities. */
+        (dimension) => dimension.dimensionId,
+      );
+      dimensionsByRevision.set(revisionId, ids);
+    }
+    return ids;
+  }
+  /** Narrow physical candidate postings refer to scope fragments, never invented lifecycle rows. */
+  const postings = new Map<string, Set<ReservationCompetitionScope>>();
+  /** Ancestry is needed only if an actual broad claim constrains a subtree. */
+  let needsAncestry = false;
+  /** Index a real current or prior fragment under its shared logical claim identity. */
+  function addScope(claim: InventoryReservation): void {
+    const keys = new Set(inventoryReservationIndexKeys(claim, claim.allocations.length > 0 ? [] : qualifiedDimensions(claim.itemRevisionId)));
+    const scope: ReservationCompetitionScope = {
+      claim, keys, component: componentFor(claim.reservationId),
+      allocationPositions: new Set(claim.allocations.map(
+        /** Exact capacity membership is reused for every streamed physical row. */
+        (allocation) => inventoryStockPositionIdentity(allocation.position))),
+      allocationPlacementNodes: new Set(claim.allocations.flatMap(
+        /** A missing positive row does not erase its negative direct-pool dependency. */
+        ({ position }) => position.placementNodeId === undefined ? [] : [position.placementNodeId])),
+    };
+    needsAncestry ||= claim.allocations.length === 0 && claim.selector.withinPlacementNodeIds !== undefined;
+    for (const key of keys) {
+      let bucket = postings.get(key);
+      if (bucket === undefined) { bucket = new Set(); postings.set(key, bucket); }
+      bucket.add(scope);
+    }
+  }
+  for (const claim of claims.values()) addScope(claim);
+  if (input.previousReservation !== undefined) addScope(input.previousReservation);
+  /** Exact pre-event resources remain seeds even if their present stock row has disappeared. */
+  const positionSeeds = new Set((input.positions ?? []).map(inventoryStockPositionIdentity));
+  /** A real negative pool can connect pre-event seeds across nonspatial dimensions. */
+  const poolSeeds = new Set((input.positions ?? []).flatMap(
+    /** Transfer-bound and detached rows do not back ordinary claims. */
+    (position) => position.transferId !== undefined || position.placementNodeId === undefined ? [] : [JSON.stringify([position.itemRevisionId, position.placementNodeId])],
+  ));
+  /** Join the residual-matched owners of one actual capacity or negative backing pool. */
+  function connectResource(query: InventoryReservationPositionQuery, seed: boolean): void {
+    let connected: ReservationCompetitionComponent | undefined;
+    const identity = inventoryStockPositionIdentity(query.position);
+    /** A fragment may occur in several alternative postings but contributes one edge here. */
+    const seen = new Set<ReservationCompetitionScope>();
+    for (const clause of inventoryReservationIndexClauses({ positions: [query], atEpochMs: input.atEpochMs }, qualifiedDimensions)) {
+      let smallest: readonly string[] | undefined;
+      let smallestCount = Infinity;
+      for (const group of clause.groups) {
+        let count = 0;
+        for (const key of group.keys) count += postings.get(key)?.size ?? 0;
+        if (count < smallestCount) { smallest = group.keys; smallestCount = count; }
+      }
+      if (smallest === undefined || smallestCount === 0) continue;
+      for (const key of smallest) for (const scope of postings.get(key) ?? []) {
+        if (seen.has(scope)) continue;
+        seen.add(scope);
+        if (!clause.groups.every(
+          /** Reuse the shared conjunctive index recipe before semantic residual checks. */
+          (group) => group.keys.some(
+            /** Any alternative posting in this group admits the captured scope. */
+            (candidate) => scope.keys.has(candidate)))) continue;
+        const claim = scope.claim;
+        const eligible = query.deficitPool
+          ? claim.allocations.length > 0
+            ? scope.allocationPlacementNodes.has(query.position.placementNodeId ?? "")
+            : inventoryStockPositionMatchesSelector(query.position, inventoryRecordedDeficitPoolSelector(claim.selector, claim.itemRevisionId), projection.placement)
+          : (claim.allocations.length === 0 || scope.allocationPositions.has(identity)) &&
+            reservationPositionEligible(claim, projection, query.position, input.atEpochMs);
+        if (!eligible) continue;
+        const component = rootOf(scope.component);
+        if (seed) { component.seeded = true; checkReachedLimit(component); }
+        connected = connected === undefined ? component : join(connected, component);
+      }
+    }
+  }
+  /** Each negative direct-placement pool contributes its bridge once, independent of its number of deficit rows. */
+  const visitedDebtPools = new Set<string>();
   for (const revisionId of revisionIds) {
     for (const identity of projection.positionIdsByItemRevisionId[revisionId] ?? []) {
-      const position = projection.positions[identity]!;
-      if (position.key.transferId === undefined && position.key.placementNodeId !== undefined && position.measurements.primary.quantity.amountMinor < 0) {
-        debtPools.add(JSON.stringify([revisionId, position.key.placementNodeId]));
+      const position = projection.positions[identity];
+      if (position === undefined || position.key.transferId !== undefined || position.key.placementNodeId === undefined) continue;
+      const quantity = position.measurements.primary.quantity.amountMinor;
+      if (quantity === 0) continue;
+      const ancestry = !needsAncestry ? [] : typeof projection.placement === "function"
+        ? projection.placement(position.key.placementNodeId) : inventoryPlacementAncestry(projection.placement, position.key.placementNodeId);
+      if (quantity > 0) connectResource({ position: position.key, ancestry }, positionSeeds.has(identity));
+      else {
+        const pool = JSON.stringify([revisionId, position.key.placementNodeId]);
+        if (visitedDebtPools.has(pool)) continue;
+        visitedDebtPools.add(pool);
+        connectResource({ position: position.key, ancestry, deficitPool: true }, poolSeeds.has(pool));
       }
     }
   }
-  /** Resource-to-claim adjacency built once from this complete physical component. */
-  const claimsByResource = new Map<string, Set<string>>();
-  /** Each claim's dependencies are consumed once by the component traversal. */
-  const resourcesByClaim = new Map<string, Set<string>>();
-  /** Add one retained claim scope to its exact shared-capacity postings. */
-  const addClaimResources = (claim: InventoryReservation): void => {
-    let resources = resourcesByClaim.get(claim.reservationId);
-    if (resources === undefined) { resources = new Set(); resourcesByClaim.set(claim.reservationId, resources); }
-    if (claim.allocations.length === 0) {
-      for (const identity of projection.positionIdsByItemRevisionId[claim.itemRevisionId] ?? []) {
-        const position = projection.positions[identity]!;
-        if (position.measurements.primary.quantity.amountMinor > 0 && reservationPositionEligible(claim, projection, position.key, input.atEpochMs)) resources.add("position:" + identity);
-      }
-    } else {
-      for (const allocation of claim.allocations) {
-        const identity = inventoryStockPositionIdentity(allocation.position);
-        const position = projection.positions[identity];
-        if (position !== undefined && position.measurements.primary.quantity.amountMinor > 0 && reservationPositionEligible(claim, projection, position.key, input.atEpochMs)) resources.add("position:" + identity);
-      }
-    }
-    const nodes = claim.allocations.length === 0
-      ? projection.deficitPlacementNodeIds(claim.selector, claim.itemRevisionId)
-      : claim.allocations.flatMap(
-        /** Exact allocations retain their direct signed-stock backing pool. */
-        ({ position }) => position.placementNodeId === undefined ? [] : [position.placementNodeId]);
-    // A broad placement selector covers every occupied pool in this captured revision.
-    const allNodes = claim.allocations.length === 0 && claim.selector.placementNodeIds === undefined && claim.selector.withinPlacementNodeIds === undefined
-      ? (projection.positionIdsByItemRevisionId[claim.itemRevisionId] ?? []).flatMap(
-          /** Detached stock does not back an ordinary reservation. */
-          (identity) => projection.positions[identity]!.key.placementNodeId === undefined ? [] : [projection.positions[identity]!.key.placementNodeId!])
-      : nodes;
-    for (const nodeId of allNodes) {
-      const pool = JSON.stringify([claim.itemRevisionId, nodeId]);
-      if (debtPools.has(pool)) resources.add("debt:" + pool);
-    }
-    for (const resource of resources) {
-      const owners = claimsByResource.get(resource);
-      if (owners === undefined) claimsByResource.set(resource, new Set([claim.reservationId]));
-      else owners.add(claim.reservationId);
-    }
-  };
-  for (const claim of claims.values()) addClaimResources(claim);
-  if (input.previousReservation !== undefined) addClaimResources(input.previousReservation);
-  /** Selected claims retain the pre-event graph even after a source row is depleted. */
+  /** Preserve the existing downstream solver limit over the final union of all selected components. */
   const selected = new Set<string>();
-  /** Each selected claim's capacity edges are traversed at most once. */
-  const pending: string[] = [];
-  if (input.reservationId !== undefined) { selected.add(input.reservationId); pending.push(input.reservationId); }
-  for (const position of input.positions ?? []) {
-    const resources = ["position:" + inventoryStockPositionIdentity(position)];
-    if (position.transferId === undefined && position.placementNodeId !== undefined) {
-      const pool = JSON.stringify([position.itemRevisionId, position.placementNodeId]);
-      if (debtPools.has(pool)) resources.push("debt:" + pool);
-    }
-    for (const resource of resources) {
-      for (const owner of claimsByResource.get(resource) ?? []) {
-        if (!selected.has(owner)) { selected.add(owner); pending.push(owner); }
-      }
-    }
-  }
-  for (const id of pending) {
-    for (const resource of resourcesByClaim.get(id) ?? []) {
-      const owners = claimsByResource.get(resource);
-      if (owners === undefined) continue;
-      claimsByResource.delete(resource);
-      for (const owner of owners) if (!selected.has(owner)) { selected.add(owner); pending.push(owner); }
-    }
-  }
+  for (const [id, component] of components) if (rootOf(component).seeded) selected.add(id);
   const reservations = createInventorySparseRecord<InventoryReservation>();
   const operations = createInventorySparseRecord<InventoryReservationOperation>();
   for (const id of selected) {

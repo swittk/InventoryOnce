@@ -1,14 +1,14 @@
 import { InMemoryInventoryReservationIndex } from "./reservation-index.js";
 import type { CommitInventoryReservationOperationResult, CommitInventorySegmentedReservationOperationInput, InventorySegmentedReservationStorageCapability, ReadInventorySegmentedReservationStateInput, InventorySegmentedReservationState, QueryInventorySegmentedReservationsInput, InventorySegmentedReservationQueryResult } from "./reservation-storage.js";
-import type { InventoryReservation, InventoryReservationOperation } from "./reservations.js";
+import { InventoryReservationStatus, type InventoryReservation, type InventoryReservationOperation } from "./reservations.js";
 import type { InventoryProjectedPlacementNodeDefinition } from "./projection.js";
 import { applyInventoryTransferLifecycleEvent, type InventoryTransfer } from "./transfers.js";
 import { planInventorySegmentedEmbodiment, type InventorySegmentedEmbodimentPlan, type InventorySegmentedEmbodiedSerial } from "./segmented-embodiment.js";
 import { inventoryReservationRevisionDependencyKeys, inventoryCountRevisionDependencyKeys, inventoryTransferRevisionDependencyKeys, type InventoryRevisionDependencies, type InventorySegmentedMetadataStorageCapability } from "./segmented-metadata.js";
 import { prepareInventoryCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
-import { inventoryCatalogKeysForEvent, inventoryStorageSupportsKeyedCatalog } from "./scoped-catalog-context.js";
+import { inventoryCatalogBootstrapIsAvailable, inventoryCatalogKeysForEvent, inventoryStorageSupportsKeyedCatalog } from "./scoped-catalog-context.js";
 import { InMemoryInventoryKeyedCatalogStore, inventoryCatalogRootFromSnapshot } from "./keyed-catalog-store.js";
-import type { InventoryCatalogKeyedReader, ReadInventoryCatalogRecordsInput, QueryInventoryCatalogRecordsInput, InventoryCatalogRecord, InventoryCatalogRecordPage } from "./keyed-catalog-contract.js";
+import { InventoryCatalogRecordKind, type InventoryCatalogKeyedReader, type ReadInventoryCatalogRecordsInput, type QueryInventoryCatalogRecordsInput, type InventoryCatalogRecord, type InventoryCatalogRecordPage } from "./keyed-catalog-contract.js";
 import { assertInventoryScopedTransformationAdmission, type InventoryScopedTransformationRelationDelta } from "./scoped-transformation-admission.js";
 import { inventoryTraceabilityRelationIdentity, type InventoryTraceabilityRelation } from "./traceability.js";
 import { inventoryTraceabilityNodeIdentity, type InventoryTraceabilityNodeRef } from "./model.js";
@@ -932,7 +932,9 @@ export class InMemoryInventoryDurableStorage
     this.eventJournal = createInMemoryInventorySegmentedEventJournal({
       events: Object.values(this.world.projection.events),
     });
-    this.reservationIndex = new InMemoryInventoryReservationIndex(this.world.reservations);
+    this.reservationIndex = new InMemoryInventoryReservationIndex(this.world.reservations,
+      /** Ordinary claim discovery reads only its exact immutable item revision. */
+      (revisionId) => this.reservationQualifiedDimensionIds(revisionId));
     this.refreshReservationRows(this.world);
     this.refreshOpenCountScopes(this.world);
     this.refreshTransferRevisionDependencies(this.world);
@@ -1179,7 +1181,7 @@ export class InMemoryInventoryDurableStorage
     if (input.expectedWorldRevision !== this.positionSegment.revision() ||
         input.expectedRecordSequence !== this.eventJournal.lastRecordSequence()) return undefined;
     if (input.catalogRoot !== this.catalogStore.root()) return undefined;
-    const mayEstablishCatalog = input.expectedWorldRevision === 0 && input.expectedRecordSequence === 0 && input.initialCatalog !== undefined;
+    const mayEstablishCatalog = inventoryCatalogBootstrapIsAvailable(input.catalogRoot, input.expectedRecordSequence) && input.initialCatalog !== undefined;
     if (input.initialCatalog !== undefined && !mayEstablishCatalog) return undefined;
     const catalog = await this.segmentedEventCatalog(input);
     const nextCatalogRoot = input.initialCatalog === undefined ? input.catalogRoot : inventoryCatalogRootFromSnapshot(input.initialCatalog);
@@ -1262,7 +1264,7 @@ export class InMemoryInventoryDurableStorage
     if (input.expectedWorldRevision !== this.positionSegment.revision() ||
         input.expectedRecordSequence !== this.eventJournal.lastRecordSequence()) return undefined;
     if (input.catalogRoot !== this.catalogStore.root()) return undefined;
-    const mayEstablishCatalog = input.expectedWorldRevision === 0 && input.expectedRecordSequence === 0 && input.initialCatalog !== undefined;
+    const mayEstablishCatalog = inventoryCatalogBootstrapIsAvailable(input.catalogRoot, input.expectedRecordSequence) && input.initialCatalog !== undefined;
     if (input.initialCatalog !== undefined && !mayEstablishCatalog) return undefined;
     const catalog = await this.segmentedEventCatalog(input);
     const nextCatalogRoot = input.initialCatalog === undefined ? input.catalogRoot : inventoryCatalogRootFromSnapshot(input.initialCatalog);
@@ -1331,7 +1333,7 @@ export class InMemoryInventoryDurableStorage
     if (!this.segmentedStockEventIsEligible(input)) return undefined;
     await this.fire(InventoryStorageWriteStage.Begin, "before", input.operationId);
     if (input.catalogRoot !== this.catalogStore.root()) return undefined;
-    const mayEstablishCatalog = baseRevision === 0 && baseRecordSequence === 0 && input.initialCatalog !== undefined;
+    const mayEstablishCatalog = inventoryCatalogBootstrapIsAvailable(input.catalogRoot, baseRecordSequence) && input.initialCatalog !== undefined;
     if (input.initialCatalog !== undefined && !mayEstablishCatalog) return undefined;
     const catalog = await this.segmentedEventCatalog(input);
     const nextCatalogRoot = input.initialCatalog === undefined ? input.catalogRoot : inventoryCatalogRootFromSnapshot(input.initialCatalog);
@@ -1363,6 +1365,7 @@ export class InMemoryInventoryDurableStorage
       try {
         traceability = await assertInventoryScopedTransformationAdmission({
           event,
+          ...(input.placementGenealogyRole === undefined ? {} : { placementGenealogyRole: input.placementGenealogyRole }),
           reader: {
             placement: this.placementSegment,
             /** Effective facts include earlier native publications without canonical catch-up. */
@@ -1533,6 +1536,10 @@ export class InMemoryInventoryDurableStorage
       if (this.catalogStore.root() !== plan.baseCatalogRoot) throw new Error("Indexed operation repair catalogue changed under its publication fence.");
       /** Build an explicitly configured genesis store before any stock component can become visible. */
       const initialCatalogStore = plan.initialCatalog === undefined ? undefined : new InMemoryInventoryKeyedCatalogStore({ snapshot: plan.initialCatalog, catalogRoot: plan.catalogRoot });
+      /** Bootstrap reservation postings use the supplied catalogue before that store becomes visible. */
+      const reservation = plan.reservationDelta?.operation.reservationAfter;
+      const reservationDimensions = reservation === undefined || reservation.status !== InventoryReservationStatus.Active || reservation.allocations.length > 0
+        ? [] : this.reservationQualifiedDimensionIds(reservation.itemRevisionId, initialCatalogStore ?? this.catalogStore);
       /** Validate frozen exact predecessors before any component becomes visible. */
       const publishPlacement = plan.event === undefined || plan.embodiment === undefined ? undefined :
         this.placementSegment.prepareChanges(plan.event.eventId, plan.embodiment.placementChanges);
@@ -1556,7 +1563,7 @@ export class InMemoryInventoryDurableStorage
         this.publishTransferRevisionDependency(plan.transfer);
       }
       if (plan.reservationDelta !== undefined) {
-        this.publishReservationIndexDelta(plan.reservationDelta);
+        this.publishReservationIndexDelta(plan.reservationDelta, reservationDimensions);
         this.pendingReservationDeltas.push(plan.reservationDelta);
       }
       if (plan.countDelta !== undefined) {
@@ -1868,7 +1875,9 @@ export class InMemoryInventoryDurableStorage
         revision: publishedWorld.revision,
       });
       this.placementReader = inventoryReadonlyPlacementReader(this.placementSegment);
-      this.reservationIndex = new InMemoryInventoryReservationIndex(publishedWorld.reservations);
+      this.reservationIndex = new InMemoryInventoryReservationIndex(publishedWorld.reservations,
+        /** The explicit adopted snapshot already installed its complete catalogue store. */
+        (revisionId) => this.reservationQualifiedDimensionIds(revisionId));
       this.refreshReservationRows(publishedWorld);
       this.refreshOpenCountScopes(publishedWorld);
       this.refreshTransferRevisionDependencies(publishedWorld);
@@ -2664,7 +2673,7 @@ export class InMemoryInventoryDurableStorage
     if (!this.segmentedStockEventIsEligible(input)) return undefined;
 
     const currentRevision = this.positionSegment.revision();
-    const mayEstablishCatalog = currentRevision === 0 && this.eventJournal.lastRecordSequence() === 0 && input.initialCatalog !== undefined;
+    const mayEstablishCatalog = inventoryCatalogBootstrapIsAvailable(this.catalogStore.root(), this.eventJournal.lastRecordSequence()) && input.initialCatalog !== undefined;
     if (input.catalogRoot !== this.catalogStore.root() || (input.initialCatalog !== undefined && !mayEstablishCatalog)) return undefined;
     const catalogForEvent = await this.segmentedEventCatalog(input);
     /** Prepare complete genesis definitions before publishing any stock or journal component. */
@@ -2949,10 +2958,22 @@ export class InMemoryInventoryDurableStorage
     for (const operation of Object.values(world.reservations.operations)) this.reservationOperations.set(operation.operationId, operation);
   }
 
+  /** Read the complete declared dimensions of one immutable revision without materializing the catalogue. */
+  private reservationQualifiedDimensionIds(revisionId: string, catalogStore: InMemoryInventoryKeyedCatalogStore = this.catalogStore): readonly string[] {
+    const [record] = catalogStore.readInventoryCatalogRecords({
+      catalogRoot: catalogStore.root(), keys: [{ kind: InventoryCatalogRecordKind.ItemRevision, id: revisionId }],
+    });
+    if (record?.kind !== InventoryCatalogRecordKind.ItemRevision) throw new Error("Unknown item revision '" + revisionId + "' for reservation postings.");
+    return record.definition.qualifiedDimensions.map(
+      /** Only declared identities are needed by the shared physical posting recipe. */
+      (dimension) => dimension.dimensionId,
+    );
+  }
+
   /** Publish touched claim indexes together without enumerating unrelated reservations. */
-  private publishReservationIndexDelta(delta: InventoryReservationBookDelta): void {
+  private publishReservationIndexDelta(delta: InventoryReservationBookDelta, qualifiedDimensionIds?: readonly string[]): void {
     const operation = delta.operation;
-    this.reservationIndex.publish(operation);
+    this.reservationIndex.publish(operation, qualifiedDimensionIds);
     this.reservationRows.set(operation.reservationId, operation.reservationAfter);
     this.publishReservationRevisionDependency(operation.reservationAfter);
     this.reservationOperations.set(operation.operationId, operation);

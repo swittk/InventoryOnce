@@ -95,6 +95,7 @@ describe("indexed ordinary reservation lifecycle", () => {
 
   it("publishes, consumes and exactly replays without materializing a world", async () => {
     const storage = createInMemoryInventoryDurableStorage();
+    /** Control recording time separately from the consume command's earlier physical occurrence. */
     let now = time1;
     const inventory = createInventoryOnce({ catalog: createTabletCatalog(), storage,
       clock: { nowEpochMs: () => now }, deficitPolicy: InventoryDeficitPolicy.Record });
@@ -135,6 +136,7 @@ describe("indexed ordinary reservation lifecycle", () => {
     /** The protocol permits asynchronous reads, so each captured pool can race a real publication. */
     const poolReader: InventorySegmentedStockPlanningCapability = storage;
     const originalRead = storage.readSegmentedStockPool.bind(storage);
+    /** Count competing writes published after a pool read so each captured fence becomes stale. */
     let publications = 0;
     const pool = vi.spyOn(poolReader, "readSegmentedStockPool").mockImplementation(async (input) => {
       const selected = originalRead(input);

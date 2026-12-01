@@ -1,4 +1,5 @@
 import type { InventoryCatalogLookup } from "./catalog-lookup.js";
+import { inventoryCatalogBootstrapIsAvailable } from "./scoped-catalog-context.js";
 import type { InventoryReservationStockSource } from "./reservation-stock.js";
 import { inventoryCatalogRootFromSnapshot } from "./keyed-catalog-store.js";
 import { stampInventoryOperationReplay } from "./operation-replay.js";
@@ -280,7 +281,7 @@ function createDurableOperationPlan({
   // Once a catalogue exists in durable truth, normal commands cannot smuggle newer definitions
   // into the next world. Publish that complete retained catalogue as its own event first.
   if (
-    world.revision > 0 &&
+    !inventoryCatalogBootstrapIsAvailable(world.catalogCommitment, world.projection.lastRecordSequence) &&
     world.catalog.digest !== catalog.digest &&
     logicalPlan.event?.kind !== InventoryEventKind.CatalogPublication
   ) {

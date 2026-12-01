@@ -1,3 +1,5 @@
+import * as selectorRules from "../src/selectors.js";
+import { createInventoryReservation } from "../src/reservations.js";
 import { describe, expect, it, vi } from "vitest";
 import {
   compareQuantity,
@@ -6255,7 +6257,7 @@ describe("indexed stock planning and availability", () => {
         ...book.operations,
         [allocatedOperation.operationId]: { ...allocatedOperation, reservationAfter: observedClaim },
       },
-    });
+    }, (revisionId) => catalog.itemRevision(revisionId).qualifiedDimensions.map((dimension) => dimension.dimensionId));
     unrelatedAllocationVisits = 0;
     const indexed = claimIndex.forPool({
       revisionId: "item-a-v2", positions: pool.positions.map(({ position }) => position),
@@ -6887,3 +6889,135 @@ describe("indexed stock planning and availability", () => {
     }]);
   });
 });
+
+it("intersects declared qualified dimensions before visiting reservation intervals", async () => {
+  const count = 64;
+  const item = defineScalarInventoryItem({ itemId: "dimension-item", revisionId: "dimension-item-v1", unit: "piece",
+    qualifiedDimensions: [
+      { dimensionId: "channel", description: "A common first constraint." },
+      { dimensionId: "grade", description: "The distinct value that must narrow discovery." },
+      { dimensionId: "optional", description: "An independently absent or present dimension." },
+    ] });
+  const catalog = defineInventoryCatalog({ itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId } });
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createTestInventory(storage, catalog);
+  /** Each ordinary row shares placement and channel but has one distinct grade. */
+  const positions = Array.from({ length: count }, (_, index) => ({
+    itemId: item.itemId, itemRevisionId: item.revisionId, placementNodeId: "dimension-store",
+    qualifiedDimensions: [{ dimensionId: "channel", valueId: "same" }, { dimensionId: "grade", valueId: String(index) }],
+  }));
+  const absent = { itemId: item.itemId, itemRevisionId: item.revisionId, placementNodeId: "dimension-store",
+    qualifiedDimensions: [{ dimensionId: "channel", valueId: "same" }] };
+  const present = { itemId: item.itemId, itemRevisionId: item.revisionId, placementNodeId: "dimension-store",
+    qualifiedDimensions: [{ dimensionId: "channel", valueId: "other" }, { dimensionId: "optional", valueId: "marked" }] };
+  await inventory.stock.receiveMany({ operationId: "dimension-stock", occurredAtEpochMs: time0,
+    lines: [...positions, absent, present].map((to) => ({ to, amount: stockAmount("3", "piece") })) });
+  for (let index = 0; index < count; index += 1) {
+    await inventory.reservations.reserve({ operationId: "dimension-reserve-" + index, reservationId: "dimension-" + index,
+      itemRevisionId: item.revisionId, selector: { itemId: item.itemId, placementNodeIds: ["dimension-store"],
+        qualifiedDimensions: [{ dimensionId: "channel", valueIds: ["same"] }, { dimensionId: "grade", valueIds: [String(index)] }] },
+      requested: parseQuantity("1", "piece"), createdAtEpochMs: time1 });
+  }
+  const query = { positions: positions.map((position) => ({ position, ancestry: ["dimension-store"] })), atEpochMs: time1 };
+  /** Count actual interval-loop identity checks after all real lifecycle rows and postings are published. */
+  const claimIds = new Set(Array.from({ length: count }, (_, index) => "dimension-" + index));
+  const originalHas = Set.prototype.has;
+  let intervalVisits = 0;
+  const checks = vi.spyOn(Set.prototype, "has").mockImplementation(function (this: Set<unknown>, value: unknown): boolean {
+    if (originalHas.call(claimIds, value)) intervalVisits += 1;
+    return originalHas.call(this, value);
+  });
+  try {
+    const selected = storage.querySegmentedReservations(query);
+    expect(selected.operations.map((operation) => operation.reservationId).sort()).toEqual([...claimIds].sort());
+  } finally {
+    checks.mockRestore();
+  }
+  console.info(JSON.stringify({ qualifiedPositionCount: count, intervalVisits }));
+  expect(intervalVisits).toBeLessThanOrEqual(count * 2);
+  /** Wildcards and constraints on another dimension must remain complete for the same physical row. */
+  const controls = [
+    { id: "wildcard", qualifiedDimensions: undefined },
+    { id: "other-dimension", qualifiedDimensions: [{ dimensionId: "channel", valueIds: ["same"] }] },
+    { id: "present-grade", qualifiedDimensions: [{ dimensionId: "grade", kind: InventoryOptionalIdentityConstraintKind.Present }] },
+    { id: "absent-optional", qualifiedDimensions: [{ dimensionId: "optional", kind: InventoryOptionalIdentityConstraintKind.Absent }] },
+    { id: "multiple-grades", qualifiedDimensions: [{ dimensionId: "grade", valueIds: ["0", "1"] }] },
+    { id: "present-optional", qualifiedDimensions: [{ dimensionId: "optional", kind: InventoryOptionalIdentityConstraintKind.Present }] },
+    { id: "absent-grade", qualifiedDimensions: [{ dimensionId: "grade", kind: InventoryOptionalIdentityConstraintKind.Absent }] },
+  ];
+  for (const control of controls) {
+    await inventory.reservations.reserve({ operationId: "control-" + control.id, reservationId: control.id,
+      itemRevisionId: item.revisionId, selector: { itemId: item.itemId, placementNodeIds: ["dimension-store"],
+        ...(control.qualifiedDimensions === undefined ? {} : { qualifiedDimensions: control.qualifiedDimensions }) },
+      requested: parseQuantity("1", "piece"), createdAtEpochMs: time1 });
+  }
+  const first = positions[0];
+  if (first === undefined) throw new Error("Expected one qualified position.");
+  const before = storage.readSegmentedStockHead();
+  const noWorld = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Qualified reservation discovery read the whole world."));
+  const atFirst = storage.querySegmentedReservations({ positions: [{ position: first, ancestry: ["dimension-store"] }], atEpochMs: time1 });
+  expect(atFirst.operations.map((operation) => operation.reservationId).sort()).toEqual(
+    ["dimension-0", "wildcard", "other-dimension", "present-grade", "absent-optional", "multiple-grades"].sort());
+  expect(storage.querySegmentedReservations({ positions: [{ position: absent, ancestry: ["dimension-store"] }], atEpochMs: time1 })
+    .operations.map((operation) => operation.reservationId).sort()).toEqual(["wildcard", "other-dimension", "absent-optional", "absent-grade"].sort());
+  expect(storage.querySegmentedReservations({ positions: [{ position: present, ancestry: ["dimension-store"] }], atEpochMs: time1 })
+    .operations.map((operation) => operation.reservationId).sort()).toEqual(["wildcard", "present-optional", "absent-grade"].sort());
+  expect(storage.querySegmentedReservations({ positions: [{ position: first, ancestry: ["dimension-store"], deficitPool: true }], atEpochMs: time1 })
+    .operations.map((operation) => operation.reservationId).sort()).toEqual([...claimIds, ...controls.map((control) => control.id)].sort());
+  expect(storage.readSegmentedStockHead()).toEqual(before);
+  expect(noWorld).not.toHaveBeenCalled();
+  noWorld.mockRestore();
+  await inventory.reservations.release({ operationId: "dimension-release-0", reservationId: "dimension-0", occurredAtEpochMs: time2 });
+  expect(storage.querySegmentedReservations({ positions: [{ position: first, ancestry: ["dimension-store"] }], atEpochMs: time1 })
+    .operations.some((operation) => operation.reservationId === "dimension-0")).toBe(true);
+  expect(storage.querySegmentedReservations({ positions: [{ position: first, ancestry: ["dimension-store"] }], atEpochMs: time2 })
+    .operations.some((operation) => operation.reservationId === "dimension-0")).toBe(false);
+  const world = await storage.readWorld();
+  const rebuilt = new InMemoryInventoryReservationIndex(world.reservations,
+    (revisionId) => catalog.itemRevision(revisionId).qualifiedDimensions.map((dimension) => dimension.dimensionId));
+  expect(rebuilt.query(query)).toEqual(storage.querySegmentedReservations(query));
+});
+
+it("bounds a newly connected claim group before expanding every claim over revision-wide stock", async () => {
+  const catalog = createTabletCatalog();
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createTestInventory(storage, catalog);
+  const positionCount = 1024;
+  await inventory.stock.receiveMany({ operationId: "component-stock", occurredAtEpochMs: time0,
+    lines: Array.from({ length: positionCount }, (_, index) => ({
+      to: loosePosition("component-store", { lotId: "component-lot-" + String(index).padStart(4, "0") }),
+      amount: stockAmount("2", "piece"),
+    })) });
+  /** More than the solver limit is valid while each claim has a disconnected one-lot component. */
+  for (let index = 0; index < 129; index += 1) {
+    await inventory.reservations.reserve({ operationId: "disconnected-create-" + index, reservationId: "disconnected-" + index,
+      itemRevisionId: "item-a-v2", selector: { itemId: "item-a", placementNodeIds: ["component-store"],
+        lotIds: ["component-lot-" + String(index).padStart(4, "0")] },
+      requested: parseQuantity("1", "piece"), createdAtEpochMs: time1 });
+  }
+  const world = await storage.readWorld();
+  expect(Object.keys(world.reservations.reservations)).toHaveLength(129);
+  /** This supported new claim joins all one-lot components through its real broad capacity. */
+  const reservation = { operationId: "connect-components", reservationId: "connected-new", itemRevisionId: "item-a-v2",
+    selector: { itemId: "item-a", placementNodeIds: ["component-store"] },
+    requested: parseQuantity("1", "piece"), createdAtEpochMs: time2 };
+  const originalMatches = selectorRules.inventoryStockPositionMatchesSelector;
+  let selectorVisits = 0;
+  const matches = vi.spyOn(selectorRules, "inventoryStockPositionMatchesSelector").mockImplementation((...args) => {
+    selectorVisits += 1;
+    return originalMatches(...args);
+  });
+  try {
+    expect(() => createInventoryReservation({ catalog, projection: world.projection, book: world.reservations,
+      reservation, nowEpochMs: time2 })).toThrow("too many claims");
+  } finally {
+    matches.mockRestore();
+  }
+  console.info(JSON.stringify({ componentStockPositions: positionCount, selectorVisits }));
+  expect(selectorVisits).toBeLessThanOrEqual(512);
+  const head = storage.readSegmentedStockHead();
+  await expect(inventory.reservations.reserve(reservation)).rejects.toThrow("too many claims");
+  expect(await storage.readOperation(reservation.operationId)).toBeUndefined();
+  expect(storage.readSegmentedStockHead()).toEqual(head);
+// The setup publishes 129 independent claims before the measured component-discovery call.
+}, 20_000);

@@ -1,5 +1,5 @@
 import { prepareInventoryCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
-import { inventoryCatalogKeysForSelector } from "./scoped-catalog-context.js";
+import { inventoryCatalogBootstrapIsAvailable, inventoryCatalogKeysForSelector } from "./scoped-catalog-context.js";
 import { InventoryCatalogRecordKind, InventoryCatalogQueryIndex, InventoryCatalogRevisionConflictError, type InventoryCatalogKey, type QueryInventoryCatalogRecordsInput } from "./keyed-catalog-contract.js";
 import { inventoryAvailabilityRevisionIds, summarizeInventoryPhysicalAvailability } from "./availability.js";
 import type { InventoryPhysicalAvailabilityRevisionSummary, InventoryPositionAvailability } from "./availability.js";
@@ -44,7 +44,7 @@ export async function readInventoryScopedStockAvailability({
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const head = await storage.readSegmentedStockHead();
     try {
-      const catalog = head.worldRevision === 0 && configuredCatalog !== undefined ? configuredCatalog : await prepareInventoryCatalogLookup({
+      const catalog = inventoryCatalogBootstrapIsAvailable(head.catalogRoot, head.recordSequence) && configuredCatalog !== undefined ? configuredCatalog : await prepareInventoryCatalogLookup({
         reader: storage, catalogRoot: head.catalogRoot,
         keys: [...inventoryCatalogKeysForSelector(selector), { kind: InventoryCatalogRecordKind.ItemRevision, id: itemRevisionId }],
       });
@@ -135,7 +135,7 @@ export async function readInventoryScopedAvailability(
           { index: InventoryCatalogQueryIndex.ItemRevisionsByItem, id: selector.itemId },
         ];
         let catalog: InventoryCatalogLookup;
-        if (head.worldRevision === 0 && configuredCatalog !== undefined) {
+        if (inventoryCatalogBootstrapIsAvailable(head.catalogRoot, head.recordSequence) && configuredCatalog !== undefined) {
           catalog = configuredCatalog;
         } else {
           catalog = await prepareInventoryCatalogLookup({ reader: storage, catalogRoot: head.catalogRoot, keys, indexes });
@@ -170,7 +170,7 @@ async function readCanonicalScopedAvailability({
   const world = await storage.readWorld();
   const atEpochMs = requestedAt ?? clock.nowEpochMs();
   assertInventoryEpochMilliseconds(atEpochMs, "inventory availability authority time");
-  const catalog = world.revision === 0 && configuredCatalog !== undefined ? configuredCatalog : inventoryCatalogFromSnapshot(world.catalog);
+  const catalog = inventoryCatalogBootstrapIsAvailable(world.catalogCommitment, world.projection.lastRecordSequence) && configuredCatalog !== undefined ? configuredCatalog : inventoryCatalogFromSnapshot(world.catalog);
   const revisionIds = inventoryAvailabilityRevisionIds(catalog, selector, findInventoryPositions(world.projection, selector).map(
     /** Discover only revisions with selected signed physical positions. */
     (position) => position.key.itemRevisionId,

@@ -581,3 +581,116 @@ it.each([false, true])("allows an explicit first-revision activation to rebase a
   expect(activated.catalog.itemRevisionsForItem(command.itemId)).toHaveLength(2);
   expect(backing.readSegmentedStockHead().worldRevision).toBe(2);
 });
+
+
+it.each([
+  ["inherited-race", false, false], ["inherited-race", true, false],
+  ["inherited-race", false, true], ["inherited-race", true, true],
+  ["explicit-race", false, false], ["explicit-race", true, false],
+  ["explicit-race", false, true], ["explicit-race", true, true],
+  ["unchanged", false, false], ["unchanged", true, false],
+  ["unchanged", false, true], ["unchanged", true, true],
+] as const)("keeps scalar inherited-field publication bound to its active revision (%s, canonical=%s, retained=%s)", async (scenario, canonical, retained) => {
+  const itemId = "scalar-inherited";
+  const first = defineRevision({
+    itemId, primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "10" }],
+  });
+  const selected = defineRevision({
+    itemId, primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "20" }],
+  });
+  /** A rejected losing declaration must never complete even its first durable write stage. */
+  const losingWrites: string[] = [];
+  const backing = createInMemoryInventoryDurableStorage({ failpoint: (point) => {
+    if (point.operationId === "scalar-inherited-loser" && point.timing === "after") losingWrites.push(point.stage);
+  } });
+  const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+  const catalog = defineInventoryCatalog({
+    itemRevisions: retained ? [first.item, selected.item] : [first.item],
+    packagingRevisions: retained ? [...first.packaging, ...selected.packaging] : first.packaging,
+    activeItemRevisionIds: { [itemId]: first.item.revisionId },
+  });
+  const inventory = createInventoryOnce({ storage, catalog });
+  await inventory.catalog.publish({ operationId: "scalar-inherited-base", occurredAtEpochMs: time0 });
+  const readWorld = canonical ? undefined : vi.spyOn(backing, "readWorld").mockImplementation(() => {
+    throw new Error("Scalar inherited-field publication read the complete world.");
+  });
+  /** Keep the losing declaration frozen while the peer changes the active revision. */
+  let release = (): void => {};
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  /** Start the peer only after the loser's first publication attempt reaches the real fence. */
+  let entered = (): void => {};
+  const atPublication = new Promise<void>((resolve) => { entered = resolve; });
+  /** Later retries and the competing publisher must reach the actual adapter immediately. */
+  let held = false;
+  if (scenario !== "unchanged") {
+    if (canonical) {
+      const begin = storage.begin.bind(storage);
+      vi.spyOn(storage, "begin").mockImplementation(async (input) => {
+        if (input.operationId === "scalar-inherited-loser" && !held) {
+          held = true; entered(); await gate;
+        }
+        return begin(input);
+      });
+    } else {
+      const commit = backing.commitSegmentedCatalogOperation.bind(backing);
+      vi.spyOn(backing, "commitSegmentedCatalogOperation").mockImplementation(async (input) => {
+        if (input.operationId === "scalar-inherited-loser" && !held) {
+          held = true; entered(); await gate;
+        }
+        return commit(input);
+      });
+    }
+  }
+  /** Only the complete declaration asserts piece independently of the captured active definition. */
+  const seed = scenario === "explicit-race"
+    ? { primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "20" }] }
+    : { packageLevels: [{ unit: "box", primaryQuantity: "20" }] };
+  const pending = ensureInventoryScalarCatalogRevision({
+    storage, itemId, requestedUnit: "box", seed, allowCreate: true, activateRevision: true,
+    operationId: "scalar-inherited-loser", occurredAtEpochMs: time2, defineRevision,
+  });
+  try {
+    if (scenario !== "unchanged") {
+      try {
+        await Promise.race([
+          atPublication,
+          pending.then(
+            /** Early settlement did not exercise the intended publication race. */
+            () => { throw new Error("Scalar declaration settled before reaching its publication fence."); },
+          ),
+        ]);
+        const peer = await ensureInventoryScalarCatalogRevision({
+          storage, itemId, requestedUnit: "box", allowCreate: true, activateRevision: true,
+          seed: { primaryUnit: "kg", packageLevels: [{ unit: "box", primaryQuantity: "30" }] },
+          operationId: "scalar-inherited-peer", occurredAtEpochMs: time1, defineRevision,
+        });
+        expect(peer.itemRevisionId).toBe("scalar-inherited:kg:box-30");
+      } finally { release(); }
+    }
+    const beforeOutcome = backing.readSegmentedStockHead();
+    if (scenario === "inherited-race") {
+      await expect(pending).rejects.toThrow("active definition revision changed");
+      expect(backing.readSegmentedStockHead()).toEqual(beforeOutcome);
+      expect(await backing.readOperation("scalar-inherited-loser")).toBeUndefined();
+      expect(losingWrites).toEqual([]);
+      expect((await inventory.catalog.activeItem(itemId)).revisionId).toBe("scalar-inherited:kg:box-30");
+      const revisions = await inventory.catalog.itemRevisionsForItem(itemId);
+      expect(revisions.some((revision) => revision.revisionId === selected.item.revisionId)).toBe(retained);
+    } else {
+      const published = await pending;
+      expect(published).toMatchObject({
+        itemRevisionId: selected.item.revisionId, published: true, replayed: false,
+      });
+      expect((await inventory.catalog.activeItem(itemId)).revisionId).toBe(selected.item.revisionId);
+      const completed = backing.readSegmentedStockHead();
+      expect(completed.worldRevision).toBe(beforeOutcome.worldRevision + 1);
+      expect(completed.recordSequence).toBe(beforeOutcome.recordSequence + 1);
+      expect(completed.catalogRoot).not.toBe(beforeOutcome.catalogRoot);
+      expect(losingWrites.length).toBeGreaterThan(0);
+    }
+    expect(readWorld?.mock.calls ?? []).toHaveLength(0);
+  } finally {
+    release();
+    readWorld?.mockRestore();
+  }
+});

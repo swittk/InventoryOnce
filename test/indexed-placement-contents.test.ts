@@ -239,4 +239,129 @@ describe("indexed placement subtree contents", () => {
     expect(world).not.toHaveBeenCalled();
     expect(catalogue).not.toHaveBeenCalled();
   });
+
+  it("replans subtree membership after a child moves out before the first publication", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    await inventory.stock.receiveMany({
+      /** Publish distinct root, child and outside rows before racing their membership. */
+      operationId: "membership-stock",
+      /** All seed stock physically exists before the child moves. */
+      occurredAtEpochMs: time0,
+      /** Only the root row should remain eligible after the competing move. */
+      lines: [
+        {
+          /** This stock remains directly inside the issued subtree. */
+          to: loosePosition("TRAY"),
+          /** Exact quantity the successful retry must issue. */
+          amount: stockAmount("3", "piece"),
+        },
+        {
+          /** This stock follows CHILD's membership without changing its own row. */
+          to: loosePosition("CHILD"),
+          /** Quantity included only by the stale first attempt. */
+          amount: stockAmount("2", "piece"),
+        },
+        {
+          /** Existing destination stock is outside both issue attempts. */
+          to: loosePosition("OUTSIDE"),
+          /** Unrelated quantity that the move and issue must preserve. */
+          amount: stockAmount("4", "piece"),
+        },
+      ],
+    });
+    await inventory.placement.move({
+      /** Establish the initial child membership before the race. */
+      operationId: "membership-child",
+      /** The child belongs to TRAY at the initial occurrence cut. */
+      occurredAtEpochMs: time0,
+      /** Placement whose stock will leave the selected subtree. */
+      nodeId: "CHILD",
+      /** Original parent included by the first issue plan. */
+      into: "TRAY",
+    });
+    /** The move changes membership, while the child's exact physical stock row stays intact. */
+    const childRows = storage.readPositionSegment().positionsByPlacement("CHILD");
+    /** Stock already at the destination must remain outside the selected subtree. */
+    const outsideRows = storage.readPositionSegment().positionsByPlacement("OUTSIDE");
+    expect(childRows.map((row) => row.measurements.primary.quantity)).toEqual([parseQuantity("2", "piece")]);
+    expect(outsideRows.map((row) => row.measurements.primary.quantity)).toEqual([parseQuantity("4", "piece")]);
+    /** Both issue attempts must identify the actual publication cut used by their plans. */
+    const before = storage.readSegmentedStockHead();
+    /** Neither the issue nor its competitor may fall back to the complete world. */
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Subtree membership race read the complete world."));
+    /** Both plans must retain exact catalogue lookup instead of enumerating definitions. */
+    const catalogue = vi.spyOn(storage, "queryInventoryCatalogRecords").mockImplementation(() => {
+      throw new Error("Subtree membership race enumerated catalogue definitions.");
+    });
+    /** Run the real adapter CAS after the competing move invalidates the first plan. */
+    const publish = storage.commitSegmentedStockEvent.bind(storage);
+    /** A second facade publishes the parent-edge winner through the same durable owner. */
+    const competitor = createTestInventory(storage);
+    /** Publish the membership change after the first plan captured its rows and before its CAS. */
+    const commits = vi.spyOn(storage, "commitSegmentedStockEvent").mockImplementationOnce(async (attempt) => {
+      expect(attempt.operationId).toBe("issue-membership-subtree");
+      await competitor.placement.move({
+        /** Competing parent-edge publication that invalidates the captured issue plan. */
+        operationId: "membership-departure",
+        /** The child leaves before the requested physical issue time. */
+        occurredAtEpochMs: time1,
+        /** Move the stocked child without rewriting its contents. */
+        nodeId: "CHILD",
+        /** New parent outside the selected subtree. */
+        into: "OUTSIDE",
+        /** Require the original membership that the first plan observed. */
+        expectedParent: "TRAY",
+      });
+      return publish(attempt);
+    });
+    /** Public issue intent remains fixed while the captured subtree membership changes. */
+    const command = {
+      /** Keep one public issue identity across both planning attempts. */
+      operationId: "issue-membership-subtree",
+      /** Issue the membership current after the earlier child departure. */
+      occurredAtEpochMs: time2,
+      /** Only descendants still under TRAY may contribute stock effects. */
+      nodeId: "TRAY",
+    };
+    /** Retain the successful public result for comparison with the accepted retry plan. */
+    const issued = await inventory.placement.issueContents(command);
+    /** Keep both issue candidates while excluding the competing topology publication. */
+    const attempts = commits.mock.calls.filter(
+      /** Separate the two issue plans from the competing topology publication. */
+      ([attempt]) => attempt.operationId === command.operationId,
+    );
+    expect(attempts).toHaveLength(2);
+    expect(attempts.map(([attempt]) => [attempt.expectedWorldRevision, attempt.expectedRecordSequence])).toEqual([
+      [before.worldRevision, before.recordSequence],
+      [before.worldRevision + 1, before.recordSequence + 1],
+    ]);
+    expect(attempts[0]?.[0].event.stockEffects).toHaveLength(2);
+    expect(attempts[0]?.[0].event.stockEffects.map((effect) => [
+      effect.position.placementNodeId, effect.measurementsDelta.primary.quantity,
+    ])).toEqual(expect.arrayContaining([
+      ["TRAY", parseQuantity("-3", "piece")],
+      ["CHILD", parseQuantity("-2", "piece")],
+    ]));
+    expect(attempts[1]?.[0].event.stockEffects).toEqual(issued.event.stockEffects);
+    expect(issued.event.stockEffects).toHaveLength(1);
+    expect(issued.event.stockEffects[0]?.position).toEqual({
+      ...loosePosition("TRAY"),
+      /** The remaining root stock retains its published item definition. */
+      itemRevisionId: "item-a-v2",
+    });
+    expect(issued.event.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("-3", "piece"));
+    expect(storage.readPositionSegment().positionsByPlacement("TRAY")).toEqual([]);
+    expect(storage.readPositionSegment().positionsByPlacement("CHILD")).toEqual(childRows);
+    expect(storage.readPositionSegment().positionsByPlacement("OUTSIDE")).toEqual(outsideRows);
+    expect(await inventory.read.placementAncestry("CHILD")).toEqual(["CHILD", "OUTSIDE"]);
+    /** Only the child move and accepted issue may advance the final publication cut. */
+    const completed = storage.readSegmentedStockHead();
+    expect(completed.worldRevision).toBe(before.worldRevision + 2);
+    expect(completed.recordSequence).toBe(before.recordSequence + 2);
+    expect(issued.receipt.worldRevision).toBe(completed.worldRevision);
+    expect(issued.event.recordSequence).toBe(completed.recordSequence);
+    expect(world).not.toHaveBeenCalled();
+    expect(catalogue).not.toHaveBeenCalled();
+  });
 });

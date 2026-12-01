@@ -15,6 +15,7 @@ import {
   inventoryMeasurement,
   inventoryMeasurementVector,
   packageAmount,
+  stockAmount,
   parseQuantity,
   type InventoryCatalog,
   type InventoryCompositionDefinitionRevision,
@@ -1242,4 +1243,57 @@ it("opens a retained composition through a canonical facade without configured d
   expect((await inventory.compositions.open(command)).receipt).toEqual(opened.receipt);
   expect(await itemQuantity({ inventory, itemId: "active-a", itemRevisionId: "active-a-v1", placementNodeId: "store", lotId: "retained-lot" })).toBe(21);
   expect(await itemQuantity({ inventory, itemId: "placebo-a", itemRevisionId: "placebo-a-v1", placementNodeId: "store", lotId: "retained-lot" })).toBe(7);
+});
+
+it.each([false, true])("opens composition at an attached source without consuming its placement (canonical=%s)", async (canonical) => {
+  const fixture = ocpCatalog();
+  const backing = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({ catalog: fixture.catalog,
+    storage: canonical ? canonicalForwardingStorage(backing) : backing, clock: clockAt(time3) });
+  const from = { itemId: fixture.oldPackItem.itemId, placementNodeId: "S", lotId: "SOURCE",
+    packagingRevisionId: fixture.oldPack.revisionId };
+  await inventory.stock.receive({ operationId: "source-context-receive", occurredAtEpochMs: time0,
+    to: from, amount: packageAmount(2, fixture.oldPack.revisionId) });
+  await inventory.placement.move({ operationId: "source-context-parent", occurredAtEpochMs: time0, nodeId: "S", into: "W" });
+  await inventory.placement.move({ operationId: "source-context-child", occurredAtEpochMs: time0, nodeId: "CHILD", into: "S" });
+  const worldRead = canonical ? undefined : vi.spyOn(backing, "readWorld")
+    .mockRejectedValue(new Error("Source-context composition materialized the world."));
+  /** Application metadata cannot opt an ordinary transformation out of consumed-placement admission. */
+  const beforeRejected = backing.readSegmentedStockHead();
+  await expect(inventory.stock.transform({
+    operationId: "ordinary-attached-input", occurredAtEpochMs: time1,
+    metadata: { inventoryOnceComposition: { revisionId: "application-metadata" } },
+    consume: [{ position: from, amount: packageAmount(1, fixture.oldPack.revisionId),
+      traceabilityNode: { kind: InventoryTraceabilityNodeKind.PlacementNode, id: "S" } }],
+    produce: [{ position: { itemId: fixture.oldPackItem.itemId, placementNodeId: "OUT", lotId: "ORDINARY-OUT" },
+      itemRevisionId: fixture.oldPackItem.revisionId, amount: stockAmount("1", "pack"),
+      traceabilityNode: { kind: InventoryTraceabilityNodeKind.Lot, itemId: fixture.oldPackItem.itemId, id: "ORDINARY-OUT" } }],
+  })).rejects.toThrow(/unplaced|child nodes/i);
+  expect(await backing.readOperation("ordinary-attached-input")).toBeUndefined();
+  expect(backing.readSegmentedStockHead()).toEqual(beforeRejected);
+  /** The composition's exact package is consumed while its direct location is genealogy context. */
+  const command = { operationId: "open-attached-source", occurredAtEpochMs: time1, from, packageCount: 1,
+    sourceTraceabilityNode: { kind: InventoryTraceabilityNodeKind.PlacementNode, id: "S" } };
+  const opened = await inventory.compositions.open(command);
+  expect(opened.event.stockEffects.map((effect) => ({
+    position: effect.position, quantity: effect.measurementsDelta.primary.quantity,
+  })).sort((left, right) => left.position.itemId.localeCompare(right.position.itemId))).toEqual([
+    { position: { itemId: "active-a", itemRevisionId: "active-a-v1", placementNodeId: "S", lotId: "SOURCE" }, quantity: parseQuantity("21", "tablet") },
+    { position: { ...from, itemRevisionId: fixture.oldPackItem.revisionId }, quantity: parseQuantity("-1", "pack") },
+    { position: { itemId: "placebo-a", itemRevisionId: "placebo-a-v1", placementNodeId: "S", lotId: "SOURCE" }, quantity: parseQuantity("7", "tablet") },
+  ]);
+  expect(opened.event.traceabilityChanges).toHaveLength(2);
+  expect(opened.event.traceabilityChanges.map((change) => ({ from: change.from, to: change.to }))).toEqual([
+    { from: command.sourceTraceabilityNode, to: { kind: InventoryTraceabilityNodeKind.Lot, itemId: "active-a", id: "SOURCE" } },
+    { from: command.sourceTraceabilityNode, to: { kind: InventoryTraceabilityNodeKind.Lot, itemId: "placebo-a", id: "SOURCE" } },
+  ]);
+  expect(await inventory.read.placementParent("S")).toBe("W");
+  expect(await inventory.read.placementChildren("S")).toEqual(["CHILD"]);
+  const published = backing.readSegmentedStockHead();
+  expect(await inventory.compositions.open(command)).toEqual({ ...opened, replayed: true });
+  expect(backing.readSegmentedStockHead()).toEqual(published);
+  if (worldRead !== undefined) {
+    expect(worldRead).not.toHaveBeenCalled();
+    worldRead.mockRestore();
+  }
 });

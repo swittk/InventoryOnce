@@ -1,3 +1,4 @@
+import { InventoryPlacementGenealogyRole } from "./scoped-transformation-admission.js";
 import { planInventoryTransformationPreview, readInventoryScopedTransformationPlan } from "./scoped-transformation-preview.js";
 import { readInventoryScopedCollectionSummary, readInventoryScopedFungibilitySummary, readInventoryScopedStockSummary } from "./scoped-summaries.js";
 import { commitInventoryScopedTransferOperation, type InventoryScopedTransferCommand } from "./scoped-transfers.js";
@@ -10,7 +11,7 @@ import { inventoryStorageSupportsSegmentedReservations } from "./reservation-sto
 import type { InventoryPackagingDefinitionRevision } from "./catalog.js";
 import { InventoryApplyingOperationConflictError, InventoryWorldRevisionConflictError, type InventoryDurableOperation } from "./storage.js";
 import { prepareInventoryCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
-import { prepareInventoryScopedCatalog, inventoryStorageSupportsKeyedCatalog, inventoryCatalogKeysForStockLines, inventoryCatalogKeysForEvent, inventoryCatalogKeysForSelector, type InventoryScopedCatalogContext, type InventoryCatalogStockLine } from "./scoped-catalog-context.js";
+import { inventoryCatalogBootstrapIsAvailable, prepareInventoryScopedCatalog, inventoryStorageSupportsKeyedCatalog, inventoryCatalogKeysForStockLines, inventoryCatalogKeysForEvent, inventoryCatalogKeysForSelector, type InventoryScopedCatalogContext, type InventoryCatalogStockLine } from "./scoped-catalog-context.js";
 import { InventoryCatalogRecordKind, InventoryCatalogQueryIndex, InventoryCatalogRevisionConflictError, type InventoryCatalogKey, type InventoryCatalogExtension, type QueryInventoryCatalogRecordsInput } from "./keyed-catalog-contract.js";
 import { prepareInventoryCompositionOpen, inventoryStorageSupportsSegmentedComposition, type InventoryCompositionOpenPreview } from "./scoped-compositions.js";
 export type { InventoryCompositionOpenPreview } from "./scoped-compositions.js";
@@ -27,7 +28,7 @@ import {
   type InventoryScopedStockPool,
   type InventoryScopedStockPosition,
 } from "./stock-scope.js";
-import { inventoryTransferCreditIsAdmissible, assertInventoryAmountKind } from "./stock-amount-rules.js";
+import { inventoryPositionWithAmountPackaging, inventoryTransferCreditIsAdmissible, assertInventoryAmountKind } from "./stock-amount-rules.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import { InventoryExactAllocationLimitError } from "./allocation.js";
 import {
@@ -2223,7 +2224,10 @@ function commitInventoryPhysicalCommand(input: CommitInventoryPhysicalCommandInp
   const internals = requireInventoryOnceInternals(input.owner);
   const header = input.header;
   assertInventoryEpochMilliseconds(header.occurredAtEpochMs, "command occurredAtEpochMs");
-  const lineFingerprints = input.lines.map(inventoryPhysicalCommandLineFingerprint);
+  const lineFingerprints = input.lines.map(
+    /** Pack amounts describe the output package; other movement amounts identify their own stock line. */
+    (line) => inventoryPhysicalCommandLineFingerprint(line, input.kind !== "pack"),
+  );
   lineFingerprints.sort(compareInventoryIdentityText);
   const intentFingerprint = inventoryIntentFingerprint([
     "inventory-physical-command", input.kind, header.operationId, header.occurredAtEpochMs,
@@ -2251,11 +2255,15 @@ function commitInventoryPhysicalCommand(input: CommitInventoryPhysicalCommandInp
 }
 
 /** Normalize physical declarations through their shared value owners without consulting active pointers or stock. */
-function inventoryPhysicalCommandLineFingerprint(line: InventoryPhysicalCommandLine): string {
+function inventoryPhysicalCommandLineFingerprint(line: InventoryPhysicalCommandLine, inferAmountPackaging: boolean): string {
   const lot = line.lot;
   const node = line.placementNode;
+  /** The command builder infers the same exact package when the position omits its redundant identity. */
+  const position = line.amount === undefined || !inferAmountPackaging ? line.position : inventoryPositionWithAmountPackaging(
+    line.position, line.amount.kind === InventoryAmountKind.Package ? line.amount.packagingRevisionId : undefined,
+  );
   return inventoryIntentFingerprint([
-    line.role, policyDeficitPositionFingerprint(line.position), line.itemRevisionId ?? null,
+    line.role, policyDeficitPositionFingerprint(position), line.itemRevisionId ?? null,
     line.amount === undefined ? null : inventoryParsedAmountIntent(line.amount), line.toPlacementNodeId?.trim() ?? null,
     lot === undefined ? null : [lot.manufacturedAtEpochMs ?? null, lot.expiresAtEpochMs ?? null, inventoryMetadataFingerprint(lot.metadata)],
     node === undefined ? null : [node.category ?? null, node.acceptsPlacement ?? null,
@@ -2385,7 +2393,7 @@ async function commitInventorySegmentedHistoricalEventIfEligible(
   }
   const committed = await internals.storage.commitSegmentedStockEvent({
     catalogRoot: world.catalogCommitment,
-    ...(world.revision === 0 ? { initialCatalog: inventoryCatalogSnapshot(catalog) } : {}),
+    ...(inventoryCatalogBootstrapIsAvailable(world.catalogCommitment, world.projection.lastRecordSequence) ? { initialCatalog: inventoryCatalogSnapshot(catalog) } : {}),
     operationId,
     intentFingerprint,
     recordedAtEpochMs,
@@ -2635,7 +2643,7 @@ async function inspectInventoryItemCatalog(
   for (let attempt = 0; attempt < 8; attempt += 1) {
     const head = await storage.readSegmentedStockHead();
     try {
-      if (head.worldRevision === 0 && internals.configuredCatalog !== undefined) {
+      if (inventoryCatalogBootstrapIsAvailable(head.catalogRoot, head.recordSequence) && internals.configuredCatalog !== undefined) {
         const catalog = internals.configuredCatalog;
         const packageIds = new Set<string>();
         for (const item of catalog.itemRevisionsForItem(input.itemId)) for (const packaging of catalog.packagingRevisionsForItemRevision(item.revisionId)) packageIds.add(packaging.revisionId);
@@ -2795,6 +2803,7 @@ async function commitInventoryIndexedCompositionOpen(
         catalogRoot: prepared.catalogRoot, ...(prepared.initialCatalog === undefined ? {} : { initialCatalog: prepared.initialCatalog }), operationId: input.operationId, intentFingerprint,
         recordedAtEpochMs, deficitPolicy: internals.deficitPolicy, event: prepared.event,
         expectedWorldRevision: prepared.worldRevision, expectedRecordSequence: prepared.recordSequence,
+        placementGenealogyRole: InventoryPlacementGenealogyRole.SourceContext,
       });
       if (committed !== undefined) {
         return {
@@ -3437,11 +3446,13 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
 
   /** Convert intact package stock into loose/inner stock. */
   async unpack(input: InventoryOnceUnpackInput): Promise<InventoryOnceEventResult> {
+    /** Omitted destination leaves the contents at the source's direct placement. */
+    const destination = (input.toPlacementNodeId ?? input.from.placementNodeId)?.trim();
     return commitInventoryPhysicalCommand({
       owner: this.owner, kind: "unpack", header: input,
-      lines: [{ ...input, position: input.from, role: "from",
+      lines: [{ ...input, ...(destination === undefined ? {} : { toPlacementNodeId: destination }), position: input.from, role: "from",
         ...(input.from.packagingRevisionId === undefined ? {} : { amount: packageAmount(input.packageCount, input.from.packagingRevisionId, input.independent) }) }],
-      extraIntent: [input.packageCount, input.toPlacementNodeId ?? null],
+      extraIntent: [input.packageCount, destination ?? null],
       /** Keep exact package conversion and independent measurement checks in the existing builder. */
       buildEvent: (catalog) => createInventoryUnpackEvent({ ...input, catalog }),
     });
@@ -11919,7 +11930,11 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
     itemId?: string
   ): Promise<readonly InventoryProjectedLotDefinition[]> {
     const { storage } = requireInventoryOnceInternals(this.owner);
-    if (inventoryStorageSupportsSegmentedMetadata(storage)) return storage.listSegmentedLots(itemId);
+    if (inventoryStorageSupportsSegmentedMetadata(storage)) {
+      const lots = [...await storage.listSegmentedLots(itemId)];
+      lots.sort(compareProjectedLotDefinition);
+      return lots;
+    }
     return inventoryProjectedLots((await this.world()).projection, itemId);
   }
 
@@ -11975,12 +11990,12 @@ async function readInventoryCatalogForFacade(
   return prepared.catalog;
 }
 
-/** Use configured definitions only for a brand-new world; later reads obey durable publication truth. */
+/** Use configured definitions only before any catalogue or journal fact is published. */
 function inventoryCatalogForPublishedWorld(
   world: InventoryWorldState,
   configuredCatalog?: InventoryCatalog
 ): InventoryCatalog {
-  return world.revision === 0 && configuredCatalog !== undefined
+  return inventoryCatalogBootstrapIsAvailable(world.catalogCommitment, world.projection.lastRecordSequence) && configuredCatalog !== undefined
     ? configuredCatalog
     : inventoryCatalogFromSnapshot(world.catalog);
 }

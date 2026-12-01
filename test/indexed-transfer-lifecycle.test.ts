@@ -171,7 +171,7 @@ describe("indexed first-class transfer lifecycle", () => {
       const selector = inventoryStockSelector("item-a", { placementNodeIds: ["A"] });
       const sourceRows = await inventory.read.positions(selector);
       expect(sourceRows).toHaveLength(1);
-      expect(sourceRows[0]?.measurements.primary.quantity.amountMinor).toBe(10);
+      expect(sourceRows[0]?.measurements.primary.quantity).toEqual(parseQuantity("10", "piece"));
       expect(sourceRows[0]?.key.transferId).toBeUndefined();
       expect(await inventory.read.positions(inventoryStockSelector("item-a", { placementNodeIds: ["TRANSIT", "B"] }))).toEqual([]);
       const afterRelease = await storage.readSegmentedStockHead();
@@ -255,10 +255,9 @@ describe("indexed first-class transfer lifecycle", () => {
       expect(accepted.recordSequence).toBe(before.recordSequence + 1);
       const selector = inventoryStockSelector("item-a", { placementNodeIds: ["A"] });
       const positionsBeforeReject = await inventory.read.positions(selector);
-      expect(positionsBeforeReject.find(row => row.key.transferId === "DISJOINT-T")).toMatchObject({
-        key: { lotId: "selected" },
-        measurements: { primary: { quantity: { amountMinor: 2 } } },
-      });
+      const preparedRow = positionsBeforeReject.find(row => row.key.transferId === "DISJOINT-T");
+      expect(preparedRow?.key.lotId).toBe("selected");
+      expect(preparedRow?.measurements.primary.quantity).toEqual(parseQuantity("2", "piece"));
       await expect(inventory.transfers.prepare({
         operationId: "native-component-rejected", occurredAtEpochMs: time3,
         transferId: "AFFECTED-T", transitPlacementNodeId: "TRANSIT", destinationPlacementNodeId: "B",
@@ -348,6 +347,6 @@ describe("indexed first-class transfer lifecycle", () => {
     }));
     expect(rows).toHaveLength(1);
     expect(rows[0]?.key.transferId).toBe("LOCAL-A-T");
-    expect(rows[0]?.measurements.primary.quantity.amountMinor).toBe(1);
+    expect(rows[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
   });
 });

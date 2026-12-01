@@ -148,6 +148,7 @@ export interface InventorySegmentedReservationStorageCapability extends Inventor
 export function inventoryStorageSupportsSegmentedReservations(storage: InventoryDurableStorage): storage is InventoryDurableStorage & InventorySegmentedReservationStorageCapability {
   return inventoryStorageSupportsSegmentedStockPlanning(storage) &&
     typeof Reflect.get(storage, "readPlacementSegment") === "function" &&
+    typeof Reflect.get(storage, "readPositionSegment") === "function" &&
     typeof Reflect.get(storage, "readSegmentedReservationState") === "function" &&
     typeof Reflect.get(storage, "querySegmentedReservations") === "function" &&
     typeof Reflect.get(storage, "commitSegmentedReservationOperation") === "function";

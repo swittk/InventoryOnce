@@ -1,3 +1,4 @@
+import type { InventoryPlacementGenealogyRole } from "./scoped-transformation-admission.js";
 import type { InMemoryInventorySegmentedPlacementStore } from "./segmented-placement.js";
 import { candidateSubtreePositionIds } from "./stock-scope.js";
 import { assertInventoryActiveSerialQuantity } from "./stock-amount-rules.js";
@@ -84,7 +85,7 @@ export interface ApplyInventorySegmentedStockEffectsInput {
 export interface CommitInventorySegmentedStockEventInput {
   /** Captured versioned catalogue commitment used by the scoped event builder. */
   readonly catalogRoot: string;
-  /** Complete definitions only for an explicitly configured revision-zero bootstrap. */
+  /** Complete configured definitions while both the durable catalogue and event journal remain empty. */
   readonly initialCatalog?: InventoryCatalogSnapshot;
   /** Stable operation/idempotency identity. */
   readonly operationId: string;
@@ -100,6 +101,8 @@ export interface CommitInventorySegmentedStockEventInput {
   readonly deficitPolicy: InventoryDeficitPolicy;
   /** Domain-validated stock or direct-contents placement event draft. */
   readonly event: InventoryEventDraft;
+  /** Planner-owned genealogy context, independent of application event metadata. */
+  readonly placementGenealogyRole?: InventoryPlacementGenealogyRole;
 }
 
 /** Result of one adapter-native stock or direct-contents event commit or replay. */

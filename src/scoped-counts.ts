@@ -1,5 +1,5 @@
 import type { InventoryCatalogLookup } from "./catalog-lookup.js";
-import { prepareInventoryScopedCatalog, inventoryCatalogKeysForStockLines, inventoryCatalogKeysForEvent } from "./scoped-catalog-context.js";
+import { inventoryCatalogBootstrapIsAvailable, prepareInventoryScopedCatalog, inventoryCatalogKeysForStockLines, inventoryCatalogKeysForEvent } from "./scoped-catalog-context.js";
 import { InventoryCatalogRecordKind, InventoryCatalogRevisionConflictError, type InventoryCatalogKey } from "./keyed-catalog-contract.js";
 import { inventoryCatalogFromSnapshot, type InventoryCatalog } from "./catalog.js";
 import { commitInventoryOperation, resumeInventoryDurableOperation, type InventoryClock } from "./coordinator.js";
@@ -299,7 +299,7 @@ export async function commitInventoryCountOperation(input: CommitInventoryCountO
   }
   /** Resolve definitions from each accepted world, retaining explicit genesis configuration. */
   const catalogForWorld = (world: InventoryWorldState): InventoryCatalog =>
-    world.revision === 0 && input.catalog !== undefined ? input.catalog : inventoryCatalogFromSnapshot(world.catalog);
+    inventoryCatalogBootstrapIsAvailable(world.catalogCommitment, world.projection.lastRecordSequence) && input.catalog !== undefined ? input.catalog : inventoryCatalogFromSnapshot(world.catalog);
   const result = await commitInventoryOperation({
     catalog: catalogForWorld, storage, operationId, intentFingerprint, clock, deficitPolicy,
     /** Canonical storage supplies its real published world to the same count planner. */

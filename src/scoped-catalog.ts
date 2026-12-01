@@ -96,6 +96,14 @@ export function inventoryCatalogExtensionIntentFingerprint(input: InventoryCatal
   ]);
 }
 
+/** Active revision that supplied omitted scalar declaration fields before publication. */
+export interface InventoryCatalogActiveItemDependency {
+  /** Stable item whose active revision supplied the inherited declaration. */
+  readonly itemId: string;
+  /** Exact revision that must still be active when this declaration is admitted. */
+  readonly revisionId: string;
+}
+
 /** Shared declaration publication inputs. */
 export interface CommitInventoryCatalogOperationInput {
   /** Durable storage exposing keyed publication for the ordinary native route. */
@@ -112,6 +120,8 @@ export interface CommitInventoryCatalogOperationInput {
   readonly allowUnchanged: boolean;
   /** An implicit first scalar revision may activate only while this item still has no active pointer. */
   readonly requireAbsentActiveItemId?: string;
+  /** Recheck the active revision used to derive omitted fields before each fresh publication attempt. */
+  readonly expectedActiveItem?: InventoryCatalogActiveItemDependency;
   /** Bound when competing publishers repeatedly advance the shared head. */
   readonly maxRevisionRetries?: number;
 }
@@ -167,6 +177,16 @@ export async function commitInventoryCatalogOperation(input: CommitInventoryCata
         });
         if (active !== undefined) {
           throw new Error("Inventory item '" + input.requireAbsentActiveItemId + "' already has an active definition revision; select the scalar declaration again.");
+        }
+      }
+      if (input.expectedActiveItem !== undefined) {
+        const { itemId, revisionId } = input.expectedActiveItem;
+        const [active] = await reader.readInventoryCatalogRecords({
+          catalogRoot: head.catalogRoot,
+          keys: [{ kind: InventoryCatalogRecordKind.ActiveItem, id: itemId }],
+        });
+        if (active?.kind !== InventoryCatalogRecordKind.ActiveItem || active.revisionId !== revisionId) {
+          throw new Error("Inventory item '" + itemId + "' active definition revision changed; select the scalar declaration again.");
         }
       }
       const catalogDelta = await prepareInventoryCatalogDelta({ reader, catalogRoot: head.catalogRoot, extension });

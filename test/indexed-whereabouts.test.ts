@@ -276,8 +276,10 @@ describe("indexed item whereabouts reads", () => {
     const world = vi.spyOn(storage, "readWorld");
     const reader = createInventoryOnce({ storage: partial, clock: clockAt(time3) });
     expect(await reader.read.whereaboutsHistory(historyInput)).toEqual(history);
+    expect(world).toHaveBeenCalledTimes(1);
+    world.mockClear();
     expect(await reader.read.whereabouts(currentInput)).toEqual(current);
-    expect(world).toHaveBeenCalledTimes(2);
+    expect(world).toHaveBeenCalledTimes(1);
   });
 
   it("restarts item cohort discovery when publication crosses the current-position read", async () => {

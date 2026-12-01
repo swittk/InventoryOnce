@@ -119,10 +119,37 @@ describe("indexed ordinary transformations", () => {
 
   it("matches the canonical stock, lot, genealogy, journal and replay receipt", async () => {
     const native = createInMemoryInventoryDurableStorage(), canonical = createInMemoryInventoryDurableStorage();
-    for (const storage of [native, canonicalStockStorage(canonical)]) {
+    for (const backing of [native, canonical]) {
+      const storage = backing === native ? backing : canonicalStockStorage(backing);
       const inventory = createTestInventory(storage);
       await inventory.stock.receive({ operationId: "source", occurredAtEpochMs: time0, to: loosePosition("store", { lotId: "A" }), amount: stockAmount("3", "piece") });
-      await inventory.stock.transform({ operationId: "convert", occurredAtEpochMs: time1, consume: [line("A", "2")], produce: [{ ...line("B", "2"), lot: { expiresAtEpochMs: time3 } }] });
+      /** Both routes must replay the same public intent after its original publication. */
+      const command = {
+        /** Stable conversion identity reused by the public retry. */
+        operationId: "convert",
+        /** Physical time shared by the original conversion and retry. */
+        occurredAtEpochMs: time1,
+        /** Exact source stock consumed by the conversion. */
+        consume: [line("A", "2")],
+        /** Exact output stock and its retained lot expiry. */
+        produce: [{
+          ...line("B", "2"),
+          /** Lot facts published with the produced stock. */
+          lot: {
+            /** Expiry retained by the original output event. */
+            expiresAtEpochMs: time3,
+          },
+        }],
+      };
+      /** Retain the actual public event and receipt rather than relying on optional stored rows. */
+      const first = await inventory.stock.transform(command);
+      /** An exact retry must leave the complete publication fence unchanged. */
+      const beforeReplay = backing.readSegmentedStockHead();
+      const replayed = await inventory.stock.transform(command);
+      expect(replayed.replayed).toBe(true);
+      expect(replayed.receipt).toEqual(first.receipt);
+      expect(replayed.event).toEqual(first.event);
+      expect(backing.readSegmentedStockHead()).toEqual(beforeReplay);
     }
     expect(await native.readWorld()).toEqual(await canonical.readWorld());
     expect((await native.readOperation("convert"))?.receipt).toEqual((await canonical.readOperation("convert"))?.receipt);

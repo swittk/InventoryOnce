@@ -1,6 +1,6 @@
-import { prepareInventoryCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
-import { prepareInventoryScopedCatalog, inventoryStorageSupportsKeyedCatalog, type InventoryKeyedCatalogStorageCapability } from "./scoped-catalog-context.js";
-import { InventoryCatalogRecordKind, InventoryCatalogRevisionConflictError } from "./keyed-catalog-contract.js";
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
+import { inventoryCatalogBootstrapIsAvailable, prepareInventoryScopedCatalog, inventoryStorageSupportsKeyedCatalog, type InventoryKeyedCatalogStorageCapability } from "./scoped-catalog-context.js";
+import { InventoryCatalogRecordKind, InventoryCatalogRevisionConflictError, type InventoryCatalogKey } from "./keyed-catalog-contract.js";
 import { inventoryCatalogFromSnapshot, type InventoryCatalog, type InventoryCatalogSnapshot } from "./catalog.js";
 import { createInventoryCompositionOpenEvent, type CreateInventoryCompositionOpenEventInput } from "./composition.js";
 import type { InventoryEventDraft } from "./events.js";
@@ -68,7 +68,7 @@ export async function prepareInventoryCompositionOpen(input: PrepareInventoryCom
   if (!inventoryStorageSupportsSegmentedComposition(storage)) {
     // Canonical adapters supply their real published world; callers never synthesize one.
     const world = await storage.readWorld();
-    const catalog = world.revision === 0 && input.catalog !== undefined ? input.catalog : inventoryCatalogFromSnapshot(world.catalog);
+    const catalog = inventoryCatalogBootstrapIsAvailable(world.catalogCommitment, world.projection.lastRecordSequence) && input.catalog !== undefined ? input.catalog : inventoryCatalogFromSnapshot(world.catalog);
     return {
       catalog, catalogRoot: world.catalogCommitment, event: createInventoryCompositionOpenEvent({ ...command, catalog, projection: world.projection }),
       worldRevision: world.revision, recordSequence: world.projection.lastRecordSequence,
@@ -87,14 +87,12 @@ export async function prepareInventoryCompositionOpen(input: PrepareInventoryCom
       /** Output lot assertions also validate their owning item's published tracking definition. */
       let catalog = context.catalog;
       if (context.initialCatalog === undefined) {
-        const keys = [
-          { kind: InventoryCatalogRecordKind.PackagingRevision, id: command.from.packagingRevisionId },
-          { kind: InventoryCatalogRecordKind.SourceComposition, id: command.from.packagingRevisionId },
-        ];
+        /** Only output item pointers remain outside the already captured source dependency closure. */
+        const keys: InventoryCatalogKey[] = [];
         for (const output of catalog.compositionForSourcePackagingRevision(command.from.packagingRevisionId).outputs) {
           keys.push({ kind: InventoryCatalogRecordKind.ActiveItem, id: catalog.itemRevision(output.itemRevisionId).itemId });
         }
-        catalog = await prepareInventoryCatalogLookup({ reader: storage, catalogRoot: head.catalogRoot, keys });
+        catalog = await context.catalogForKeys(keys);
       }
       /** The builder consumes only its exact source lot, without a stock/history projection. */
       const lots = createInventorySparseRecord<InventoryProjectedLotDefinition>();

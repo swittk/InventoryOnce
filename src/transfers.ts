@@ -1,3 +1,4 @@
+import { parseQuantity, quantityToDecimalString } from "./quantity.js";
 import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { assertInventoryAmountKind } from "./stock-amount-rules.js";
 import {
@@ -1164,10 +1165,15 @@ function inventoryTransferAmountIntentValue(
     (left, right) => compareInventoryIdentityText(left.axisId, right.axisId)
   );
   const independent = orderedIndependent.map(
-    /** Encode one independent measured axis into stable fingerprint parts. */
-    (axis) => [axis.axisId, axis.value, axis.unit] as const
+    /** Parse the authored decimal with the same exact quantity owner as physical event construction. */
+    (axis) => {
+      const parsed = parseQuantity(axis.value, axis.unit);
+      return [axis.axisId, quantityToDecimalString(parsed), parsed.unit] as const;
+    }
   );
-  return amount.kind === InventoryAmountKind.Measured
-    ? [amount.kind, amount.primaryValue, amount.primaryUnit, independent]
-    : [amount.kind, amount.count, amount.packagingRevisionId, independent];
+  if (amount.kind === InventoryAmountKind.Measured) {
+    const primary = parseQuantity(amount.primaryValue, amount.primaryUnit);
+    return [amount.kind, quantityToDecimalString(primary), primary.unit, independent];
+  }
+  return [amount.kind, amount.count, amount.packagingRevisionId, independent];
 }

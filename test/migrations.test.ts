@@ -28,6 +28,7 @@ import {
   InventoryTraceabilityRelationKind,
   defineInventoryCatalog,
   defineScalarInventoryItem,
+  inventoryCatalogFromSnapshot,
   type InventoryCatalog,
   parseQuantity,
   scalarInventoryMeasurements,
@@ -37,6 +38,7 @@ import {
   InventoryMigrationManifestState,
   InventoryStorageWriteStage,
   createInMemoryInventoryDurableStorage,
+  inventoryCatalogRootFromSnapshot,
   type InventoryDurableStorage,
 } from "../src/storage-api.js";
 import {
@@ -44,6 +46,8 @@ import {
   createTabletCatalog,
   createTestInventory,
   time0,
+  time1,
+  time2,
   time3,
 } from "./test-fixtures.js";
 import {
@@ -285,15 +289,15 @@ describe("typed migration query/plugin, dry-run, apply, and compatibility reuse"
     });
   });
 
-  it("compiles disposition-only migrations without reading full catalogue definitions", () => {
+  it("compiles disposition-only migrations without reading all item revisions", () => {
     const catalog = createTabletCatalog();
-    /** Retain the real immutable definitions while counting full-catalogue reads. */
+    /** Retain the real immutable definitions while counting item-revision array reads. */
     const itemRevisions = catalog.itemRevisions;
     /** Compilation with no physical facts has no reason to enumerate these definitions. */
-    let fullCatalogReads = 0;
+    let fullItemRevisionReads = 0;
     Object.defineProperty(catalog, "itemRevisions", {
       /** Observe bulk access without changing the definitions supplied to the compiler. */
-      get: () => { fullCatalogReads += 1; return itemRevisions; },
+      get: () => { fullItemRevisionReads += 1; return itemRevisions; },
     });
     const disposition = inventoryMigrationSnapshotSupersededDisposition({
       dispositionId: "already-in-snapshot",
@@ -312,7 +316,7 @@ describe("typed migration query/plugin, dry-run, apply, and compatibility reuse"
     expect(plan.events).toEqual([]);
     expect(plan.sourceDispositions).toEqual([disposition]);
     expect(plan.diagnostics).toEqual([]);
-    expect(fullCatalogReads).toBe(0);
+    expect(fullItemRevisionReads).toBe(0);
   });
 
   it("retains snapshot-superseded rows without translating or resuming them", async () => {
@@ -1186,5 +1190,157 @@ describe("typed migration query/plugin, dry-run, apply, and compatibility reuse"
     expect(
       await storage.readOperation(graphPlan.events[0]?.operationId ?? "missing")
     ).toBeUndefined();
+  });
+});
+
+describe("migration catalogue commitments", () => {
+  it("preserves an incremental catalogue chain through stock-only dry run and durable migration", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    await inventory.catalog.publish({
+      /** Establish the base retained catalogue through its ordinary public publisher. */
+      operationId: "migration-base-catalogue",
+      /** Initial catalogue exists before incremental publication and migration. */
+      occurredAtEpochMs: time0,
+    });
+    const addedItem = defineScalarInventoryItem({
+      /** A real new definition makes the first extension nonempty. */
+      itemId: "before-migration",
+      /** Immutable revision appended before migrating physical stock. */
+      revisionId: "before-migration-v1",
+      /** The added definition uses ordinary counted stock. */
+      axisId: "pieces",
+      /** Physical unit of the new definition. */
+      unit: "piece",
+    });
+    const extended = await inventory.catalog.extend({
+      /** Retain a genuine chained catalogue publication before the migration. */
+      operationId: "migration-first-delta",
+      /** Extension precedes the external stock cutover. */
+      occurredAtEpochMs: time1,
+      /** Append and activate one actual item definition. */
+      extension: {
+        /** New retained definition must produce an incremental delta event. */
+        itemRevisions: [addedItem],
+        /** Explicit first active selection for the new item. */
+        activeItemRevisionIds: {
+          /** Stable identity points to the newly published revision. */
+          "before-migration": addedItem.revisionId,
+        },
+      },
+    });
+    expect(extended.published).toBe(true);
+    /** Migration may deliberately materialize its complete reviewed target and catalogue. */
+    const targetWorld = await storage.readWorld();
+    const catalog = inventoryCatalogFromSnapshot(targetWorld.catalog);
+    const commitment = targetWorld.catalogCommitment;
+    expect(commitment).toBe(extended.event?.catalogDelta?.catalogRoot);
+    // A flattened snapshot root would hide the regression unless the original root is truly chained.
+    expect(commitment).not.toBe(inventoryCatalogRootFromSnapshot(targetWorld.catalog));
+    const plan = defineInventoryMigration({
+      /** Use exactly the already published definitions; this migration adds only physical stock. */
+      catalog,
+      /** One supported external opening with complete source provenance. */
+      declaration: {
+        /** Stable identity of this stock-only cutover. */
+        migrationId: "stock-only-after-catalogue-delta",
+        /** Synthetic external owner of the opening facts. */
+        sourceSystem: "external-stock",
+        /** Physical cut represented by the imported opening. */
+        cutoverAtEpochMs: time2,
+        /** No catalogue declaration accompanies this one opening row. */
+        openingStock: [{
+          /** Stable external opening identity. */
+          openingId: "opening",
+          /** Existing item and ordinary placement receive the external stock. */
+          position: {
+            /** Item already retained in the original fixture catalogue. */
+            itemId: "item-a",
+            /** Dedicated placement makes the imported quantity unambiguous. */
+            placementNodeId: "migration-store",
+          },
+          /** Exact physical stock imported from the source row. */
+          amount: stockAmount("2", "piece"),
+          /** Freeze the already published item revision without introducing definitions. */
+          itemRevisionId: "item-a-v2",
+          /** Preserve the actual external-source identity used by migration replay. */
+          source: {
+            /** Logical source collection owning this opening. */
+            sourceType: "stock",
+            /** Stable source row identity. */
+            sourceId: "opening",
+          },
+        }],
+      },
+    });
+    expect(plan.status).toBe(InventoryMigrationPlanStatus.Ready);
+    expect(plan.events).toHaveLength(1);
+    const dryRun = dryRunInventoryMigration({
+      /** Same immutable definitions as the durable target. */
+      catalog,
+      /** Review the exact translated opening that will be applied. */
+      plan,
+      /** Existing chained commitment is part of this reviewed target. */
+      targetWorld,
+    });
+    expect(dryRun.resultWorld.catalog).toEqual(targetWorld.catalog);
+    expect(dryRun.resultWorld.catalogCommitment).toBe(commitment);
+    expect(dryRun.resultWorld.projection.lastRecordSequence).toBe(targetWorld.projection.lastRecordSequence + 1);
+    expect(Object.values(dryRun.resultWorld.projection.positions).map((row) => row.measurements.primary.quantity))
+      .toEqual([parseQuantity("2", "piece")]);
+    expect(await storage.readWorld()).toEqual(targetWorld);
+    const applied = await applyInventoryMigrationPlan({
+      /** Stock-only application must retain the same immutable definition set. */
+      catalog,
+      /** Durable publisher whose migration root must match the dry run. */
+      storage,
+      /** Apply the exact ready plan already reviewed. */
+      plan,
+      /** Preserve the reviewed predecessor root and result commitment. */
+      dryRun,
+      /** Durable application occurs after the external cutover. */
+      clock: clockAt(time3),
+    });
+    expect(applied.catalog).toEqual(targetWorld.catalog);
+    expect(applied.catalogCommitment).toBe(commitment);
+    expect(applied.catalogCommitment).toBe(dryRun.resultWorld.catalogCommitment);
+    expect(storage.readSegmentedStockHead().catalogRoot).toBe(commitment);
+    expect(applied.projection.lastRecordSequence).toBe(targetWorld.projection.lastRecordSequence + 1);
+    expect(storage.readPositionSegment().positionsByPlacement("migration-store").map((row) => row.measurements.primary.quantity))
+      .toEqual([parseQuantity("2", "piece")]);
+    const nextItem = defineScalarInventoryItem({
+      /** Next real catalogue change tests the predecessor used after migration. */
+      itemId: "after-migration",
+      /** New immutable revision appended only after stock cutover finishes. */
+      revisionId: "after-migration-v1",
+      /** Keep the follow-up definition's measurements ordinary and valid. */
+      axisId: "pieces",
+      /** Physical unit of the newly added item. */
+      unit: "piece",
+    });
+    const next = await inventory.catalog.extend({
+      /** The next incremental publisher must continue the original chain. */
+      operationId: "migration-next-delta",
+      /** Catalogue change follows the stock-only migration. */
+      occurredAtEpochMs: time3,
+      /** Append and activate one supported new definition. */
+      extension: {
+        /** This nonempty declaration guarantees a new delta event. */
+        itemRevisions: [nextItem],
+        /** Select the first active definition for the new stable identity. */
+        activeItemRevisionIds: {
+          /** Link the new item to its published revision. */
+          "after-migration": nextItem.revisionId,
+        },
+      },
+    });
+    expect(next.published).toBe(true);
+    expect(next.event?.catalogDelta?.baseCatalogRoot).toBe(commitment);
+    const completed = await storage.readWorld();
+    expect(completed.catalogCommitment).toBe(next.event?.catalogDelta?.catalogRoot);
+    expect(storage.readSegmentedStockHead().catalogRoot).toBe(completed.catalogCommitment);
+    expect(completed.projection.lastRecordSequence).toBe(applied.projection.lastRecordSequence + 1);
+    expect(storage.readPositionSegment().positionsByPlacement("migration-store").map((row) => row.measurements.primary.quantity))
+      .toEqual([parseQuantity("2", "piece")]);
   });
 });

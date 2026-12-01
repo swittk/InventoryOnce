@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { parseQuantity, stockAmount } from "../src/index.js";
+import {
+  createInventoryOnce, defineInventoryCatalog, defineInventoryItem, defineScalarInventoryItem,
+  InventoryCountStatus, InventoryMeasurementAxisRole, InventoryMeasurementRequirement,
+  measuredStockAmount, packageAmount, parseQuantity, publishInventoryCatalogExtension, stockAmount, unitCode,
+} from "../src/index.js";
 import { InMemoryInventoryDurableStorage, InventoryDurableOperationState } from "../src/storage-api.js";
-import { createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
+import { canonicalForwardingStorage, clockAt, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 /** A conforming adapter that deliberately requests the canonical publication owner. */
 class CanonicalPublicationStorage extends InMemoryInventoryDurableStorage {
@@ -149,5 +153,569 @@ describe("indexed clinical publication parity", () => {
     expect(world).not.toHaveBeenCalled();
     world.mockRestore();
     expect(await indexed.readWorld()).toEqual(await canonical.readWorld());
+  });
+});
+
+/** Keep transfer primary-piece and independent-kilogram text separate until the public amount constructor validates it. */
+function transferMeasuredAmount(primaryValue: string, weightValue: string) {
+  return measuredStockAmount(primaryValue, "piece", [{
+    /** Independent measurement declared by the transfer fixture's frozen item. */
+    axisId: "weight",
+    /** Preserve the caller's exact decimal spelling for the retry comparison. */
+    value: weightValue,
+    /** Physical unit of the independently measured weight. */
+    unit: "kg",
+  }]);
+}
+
+describe("public retry and read capability parity", () => {
+  it.each([
+    [false, false], [false, true], [true, false], [true, true],
+  ] as const)("replays inferred receipt packaging (canonical=%s, explicit first=%s)", async (canonical, explicitFirst) => {
+    const storage = new InMemoryInventoryDurableStorage();
+    const route = canonical ? canonicalForwardingStorage(storage) : storage;
+    const inventory = createTestInventory(route);
+    /** Both declarations identify the current revision's exact twenty-four-piece package. */
+    const packagingRevisionId = "item-a-box-24-v1";
+    const omitted = loosePosition("store");
+    const explicit = loosePosition("store", {
+      /** Redundant with the exact revision already supplied by packageAmount. */
+      packagingRevisionId,
+    });
+    const command = {
+      /** One receipt identity shared by both equivalent package declarations. */
+      operationId: "package-receipt",
+      /** Same physical receipt time on original submission and retry. */
+      occurredAtEpochMs: time0,
+      /** Exercise either authored form as the original retained intent. */
+      to: explicitFirst ? explicit : omitted,
+      /** This exact package revision supplies identity when the position omits it. */
+      amount: packageAmount(1, packagingRevisionId),
+    };
+    const first = await inventory.stock.receive(command);
+    expect(first.event.stockEffects[0]?.position.packagingRevisionId).toBe(packagingRevisionId);
+    expect(first.event.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("24", "piece"));
+    /** A reopened facade must replay without publishing another physical receipt. */
+    const reopened = createTestInventory(route);
+    const head = storage.readSegmentedStockHead();
+    const rows = storage.readPositionSegment().positionsByPlacement("store");
+    expect(await reopened.stock.receive({
+      ...command,
+      /** Switch only between the omitted and explicit matching package identity. */
+      to: explicitFirst ? omitted : explicit,
+    })).toEqual({ ...first, replayed: true });
+    const conflicting = {
+      ...command,
+      /** A different real package is a conflict, not a redundant declaration. */
+      to: loosePosition("store", {
+        /** The other retained package contains twenty pieces instead of twenty-four. */
+        packagingRevisionId: "item-a-box-20-v1",
+      }),
+    };
+    await expect(reopened.stock.receive(conflicting)).rejects.toThrow(/changed intent|packaging revision/i);
+    await expect(reopened.stock.receive({
+      ...conflicting,
+      /** A fresh operation must reject the same physical package conflict before retaining anything. */
+      operationId: "conflicting-package-receipt",
+    })).rejects.toThrow("Stock position packaging revision differs from package amount.");
+    expect(await storage.readOperation("conflicting-package-receipt")).toBeUndefined();
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+    expect(storage.readPositionSegment().positionsByPlacement("store")).toEqual(rows);
+  });
+
+  it.each([
+    [false, false], [false, true], [true, false], [true, true],
+  ] as const)("replays the effective unpack destination (canonical=%s, explicit first=%s)", async (canonical, explicitFirst) => {
+    const storage = new InMemoryInventoryDurableStorage();
+    const route = canonical ? canonicalForwardingStorage(storage) : storage;
+    const inventory = createTestInventory(route);
+    /** One intact package has enough stock for exactly one in-place unpack. */
+    const from = loosePosition("store", {
+      /** Unpack always names the exact frozen package being opened. */
+      packagingRevisionId: "item-a-box-24-v1",
+    });
+    await inventory.stock.receive({
+      /** Establish the package through the ordinary receipt producer. */
+      operationId: "unpack-seed",
+      /** Package receipt precedes its physical opening. */
+      occurredAtEpochMs: time0,
+      /** Retain the exact source placement and package identity. */
+      to: from,
+      /** One package supplies twenty-four loose pieces. */
+      amount: packageAmount(1, "item-a-box-24-v1"),
+    });
+    const command = {
+      /** The same operation identity must recognize the effective destination. */
+      operationId: "in-place-unpack",
+      /** Fixed physical opening time. */
+      occurredAtEpochMs: time1,
+      /** Exact intact package stock consumed by this opening. */
+      from,
+      /** Open the one package present at the source. */
+      packageCount: 1,
+    };
+    const first = await inventory.stock.unpack(explicitFirst ? {
+      ...command,
+      /** Explicitly naming the source leaves the contents in the same place. */
+      toPlacementNodeId: "store",
+    } : command);
+    const head = storage.readSegmentedStockHead();
+    const rows = storage.readPositionSegment().positionsByPlacement("store");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.key.packagingRevisionId).toBeUndefined();
+    expect(rows[0]?.measurements.primary.quantity).toEqual(parseQuantity("24", "piece"));
+    const reopened = createTestInventory(route);
+    expect(await reopened.stock.unpack(explicitFirst ? command : {
+      ...command,
+      /** This declaration is equivalent to the original omitted destination. */
+      toPlacementNodeId: "store",
+    })).toEqual({ ...first, replayed: true });
+    await expect(reopened.stock.unpack({
+      ...command,
+      /** A genuinely different destination changes the retained physical intent. */
+      toPlacementNodeId: "elsewhere",
+    })).rejects.toThrow("changed intent");
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+    expect(storage.readPositionSegment().positionsByPlacement("store")).toEqual(rows);
+    expect(storage.readPositionSegment().positionsByPlacement("elsewhere")).toEqual([]);
+  });
+
+  it("returns the same escaped lot-identity order through native, canonical and snapshot reads", async () => {
+    const storage = new InMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    for (const lotId of ['"', "A"]) {
+      await inventory.stock.receive({
+        /** Each retained lot master originates from a real public receipt. */
+        operationId: "lot-order-" + lotId,
+        /** Both lots exist at the same occurrence cut. */
+        occurredAtEpochMs: time0,
+        /** Quoted and alphabetic identifiers differ under raw versus encoded identity ordering. */
+        to: loosePosition("store", {
+          /** Exact item-scoped identity being compared. */
+          lotId,
+        }),
+        /** Positive stock ensures the lot has a supported physical producer. */
+        amount: stockAmount("1", "piece"),
+        /** Publish a real lot master with the receipt. */
+        lot: {
+          /** Same metadata on both lots keeps identity as the ordering difference. */
+          expiresAtEpochMs: time3,
+        },
+      });
+    }
+    const snapshot = await inventory.read.snapshot();
+    const expected = snapshot.lots("item-a");
+    expect(expected.map((lot) => lot.definition.lotId)).toEqual(["A", '"']);
+    const canonical = createTestInventory(canonicalForwardingStorage(storage));
+    expect(await canonical.read.lots("item-a")).toEqual(expected);
+    expect(await canonical.read.lots()).toEqual(snapshot.lots());
+    /** Native listing must use the metadata reader while preserving the canonical order. */
+    const listings = vi.spyOn(storage, "listSegmentedLots");
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Native lot listing read the complete world."));
+    expect(await inventory.read.lots("item-a")).toEqual(expected);
+    expect(await inventory.read.lots()).toEqual(snapshot.lots());
+    expect(listings).toHaveBeenCalledTimes(2);
+    expect(world).not.toHaveBeenCalled();
+  });
+
+  it("falls back for a missing position reader and keeps complete availability indexed", async () => {
+    const storage = new InMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    await inventory.stock.receive({
+      /** Publish physical supply for the availability comparison. */
+      operationId: "availability-seed",
+      /** Supply predates the reservation. */
+      occurredAtEpochMs: time0,
+      /** Exact selected physical pool. */
+      to: loosePosition("store"),
+      /** Availability must report all five real pieces. */
+      amount: stockAmount("5", "piece"),
+    });
+    await inventory.reservations.reserve({
+      /** Retain an actual claim so the comparison includes reservation evidence. */
+      operationId: "availability-reserve",
+      /** Stable claim identity present on both adapter routes. */
+      reservationId: "availability-claim",
+      /** Freeze the claim to the receipt's current item definition. */
+      itemRevisionId: "item-a-v2",
+      /** Broad claim within the same selected location. */
+      selector: {
+        /** Item whose published stock supplies the claim. */
+        itemId: "item-a",
+        /** Restrict the claim to the selected physical pool. */
+        placementNodeIds: ["store"],
+      },
+      /** Two of the five pieces are requested. */
+      requested: parseQuantity("2", "piece"),
+      /** The claim is active at the later availability cut. */
+      createdAtEpochMs: time1,
+    });
+    const selector = {
+      /** Omit itemRevisionIds so native availability must discover the physical revision. */
+      itemId: "item-a",
+      /** Keep the query within the seeded physical pool. */
+      placementNodeIds: ["store"],
+    };
+    const expected = (await inventory.read.snapshot()).availability(selector, time2);
+    expect(expected.revisions[0]?.physicalOnHand.primary.quantity).toEqual(parseQuantity("5", "piece"));
+    /** Expose the reservation and metadata capabilities, omitting only the optional position reader. */
+    const partial = {
+      ...canonicalForwardingStorage(storage),
+      /** Shared native publication fence. */
+      readSegmentedStockHead: storage.readSegmentedStockHead.bind(storage),
+      /** Exact catalogue definitions at the captured fence. */
+      readInventoryCatalogRecords: storage.readInventoryCatalogRecords.bind(storage),
+      /** Existing catalogue relationship queries. */
+      queryInventoryCatalogRecords: storage.queryInventoryCatalogRecords.bind(storage),
+      /** Native physical-pool planning remains available independently of direct position reads. */
+      readSegmentedStockPool: storage.readSegmentedStockPool.bind(storage),
+      /** Existing direct-contents planning capability. */
+      readSegmentedDirectContents: storage.readSegmentedDirectContents.bind(storage),
+      /** Native topology reader does not imply a native position reader. */
+      readPlacementSegment: storage.readPlacementSegment.bind(storage),
+      /** Preserve the real optional stock publisher. */
+      commitSegmentedStockEvent: storage.commitSegmentedStockEvent.bind(storage),
+      /** Exact current reservation and retained operation lookup. */
+      readSegmentedReservationState: storage.readSegmentedReservationState.bind(storage),
+      /** Native active-reservation query capability. */
+      querySegmentedReservations: storage.querySegmentedReservations.bind(storage),
+      /** Preserve the real optional reservation publisher. */
+      commitSegmentedReservationOperation: storage.commitSegmentedReservationOperation.bind(storage),
+      /** Retain the complete metadata capability set. */
+      readSegmentedLotDefinition: storage.readSegmentedLotDefinition.bind(storage),
+      /** Exact placement metadata reader. */
+      readSegmentedPlacementNode: storage.readSegmentedPlacementNode.bind(storage),
+      /** Exact embodied-resource lookup. */
+      readSegmentedEmbodimentNodeId: storage.readSegmentedEmbodimentNodeId.bind(storage),
+      /** Existing placement metadata listing. */
+      listSegmentedPlacementNodes: storage.listSegmentedPlacementNodes.bind(storage),
+      /** Existing lot metadata listing. */
+      listSegmentedLots: storage.listSegmentedLots.bind(storage),
+      /** Exact first-class transfer lookup. */
+      readSegmentedTransfer: storage.readSegmentedTransfer.bind(storage),
+      /** Exact lifecycle dependencies for a retained revision. */
+      readSegmentedRevisionDependencies: storage.readSegmentedRevisionDependencies.bind(storage),
+      /** Exact committed-event lookup. */
+      readSegmentedEvent: storage.readSegmentedEvent.bind(storage),
+    };
+    const world = vi.spyOn(storage, "readWorld");
+    expect(await createTestInventory(partial).read.availability(selector, time2)).toEqual(expected);
+    expect(world).toHaveBeenCalledTimes(1);
+    world.mockClear();
+    world.mockRejectedValue(new Error("Complete native availability read the whole world."));
+    const positions = vi.spyOn(storage, "readPositionSegment");
+    const complete = {
+      ...partial,
+      /** Adding the one missing reader makes the native capability set complete. */
+      readPositionSegment: storage.readPositionSegment.bind(storage),
+    };
+    expect(await createTestInventory(complete).read.availability(selector, time2)).toEqual(expected);
+    expect(positions).toHaveBeenCalled();
+    expect(world).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [false, false], [false, true], [true, false], [true, true],
+  ] as const)("bootstraps configured definitions after eventless receipts (canonical=%s, count first=%s)", async (canonical, countFirst) => {
+    const storage = new InMemoryInventoryDurableStorage();
+    const route = canonical ? canonicalForwardingStorage(storage) : storage;
+    const tea = defineScalarInventoryItem({
+      /** Stable configured item not yet present in durable catalogue truth. */
+      itemId: "tea",
+      /** First immutable definition eligible for bootstrap. */
+      revisionId: "tea-v1",
+      /** The configured item is measured as a count. */
+      axisId: "pieces",
+      /** Physical primary unit used by the first receipt. */
+      unit: "piece",
+    });
+    const catalog = defineInventoryCatalog({
+      /** Keep bootstrap configuration separate from the initially empty durable catalogue. */
+      itemRevisions: [tea],
+      /** Configured active pointer used only until durable definitions exist. */
+      activeItemRevisionIds: {
+        /** Select the initial configured tea definition. */
+        tea: tea.revisionId,
+      },
+    });
+    const inventory = createInventoryOnce({
+      /** Configured definitions remain available after eventless catalogue receipts. */
+      catalog,
+      /** Exercise both complete native and canonical adapter routes. */
+      storage: route,
+      /** Fixed record time is later than every command occurrence in this fixture. */
+      clock: clockAt(time3),
+    });
+    const initial = storage.readSegmentedStockHead();
+    const empty = {
+      /** First real eventless catalogue receipt. */
+      operationId: "empty-extension",
+      /** Empty declarations have a valid physical command timestamp. */
+      occurredAtEpochMs: time0,
+      /** No definition is introduced by this declaration. */
+      extension: {},
+    };
+    const first = await publishInventoryCatalogExtension({
+      ...empty,
+      /** Use the standalone public producer without passing the facade's configured catalogue. */
+      storage: route,
+      /** Preserve the same deterministic durable cut as the facade. */
+      clock: clockAt(time3),
+    });
+    expect(first.published).toBe(false);
+    expect(first.event).toBeUndefined();
+    const secondCommand = {
+      ...empty,
+      /** A distinct public call must retain another eventless receipt. */
+      operationId: "second-empty-extension",
+    };
+    const second = await inventory.catalog.extend(secondCommand);
+    expect(second.published).toBe(false);
+    expect(second.event).toBeUndefined();
+    for (const operationId of [empty.operationId, secondCommand.operationId]) {
+      expect((await storage.readOperation(operationId))?.state).toBe(InventoryDurableOperationState.Completed);
+    }
+    const afterEmpty = storage.readSegmentedStockHead();
+    expect(afterEmpty.worldRevision).toBe(initial.worldRevision + 2);
+    expect(afterEmpty.recordSequence).toBe(initial.recordSequence);
+    expect(afterEmpty.catalogRoot).toBe(initial.catalogRoot);
+    expect(await inventory.catalog.extend(empty)).toEqual({ ...first, replayed: true });
+    expect(await inventory.catalog.extend(secondCommand)).toEqual({ ...second, replayed: true });
+    expect(storage.readSegmentedStockHead()).toEqual(afterEmpty);
+    expect((await inventory.catalog.activeItem("tea")).revisionId).toBe(tea.revisionId);
+    if (countFirst) {
+      // Count start is another supported eventless producer and must also admit configured bootstrap.
+      const started = await inventory.counts.start({
+        /** Freeze an empty count before any physical receipt exists. */
+        operationId: "bootstrap-count-start",
+        /** Stable count identity retained by its eventless start. */
+        countId: "bootstrap-count",
+        /** Discover the configured active revision without requiring an existing stock row. */
+        selector: {
+          /** Configured item whose empty physical scope is counted. */
+          itemId: "tea",
+          /** Same placement where the later physical receipt arrives. */
+          placementNodeIds: ["store"],
+        },
+        /** The count starts before the first receipt. */
+        startedAtEpochMs: time1,
+      });
+      expect(started.count.status).toBe(InventoryCountStatus.Started);
+      expect(started.event).toBeUndefined();
+      expect((await storage.readOperation("bootstrap-count-start"))?.state).toBe(InventoryDurableOperationState.Completed);
+      expect(storage.readSegmentedStockHead().recordSequence).toBe(initial.recordSequence);
+    }
+    /** Both receipts omit a revision so durable active selection remains observable. */
+    const teaPosition = {
+      /** Stable tea identity shared by the competing catalogue configurations. */
+      itemId: "tea",
+      /** Ordinary known placement receiving the physical stock. */
+      placementNodeId: "store",
+    };
+    const received = await inventory.stock.receive({
+      /** First physical event must use the still-eligible configured definition. */
+      operationId: "bootstrap-tea",
+      /** Physical receipt follows the optional count start. */
+      occurredAtEpochMs: time2,
+      /** Exact item and placement without an explicit revision override. */
+      to: teaPosition,
+      /** Primary unit is taken from tea-v1. */
+      amount: stockAmount("1", "piece"),
+    });
+    expect(received.event.stockEffects[0]?.position.itemRevisionId).toBe(tea.revisionId);
+    const published = storage.readSegmentedStockHead();
+    expect(published.catalogRoot).not.toBe(initial.catalogRoot);
+    expect(published.recordSequence).toBe(initial.recordSequence + 1);
+    /** A conflicting local configuration cannot replace definitions already published by bootstrap. */
+    const competingTea = defineScalarInventoryItem({
+      /** Same stable identity makes the configured active choice conflict with durable truth. */
+      itemId: "tea",
+      /** Unpublished revision must never become the implicit receipt owner. */
+      revisionId: "tea-v2",
+      /** Retain the same measurement axis while making its unit observably different. */
+      axisId: "pieces",
+      /** This unit would reject the piece receipt if the wrong catalogue were selected. */
+      unit: "box",
+    });
+    const conflictingConfiguration = createInventoryOnce({
+      /** New configuration is deliberately not explicitly published. */
+      catalog: defineInventoryCatalog({
+        /** Only the unpublished alternative is present in this local configuration. */
+        itemRevisions: [competingTea],
+        /** Local active choice must yield to the durable active pointer. */
+        activeItemRevisionIds: {
+          /** Select the incompatible configured alternative only in local configuration. */
+          tea: competingTea.revisionId,
+        },
+      }),
+      /** Reuse the durable owner containing the accepted tea-v1 catalogue. */
+      storage: route,
+      /** Keep the opposition receipt at a valid record-time cut. */
+      clock: clockAt(time3),
+    });
+    expect((await conflictingConfiguration.catalog.activeItem("tea")).revisionId).toBe(tea.revisionId);
+    const opposed = await conflictingConfiguration.stock.receive({
+      /** Distinct physical receipt tests durable catalogue precedence. */
+      operationId: "durable-tea-wins",
+      /** Latest physical occurrence in this fixture. */
+      occurredAtEpochMs: time3,
+      /** Omit an explicit revision so the durable active pointer must defeat local configuration. */
+      to: teaPosition,
+      /** Only the durable tea-v1 definition accepts this primary unit. */
+      amount: stockAmount("1", "piece"),
+    });
+    expect(opposed.event.stockEffects[0]?.position.itemRevisionId).toBe(tea.revisionId);
+    expect(storage.readSegmentedStockHead().catalogRoot).toBe(published.catalogRoot);
+    expect(storage.readPositionSegment().positionsByPlacement("store").map((row) => row.measurements.primary.quantity))
+      .toEqual([parseQuantity("2", "piece")]);
+  });
+
+  it.each([false, true])("replays normalized transfer decimals after active-revision changes (canonical=%s)", async (canonical) => {
+    const storage = new InMemoryInventoryDurableStorage();
+    const route = canonical ? canonicalForwardingStorage(storage) : storage;
+    const item = defineInventoryItem({
+      ...defineScalarInventoryItem({
+        /** Stable identity shared by the two active revisions. */
+        itemId: "weighed",
+        /** Original definition frozen into the prepared transfer. */
+        revisionId: "weighed-v1",
+        /** Primary axis counts pieces. */
+        axisId: "pieces",
+        /** Primary unit used by the original stock and prepare command. */
+        unit: "piece",
+      }),
+      /** The retry must normalize independently measured decimal text as well as the primary value. */
+      independentAxes: [{
+        /** Stable independent physical measurement. */
+        axisId: "weight",
+        /** Weight is measured separately from the primary count. */
+        role: InventoryMeasurementAxisRole.Independent,
+        /** Fixed physical unit for the independent measurements. */
+        unit: unitCode("kg"),
+        /** Every physical leg supplies the measured weight. */
+        requirement: InventoryMeasurementRequirement.Required,
+      }],
+    });
+    const catalog = defineInventoryCatalog({
+      /** Retain the original measured item before any stock is written. */
+      itemRevisions: [item],
+      /** Original active revision selected by commands that omit itemRevisionId. */
+      activeItemRevisionIds: {
+        /** Select the first measured revision. */
+        weighed: item.revisionId,
+      },
+    });
+    const inventory = createTestInventory(route, catalog);
+    const from = {
+      /** Stable item identity; no explicit item revision masks the active-pointer check. */
+      itemId: item.itemId,
+      /** Physical source of the prepared transfer. */
+      placementNodeId: "store",
+    };
+    await inventory.stock.receive({
+      /** Establish real measured source stock before prepare. */
+      operationId: "measured-transfer-seed",
+      /** Supply exists before the transfer is prepared. */
+      occurredAtEpochMs: time0,
+      /** Exact selected physical source. */
+      to: from,
+      /** Four pieces and ten kilograms leave sufficient exact stock for the requested leg. */
+      amount: transferMeasuredAmount("4", "10.00"),
+    });
+    const line = {
+      /** Stable lifecycle line identity across every retry. */
+      lineId: "stock",
+      /** Omit an explicit revision so the original prepare resolves the active definition. */
+      from,
+      /** Original primary and independent spellings retained by the first call. */
+      amount: transferMeasuredAmount("1", "2.50"),
+    };
+    const command = {
+      /** One prepare identity shared by all equivalent retry spellings. */
+      operationId: "measured-transfer-prepare",
+      /** Lifecycle identity retained across the active catalogue change. */
+      transferId: "measured-transfer",
+      /** Physical preparation time precedes the catalogue activation. */
+      occurredAtEpochMs: time1,
+      /** Exact transit partition retained in the original transfer intent. */
+      transitPlacementNodeId: "transit",
+      /** Exact final destination retained in the original transfer intent. */
+      destinationPlacementNodeId: "destination",
+      /** One exact measured source leg. */
+      lines: [line],
+    };
+    const first = await inventory.transfers.prepare(command);
+    expect(first.event.stockEffects).toHaveLength(2);
+    expect(first.event.stockEffects.every((effect) => effect.position.itemRevisionId === item.revisionId)).toBe(true);
+    const equivalent = {
+      ...command,
+      /** Whitespace, a plus sign and leading zeros preserve both exact quantities and their scales. */
+      lines: [{
+        ...line,
+        /** Keep one piece and 2.50 kilograms while changing only decimal spelling. */
+        amount: transferMeasuredAmount("  +001 ", " +02.50 "),
+      }],
+    };
+    const beforeReplay = storage.readSegmentedStockHead();
+    expect(await inventory.transfers.prepare(equivalent)).toEqual({ ...first, replayed: true });
+    await expect(inventory.transfers.prepare({
+      ...command,
+      /** A real primary-quantity change must not be normalized into the retained intent. */
+      lines: [{ ...line, amount: transferMeasuredAmount("2", "2.50") }],
+    })).rejects.toThrow("changed intent");
+    await expect(inventory.transfers.prepare({
+      ...command,
+      /** A real independent-quantity change also changes the physical transfer intent. */
+      lines: [{ ...line, amount: transferMeasuredAmount("1", "3.50") }],
+    })).rejects.toThrow("changed intent");
+    expect(storage.readSegmentedStockHead()).toEqual(beforeReplay);
+    const nextRevision = defineInventoryItem({
+      ...item,
+      /** New immutable active definition must not reinterpret the old prepare. */
+      revisionId: "weighed-v2",
+      /** Change the active primary unit so a lookup during replay would be observable. */
+      primaryAxis: {
+        ...item.primaryAxis,
+        /** New stock uses boxes, while the old transfer remains frozen in pieces. */
+        unit: unitCode("box"),
+      },
+    });
+    await inventory.catalog.extend({
+      /** Publish a real later activation rather than editing catalogue state in the fixture. */
+      operationId: "activate-weighed-v2",
+      /** Activation follows the physical transfer preparation. */
+      occurredAtEpochMs: time2,
+      /** Append and activate the new immutable definition through the public catalogue API. */
+      extension: {
+        /** Preserve the original revision while adding its successor. */
+        itemRevisions: [nextRevision],
+        /** Future unqualified commands select the new unit. */
+        activeItemRevisionIds: {
+          /** Activate the successor for this stable item. */
+          weighed: nextRevision.revisionId,
+        },
+      },
+    });
+    expect((await inventory.catalog.activeItem(item.itemId)).revisionId).toBe(nextRevision.revisionId);
+    const afterActivation = storage.readSegmentedStockHead();
+    /** Exact retained transfer intent must resolve before any current catalogue lookup. */
+    const definitions = vi.spyOn(storage, "readInventoryCatalogRecords").mockImplementation(() => {
+      throw new Error("Transfer replay queried current catalogue definitions.");
+    });
+    const reopened = createInventoryOnce({
+      /** A new facade has only the durable owner and no configured old catalogue. */
+      storage: route,
+      /** Retained replay does not need a new physical occurrence time. */
+      clock: clockAt(time3),
+    });
+    expect(await reopened.transfers.prepare(equivalent)).toEqual({ ...first, replayed: true });
+    expect(await reopened.transfers.prepare(command)).toEqual({ ...first, replayed: true });
+    await expect(reopened.transfers.prepare({
+      ...command,
+      /** A later active revision must not hide a changed primary quantity. */
+      lines: [{ ...line, amount: transferMeasuredAmount("2", "2.50") }],
+    })).rejects.toThrow("changed intent");
+    expect(storage.readSegmentedStockHead()).toEqual(afterActivation);
+    expect(definitions).not.toHaveBeenCalled();
   });
 });

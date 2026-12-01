@@ -47,8 +47,11 @@ export async function readInventoryScopedFungibilityContext(input: ReadInventory
   const { storage, catalogContext } = input;
   const catalog = catalogContext.catalog;
   const scope = normalizeInventoryFungibilityScope(input.scope ?? {});
+  /** Reservation evidence is evaluated at this recorded-time cut. */
   const recordedAtEpochMs = input.reservationAtEpochMs ?? input.atEpochMs;
+  /** A trial transfer destination adds receiving-side claim competition. */
   const destination = input.reservationEffect?.toPlacementNodeId;
+  /** The exact retained pool supplies the member revision identities. */
   const definition = catalog.fungibilityRevision(input.fungibilityRevisionId);
   /** Exact declared member selectors, before the signed-pool widening needed for deficits. */
   const memberSelectors = new Map<string, InventoryStockSelector>();
@@ -73,7 +76,9 @@ export async function readInventoryScopedFungibilityContext(input: ReadInventory
       itemRevisionId: revisionId, atEpochMs: recordedAtEpochMs });
     if (broad.operations.length > 0) broadReservationRevisions.add(revisionId);
   }
+  /** Read selected parent and child relationships without materializing topology. */
   const placement = await storage.readPlacementSegment();
+  /** Read exact cargo positions from the physical segment as carriers are discovered. */
   const positions = await storage.readPositionSegment();
   /** Read each accepted direct-to-root path once, without loading sibling topology. */
   const paths = new Map<string, readonly string[]>();
@@ -132,6 +137,7 @@ export async function readInventoryScopedFungibilityContext(input: ReadInventory
       (nodeId) => nodes[nodeId]?.definition.useByEpochMs,
     );
   }
+  /** Trial destination ancestry is shared by every prospective moved position. */
   const destinationPath = destination === undefined ? [] : await capturePath(destination);
   /** Candidate carriers are the only sources whose topology can change during allocation. */
   const carrierIds = new Set<string>();
@@ -156,6 +162,7 @@ export async function readInventoryScopedFungibilityContext(input: ReadInventory
   const cargoNodes = new Set<string>();
   /** Raw direct contents are needed for signed emptiness even when they cannot become an allocation. */
   const cargoPositions = new Map<string, InventoryStockPosition>();
+  /** Visit the candidate carrier subtrees once to capture affected cargo. */
   const pending = [...carrierIds];
   while (pending.length > 0) {
     const nodeId = pending.pop()!;

@@ -45,12 +45,22 @@ export interface InventoryScopedTransformationRelationDelta {
   readonly relation?: InventoryTraceabilityRelation;
 }
 
+/** Whether placement genealogy names a consumed transformation input or a composition's source location. */
+export enum InventoryPlacementGenealogyRole {
+  /** Ordinary transformations consume their placement-node inputs after detached-topology admission. */
+  ConsumedInput = "consumed-input",
+  /** Composition opening uses the direct source location only as genealogy context. */
+  SourceContext = "source-context",
+}
+
 /** Admission inputs for one already-built graph-bearing inventory event. */
 export interface AssertInventoryScopedTransformationAdmissionInput {
   /** Actual event kind and normalized graph changes from the existing event builder. */
   readonly event: Pick<InventoryEventDraft, "eventId" | "kind" | "traceabilityChanges">;
   /** Effective relation and topology reads from one accepted published revision. */
   readonly reader: InventoryScopedTransformationAdmissionReader;
+  /** Planner-owned placement role; omission preserves ordinary consumed-input admission. */
+  readonly placementGenealogyRole?: InventoryPlacementGenealogyRole;
 }
 
 /**
@@ -60,6 +70,7 @@ export interface AssertInventoryScopedTransformationAdmissionInput {
 export async function assertInventoryScopedTransformationAdmission({
   event,
   reader,
+  placementGenealogyRole = InventoryPlacementGenealogyRole.ConsumedInput,
 }: AssertInventoryScopedTransformationAdmissionInput): Promise<readonly InventoryScopedTransformationRelationDelta[]> {
   if (event.traceabilityChanges.length === 0) return [];
 
@@ -75,7 +86,7 @@ export async function assertInventoryScopedTransformationAdmission({
       continue;
     }
     pendingGenealogyNodes.push(change.to);
-    if (event.kind === InventoryEventKind.Transformation &&
+    if (placementGenealogyRole === InventoryPlacementGenealogyRole.ConsumedInput && event.kind === InventoryEventKind.Transformation &&
         change.from.kind === InventoryTraceabilityNodeKind.PlacementNode) {
       consumedPlacementNodeIds.add(change.from.id);
     }

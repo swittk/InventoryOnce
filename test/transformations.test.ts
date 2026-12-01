@@ -8,7 +8,9 @@ import {
   scalarInventoryMeasurements,
   stockAmount,
   type InventoryTransformationDefinitionRevision,
+  type InventoryItemDefinitionRevision,
 } from "../src/index.js";
+import { inventoryCatalogSnapshot, normalizeInventoryCatalogAdmission } from "../src/catalog.js";
 import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
 import { time0 } from "./test-fixtures.js";
 
@@ -279,4 +281,64 @@ describe("reusable physical transformation definitions", () => {
       })
     ).toThrow("cannot be redefined");
   });
+});
+
+
+it("normalizes disjoint transformation admissions with exact recipe dependencies", () => {
+  /** Each recipe owns two item definitions, making unrelated retained definitions unnecessary. */
+  const itemRevisions: InventoryItemDefinitionRevision[] = [];
+  /** All recipe values must survive admission through the shared transformation validator. */
+  const definitions: InventoryTransformationDefinitionRevision[] = [];
+  /** Retained items are already authoritative before recipe admission begins. */
+  const activeItemRevisionIds: Record<string, string> = {};
+  /** Every new recipe is explicitly activated without changing another recipe's definition. */
+  const activeTransformationRevisionIds: Record<string, string> = {};
+  for (let index = 0; index < 8; index += 1) {
+    const input = defineScalarInventoryItem({
+      itemId: "recipe-" + index + "-input", revisionId: "recipe-" + index + "-input-v1", axisId: "stock", unit: "piece",
+    });
+    const output = defineScalarInventoryItem({
+      itemId: "recipe-" + index + "-output", revisionId: "recipe-" + index + "-output-v1", axisId: "stock", unit: "piece",
+    });
+    itemRevisions.push(input, output);
+    activeItemRevisionIds[input.itemId] = input.revisionId;
+    activeItemRevisionIds[output.itemId] = output.revisionId;
+    const definition = transformation({
+      transformationId: "recipe-" + index, revisionId: "recipe-" + index + "-v1",
+      input: line({ lineId: "input", itemRevisionId: input.revisionId, amount: "2", unit: "piece" }),
+      output: line({ lineId: "output", itemRevisionId: output.revisionId, amount: "1", unit: "piece" }),
+    });
+    definitions.push(definition);
+    activeTransformationRevisionIds[definition.transformationId] = definition.revisionId;
+  }
+  const catalog = defineInventoryCatalog({ itemRevisions, activeItemRevisionIds });
+  const admitted = normalizeInventoryCatalogAdmission({
+    context: { ...inventoryCatalogSnapshot(catalog), sourceCompositionRevisionIds: {} },
+    extension: { transformationRevisions: definitions, activeTransformationRevisionIds },
+  });
+  expect(admitted.transformationRevisions).toEqual(definitions);
+  expect(admitted.activeTransformationRevisionIds).toEqual(activeTransformationRevisionIds);
+  expect(admitted.itemRevisions).toEqual([]);
+});
+
+it.each(["input", "output"] as const)("keeps shared transformation admission rejection for a missing %s revision", (missing) => {
+  const input = form("missing-recipe-input", "piece");
+  const output = form("missing-recipe-output", "piece");
+  const retained = missing === "input" ? output : input;
+  const absent = missing === "input" ? input : output;
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [retained], activeItemRevisionIds: { [retained.itemId]: retained.revisionId },
+  });
+  const definition = transformation({
+    transformationId: "missing-recipe", revisionId: "missing-recipe-v1",
+    input: line({ lineId: "input", itemRevisionId: input.revisionId, amount: "2", unit: "piece" }),
+    output: line({ lineId: "output", itemRevisionId: output.revisionId, amount: "1", unit: "piece" }),
+  });
+  expect(() => normalizeInventoryCatalogAdmission({
+    context: { ...inventoryCatalogSnapshot(catalog), sourceCompositionRevisionIds: {} },
+    extension: {
+      transformationRevisions: [definition],
+      activeTransformationRevisionIds: { [definition.transformationId]: definition.revisionId },
+    },
+  })).toThrow("Inventory transformation 'missing-recipe-v1' " + missing + " '" + missing + "' references unknown item revision '" + absent.revisionId + "'.");
 });

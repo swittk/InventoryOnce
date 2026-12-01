@@ -144,7 +144,6 @@
         "entrypoint.kernel.assertInventoryEpochMilliseconds",
         "entrypoint.kernel.candidatePlacementPositionIds",
         "entrypoint.kernel.commitInventoryEvent",
-        "entrypoint.kernel.createInventoryCatalogDeltaPublicationEvent",
         "entrypoint.kernel.createInventoryCatalogPublicationEvent",
         "entrypoint.kernel.createInventoryOpeningEvent",
         "entrypoint.kernel.createInventoryReceiptEvent",
@@ -248,6 +247,7 @@
         "memory"
       ],
       "apiEntries": [
+        "entrypoint.kernel.createInventoryCatalogDeltaPublicationEvent",
         "entrypoint.root.ensureInventoryScalarCatalogRevision",
         "entrypoint.root.publishInventoryCatalogExtension",
         "entrypoint.root.publishInventoryCatalogIfChanged",
@@ -867,7 +867,6 @@
         "entrypoint.kernel.assertInventoryEpochMilliseconds",
         "entrypoint.kernel.commitInventoryEvent",
         "entrypoint.kernel.compareInventoryAllocationCandidates",
-        "entrypoint.kernel.createInventoryCatalogDeltaPublicationEvent",
         "entrypoint.kernel.createInventoryCatalogPublicationEvent",
         "entrypoint.kernel.defineInventoryEvent",
         "entrypoint.kernel.inventoryAmountForPrimaryAllocation",
@@ -1466,7 +1465,6 @@
         "entrypoint.kernel.compareTransformationRevision",
         "entrypoint.kernel.convertQuantityByReferenceExact",
         "entrypoint.kernel.convertQuantityExact",
-        "entrypoint.kernel.createInventoryCatalogDeltaPublicationEvent",
         "entrypoint.kernel.createInventoryCatalogPublicationEvent",
         "entrypoint.kernel.createInventoryTraceabilityEvent",
         "entrypoint.kernel.defineInventoryCatalog",

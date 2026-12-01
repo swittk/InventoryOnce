@@ -176,6 +176,10 @@ export async function ensureInventoryScalarCatalogRevision({
     primaryUnit,
     packageLevels
   );
+  /** An omitted physical field is derived from this active revision, rather than independently asserted. */
+  const inheritedActiveRevisionId = activeItem !== undefined &&
+    (seed?.primaryUnit === undefined || seed?.packageLevels === undefined)
+    ? activeItem.revisionId : undefined;
   const declaration: InventoryScalarCatalogDeclaration = {
     itemId: normalizedItemId,
     primaryUnit,
@@ -203,6 +207,7 @@ export async function ensureInventoryScalarCatalogRevision({
       itemId: normalizedItemId,
       requestedUnit: normalizedRequestedUnit,
       selectedItemRevisionId: selected.revisionId,
+      ...(inheritedActiveRevisionId === undefined ? {} : { expectedActiveItemRevisionId: inheritedActiveRevisionId }),
       operationId,
       occurredAtEpochMs,
       activeItemRevisionIds: { [normalizedItemId]: selected.revisionId },
@@ -233,6 +238,7 @@ export async function ensureInventoryScalarCatalogRevision({
     operationId,
     occurredAtEpochMs,
     requireAbsentActiveItem: activeItem === undefined && !activateRevision,
+    ...(inheritedActiveRevisionId === undefined ? {} : { expectedActiveItemRevisionId: inheritedActiveRevisionId }),
     itemRevisions: [definitions.item],
     packagingRevisions: definitions.packaging,
     activeItemRevisionIds:
@@ -294,6 +300,8 @@ interface PublishScalarCatalogInput {
   readonly activeItemRevisionIds?: Readonly<Record<string, string>>;
   /** Recheck an implicit first activation against each publication attempt before it can move a pointer. */
   readonly requireAbsentActiveItem?: boolean;
+  /** Active revision used to derive any omitted physical declaration fields. */
+  readonly expectedActiveItemRevisionId?: string;
   /** Human/operator reason retained on the catalogue event. */
   readonly reason: string;
 }
@@ -310,6 +318,7 @@ async function publishScalarCatalog({
   packagingRevisions = [],
   activeItemRevisionIds = {},
   requireAbsentActiveItem = false,
+  expectedActiveItemRevisionId,
   reason,
 }: PublishScalarCatalogInput): Promise<EnsureInventoryScalarCatalogRevisionResult> {
   const inventory = createInventoryOnce({ storage });
@@ -320,6 +329,9 @@ async function publishScalarCatalog({
     intentFingerprint: inventoryCatalogExtensionIntentFingerprint({ ...header, extension }),
     declaration: { kind: "extension", extension },
     ...(requireAbsentActiveItem ? { requireAbsentActiveItemId: itemId } : {}),
+    ...(expectedActiveItemRevisionId === undefined ? {} : {
+      expectedActiveItem: { itemId, revisionId: expectedActiveItemRevisionId },
+    }),
   });
   const publishedCatalog = (await inventory.catalog.inspectItem({ itemId })).lookup;
   assertScalarRevisionBelongsToItem(

@@ -4,7 +4,7 @@ This file is generated from the exact TypeScript surface plus the checked API, f
 
 Use the repository `.nvmrc` when one exists; otherwise run the assurance command with a Node version permitted by `package.json#engines`. Edit only checked source/manifests, run `pnpm assurance:generate` when generated evidence must change, then run `pnpm assurance --write-report`.
 
-Surface SHA-256: `9cb639c5a05ee04a97b86a164553fa3eaac524c6d115f3804db970cf8892adbf`
+Surface SHA-256: `f36225f4f9166dda0f8d57344afcd0a0ae8980fb910b5df692fd3b748db6a4a9`
 
 ## Mechanically covered surface
 
@@ -16,14 +16,14 @@ Surface SHA-256: `9cb639c5a05ee04a97b86a164553fa3eaac524c6d115f3804db970cf8892ad
 - Storage callable exports: 74
 - Migration callable exports: 15
 - Kernel callable exports: 218
-- Reachable public data types: 576
-- Classified public fields: 3280
-- Input-reachable fields: 2624
-- Output-reachable fields: 1355
+- Reachable public data types: 577
+- Classified public fields: 3283
+- Input-reachable fields: 2626
+- Output-reachable fields: 1356
 - Callback-argument-reachable fields: 464
 - Callback-result-reachable fields: 491
-- Callable-field overload signatures: 23
-- Optional fields: 1248
+- Callable-field overload signatures: 24
+- Optional fields: 1250
 - Explicit undefined-union fields: 11
 - Explicit nullable fields: 9
 - Public call/construct overload signatures: 728
@@ -44,7 +44,7 @@ Any added/removed method, callable export, class method, type field, field type,
 | authority-control | 31 | AuthorityWriterFence | covered | — |
 | authority-cutover | 4 | AuthorityWriterFence, CatalogPublication, PublishedHeadCAS, RepairLiveness, SnapshotSupersededWorkflow | covered | GAP-LEGACY-SOURCE-INTERPRETATION |
 | catalog-definition | 101 | CatalogPublication, PackagingIdentity, CompositionRevision, CollectionView, FungibilityPool | covered | GAP-HASH-COLLISION-ASSUMPTION |
-| catalog-publication | 5 | CatalogPublication, InventoryOperation, PublishedHeadCAS, RepairLiveness | covered | GAP-HASH-COLLISION-ASSUMPTION, GAP-DB-IMPLEMENTATION-UNBOUNDED |
+| catalog-publication | 6 | CatalogPublication, InventoryOperation, PublishedHeadCAS, RepairLiveness | covered | GAP-HASH-COLLISION-ASSUMPTION, GAP-DB-IMPLEMENTATION-UNBOUNDED |
 | collection-read | 7 | CollectionView | covered | — |
 | composition-open | 3 | CompositionRevision, PackagingIdentity, ReclassificationConservation, DualMeasure, TraceabilityGraph, InventoryOperation | covered | — |
 | composition-read | 4 | CompositionRevision, PublishedHeadCAS | covered | — |
@@ -61,7 +61,7 @@ Any added/removed method, callable export, class method, type field, field type,
 | lot-command | 4 | UseByReservation, CorrectionHistory, InventoryOperation | covered | — |
 | migration-definition | 8 | CatalogPublication, PlacementGraph, TraceabilityGraph, ReclassificationConservation, SnapshotSupersededWorkflow, CompositionRevision | covered | GAP-LEGACY-SOURCE-INTERPRETATION, GAP-EXTERNAL-MIGRATION-CALLBACKS |
 | migration-publication | 3 | CatalogPublication, InventoryOperation, PublishedHeadCAS, RepairLiveness, PlacementGraph, TraceabilityGraph, SnapshotSupersededWorkflow | covered | GAP-LEGACY-SOURCE-INTERPRETATION, GAP-DB-IMPLEMENTATION-UNBOUNDED |
-| operation-result-helper | 12 | InventoryOperation, PublishedHeadCAS | covered | — |
+| operation-result-helper | 11 | InventoryOperation, PublishedHeadCAS | covered | — |
 | packaging-reclassification | 4 | PackagingIdentity, ReclassificationConservation, DualMeasure, InventoryOperation | covered | — |
 | placement-command | 22 | PlacementGraph, ResourceDimensions, UseByReservation, CorrectionHistory, InventoryOperation | covered | — |
 | pure-exact-value | 92 | DualMeasure, PackagingIdentity | covered | — |
@@ -86,9 +86,9 @@ Any added/removed method, callable export, class method, type field, field type,
 
 | Classification | Fields |
 |---|---:|
-| abstract-semantic | 1659 |
+| abstract-semantic | 1661 |
 | application decoration | 14 |
-| identity/retry-semantic | 979 |
+| identity/retry-semantic | 980 |
 | observational/audit-only | 611 |
 | unsupported/unmodelled | 17 |
 

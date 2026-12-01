@@ -551,6 +551,7 @@ describe("native metadata and lifecycle publication", () => {
           /** Full selected-item rows expose either a source debit or a new shipment credit. */
           const beforeStaleRows = await inventory.read.positions({ itemId: "item-a" });
           expect(await storage.commitSegmentedStockEvent(captured)).toBeUndefined();
+          expect(await storage.readOperation(captured.operationId)).toBeUndefined();
           expect(storage.readSegmentedTransfer(transferId)).toBeUndefined();
           expect(await inventory.read.positions({ itemId: "item-a" })).toEqual(beforeStaleRows);
           expect(await storage.readSegmentedStockHead()).toEqual(beforeStaleHead);

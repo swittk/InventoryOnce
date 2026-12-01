@@ -556,10 +556,19 @@ describe("indexed physical count lifecycle", () => {
     await inventory.stock.receive({ operationId: "receive", occurredAtEpochMs: time0, to: loosePosition("store"), amount: stockAmount("10", "piece") });
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Costed count requested the complete world."));
     const command = { operationId: "costed", countId: "costed", selector: { itemId: "item-a", placementNodeIds: ["store"] }, observedMeasurements: observed("12"), occurredAtEpochMs: time1, metadata: { declaredTotal: 12 } };
+    /** Starting the count may publish lifecycle state but must not append a stock discrepancy. */
+    const before = storage.readSegmentedStockHead();
     await expect(inventory.counts.replaceAbsolute(command)).rejects.toThrow("Interrupted start.");
-    expect((await storage.readOperation("costed"))?.segmentedPlan?.countDelta?.count.metadata?.frozenCost).toEqual({ quantity: 2, total: 12, currency: "THB" });
+    /** Repair must publish the exact cost already retained by the interrupted start. */
+    const frozenCost = (await storage.readOperation("costed"))?.segmentedPlan?.countDelta?.count.metadata?.frozenCost;
+    expect(frozenCost).toEqual({ quantity: 2, total: 12, currency: "THB" });
     expect(await inventory.read.count("costed")).toBeUndefined();
     await repairInventoryDurableOperations({ storage });
+    expect((await storage.readOperation("costed"))?.state).toBe(InventoryDurableOperationState.Completed);
+    const started = await inventory.read.count("costed");
+    expect(started?.status).toBe(InventoryCountStatus.Started);
+    expect(started?.metadata?.frozenCost).toEqual(frozenCost);
+    expect(storage.readSegmentedStockHead().recordSequence).toBe(before.recordSequence);
     const result = await createTestInventory(storage).counts.replaceAbsolute(command);
     expect(result.count.metadata?.frozenCost).toEqual({ quantity: 2, total: 12, currency: "THB" });
     expect(storage.preparations).toBe(1);

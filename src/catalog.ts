@@ -1589,7 +1589,6 @@ export class InventoryCatalog {
       if (bucket === undefined) itemRevisionsByItemId.set(item.itemId, [item]);
       else bucket.push(item);
     }
-    for (const revisions of itemRevisionsByItemId.values()) Object.freeze(revisions);
     this.itemRevisionsByItemId = itemRevisionsByItemId;
     this.activeItemById = args.activeItemById;
     this.packagingByRevisionId = args.packagingByRevisionId;
@@ -1655,7 +1654,7 @@ export class InventoryCatalog {
   itemRevisionsForItem(
     itemId: ItemId
   ): readonly InventoryItemDefinitionRevision[] {
-    return this.itemRevisionsByItemId.get(itemId) ?? Object.freeze([]);
+    return this.itemRevisionsByItemId.get(itemId) ?? [];
   }
 
   /** Return one exact package definition revision or fail closed. */
@@ -3119,7 +3118,17 @@ export function normalizeInventoryCatalogAdmission({
     retained: context.transformationRevisions, appended: extension.transformationRevisions ?? [],
     digest: inventoryTransformationRevisionDigest, label: "transformation",
   })) {
-    transformationRevisions.push(defineInventoryTransformation({ definition, itemRevisions: allItemRevisions }));
+    /** Supply only this recipe's exact inputs and outputs; missing revisions remain the shared validator's decision. */
+    const itemDependencies: InventoryItemDefinitionRevision[] = [];
+    /** Repeated line references share one item-map entry without dropping any recipe line. */
+    const itemRevisionIds = new Set<ItemRevisionId>();
+    for (const input of definition.inputs) itemRevisionIds.add(input.itemRevisionId);
+    for (const output of definition.outputs) itemRevisionIds.add(output.itemRevisionId);
+    for (const revisionId of itemRevisionIds) {
+      const item = itemByRevisionId.get(revisionId);
+      if (item !== undefined) itemDependencies.push(item);
+    }
+    transformationRevisions.push(defineInventoryTransformation({ definition, itemRevisions: itemDependencies }));
   }
   transformationRevisions.sort(compareTransformationRevision);
 

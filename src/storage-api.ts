@@ -62,7 +62,7 @@ export {
 
 /** Shared indexed detached-endpoint and genealogy admission with validated publication deltas. */
 export {
-  assertInventoryScopedTransformationAdmission,
+  InventoryPlacementGenealogyRole, assertInventoryScopedTransformationAdmission,
   type InventoryScopedTransformationRelationDelta,
   type InventoryScopedTransformationAdmissionReader,
   type AssertInventoryScopedTransformationAdmissionInput,
@@ -70,7 +70,7 @@ export {
 
 /** Scoped reservation reads, query indexes and compact lifecycle publication. */
 export * from "./reservation-storage.js";
-export { inventoryReservationIndexKeys, inventoryReservationIndexClauses, inventoryReservationMatchesQuery, inventoryReservationExactEvidencePostings, inventoryReservationExactEvidenceForPool } from "./reservation-index.js";
+export { inventoryReservationIndexKeys, inventoryReservationIndexClauses, inventoryReservationMatchesQuery, inventoryReservationExactEvidencePostings, inventoryReservationExactEvidenceForPool, type InventoryReservationQualifiedDimensionsForRevision } from "./reservation-index.js";
 export type { InventoryReservationIndexKeyGroup, InventoryReservationIndexClause, InventoryReservationExactAllocationEvidence, InventoryReservationExactEvidencePosting, InventoryReservationExactEvidenceForPoolInput } from "./reservation-index.js";
 /** Exact metadata reads and explicitly requested metadata lists. */
 export * from "./segmented-metadata.js";
