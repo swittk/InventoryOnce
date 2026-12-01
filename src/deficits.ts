@@ -48,7 +48,7 @@ export interface InventoryWorkingDeficitCapacityLine {
 /** Inputs for applying durable signed deficit to otherwise-positive capacity rows. */
 export interface ApplyInventoryRecordedDeficitBurdenInput {
   /** Current published projection containing signed positions. */
-  readonly projection: InventoryProjectionState;
+  readonly projection: Pick<InventoryProjectionState, "positions" | "positionIdsByItemRevisionId" | "positionIdsByPlacementNodeId">;
   /** Exact item revision whose positive/negative rows form the resource pools. */
   readonly itemRevisionId: ItemRevisionId;
   /** Measurement axis used by this availability/allocation calculation. */
@@ -148,7 +148,7 @@ export function applyInventoryRecordedDeficitBurden({
 
 /** Read signed rows for one exact revision through the canonical indexes, intersecting placements when scoped. */
 function* inventoryDeficitRevisionRows(
-  projection: InventoryProjectionState,
+  projection: ApplyInventoryRecordedDeficitBurdenInput["projection"],
   itemRevisionId: ItemRevisionId,
   placementNodeIds: readonly string[]
 ): Iterable<InventoryStockPosition> {

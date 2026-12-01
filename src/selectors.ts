@@ -198,11 +198,14 @@ export function normalizeInventoryStockSelector(
   };
 }
 
+/** Canonical topology or a captured direct-to-root ancestry reader for selected nodes. */
+export type InventoryPlacementScope = InventoryPlacementState | ((nodeId: string) => readonly string[]);
+
 /** Return whether one exact stock position is eligible under a broad selector. */
 export function inventoryStockPositionMatchesSelector(
   position: InventoryStockPositionKey,
   rawSelector: InventoryStockSelector,
-  placement?: InventoryPlacementState
+  placement?: InventoryPlacementScope
 ): boolean {
   return inventoryStockPositionMatchesNormalizedSelector(
     position,
@@ -215,7 +218,7 @@ export function inventoryStockPositionMatchesSelector(
 export function inventoryStockPositionMatchesNormalizedSelector(
   position: InventoryStockPositionKey,
   selector: InventoryStockSelector,
-  placement?: InventoryPlacementState
+  placement?: InventoryPlacementScope
 ): boolean {
   if (position.itemId !== selector.itemId) return false;
   if (!optionalSetMatches(selector.itemRevisionIds, position.itemRevisionId))
@@ -284,7 +287,7 @@ export function inventoryStockSelectorIdentity(
 export function assertPositionInsideSelector(
   position: InventoryStockPositionKey,
   selector: InventoryStockSelector,
-  placement?: InventoryPlacementState
+  placement?: InventoryPlacementScope
 ): void {
   if (!inventoryStockPositionMatchesSelector(position, selector, placement)) {
     throw new Error(
@@ -459,7 +462,7 @@ function normalizeQualifiedDimensionSelectors(
 function placementSubtreeMatches(
   placementNodeId: string | undefined,
   ancestorNodeIds: readonly string[],
-  placement: InventoryPlacementState | undefined
+  placement: InventoryPlacementScope | undefined
 ): boolean {
   if (placementNodeId === undefined) return false;
   if (placement === undefined) {
@@ -469,11 +472,9 @@ function placementSubtreeMatches(
   }
   for (const ancestorNodeId of ancestorNodeIds) {
     if (
-      inventoryPlacementNodeIsWithin(
-        placement,
-        placementNodeId,
-        ancestorNodeId
-      )
+      (typeof placement === "function"
+        ? placement(placementNodeId).includes(ancestorNodeId)
+        : inventoryPlacementNodeIsWithin(placement, placementNodeId, ancestorNodeId))
     ) {
       return true;
     }
@@ -539,7 +540,7 @@ function compareQualifiedDimensionSelector(
 export function inventoryStockSelectorIsSubset(
   narrower: InventoryStockSelector,
   broader: InventoryStockSelector,
-  placement?: InventoryPlacementState
+  placement?: InventoryPlacementScope
 ): boolean {
   const normalizedNarrower = normalizeInventoryStockSelector(narrower);
   const normalizedBroader = normalizeInventoryStockSelector(broader);
@@ -639,7 +640,7 @@ export function inventoryStockSelectorIsSubset(
 function placementSelectorIsSubset(
   narrower: InventoryStockSelector,
   broader: InventoryStockSelector,
-  placement: InventoryPlacementState | undefined
+  placement: InventoryPlacementScope | undefined
 ): boolean {
   if (
     !optionalSetIsSubset(
@@ -670,13 +671,13 @@ function placementSelectorIsSubset(
 function nodeIsWithinAnyRoot(
   nodeId: string,
   roots: readonly string[],
-  placement: InventoryPlacementState | undefined
+  placement: InventoryPlacementScope | undefined
 ): boolean {
   for (const root of roots) {
     if (nodeId === root) return true;
     if (
       placement !== undefined &&
-      inventoryPlacementNodeIsWithin(placement, nodeId, root)
+      (typeof placement === "function" ? placement(nodeId).includes(root) : inventoryPlacementNodeIsWithin(placement, nodeId, root))
     ) {
       return true;
     }

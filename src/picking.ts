@@ -213,13 +213,17 @@ function planInventoryAllocationFromWorld(
     stockAtPublicationEpochMs: reservationAtEpochMs,
     ...(reservationsAtOccurrence === undefined ? {} : { reservationsAtOccurrence }),
   };
-  const selected = planInventoryAllocationInPool({ ...input, selection, pool: bindingPool });
-  if (reservationsAtOccurrence === undefined || selected.shortfall.amountMinor === 0 ||
-      selected.recordedDeficit.amountMinor === 0) return selected;
+  return planInventoryReservationBindingInPool({ ...input, selection, pool: bindingPool });
+}
 
+/** Choose one binding from explicit signed stock and complete claim evidence at both authority cuts. */
+export function planInventoryReservationBindingInPool(input: PlanInventoryAllocationInPoolInput): InventoryPolicyAllocationPlan {
+  const selected = planInventoryAllocationInPool(input);
+  if (input.pool.reservationsAtOccurrence === undefined || selected.shortfall.amountMinor === 0 ||
+      selected.recordedDeficit.amountMinor === 0) return selected;
   // A complete ordinary pick keeps its order. A short pick may have put the same debt on different eligible lots.
   const shared = planInventoryAllocationInPool({
-    ...input, selection, pool: { ...bindingPool, useExclusiveDeficitBacking: true },
+    ...input, pool: { ...input.pool, useExclusiveDeficitBacking: true },
   });
   return shared.shortfall.amountMinor === 0 ? shared : selected;
 }

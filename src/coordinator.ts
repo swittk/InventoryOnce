@@ -1,3 +1,5 @@
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
+import type { InventoryReservationStockSource } from "./reservation-stock.js";
 import { inventoryCatalogRootFromSnapshot } from "./keyed-catalog-store.js";
 import { stampInventoryOperationReplay } from "./operation-replay.js";
 import {
@@ -30,6 +32,7 @@ import {
 } from "./projection.js";
 import {
   assertInventoryReservationsFeasible,
+  assertInventoryAffectedReservationsFeasible,
   inspectWorkingInventoryReservationFeasibility,
   InventoryReservationFeasibilityStatus,
   InventoryReservationOperationKind,
@@ -377,7 +380,8 @@ function createDurableOperationPlan({
       countDelta === undefined &&
       inventoryReservationConsumptionDoesNotIncreaseShortage({
         catalog,
-        baseWorld: world,
+        baseProjection: world.projection,
+        baseReservations: world.reservations,
         projection,
         reservations,
         recordedAtEpochMs,
@@ -392,12 +396,18 @@ function createDurableOperationPlan({
   ) {
     // Explicit claims use the durable record time, even when their action is backdated.
     // Physical-only recording leaves retained claims and their derived shortages intact.
-    assertInventoryReservationsFeasible({
-      catalog,
-      projection,
-      book: reservations,
-      atEpochMs: recordedAtEpochMs,
-    });
+    // A physical event can remove the very resource that connected surviving claims.
+    // Keep its pre-event competition proof; do not rediscover membership from depleted stock.
+    if (reservationDelta === undefined || committedEvent !== undefined) {
+      assertInventoryReservationsFeasible({ catalog, projection, book: reservations, atEpochMs: recordedAtEpochMs });
+    } else {
+      const previousReservation = inventorySparseRecordValue(world.reservations.reservations, reservationDelta.reservation.reservationId);
+      assertInventoryAffectedReservationsFeasible({
+        catalog, projection, book: reservations, atEpochMs: recordedAtEpochMs,
+        reservationId: reservationDelta.reservation.reservationId,
+        ...(previousReservation === undefined ? {} : { previousReservation }),
+      });
+    }
   }
   const catalogSnapshot = inventoryCatalogSnapshot(catalog);
   const catalogCommitment = committedEvent?.catalogDelta?.catalogRoot ?? (world.catalog.digest === catalogSnapshot.digest
@@ -441,7 +451,7 @@ function createDurableOperationPlan({
 /** Inputs for checking that one Consume delta is exactly the Issue fact it claims. */
 interface AssertReservationConsumptionMatchesIssueInput {
   /** Frozen catalogue used to resolve the reservation measurement axis. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Published reservation book before the Consume transition. */
   readonly baseBook: InventoryReservationBook;
   /** Validated one-row Consume transition produced by the planner. */
@@ -491,7 +501,7 @@ function reservationLifecycleEvidenceFingerprint(
 }
 
 /** Reject a Consume transition unless one exact Issue removes every frozen allocation. */
-function assertReservationConsumptionMatchesIssue({
+export function assertReservationConsumptionMatchesIssue({
   catalog,
   baseBook,
   reservationDelta,
@@ -593,11 +603,13 @@ function assertReservationConsumptionMatchesIssue({
 /** Inputs for proving a Consume transition does not worsen any surviving claim group. */
 interface InventoryReservationConsumptionShortageInput {
   /** Frozen catalogue used by both exact feasibility calculations. */
-  readonly catalog: InventoryCatalog;
-  /** Published world before the atomic Issue and Consume transition. */
-  readonly baseWorld: InventoryWorldState;
+  readonly catalog: InventoryCatalogLookup;
+  /** Captured physical dependencies before the atomic Issue and Consume transition. */
+  readonly baseProjection: InventoryReservationStockSource;
+  /** Captured complete competing claim component before consumption. */
+  readonly baseReservations: InventoryReservationBook;
   /** Projection after applying the paired Issue event. */
-  readonly projection: InventoryWorldState["projection"];
+  readonly projection: InventoryReservationStockSource;
   /** Reservation book after closing the consumed reservation. */
   readonly reservations: InventoryReservationBook;
   /** Same durable time used to interpret both reservation books. */
@@ -607,9 +619,10 @@ interface InventoryReservationConsumptionShortageInput {
 }
 
 /** Return true only when every surviving exact claim group keeps or reduces its shortage. */
-function inventoryReservationConsumptionDoesNotIncreaseShortage({
+export function inventoryReservationConsumptionDoesNotIncreaseShortage({
   catalog,
-  baseWorld,
+  baseProjection,
+  baseReservations,
   projection,
   reservations,
   recordedAtEpochMs,
@@ -626,8 +639,8 @@ function inventoryReservationConsumptionDoesNotIncreaseShortage({
   if (after.status === InventoryReservationFeasibilityStatus.Feasible) return true;
   const before = inspectWorkingInventoryReservationFeasibility({
     catalog,
-    projection: baseWorld.projection,
-    book: baseWorld.reservations,
+    projection: baseProjection,
+    book: baseReservations,
     atEpochMs: recordedAtEpochMs,
   });
   // Revision-scoped groups may share item/axis/unit. A surviving reservation

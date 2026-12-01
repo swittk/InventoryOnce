@@ -65,3 +65,10 @@ export {
   type InventoryScopedTransformationAdmissionReader,
   type AssertInventoryScopedTransformationAdmissionInput,
 } from "./scoped-transformation-admission.js";
+
+/** Scoped reservation reads, query indexes and compact lifecycle publication. */
+export * from "./reservation-storage.js";
+export { inventoryReservationIndexKeys, inventoryReservationIndexClauses, inventoryReservationMatchesQuery } from "./reservation-index.js";
+export type { InventoryReservationIndexKeyGroup, InventoryReservationIndexClause } from "./reservation-index.js";
+/** Exact metadata reads and explicitly requested metadata lists. */
+export * from "./segmented-metadata.js";

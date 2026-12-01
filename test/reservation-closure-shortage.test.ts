@@ -401,7 +401,7 @@ describe("reservation closure through an existing shortage", () => {
     expect(await inventory.read.world()).toEqual(latestWorld);
   });
 
-  it("publishes physical changes during shortage and keeps new and refined claims protected", async () => {
+  it("admits disjoint claims during shortage while rejecting overcommitment of their shared stock", async () => {
     const { inventory } = await createReservationShortageFixture();
     const before = await inventory.read.world();
 
@@ -422,7 +422,7 @@ describe("reservation closure through an existing shortage", () => {
         requested: parseQuantity("1", "piece"),
         createdAtEpochMs: time2,
       })
-    ).rejects.toThrow("cannot all be fulfilled");
+    ).resolves.toMatchObject({ reservation: { status: InventoryReservationStatus.Active } });
     await expect(
       inventory.reservations.refine({
         reservationId: "c2",
@@ -430,7 +430,11 @@ describe("reservation closure through an existing shortage", () => {
         selector: { itemId: "item-a", placementNodeIds: ["u2"] },
         occurredAtEpochMs: time2,
       })
-    ).rejects.toThrow("cannot all be fulfilled");
+    ).resolves.toMatchObject({ reservation: { status: InventoryReservationStatus.Active } });
+    await expect(inventory.reservations.reserve({
+      reservationId: "c4", operationId: "closure:overcommit:u2", itemRevisionId: "item-a-v2",
+      selector, requested: parseQuantity("1", "piece"), createdAtEpochMs: time2,
+    })).rejects.toThrow("cannot all be fulfilled");
     await inventory.stock.issue({
       operationId: "closure:unrelated-issue",
       occurredAtEpochMs: time2,
@@ -439,8 +443,10 @@ describe("reservation closure through an existing shortage", () => {
     });
     expect(await inventory.read.positions(selector)).toMatchObject([{ measurements: { primary: { quantity: parseQuantity("1", "piece") } } }]);
     const after = await inventory.read.world();
-    expect(after.revision).toBe(before.revision + 2);
-    expect(after.reservations).toEqual(before.reservations);
+    expect(after.revision).toBe(before.revision + 4);
+    expect(after.reservations.reservations.c1).toEqual(before.reservations.reservations.c1);
+    expect(after.reservations.reservations.c3?.status).toBe(InventoryReservationStatus.Active);
+    expect((await inventory.read.reservationFeasibility(time2)).groups[0]?.shortage).toEqual(parseQuantity("2", "piece"));
   });
 
   it("reports a disjoint placement shortfall without adding deficits outside either filter", async () => {

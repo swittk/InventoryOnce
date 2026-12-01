@@ -1,3 +1,7 @@
+import { commitInventoryReservationOperation, readInventoryScopedReservationFeasibility, readInventoryScopedGlobalAvailability } from "./scoped-reservations.js";
+import type { InventoryReservationStockContext } from "./reservation-stock.js";
+import { inventoryStorageSupportsSegmentedMetadata } from "./segmented-metadata.js";
+import { inventoryStorageSupportsSegmentedReservations } from "./reservation-storage.js";
 import type { InventoryPackagingDefinitionRevision } from "./catalog.js";
 import { InventoryApplyingOperationConflictError, InventoryWorldRevisionConflictError } from "./storage.js";
 import { prepareInventoryCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
@@ -293,7 +297,6 @@ import {
   InventoryPolicyTrialUnstorableError,
   inventoryPolicyMovementTrialFits,
   planInventoryAllocationInPool,
-  planInventoryReservationBinding,
   planWorkingInventoryAllocation,
   resolveAllocationItemAndSelector,
   type ResolvedAllocationSelection,
@@ -2484,37 +2487,6 @@ function requirePublishedInventoryTransfer(
   return transfer;
 }
 
-/** Resolve one reservation result from the coordinator's published world/receipt. */
-function createInventoryOnceReservationResult(
-  result: CommitInventoryOperationResult
-): InventoryOnceReservationResult {
-  const reservationId = result.receipt.reservationId;
-  if (reservationId === undefined) {
-    throw new Error(
-      "Inventory reservation command completed without reservationId."
-    );
-  }
-  const reservation = inventorySparseRecordValue(result.world.reservations.reservations, reservationId);
-  if (reservation === undefined) {
-    throw new Error(
-      "Inventory reservation receipt references missing reservation."
-    );
-  }
-  const event =
-    result.receipt.eventId === undefined
-      ? undefined
-      : inventorySparseRecordValue(
-          result.world.projection.events,
-          result.receipt.eventId
-        );
-  return {
-    receipt: result.receipt,
-    reservation,
-    ...(event === undefined ? {} : { event }),
-    replayed: result.replayed,
-  };
-}
-
 /** Private implementation of append-only retained catalogue publication. */
 class InventoryOnceCatalogImplementation implements InventoryOnceCatalogApi {
   /** Owning façade. */
@@ -3453,15 +3425,24 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
     }
     // Retained operation replay bypasses the world-planning callback. Validate
     // the plan's own untrusted request/evidence relationship even on retries.
-    assertInventoryRevisionTransitionPlanIntent(input.plan, internals.catalog);
+    const context = await prepareInventoryScopedCatalog({
+      storage: internals.storage,
+      ...(internals.configuredCatalog === undefined ? {} : { configuredCatalog: internals.configuredCatalog }),
+      keys: [
+        { kind: InventoryCatalogRecordKind.ItemRevision, id: input.plan.request.fromRevisionId },
+        { kind: InventoryCatalogRecordKind.ItemRevision, id: input.plan.request.toRevisionId },
+        ...inventoryCatalogKeysForStockLines(input.plan.lines.map(/** Retain exact package definitions from the approved rows. */ (line) => ({ position: line.from, itemRevisionId: line.from.itemRevisionId }))),
+      ],
+    });
+    assertInventoryRevisionTransitionPlanIntent(input.plan, context.catalog);
     const event = createInventoryRevisionTransitionEvent({
       ...input,
-      catalog: internals.catalog,
+      catalog: context.catalog,
       transition: input.plan.evidence,
       lines: input.plan.lines,
     });
     const result = await commitInventoryOperation({
-      catalog: internals.catalog,
+      catalog: (world) => inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
       storage: internals.storage,
       operationId: input.operationId,
       intentFingerprint: inventoryEventIntentFingerprint(event),
@@ -8912,8 +8893,9 @@ class InventoryOnceTransfersImplementation
   /** Execute the find transfer-lifecycle operation. */ async find(
     input: InventoryOnceFindTransferInput
   ): Promise<InventoryTransfer | undefined> {
-    const internals = requireInventoryOnceInternals(this.owner);
-    const world = await internals.storage.readWorld();
+    const { storage } = requireInventoryOnceInternals(this.owner);
+    if (inventoryStorageSupportsSegmentedMetadata(storage)) return storage.readSegmentedTransfer(input.transferId);
+    const world = await storage.readWorld();
     return inventorySparseRecordValue(world.projection.transfers, input.transferId);
   }
 }
@@ -8930,26 +8912,29 @@ class InventoryOnceReservationsImplementation
     this.owner = owner;
   }
 
-  /** Create one broad/exact claim only when every active claim remains assignable. */
+  /** Create one broad/exact claim when its complete competition component remains assignable. */
   async reserve(
     input: InventoryOnceReserveInput
   ): Promise<InventoryOnceReservationResult> {
     const internals = requireInventoryOnceInternals(this.owner);
     const selector = normalizeInventoryStockSelector(input.selector);
     const reservation: NewInventoryReservation = { ...input, selector };
-    const result = await commitInventoryOperation({
-      catalog: internals.catalog,
+    const result = await commitInventoryReservationOperation({
+      ...(internals.configuredCatalog === undefined ? {} : { catalog: internals.configuredCatalog }),
       storage: internals.storage,
       operationId: input.operationId,
+      reservationId: input.reservationId,
+      atEpochMs: input.createdAtEpochMs,
+      selector, itemRevisionId: input.itemRevisionId,
       intentFingerprint: newReservationFacadeFingerprint(reservation),
       clock: internals.clock,
       deficitPolicy: internals.deficitPolicy,
       /** Add the claim only after testing it against the current published stock/claims. */
-      plan: ({ world, recordedAtEpochMs }) => {
+      plan: ({ catalog, stock, book, recordedAtEpochMs, lifecycleSequence, binding }) => {
         const created = createInventoryReservation({
-          catalog: internals.catalog,
-          projection: world.projection,
-          book: world.reservations,
+          catalog,
+          projection: stock,
+          book, lifecycleSequence,
           reservation,
           nowEpochMs: recordedAtEpochMs,
         });
@@ -8959,10 +8944,10 @@ class InventoryOnceReservationsImplementation
         };
       },
     });
-    return createInventoryOnceReservationResult(result);
+    return result;
   }
 
-  /** Narrow one active claim's scope without losing global feasibility. */
+  /** Narrow one active claim while preserving its complete competition component. */
   async refine(
     input: InventoryOnceRefineReservationInput
   ): Promise<InventoryOnceReservationResult> {
@@ -8974,24 +8959,26 @@ class InventoryOnceReservationsImplementation
       input.occurredAtEpochMs,
       inventoryStockSelectorIdentity(selector),
     ]);
-    const result = await commitInventoryOperation({
-      catalog: internals.catalog,
+    const result = await commitInventoryReservationOperation({
+      ...(internals.configuredCatalog === undefined ? {} : { catalog: internals.configuredCatalog }),
       storage: internals.storage,
       operationId: input.operationId,
+      reservationId: input.reservationId,
+      atEpochMs: input.occurredAtEpochMs,
       intentFingerprint: fingerprint,
       clock: internals.clock,
       deficitPolicy: internals.deficitPolicy,
       /** Narrow the claim against the current published allocation and competing claims. */
-      plan: ({ world, recordedAtEpochMs }) => {
+      plan: ({ catalog, stock, book, recordedAtEpochMs, lifecycleSequence, binding }) => {
         assertInventoryLifecycleTimeWasRecorded(
           input.occurredAtEpochMs,
           recordedAtEpochMs,
           "reservation refinement"
         );
         const refined = refineInventoryReservation({
-          catalog: internals.catalog,
-          projection: world.projection,
-          book: world.reservations,
+          catalog,
+          projection: stock,
+          book, lifecycleSequence,
           operationId: input.operationId,
           reservationId: input.reservationId,
           selector,
@@ -9003,7 +8990,7 @@ class InventoryOnceReservationsImplementation
         };
       },
     });
-    return createInventoryOnceReservationResult(result);
+    return result;
   }
 
   /** Bind one claim to exact stock positions while preserving all claims together. */
@@ -9018,24 +9005,26 @@ class InventoryOnceReservationsImplementation
       input.occurredAtEpochMs,
       allocations.map(reservationAllocationFingerprint),
     ]);
-    const result = await commitInventoryOperation({
-      catalog: internals.catalog,
+    const result = await commitInventoryReservationOperation({
+      ...(internals.configuredCatalog === undefined ? {} : { catalog: internals.configuredCatalog }),
       storage: internals.storage,
       operationId: input.operationId,
+      reservationId: input.reservationId,
+      atEpochMs: input.occurredAtEpochMs,
       intentFingerprint: fingerprint,
       clock: internals.clock,
       deficitPolicy: internals.deficitPolicy,
       /** Bind exact positions against the current published stock and competing claims. */
-      plan: ({ world, recordedAtEpochMs }) => {
+      plan: ({ catalog, stock, book, recordedAtEpochMs, lifecycleSequence, binding }) => {
         assertInventoryLifecycleTimeWasRecorded(
           input.occurredAtEpochMs,
           recordedAtEpochMs,
           "reservation allocation"
         );
         const allocated = allocateInventoryReservation({
-          catalog: internals.catalog,
-          projection: world.projection,
-          book: world.reservations,
+          catalog,
+          projection: stock,
+          book, lifecycleSequence,
           operationId: input.operationId,
           reservationId: input.reservationId,
           allocations,
@@ -9047,7 +9036,7 @@ class InventoryOnceReservationsImplementation
         };
       },
     });
-    return createInventoryOnceReservationResult(result);
+    return result;
   }
 
   /** Bind one claim using native FIFO/FEFO selection against the same committed world. */
@@ -9062,15 +9051,17 @@ class InventoryOnceReservationsImplementation
       input.method,
       input.allowExpiredLots ?? false,
     ]);
-    const result = await commitInventoryOperation({
-      catalog: internals.catalog,
+    const result = await commitInventoryReservationOperation({
+      ...(internals.configuredCatalog === undefined ? {} : { catalog: internals.configuredCatalog }),
       storage: internals.storage,
       operationId: input.operationId,
+      reservationId: input.reservationId,
+      atEpochMs: input.occurredAtEpochMs,
       intentFingerprint: fingerprint,
       clock: internals.clock,
       deficitPolicy: internals.deficitPolicy,
       /** Select exact positions and freeze the resulting allocation in one durable operation. */
-      plan: ({ world, recordedAtEpochMs }) => {
+      plan: ({ catalog, stock, book, recordedAtEpochMs, lifecycleSequence, binding }) => {
         assertInventoryLifecycleTimeWasRecorded(
           input.occurredAtEpochMs,
           recordedAtEpochMs,
@@ -9078,12 +9069,12 @@ class InventoryOnceReservationsImplementation
         );
         const reservation =
           inventorySparseRecordValue(
-          world.reservations.reservations,
+          book.reservations,
           input.reservationId
         );
         if (reservation === undefined)
           throw new Error("Unknown inventory reservation.");
-        const item = internals.catalog.itemRevision(reservation.itemRevisionId);
+        const item = catalog.itemRevision(reservation.itemRevisionId);
         if (
           input.allowExpiredLots === true &&
           reservation.allowExpiredStock !== true
@@ -9097,9 +9088,7 @@ class InventoryOnceReservationsImplementation
             "Native FIFO/FEFO allocation currently requires the reservation axis to be the primary stock axis; allocate exact independent measurements explicitly."
           );
         }
-        const selected = planInventoryReservationBinding({
-          catalog: internals.catalog,
-          world,
+        const selected = binding({
           selector: reservation.selector,
           amount: stockAmount(
             quantityToDecimalString(reservation.requested),
@@ -9122,9 +9111,9 @@ class InventoryOnceReservationsImplementation
           });
         }
         const allocated = allocateInventoryReservation({
-          catalog: internals.catalog,
-          projection: world.projection,
-          book: world.reservations,
+          catalog,
+          projection: stock,
+          book, lifecycleSequence,
           operationId: input.operationId,
           reservationId: input.reservationId,
           allocations,
@@ -9136,7 +9125,7 @@ class InventoryOnceReservationsImplementation
         };
       },
     });
-    return createInventoryOnceReservationResult(result);
+    return result;
   }
 
   /** Release one active claim without changing physical stock. */
@@ -9171,15 +9160,17 @@ class InventoryOnceReservationsImplementation
       inventoryMetadataFingerprint(input.metadata),
       fulfillment.map(reservationFulfillmentFingerprint),
     ]);
-    const result = await commitInventoryOperation({
-      catalog: internals.catalog,
+    const result = await commitInventoryReservationOperation({
+      ...(internals.configuredCatalog === undefined ? {} : { catalog: internals.configuredCatalog }),
       storage: internals.storage,
       operationId: input.operationId,
+      reservationId: input.reservationId,
+      atEpochMs: input.occurredAtEpochMs,
       intentFingerprint,
       clock: internals.clock,
       deficitPolicy: internals.deficitPolicy,
       /** Build the issue and reservation close from the same published world revision. */
-      plan: ({ world, recordedAtEpochMs }) => {
+      plan: ({ catalog, stock, book, recordedAtEpochMs, lifecycleSequence, binding }) => {
         assertInventoryLifecycleTimeWasRecorded(
           input.occurredAtEpochMs,
           recordedAtEpochMs,
@@ -9187,19 +9178,19 @@ class InventoryOnceReservationsImplementation
         );
         const reservation =
           inventorySparseRecordValue(
-          world.reservations.reservations,
+          book.reservations,
           input.reservationId
         );
         if (reservation === undefined)
           throw new Error("Unknown inventory reservation.");
         const event = createReservationConsumptionEvent(
-          internals.catalog,
-          world.projection,
+          catalog,
+          stock,
           reservation,
           { ...input, fulfillment }
         );
         const consumed = markInventoryReservationConsumed({
-          book: world.reservations,
+          book, lifecycleSequence,
           operationId: input.operationId,
           reservationId: input.reservationId,
           consumptionEventId: event.eventId,
@@ -9212,7 +9203,7 @@ class InventoryOnceReservationsImplementation
         };
       },
     });
-    return createInventoryOnceReservationResult(result);
+    return result;
   }
 
   /** Issue the current exact allocation and close its claim without caller-built fulfillment lines. */
@@ -9231,15 +9222,17 @@ class InventoryOnceReservationsImplementation
       input.reason ?? null,
       inventoryMetadataFingerprint(input.metadata),
     ]);
-    const result = await commitInventoryOperation({
-      catalog: internals.catalog,
+    const result = await commitInventoryReservationOperation({
+      ...(internals.configuredCatalog === undefined ? {} : { catalog: internals.configuredCatalog }),
       storage: internals.storage,
       operationId: input.operationId,
+      reservationId: input.reservationId,
+      atEpochMs: input.occurredAtEpochMs,
       intentFingerprint,
       clock: internals.clock,
       deficitPolicy: internals.deficitPolicy,
       /** Materialize exact legal issue amounts from the current frozen allocation. */
-      plan: ({ world, recordedAtEpochMs }) => {
+      plan: ({ catalog, stock, book, recordedAtEpochMs, lifecycleSequence, binding }) => {
         assertInventoryLifecycleTimeWasRecorded(
           input.occurredAtEpochMs,
           recordedAtEpochMs,
@@ -9247,24 +9240,24 @@ class InventoryOnceReservationsImplementation
         );
         const reservation =
           inventorySparseRecordValue(
-          world.reservations.reservations,
+          book.reservations,
           input.reservationId
         );
         if (reservation === undefined)
           throw new Error("Unknown inventory reservation.");
         const fulfillment = createAllocatedReservationFulfillment(
-          internals.catalog,
-          world,
+          catalog,
+          stock,
           reservation
         );
         const event = createReservationConsumptionEvent(
-          internals.catalog,
-          world.projection,
+          catalog,
+          stock,
           reservation,
           { ...input, fulfillment }
         );
         const consumed = markInventoryReservationConsumed({
-          book: world.reservations,
+          book, lifecycleSequence,
           operationId: input.operationId,
           reservationId: input.reservationId,
           consumptionEventId: event.eventId,
@@ -9277,7 +9270,7 @@ class InventoryOnceReservationsImplementation
         };
       },
     });
-    return createInventoryOnceReservationResult(result);
+    return result;
   }
 
   /** Apply one release/expiry lifecycle command through the same durable coordinator. */
@@ -9291,15 +9284,18 @@ class InventoryOnceReservationsImplementation
       input.reservationId,
       input.occurredAtEpochMs,
     ]);
-    const result = await commitInventoryOperation({
-      catalog: internals.catalog,
+    const result = await commitInventoryReservationOperation({
+      ...(internals.configuredCatalog === undefined ? {} : { catalog: internals.configuredCatalog }),
       storage: internals.storage,
       operationId: input.operationId,
+      reservationId: input.reservationId,
+      atEpochMs: input.occurredAtEpochMs,
       intentFingerprint: fingerprint,
       clock: internals.clock,
       deficitPolicy: internals.deficitPolicy,
+      needsStock: false,
       /** Close the current claim row without changing physical stock. */
-      plan: ({ world, recordedAtEpochMs }) => {
+      plan: ({ catalog, stock, book, recordedAtEpochMs, lifecycleSequence, binding }) => {
         assertInventoryLifecycleTimeWasRecorded(
           input.occurredAtEpochMs,
           recordedAtEpochMs,
@@ -9308,13 +9304,13 @@ class InventoryOnceReservationsImplementation
         const closed =
           kind === "release"
             ? releaseInventoryReservation({
-                book: world.reservations,
+                book, lifecycleSequence,
                 operationId: input.operationId,
                 reservationId: input.reservationId,
                 occurredAtEpochMs: input.occurredAtEpochMs,
               })
             : expireInventoryReservation({
-                book: world.reservations,
+                book, lifecycleSequence,
                 operationId: input.operationId,
                 reservationId: input.reservationId,
                 occurredAtEpochMs: input.occurredAtEpochMs,
@@ -9325,14 +9321,14 @@ class InventoryOnceReservationsImplementation
         };
       },
     });
-    return createInventoryOnceReservationResult(result);
+    return result;
   }
 }
 
 /** Build exact public issue amounts from one primary-axis reservation allocation. */
 function createAllocatedReservationFulfillment(
   catalog: InventoryCatalogLookup,
-  world: InventoryWorldState,
+  stock: InventoryReservationStockContext,
   reservation: InventoryReservation
 ): readonly InventoryReservationFulfillmentLine[] {
   if (reservation.allocations.length === 0) {
@@ -9353,7 +9349,7 @@ function createAllocatedReservationFulfillment(
       continue;
     }
     const identity = inventoryStockPositionIdentity(allocation.position);
-    const position = world.projection.positions[identity];
+    const position = stock.positions[identity];
     if (position === undefined) {
       throw new Error(
         `Allocated inventory position ${identity} has no current stock.`
@@ -9519,7 +9515,7 @@ function compareIndependentAmountAxis(
 /** Build one exact multi-position issue event and prove it matches the frozen allocation. */
 function createReservationConsumptionEvent(
   catalog: InventoryCatalogLookup,
-  projection: InventoryWorldState["projection"],
+  projection: InventoryReservationStockContext,
   reservation: InventoryReservation,
   input: InventoryOnceConsumeReservationInput
 ): InventoryEventDraft {
@@ -9547,7 +9543,7 @@ function createReservationConsumptionEvent(
     }
     if (
       reservation.allowExpiredStock !== true &&
-      inventoryPositionIsExpiredAt(projection, line.from, input.occurredAtEpochMs)
+      projection.isExpiredAt(line.from, input.occurredAtEpochMs)
     ) {
       throw new Error(
         "Reservation fulfillment cannot use stock past its lot/placement-ancestor use-by unless the claim explicitly permits it."
@@ -10268,7 +10264,7 @@ async function commitAbsoluteCountStart({
     clock: internals.clock,
     deficitPolicy: internals.deficitPolicy,
     /** Resolve the exact bucket against the same world revision the count start publishes from. */
-    plan: async ({ catalog, catalogForPositions, catalogForEvents, book, recordSequence, placement, positions, events, prepareStartMetadata, recordedAtEpochMs }) => {
+    plan: async ({ catalog, catalogForPositions, catalogForEvents, book, recordSequence, placementAncestry, positions, events, prepareStartMetadata, recordedAtEpochMs }) => {
       assertInventoryLifecycleTimeWasRecorded(
         input.occurredAtEpochMs,
         recordedAtEpochMs,
@@ -10302,11 +10298,11 @@ async function commitAbsoluteCountStart({
           "Absolute count replacement needs positionWhenEmpty when its selector has no current stock position."
         );
       }
-      assertPositionInsideSelector(
-        observedPosition,
-        revisionSelector,
-        placement
-      );
+      const ancestry = observedPosition.placementNodeId === undefined
+        ? [] : await placementAncestry(observedPosition.placementNodeId);
+      if (!inventoryScopedStockMatches(observedPosition, revisionSelector, ancestry)) {
+        throw new Error(`Stock position ${inventoryStockPositionIdentity(observedPosition)} is outside the declared selector.`);
+      }
       catalog = await catalogForPositions([observedPosition]);
       assertAbsoluteCountPositionMatchesItem(
         catalog,
@@ -11653,13 +11649,9 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
     atEpochMs?: number
   ): Promise<InventoryAvailabilitySummary> {
     const internals = requireInventoryOnceInternals(this.owner);
-    const world = await this.world();
-    return summarizeInventoryAvailability({
-      catalog: inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
-      projection: world.projection,
-      reservations: world.reservations,
-      selector,
-      atEpochMs: atEpochMs ?? internals.clock.nowEpochMs(),
+    return readInventoryScopedGlobalAvailability({ storage: internals.storage, clock: internals.clock, selector,
+      ...(internals.configuredCatalog === undefined ? {} : { catalog: internals.configuredCatalog }),
+      ...(atEpochMs === undefined ? {} : { atEpochMs }),
     });
   }
 
@@ -11737,16 +11729,17 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
     nodeId: string
   ): Promise<InventoryProjectedPlacementNodeDefinition | undefined> {
     inventoryPlacementNodeIdentity(nodeId);
-    return inventorySparseRecordValue(
-      (await this.world()).projection.placementNodes,
-      nodeId
-    );
+    const { storage } = requireInventoryOnceInternals(this.owner);
+    if (inventoryStorageSupportsSegmentedMetadata(storage)) return storage.readSegmentedPlacementNode(nodeId);
+    return inventorySparseRecordValue((await this.world()).projection.placementNodes, nodeId);
   }
 
   /** List current placement-node metadata masters in deterministic identity order. */
   async placementNodes(): Promise<
     readonly InventoryProjectedPlacementNodeDefinition[]
   > {
+    const { storage } = requireInventoryOnceInternals(this.owner);
+    if (inventoryStorageSupportsSegmentedMetadata(storage)) return storage.listSegmentedPlacementNodes();
     const world = await this.world();
     const result = Object.values(world.projection.placementNodes);
     result.sort(compareProjectedPlacementNodeDefinition);
@@ -11825,19 +11818,25 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
     itemId: string,
     lotId: string
   ): Promise<InventoryProjectedLotDefinition | undefined> {
-    const world = await this.world();
-    return world.projection.lots[inventoryLotIdentity(itemId, lotId)];
+    const identity = inventoryLotIdentity(itemId, lotId);
+    const { storage } = requireInventoryOnceInternals(this.owner);
+    if (inventoryStorageSupportsSegmentedMetadata(storage)) return storage.readSegmentedLotDefinition({ itemId, lotId });
+    return (await this.world()).projection.lots[identity];
   }
 
   /** List current lot/batch masters in deterministic item/lot order. */
   async lots(
     itemId?: string
   ): Promise<readonly InventoryProjectedLotDefinition[]> {
+    const { storage } = requireInventoryOnceInternals(this.owner);
+    if (inventoryStorageSupportsSegmentedMetadata(storage)) return storage.listSegmentedLots(itemId);
     return inventoryProjectedLots((await this.world()).projection, itemId);
   }
 
   /** Read one committed event by identity. */
   async event(eventId: string): Promise<InventoryCommittedEvent | undefined> {
+    const { storage } = requireInventoryOnceInternals(this.owner);
+    if (inventoryStorageSupportsSegmentedMetadata(storage)) return storage.readSegmentedEvent(eventId);
     const world = await this.world();
     return inventorySparseRecordValue(world.projection.events, eventId);
   }
@@ -11846,6 +11845,8 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
   async reservation(
     reservationId: string
   ): Promise<InventoryReservation | undefined> {
+    const { storage } = requireInventoryOnceInternals(this.owner);
+    if (inventoryStorageSupportsSegmentedReservations(storage)) return (await storage.readSegmentedReservationState({ reservationId })).reservation;
     const world = await this.world();
     return inventorySparseRecordValue(world.reservations.reservations, reservationId);
   }
@@ -11864,12 +11865,9 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
     atEpochMs?: number
   ): Promise<InventoryReservationFeasibilityReport> {
     const internals = requireInventoryOnceInternals(this.owner);
-    const world = await this.world();
-    return inspectInventoryReservationFeasibility({
-      catalog: inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
-      projection: world.projection,
-      book: world.reservations,
-      atEpochMs: atEpochMs ?? internals.clock.nowEpochMs(),
+    return readInventoryScopedReservationFeasibility({ storage: internals.storage, clock: internals.clock,
+      ...(internals.configuredCatalog === undefined ? {} : { catalog: internals.configuredCatalog }),
+      ...(atEpochMs === undefined ? {} : { atEpochMs }),
     });
   }
 }

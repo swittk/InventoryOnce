@@ -2,7 +2,7 @@ import type { InventoryCatalogDelta } from "./keyed-catalog-contract.js";
 import type { InventoryScopedTransformationRelationDelta } from "./scoped-transformation-admission.js";
 import type { InventoryCatalogSnapshot } from "./catalog.js";
 import type { InventoryCommittedEvent, InventoryEventDraft } from "./events.js";
-import type { InventoryCountBookDelta } from "./integrity.js";
+import type { InventoryCountBookDelta, InventoryReservationBookDelta } from "./integrity.js";
 import type { InventoryDeficitPolicy, InventoryProjectedLotDefinition } from "./projection.js";
 import type { InventoryOperationReceipt } from "./storage.js";
 
@@ -24,6 +24,8 @@ export interface InventorySegmentedOperationPlan {
   readonly deficitPolicy: InventoryDeficitPolicy;
   /** Exact next count row and immutable lifecycle operation. */
   readonly countDelta?: InventoryCountBookDelta;
+  /** Exact reservation row and immutable lifecycle evidence, atomically paired with any consumption. */
+  readonly reservationDelta?: InventoryReservationBookDelta;
   /** Touched lot assertions validated by the shared metadata owner. */
   readonly lots?: readonly InventoryProjectedLotDefinition[];
   /** Validated touched genealogy replacements/deletions published with the stock event. */

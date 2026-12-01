@@ -1,4 +1,4 @@
-import { prepareInventoryCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { prepareInventoryScopedCatalog, inventoryCatalogKeysForStockLines, inventoryCatalogKeysForEvent } from "./scoped-catalog-context.js";
 import { InventoryCatalogRecordKind, InventoryCatalogRevisionConflictError, type InventoryCatalogKey } from "./keyed-catalog-contract.js";
 import { inventoryCatalogFromSnapshot, type InventoryCatalog } from "./catalog.js";
@@ -8,13 +8,15 @@ import { assertInventoryEpochMilliseconds, InventoryEventKind, InventoryTraceabi
 import type { InventoryEventQuery } from "./event-query.js";
 import { createInventoryCountBookDelta, type InventoryCountBookDelta } from "./integrity.js";
 import { inventoryStockPositionIdentity, type InventoryMetadata, type InventoryStockPosition, type InventoryStockPositionKey } from "./model.js";
-import type { InventoryPlacementState } from "./placement.js";
+import { inventoryPlacementAncestry } from "./placement.js";
+import type { InventorySegmentedPlacementReader } from "./segmented-placement.js";
 import { findInventoryPositions, type InventoryDeficitPolicy, type InventoryProjectionState } from "./projection.js";
 import { InventoryOptionalIdentityConstraintKind, inventoryStockPositionMatchesNormalizedSelector, type InventoryStockSelector } from "./selectors.js";
 import { inventorySparseRecordValue, setInventorySparseRecordValue } from "./sparse-record.js";
 import { InventoryApplyingOperationConflictError, inventoryStorageSupportsEventQuery, inventoryStorageSupportsSegmentedStockPlanning, type InventoryDurableStorage, type InventoryOperationReceipt, type InventorySegmentedStockPlanningCapability, type InventoryEventQueryStorageCapability } from "./storage.js";
 import type { InventoryCatalogSnapshot } from "./catalog.js";
 import type { InventorySegmentedResult } from "./segmented-state.js";
+import type { InventoryWorldState } from "./world.js";
 
 /** Exact count row and lifecycle identity read under the shared publication fence. */
 export interface InventorySegmentedCountState {
@@ -124,8 +126,8 @@ export interface InventoryCountOperationPlanningContext {
   readonly recordSequence: number;
   /** Relevant count row and lifecycle operation; canonical adapters may supply the complete book. */
   readonly book: InventoryCountBook;
-  /** Canonical topology for subtree counts; direct indexed scopes need no forest. */
-  readonly placement?: InventoryPlacementState;
+  /** Read one placement and its ancestors under this planning attempt's shared head. */
+  readonly placementAncestry: (nodeId: string) => Promise<readonly string[]>;
   /** Derive additional adapter-owned start metadata before any lifecycle stage is frozen. */
   readonly prepareStartMetadata: (count: InventoryCount, preflightEvent?: InventoryEventDraft) => Promise<InventoryMetadata | undefined>;
   /** Read current exact stock matching the supplied selector. */
@@ -220,30 +222,30 @@ export async function commitInventoryCountOperation(input: CommitInventoryCountO
       if (context.head.worldRevision !== head.worldRevision || context.head.recordSequence !== head.recordSequence) continue;
       const recordedAtEpochMs = clock.nowEpochMs();
       assertInventoryEpochMilliseconds(recordedAtEpochMs, "inventory durable record time");
-      /** Extend this same-root lookup only when the existing reducer discovers physical dependencies. */
-      const addCatalogKeys = async (additional: readonly InventoryCatalogKey[]): Promise<InventoryCatalogLookup> => {
-        if (context.initialCatalog !== undefined) return context.catalog;
-        for (const key of additional) keys.set(JSON.stringify([key.kind, key.id]), key);
-        return prepareInventoryCatalogLookup({ reader: storage, catalogRoot: head.catalogRoot, keys: [...keys.values()] });
-      };
+      /** Open one lazy placement reader for exact ancestry; the final shared-head check fences its reads. */
+      let placementReader: Promise<InventorySegmentedPlacementReader> | undefined;
       /** Once publication is attempted, real storage failures remain visible for explicit retry or repair. */
       let publicationAttempted = false;
       try {
         const logical = await plan({
           catalog: context.catalog,
           /** Extend the lookup with newly discovered exact stock positions. */
-        catalogForPositions: (positions) => addCatalogKeys(inventoryCatalogKeysForStockLines(positions.map(/** Load exact definitions used by these counted positions. */ (position) => ({ position, itemRevisionId: position.itemRevisionId })))),
+          catalogForPositions: (positions) => context.catalogForKeys(inventoryCatalogKeysForStockLines(positions.map(/** Load exact definitions used by these counted positions. */ (position) => ({ position, itemRevisionId: position.itemRevisionId })))),
           /** Include retained history dependencies needed by reconciliation. */
-        catalogForEvents: (events) => addCatalogKeys(events.flatMap(inventoryCatalogKeysForEvent)),
+          catalogForEvents: (events) => context.catalogForKeys(events.flatMap(inventoryCatalogKeysForEvent)),
           recordedAtEpochMs, recordSequence: head.recordSequence, book,
+          /** Exact ancestry also validates an empty fallback position without materializing the forest. */
+          placementAncestry: async (nodeId) => {
+            placementReader ??= Promise.resolve(storage.readPlacementSegment());
+            return (await placementReader).ancestry(nodeId);
+          },
           /** Freeze adapter-owned pricing from this exact accepted preflight. */
           prepareStartMetadata: async (count, preflightEvent) => storage.prepareSegmentedCountStart?.({
             count, ...(preflightEvent === undefined ? {} : { preflightEvent }),
             expectedWorldRevision: head.worldRevision, expectedRecordSequence: head.recordSequence, recordedAtEpochMs,
           }),
-          /** Direct count selection uses indexed signed positions without claim feasibility scans. */
+          /** Count selection uses indexed signed positions and existing subtree postings. */
           positions: async (selector) => {
-            if (selector.withinPlacementNodeIds !== undefined) throw new InventoryCountScopeUnavailableError();
             const segment = await storage.readPositionSegment();
             const positions = await segment.queryPositions(selector);
             if (positions === undefined) throw new InventoryCountScopeUnavailableError();
@@ -288,28 +290,34 @@ export async function commitInventoryCountOperation(input: CommitInventoryCountO
       throw new Error(`Inventory operation '${operationId}' could not freeze a current count revision.`);
     }
   }
-  const catalog = input.catalog ?? inventoryCatalogFromSnapshot((await storage.readWorld()).catalog);
+  /** Resolve definitions from each accepted world, retaining explicit genesis configuration. */
+  const catalogForWorld = (world: InventoryWorldState): InventoryCatalog =>
+    world.revision === 0 && input.catalog !== undefined ? input.catalog : inventoryCatalogFromSnapshot(world.catalog);
   const result = await commitInventoryOperation({
-    catalog, storage, operationId, intentFingerprint, clock, deficitPolicy,
+    catalog: catalogForWorld, storage, operationId, intentFingerprint, clock, deficitPolicy,
     /** Canonical storage supplies its real published world to the same count planner. */
-    plan: ({ world, recordedAtEpochMs }) => plan({
-      catalog,
-      /** Canonical planning already owns every published definition. */
-      catalogForPositions: async () => catalog,
-      /** Historical events share the same complete canonical catalogue. */
-      catalogForEvents: async () => catalog,
-      recordedAtEpochMs, recordSequence: world.projection.lastRecordSequence, book: world.counts,
-      placement: world.projection.placement,
-      /** Canonical fallback uses the same pure pricing hook before retaining the start. */
-      prepareStartMetadata: async (count, preflightEvent) => inventoryStorageSupportsSegmentedCounts(storage)
-        ? storage.prepareSegmentedCountStart?.({ count, ...(preflightEvent === undefined ? {} : { preflightEvent }),
-            expectedWorldRevision: world.revision, expectedRecordSequence: world.projection.lastRecordSequence, recordedAtEpochMs })
-        : undefined,
-      /** Select real canonical positions for unsupported indexed scopes. */
-      positions: async (selector) => findInventoryPositions(world.projection, selector),
-      /** Read complete canonical evidence through its durable sequence index. */
-      events: async () => inventoryCommittedEventsInSequence(world.projection),
-    }),
+    plan: ({ world, recordedAtEpochMs }) => {
+      const catalog = catalogForWorld(world);
+      return plan({
+        catalog,
+        /** Canonical planning already owns every published definition. */
+        catalogForPositions: async () => catalog,
+        /** Historical events share the same complete canonical catalogue. */
+        catalogForEvents: async () => catalog,
+        recordedAtEpochMs, recordSequence: world.projection.lastRecordSequence, book: world.counts,
+        /** Canonical ancestry uses the same accepted world as its selected positions. */
+        placementAncestry: async (nodeId) => inventoryPlacementAncestry(world.projection.placement, nodeId),
+        /** Canonical fallback uses the same pure pricing hook before retaining the start. */
+        prepareStartMetadata: async (count, preflightEvent) => inventoryStorageSupportsSegmentedCounts(storage)
+          ? storage.prepareSegmentedCountStart?.({ count, ...(preflightEvent === undefined ? {} : { preflightEvent }),
+              expectedWorldRevision: world.revision, expectedRecordSequence: world.projection.lastRecordSequence, recordedAtEpochMs })
+          : undefined,
+        /** Select real canonical positions for unsupported indexed scopes. */
+        positions: async (selector) => findInventoryPositions(world.projection, selector),
+        /** Read complete canonical evidence through its durable sequence index. */
+        events: async () => inventoryCommittedEventsInSequence(world.projection),
+      });
+    },
   });
   const count = inventorySparseRecordValue(result.world.counts.counts, countId);
   if (count === undefined) throw new Error("Inventory count receipt references missing count.");

@@ -12,7 +12,7 @@ import {
 import { inventorySha256 } from "./digest.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import type { InventoryCommittedEvent } from "./events.js";
-import type { InventoryPlacementState } from "./placement.js";
+import type { InventoryPlacementScope } from "./selectors.js";
 import type {
   InventoryDeficitPolicy,
   InventoryProjectionState,
@@ -533,7 +533,7 @@ export function createInventoryReservationBookDelta(
   next: InventoryReservationBook,
   operationId: string,
   reservationId: string | undefined,
-  placement?: InventoryPlacementState
+  placement?: InventoryPlacementScope
 ): InventoryReservationBookDelta | undefined {
   retainEveryReservationOperation(base, next);
   const addedOperationIds = addedRecordKeys(base.operations, next.operations);
@@ -576,7 +576,7 @@ export function createInventoryReservationBookDelta(
 export function applyInventoryReservationBookDelta(
   base: InventoryReservationBook,
   delta: InventoryReservationBookDelta | undefined,
-  placement?: InventoryPlacementState
+  placement?: InventoryPlacementScope
 ): InventoryReservationBook {
   if (delta === undefined) return base;
   const reservations = cloneInventorySparseRecord(base.reservations);
@@ -789,7 +789,7 @@ function assertAllowedReservationTransition(
   base: InventoryReservation | undefined,
   next: InventoryReservation,
   operation: InventoryReservationOperation,
-  placement?: InventoryPlacementState
+  placement?: InventoryPlacementScope
 ): void {
   if (
     operation.kind !== InventoryReservationOperationKind.Consume &&
