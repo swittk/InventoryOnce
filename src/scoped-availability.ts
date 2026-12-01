@@ -1,3 +1,6 @@
+import { prepareInventoryCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
+import { inventoryCatalogKeysForSelector } from "./scoped-catalog-context.js";
+import { InventoryCatalogRecordKind, InventoryCatalogQueryIndex, InventoryCatalogRevisionConflictError, type InventoryCatalogKey, type QueryInventoryCatalogRecordsInput } from "./keyed-catalog-contract.js";
 import { inventoryAvailabilityRevisionIds, summarizeInventoryPhysicalAvailability } from "./availability.js";
 import type { InventoryPhysicalAvailabilityRevisionSummary, InventoryPositionAvailability } from "./availability.js";
 import { inventoryCatalogFromSnapshot, type InventoryCatalog, type InventoryItemDefinitionRevision, type InventoryPackagingDefinitionRevision } from "./catalog.js";
@@ -19,7 +22,7 @@ export interface ReadInventoryScopedStockAvailabilityInput {
   /** Existing native storage publication and indexed stock read capability. */
   readonly storage: InventorySegmentedStockPlanningCapability;
   /** Configured catalogue, used at genesis before a catalogue is published. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog?: InventoryCatalog;
   /** Physical selection, including direct placement, subtree, lot, or package constraints. */
   readonly selector: InventoryStockSelector;
   /** Exact item revision whose quantities and reservation axis are reported. */
@@ -40,7 +43,10 @@ export async function readInventoryScopedStockAvailability({
   const selector = normalizeInventoryStockSelector(rawSelector);
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const head = await storage.readSegmentedStockHead();
-    const catalog = head.worldRevision === 0 ? configuredCatalog : inventoryCatalogFromSnapshot(head.catalog);
+    const catalog = head.worldRevision === 0 && configuredCatalog !== undefined ? configuredCatalog : await prepareInventoryCatalogLookup({
+      reader: storage, catalogRoot: head.catalogRoot,
+      keys: [...inventoryCatalogKeysForSelector(selector), { kind: InventoryCatalogRecordKind.ItemRevision, id: itemRevisionId }],
+    });
     const item = catalog.itemRevision(itemRevisionId);
     if (item.itemId !== selector.itemId || (selector.itemRevisionIds !== undefined &&
         !selector.itemRevisionIds.includes(itemRevisionId))) {
@@ -101,7 +107,7 @@ interface ReadInventoryScopedAvailabilityInput extends InventoryOnceScopedReadIn
   /** Durable adapter, with indexed physical pools when supported. */
   readonly storage: InventoryDurableStorage;
   /** Configured catalogue used as truth only at genesis before durable publication. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog?: InventoryCatalog;
   /** Authority clock sampled after the opening publication read. */
   readonly clock: InventoryClock;
 }
@@ -117,30 +123,32 @@ export async function readInventoryScopedAvailability(
       const head = await storage.readSegmentedStockHead();
       const atEpochMs = requestedAt ?? clock.nowEpochMs();
       assertInventoryEpochMilliseconds(atEpochMs, "inventory availability authority time");
-      const catalog = head.worldRevision === 0 ? configuredCatalog : inventoryCatalogFromSnapshot(head.catalog);
       try {
-        const selectedPositions = selector.itemRevisionIds === undefined
-          ? await (await storage.readPositionSegment()).queryPositions(selector)
-          : [];
-        if (selectedPositions === undefined) return readCanonicalScopedAvailability({ ...input, selector });
-        const revisionIds = inventoryAvailabilityRevisionIds(catalog, selector, selectedPositions.map(
-          /** Discover only revisions with selected signed physical positions. */
-          (position) => position.key.itemRevisionId,
-        ));
-        const pools = new Map<string, InventoryScopedStockPool>();
-        for (const revisionId of revisionIds) {
-          pools.set(revisionId, await storage.readSegmentedStockPool({
-            selector: inventoryRecordedDeficitPoolSelector(selector, revisionId),
-            itemRevisionId: revisionId,
-            reservationAtEpochMs: atEpochMs,
-            exactHoldsOnly: true,
-          }));
+        const keys: InventoryCatalogKey[] = [...inventoryCatalogKeysForSelector(selector)];
+        const indexes: Pick<QueryInventoryCatalogRecordsInput, "index" | "id">[] = [
+          { index: InventoryCatalogQueryIndex.ItemRevisionsByItem, id: selector.itemId },
+        ];
+        let catalog: InventoryCatalogLookup;
+        if (head.worldRevision === 0 && configuredCatalog !== undefined) {
+          catalog = configuredCatalog;
+        } else {
+          catalog = await prepareInventoryCatalogLookup({ reader: storage, catalogRoot: head.catalogRoot, keys, indexes });
+          for (const item of catalog.itemRevisionsForItem(selector.itemId)) indexes.push({ index: InventoryCatalogQueryIndex.PackagingByItemRevision, id: item.revisionId });
+          catalog = await prepareInventoryCatalogLookup({ reader: storage, catalogRoot: head.catalogRoot, keys, indexes });
         }
+        const selectedPositions = selector.itemRevisionIds === undefined
+          ? await (await storage.readPositionSegment()).queryPositions(selector) : [];
+        if (selectedPositions === undefined) return readCanonicalScopedAvailability({ ...input, selector });
+        const revisionIds = inventoryAvailabilityRevisionIds(catalog, selector, selectedPositions.map(/** Include retained revisions present in these selected stock rows. */ (position) => position.key.itemRevisionId));
+        const pools = new Map<string, InventoryScopedStockPool>();
+        for (const revisionId of revisionIds) pools.set(revisionId, await storage.readSegmentedStockPool({
+          selector: inventoryRecordedDeficitPoolSelector(selector, revisionId), itemRevisionId: revisionId,
+          reservationAtEpochMs: atEpochMs, exactHoldsOnly: true,
+        }));
         if ((await storage.readSegmentedStockHead()).worldRevision !== head.worldRevision) continue;
         return summarizeScopedAvailability({ catalog, selector, atEpochMs, worldRevision: head.worldRevision, pools });
       } catch (error) {
-        // A peer publication can invalidate a revision lookup before the closing fence.
-        if ((await storage.readSegmentedStockHead()).worldRevision !== head.worldRevision) continue;
+        if (error instanceof InventoryCatalogRevisionConflictError || (await storage.readSegmentedStockHead()).worldRevision !== head.worldRevision) continue;
         throw error;
       }
     }
@@ -156,7 +164,7 @@ async function readCanonicalScopedAvailability({
   const world = await storage.readWorld();
   const atEpochMs = requestedAt ?? clock.nowEpochMs();
   assertInventoryEpochMilliseconds(atEpochMs, "inventory availability authority time");
-  const catalog = world.revision === 0 ? configuredCatalog : inventoryCatalogFromSnapshot(world.catalog);
+  const catalog = world.revision === 0 && configuredCatalog !== undefined ? configuredCatalog : inventoryCatalogFromSnapshot(world.catalog);
   const revisionIds = inventoryAvailabilityRevisionIds(catalog, selector, findInventoryPositions(world.projection, selector).map(
     /** Discover only revisions with selected signed physical positions. */
     (position) => position.key.itemRevisionId,
@@ -175,7 +183,7 @@ async function readCanonicalScopedAvailability({
 /** Complete physical pools and retained definitions accepted by the same publication fence. */
 interface SummarizeScopedAvailabilityInput {
   /** Catalogue from the accepted published head or canonical world. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Normalized physical selection. */
   readonly selector: InventoryStockSelector;
   /** One authority time shared by every revision. */

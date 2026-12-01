@@ -36,7 +36,7 @@ describe("append-only native catalogue publication", () => {
     expect(reopened.catalog.activeItem("item-a").revisionId).toBe("item-a-v2");
   });
 
-  it("publishes one complete catalogue, then returns an unchanged-world no-op", async () => {
+  it("publishes one complete catalogue, then retains an eventless no-op receipt", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const catalog = createTabletCatalog();
     const first = await publishInventoryCatalogIfChanged({
@@ -46,7 +46,7 @@ describe("append-only native catalogue publication", () => {
       occurredAtEpochMs: time0,
     });
     expect(first).toMatchObject({ published: true, replayed: false });
-    expect(first.world.revision).toBe(1);
+    expect(first.receipt.worldRevision).toBe(1);
     const noOp = await publishInventoryCatalogIfChanged({
       storage,
       catalog,
@@ -54,8 +54,9 @@ describe("append-only native catalogue publication", () => {
       occurredAtEpochMs: time1,
     });
     expect(noOp).toMatchObject({ published: false, replayed: false });
-    expect(noOp.world.revision).toBe(1);
-    expect(noOp.catalog.digest).toBe(catalog.digest);
+    expect(noOp.receipt.worldRevision).toBe(2);
+    expect(noOp.event).toBeUndefined();
+    expect((await storage.readWorld()).catalog.digest).toBe(catalog.digest);
   });
 
   it("rebases compatible concurrent extensions so neither publisher erases the other", async () => {
@@ -107,10 +108,11 @@ describe("append-only native catalogue publication", () => {
       occurredAtEpochMs: time1,
       extension: {},
     });
-    const finalCatalog = noOp.catalog;
+    const finalCatalog = inventoryCatalogFromSnapshot((await storage.readWorld()).catalog);
     expect(world.revision).toBe(3);
     expect(noOp.published).toBe(false);
-    expect((await storage.readWorld()).revision).toBe(3);
+    expect(noOp.receipt.worldRevision).toBe(4);
+    expect((await storage.readWorld()).revision).toBe(4);
     expect(finalCatalog.activeItem("item-b").revisionId).toBe("item-b-v1");
     expect(finalCatalog.activeItem("item-c").revisionId).toBe("item-c-v1");
   });
@@ -181,15 +183,16 @@ describe("append-only native catalogue publication", () => {
       },
     });
     expect(extended).toMatchObject({ published: true, replayed: false });
-    expect(extended.world.revision).toBe(2);
-    expect(extended.catalog.activeItem("item-a").revisionId).toBe("item-a-v3");
-    expect(extended.catalog.packagingRevision(box30.revisionId)).toEqual(box30);
+    expect(extended.receipt.worldRevision).toBe(2);
+    const extendedCatalog = inventoryCatalogFromSnapshot((await storage.readWorld()).catalog);
+    expect(extendedCatalog.activeItem("item-a").revisionId).toBe("item-a-v3");
+    expect(extendedCatalog.packagingRevision(box30.revisionId)).toEqual(box30);
     expect(
       extendInventoryCatalog({
-        catalog: extended.catalog,
+        catalog: extendedCatalog,
         itemRevisions: [itemV3],
         packagingRevisions: [box30],
       })
-    ).toBe(extended.catalog);
+    ).toBe(extendedCatalog);
   });
 });

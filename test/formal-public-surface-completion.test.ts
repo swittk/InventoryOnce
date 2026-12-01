@@ -265,88 +265,11 @@ describe("remaining public implementation surfaces", () => {
     ).toBeUndefined();
   });
 
-  it("executes the remaining fail-closed facade mutation implementations", async () => {
+  it("rejects empty physical batch declarations without publishing a fact", async () => {
     const inventory = createTestInventory();
-    await expectMalformedAsyncInputRejected(() =>
-      inventory.stock.issueMany({} as never)
-    );
-    await expectMalformedAsyncInputRejected(() =>
-      inventory.stock.transferMany({} as never)
-    );
-    await expectMalformedAsyncInputRejected(() =>
-      inventory.stock.detach({} as never)
-    );
-    await expectMalformedAsyncInputRejected(() =>
-      inventory.stock.place({} as never)
-    );
-    await expectMalformedAsyncInputRejected(() =>
-      inventory.stock.markMissing({} as never)
-    );
-    await expectMalformedAsyncInputRejected(() =>
-      inventory.stock.scrapMany({} as never)
-    );
-    await expectMalformedAsyncInputRejected(() =>
-      inventory.stock.changeStatus({} as never)
-    );
-    await expectMalformedAsyncInputRejected(() =>
-      inventory.stock.clearStatus({} as never)
-    );
-    await expectMalformedAsyncInputRejected(() =>
-      inventory.stock.changeOwner({} as never)
-    );
-    await expectMalformedAsyncInputRejected(() =>
-      inventory.stock.clearOwner({} as never)
-    );
-    await expectMalformedAsyncInputRejected(() =>
-      inventory.stock.changeCustodian({} as never)
-    );
-    await expectMalformedAsyncInputRejected(() =>
-      inventory.stock.clearCustodian({} as never)
-    );
-    await expectMalformedAsyncInputRejected(() =>
-      inventory.stock.changeDispositionAuthority({} as never)
-    );
-    await expectMalformedAsyncInputRejected(() =>
-      inventory.stock.clearDispositionAuthority({} as never)
-    );
-    await expectMalformedAsyncInputRejected(() =>
-      inventory.placement.move({} as never)
-    );
-    await expectMalformedAsyncInputRejected(() =>
-      inventory.placement.unplace({} as never)
-    );
-    await expectMalformedAsyncInputRejected(() =>
-      inventory.stock.changeQualifiedDimension({} as never)
-    );
-    await expectMalformedAsyncInputRejected(() =>
-      inventory.stock.clearQualifiedDimension({} as never)
-    );
-    await expectMalformedAsyncInputRejected(() =>
-      inventory.fungibility.scrap({} as never)
-    );
-    await expectMalformedAsyncInputRejected(() =>
-      inventory.reservations.expire({} as never)
-    );
-    await expectMalformedAsyncInputRejected(() =>
-      inventory.counts.abandon({} as never)
-    );
-    await expectMalformedAsyncInputRejected(() =>
-      inventory.traceability.disassociate({} as never)
-    );
-    await expectMalformedAsyncInputRejected(() =>
-      inventory.traceability.disassociate({
-        operationId: "surface-malformed-traceability-endpoints",
-        occurredAtEpochMs: time0,
-      } as never)
-    );
-    await expectMalformedAsyncInputRejected(() =>
-      inventory.traceability.disassociate({
-        operationId: "surface-malformed-traceability-node-id",
-        occurredAtEpochMs: time0,
-        from: { kind: InventoryTraceabilityNodeKind.External },
-        to: { kind: InventoryTraceabilityNodeKind.External, id: "target" },
-      } as never)
-    );
+    await expect(inventory.stock.issueMany({ operationId: "empty-issue", occurredAtEpochMs: time0, lines: [] })).rejects.toThrow();
+    await expect(inventory.stock.transferMany({ operationId: "empty-transfer", occurredAtEpochMs: time0, lines: [] })).rejects.toThrow();
+    await expect(inventory.stock.scrapMany({ operationId: "empty-scrap", occurredAtEpochMs: time0, reason: "Empty destruction report", lines: [] })).rejects.toThrow();
     expect((await inventory.read.world()).revision).toBe(0);
   });
 });

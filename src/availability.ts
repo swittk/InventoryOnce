@@ -1,5 +1,5 @@
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import type {
-  InventoryCatalog,
   InventoryItemDefinitionRevision,
 } from "./catalog.js";
 import {
@@ -138,7 +138,7 @@ export interface InventoryAvailabilitySummary {
 /** Inputs for computing one availability summary from current published truth. */
 export interface SummarizeInventoryAvailabilityInput {
   /** Frozen catalogue defining measurement/reservation axes. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Current physical/event/lot/placement projection. */
   readonly projection: InventoryProjectionState;
   /** Current reservation lifecycle book. */
@@ -218,7 +218,7 @@ function selectedPositionsByRevision(
 
 /** Return requested/physical revisions in deterministic order, retaining active zero stock. */
 export function inventoryAvailabilityRevisionIds(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   selector: InventoryStockSelector,
   physicalRevisionIds: Iterable<ItemRevisionId>
 ): readonly ItemRevisionId[] {
@@ -245,7 +245,7 @@ export function inventoryAvailabilityRevisionIds(
 /** Inputs for building one exact revision availability summary. */
 interface SummarizeAvailabilityRevisionInput {
   /** Frozen catalogue defining measurement/reservation axes. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Current physical/event/lot/placement projection. */
   readonly projection: InventoryProjectionState;
   /** Normalized read selector. */
@@ -306,7 +306,7 @@ export type InventoryPhysicalAvailabilityRevisionSummary = Omit<
 /** Exact physical availability reduction over one complete indexed or canonical pool. */
 interface SummarizeInventoryPhysicalAvailabilityInput {
   /** Retained catalogue defining the reservation axis. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Frozen definition of the item revision in this pool. */
   readonly item: InventoryItemDefinitionRevision;
   /** Normalized filters within the pool, including lot, placement, and ownership. */

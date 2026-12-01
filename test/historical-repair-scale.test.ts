@@ -1,3 +1,4 @@
+import { inventoryCatalogRootFromSnapshot } from "../src/keyed-catalog-store.js";
 import { performance } from "node:perf_hooks";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -78,6 +79,7 @@ function createHistoricalScaleWarehouse(
       ...empty,
       revision: eventCount,
       catalog: inventoryCatalogSnapshot(catalog),
+      catalogCommitment: inventoryCatalogRootFromSnapshot(inventoryCatalogSnapshot(catalog)),
       projection,
     },
   });

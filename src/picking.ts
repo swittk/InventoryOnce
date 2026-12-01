@@ -1,3 +1,4 @@
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { inventoryTransferCreditIsAdmissible, assertInventoryAmountKind, itemHasUnfixedIndependentMeasuredContents } from "./stock-amount-rules.js";
 import {
   allocateInventoryUpTo,
@@ -24,7 +25,6 @@ import {
 } from "./amounts.js";
 import {
   InventoryMeasurementRequirement,
-  type InventoryCatalog,
   type InventoryItemDefinitionRevision,
 } from "./catalog.js";
 import {
@@ -164,7 +164,7 @@ export interface InventoryPolicyAllocationPlan {
 export interface PlanInventoryAllocationInput
   extends InventoryAllocationPolicyRequest {
   /** Frozen catalogue used to resolve item/package/axis semantics. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Fully published world used for physical stock and exact claim allocations. */
   readonly world: InventoryWorldState;
   /** Physical authority time used for lot/placement-ancestry expiry. */
@@ -539,7 +539,7 @@ export function planWorkingInventoryAllocation({
 /** Inputs for bounding each row by the measurements it can witness. */
 interface SelectableMeasuredWitnessesInput {
   /** Retained fixed contents for candidates that can be picked by package. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Measurements that the movement needs to explain. */
   readonly report: InventoryMeasurementVector;
   /** Exact source rows still eligible after scope, holds, expiry, and deficit selection. */
@@ -1162,7 +1162,7 @@ function policyPrimaryCapacityCoversRequest({ requested, candidates }: AllocateW
 /** Exact selections and their evidence at the planner's published revision. */
 interface InventoryPolicyAllocationLinesInput {
   /** Retained item and package definitions. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Item revision selected for the request. */
   readonly item: InventoryItemDefinitionRevision;
   /** Exact quantities assigned in picking order. */
@@ -1223,7 +1223,7 @@ function inventoryPolicyAllocationLines({
 /** Exact reported axes and the witnesses picked for one physical movement. */
 interface InventoryPolicyMovementRemainderInput {
   /** Retained amount and package definitions. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Item revision named by every selected line. */
   readonly item: InventoryItemDefinitionRevision;
   /** Requested primary and explicitly reported or package-fixed independent axes. */
@@ -1486,7 +1486,7 @@ function applyPolicyAllocationDeficitBurden({
 /** Inputs for constructing one exact policy-allocation candidate snapshot. */
 interface CreatePolicyAllocationCandidatesInput {
   /** Frozen catalogue. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Complete scoped signed stock keyed by exact position identity. */
   readonly rowsById: ReadonlyMap<string, InventoryPolicyWorkingRow>;
   /** Relevant claim rows reconstructed at the chosen authority time. */
@@ -1509,7 +1509,7 @@ interface CreatePolicyAllocationCandidatesInput {
 
 /** Resolve one request to exactly one immutable item revision and optional package revision. */
 export function resolveAllocationItemAndSelector(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   rawSelector: InventoryStockSelector,
   amount: InventoryAmount,
   explicitItemRevisionId: ItemRevisionId | undefined
@@ -1678,7 +1678,7 @@ export function inventoryPolicyPositionMeasurement(
 function policyPositionHasUnfixedContents(
   position: InventoryPolicyWorkingRow["position"],
   item: InventoryItemDefinitionRevision,
-  packaging?: ReturnType<InventoryCatalog["packagingRevision"]>,
+  packaging?: ReturnType<InventoryCatalogLookup["packagingRevision"]>,
 ): boolean {
   return itemHasUnfixedIndependentMeasuredContents(item, packaging,
     /** Optional measured axes matter only when the position actually contains them. */
@@ -1699,7 +1699,7 @@ interface ExactPrimaryReservationSummary {
 /** Inputs for one linear pass over reservation evidence before candidate iteration. */
 interface CreateExactPrimaryReservationSummaryInput {
   /** Retained catalogue used to resolve fixed package contents on independent reservation axes. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Reservation rows reconstructed at the claim-book authority time. */
   readonly reservations: readonly InventoryScopedReservationEvidence[];
   /** Exact signed rows of this selected pool, keyed by position. */
@@ -1731,7 +1731,7 @@ export function assertInventoryPolicyCanPickAroundIndependentHold(selectedIndepe
 
 /** Convert an independent-axis allocation to exact primary quantity when packaging fixes both axes. */
 function convertedIndependentPackagePrimaryQuantity(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   item: InventoryItemDefinitionRevision,
   packagingRevisionId: string | undefined,
   allocationQuantity: Quantity
@@ -1849,7 +1849,7 @@ function createExactPrimaryReservationSummary({
 
 /** Mark serial, measured, and intact-package rows with the smallest legal automatic issue increment. */
 function allocationIncrementForPosition(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   position: InventoryPolicyWorkingRow["position"],
   item: InventoryItemDefinitionRevision,
   capacity: InventoryWorkingQuantity,
@@ -1886,7 +1886,7 @@ function allocationIncrementForPosition(
 /** Inputs for turning one policy shortfall into a normal exact issue amount. */
 interface InventoryAmountForPolicyShortfallInput {
   /** Frozen catalogue retaining package definitions. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Exact item revision selected by policy. */
   readonly item: InventoryItemDefinitionRevision;
   /** Original caller amount. */
@@ -1944,7 +1944,7 @@ function inventoryAmountForPolicyShortfall({
 /** Inputs for materializing one exact primary-axis allocation as a normal public amount. */
 export interface InventoryAmountForPrimaryAllocationInput {
   /** Frozen catalogue retaining the exact item/package revisions. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Exact item revision used by the position and quantity. */
   readonly itemRevisionId: ItemRevisionId;
   /** Current exact stock position including independent measurements. */

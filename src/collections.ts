@@ -1,6 +1,6 @@
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import type {
-  InventoryCatalog,
   InventoryCollectionDefinitionRevision,
   InventoryCollectionRevisionId,
   InventoryCollectionRollupDefinition,
@@ -91,7 +91,7 @@ export interface InventoryCollectionSummary {
 /** Inputs for summarizing one retained read-only collection revision. */
 export interface SummarizeInventoryCollectionInput {
   /** Frozen catalogue containing the exact collection and item revisions. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Current exact physical projection. */
   readonly projection: InventoryProjectionState;
   /** Exact retained collection revision; active pointers are not inferred here. */
@@ -160,7 +160,7 @@ function normalizeInventoryCollectionScope(
 
 /** Build the normal physical summary for one exact collection member revision. */
 function summarizeExactCollectionMember(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   projection: InventoryProjectionState,
   item: InventoryItemDefinitionRevision,
   scope: InventoryCollectionStockScope

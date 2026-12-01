@@ -23,7 +23,7 @@ There is no `Substock` type and no second container/location authority. A place 
 
 ## Normal API
 
-Create a retained catalogue, provide a durable storage adapter, then use physical verbs:
+Provide a durable storage adapter, declare the selected definitions, then use physical verbs:
 
 ```ts
 const itemV1 = defineScalarInventoryItem({
@@ -40,17 +40,16 @@ const box20 = defineScalarInventoryPackaging({
   contains: "20",
 });
 
-const catalog = defineInventoryCatalog({
-  itemRevisions: [itemV1],
-  activeItemRevisionIds: { "item-a": itemV1.revisionId },
-  packagingRevisions: [box20],
-});
+const inventory = createInventoryOnce({ storage });
 
-const inventory = createInventoryOnce({ catalog, storage });
-
-await inventory.catalog.publish({
+await inventory.catalog.extend({
   operationId: "publish-item-a-v1",
   occurredAtEpochMs: catalogueApprovedAtEpochMs,
+  extension: {
+    itemRevisions: [itemV1],
+    activeItemRevisionIds: { "item-a": itemV1.revisionId },
+    packagingRevisions: [box20],
+  },
 });
 
 await inventory.placement.define({

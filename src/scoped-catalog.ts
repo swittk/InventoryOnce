@@ -1,0 +1,203 @@
+import type { InventoryWorldState } from "./world.js";
+import { assertInventoryCatalogRetainsSnapshot, inventoryCatalogFromSnapshot, inventoryCatalogSnapshot, type InventoryCatalog } from "./catalog.js";
+import { createInventoryCatalogDeltaPublicationEvent, type InventoryCommandHeader } from "./commands.js";
+import { commitInventoryOperation, resumeInventoryDurableOperation, type InventoryClock } from "./coordinator.js";
+import type { InventoryCommittedEvent, InventoryEventDraft } from "./events.js";
+import { InventoryDeficitPolicy } from "./projection.js";
+import { assertInventoryEpochMilliseconds } from "./events.js";
+import type { InventorySegmentedResult } from "./segmented-state.js";
+import {
+  InventoryApplyingOperationConflictError, InventoryWorldRevisionConflictError,
+  type InventoryDurableStorage, type InventoryOperationReceipt, type InventorySegmentedStockHead, type InventorySegmentedStockPlanningCapability,
+} from "./storage.js";
+import {
+  InventoryCatalogRevisionConflictError,
+  type InventoryCatalogDelta, type InventoryCatalogExtension, type InventoryCatalogKeyedReader,
+} from "./keyed-catalog-contract.js";
+import { prepareInventoryCatalogDelta } from "./keyed-catalog-admission.js";
+import { prepareInventoryCatalogLookup } from "./catalog-lookup.js";
+import { InMemoryInventoryKeyedCatalogStore } from "./keyed-catalog-store.js";
+import { inventoryStorageSupportsKeyedCatalog } from "./scoped-catalog-context.js";
+
+/** Durable catalogue result without an invented or reconstructed inventory world. */
+export interface InventoryCatalogPublicationResult {
+  /** Receipt retained even when the declaration makes no catalogue change. */
+  readonly receipt: InventoryOperationReceipt;
+  /** Committed compact catalogue fact, absent for an unchanged declaration. */
+  readonly event?: InventoryCommittedEvent;
+  /** Whether this operation published a catalogue event. */
+  readonly published: boolean;
+  /** Whether the retained operation supplied this result. */
+  readonly replayed: boolean;
+}
+
+/** Validated touched publication accepted only at its captured shared fence. */
+export interface CommitInventorySegmentedCatalogOperationInput {
+  /** Touched records and predecessor/result commitments validated by shared keyed admission. */
+  readonly catalogDelta: InventoryCatalogDelta;
+  /** Stable caller retry identity. */
+  readonly operationId: string;
+  /** Original declaration intent, independent of subsequent rebase. */
+  readonly intentFingerprint: string;
+  /** Record time selected before freezing this attempt. */
+  readonly recordedAtEpochMs: number;
+  /** Shared publication revision used to validate the declaration. */
+  readonly expectedWorldRevision: number;
+  /** Published journal sequence at that same revision. */
+  readonly expectedRecordSequence: number;
+  /** Compact catalogue event; unchanged declarations retain eventless receipts. */
+  readonly event?: InventoryEventDraft;
+}
+
+/** Catalogue publication using exact records and the existing operation lifecycle. */
+export interface InventorySegmentedCatalogStorageCapability
+  extends InventoryCatalogKeyedReader, Pick<InventorySegmentedStockPlanningCapability, "readSegmentedStockHead"> {
+  /** Freeze touched records, event and receipt, then publish them through the shared head and repair protocol. */
+  commitSegmentedCatalogOperation(input: CommitInventorySegmentedCatalogOperationInput): InventorySegmentedResult<InventoryCatalogPublicationResult | undefined>;
+}
+
+/** Discover the complete current keyed catalogue publication capability. */
+export function inventoryStorageSupportsSegmentedCatalog(storage: InventoryDurableStorage): storage is InventoryDurableStorage & InventorySegmentedCatalogStorageCapability {
+  return inventoryStorageSupportsKeyedCatalog(storage) && typeof Reflect.get(storage, "commitSegmentedCatalogOperation") === "function";
+}
+
+/** Ordinary append/activation declaration needing only touched keys and dependency closure. */
+export interface InventoryCatalogExtensionDeclaration {
+  /** Select the incremental ordinary publication path. */
+  readonly kind: "extension";
+  /** Original added/activated identities, independent of the current head. */
+  readonly extension: InventoryCatalogExtension;
+}
+
+/** Deliberate complete catalogue administration, permitted to inspect the complete retained snapshot. */
+export interface InventoryCatalogCompleteDeclaration {
+  /** Select explicit complete-catalogue publication. */
+  readonly kind: "complete";
+  /** Complete desired retained definition set. */
+  readonly catalog: InventoryCatalog;
+}
+
+/** Explicit distinction between routine incremental declarations and complete catalogue administration. */
+export type InventoryCatalogDeclaration = InventoryCatalogExtensionDeclaration | InventoryCatalogCompleteDeclaration;
+
+/** Shared declaration publication inputs. */
+export interface CommitInventoryCatalogOperationInput {
+  /** Durable storage exposing keyed publication for the ordinary native route. */
+  readonly storage: InventoryDurableStorage;
+  /** Original operation identity, occurrence and audit metadata. */
+  readonly header: InventoryCommandHeader;
+  /** Frozen declaration fingerprint computed before reading mutable state. */
+  readonly intentFingerprint: string;
+  /** Durable record clock; exact retained retries bypass it. */
+  readonly clock?: InventoryClock;
+  /** Original incremental or explicit complete declaration. */
+  readonly declaration: InventoryCatalogDeclaration;
+  /** Permit an unchanged declaration to retain an eventless receipt. */
+  readonly allowUnchanged: boolean;
+  /** Bound when competing publishers repeatedly advance the shared head. */
+  readonly maxRevisionRetries?: number;
+}
+
+/** Publish/rebase the original declaration using exact keyed records and the existing frozen repair owner. */
+export async function commitInventoryCatalogOperation(input: CommitInventoryCatalogOperationInput): Promise<InventoryCatalogPublicationResult> {
+  const { storage, header, intentFingerprint, declaration, allowUnchanged, maxRevisionRetries = 8 } = input;
+  if (header.operationId.length === 0 || intentFingerprint.length === 0) throw new Error("Inventory operation identity and intent must not be empty.");
+  if (!Number.isSafeInteger(maxRevisionRetries) || maxRevisionRetries <= 0) throw new Error("Catalogue extension maxRevisionRetries must be positive.");
+  assertInventoryEpochMilliseconds(header.occurredAtEpochMs, "inventory catalogue occurrence time");
+  /** Retained intent resolves before any keyed read, complete materialization, clock or rebase. */
+  const replay = async (): Promise<InventoryCatalogPublicationResult | undefined> => {
+    const retained = await storage.readOperation(header.operationId);
+    if (retained === undefined) return undefined;
+    if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
+    const receipt = await resumeInventoryDurableOperation(storage, header.operationId);
+    const completed = await storage.readOperation(header.operationId);
+    const event = completed?.event ?? retained.event;
+    if (receipt.eventId !== undefined && event === undefined) throw new Error("Inventory catalogue receipt references missing event.");
+    return { receipt, ...(event === undefined ? {} : { event }), published: event !== undefined, replayed: true };
+  };
+  for (let attempt = 0; attempt < maxRevisionRetries; attempt += 1) {
+    const retained = await replay();
+    if (retained !== undefined) return retained;
+    const native = inventoryStorageSupportsSegmentedCatalog(storage) ? storage : undefined;
+    // Complete declarations and explicitly canonical adapters use their real complete world.
+    let world: InventoryWorldState | undefined;
+    let head: InventorySegmentedStockHead;
+    if (native === undefined) {
+      world = await storage.readWorld();
+      head = { worldRevision: world.revision, recordSequence: world.projection.lastRecordSequence, catalogRoot: world.catalogCommitment };
+    } else {
+      head = await native.readSegmentedStockHead();
+      if (declaration.kind === "complete") world = await storage.readWorld();
+    }
+    if (world !== undefined && (world.revision !== head.worldRevision || world.catalogCommitment !== head.catalogRoot)) continue;
+    const canonicalReader = native !== undefined || world === undefined ? undefined : new InMemoryInventoryKeyedCatalogStore({ snapshot: world.catalog, catalogRoot: world.catalogCommitment });
+    const reader = native ?? canonicalReader;
+    if (reader === undefined) throw new Error("Catalogue declaration has no captured reader.");
+    /** Once publication starts, a real staged storage failure must remain visible. */
+    let publicationAttempted = false;
+    /** Retention checks run before the canonical planner and cannot have frozen this attempt. */
+    let canonicalPlannerEntered = false;
+    try {
+      if (declaration.kind === "complete") {
+        if (world === undefined) throw new Error("Complete catalogue publication requires its explicit complete snapshot.");
+        assertInventoryCatalogRetainsSnapshot(declaration.catalog, world.catalog);
+      }
+      const extension = declaration.kind === "extension" ? declaration.extension : inventoryCatalogSnapshot(declaration.catalog);
+      const catalogDelta = await prepareInventoryCatalogDelta({ reader, catalogRoot: head.catalogRoot, extension });
+      const changed = catalogDelta.records.length > 0;
+      if (!changed && !allowUnchanged) throw new Error("This inventory catalogue is already the current durable catalogue.");
+      const lookup = await prepareInventoryCatalogLookup({ reader, catalogRoot: head.catalogRoot, keys: [] });
+      const event = changed ? createInventoryCatalogDeltaPublicationEvent({ ...header, catalog: lookup, catalogDelta }) : undefined;
+      const recordedAtEpochMs = input.clock?.nowEpochMs() ?? Date.now();
+      assertInventoryEpochMilliseconds(recordedAtEpochMs, "inventory durable record time");
+      publicationAttempted = true;
+      if (native !== undefined) {
+        const result = await native.commitSegmentedCatalogOperation({
+          catalogDelta, operationId: header.operationId, intentFingerprint, recordedAtEpochMs,
+          expectedWorldRevision: head.worldRevision, expectedRecordSequence: head.recordSequence,
+          ...(event === undefined ? {} : { event }),
+        });
+        if (result !== undefined) return result;
+        continue;
+      }
+      if (canonicalReader === undefined) throw new Error("Canonical catalogue publication has no complete source.");
+      canonicalReader.publish(catalogDelta);
+      const catalog = inventoryCatalogFromSnapshot(canonicalReader.materialize());
+      const result = await commitInventoryOperation({
+        storage, catalog, operationId: header.operationId, intentFingerprint,
+        clock: {
+          /** Retain this attempt's time through canonical publication. */
+          nowEpochMs: () => recordedAtEpochMs,
+        },
+        deficitPolicy: InventoryDeficitPolicy.Reject,
+        /** Rebase the declaration if another catalogue was accepted before Begin. */
+        plan: ({ world: current }) => {
+          canonicalPlannerEntered = true;
+          if (current.catalogCommitment !== head.catalogRoot) throw new InventoryCatalogRevisionConflictError(head.catalogRoot, current.catalogCommitment);
+          return event === undefined ? {} : { event };
+        },
+      });
+      return { receipt: result.receipt, ...(result.event === undefined ? {} : { event: result.event }), published: result.event !== undefined, replayed: result.replayed };
+    } catch (error) {
+      if (error instanceof InventoryApplyingOperationConflictError) {
+        await resumeInventoryDurableOperation(storage, error.applyingOperationId);
+        continue;
+      }
+      if (error instanceof InventoryWorldRevisionConflictError || error instanceof InventoryCatalogRevisionConflictError) continue;
+      if (native === undefined && !canonicalPlannerEntered && await storage.readOperation(header.operationId) === undefined) {
+        // A compatible append can fail retention before the planner sees the captured root.
+        // Only an unfrozen attempt may rebase; actual staged failures remain visible.
+        const current = await storage.readWorld();
+        if (current.catalogCommitment !== head.catalogRoot) continue;
+      }
+      if (!publicationAttempted) {
+        const concurrent = await replay();
+        if (concurrent !== undefined) return concurrent;
+      }
+      throw error;
+    }
+  }
+  const concurrent = await replay();
+  if (concurrent !== undefined) return concurrent;
+  throw new Error("Inventory catalogue operation '" + header.operationId + "' could not rebase after " + maxRevisionRetries + " attempts.");
+}

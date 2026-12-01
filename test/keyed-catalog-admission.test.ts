@@ -1,0 +1,841 @@
+import { describe, expect, it } from "vitest";
+import {
+  InventoryCollectionMemberKind,
+  InventoryCompositionOutputAmountKind,
+  InventoryCompositionOutputLotPolicy,
+  defineInventoryCatalog,
+  defineInventoryComposition,
+  defineInventoryTransformation,
+  defineScalarInventoryFungibilityPool,
+  defineScalarInventoryItem,
+  defineScalarInventoryPackaging,
+  extendInventoryCatalog,
+  parseQuantity,
+  scalarInventoryMeasurements,
+  type InventoryCatalog,
+  type InventoryCollectionDefinitionRevision,
+  type InventoryCompositionDefinitionRevision,
+  type InventoryItemDefinitionRevision,
+  type InventoryPackagingDefinitionRevision,
+  type InventoryTransformationDefinitionRevision,
+} from "../src/index.js";
+import {
+  INVENTORY_EMPTY_CATALOG_ROOT,
+  advanceInventoryCatalogRoot,
+  inventoryCatalogKeyIdentity,
+  inventoryCatalogRecordDigest,
+  prepareInventoryCatalogDelta,
+} from "../src/keyed-catalog-admission.js";
+import { prepareInventoryCatalogLookup } from "../src/catalog-lookup.js";
+import {
+  InventoryCatalogQueryIndex,
+  InventoryCatalogRecordKind,
+  InventoryCatalogRevisionConflictError,
+  type InventoryCatalogKey,
+  type InventoryCatalogKeyedReader,
+  type InventoryCatalogPointerRecordContent,
+  type InventoryCatalogRecord,
+  type InventoryCatalogRecordContent,
+  type InventoryCatalogTransformationRecordContent,
+  type QueryInventoryCatalogRecordsInput,
+} from "../src/keyed-catalog-contract.js";
+
+/** Retained committed rows exposed only through the exact keyed reader contract. */
+interface KeyedCatalogFixture {
+  /** Captured commitment for every read in this fixture. */
+  readonly catalogRoot: string;
+  /** Retained typed rows; admission must not publish into this map. */
+  readonly records: ReadonlyMap<string, InventoryCatalogRecord>;
+  /** Actual exact keys requested by the admission helper. */
+  readonly readKeys: InventoryCatalogKey[];
+  /** Exact ordered reads, without any complete catalogue or relationship query capability. */
+  readonly reader: Pick<InventoryCatalogKeyedReader, "readInventoryCatalogRecords">;
+}
+
+/** Attach the public row commitment to a typed normalized record. */
+function committedRecord(content: InventoryCatalogRecordContent): InventoryCatalogRecord {
+  return { ...content, digest: inventoryCatalogRecordDigest(content) };
+}
+
+/** Convert a complete canonically validated fixture into independently retained keyed rows. */
+function keyedCatalogFixture(catalog: InventoryCatalog): KeyedCatalogFixture {
+  /** Only these fixture records exist in the persistent view. */
+  const records = new Map<string, InventoryCatalogRecord>();
+  /** Every exact read is retained so unrelated-key access remains observable. */
+  const readKeys: InventoryCatalogKey[] = [];
+  /** Store a complete typed fixture row under its exact family identity. */
+  const add = (content: InventoryCatalogRecordContent): void => {
+    records.set(inventoryCatalogKeyIdentity(content), committedRecord(content));
+  };
+  for (const definition of catalog.itemRevisions) {
+    add({ kind: InventoryCatalogRecordKind.ItemRevision, id: definition.revisionId, definition });
+  }
+  for (const definition of catalog.packagingRevisions) {
+    add({ kind: InventoryCatalogRecordKind.PackagingRevision, id: definition.revisionId, definition });
+  }
+  for (const definition of catalog.compositionRevisions) {
+    add({ kind: InventoryCatalogRecordKind.CompositionRevision, id: definition.revisionId, definition });
+    add({
+      kind: InventoryCatalogRecordKind.SourceComposition,
+      id: definition.sourcePackagingRevisionId,
+      revisionId: definition.revisionId,
+    });
+  }
+  for (const definition of catalog.transformationRevisions) {
+    /** Stable identities are resolved once from this complete canonical fixture. */
+    const itemIds = new Set<string>();
+    for (const line of definition.inputs) itemIds.add(catalog.itemRevision(line.itemRevisionId).itemId);
+    for (const line of definition.outputs) itemIds.add(catalog.itemRevision(line.itemRevisionId).itemId);
+    add({
+      kind: InventoryCatalogRecordKind.TransformationRevision, id: definition.revisionId, definition,
+      itemIds: [...itemIds].sort(),
+    });
+  }
+  for (const definition of catalog.collectionRevisions) {
+    add({ kind: InventoryCatalogRecordKind.CollectionRevision, id: definition.revisionId, definition });
+  }
+  for (const definition of catalog.fungibilityRevisions) {
+    add({ kind: InventoryCatalogRecordKind.FungibilityRevision, id: definition.revisionId, definition });
+  }
+  /** Preserve each complete catalogue's explicit current entity pointers. */
+  const addPointers = (
+    kind: InventoryCatalogPointerRecordContent["kind"],
+    pointers: Readonly<Record<string, string>>,
+  ): void => {
+    for (const [id, revisionId] of Object.entries(pointers)) add({ kind, id, revisionId });
+  };
+  addPointers(InventoryCatalogRecordKind.ActiveItem, catalog.activeItemRevisionIds);
+  addPointers(InventoryCatalogRecordKind.ActiveComposition, catalog.activeCompositionRevisionIds);
+  addPointers(InventoryCatalogRecordKind.ActiveTransformation, catalog.activeTransformationRevisionIds);
+  addPointers(InventoryCatalogRecordKind.ActiveCollection, catalog.activeCollectionRevisionIds);
+  addPointers(InventoryCatalogRecordKind.ActiveFungibility, catalog.activeFungibilityRevisionIds);
+  const catalogRoot = advanceInventoryCatalogRoot({
+    catalogRoot: INVENTORY_EMPTY_CATALOG_ROOT,
+    records: [...records.values()],
+  });
+  return {
+    catalogRoot,
+    records,
+    readKeys,
+    reader: {
+      /** Read exactly the requested committed rows at one captured root. */
+      readInventoryCatalogRecords(input) {
+        if (input.catalogRoot !== catalogRoot) {
+          throw new InventoryCatalogRevisionConflictError(input.catalogRoot, catalogRoot);
+        }
+        readKeys.push(...input.keys);
+        return input.keys.map((key) => records.get(inventoryCatalogKeyIdentity(key)));
+      },
+    },
+  };
+}
+
+/** Build the ordinary scalar pieces used by the bounded catalogue fixtures. */
+function pieceItem(itemId: string, revisionId: string): InventoryItemDefinitionRevision {
+  return defineScalarInventoryItem({ itemId, revisionId, axisId: "pieces", unit: "piece" });
+}
+
+/** Show changed family identities independently of their opaque encoded storage keys. */
+function recordNames(records: readonly InventoryCatalogRecord[]): string[] {
+  return records.map((record) => record.kind + ":" + record.id).sort();
+}
+
+/** Inputs for one valid heterogeneous package-output composition. */
+interface PackageCompositionInput {
+  /** Stable composition identity. */
+  readonly compositionId: string;
+  /** Exact immutable composition revision. */
+  readonly revisionId: string;
+  /** Source package opened by this definition. */
+  readonly source: InventoryPackagingDefinitionRevision;
+  /** Package produced for a different item. */
+  readonly output: InventoryPackagingDefinitionRevision;
+  /** Exact items required to validate source and output packages. */
+  readonly itemRevisions: readonly InventoryItemDefinitionRevision[];
+}
+
+/** Normalize one valid package-output edge using the existing semantic owner. */
+function packageComposition({
+  compositionId, revisionId, source, output, itemRevisions,
+}: PackageCompositionInput): InventoryCompositionDefinitionRevision {
+  return defineInventoryComposition({
+    definition: {
+      compositionId,
+      revisionId,
+      sourcePackagingRevisionId: source.revisionId,
+      outputs: [{
+        outputId: "output",
+        itemRevisionId: output.itemRevisionId,
+        lotPolicy: InventoryCompositionOutputLotPolicy.None,
+        amount: {
+          kind: InventoryCompositionOutputAmountKind.Package,
+          packagingRevisionId: output.revisionId,
+          packageCount: 1,
+        },
+      }],
+    },
+    itemRevisions,
+    packagingRevisions: [source, output],
+  });
+}
+
+/** Retained package edges include an inactive revision that still owns its source. */
+function compositionFixture() {
+  const a = pieceItem("kit-a", "kit-a-v1");
+  const b = pieceItem("kit-b", "kit-b-v1");
+  const c = pieceItem("kit-c", "kit-c-v1");
+  const itemRevisions = [a, b, c];
+  const packageA = defineScalarInventoryPackaging({
+    revisionId: "package-a", item: a, packageUnit: "pack", contains: "1",
+  });
+  const packageB = defineScalarInventoryPackaging({
+    revisionId: "package-b", item: b, packageUnit: "pack", contains: "1",
+  });
+  const packageC = defineScalarInventoryPackaging({
+    revisionId: "package-c", item: c, packageUnit: "pack", contains: "1",
+  });
+  const inactive = packageComposition({
+    compositionId: "kit-open", revisionId: "kit-open-v1",
+    source: packageA, output: packageB, itemRevisions,
+  });
+  const active = packageComposition({
+    compositionId: "kit-open", revisionId: "kit-open-v2",
+    source: packageC, output: packageB, itemRevisions,
+  });
+  const catalog = defineInventoryCatalog({
+    itemRevisions,
+    activeItemRevisionIds: { "kit-a": a.revisionId, "kit-b": b.revisionId, "kit-c": c.revisionId },
+    packagingRevisions: [packageA, packageB, packageC],
+    compositionRevisions: [inactive, active],
+    activeCompositionRevisionIds: { "kit-open": active.revisionId },
+  });
+  return { catalog, packageA, packageB, inactive, fixture: keyedCatalogFixture(catalog) };
+}
+
+
+/** A committed exact reader with materialized per-identity relationship buckets. */
+interface LookupCatalogFixture extends KeyedCatalogFixture {
+  /** Actual bounded page requests made while preparing the selected lookup. */
+  readonly queryCalls: QueryInventoryCatalogRecordsInput[];
+  /** Complete keyed storage contract, without any full-catalogue capability. */
+  readonly reader: InventoryCatalogKeyedReader;
+}
+
+/** Seed actual fixture indexes once; each later query reads only its requested bucket. */
+function lookupCatalogFixture(catalog: InventoryCatalog): LookupCatalogFixture {
+  const exact = keyedCatalogFixture(catalog);
+  /** Typed immutable records grouped by their exact relationship owner. */
+  const buckets = new Map<string, InventoryCatalogRecord[]>();
+  /** Page inputs retained independently from the reader's caller-owned arrays. */
+  const queryCalls: QueryInventoryCatalogRecordsInput[] = [];
+  /** Retrieve one already-seeded row; absence here is a test fixture setup error. */
+  const record = (kind: InventoryCatalogRecordKind, id: string): InventoryCatalogRecord => {
+    const retained = exact.records.get(inventoryCatalogKeyIdentity({ kind, id }));
+    if (retained === undefined) throw new Error("Missing keyed fixture record " + kind + ":" + id);
+    return retained;
+  };
+  /** Add one committed revision to a single prebuilt relationship bucket. */
+  const add = (index: InventoryCatalogQueryIndex, id: string, retained: InventoryCatalogRecord): void => {
+    const identity = JSON.stringify([index, id]);
+    const entries = buckets.get(identity) ?? [];
+    entries.push(retained);
+    buckets.set(identity, entries);
+  };
+  for (const item of catalog.itemRevisions) {
+    add(InventoryCatalogQueryIndex.ItemRevisionsByItem, item.itemId,
+      record(InventoryCatalogRecordKind.ItemRevision, item.revisionId));
+  }
+  for (const packaging of catalog.packagingRevisions) {
+    add(InventoryCatalogQueryIndex.PackagingByItemRevision, packaging.itemRevisionId,
+      record(InventoryCatalogRecordKind.PackagingRevision, packaging.revisionId));
+  }
+  for (const transformation of catalog.transformationRevisions) {
+    const retained = record(InventoryCatalogRecordKind.TransformationRevision, transformation.revisionId);
+    if (retained.kind !== InventoryCatalogRecordKind.TransformationRevision) {
+      throw new Error("Transformation fixture selected a different record family.");
+    }
+    const inputs = new Set(transformation.inputs.map((line) => line.itemRevisionId));
+    const outputs = new Set(transformation.outputs.map((line) => line.itemRevisionId));
+    for (const revisionId of inputs) {
+      add(InventoryCatalogQueryIndex.TransformationsFromRevision, revisionId, retained);
+    }
+    for (const revisionId of outputs) {
+      add(InventoryCatalogQueryIndex.TransformationsToRevision, revisionId, retained);
+    }
+    for (const itemId of retained.itemIds) add(InventoryCatalogQueryIndex.TransformationsForItem, itemId, retained);
+  }
+  for (const entries of buckets.values()) {
+    entries.sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
+  }
+  return {
+    ...exact,
+    queryCalls,
+    reader: {
+      ...exact.reader,
+      /** Return one record per page so small selected buckets exercise real continuation. */
+      queryInventoryCatalogRecords(input) {
+        if (input.catalogRoot !== exact.catalogRoot) {
+          throw new InventoryCatalogRevisionConflictError(input.catalogRoot, exact.catalogRoot);
+        }
+        queryCalls.push({ ...input });
+        const entries = buckets.get(JSON.stringify([input.index, input.id])) ?? [];
+        const after = input.afterRevisionId;
+        const remaining = after === undefined ? entries : entries.filter((entry) => entry.id > after);
+        const records = remaining.slice(0, Math.min(input.limit, 1));
+        const last = records.at(-1);
+        return {
+          records,
+          ...(last !== undefined && remaining.length > records.length
+            ? { nextAfterRevisionId: last.id }
+            : {}),
+        };
+      },
+    },
+  };
+}
+
+/** Inputs for one normalized transformation used by selected relationship queries. */
+interface LookupTransformationInput {
+  /** Stable transformation identity shared by its retained revisions. */
+  readonly transformationId: string;
+  /** Exact immutable transformation revision. */
+  readonly revisionId: string;
+  /** Exact source form consumed by the definition. */
+  readonly from: InventoryItemDefinitionRevision;
+  /** Exact destination form produced by the definition. */
+  readonly to: InventoryItemDefinitionRevision;
+  /** Output quantity distinguishes historical and active recipes. */
+  readonly outputQuantity: string;
+}
+
+/** Build an ordinary measured transformation through the existing normalizer. */
+function lookupTransformation({
+  transformationId, revisionId, from, to, outputQuantity,
+}: LookupTransformationInput): InventoryTransformationDefinitionRevision {
+  return defineInventoryTransformation({
+    definition: {
+      transformationId,
+      revisionId,
+      inputs: [{
+        lineId: "source", itemRevisionId: from.revisionId,
+        amount: scalarInventoryMeasurements("pieces", parseQuantity("1", "piece")),
+      }],
+      outputs: [{
+        lineId: "destination", itemRevisionId: to.revisionId,
+        amount: scalarInventoryMeasurements("pieces", parseQuantity(outputQuantity, "piece")),
+      }],
+    },
+    itemRevisions: [from, to],
+  });
+}
+
+describe("keyed catalogue admission", () => {
+  it("writes only a new item's normalized revision and explicit active pointer", async () => {
+    const fixture = keyedCatalogFixture(defineInventoryCatalog({
+      itemRevisions: [], activeItemRevisionIds: {},
+    }));
+    const item = pieceItem("new-item", "new-item-v1");
+    const delta = await prepareInventoryCatalogDelta({
+      reader: fixture.reader,
+      catalogRoot: fixture.catalogRoot,
+      extension: { itemRevisions: [item], activeItemRevisionIds: { "new-item": item.revisionId } },
+    });
+    expect(delta.format).toBe("inventoryonce-catalog-delta-v1");
+    expect(delta.baseCatalogRoot).toBe(INVENTORY_EMPTY_CATALOG_ROOT);
+    expect(delta.catalogRoot).not.toBe(delta.baseCatalogRoot);
+    expect(recordNames(delta.records)).toEqual(["active-item:new-item", "item-revision:new-item-v1"]);
+    expect(delta.records).toContainEqual(committedRecord({
+      kind: InventoryCatalogRecordKind.ItemRevision, id: item.revisionId, definition: item,
+    }));
+    expect(delta.records).toContainEqual(committedRecord({
+      kind: InventoryCatalogRecordKind.ActiveItem, id: item.itemId, revisionId: item.revisionId,
+    }));
+    expect(fixture.records.size).toBe(0);
+  });
+
+  it("requires an explicit active pointer for a new stable entity", async () => {
+    const fixture = keyedCatalogFixture(defineInventoryCatalog({
+      itemRevisions: [], activeItemRevisionIds: {},
+    }));
+    await expect(prepareInventoryCatalogDelta({
+      reader: fixture.reader,
+      catalogRoot: fixture.catalogRoot,
+      extension: { itemRevisions: [pieceItem("new-item", "new-item-v1")] },
+    })).rejects.toThrow("no active definition revision");
+  });
+
+  it("leaves the root and touched writes unchanged for an identical repeated declaration", async () => {
+    const item = pieceItem("item", "item-v1");
+    const fixture = keyedCatalogFixture(defineInventoryCatalog({
+      itemRevisions: [item], activeItemRevisionIds: { item: item.revisionId },
+    }));
+    const delta = await prepareInventoryCatalogDelta({
+      reader: fixture.reader,
+      catalogRoot: fixture.catalogRoot,
+      extension: {
+        itemRevisions: [pieceItem("item", "item-v1")],
+        activeItemRevisionIds: { item: item.revisionId },
+      },
+    });
+    expect(delta.records).toEqual([]);
+    expect(delta.catalogRoot).toBe(fixture.catalogRoot);
+    expect(delta.baseCatalogRoot).toBe(fixture.catalogRoot);
+  });
+
+  it("appends a historical revision without replacing the retained active pointer", async () => {
+    const current = pieceItem("item", "item-v2");
+    const fixture = keyedCatalogFixture(defineInventoryCatalog({
+      itemRevisions: [current], activeItemRevisionIds: { item: current.revisionId },
+    }));
+    const historical = pieceItem("item", "item-v1");
+    const delta = await prepareInventoryCatalogDelta({
+      reader: fixture.reader,
+      catalogRoot: fixture.catalogRoot,
+      extension: { itemRevisions: [historical] },
+    });
+    expect(recordNames(delta.records)).toEqual(["item-revision:item-v1"]);
+    expect(delta.records).toContainEqual(committedRecord({
+      kind: InventoryCatalogRecordKind.ItemRevision, id: historical.revisionId, definition: historical,
+    }));
+    expect(fixture.records.get(inventoryCatalogKeyIdentity({
+      kind: InventoryCatalogRecordKind.ActiveItem, id: "item",
+    }))).toMatchObject({ revisionId: "item-v2" });
+  });
+
+  it("activates a retained revision of the same stable entity", async () => {
+    const old = pieceItem("item", "item-v1");
+    const current = pieceItem("item", "item-v2");
+    const fixture = keyedCatalogFixture(defineInventoryCatalog({
+      itemRevisions: [old, current], activeItemRevisionIds: { item: current.revisionId },
+    }));
+    const delta = await prepareInventoryCatalogDelta({
+      reader: fixture.reader,
+      catalogRoot: fixture.catalogRoot,
+      extension: { activeItemRevisionIds: { item: old.revisionId } },
+    });
+    expect(delta.records).toEqual([committedRecord({
+      kind: InventoryCatalogRecordKind.ActiveItem, id: "item", revisionId: "item-v1",
+    })]);
+    expect(fixture.readKeys).toContainEqual({
+      kind: InventoryCatalogRecordKind.ItemRevision, id: old.revisionId,
+    });
+  });
+
+  it("rejects activation of another entity's retained revision", async () => {
+    const a = pieceItem("a", "a-v1");
+    const b = pieceItem("b", "b-v1");
+    const fixture = keyedCatalogFixture(defineInventoryCatalog({
+      itemRevisions: [a, b], activeItemRevisionIds: { a: a.revisionId, b: b.revisionId },
+    }));
+    await expect(prepareInventoryCatalogDelta({
+      reader: fixture.reader,
+      catalogRoot: fixture.catalogRoot,
+      extension: { activeItemRevisionIds: { a: b.revisionId } },
+    })).rejects.toThrow("belongs to a different item");
+  });
+
+  it("preserves revision immutability across stable identities within one family", async () => {
+    const retained = pieceItem("a", "shared-v1");
+    const fixture = keyedCatalogFixture(defineInventoryCatalog({
+      itemRevisions: [retained], activeItemRevisionIds: { a: retained.revisionId },
+    }));
+    await expect(prepareInventoryCatalogDelta({
+      reader: fixture.reader,
+      catalogRoot: fixture.catalogRoot,
+      extension: {
+        itemRevisions: [pieceItem("b", "shared-v1")],
+        activeItemRevisionIds: { b: "shared-v1" },
+      },
+    })).rejects.toThrow(/immutable|changed|redefin/i);
+  });
+
+  it("allows the same revision string in different typed families", async () => {
+    const item = pieceItem("item", "shared-v1");
+    const fixture = keyedCatalogFixture(defineInventoryCatalog({
+      itemRevisions: [item], activeItemRevisionIds: { item: item.revisionId },
+    }));
+    const packaging = defineScalarInventoryPackaging({
+      revisionId: "shared-v1", item, packageUnit: "box", contains: "2",
+    });
+    const delta = await prepareInventoryCatalogDelta({
+      reader: fixture.reader,
+      catalogRoot: fixture.catalogRoot,
+      extension: { packagingRevisions: [packaging] },
+    });
+    expect(recordNames(delta.records)).toEqual(["packaging-revision:shared-v1"]);
+    expect(inventoryCatalogKeyIdentity({
+      kind: InventoryCatalogRecordKind.ItemRevision, id: "shared-v1",
+    })).not.toBe(inventoryCatalogKeyIdentity({
+      kind: InventoryCatalogRecordKind.PackagingRevision, id: "shared-v1",
+    }));
+  });
+
+  it("reads only the exact item and inner-package closure for a new outer package", async () => {
+    const item = pieceItem("item", "item-v1");
+    const unrelated = pieceItem("unrelated", "unrelated-v1");
+    const inner = defineScalarInventoryPackaging({
+      revisionId: "inner-v1", item, packageUnit: "box", contains: "2",
+    });
+    const fixture = keyedCatalogFixture(defineInventoryCatalog({
+      itemRevisions: [item, unrelated],
+      activeItemRevisionIds: { item: item.revisionId, unrelated: unrelated.revisionId },
+      packagingRevisions: [inner],
+    }));
+    const outer = defineScalarInventoryPackaging({
+      revisionId: "outer-v1", item, packageUnit: "case", contains: "6",
+      innerPackage: { packagingRevisionId: inner.revisionId, count: 3 },
+    });
+    const delta = await prepareInventoryCatalogDelta({
+      reader: fixture.reader,
+      catalogRoot: fixture.catalogRoot,
+      extension: { packagingRevisions: [outer] },
+    });
+    expect(recordNames(delta.records)).toEqual(["packaging-revision:outer-v1"]);
+    expect(delta.records).toContainEqual(committedRecord({
+      kind: InventoryCatalogRecordKind.PackagingRevision, id: outer.revisionId, definition: outer,
+    }));
+    expect(fixture.readKeys).toContainEqual({
+      kind: InventoryCatalogRecordKind.ItemRevision, id: item.revisionId,
+    });
+    expect(fixture.readKeys).toContainEqual({
+      kind: InventoryCatalogRecordKind.PackagingRevision, id: inner.revisionId,
+    });
+    expect(fixture.readKeys.some((key) => key.id === unrelated.itemId || key.id === unrelated.revisionId)).toBe(false);
+  });
+
+  it("rejects an unresolved exact inner package instead of accepting a partial definition", async () => {
+    const item = pieceItem("item", "item-v1");
+    const fixture = keyedCatalogFixture(defineInventoryCatalog({
+      itemRevisions: [item], activeItemRevisionIds: { item: item.revisionId },
+    }));
+    const outer = defineScalarInventoryPackaging({
+      revisionId: "outer-v1", item, packageUnit: "case", contains: "6",
+      innerPackage: { packagingRevisionId: "missing-inner", count: 3 },
+    });
+    await expect(prepareInventoryCatalogDelta({
+      reader: fixture.reader,
+      catalogRoot: fixture.catalogRoot,
+      extension: { packagingRevisions: [outer] },
+    })).rejects.toThrow(/unknown.*packag|packag.*missing|packag.*not found/i);
+  });
+
+  it("retains source-package ownership even when that composition revision is inactive", async () => {
+    const { catalog, packageA, packageB, inactive, fixture } = compositionFixture();
+    expect(catalog.activeComposition("kit-open").revisionId).not.toBe(inactive.revisionId);
+    const competing = packageComposition({
+      compositionId: "other-open", revisionId: "other-open-v1",
+      source: packageA, output: packageB, itemRevisions: catalog.itemRevisions,
+    });
+    await expect(prepareInventoryCatalogDelta({
+      reader: fixture.reader,
+      catalogRoot: fixture.catalogRoot,
+      extension: {
+        compositionRevisions: [competing],
+        activeCompositionRevisionIds: { "other-open": competing.revisionId },
+      },
+    })).rejects.toThrow("more than one heterogeneous composition");
+    expect(fixture.readKeys).toContainEqual({
+      kind: InventoryCatalogRecordKind.SourceComposition, id: packageA.revisionId,
+    });
+  });
+
+  it("rejects a new composition that closes a cycle through a retained package output", async () => {
+    const { catalog, packageA, packageB, inactive, fixture } = compositionFixture();
+    const backEdge = packageComposition({
+      compositionId: "back-edge", revisionId: "back-edge-v1",
+      source: packageB, output: packageA, itemRevisions: catalog.itemRevisions,
+    });
+    await expect(prepareInventoryCatalogDelta({
+      reader: fixture.reader,
+      catalogRoot: fixture.catalogRoot,
+      extension: {
+        compositionRevisions: [backEdge],
+        activeCompositionRevisionIds: { "back-edge": backEdge.revisionId },
+      },
+    })).rejects.toThrow("composition graph contains a cycle");
+    expect(fixture.readKeys).toContainEqual({
+      kind: InventoryCatalogRecordKind.CompositionRevision, id: inactive.revisionId,
+    });
+  });
+
+  it("normalizes a valid declaration across all six families to the same canonical definitions", async () => {
+    const a = pieceItem("a", "a-v1");
+    const b = pieceItem("b", "b-v1");
+    const itemRevisions = [a, b];
+    const packageA = defineScalarInventoryPackaging({
+      revisionId: "package-a", item: a, packageUnit: "pack", contains: "1",
+    });
+    const packageB = defineScalarInventoryPackaging({
+      revisionId: "package-b", item: b, packageUnit: "pack", contains: "1",
+    });
+    const composition = packageComposition({
+      compositionId: "open-a", revisionId: "open-a-v1",
+      source: packageA, output: packageB, itemRevisions,
+    });
+    const transformation = defineInventoryTransformation({
+      definition: {
+        transformationId: "convert-a", revisionId: "convert-a-v1",
+        inputs: [{
+          lineId: "a-in", itemRevisionId: a.revisionId,
+          amount: scalarInventoryMeasurements("pieces", parseQuantity("1", "piece")),
+        }],
+        outputs: [{
+          lineId: "b-out", itemRevisionId: b.revisionId,
+          amount: scalarInventoryMeasurements("pieces", parseQuantity("1", "piece")),
+        }],
+      },
+      itemRevisions,
+    });
+    const collection: InventoryCollectionDefinitionRevision = {
+      collectionId: "both", revisionId: "both-v1",
+      members: [
+        { kind: InventoryCollectionMemberKind.ItemRevision, revisionId: a.revisionId },
+        { kind: InventoryCollectionMemberKind.ItemRevision, revisionId: b.revisionId },
+      ],
+    };
+    const pool = defineScalarInventoryFungibilityPool({
+      poolId: "equivalent", revisionId: "equivalent-v1",
+      basisAxisId: "piece-equivalent", basisUnit: "piece-equivalent",
+      members: [{ item: a }, { item: b }],
+    });
+    const extension = {
+      itemRevisions,
+      activeItemRevisionIds: { a: a.revisionId, b: b.revisionId },
+      packagingRevisions: [packageA, packageB],
+      compositionRevisions: [composition],
+      activeCompositionRevisionIds: { "open-a": composition.revisionId },
+      transformationRevisions: [transformation],
+      activeTransformationRevisionIds: { "convert-a": transformation.revisionId },
+      collectionRevisions: [collection],
+      activeCollectionRevisionIds: { both: collection.revisionId },
+      fungibilityRevisions: [pool],
+      activeFungibilityRevisionIds: { equivalent: pool.revisionId },
+    };
+    const expected = keyedCatalogFixture(defineInventoryCatalog(extension));
+    const empty = keyedCatalogFixture(defineInventoryCatalog({
+      itemRevisions: [], activeItemRevisionIds: {},
+    }));
+    const delta = await prepareInventoryCatalogDelta({
+      reader: empty.reader, catalogRoot: empty.catalogRoot, extension,
+    });
+    expect(delta.records).toHaveLength(15);
+    expect(delta.records.find((record) =>
+      record.kind === InventoryCatalogRecordKind.TransformationRevision && record.id === transformation.revisionId
+    )).toMatchObject({ itemIds: ["a", "b"] });
+    expect(recordNames(delta.records)).toEqual(recordNames([...expected.records.values()]));
+    for (const record of delta.records) {
+      expect(record).toEqual(expected.records.get(inventoryCatalogKeyIdentity(record)));
+    }
+    expect(delta.catalogRoot).toBe(expected.catalogRoot);
+  });
+
+  it("binds record and root commitments to content while ignoring input record order", () => {
+    const first = committedRecord({
+      kind: InventoryCatalogRecordKind.ActiveItem, id: "item", revisionId: "item-v1",
+    });
+    const second = committedRecord({
+      kind: InventoryCatalogRecordKind.ItemRevision, id: "item-v1", definition: pieceItem("item", "item-v1"),
+    });
+    const changed = committedRecord({
+      kind: InventoryCatalogRecordKind.ActiveItem, id: "item", revisionId: "item-v2",
+    });
+    expect(first.digest).not.toBe(changed.digest);
+    const transformationContent: InventoryCatalogTransformationRecordContent = {
+      kind: InventoryCatalogRecordKind.TransformationRevision,
+      id: "digest-transform-v1",
+      definition: lookupTransformation({
+        transformationId: "digest-transform", revisionId: "digest-transform-v1",
+        from: pieceItem("a", "a-v1"), to: pieceItem("b", "b-v1"), outputQuantity: "1",
+      }),
+      itemIds: ["a", "b"],
+    };
+    expect(inventoryCatalogRecordDigest(transformationContent)).not.toBe(
+      inventoryCatalogRecordDigest({ ...transformationContent, itemIds: ["a", "c"] }),
+    );
+    const root = advanceInventoryCatalogRoot({
+      catalogRoot: INVENTORY_EMPTY_CATALOG_ROOT, records: [first, second],
+    });
+    expect(root).toBe(advanceInventoryCatalogRoot({
+      catalogRoot: INVENTORY_EMPTY_CATALOG_ROOT, records: [second, first],
+    }));
+    expect(root).not.toBe(advanceInventoryCatalogRoot({
+      catalogRoot: INVENTORY_EMPTY_CATALOG_ROOT, records: [changed, second],
+    }));
+    expect(advanceInventoryCatalogRoot({ catalogRoot: root, records: [] })).toBe(root);
+    const newRevision = committedRecord({
+      kind: InventoryCatalogRecordKind.ItemRevision, id: "item-v2", definition: pieceItem("item", "item-v2"),
+    });
+    expect(advanceInventoryCatalogRoot({ catalogRoot: root, records: [changed, newRevision] })).not.toBe(
+      advanceInventoryCatalogRoot({ catalogRoot: INVENTORY_EMPTY_CATALOG_ROOT, records: [changed, newRevision] }),
+    );
+  });
+
+  it("propagates the captured-root conflict before producing a delta", async () => {
+    const item = pieceItem("item", "item-v1");
+    const fixture = keyedCatalogFixture(defineInventoryCatalog({
+      itemRevisions: [item], activeItemRevisionIds: { item: item.revisionId },
+    }));
+    const next = pieceItem("next", "next-v1");
+    await expect(prepareInventoryCatalogDelta({
+      reader: fixture.reader,
+      catalogRoot: INVENTORY_EMPTY_CATALOG_ROOT,
+      extension: { itemRevisions: [next], activeItemRevisionIds: { next: next.revisionId } },
+    })).rejects.toBeInstanceOf(InventoryCatalogRevisionConflictError);
+    expect(fixture.records.size).toBe(2);
+  });
+});
+
+
+describe("prepared keyed catalogue lookup", () => {
+  it("resolves exact and active definitions with shared collection and composition derivation", async () => {
+    const original = compositionFixture();
+    const a = original.catalog.itemRevision("kit-a-v1");
+    const b = original.catalog.itemRevision("kit-b-v1");
+    const child: InventoryCollectionDefinitionRevision = {
+      collectionId: "child", revisionId: "child-v1",
+      members: [{ kind: InventoryCollectionMemberKind.ItemRevision, revisionId: a.revisionId }],
+    };
+    const parent: InventoryCollectionDefinitionRevision = {
+      collectionId: "parent", revisionId: "parent-v1",
+      members: [
+        { kind: InventoryCollectionMemberKind.CollectionRevision, revisionId: child.revisionId },
+        { kind: InventoryCollectionMemberKind.ItemRevision, revisionId: b.revisionId },
+      ],
+    };
+    const pool = defineScalarInventoryFungibilityPool({
+      poolId: "kit-equivalent", revisionId: "kit-equivalent-v1",
+      basisAxisId: "kit-equivalent", basisUnit: "kit-equivalent",
+      members: [{ item: a }, { item: b }],
+    });
+    const catalog = extendInventoryCatalog({
+      catalog: original.catalog,
+      collectionRevisions: [child, parent],
+      activeCollectionRevisionIds: { child: child.revisionId, parent: parent.revisionId },
+      fungibilityRevisions: [pool],
+      activeFungibilityRevisionIds: { "kit-equivalent": pool.revisionId },
+    });
+    const fixture = lookupCatalogFixture(catalog);
+    const keys: InventoryCatalogKey[] = [
+      { kind: InventoryCatalogRecordKind.ActiveItem, id: a.itemId },
+      { kind: InventoryCatalogRecordKind.ActiveComposition, id: "kit-open" },
+      { kind: InventoryCatalogRecordKind.SourceComposition, id: original.packageA.revisionId },
+      { kind: InventoryCatalogRecordKind.ActiveCollection, id: parent.collectionId },
+      { kind: InventoryCatalogRecordKind.ActiveFungibility, id: pool.poolId },
+    ];
+    const originalKeys = keys.map((key) => ({ ...key }));
+    const lookup = await prepareInventoryCatalogLookup({
+      reader: fixture.reader, catalogRoot: fixture.catalogRoot, keys,
+    });
+    expect(lookup.activeItem(a.itemId)).toEqual(catalog.activeItem(a.itemId));
+    expect(lookup.itemRevision(a.revisionId)).toEqual(catalog.itemRevision(a.revisionId));
+    expect(lookup.packagingRevision(original.packageA.revisionId)).toEqual(catalog.packagingRevision(original.packageA.revisionId));
+    expect(lookup.activeComposition("kit-open")).toEqual(catalog.activeComposition("kit-open"));
+    expect(lookup.compositionRevision(original.inactive.revisionId)).toEqual(catalog.compositionRevision(original.inactive.revisionId));
+    expect(lookup.compositionForSourcePackagingRevision(original.packageA.revisionId))
+      .toEqual(catalog.compositionForSourcePackagingRevision(original.packageA.revisionId));
+    expect(lookup.activeCollection(parent.collectionId)).toEqual(catalog.activeCollection(parent.collectionId));
+    expect(lookup.collectionRevision(child.revisionId)).toEqual(catalog.collectionRevision(child.revisionId));
+    expect(lookup.collectionItemRevisionIds(parent.revisionId)).toEqual(catalog.collectionItemRevisionIds(parent.revisionId));
+    expect(lookup.collectionItemRevisionIds(parent.revisionId)).toEqual(["kit-a-v1", "kit-b-v1"]);
+    expect(lookup.measurementAxis(lookup.itemRevision(a.revisionId), "pieces"))
+      .toEqual(catalog.measurementAxis(a, "pieces"));
+    expect(lookup.activeFungibilityPool(pool.poolId)).toEqual(catalog.activeFungibilityPool(pool.poolId));
+    expect(lookup.fungibilityRevision(pool.revisionId)).toEqual(catalog.fungibilityRevision(pool.revisionId));
+    expect(fixture.queryCalls).toEqual([]);
+    expect(keys).toEqual(originalKeys);
+  });
+
+  it("completes only selected item and package buckets across bounded pages", async () => {
+    const old = pieceItem("item", "item-v1");
+    const current = pieceItem("item", "item-v2");
+    const unrelated = pieceItem("unrelated", "unrelated-v1");
+    const first = defineScalarInventoryPackaging({
+      revisionId: "box-1", item: old, packageUnit: "box", contains: "1",
+    });
+    const second = defineScalarInventoryPackaging({
+      revisionId: "box-2", item: old, packageUnit: "box", contains: "2",
+    });
+    const unselected = defineScalarInventoryPackaging({
+      revisionId: "unrelated-box", item: unrelated, packageUnit: "box", contains: "1",
+    });
+    const catalog = defineInventoryCatalog({
+      itemRevisions: [old, current, unrelated],
+      activeItemRevisionIds: { item: current.revisionId, unrelated: unrelated.revisionId },
+      packagingRevisions: [first, second, unselected],
+    });
+    const fixture = lookupCatalogFixture(catalog);
+    const indexes: Pick<QueryInventoryCatalogRecordsInput, "index" | "id">[] = [
+      { index: InventoryCatalogQueryIndex.ItemRevisionsByItem, id: "item" },
+      { index: InventoryCatalogQueryIndex.PackagingByItemRevision, id: old.revisionId },
+    ];
+    const originalIndexes = indexes.map((index) => ({ ...index }));
+    const lookup = await prepareInventoryCatalogLookup({
+      reader: fixture.reader, catalogRoot: fixture.catalogRoot, keys: [], indexes,
+    });
+    expect(lookup.itemRevisionsForItem("item")).toEqual(catalog.itemRevisionsForItem("item"));
+    expect(lookup.packagingRevisionsForItemRevision(old.revisionId))
+      .toEqual(catalog.packagingRevisions.filter((packaging) => packaging.itemRevisionId === old.revisionId));
+    expect(fixture.queryCalls.filter((call) => call.index === InventoryCatalogQueryIndex.ItemRevisionsByItem)
+      .map((call) => call.afterRevisionId ?? null)).toEqual([null, old.revisionId]);
+    expect(fixture.queryCalls.filter((call) => call.index === InventoryCatalogQueryIndex.PackagingByItemRevision)
+      .map((call) => call.afterRevisionId ?? null)).toEqual([null, first.revisionId]);
+    expect(fixture.queryCalls.every((call) => call.catalogRoot === fixture.catalogRoot)).toBe(true);
+    expect(fixture.queryCalls.every((call) => call.id === "item" || call.id === old.revisionId)).toBe(true);
+    expect(fixture.readKeys.some((key) => key.id.startsWith("unrelated"))).toBe(false);
+    expect(() => lookup.packagingRevisionsForItemRevision(current.revisionId)).toThrow();
+    expect(indexes).toEqual(originalIndexes);
+  });
+
+  it("keeps From, To and Between active-only while ForItem includes retained transformations", async () => {
+    const from = pieceItem("medicine", "medicine-source");
+    const to = pieceItem("medicine", "medicine-output");
+    const otherFrom = pieceItem("other", "other-source");
+    const otherTo = pieceItem("other", "other-output");
+    const historical = lookupTransformation({
+      transformationId: "convert", revisionId: "convert-v1", from, to, outputQuantity: "1",
+    });
+    const active = lookupTransformation({
+      transformationId: "convert", revisionId: "convert-v2", from, to, outputQuantity: "2",
+    });
+    const reverse = lookupTransformation({
+      transformationId: "reverse", revisionId: "reverse-v1", from: to, to: from, outputQuantity: "1",
+    });
+    const unrelated = lookupTransformation({
+      transformationId: "unrelated", revisionId: "unrelated-v1",
+      from: otherFrom, to: otherTo, outputQuantity: "1",
+    });
+    const catalog = defineInventoryCatalog({
+      itemRevisions: [from, to, otherFrom, otherTo],
+      activeItemRevisionIds: { medicine: to.revisionId, other: otherTo.revisionId },
+      transformationRevisions: [historical, active, reverse, unrelated],
+      activeTransformationRevisionIds: {
+        convert: active.revisionId, reverse: reverse.revisionId, unrelated: unrelated.revisionId,
+      },
+    });
+    const fixture = lookupCatalogFixture(catalog);
+    const lookup = await prepareInventoryCatalogLookup({
+      reader: fixture.reader,
+      catalogRoot: fixture.catalogRoot,
+      keys: [],
+      indexes: [
+        { index: InventoryCatalogQueryIndex.TransformationsFromRevision, id: from.revisionId },
+        { index: InventoryCatalogQueryIndex.TransformationsToRevision, id: to.revisionId },
+        { index: InventoryCatalogQueryIndex.TransformationsForItem, id: "medicine" },
+      ],
+    });
+    expect(lookup.transformationsFromRevision(from.revisionId)).toEqual(catalog.transformationsFromRevision(from.revisionId));
+    expect(lookup.transformationsToRevision(to.revisionId)).toEqual(catalog.transformationsToRevision(to.revisionId));
+    expect(lookup.transformationsBetweenRevisions(from.revisionId, to.revisionId))
+      .toEqual(catalog.transformationsBetweenRevisions(from.revisionId, to.revisionId));
+    expect(lookup.transformationsFromRevision(from.revisionId).map((definition) => definition.revisionId))
+      .toEqual(["convert-v2"]);
+    expect(lookup.transformationsForItem("medicine")).toEqual(catalog.transformationsForItem("medicine"));
+    expect(lookup.transformationsForItem("medicine").map((definition) => definition.revisionId))
+      .toEqual(["convert-v1", "convert-v2", "reverse-v1"]);
+    expect(lookup.transformationRevision(historical.revisionId)).toEqual(catalog.transformationRevision(historical.revisionId));
+    expect(lookup.activeTransformation("convert")).toEqual(catalog.activeTransformation("convert"));
+    expect(() => lookup.transformationsToRevision(from.revisionId)).toThrow();
+    expect(fixture.readKeys.some((key) => key.id.startsWith("other") || key.id.startsWith("unrelated"))).toBe(false);
+    expect(fixture.queryCalls.every((call) => call.catalogRoot === fixture.catalogRoot)).toBe(true);
+  });
+});

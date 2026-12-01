@@ -2818,3 +2818,10 @@ An unsuccessful complete measured retry now reaches the existing exact split dia
 Live embodied parent edges are collected and applied through one existing placement batch before depleted carriers are checked for contents and retired in selected child-before-parent order. Binding, live stock, scoped counts and destination policy checks remain unchanged. A normal two-line transfer of two one-piece carriers exposed the false transient cycle when a generic node separated the selected carriers; the direct-nesting control passed on the same source. Both ordinary forms now publish the final forest and retain exact retry behavior. No ancestry traversal or new graph owner was added.
 
 Source and test types and all 201 cases in the existing container, policy-operation and fungibility families pass. Full frozen package, conformance, formal and installed-artifact qualification follows this consolidated correction.
+
+
+## 2026-12-01 — Indexed routine mutations and keyed catalogue publication
+
+Added indexed exact-count planning and new-lot receipt publication through the existing frozen-plan, shared-head and repair protocol. Count reconciliation retains movements after observation and requires explicit positive-discrepancy cost evidence. Catalogue records, active pointers and source-package bindings now support selected dependency reads and compact touched-record publication under an incremental commitment.
+
+Normal callers can extend and inspect definitions through the grouped facade without preloading a complete catalogue. Routine stock, composition, transformation, serialized-resource and cart paths retain their existing semantic reducers, exact retry intent and atomic visibility. Full catalogue materialization remains explicit for bootstrap, administration, historical and unsupported canonical operations. Tests cover retained definitions, replay before mutable reads, catalogue contention, publication interruption and canonical equivalence.

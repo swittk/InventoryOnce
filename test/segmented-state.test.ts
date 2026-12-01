@@ -1,3 +1,4 @@
+import { inventoryCatalogRootFromSnapshot } from "../src/storage-api.js";
 import { performance } from "node:perf_hooks";
 
 import { describe, expect, it, vi } from "vitest";
@@ -147,7 +148,7 @@ async function expectSegmentMatchesPublishedWorld(
 describe("segmented inventory position store", () => {
 
   it.each(["completed-changed", "completed-exact", "applying-exact"])(
-    "reads retained event payloads only for completed exact retries (%s)",
+    "reads one exact retained operation before comparing original retry intent (%s)",
     async (retry) => {
       /** A real interrupted facade command supplies the Applying record without hand-built storage state. */
       let interrupt = retry === "applying-exact";
@@ -193,7 +194,7 @@ describe("segmented inventory position store", () => {
         } else {
           // Exercise the native decline with the facade's own admitted event and frozen intent.
           expect(await storage.commitSegmentedStockEvent({
-            catalog: inventoryCatalogSnapshot(catalog), operationId: operation.operationId,
+            catalogRoot: storage.readSegmentedStockHead().catalogRoot, operationId: operation.operationId,
             intentFingerprint: operation.intentFingerprint, recordedAtEpochMs: operation.recordedAtEpochMs,
             deficitPolicy: InventoryDeficitPolicy.Reject, event: operation.event,
           })).toBeUndefined();
@@ -208,8 +209,8 @@ describe("segmented inventory position store", () => {
       }
       expect(await storage.readWorld()).toEqual(before);
       console.log(JSON.stringify({ retry, retainedEventCopies, retainedEffects: operation.event.stockEffects.length }));
-      if (retry === "completed-exact") expect(retainedEventCopies).toBeGreaterThan(0);
-      else expect(retainedEventCopies).toBe(0);
+      if (retry === "applying-exact") expect(retainedEventCopies).toBe(0);
+      else expect(retainedEventCopies).toBe(1);
       if (retry === "applying-exact") {
         expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Applying);
         await inventory.stock.receiveMany(command);
@@ -569,7 +570,7 @@ describe("segmented inventory position store", () => {
             }),
           ].map((event, index) => commitInventoryEvent(event, time3, index + 1));
           const initialWorld = {
-            ...emptyInventoryWorldState(), revision: 3, catalog: inventoryCatalogSnapshot(catalog),
+            ...emptyInventoryWorldState(), revision: 3, catalog: inventoryCatalogSnapshot(catalog), catalogCommitment: inventoryCatalogRootFromSnapshot(inventoryCatalogSnapshot(catalog)),
             projection: projectInventoryEvents({ catalog, events, deficitPolicy: policy }),
           };
           const backing = createInMemoryInventoryDurableStorage({ initialWorld });

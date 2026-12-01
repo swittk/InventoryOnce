@@ -1791,7 +1791,7 @@ describe("late historical repair", () => {
       amount: stockAmount("1", "piece"),
     });
     const committed = await storage.commitSegmentedStockEvent({
-      catalog: inventoryCatalogSnapshot(catalog),
+      catalogRoot: storage.readSegmentedStockHead().catalogRoot,
       operationId: plan.event.operationId,
       intentFingerprint: "historical-stale-intent",
       recordedAtEpochMs: time3,
@@ -1862,7 +1862,7 @@ describe("late historical repair", () => {
 
     await expect(
       storage.commitSegmentedStockEvent({
-        catalog: inventoryCatalogSnapshot(catalog),
+        catalogRoot: storage.readSegmentedStockHead().catalogRoot,
         operationId: invalidEvent.operationId,
         intentFingerprint: "segmented-journal-reject-stock-intent",
         recordedAtEpochMs: time3,
@@ -1919,7 +1919,7 @@ describe("late historical repair", () => {
         storage.commitSegmentedPlacementChange({
           operationId: "segmented-placement-rejected",
           intentFingerprint: "segmented-placement-rejected-intent",
-          catalog: inventoryCatalogSnapshot(catalog),
+          catalogRoot: storage.readSegmentedStockHead().catalogRoot,
           recordedAtEpochMs: time2,
           occurredAtEpochMs: time1,
           nodeId: "SEGMENTED-SOURCE",

@@ -1,0 +1,106 @@
+import { describe, expect, it, vi } from "vitest";
+import { InventoryTraceabilityNodeKind, parseQuantity, stockAmount } from "../src/index.js";
+import { createInMemoryInventoryDurableStorage, InventoryStorageWriteStage, repairInventoryDurableOperations, type InventoryDurableStorage } from "../src/storage-api.js";
+import { createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
+
+/** An exact same-item conversion line with unambiguous lot genealogy. */
+function line(lotId: string, quantity = "1") {
+  return {
+    position: loosePosition("store", { lotId }), itemRevisionId: "item-a-v2", amount: stockAmount(quantity, "piece"),
+    traceabilityNode: { kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: lotId },
+  };
+}
+
+/** Complete-world adapter route used as the semantic comparison for the same public commands. */
+function canonicalStockStorage(storage: ReturnType<typeof createInMemoryInventoryDurableStorage>): InventoryDurableStorage {
+  return new Proxy(storage, {
+    /** Omit only native stock publication; canonical operations retain the real durable state. */
+    get(target, property) {
+      if (property === "commitSegmentedStockEvent") return undefined;
+      const value = Reflect.get(target, property);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+describe("indexed ordinary transformations", () => {
+  it("publishes source debits, output expiry, genealogy and receipt without world or broad-history reads", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Transformation requested the complete world."));
+    const broad = vi.spyOn(storage, "queryInventoryEvents").mockImplementation(() => { throw new Error("Transformation queried broad history."); });
+    const resources = vi.spyOn(storage, "queryInventoryEventsByResourceKeys");
+    await inventory.stock.receive({ operationId: "source", occurredAtEpochMs: time0, to: loosePosition("store", { lotId: "A" }), amount: stockAmount("5", "piece") });
+    const command = {
+      operationId: "convert", occurredAtEpochMs: time1, consume: [line("A", "3")],
+      produce: [{ ...line("B", "3"), lot: { expiresAtEpochMs: time3 } }],
+    };
+    const result = await inventory.stock.transform(command);
+    expect(result.receipt.worldRevision).toBe(2);
+    expect((await inventory.read.positions({ itemId: "item-a", lotIds: ["A"] }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("2", "piece"));
+    expect((await inventory.read.positions({ itemId: "item-a", lotIds: ["B"] }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("3", "piece"));
+    expect(storage.readSegmentedLotDefinition({ itemId: "item-a", lotId: "B" })?.definition.expiresAtEpochMs).toBe(time3);
+    expect((await inventory.stock.transform(command)).replayed).toBe(true);
+    expect(resources.mock.calls.every(([query]) => query.resourceKeys.every((key) => key.startsWith("dep:trace-node:")))).toBe(true);
+    expect(world).not.toHaveBeenCalled();
+    expect(broad).not.toHaveBeenCalled();
+  });
+
+  it("rejects a cycle closed through earlier native genealogy publications", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    await inventory.stock.receive({ operationId: "source", occurredAtEpochMs: time0, to: loosePosition("store", { lotId: "A" }), amount: stockAmount("1", "piece") });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Cycle admission read the complete world."));
+    await inventory.stock.transform({ operationId: "a-to-b", occurredAtEpochMs: time1, consume: [line("A")], produce: [line("B")] });
+    await inventory.stock.transform({ operationId: "b-to-c", occurredAtEpochMs: time2, consume: [line("B")], produce: [line("C")] });
+    const head = storage.readSegmentedStockHead();
+    await expect(inventory.stock.transform({ operationId: "c-to-a", occurredAtEpochMs: time3, consume: [line("C")], produce: [line("A")] })).rejects.toThrow(/cycl/i);
+    expect(await storage.readOperation("c-to-a")).toBeUndefined();
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+    expect(world).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [InventoryStorageWriteStage.Projection, "after", false],
+    [InventoryStorageWriteStage.PublishWorld, "before", false],
+    [InventoryStorageWriteStage.PublishWorld, "after", true],
+    [InventoryStorageWriteStage.CompactOperation, "before", true],
+  ] as const)("repairs a transformation interrupted at %s/%s with published=%s", async (stage, timing, published) => {
+    let interrupted = false;
+    const storage = createInMemoryInventoryDurableStorage({
+      /** Break exactly one staged/publication boundary of the conversion under test. */
+      failpoint: (point) => {
+        if (!interrupted && point.operationId === "convert" && point.stage === stage && point.timing === timing) {
+          interrupted = true;
+          throw new Error("Interrupted transformation.");
+        }
+      },
+    });
+    const inventory = createTestInventory(storage);
+    await inventory.stock.receive({ operationId: "source", occurredAtEpochMs: time0, to: loosePosition("store", { lotId: "A" }), amount: stockAmount("1", "piece") });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Transformation repair read the complete world."));
+    const command = { operationId: "convert", occurredAtEpochMs: time1, consume: [line("A")], produce: [{ ...line("B"), lot: { expiresAtEpochMs: time3 } }] };
+    await expect(inventory.stock.transform(command)).rejects.toThrow("Interrupted transformation.");
+    expect(storage.readSegmentedStockHead().worldRevision).toBe(published ? 2 : 1);
+    expect(storage.readSegmentedLotDefinition({ itemId: "item-a", lotId: "B" }) !== undefined).toBe(published);
+    expect(await inventory.read.positions({ itemId: "item-a", lotIds: ["B"] })).toHaveLength(published ? 1 : 0);
+    await repairInventoryDurableOperations({ storage });
+    const result = await createTestInventory(storage).stock.transform(command);
+    expect(result).toMatchObject({ replayed: true, receipt: { worldRevision: 2 } });
+    await expect(inventory.stock.transform({ operationId: "reverse-cycle", occurredAtEpochMs: time2, consume: [line("B")], produce: [line("A")] })).rejects.toThrow(/cycl/i);
+    expect(storage.readSegmentedStockHead().worldRevision).toBe(2);
+    expect(world).not.toHaveBeenCalled();
+  });
+
+  it("matches the canonical stock, lot, genealogy, journal and replay receipt", async () => {
+    const native = createInMemoryInventoryDurableStorage(), canonical = createInMemoryInventoryDurableStorage();
+    for (const storage of [native, canonicalStockStorage(canonical)]) {
+      const inventory = createTestInventory(storage);
+      await inventory.stock.receive({ operationId: "source", occurredAtEpochMs: time0, to: loosePosition("store", { lotId: "A" }), amount: stockAmount("3", "piece") });
+      await inventory.stock.transform({ operationId: "convert", occurredAtEpochMs: time1, consume: [line("A", "2")], produce: [{ ...line("B", "2"), lot: { expiresAtEpochMs: time3 } }] });
+    }
+    expect(await native.readWorld()).toEqual(await canonical.readWorld());
+    expect((await native.readOperation("convert"))?.receipt).toEqual((await canonical.readOperation("convert"))?.receipt);
+    expect((await native.readOperation("convert"))?.event).toEqual((await canonical.readOperation("convert"))?.event);
+  });
+});

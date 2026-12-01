@@ -1,3 +1,4 @@
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import {
   cloneInventoryRetainedData,
@@ -9,8 +10,7 @@ import {
 import {
   assertMeasurementsMatchItem,
   assertPositionMatchesItem,
-  type InventoryCatalog,
-} from "./catalog.js";
+  } from "./catalog.js";
 import {
   inventoryIntentFingerprint,
   inventoryMetadataFingerprint,
@@ -161,9 +161,9 @@ export function emptyInventoryCountBook(): InventoryCountBook {
 /** Inputs for opening one physical-count snapshot. */
 export interface StartInventoryCountInput {
   /** Frozen catalogue. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Current projection whose durable sequence becomes the snapshot. */
-  readonly projection: InventoryProjectionState;
+  readonly projection: Pick<InventoryProjectionState, "lastRecordSequence">;
   /** Current count book. */
   readonly book: InventoryCountBook;
   /** Stable count identity. */
@@ -257,9 +257,9 @@ export function startInventoryCount(
 /** Inputs for recording one complete observation at the current durable sequence. */
 export interface ObserveInventoryCountInput {
   /** Frozen catalogue. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Current projection whose sequence is frozen with this observation. */
-  readonly projection: InventoryProjectionState;
+  readonly projection: Pick<InventoryProjectionState, "lastRecordSequence">;
   /** Current count book. */
   readonly book: InventoryCountBook;
   /** Stable lifecycle retry identity. */
@@ -331,7 +331,7 @@ export function observeInventoryCount(
 /** Inputs for deriving one movement-safe count reconciliation plan. */
 export interface CreateInventoryCountReconciliationPlanInput {
   /** Frozen catalogue. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Full committed event history needed to project the physical observation-time cut. */
   readonly events: readonly InventoryCommittedEvent[];
   /** Projection deficit rule used for historical replay. */
@@ -501,7 +501,7 @@ export function createInventoryCountReconciliationPlan(
 
 /** Replay facts whose physical time and explicit prerequisites fall within the observation cut. */
 function projectInventoryEventsAtOrBefore(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   events: readonly InventoryCommittedEvent[],
   deficitPolicy: InventoryDeficitPolicy,
   observedAtEpochMs: number,
@@ -652,7 +652,7 @@ export function abandonInventoryCount(
 
 /** Validate static row scope and measurements, deduplicate, and sort complete observations. */
 function normalizeCountObservations(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   count: InventoryCount,
   observations: readonly InventoryCountObservationLine[]
 ): readonly InventoryCountObservationLine[] {

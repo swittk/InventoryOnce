@@ -1,3 +1,5 @@
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
+import type { InventoryCatalogDelta } from "./keyed-catalog-contract.js";
 import { cloneInventoryRetainedData } from "./sparse-record.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import {
@@ -14,7 +16,6 @@ import {
   type InventoryIntentFingerprintValue,
 } from "./canonical.js";
 import {
-  InventoryCatalog,
   assertInventoryCatalogRetainsSnapshot,
   assertMeasurementsMatchItem,
   assertPositionMatchesItem,
@@ -422,6 +423,8 @@ export interface InventoryEventDraft {
   readonly catalogDigest?: string;
   /** Exact catalogue snapshot published by a catalogue-publication event. */
   readonly catalogSnapshot?: InventoryCatalogSnapshot;
+  /** Admitted touched definitions and pointers for an incremental catalogue publication. */
+  readonly catalogDelta?: InventoryCatalogDelta;
   /** Actor who asserted/performed this event when known. */
   readonly actorId?: PartyId;
   /** Owning/possessing/business source party when meaningful. */
@@ -457,14 +460,14 @@ export interface InventoryCommittedEvent extends InventoryEventDraft {
 /** Inputs for validating/normalizing one event draft. */
 export interface DefineInventoryEventInput {
   /** Frozen catalogue used to validate every item/package axis/dimension reference. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Raw event intent. */
   readonly event: InventoryEventDraft;
 }
 
 /** Normalize one append-only historical-repair envelope and its ordinary assertions. */
 function normalizeInventoryHistoricalRepairEvidence(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   kind: InventoryEventKind,
   repairOccurredAtEpochMs: number,
   evidence: InventoryHistoricalRepairEvidence | undefined
@@ -552,7 +555,7 @@ function normalizeInventoryHistoricalRepairEvidence(
 
 /** Normalize typed replay consequences retained on correction/repair events. */
 function normalizeInventoryHistoricalImpact(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   kind: InventoryEventKind,
   impact: InventoryHistoricalImpact | undefined
 ): InventoryHistoricalImpact | undefined {
@@ -669,7 +672,11 @@ export function defineInventoryEvent({
   assertInventoryIdentity(event.operationId, "operationId");
   assertInventoryEpochMilliseconds(event.occurredAtEpochMs, "occurredAtEpochMs");
   assertSupportedInventoryEventKind(event.kind);
-  if (event.kind === InventoryEventKind.CatalogPublication) {
+  if (event.kind === InventoryEventKind.CatalogPublication && event.catalogDelta !== undefined) {
+    if (event.catalogSnapshot !== undefined) throw new Error("Catalogue publication must declare either touched records or a complete snapshot.");
+    if (event.catalogDigest !== event.catalogDelta.catalogRoot) throw new Error("Catalogue-publication commitment does not match its frozen delta.");
+    if (event.catalogDelta.records.length === 0) throw new Error("An unchanged catalogue declaration retains a receipt without a catalogue event.");
+  } else if (event.kind === InventoryEventKind.CatalogPublication) {
     if (event.catalogSnapshot === undefined) {
       throw new Error(
         "Catalogue-publication event must retain its exact catalogue snapshot."
@@ -686,7 +693,8 @@ export function defineInventoryEvent({
     assertInventoryCatalogRetainsSnapshot(catalog, event.catalogSnapshot);
   } else if (
     event.catalogDigest !== undefined ||
-    event.catalogSnapshot !== undefined
+    event.catalogSnapshot !== undefined ||
+    event.catalogDelta !== undefined
   ) {
     throw new Error(
       "Only a CataloguePublication event may name catalogDigest/catalogSnapshot."
@@ -975,6 +983,7 @@ export function inventoryEventIntentFingerprint(
     event.reason ?? null,
     event.catalogDigest ?? null,
     event.catalogSnapshot?.digest ?? null,
+    event.catalogDelta === undefined ? null : [event.catalogDelta.baseCatalogRoot, event.catalogDelta.catalogRoot],
     event.correction === undefined
       ? null
       : [
@@ -1291,7 +1300,7 @@ interface UnwitnessedPostingTotal {
 /** Reported portions and the normalized postings that bound them. */
 interface NormalizeUnwitnessedStockMovementsInput {
   /** Exact catalogue used by the event. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Event kind determining whether each portion must have a destination. */
   readonly kind: InventoryEventKind;
   /** Reported portions before validation and normalization. */
@@ -1385,7 +1394,7 @@ function addUnwitnessedEffect(
 
 /** Validate conserved FIFO provenance transfers and return stable destination ordering. */
 function normalizePositiveLayerProvenanceTransfers(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   kind: InventoryEventKind,
   transfers: readonly InventoryPositiveLayerProvenanceTransfer[],
   effects: readonly InventoryStockEffect[],
@@ -1523,7 +1532,7 @@ function unwrapNormalizedPositiveLayerProvenanceTransfer(
 
 /** Prove every cross-revision stock effect belongs to one complete, exact pair. */
 function assertInventoryRevisionTransitionEvidence(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   kind: InventoryEventKind,
   evidence: InventoryRevisionTransitionEvidence | undefined,
   effects: readonly InventoryStockEffect[],
@@ -1609,7 +1618,7 @@ function assertInventoryRevisionTransitionEvidence(
 
 /** Validate correction-only FIFO provenance replacements and return stable position ordering. */
 function normalizePositiveLayerProvenanceOverrides(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   kind: InventoryEventKind,
   overrides: readonly InventoryPositiveLayerProvenanceOverride[]
 ): readonly InventoryPositiveLayerProvenanceOverride[] {
@@ -1673,7 +1682,7 @@ function comparePositiveLayerProvenanceOverride(
 
 /** Validate each effect against catalogue truth and return stable position ordering. */
 function normalizeStockEffects(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   effects: readonly InventoryStockEffect[],
   kind: InventoryEventKind
 ): readonly InventoryStockEffect[] {
@@ -1754,7 +1763,7 @@ function normalizeStockEffects(
 
 /** Validate item-scoped lot facts and return deterministic identity ordering. */
 function normalizeLotDefinitions(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   definitions: readonly InventoryLotDefinition[]
 ): readonly InventoryLotDefinition[] {
   const normalized: InventoryLotDefinition[] = [];

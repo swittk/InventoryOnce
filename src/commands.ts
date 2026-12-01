@@ -1,3 +1,6 @@
+import type { InventoryCatalogDelta } from "./keyed-catalog-contract.js";
+import type { InventoryCatalog } from "./catalog.js";
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { findCommandItem } from "./stock-amount-rules.js";
 import {
   packageAmount,
@@ -7,7 +10,6 @@ import {
 } from "./amounts.js";
 import {
   inventoryCatalogSnapshot,
-  type InventoryCatalog,
   type InventoryCatalogSnapshot,
   type InventoryItemDefinitionRevision,
   type InventoryPackagingDefinitionRevision,
@@ -111,7 +113,7 @@ export interface InventoryPlacementNodeMetadataInput {
 /** Inputs for adopting stock that existed before InventoryOnce became authoritative. */
 export interface CreateInventoryOpeningInput extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve exact item/package definitions. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Exact opening position; package identity is added from package amount. */
   readonly to: InventoryStockIntakePositionInput;
   /** Exact direct measurements or whole package count already present. */
@@ -127,7 +129,7 @@ export interface CreateInventoryOpeningInput extends InventoryCommandHeader {
 /** Inputs for receiving stock from outside this inventory world. */
 export interface CreateInventoryReceiptInput extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve active item/package definitions. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Exact destination position; package identity is added from package amount. */
   readonly to: InventoryStockIntakePositionInput;
   /** Direct measurements or exact whole package count received. */
@@ -143,7 +145,7 @@ export interface CreateInventoryReceiptInput extends InventoryCommandHeader {
 /** Inputs for issuing/dispensing stock out of this inventory world. */
 export interface CreateInventoryIssueInput extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve active item/package definitions. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Exact source position. */
   readonly from: InventoryStockPositionInput;
   /** Direct measurements or exact whole package count leaving inventory. */
@@ -155,7 +157,7 @@ export interface CreateInventoryIssueInput extends InventoryCommandHeader {
 /** Inputs for moving unchanged stock between direct placement nodes. */
 export interface CreateInventoryTransferInput extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve active item/package definitions. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Exact source position; every non-placement dimension is preserved automatically. */
   readonly from: InventoryStockPositionInput;
   /** Destination direct placement node only—other dimensions cannot be silently changed. */
@@ -170,7 +172,7 @@ export interface CreateInventoryTransferInput extends InventoryCommandHeader {
 export interface CreateInventoryReclassificationInput
   extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve active item/package definitions. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Exact source position. */
   readonly from: InventoryStockPositionInput;
   /** Exact destination position after explicitly named dimensions change. */
@@ -186,7 +188,7 @@ export interface CreateInventoryReclassificationInput
 /** Inputs for explicitly detaching known-placed stock without issuing it. */
 export interface CreateInventoryDetachInput extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve the source item/package definition. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Exact currently placed source position. */
   readonly from: InventoryStockPositionInput;
   /** Exact amount becoming intentionally unplaced. */
@@ -200,7 +202,7 @@ export interface CreateInventoryDetachInput extends InventoryCommandHeader {
 /** Inputs for explicitly placing currently detached/missing stock. */
 export interface CreateInventoryPlaceInput extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve the source item/package definition. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Exact detached/missing source position. */
   readonly from: InventoryStockPositionInput;
   /** Known direct placement becoming current. */
@@ -214,7 +216,7 @@ export interface CreateInventoryPlaceInput extends InventoryCommandHeader {
 /** Inputs for explicitly escalating placed/detached stock to genuinely missing. */
 export interface CreateInventoryMarkMissingInput extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve the source item/package definition. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Exact placed or detached source position. */
   readonly from: InventoryStockPositionInput;
   /** Exact amount becoming genuinely missing. */
@@ -235,7 +237,7 @@ export interface InventoryIndividualizedPlacementNodeInput
 /** Inputs for splitting one exact physical unit into a new current serial identity. */
 export interface CreateInventoryIndividualizeInput extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve the source item/package definition. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Exact non-serialized source position. */
   readonly from: InventoryStockPositionInput;
   /** Exact measurements representing one physical resource. */
@@ -251,7 +253,7 @@ export interface CreateInventoryIndividualizeInput extends InventoryCommandHeade
 /** Inputs for merging one exact serialized resource back into fungible stock. */
 export interface CreateInventoryDeindividualizeInput extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve the source item/package definition. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Exact serialized source position. */
   readonly from: InventoryStockPositionInput;
   /** Exact measurements of the one serialized resource. */
@@ -292,7 +294,7 @@ export interface InventoryReclassificationDestinationLine {
 export interface CreateInventoryReclassificationManyInput
   extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve every item/package definition. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Non-empty exact source lines. */
   readonly consume: readonly InventoryReclassificationSourceLine[];
   /** Non-empty exact destination lines; total measurements must equal sources per item/package revision. */
@@ -312,7 +314,7 @@ export interface InventoryRevisionTransitionLine {
 /** Commit one stock-definition change without calling a clerical correction a physical transformation. */
 export interface CreateInventoryRevisionTransitionInput extends InventoryCommandHeader {
   /** Current full item catalogue retaining both old and target definitions. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Frozen exact conversion/revision meaning published before this operation. */
   readonly transition: InventoryRevisionTransitionEvidence;
   /** Complete one-to-one positions validated by the user's exact-world preview. */
@@ -339,7 +341,7 @@ export interface InventoryReceiptLine {
 export interface CreateInventoryReceiptManyInput
   extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve every item/package definition. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Non-empty physical receipt lines committed as one fact. */
   readonly lines: readonly InventoryReceiptLine[];
 }
@@ -359,7 +361,7 @@ export interface InventoryIssueLine {
 /** Inputs for one atomic multi-position issue/dispense. */
 export interface CreateInventoryIssueManyInput extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve every item/package definition. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Non-empty exact source lines committed as one issue fact. */
   readonly lines: readonly InventoryIssueLine[];
 }
@@ -382,7 +384,7 @@ export interface InventoryTransferLine {
 export interface CreateInventoryTransferManyInput
   extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve every item/package definition. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Non-empty transfer lines committed as one conserved fact. */
   readonly lines: readonly InventoryTransferLine[];
 }
@@ -402,7 +404,7 @@ export interface InventoryScrapLine {
 /** Inputs for one atomic multi-position scrap/destruction. */
 export interface CreateInventoryScrapManyInput extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve every item/package definition. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Non-empty exact source lines destroyed by the same reason. */
   readonly lines: readonly InventoryScrapLine[];
 }
@@ -410,7 +412,7 @@ export interface CreateInventoryScrapManyInput extends InventoryCommandHeader {
 /** Inputs for explicitly converting loose/inner stock into an intact package bucket. */
 export interface CreateInventoryPackInput extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve package/item definitions. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Exact loose/inner source position; must not already claim intact packaging. */
   readonly from: InventoryStockPositionInput;
   /** Exact package revision being created. */
@@ -431,7 +433,7 @@ export interface CreateInventoryPackInput extends InventoryCommandHeader {
 /** Inputs for explicitly converting intact package stock into loose/inner stock. */
 export interface CreateInventoryUnpackInput extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve package/item definitions. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Exact intact package source position. */
   readonly from: InventoryStockPositionInput;
   /** Positive whole packages opened/unpacked. */
@@ -473,7 +475,7 @@ export interface InventoryTransformationLine {
 export interface CreateInventoryTransformationInput
   extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve every item/package definition. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Positive inputs that disappear. */
   readonly consume: readonly InventoryTransformationLine[];
   /** Positive outputs that appear. */
@@ -483,7 +485,7 @@ export interface CreateInventoryTransformationInput
 /** Inputs for explicitly destroying/discarding stock. */
 export interface CreateInventoryScrapInput extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve active item/package definitions. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Exact source position. */
   readonly from: InventoryStockPositionInput;
   /** Exact amount destroyed. */
@@ -496,7 +498,7 @@ export interface CreateInventoryScrapInput extends InventoryCommandHeader {
 export interface CreateInventoryLotMetadataInput
   extends InventoryCommandHeader {
   /** Frozen catalogue validating the stable item identity. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Stable item owning this item-scoped lot. */
   readonly itemId: string;
   /** Stable lot/batch identity. */
@@ -509,7 +511,7 @@ export interface CreateInventoryLotMetadataInput
 export interface CreateInventoryPlacementNodeMetadataInput
   extends InventoryCommandHeader {
   /** Frozen catalogue retained for the common event-validation boundary. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Stable generic placement-node identity. */
   readonly nodeId: string;
   /** Current metadata/policy assertion for this node. */
@@ -519,7 +521,7 @@ export interface CreateInventoryPlacementNodeMetadataInput
 /** Inputs for one direct-parent topology change. */
 export interface CreateInventoryPlacementInput extends InventoryCommandHeader {
   /** Frozen catalogue retained for the common event-validation boundary. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Node whose direct placement changes. */
   readonly nodeId: string;
   /** Exact current direct parent, omitted when currently unplaced. */
@@ -543,7 +545,7 @@ export interface CreateInventoryCatalogPublicationInput
 export interface CreateInventoryTraceabilityInput
   extends InventoryCommandHeader {
   /** Frozen catalogue retained for one uniform event-validation boundary. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Explicit graph changes. */
   readonly changes: readonly InventoryTraceabilityRelationChange[];
 }
@@ -1765,6 +1767,22 @@ export function createInventoryCatalogPublicationEvent(
   );
 }
 
+/** Inputs for a compact catalogue publication after scoped declaration admission. */
+export interface CreateInventoryCatalogDeltaPublicationInput extends InventoryCommandHeader {
+  /** Explicit lookup context used by the shared event validator; no stock definitions are required. */
+  readonly catalog: InventoryCatalogLookup;
+  /** Frozen touched rows and their predecessor/result commitments. */
+  readonly catalogDelta: InventoryCatalogDelta;
+}
+
+/** Create one compact catalogue fact without retaining unrelated definitions. */
+export function createInventoryCatalogDeltaPublicationEvent(input: CreateInventoryCatalogDeltaPublicationInput): InventoryEventDraft {
+  return createMovementEvent(
+    input.catalog, InventoryEventKind.CatalogPublication, input, [], [], [], [],
+    input.catalogDelta.catalogRoot, undefined, [], input.catalogDelta,
+  );
+}
+
 /** Create one lot-metadata assertion event without changing physical stock. */
 export function createInventoryLotMetadataEvent(
   input: CreateInventoryLotMetadataInput
@@ -2090,7 +2108,7 @@ interface InventoryProvenanceLine {
 
 /** Attach conserved FIFO provenance evidence and revalidate the complete immutable event. */
 function withPositiveLayerProvenanceTransfers(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   event: InventoryEventDraft,
   transfers: readonly InventoryPositiveLayerProvenanceTransfer[]
 ): InventoryEventDraft {
@@ -2129,7 +2147,7 @@ function pairwiseReclassificationProvenanceTransfers(
 
 /** Create and validate one event draft with deterministic event identity. */
 function createMovementEvent(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   kind: InventoryEventKind,
   header: InventoryCommandHeader,
   stockEffects: readonly InventoryStockEffect[],
@@ -2138,7 +2156,8 @@ function createMovementEvent(
   placementNodeDefinitions: readonly InventoryPlacementNodeDefinition[] = [],
   catalogDigest?: string,
   catalogSnapshot?: InventoryCatalogSnapshot,
-  placementChanges: readonly InventoryPlacementChange[] = []
+  placementChanges: readonly InventoryPlacementChange[] = [],
+  catalogDelta?: InventoryCatalogDelta
 ): InventoryEventDraft {
   return defineInventoryEvent({
     catalog,
@@ -2151,7 +2170,8 @@ function createMovementEvent(
       placementNodeDefinitions,
       catalogDigest,
       catalogSnapshot,
-      placementChanges
+      placementChanges,
+      catalogDelta
     ),
   });
 }
@@ -2166,7 +2186,8 @@ function movementEventDraft(
   placementNodeDefinitions: readonly InventoryPlacementNodeDefinition[] = [],
   catalogDigest?: string,
   catalogSnapshot?: InventoryCatalogSnapshot,
-  placementChanges: readonly InventoryPlacementChange[] = []
+  placementChanges: readonly InventoryPlacementChange[] = [],
+  catalogDelta?: InventoryCatalogDelta
 ): InventoryEventDraft {
   return {
     eventId: inventoryEventIdForOperation(header.operationId),
@@ -2180,6 +2201,7 @@ function movementEventDraft(
     traceabilityChanges,
     ...(catalogDigest === undefined ? {} : { catalogDigest }),
     ...(catalogSnapshot === undefined ? {} : { catalogSnapshot }),
+    ...(catalogDelta === undefined ? {} : { catalogDelta }),
     ...(header.actorId === undefined ? {} : { actorId: header.actorId }),
     ...(header.sourcePartyId === undefined
       ? {}

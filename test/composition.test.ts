@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { publishInventoryCatalogExtension } from "../src/index.js";
+import { InventoryStorageWriteStage, type ReadInventorySegmentedLotDefinitionInput } from "../src/storage-api.js";
 import {
   InventoryCompositionOutputAmountKind,
   InventoryCompositionOutputLotPolicy,
@@ -1031,5 +1033,116 @@ describe("composition amount discriminator admission", () => {
       Reflect.set(amount, "kind", kind);
       expect(create).toThrow("Inventory composition output amount kind is invalid");
     }
+  });
+});
+
+describe("indexed composition preview and opening", () => {
+  it("previews and opens the frozen 21+7 package with inherited source expiry and no whole-world read", async () => {
+    const fixture = ocpCatalog();
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({ storage, catalog: fixture.catalog, clock: clockAt(time3) });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Composition requested the complete world."));
+    const from = { itemId: fixture.oldPackItem.itemId, placementNodeId: "room", lotId: "PACK-LOT", packagingRevisionId: fixture.oldPack.revisionId };
+    await inventory.stock.receive({
+      operationId: "receive-pack", occurredAtEpochMs: time0, to: from, amount: packageAmount(1, fixture.oldPack.revisionId),
+      lot: { manufacturedAtEpochMs: time0, expiresAtEpochMs: time3, metadata: { source: "clinical-receipt" } },
+    });
+    const command = { operationId: "open-pack", occurredAtEpochMs: time1, from, packageCount: 1 };
+    expect((await inventory.compositions.forSourcePackagingRevision(fixture.oldPack.revisionId)).revisionId).toBe("brand-x-composition-v1");
+    const before = storage.readSegmentedStockHead();
+    const preview = await inventory.compositions.previewOpen(command);
+    expect(preview).toMatchObject({ worldRevision: before.worldRevision, recordSequence: before.recordSequence });
+    expect(Object.fromEntries(preview.event.stockEffects.map((effect) => [effect.position.itemId, effect.measurementsDelta.primary.quantity]))).toEqual({
+      "brand-x-pack": parseQuantity("-1", "pack"), "active-a": parseQuantity("21", "tablet"), "placebo-a": parseQuantity("7", "tablet"),
+    });
+    expect(preview.event.lotDefinitions).toHaveLength(2);
+    expect(preview.event.lotDefinitions?.every((lot) => lot.expiresAtEpochMs === time3 && lot.manufacturedAtEpochMs === time0)).toBe(true);
+    expect(await storage.readOperation("open-pack")).toBeUndefined();
+    expect(storage.readSegmentedStockHead()).toEqual(before);
+    const result = await inventory.compositions.open(command);
+    expect(result.event.stockEffects).toEqual(preview.event.stockEffects);
+    expect(result.receipt.worldRevision).toBe(before.worldRevision + 1);
+    const head = vi.spyOn(storage, "readSegmentedStockHead").mockImplementation(() => { throw new Error("Completed opening consulted mutable head."); });
+    const lot = vi.spyOn(storage, "readSegmentedLotDefinition").mockImplementation(() => { throw new Error("Completed opening consulted source lot."); });
+    expect((await inventory.compositions.open(command)).replayed).toBe(true);
+    expect(head).not.toHaveBeenCalled();
+    expect(lot).not.toHaveBeenCalled();
+    expect(world).not.toHaveBeenCalled();
+  });
+
+  it("resumes a frozen opening without re-reading source metadata or repricing time", async () => {
+    const fixture = ocpCatalog();
+    let interrupted = false;
+    const storage = createInMemoryInventoryDurableStorage({
+      /** Stop after the derived lot and genealogy facts are frozen but before publication. */
+      failpoint: (point) => {
+        if (!interrupted && point.operationId === "open-pack" && point.stage === InventoryStorageWriteStage.Begin && point.timing === "after") {
+          interrupted = true;
+          throw new Error("Interrupted opening.");
+        }
+      },
+    });
+    const clock = { nowEpochMs: vi.fn(() => time3) };
+    const inventory = createInventoryOnce({ storage, catalog: fixture.catalog, clock });
+    const from = { itemId: fixture.oldPackItem.itemId, placementNodeId: "room", lotId: "PACK-LOT", packagingRevisionId: fixture.oldPack.revisionId };
+    await inventory.stock.receive({ operationId: "receive-pack", occurredAtEpochMs: time0, to: from, amount: packageAmount(1, fixture.oldPack.revisionId), lot: { expiresAtEpochMs: time3 } });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Opening repair read the complete world."));
+    const command = { operationId: "open-pack", occurredAtEpochMs: time1, from, packageCount: 1 };
+    await expect(inventory.compositions.open(command)).rejects.toThrow("Interrupted opening.");
+    const head = vi.spyOn(storage, "readSegmentedStockHead").mockImplementation(() => { throw new Error("Opening repair consulted current head."); });
+    const lot = vi.spyOn(storage, "readSegmentedLotDefinition").mockImplementation(() => { throw new Error("Opening repair consulted current lot."); });
+    clock.nowEpochMs.mockClear();
+    const replay = await createInventoryOnce({ storage, catalog: fixture.catalog, clock }).compositions.open(command);
+    expect(replay).toMatchObject({ replayed: true, receipt: { worldRevision: 2 } });
+    expect(replay.event.lotDefinitions?.every((definition) => definition.expiresAtEpochMs === time3)).toBe(true);
+    expect(head).not.toHaveBeenCalled();
+    expect(lot).not.toHaveBeenCalled();
+    expect(clock.nowEpochMs).not.toHaveBeenCalled();
+    expect(world).not.toHaveBeenCalled();
+  });
+
+  it("retries a preview whose exact lot read spans a genuine catalogue publication", async () => {
+    const fixture = ocpCatalog();
+    const storage = createInMemoryInventoryDurableStorage();
+    const initial = createInventoryOnce({ storage, catalog: fixture.catalog, clock: clockAt(time3) });
+    const from = { itemId: fixture.oldPackItem.itemId, placementNodeId: "room", lotId: "PACK-LOT", packagingRevisionId: fixture.oldPack.revisionId };
+    await initial.stock.receive({ operationId: "receive-pack", occurredAtEpochMs: time0, to: from, amount: packageAmount(1, fixture.oldPack.revisionId), lot: { expiresAtEpochMs: time3 } });
+    let lotReads = 0;
+    const racing = new Proxy(storage, {
+      /** A conformant asynchronous metadata reader races once with a real shared-head publication. */
+      get(target, property) {
+        if (property === "readSegmentedLotDefinition") return async (input: ReadInventorySegmentedLotDefinitionInput) => {
+          const current = target.readSegmentedLotDefinition(input);
+          lotReads += 1;
+          if (lotReads === 1) await publishInventoryCatalogExtension({ storage: target, operationId: "catalog-noop", occurredAtEpochMs: time0, extension: {} });
+          return current;
+        };
+        const value = Reflect.get(target, property);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Preview race fell back to a whole world."));
+    const inventory = createInventoryOnce({ storage: racing, catalog: fixture.catalog, clock: clockAt(time3) });
+    const preview = await inventory.compositions.previewOpen({ operationId: "preview", occurredAtEpochMs: time1, from, packageCount: 1 });
+    expect(preview).toMatchObject({ worldRevision: 2, recordSequence: 1 });
+    expect(lotReads).toBe(2);
+    expect(world).not.toHaveBeenCalled();
+  });
+
+  it("keeps a routine absolute count of transformed outputs indexed", async () => {
+    const fixture = ocpCatalog();
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({ storage, catalog: fixture.catalog, clock: clockAt(time3) });
+    const from = { itemId: fixture.oldPackItem.itemId, placementNodeId: "room", lotId: "PACK-LOT", packagingRevisionId: fixture.oldPack.revisionId };
+    await inventory.stock.receive({ operationId: "receive-pack", occurredAtEpochMs: time0, to: from, amount: packageAmount(1, fixture.oldPack.revisionId), lot: { expiresAtEpochMs: time3 } });
+    await inventory.compositions.open({ operationId: "open-pack", occurredAtEpochMs: time1, from, packageCount: 1 });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Count of composition output requested the complete world."));
+    const result = await inventory.counts.replaceAbsolute({
+      operationId: "count-active", countId: "count-active", occurredAtEpochMs: time2, itemRevisionId: "active-a-v1",
+      selector: { itemId: "active-a", placementNodeIds: ["room"], lotIds: ["PACK-LOT"] }, observedMeasurements: tablets("20"),
+    });
+    expect(result.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("-1", "tablet"));
+    expect(await itemQuantity({ inventory, itemId: "active-a", itemRevisionId: "active-a-v1", placementNodeId: "room", lotId: "PACK-LOT" })).toBe(20);
+    expect(world).not.toHaveBeenCalled();
   });
 });

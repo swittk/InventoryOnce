@@ -1,3 +1,4 @@
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import {
   inventoryMeasuredAmountFromVector,
@@ -8,7 +9,6 @@ import {
   InventoryCompositionOutputAmountKind,
   InventoryCompositionOutputLotPolicy,
   InventoryTrackingRequirement,
-  type InventoryCatalog,
   type InventoryCompositionDefinitionRevision,
   type InventoryCompositionOutputDefinition,
   type InventoryItemDefinitionRevision,
@@ -78,9 +78,9 @@ export interface InventoryCompositionOutputPlacement {
 export interface CreateInventoryCompositionOpenEventInput
   extends InventoryCommandHeader {
   /** Frozen catalogue containing source package and exact composition revision. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Current projection used only to preserve source lot metadata when appropriate. */
-  readonly projection: InventoryProjectionState;
+  readonly projection: Pick<InventoryProjectionState, "lots">;
   /** Exact intact source package position. */
   readonly from: InventoryCompositionSourcePositionInput;
   /** Positive whole source packages opened by this operation. */
@@ -95,18 +95,17 @@ export interface CreateInventoryCompositionOpenEventInput
 
 /** Stable command fingerprint that excludes derived lot metadata but pins every caller choice. */
 export function inventoryCompositionOpenIntentFingerprint(
-  input: Omit<CreateInventoryCompositionOpenEventInput, "projection">
+  input: Omit<CreateInventoryCompositionOpenEventInput, "projection" | "catalog">
 ): string {
-  const sourcePackaging = input.catalog.packagingRevision(
-    input.from.packagingRevisionId
-  );
-  const composition = input.catalog.compositionForSourcePackagingRevision(
-    sourcePackaging.revisionId
-  );
-  const sourcePositionId = inventoryStockPositionIdentity({
-    ...input.from,
-    itemRevisionId: sourcePackaging.itemRevisionId,
-  });
+  /** The exact source package freezes composition meaning without consulting a mutable head. */
+  const from = input.from;
+  const sourcePositionId = inventoryIntentFingerprint([
+    from.itemId, from.packagingRevisionId, from.placementNodeId ?? null,
+    from.whereaboutsId ?? null, from.whereaboutsState ?? null, from.lastPlacementNodeId ?? null,
+    from.detachedAtEpochMs ?? null, from.missingAtEpochMs ?? null, from.lotId ?? null, from.serialId ?? null,
+    from.statusId ?? null, from.ownerId ?? null, from.custodianId ?? null, from.dispositionAuthorityId ?? null,
+    compositionQualifiedDimensionFingerprint(from.qualifiedDimensions ?? []),
+  ]);
   const placementEntries = Object.entries(input.outputPlacements ?? {});
   placementEntries.sort(
     /** Sort output placement keys so caller object insertion order cannot change intent. */
@@ -116,7 +115,6 @@ export function inventoryCompositionOpenIntentFingerprint(
     "composition-open",
     input.operationId,
     input.occurredAtEpochMs,
-    composition.revisionId,
     sourcePositionId,
     input.packageCount,
     input.actorId ?? null,
@@ -476,7 +474,7 @@ function compositionOutputLotMetadata(
 
 /** Read the source item-scoped lot master without interpreting a missing row as an error. */
 function currentSourceLot(
-  projection: InventoryProjectionState,
+  projection: Pick<InventoryProjectionState, "lots">,
   source: InventoryCompositionSourcePositionInput
 ): InventoryProjectedLotDefinition | undefined {
   if (source.lotId === undefined) return undefined;

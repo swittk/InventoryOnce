@@ -1,7 +1,7 @@
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import {
   assertPositionMatchesItem,
   inventoryCatalogFromSnapshot,
-  type InventoryCatalog,
   type InventoryItemDefinitionRevision,
 } from "./catalog.js";
 import type { InventoryRevisionTransitionLine } from "./commands.js";
@@ -120,7 +120,7 @@ export function planInventoryRevisionTransition(
   world: InventoryWorldState,
   request: InventoryRevisionTransitionRequest
 ): InventoryRevisionTransitionPlan {
-  const catalog: InventoryCatalog = inventoryCatalogFromSnapshot(world.catalog);
+  const catalog: InventoryCatalogLookup = inventoryCatalogFromSnapshot(world.catalog);
   const sourceItem = catalog.itemRevision(request.fromRevisionId);
   const targetItem = catalog.itemRevision(request.toRevisionId);
   if (
@@ -297,7 +297,7 @@ export function planInventoryRevisionTransition(
  */
 export function assertInventoryRevisionTransitionPlanIntent(
   plan: InventoryRevisionTransitionPlan,
-  catalog: InventoryCatalog
+  catalog: InventoryCatalogLookup
 ): void {
   const request = plan.request;
   const evidence = plan.evidence;

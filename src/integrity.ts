@@ -134,9 +134,10 @@ export function inventoryWorldContentRoots(
     counts,
     world: inventorySha256(
       canonicalNormalizedJson([
-        "inventory-world-components-v2",
+        "inventory-world-components-v3",
         world.revision,
         catalog,
+        world.catalogCommitment,
         projection,
         reservations,
         counts,

@@ -1,3 +1,20 @@
+export * from "./keyed-catalog-contract.js";
+export {
+  prepareInventoryCatalogDelta, inventoryCatalogRecordDigest, inventoryCatalogKeyIdentity,
+  advanceInventoryCatalogRoot, INVENTORY_EMPTY_CATALOG_ROOT,
+} from "./keyed-catalog-admission.js";
+export { prepareInventoryCatalogLookup, type InventoryCatalogLookup, type PrepareInventoryCatalogLookupInput } from "./catalog-lookup.js";
+export {
+  inventoryCatalogRecordIndexMemberships, inventoryCatalogRecordsFromSnapshot,
+  inventoryCatalogSnapshotFromRecords, inventoryCatalogRootFromSnapshot,
+  type InventoryCatalogIndexMembership,
+} from "./keyed-catalog-store.js";
+export {
+  prepareInventoryScopedCatalog, inventoryStorageSupportsKeyedCatalog,
+  inventoryCatalogKeysForStockLines, inventoryCatalogKeysForEvent, inventoryCatalogKeysForSelector,
+  type InventoryKeyedCatalogStorageCapability, type InventoryScopedCatalogContext,
+  type PrepareInventoryScopedCatalogInput, type InventoryCatalogStockLine,
+} from "./scoped-catalog-context.js";
 /** Segmented append-only journal contracts for database/native storage adapters. */
 export * from "./segmented-journal.js";
 /** Segmented indexed hot-state contracts for database/native storage adapters. */
@@ -19,3 +36,32 @@ export type { InventoryScopedStockPool, InventoryScopedStockPosition, InventoryS
 /** Scoped physical availability for indexed stock/lot readers. */
 export { readInventoryScopedStockAvailability, type ReadInventoryScopedStockAvailabilityInput } from "./scoped-availability.js";
 export type { InventoryPhysicalAvailabilityRevisionSummary } from "./availability.js";
+
+export { inventoryStorageSupportsSegmentedCounts } from "./scoped-counts.js";
+export type { PrepareInventorySegmentedCountStartInput, InventorySegmentedCountStorageCapability, InventorySegmentedCountState, ReadInventorySegmentedCountStateInput, CommitInventorySegmentedCountOperationInput, CommitInventoryCountOperationResult } from "./scoped-counts.js";
+
+export type { InventorySegmentedOperationPlan } from "./segmented-operation.js";
+export { applyInventoryLotDefinitionAssertion } from "./projection.js";
+export type { ApplyInventoryLotDefinitionAssertionInput, InventoryProjectedLotDefinition } from "./projection.js";
+
+/** Indexed catalogue publication with exact eventless receipts and the ordinary staged repair owner. */
+export {
+  inventoryStorageSupportsSegmentedCatalog,
+  type InventorySegmentedCatalogStorageCapability,
+  type CommitInventorySegmentedCatalogOperationInput,
+} from "./scoped-catalog.js";
+
+/** Exact source-lot planning behind the public composition preview and opening verbs. */
+export {
+  inventoryStorageSupportsSegmentedComposition,
+  type InventorySegmentedCompositionStorageCapability,
+  type ReadInventorySegmentedLotDefinitionInput,
+} from "./scoped-compositions.js";
+
+/** Shared indexed detached-endpoint and genealogy admission with validated publication deltas. */
+export {
+  assertInventoryScopedTransformationAdmission,
+  type InventoryScopedTransformationRelationDelta,
+  type InventoryScopedTransformationAdmissionReader,
+  type AssertInventoryScopedTransformationAdmissionInput,
+} from "./scoped-transformation-admission.js";

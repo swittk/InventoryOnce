@@ -1,3 +1,4 @@
+import { INVENTORY_EMPTY_CATALOG_ROOT } from "./keyed-catalog-admission.js";
 import {
   emptyInventoryCatalogSnapshot,
   type InventoryCatalogSnapshot,
@@ -21,6 +22,8 @@ export interface InventoryWorldState {
   readonly revision: number;
   /** Durable item/package definitions that give every retained revision id its original meaning. */
   readonly catalog: InventoryCatalogSnapshot;
+  /** Versioned published catalogue commitment, distinct from the complete snapshot content digest. */
+  readonly catalogCommitment: string;
   /** Rebuildable physical stock/event/traceability projection. */
   readonly projection: InventoryProjectionState;
   /** Current claims/reservations plus their lifecycle operation evidence. */
@@ -34,6 +37,7 @@ export function emptyInventoryWorldState(): InventoryWorldState {
   return {
     revision: 0,
     catalog: emptyInventoryCatalogSnapshot(),
+    catalogCommitment: INVENTORY_EMPTY_CATALOG_ROOT,
     projection: emptyInventoryProjectionState(),
     reservations: emptyInventoryReservationBook(),
     counts: emptyInventoryCountBook(),

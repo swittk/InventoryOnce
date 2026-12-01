@@ -1,3 +1,4 @@
+import { inventoryCatalogRootFromSnapshot } from "./keyed-catalog-store.js";
 import { stampInventoryOperationReplay } from "./operation-replay.js";
 import {
   inventoryIntentFingerprint,
@@ -282,6 +283,7 @@ function createDurableOperationPlan({
   }
   if (
     logicalPlan.event?.kind === InventoryEventKind.CatalogPublication &&
+    logicalPlan.event.catalogDelta === undefined &&
     logicalPlan.event.catalogDigest !== catalog.digest
   ) {
     throw new Error(
@@ -396,9 +398,12 @@ function createDurableOperationPlan({
     });
   }
   const catalogSnapshot = inventoryCatalogSnapshot(catalog);
+  const catalogCommitment = committedEvent?.catalogDelta?.catalogRoot ?? (world.catalog.digest === catalogSnapshot.digest
+    ? world.catalogCommitment : inventoryCatalogRootFromSnapshot(catalogSnapshot));
   const nextWorld: InventoryWorldState = {
     revision: world.revision + 1,
     catalog: catalogSnapshot,
+    catalogCommitment,
     projection,
     reservations,
     counts,
@@ -410,6 +415,7 @@ function createDurableOperationPlan({
     baseWorldRoot,
     catalog: catalogSnapshot,
     catalogRoot: catalog.digest,
+    catalogCommitment,
     deficitPolicy,
     ...(committedEvent === undefined ? {} : { event: committedEvent }),
     ...(reservationDelta === undefined ? {} : { reservationDelta }),
@@ -693,10 +699,11 @@ export async function resumeInventoryDurableOperation(
   if (operation.state === InventoryDurableOperationState.Aborted) {
     throw new Error("Aborted inventory operation cannot be resumed.");
   }
-  if (operation.plan === undefined) {
+  const repairPlan = operation.plan ?? operation.segmentedPlan;
+  if (repairPlan === undefined) {
     throw new Error("Applying inventory operation has no frozen repair plan.");
   }
-  if (operation.plan.event !== undefined) {
+  if (repairPlan.event !== undefined) {
     await storage.writeEvent(operationId);
     await storage.writeProjection(operationId);
   }

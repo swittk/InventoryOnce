@@ -1,3 +1,4 @@
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { assertInventoryAmountKind } from "./stock-amount-rules.js";
 import {
   InventoryEventKind,
@@ -17,7 +18,6 @@ import {
   type ResolvedInventoryAmount,
 } from "./amounts.js";
 import type {
-  InventoryCatalog,
   InventoryItemDefinitionRevision,
 } from "./catalog.js";
 import {
@@ -510,7 +510,7 @@ export interface InventoryTransferPrepareLineInput {
 /** First-class source commitment before any physical dispatch. */
 export interface CreateInventoryTransferPrepareEventInput
   extends InventoryCommandHeader {
-  /** Transfer-lifecycle catalog value retained or supplied by this record. */ readonly catalog: InventoryCatalog;
+  /** Transfer-lifecycle catalog value retained or supplied by this record. */ readonly catalog: InventoryCatalogLookup;
   /** Transfer-lifecycle transferId value retained or supplied by this record. */ readonly transferId: string;
   /** Transfer-lifecycle transitPlacementNodeId value retained or supplied by this record. */ readonly transitPlacementNodeId: string;
   /** Transfer-lifecycle destinationPlacementNodeId value retained or supplied by this record. */ readonly destinationPlacementNodeId: string;
@@ -521,7 +521,7 @@ export interface CreateInventoryTransferPrepareEventInput
 /** Dispatch one whole prepared transfer into its dedicated transit partition. */
 export interface CreateInventoryTransferDispatchEventInput
   extends InventoryCommandHeader {
-  /** Transfer-lifecycle catalog value retained or supplied by this record. */ readonly catalog: InventoryCatalog;
+  /** Transfer-lifecycle catalog value retained or supplied by this record. */ readonly catalog: InventoryCatalogLookup;
   /** Transfer-lifecycle transfer value retained or supplied by this record. */ readonly transfer: InventoryTransfer;
   /** Transfer-lifecycle carrierCustodianId value retained or supplied by this record. */ readonly carrierCustodianId?: PartyId;
 }
@@ -535,7 +535,7 @@ export interface InventoryTransferReceiveLineInput {
 /** Receive named quantities, or all remaining quantities when lines are omitted. */
 export interface CreateInventoryTransferReceiveEventInput
   extends InventoryCommandHeader {
-  /** Transfer-lifecycle catalog value retained or supplied by this record. */ readonly catalog: InventoryCatalog;
+  /** Transfer-lifecycle catalog value retained or supplied by this record. */ readonly catalog: InventoryCatalogLookup;
   /** Transfer-lifecycle transfer value retained or supplied by this record. */ readonly transfer: InventoryTransfer;
   /** Transfer-lifecycle lines value retained or supplied by this record. */ readonly lines?: readonly InventoryTransferReceiveLineInput[];
 }
@@ -543,7 +543,7 @@ export interface CreateInventoryTransferReceiveEventInput
 /** Release one prepared transfer before dispatch. */
 export interface CreateInventoryTransferReleaseEventInput
   extends InventoryCommandHeader {
-  /** Transfer-lifecycle catalog value retained or supplied by this record. */ readonly catalog: InventoryCatalog;
+  /** Transfer-lifecycle catalog value retained or supplied by this record. */ readonly catalog: InventoryCatalogLookup;
   /** Transfer-lifecycle transfer value retained or supplied by this record. */ readonly transfer: InventoryTransfer;
 }
 
@@ -814,7 +814,7 @@ interface ResolvedTransferReceiveLine {
 
 /** Resolve one prepare request to its exact item revision, package identity, and measurements. */
 function resolveTransferPrepareLine(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   line: InventoryTransferPrepareLineInput
 ): ResolvedTransferPrepareLine {
   const item = transferCommandItem(
@@ -845,7 +845,7 @@ function fullRemainingReceiptLines(
 
 /** Resolve caller-named receive lines and reject duplicates or amounts above the remaining quantity. */
 function resolveRequestedReceiptLines(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   transfer: InventoryTransfer,
   requested: readonly InventoryTransferReceiveLineInput[]
 ): readonly ResolvedTransferReceiveLine[] {
@@ -883,7 +883,7 @@ function resolveRequestedReceiptLines(
 
 /** Resolve the item revision selected by a transfer amount and optional explicit revision. */
 function transferCommandItem(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   position: InventoryStockPositionInput,
   amount: InventoryAmount,
   explicitRevisionId: string | undefined
@@ -1009,7 +1009,7 @@ function transferAmountEvidence(
 
 /** Build and kernel-validate the event draft for one transfer lifecycle transition. */
 function transferLifecycleEvent(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   kind: InventoryEventKind,
   header: InventoryCommandHeader,
   stockEffects: readonly InventoryStockEffect[],

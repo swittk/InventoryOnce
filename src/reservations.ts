@@ -1,3 +1,4 @@
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import {
   cloneInventoryRetainedData,
@@ -10,7 +11,7 @@ import {
   inventoryIntentFingerprint,
   inventoryMetadataFingerprint,
 } from "./canonical.js";
-import type { InventoryCatalog } from "./catalog.js";
+
 import {
   applyInventoryRecordedDeficitBurden,
   inventorySelectedDeficitPlacementNodeIds,
@@ -209,7 +210,7 @@ export interface InventoryReservationBookResult {
 /** Inputs for creating one globally feasible claim. */
 export interface CreateInventoryReservationInput {
   /** Frozen catalogue. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Current on-hand projection. */
   readonly projection: InventoryProjectionState;
   /** Existing active/terminal claims. */
@@ -323,7 +324,7 @@ export function createInventoryReservation({
 /** Inputs for checking the global non-overlapping assignment invariant. */
 export interface AssertInventoryReservationsFeasibleInput {
   /** Frozen catalogue. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Current on-hand projection. */
   readonly projection: InventoryProjectionState;
   /** Reservation book to test. */
@@ -527,7 +528,7 @@ export function inventoryReservationIsActiveAt(
 /** Inputs for narrowing one active reservation selector. */
 export interface RefineInventoryReservationInput {
   /** Frozen catalogue. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Current on-hand projection. */
   readonly projection: InventoryProjectionState;
   /** Current reservation book. */
@@ -614,7 +615,7 @@ export function refineInventoryReservation(
 /** Inputs for binding one active claim to exact stock positions. */
 export interface AllocateInventoryReservationInput {
   /** Frozen catalogue. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Current on-hand projection. */
   readonly projection: InventoryProjectionState;
   /** Current reservation book. */
@@ -897,7 +898,7 @@ export function normalizeReservationAllocations(
 
 /** Reject an exact allocation that no legal issue amount can consume from that stock row. */
 function assertReservationAllocationCanBecomeLegalIssue(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   projection: InventoryProjectionState,
   allocation: InventoryReservationAllocation,
   reservation: InventoryReservation,
@@ -999,7 +1000,7 @@ function assertReservationLifecycleTime(
 
 /** Group claims that compete for the same item/axis/unit resource pool. */
 function groupReservationsByCompetingAxis(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   reservations: readonly InventoryReservation[]
 ): ReadonlyMap<string, InventoryReservation[]> {
   const groups = new Map<string, InventoryReservation[]>();
@@ -1246,7 +1247,7 @@ function reservationPositionEligible(
 
 /** Return the exact maximum simultaneous assignment for one competing group. */
 function reservationGroupFeasibility(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   projection: InventoryProjectionState,
   reservations: readonly InventoryReservation[],
   atEpochMs: number
@@ -2243,7 +2244,7 @@ function maximumExactRestrictedStockCount({
 
 /** Freeze one reservation to the exact item revision that defines its requested axis. */
 function freezeReservationEligibleItemRevisions(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   itemRevisionId: string,
   rawSelector: InventoryStockSelector
 ): InventoryStockSelector {
@@ -2349,7 +2350,7 @@ interface ReservationPositionIssueRestrictions extends Pick<ReservationFeasibili
 
 /** Determine nominal indivisibility and any additional package issue count restrictions. */
 function createIndivisibleReservationIncrement(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   stock: InventoryStockPosition,
   axisId: string,
   capacity: Quantity,

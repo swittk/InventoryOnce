@@ -68,7 +68,7 @@ it("declines standalone unplacement and independent routes through the stock com
   });
   for (const draft of [event, independent]) {
     expect(await storage.commitSegmentedStockEvent({
-      catalog: inventoryCatalogSnapshot(catalog), operationId: draft.operationId,
+      catalogRoot: storage.readSegmentedStockHead().catalogRoot, operationId: draft.operationId,
       intentFingerprint: inventoryEventIntentFingerprint(draft), recordedAtEpochMs: time2,
       expectedWorldRevision: before.worldRevision, expectedRecordSequence: before.recordSequence,
       deficitPolicy: InventoryDeficitPolicy.Reject, event: draft,
@@ -97,7 +97,7 @@ it("declines a single-node move into its sibling through the contents commit hoo
     nodeId: "child", fromParentNodeId: "parent", toParentNodeId: "sibling",
   });
   await expect(storage.commitSegmentedStockEvent({
-    catalog: inventoryCatalogSnapshot(catalog), operationId: event.operationId,
+    catalogRoot: storage.readSegmentedStockHead().catalogRoot, operationId: event.operationId,
     intentFingerprint: inventoryEventIntentFingerprint(event), recordedAtEpochMs: time2,
     expectedWorldRevision: before.worldRevision, expectedRecordSequence: before.recordSequence,
     deficitPolicy: InventoryDeficitPolicy.Reject, event,

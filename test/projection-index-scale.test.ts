@@ -643,6 +643,10 @@ describe("projection index real-world scale", () => {
       resolve(testDirectory, "../src/facade.ts"),
       "utf8"
     );
+    const scopedCounts = readFileSync(
+      resolve(testDirectory, "../src/scoped-counts.ts"),
+      "utf8"
+    );
     const counts = readFileSync(
       resolve(testDirectory, "../src/counts.ts"),
       "utf8"
@@ -737,10 +741,11 @@ describe("projection index real-world scale", () => {
     );
     expect(packageRoot).not.toContain("traceability-replay");
     expect(kernel).not.toContain("traceability-replay");
-    expect(facade).toContain(
+    expect(scopedCounts).toContain(
       "inventoryCommittedEventsInSequence(world.projection)"
     );
     expect(facade).not.toContain("Object.values(world.projection.events)");
+    expect(scopedCounts).not.toContain("Object.values(world.projection.events)");
     expect(facade).toContain("const changed = new Map<string, InventoryPolicyWorkingPosition>()");
     const batchPlanner = facade.slice(
       facade.indexOf("async function commitInventoryPolicyBatch("),

@@ -79,8 +79,10 @@ export interface ApplyInventorySegmentedStockEffectsInput {
 
 /** Inputs for one adapter-native stock or direct-contents event commit. */
 export interface CommitInventorySegmentedStockEventInput {
-  /** Exact retained catalogue snapshot used to validate this event. */
-  readonly catalog: InventoryCatalogSnapshot;
+  /** Captured versioned catalogue commitment used by the scoped event builder. */
+  readonly catalogRoot: string;
+  /** Complete definitions only for an explicitly configured revision-zero bootstrap. */
+  readonly initialCatalog?: InventoryCatalogSnapshot;
   /** Stable operation/idempotency identity. */
   readonly operationId: string;
   /** Frozen semantic intent fingerprint. */
@@ -803,7 +805,9 @@ export class InMemoryInventorySegmentedPositionStore
         earlier?.measurements ??
         zeroInventoryMeasurements(effect.measurementsDelta);
       const measurements = addInventoryMeasurements(baseMeasurements, effect.measurementsDelta);
-      assertInventoryMeasurementsFollowPrimarySign(measurements, `Stock position ${positionId}`);
+      assertInventoryMeasurementsFollowPrimarySign(measurements, input.event.kind === InventoryEventKind.CountAdjustment
+        ? `Count reconciliation requires a recount for stock position ${positionId}: the resulting balance`
+        : `Stock position ${positionId}`);
       if (requireNonNegative) {
         nonNegativeInventoryMeasurements(measurements, `Stock position ${positionId}`);
       }

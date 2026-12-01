@@ -1,7 +1,7 @@
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { assertInventoryAmountKind } from "./stock-amount-rules.js";
 import {
   assertMeasurementsMatchItem,
-  type InventoryCatalog,
   type InventoryItemDefinitionRevision,
   type InventoryPackagingDefinitionRevision,
 } from "./catalog.js";
@@ -79,7 +79,7 @@ export interface InventoryRevisionAmountLine {
 /** Inputs for resolving one human-facing primary/package unit into native amount identity. */
 export interface InventoryAmountFromUnitInput {
   /** Retained catalogue containing the exact item/package revisions. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Stable item identity expected to own the selected revision. */
   readonly itemId: ItemId;
   /** Exact immutable item revision used to interpret the unit. */
@@ -95,7 +95,7 @@ export interface InventoryAmountFromUnitInput {
 /** Inputs for proving several exact amount lines equal one parent amount. */
 export interface AssertInventoryAmountSumInput {
   /** Retained catalogue resolving every exact revision and package. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Stable item identity shared by the parent and every child line. */
   readonly itemId: ItemId;
   /** Frozen revision governing the parent amount. */
@@ -213,7 +213,7 @@ export function inventoryAmountFromUnit({
     resolveInventoryAmount(catalog, item, amount);
     return amount;
   }
-  const matches = catalog.packagingRevisions.filter(
+  const matches = catalog.packagingRevisionsForItemRevision(itemRevisionId).filter(
     /** Resolve only one package unit inside this exact item revision. */
     (packaging) =>
       packaging.itemId === itemId &&
@@ -285,7 +285,7 @@ export function assertInventoryAmountSum({
 
 /** Resolve one public amount against the exact active/frozen catalogue definitions. */
 export function resolveInventoryAmount(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   item: InventoryItemDefinitionRevision,
   amount: InventoryAmount
 ): ResolvedInventoryAmount {

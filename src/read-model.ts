@@ -1,6 +1,6 @@
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import type {
-  InventoryCatalog,
   InventoryItemDefinitionRevision,
   InventoryPackagingDefinitionRevision,
 } from "./catalog.js";
@@ -90,7 +90,7 @@ export interface InventoryStockSummary {
 /** Inputs for building one generic physical stock summary. */
 export interface SummarizeInventoryStockInput {
   /** Frozen catalogue retaining active and historical item/package revisions. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Current committed physical stock projection. */
   readonly projection: InventoryProjectionState;
   /** Broad or exact eligible-stock selector. */
@@ -127,7 +127,7 @@ export function findInventoryEventByOperationId(
 /** Inputs for listing exact package revisions available to application unit pickers. */
 export interface ListInventoryPackagingRevisionsInput {
   /** Frozen catalogue containing current and historical package definitions. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Stable item whose package revisions should be returned. */
   readonly itemId: ItemId;
   /** Optional exact item revision; omission lists retained package revisions across history. */
@@ -149,7 +149,7 @@ export function summarizeInventoryStock({
 /** Physical summary inputs already resolved at one published revision. */
 interface SummarizeInventoryStockPositionsInput {
   /** Catalogue published at the same revision as the stock rows. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Normalized selector used to obtain the rows. */
   readonly selector: InventoryStockSelector;
   /** Rows prefiltered by the selector, including placement ancestry if requested. */
@@ -244,14 +244,15 @@ export function listInventoryPackagingRevisions({
   itemRevisionId,
 }: ListInventoryPackagingRevisionsInput): readonly InventoryPackagingDefinitionRevision[] {
   const result: InventoryPackagingDefinitionRevision[] = [];
-  for (const packaging of catalog.packagingRevisions) {
-    if (packaging.itemId !== itemId) continue;
-    if (
-      itemRevisionId !== undefined &&
-      packaging.itemRevisionId !== itemRevisionId
-    )
-      continue;
-    result.push(packaging);
+  const revisionIds = itemRevisionId === undefined
+    ? catalog.itemRevisionsForItem(itemId).map(
+        /** Keep the exact retained revisions of this selected item. */
+        (revision) => revision.revisionId)
+    : [itemRevisionId];
+  for (const revisionId of revisionIds) {
+    for (const packaging of catalog.packagingRevisionsForItemRevision(revisionId)) {
+      if (packaging.itemId === itemId) result.push(packaging);
+    }
   }
   result.sort(comparePackagingDefinition);
   return result;

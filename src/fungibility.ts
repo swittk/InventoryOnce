@@ -1,3 +1,4 @@
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import {
   inventoryTransferCreditIsAdmissible,
   positionHasUnfixedIndependentMeasuredContents as hasUnfixedIndependentMeasuredContents,
@@ -16,7 +17,6 @@ import {
   type InventoryAmount,
 } from "./amounts.js";
 import {
-  type InventoryCatalog,
   type InventoryFungibilityMemberDefinition,
   type InventoryFungibilityPoolDefinitionRevision,
   type InventoryFungibilityRevisionId,
@@ -194,7 +194,7 @@ export interface InventoryFungibilitySummary {
 /** Inputs for deriving one exact pool summary from current physical truth. */
 export interface SummarizeInventoryFungibilityInput {
   /** Frozen retained catalogue containing the exact pool/member revisions. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Current rebuildable physical stock projection. */
   readonly projection: InventoryProjectionState;
   /** Exact pool revision; active pointers are resolved before durable operations. */
@@ -337,7 +337,7 @@ export interface InventoryFungibilityAllocationPlan {
 /** Inputs for previewing or durably planning one cross-item pool allocation. */
 export interface PlanInventoryFungibilityAllocationInput {
   /** Frozen catalogue containing exact pool/member/package definitions. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Fully published world used for physical stock and active claims. */
   readonly world: InventoryWorldState;
   /** Exact pool revision; an active pointer must be resolved before the operation starts. */
@@ -907,7 +907,7 @@ function validateFungibilityReservationEffect(
 /** Inputs for simulating one exact pool allocation against stock and active claims. */
 interface FungibilityProjectionTrialInput {
   /** Frozen retained catalogue used by amount resolution and feasibility checks. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Current published world before the hypothetical pool issue/transfer. */
   readonly world: InventoryWorldState;
   /** Claim-book authority time used for reservation lifecycle rules. */
@@ -1284,7 +1284,7 @@ function addFungibilityPlacementClaimRevisions({
 /** Inputs for resolving exact or advisory-split measurements moved in a trial pick. */
 interface FungibilityReservationTrialMeasurementInput {
   /** Catalogue used to validate legal partial allocations. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Exact item revision definition for the moved row. */
   readonly item: InventoryItemDefinitionRevision;
   /** Physical source row from the initial planning snapshot. */
@@ -1310,7 +1310,7 @@ interface FungibilityReservationTrialMeasurementInput {
 /** Inputs for checking the physical balance of a claim-free issue. */
 interface FungibilityIssueBalanceInput {
   /** Catalogue that resolves the selected item and package measurements. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Candidate pool allocations returned by working-stock picking. */
   readonly allocations: readonly InventoryAllocation[];
   /** Exact member and position evidence for each candidate. */
@@ -1346,7 +1346,7 @@ function fungibilityIssueBalancesAreStorable({
 
 /** Resolve the same exact stock amount that the completed fungibility plan will record. */
 function resolveFungibilityMovementMeasurements(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   item: InventoryItemDefinitionRevision,
   position: InventoryStockPosition,
   memberQuantity: Quantity
@@ -1563,7 +1563,7 @@ function removeFungibilitySimulationIndex(
 /** Inputs for registering one exact member candidate in common-basis units. */
 interface AddFungibilityCandidateInput {
   /** Frozen catalogue containing package definitions. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Current published source position for package-increment inspection. */
   readonly position: InventoryStockPosition;
   /** Exact member conversion. */
@@ -1629,7 +1629,7 @@ function addFungibilityCandidate({
 /** Find the smallest member pick that preserves physical increments and converts to whole pool references. */
 function fungibilityMemberAllocationIncrement(input: {
   /** Frozen catalogue containing the exact package revision. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Current exact physical position. */
   readonly position: InventoryStockPosition;
   /** Exact pool member conversion/reference quantum. */
@@ -1670,7 +1670,7 @@ function fungibilityMemberAllocationIncrement(input: {
 
 /** Return whether safe automatic allocation must preserve a measured axis not fixed by packaging. */
 function positionHasUnfixedIndependentMeasuredContents(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   position: InventoryStockPosition,
   item: InventoryItemDefinitionRevision
 ): boolean {

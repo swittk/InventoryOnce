@@ -10,7 +10,7 @@ InventoryOnce is intended for very large retained ledgers and warehouses. Histor
 4. Indexed event queries scale with matching index rows plus page size. A deliberately broad unfiltered history query may scan its requested durable sequence range.
 5. Correction/historical-repair planning loads a transitive **resource dependency component**, not the complete ledger, when the adapter exposes the optional event-query capability.
 6. A state-dependent plan is fenced by exact published world revision and event-journal head before adapter-native publication.
-7. Unsupported or stale fast-path shapes fall back to the existing canonical coordinator; they never weaken validation.
+7. Unsupported indexed shapes retain the canonical coordinator. Stale indexed plans retry against the current head; neither route weakens validation.
 
 ## Rebuildable indexes
 
@@ -27,7 +27,7 @@ All indexes are rebuildable from retained events/current projection and are cove
 
 ## Optional adapter capabilities
 
-The base `InventoryDurableStorage` contract remains unchanged. Existing adapters continue to work.
+The base `InventoryDurableStorage` protocol supports canonical complete-world coordination. Native adapters additionally implement the selected read and publication capabilities they claim.
 
 An adapter may additionally expose:
 
@@ -109,3 +109,50 @@ An exact authorized correction can restore a retired parent and its embodied chi
 ## Seeded FIFO evidence
 
 The segmented position-store seed may retain positive stock with unknown age. A receipt or conserved arrival that tops up that stock cannot infer its earlier origin. Conserved sources still require known age; an empty destination receives the source age, and a destination with a known age retains the older source or destination start.
+
+
+## Indexed counts and lot receipts
+
+Adapters may implement `InventorySegmentedCountStorageCapability` behind the existing count facade. `readSegmentedCountState` reads one retained count and lifecycle operation. `commitSegmentedCountOperation` freezes a count delta, optional discrepancy event and eventless or event-bearing receipt under the shared world-revision and event-sequence fence. The reference adapter retains `InventorySegmentedOperationPlan` through the existing stage, publication and repair protocol. Publication exposes count state and stock together; an interruption after publication preserves the same replay receipt.
+
+Direct non-serialized counts use indexed current positions and relevant retained event pages. Absolute counts query the exact selected position; incoming conserved stock can also require its source history. The existing count reducer still computes observed minus expected at observation time, includes earlier physical facts recorded later, and preserves subsequent movements. Work scales with selected rows and relevant history, not unrelated warehouse history. Additive genealogy from ordinary transformations remains eligible: the same count reducer sees the relevant stock facts, and a subset of retained additive edges remains acyclic. Subtree counts and histories requiring correction, serialized lifetime, relation invalidation or complex topology reconstruction retain the canonical planner. Repeated head races retry the indexed plan and eventually report contention; they do not silently request a complete world.
+
+An optional pure `prepareSegmentedCountStart` hook receives the exact absolute-count preflight discrepancy and accepted head before the first durable stage. It can reject missing valuation input or return derived metadata to freeze in the start row. Original caller declarations remain the command intent. Resumed operations reuse retained metadata; a costing adapter must compare the final positive discrepancy against its frozen quantity before publication. Completed exact retries bypass pricing. Matching observations still publish lifecycle receipts without a physical event.
+
+Ordinary receive, issue, transfer and scrap facts remain independently publishable while a count is open. Reconciliation accounts for their occurrence times. Historical correction envelopes intersecting an open count retain canonical coordination.
+
+Receipt batches carrying lot metadata also use the staged indexed publisher, including ordinary serialized stock without a placement-node embodiment. `applyInventoryLotDefinitionAssertion` is the shared semantic owner for canonical and indexed assertions: first ownership is retained, identical assertions preserve it, conflicting definitions reject, and ordinary receipts cannot restore metadata removed by an authorized correction. Adapters must retain the original root even while the current definition is absent. Validate every touched lot and stock delta before freezing, then publish the event, lot facts, positions, receipt and application-owned cost facts under one shared head. Indexed expiry reads observe the newly published lot immediately. Embodied serial lifetimes and topology-changing receipts keep their existing canonical admission.
+
+`test/indexed-counts.test.ts` and `test/indexed-lot-receipts.test.ts` exercise exact retries, eventless completion, observation-time discrepancies, head contention, repeated lot assertions, multi-line rejection and interruption around publication with complete-world reads forbidden. Their structural assertions complement the existing canonical count, lot-correction and storage-conformance suites.
+
+## Indexed catalogue publication and selected definitions
+
+Normal callers create `createInventoryOnce({ storage, clock })` and declare definitions through `inventory.catalog.extend({ operationId, occurredAtEpochMs, extension })`. They do not preload a complete catalogue or construct storage records. `catalog.inspectItem({ itemId, includeCompositions })` returns the selected item's active definition, retained revisions, packages, optional compositions and output definitions. Exact `catalog.itemRevision`, `catalog.packagingRevision` and active-definition methods remain grouped facade reads. An absent first-use item has no active definition and empty related lists.
+
+The original append/activation declaration, header and metadata define retry intent before mutable reads. Immutable revision digests, explicit activation, unique source-package composition ownership and shared graph validation retain one semantic owner. A competing publication rebases the same declaration. An unchanged extension has a durable eventless receipt, advances the shared publication revision and leaves the journal sequence and catalogue root unchanged. A changed retry rejects even when it would produce the same resulting catalogue. Retained operations are resolved before the clock or current definitions.
+
+`InventoryCatalogKeyedReader` reads immutable family/revision keys, active pointers and source-package ownership bindings. Relationship queries page only the selected item's revisions, its packages, or the requested transformation bucket. `prepareInventoryCatalogLookup` follows these exact dependencies under one captured root and returns an explicitly scoped `InventoryCatalogLookup`; it never represents a partial set as a complete `InventoryCatalog`. Adding an inactive item revision does not activate it. Retained package and composition revisions continue to interpret old stock after later activation.
+
+`readSegmentedStockHead` returns only `{ worldRevision, recordSequence, catalogRoot }`. `commitSegmentedCatalogOperation` accepts the admitted touched-record delta, original intent, time and predecessor fences. The incremental commitment is distinct from the digest of a complete snapshot. `InventoryWorldState.catalogCommitment` preserves that publication commitment when a world is explicitly materialized; `world.catalog.digest` describes the full materialized definitions. Compact catalogue events retain `catalogDelta` and its resulting commitment. Native publication freezes changed records and index memberships, then publishes them with journal/receipt state under the existing shared head and repair protocol. A delta applier does not duplicate admission semantics.
+
+Routine stock, count, composition, transformation and metadata paths load selected definitions and preserve the catalogue root at publication. Commands whose postings depend on stock also fence world revision and journal sequence. Exact definition-only commands rely on the publisher's current stock validation and need only the catalogue fence before publication. An Applying peer is resumed through the existing operation owner. A genuine unsupported native shape uses canonical coordination; ordinary contention retries remain indexed.
+
+Complete catalogue materialization belongs to explicit bootstrap, complete catalogue administration, import/export, proof, historical and unsupported canonical operations. A configured complete catalogue can establish genesis; it is not consulted to reinterpret later published definitions. `catalog.publish` and `publishInventoryCatalogIfChanged` remain deliberate complete-catalogue declarations. `publishInventoryCatalogExtension` is the standalone counterpart of the grouped extension command. Neither extension result includes a complete world.
+
+`test/indexed-catalog.test.ts` and `test/keyed-catalog-admission.test.ts` cover selected keys, immutable ownership, activation, original-intent replay, no-op receipts, rebasing, publication repair and canonical equivalence. Routine tests forbid `readWorld()`. Definition bytes scale with the touched closure or explicitly selected relationship bucket, not unrelated definitions. Database cold/warm query counts, returned rows, bytes and query plans remain an adapter qualification obligation; absence of `readWorld()` alone is not a catalogue-size bound.
+
+## Indexed composition opening and ordinary transformations
+
+`compositions.previewOpen` runs the existing composition builder against the published catalogue and the exact current source lot. It returns a draft event plus the accepted world revision and event sequence. Opening and closing head reads fence the metadata read; a changed head retries within the bounded planning loop. The preview is side-effect-free and does not reserve stock. An application can authorize the exact source/output identities and pass the draft to its indexed cost planner at that revision. Money remains application-owned, and final publication must validate its cost facts at the accepted commit fence.
+
+`InventorySegmentedCompositionStorageCapability` combines the existing head/stock publisher with `readSegmentedLotDefinition`. The latter reads the current lot assertion, not the retained root of a removed assertion. Opening freezes the original declaration before derived metadata reads. Completed or interrupted retries reuse the retained operation and event without consulting current source stock, lot metadata or the clock. Unsupported event shapes retain canonical admission; contention never silently changes the route to a whole-world read.
+
+`stock.transform` and composition opening share the native stock publisher. `assertInventoryScopedTransformationAdmission` reads consumed-node parents/children, exact changed relations and effective outgoing genealogy reachable from proposed outputs. It calls the existing traceability reducer for duplicate, invalidation, replacement and final-cycle semantics, then returns only touched relation replacements or deletions. Adapters must fence those reads with the same head used to freeze and publish stock, lot, lineage, receipt and cost rows. The reference adapter uses existing journal resource postings and effective pending relations. Historical envelopes requiring nested graph reconstruction retain the canonical owner; this is not a replacement historical graph engine.
+
+`test/indexed-transformations.test.ts`, `test/scoped-transformation-admission.test.ts` and the composition suite cover exact vectors/expiry, retained-path cycles, detached consumed nodes, same-operation replay, interrupted publication and canonical stock/lot/genealogy equivalence. The composition suite also counts a transformed output through the indexed count path.
+
+## Indexed ordinary serialized stock
+
+Receipt, issue, transfer and return of an ordinary serialized device use the existing exact stock rules without a complete world. Validation includes every touched position and the current positive owner of each touched item/serial. The existing position reducer enforces exactly one active unit and one positive position; no separate quantity or uniqueness rule is introduced. Lot-bearing receipts use the staged publisher. Any placement-node embodiment, including a retained retired binding, or a historical serial envelope retains the existing lifetime/topology owner.
+
+`test/indexed-serial.test.ts` covers the receive/transfer/issue/return sequence, duplicate ownership across lots and placements, invalid active quantities, fractional issue and repair of a lot-bearing receipt. Database implementations still need their own atomic publication and indexed uniqueness evidence.

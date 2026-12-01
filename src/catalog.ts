@@ -33,6 +33,7 @@ import {
 } from "./quantity.js";
 import {
   createInventorySparseRecord,
+  inventorySparseRecordValue,
   setInventorySparseRecordValue,
 } from "./sparse-record.js";
 
@@ -480,6 +481,32 @@ export interface ExtendInventoryCatalogInput {
   readonly activeFungibilityRevisionIds?: Readonly<
     Record<string, InventoryFungibilityRevisionId>
   >;
+}
+
+/**
+ * Accepted retained facts for the exact revisions and dependency closure touched by an extension.
+ * Revision arrays contain fetched retained definitions, not a complete catalogue. Active records
+ * contain current pointers for touched stable identities; dependency-only identities need no pointer.
+ */
+export interface InventoryCatalogAdmissionContext
+  extends Required<Omit<ExtendInventoryCatalogInput, "catalog">> {
+  /** Retained composition revision owning each fetched exact source package, including inactive owners. */
+  readonly sourceCompositionRevisionIds: Readonly<Record<string, InventoryCompositionRevisionId>>;
+}
+
+/** One declared append/activation intent with its already-fetched retained dependency closure. */
+export interface NormalizeInventoryCatalogAdmissionInput {
+  /** Original immutable definitions and explicit active-pointer changes. */
+  readonly extension: Omit<ExtendInventoryCatalogInput, "catalog">;
+  /** Coherent retained definitions, current pointers, and exact source ownership facts. */
+  readonly context: InventoryCatalogAdmissionContext;
+}
+
+/** Normalized new revisions and changed pointers; retained dependency rows and identical repeats are omitted. */
+export interface NormalizedInventoryCatalogAdmission
+  extends Required<Omit<ExtendInventoryCatalogInput, "catalog">> {
+  /** New immutable source-package ownership bindings introduced by admitted compositions. */
+  readonly sourceCompositionRevisionIds: Readonly<Record<string, InventoryCompositionRevisionId>>;
 }
 
 /** Inputs for the common one-axis item helper. */
@@ -980,6 +1007,32 @@ function assertCompositionOutputLotPolicy(
   }
 }
 
+/** Exact collection members and the already-resolved item membership of their nested collections. */
+export interface InventoryCollectionMemberItemRevisionIdsInput {
+  /** Validated exact item or nested collection references. */
+  readonly members: readonly InventoryCollectionMemberDefinition[];
+  /** Read derived item membership for one exact nested collection revision. */
+  readonly nestedItemRevisionIds: (revisionId: InventoryCollectionRevisionId) => readonly ItemRevisionId[];
+}
+
+/** Derive the sorted unique item revisions of validated collection members without revalidating definitions. */
+export function inventoryCollectionMemberItemRevisionIds({
+  members,
+  nestedItemRevisionIds,
+}: InventoryCollectionMemberItemRevisionIdsInput): readonly ItemRevisionId[] {
+  const flattened = new Set<ItemRevisionId>();
+  for (const member of members) {
+    if (member.kind === InventoryCollectionMemberKind.ItemRevision) {
+      flattened.add(member.revisionId);
+    } else {
+      for (const itemRevisionId of nestedItemRevisionIds(member.revisionId)) flattened.add(itemRevisionId);
+    }
+  }
+  const itemRevisionIds = [...flattened];
+  itemRevisionIds.sort();
+  return itemRevisionIds;
+}
+
 /** Normalized read-only collection definitions plus pre-flattened member item revisions. */
 interface InventoryCollectionNormalizationResult {
   /** Immutable collection revisions sorted by stable/revision identity. */
@@ -1154,7 +1207,6 @@ function normalizeInventoryCollectionDefinitions(
     }
     visiting.add(revisionId);
     const members: InventoryCollectionMemberDefinition[] = [];
-    const flattened = new Set<ItemRevisionId>();
     const seenMembers = new Set<string>();
     for (const member of raw.members) {
       assertInventoryIdentity(
@@ -1177,22 +1229,24 @@ function normalizeInventoryCollectionDefinitions(
             `Inventory collection '${revisionId}' references unknown item revision '${member.revisionId}'.`
           );
         }
-        flattened.add(member.revisionId);
       } else {
         resolve(member.revisionId);
-        const nestedItems = flattenedByRevisionId.get(member.revisionId);
-        if (nestedItems === undefined) {
-          throw new Error(
-            "Nested inventory collection lost its flattened item set."
-          );
-        }
-        for (const itemRevisionId of nestedItems) flattened.add(itemRevisionId);
       }
       members.push(Object.freeze({ ...member }));
     }
     members.sort(compareCollectionMember);
-    const flattenedItems = [...flattened];
-    flattenedItems.sort();
+    const flattenedItems = inventoryCollectionMemberItemRevisionIds({
+      members,
+      /** Every nested collection has already passed the shared recursive resolver. */
+      nestedItemRevisionIds: (nestedRevisionId) => {
+        const nestedItems = flattenedByRevisionId.get(nestedRevisionId);
+        if (nestedItems === undefined) {
+          throw new Error("Nested inventory collection lost its flattened item set.");
+        }
+        return nestedItems;
+      },
+    });
+    const flattened = new Set(flattenedItems);
     const rollups = normalizeInventoryCollectionRollups(
       raw.rollups ?? [],
       flattened,
@@ -1601,6 +1655,16 @@ export class InventoryCatalog {
     return packaging;
   }
 
+  /** List every retained exact package revision for one exact item definition revision. */
+  packagingRevisionsForItemRevision(
+    itemRevisionId: ItemRevisionId
+  ): readonly InventoryPackagingDefinitionRevision[] {
+    return this.packagingRevisions.filter(
+      /** Keep packages bound to this exact item revision. */
+      (packaging) => packaging.itemRevisionId === itemRevisionId
+    );
+  }
+
   /** Return the active heterogeneous composition revision for one stable composition. */
   activeComposition(
     compositionId: InventoryCompositionId
@@ -1797,13 +1861,7 @@ export class InventoryCatalog {
     item: InventoryItemDefinitionRevision,
     axisId: InventoryMeasurementAxisId
   ): InventoryMeasurementAxisDefinition {
-    if (item.primaryAxis.axisId === axisId) return item.primaryAxis;
-    for (const axis of item.independentAxes) {
-      if (axis.axisId === axisId) return axis;
-    }
-    throw new Error(
-      `Item revision '${item.revisionId}' has no measurement axis '${axisId}'.`
-    );
+    return findItemMeasurementAxis(item, axisId);
   }
 }
 
@@ -1913,9 +1971,15 @@ export function inventoryCatalogFromSnapshot(
   return catalog;
 }
 
+/** Exact revision methods needed to compare retained immutable definitions with an explicit complete snapshot. */
+export interface InventoryCatalogRevisionLookup extends Pick<InventoryCatalog,
+  "itemRevision" | "packagingRevision" | "compositionRevision" |
+  "transformationRevision" | "collectionRevision" | "fungibilityRevision"
+> {}
+
 /** Reject a process catalogue that drops or changes an already-retained revision identity. */
 export function assertInventoryCatalogRetainsSnapshot(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogRevisionLookup,
   retained: InventoryCatalogSnapshot
 ): void {
   const retainedCatalog = inventoryCatalogFromSnapshot(retained);
@@ -2016,28 +2080,23 @@ function createInventoryCatalogParts(
   const activeItemRevisionIds = createInventorySparseRecord<ItemRevisionId>();
   const activeItemEntries = Object.entries(input.activeItemRevisionIds);
   for (const [itemId, revisionId] of activeItemEntries) {
-    const item = itemByRevisionId.get(revisionId);
-    if (item === undefined) {
-      throw new Error(
-        `Active item '${itemId}' references unknown revision '${revisionId}'.`
-      );
-    }
-    if (item.itemId !== itemId) {
-      throw new Error(
-        `Active revision '${revisionId}' belongs to a different item.`
-      );
-    }
+    const item = requireInventoryCatalogActiveRevision({
+      family: "item",
+      stableId: itemId,
+      revisionId,
+      revision: itemByRevisionId.get(revisionId),
+      /** Read the stable owner of this exact revision. */
+      stableIdentity: (revision) => revision.itemId,
+    });
     activeItemById.set(itemId, item);
     setInventorySparseRecordValue(activeItemRevisionIds, itemId, revisionId);
   }
   const retainedItemIds = new Set<ItemId>();
   for (const item of itemRevisions) retainedItemIds.add(item.itemId);
   for (const itemId of retainedItemIds) {
-    if (!activeItemById.has(itemId)) {
-      throw new Error(
-        `Inventory item '${itemId}' has no active definition revision.`
-      );
-    }
+    assertInventoryCatalogActiveRevisionPresent({
+      family: "item", stableId: itemId, present: activeItemById.has(itemId),
+    });
   }
 
   const packagingRevisions: InventoryPackagingDefinitionRevision[] = [];
@@ -2087,11 +2146,9 @@ function createInventoryCatalogParts(
     const sourceOwner = compositionBySourcePackagingRevisionId.get(
       composition.sourcePackagingRevisionId
     );
-    if (sourceOwner !== undefined) {
-      throw new Error(
-        `Packaging revision '${composition.sourcePackagingRevisionId}' has more than one heterogeneous composition.`
-      );
-    }
+    assertInventoryCompositionSourceOwnership({
+      composition, retainedRevisionId: sourceOwner?.revisionId,
+    });
     compositionByRevisionId.set(composition.revisionId, composition);
     compositionBySourcePackagingRevisionId.set(
       composition.sourcePackagingRevisionId,
@@ -2113,17 +2170,14 @@ function createInventoryCatalogParts(
   for (const [compositionId, revisionId] of Object.entries(
     input.activeCompositionRevisionIds ?? {}
   )) {
-    const composition = compositionByRevisionId.get(revisionId);
-    if (composition === undefined) {
-      throw new Error(
-        `Active composition '${compositionId}' references unknown revision '${revisionId}'.`
-      );
-    }
-    if (composition.compositionId !== compositionId) {
-      throw new Error(
-        `Active composition revision '${revisionId}' belongs to another composition.`
-      );
-    }
+    const composition = requireInventoryCatalogActiveRevision({
+      family: "composition",
+      stableId: compositionId,
+      revisionId,
+      revision: compositionByRevisionId.get(revisionId),
+      /** Read the stable owner of this exact revision. */
+      stableIdentity: (revision) => revision.compositionId,
+    });
     activeCompositionById.set(compositionId, composition);
     setInventorySparseRecordValue(activeCompositionRevisionIds, compositionId, revisionId);
   }
@@ -2132,11 +2186,9 @@ function createInventoryCatalogParts(
     retainedCompositionIds.add(composition.compositionId);
   }
   for (const compositionId of retainedCompositionIds) {
-    if (!activeCompositionById.has(compositionId)) {
-      throw new Error(
-        `Inventory composition '${compositionId}' has no active definition revision.`
-      );
-    }
+    assertInventoryCatalogActiveRevisionPresent({
+      family: "composition", stableId: compositionId, present: activeCompositionById.has(compositionId),
+    });
   }
 
   const transformationRevisions: InventoryTransformationDefinitionRevision[] =
@@ -2168,17 +2220,14 @@ function createInventoryCatalogParts(
   for (const [transformationId, revisionId] of Object.entries(
     input.activeTransformationRevisionIds ?? {}
   )) {
-    const transformation = transformationByRevisionId.get(revisionId);
-    if (transformation === undefined) {
-      throw new Error(
-        `Active transformation '${transformationId}' references unknown revision '${revisionId}'.`
-      );
-    }
-    if (transformation.transformationId !== transformationId) {
-      throw new Error(
-        `Active transformation revision '${revisionId}' belongs to another transformation.`
-      );
-    }
+    const transformation = requireInventoryCatalogActiveRevision({
+      family: "transformation",
+      stableId: transformationId,
+      revisionId,
+      revision: transformationByRevisionId.get(revisionId),
+      /** Read the stable owner of this exact revision. */
+      stableIdentity: (revision) => revision.transformationId,
+    });
     activeTransformationById.set(transformationId, transformation);
     setInventorySparseRecordValue(activeTransformationRevisionIds, transformationId, revisionId);
   }
@@ -2187,11 +2236,9 @@ function createInventoryCatalogParts(
     retainedTransformationIds.add(transformation.transformationId);
   }
   for (const transformationId of retainedTransformationIds) {
-    if (!activeTransformationById.has(transformationId)) {
-      throw new Error(
-        `Inventory transformation '${transformationId}' has no active definition revision.`
-      );
-    }
+    assertInventoryCatalogActiveRevisionPresent({
+      family: "transformation", stableId: transformationId, present: activeTransformationById.has(transformationId),
+    });
   }
 
   const normalizedCollections = normalizeInventoryCollectionDefinitions(
@@ -2210,17 +2257,14 @@ function createInventoryCatalogParts(
   for (const [collectionId, revisionId] of Object.entries(
     input.activeCollectionRevisionIds ?? {}
   )) {
-    const collection = collectionByRevisionId.get(revisionId);
-    if (collection === undefined) {
-      throw new Error(
-        `Active collection '${collectionId}' references unknown revision '${revisionId}'.`
-      );
-    }
-    if (collection.collectionId !== collectionId) {
-      throw new Error(
-        `Active collection revision '${revisionId}' belongs to another collection.`
-      );
-    }
+    const collection = requireInventoryCatalogActiveRevision({
+      family: "collection",
+      stableId: collectionId,
+      revisionId,
+      revision: collectionByRevisionId.get(revisionId),
+      /** Read the stable owner of this exact revision. */
+      stableIdentity: (revision) => revision.collectionId,
+    });
     activeCollectionById.set(collectionId, collection);
     setInventorySparseRecordValue(activeCollectionRevisionIds, collectionId, revisionId);
   }
@@ -2229,11 +2273,9 @@ function createInventoryCatalogParts(
     retainedCollectionIds.add(collection.collectionId);
   }
   for (const collectionId of retainedCollectionIds) {
-    if (!activeCollectionById.has(collectionId)) {
-      throw new Error(
-        `Inventory collection '${collectionId}' has no active definition revision.`
-      );
-    }
+    assertInventoryCatalogActiveRevisionPresent({
+      family: "collection", stableId: collectionId, present: activeCollectionById.has(collectionId),
+    });
   }
 
   const fungibilityRevisions: InventoryFungibilityPoolDefinitionRevision[] = [];
@@ -2265,28 +2307,23 @@ function createInventoryCatalogParts(
     input.activeFungibilityRevisionIds ?? {}
   );
   for (const [poolId, revisionId] of activePoolEntries) {
-    const pool = fungibilityByRevisionId.get(revisionId);
-    if (pool === undefined) {
-      throw new Error(
-        `Active fungibility pool '${poolId}' references unknown revision '${revisionId}'.`
-      );
-    }
-    if (pool.poolId !== poolId) {
-      throw new Error(
-        `Active fungibility revision '${revisionId}' belongs to another pool.`
-      );
-    }
+    const pool = requireInventoryCatalogActiveRevision({
+      family: "fungibility",
+      stableId: poolId,
+      revisionId,
+      revision: fungibilityByRevisionId.get(revisionId),
+      /** Read the stable owner of this exact revision. */
+      stableIdentity: (revision) => revision.poolId,
+    });
     activeFungibilityById.set(poolId, pool);
     setInventorySparseRecordValue(activeFungibilityRevisionIds, poolId, revisionId);
   }
   const retainedPoolIds = new Set<InventoryFungibilityPoolId>();
   for (const pool of fungibilityRevisions) retainedPoolIds.add(pool.poolId);
   for (const poolId of retainedPoolIds) {
-    if (!activeFungibilityById.has(poolId)) {
-      throw new Error(
-        `Inventory fungibility pool '${poolId}' has no active definition revision.`
-      );
-    }
+    assertInventoryCatalogActiveRevisionPresent({
+      family: "fungibility", stableId: poolId, present: activeFungibilityById.has(poolId),
+    });
   }
 
   return {
@@ -2417,7 +2454,7 @@ function inventoryCatalogDigest(input: InventoryCatalogInput): string {
 }
 
 /** Fingerprint every field whose change would reinterpret one retained item revision. */
-function inventoryItemRevisionDigest(
+export function inventoryItemRevisionDigest(
   item: InventoryItemDefinitionRevision
 ): string {
   return inventorySha256(
@@ -2440,7 +2477,7 @@ function inventoryItemRevisionDigest(
 }
 
 /** Fingerprint every field whose change would reinterpret one retained package revision. */
-function inventoryPackagingRevisionDigest(
+export function inventoryPackagingRevisionDigest(
   packaging: InventoryPackagingDefinitionRevision
 ): string {
   return inventorySha256(
@@ -2463,7 +2500,7 @@ function inventoryPackagingRevisionDigest(
 }
 
 /** Fingerprint every field whose change would reinterpret one composition revision. */
-function inventoryCompositionRevisionDigest(
+export function inventoryCompositionRevisionDigest(
   composition: InventoryCompositionDefinitionRevision
 ): string {
   return inventorySha256(
@@ -2491,7 +2528,7 @@ function inventoryCompositionRevisionDigest(
 }
 
 /** Fingerprint every field whose change would reinterpret one transformation definition revision. */
-function inventoryTransformationRevisionDigest(
+export function inventoryTransformationRevisionDigest(
   definition: InventoryTransformationDefinitionRevision
 ): string {
   /** Turn one exact line into immutable transformation-meaning fingerprint parts. */
@@ -2514,7 +2551,7 @@ function inventoryTransformationRevisionDigest(
 }
 
 /** Fingerprint every field whose change would reinterpret one read-only collection revision. */
-function inventoryCollectionRevisionDigest(
+export function inventoryCollectionRevisionDigest(
   collection: InventoryCollectionDefinitionRevision
 ): string {
   return inventorySha256(
@@ -2549,7 +2586,7 @@ function inventoryCollectionRevisionDigest(
 }
 
 /** Fingerprint every field whose change would reinterpret one retained fungibility revision. */
-function inventoryFungibilityRevisionDigest(
+export function inventoryFungibilityRevisionDigest(
   pool: InventoryFungibilityPoolDefinitionRevision
 ): string {
   return inventorySha256(
@@ -2892,6 +2929,11 @@ export function defineInventoryCatalog(
   return InventoryCatalog.define(input);
 }
 
+/** Fingerprint only the declared append/activation intent using the catalogue's existing revision owners. */
+export function inventoryCatalogExtensionDigest(extension: Omit<ExtendInventoryCatalogInput, "catalog">): string {
+  return inventoryCatalogDigest({ ...extension, itemRevisions: extension.itemRevisions ?? [], activeItemRevisionIds: extension.activeItemRevisionIds ?? {} });
+}
+
 /**
  * Append immutable definitions and optionally move active pointers without mutating the old catalogue.
  * Repeating an identical revision is a no-op; redefining an existing revision identity fails closed.
@@ -2981,6 +3023,346 @@ export function extendInventoryCatalog({
     },
   });
   return extended.digest === catalog.digest ? catalog : extended;
+}
+
+/** Normalize only changed catalogue rows against their exact retained dependency closure. */
+export function normalizeInventoryCatalogAdmission({
+  extension,
+  context,
+}: NormalizeInventoryCatalogAdmissionInput): NormalizedInventoryCatalogAdmission {
+  /** Newly admitted items supply dependencies for every other definition family. */
+  const itemRevisions = inventoryCatalogNewRevisions({
+    retained: context.itemRevisions, appended: extension.itemRevisions ?? [],
+    digest: inventoryItemRevisionDigest, label: "item",
+  }).map(defineInventoryItem);
+  itemRevisions.sort(compareItemRevision);
+  /** Retained and new item definitions available to the existing family normalizers. */
+  const allItemRevisions = [...context.itemRevisions, ...itemRevisions];
+  const itemByRevisionId = inventoryCatalogRevisionsById(allItemRevisions);
+
+  /** New package revisions are normalized against the exact item revision before checking their graph. */
+  const packagingRevisions: InventoryPackagingDefinitionRevision[] = [];
+  for (const raw of inventoryCatalogNewRevisions({
+    retained: context.packagingRevisions, appended: extension.packagingRevisions ?? [],
+    digest: inventoryPackagingRevisionDigest, label: "packaging",
+  })) {
+    const item = itemByRevisionId.get(raw.itemRevisionId);
+    if (item === undefined) {
+      throw new Error(
+        `Packaging revision '${raw.revisionId}' references unknown item revision '${raw.itemRevisionId}'.`
+      );
+    }
+    packagingRevisions.push(defineInventoryPackaging(raw, item));
+  }
+  packagingRevisions.sort(comparePackagingRevision);
+  /** The fetched inner-package closure and all proposed packages share one exact lookup. */
+  const allPackagingRevisions = [...context.packagingRevisions, ...packagingRevisions];
+  const packagingByRevisionId = inventoryCatalogRevisionsById(allPackagingRevisions);
+  validateInnerPackaging(packagingRevisions, packagingByRevisionId);
+
+  /** Normalize new heterogeneous definitions with the existing output and lot-policy owner. */
+  const compositionRevisions: InventoryCompositionDefinitionRevision[] = [];
+  for (const definition of inventoryCatalogNewRevisions({
+    retained: context.compositionRevisions, appended: extension.compositionRevisions ?? [],
+    digest: inventoryCompositionRevisionDigest, label: "composition",
+  })) {
+    // Retained collision rows need not have unrelated dependencies loaded. Supply only this new definition's inputs.
+    const packageIds = new Set<string>([definition.sourcePackagingRevisionId]);
+    const itemIds = new Set<ItemRevisionId>();
+    for (const output of definition.outputs) {
+      itemIds.add(output.itemRevisionId);
+      if (output.amount.kind === InventoryCompositionOutputAmountKind.Package) {
+        packageIds.add(output.amount.packagingRevisionId);
+      }
+    }
+    const packageDependencies: InventoryPackagingDefinitionRevision[] = [];
+    for (const revisionId of packageIds) {
+      const packaging = packagingByRevisionId.get(revisionId);
+      if (packaging === undefined) continue;
+      packageDependencies.push(packaging);
+      itemIds.add(packaging.itemRevisionId);
+    }
+    const itemDependencies: InventoryItemDefinitionRevision[] = [];
+    for (const revisionId of itemIds) {
+      const item = itemByRevisionId.get(revisionId);
+      if (item !== undefined) itemDependencies.push(item);
+    }
+    compositionRevisions.push(defineInventoryComposition({
+      definition, itemRevisions: itemDependencies, packagingRevisions: packageDependencies,
+    }));
+  }
+  compositionRevisions.sort(compareCompositionRevision);
+  /** Retained output paths remain relevant even when their composition is not active. */
+  const compositionBySourcePackagingRevisionId = new Map<string, InventoryCompositionDefinitionRevision>();
+  for (const composition of context.compositionRevisions) {
+    compositionBySourcePackagingRevisionId.set(composition.sourcePackagingRevisionId, composition);
+  }
+  /** Only newly claimed exact source packages are emitted as immutable bindings. */
+  const sourceCompositionRevisionIds = createInventorySparseRecord<InventoryCompositionRevisionId>();
+  for (const composition of compositionRevisions) {
+    const sourceId = composition.sourcePackagingRevisionId;
+    const retainedRevisionId = inventorySparseRecordValue(sourceCompositionRevisionIds, sourceId) ??
+      inventorySparseRecordValue(context.sourceCompositionRevisionIds, sourceId);
+    assertInventoryCompositionSourceOwnership({ composition, retainedRevisionId });
+    if (retainedRevisionId === undefined) {
+      setInventorySparseRecordValue(sourceCompositionRevisionIds, sourceId, composition.revisionId);
+    }
+    compositionBySourcePackagingRevisionId.set(sourceId, composition);
+  }
+  validateCompositionGraph(compositionRevisions, compositionBySourcePackagingRevisionId);
+
+  /** Reusable transformations retain the existing exact line and measurement validation. */
+  const transformationRevisions: InventoryTransformationDefinitionRevision[] = [];
+  for (const definition of inventoryCatalogNewRevisions({
+    retained: context.transformationRevisions, appended: extension.transformationRevisions ?? [],
+    digest: inventoryTransformationRevisionDigest, label: "transformation",
+  })) {
+    transformationRevisions.push(defineInventoryTransformation({ definition, itemRevisions: allItemRevisions }));
+  }
+  transformationRevisions.sort(compareTransformationRevision);
+
+  /** Resolve arbitrary-order new collections together with their retained nested closure. */
+  const rawCollections = inventoryCatalogNewRevisions({
+    retained: context.collectionRevisions, appended: extension.collectionRevisions ?? [],
+    digest: inventoryCollectionRevisionDigest, label: "collection",
+  });
+  const collectionRevisions: InventoryCollectionDefinitionRevision[] = [];
+  if (rawCollections.length > 0) {
+    /** Only nested dependencies reachable from a new collection need normalization. */
+    const collectionsById = inventoryCatalogRevisionsById([...context.collectionRevisions, ...rawCollections]);
+    const collectionDependencies: InventoryCollectionDefinitionRevision[] = [];
+    const pending = [...rawCollections];
+    const visited = new Set<string>();
+    while (pending.length > 0) {
+      const collection = pending.pop();
+      if (collection === undefined || visited.has(collection.revisionId)) continue;
+      visited.add(collection.revisionId);
+      collectionDependencies.push(collection);
+      for (const member of collection.members) {
+        if (member.kind === InventoryCollectionMemberKind.ItemRevision) continue;
+        const nested = collectionsById.get(member.revisionId);
+        // Missing references and actual cycles remain the shared normalizer's decision.
+        if (nested !== undefined) pending.push(nested);
+      }
+    }
+    const normalized = normalizeInventoryCollectionDefinitions(collectionDependencies, allItemRevisions);
+    /** A nested retained collection may be visited, but it is never a new publication row. */
+    const newRevisionIds = new Set<string>();
+    for (const revision of rawCollections) newRevisionIds.add(revision.revisionId);
+    for (const revision of normalized.revisions) {
+      if (newRevisionIds.has(revision.revisionId)) collectionRevisions.push(revision);
+    }
+  }
+
+  /** Fungibility quantities and axis compatibility remain owned by the existing normalizer. */
+  const fungibilityRevisions: InventoryFungibilityPoolDefinitionRevision[] = [];
+  for (const definition of inventoryCatalogNewRevisions({
+    retained: context.fungibilityRevisions, appended: extension.fungibilityRevisions ?? [],
+    digest: inventoryFungibilityRevisionDigest, label: "fungibility",
+  })) {
+    fungibilityRevisions.push(defineInventoryFungibilityPool({ definition, itemRevisions: allItemRevisions }));
+  }
+  fungibilityRevisions.sort(compareFungibilityRevision);
+
+  return {
+    itemRevisions,
+    packagingRevisions,
+    compositionRevisions,
+    transformationRevisions,
+    collectionRevisions,
+    fungibilityRevisions,
+    activeItemRevisionIds: normalizeInventoryCatalogActiveChanges({
+      family: "item", retained: context.activeItemRevisionIds, requested: extension.activeItemRevisionIds ?? {},
+      revisions: itemByRevisionId, appended: itemRevisions,
+      /** An item revision retains its stable item identity. */
+      stableIdentity: (revision) => revision.itemId,
+    }),
+    activeCompositionRevisionIds: normalizeInventoryCatalogActiveChanges({
+      family: "composition", retained: context.activeCompositionRevisionIds, requested: extension.activeCompositionRevisionIds ?? {},
+      revisions: inventoryCatalogRevisionsById([...context.compositionRevisions, ...compositionRevisions]), appended: compositionRevisions,
+      /** A composition revision retains its stable composition identity. */
+      stableIdentity: (revision) => revision.compositionId,
+    }),
+    activeTransformationRevisionIds: normalizeInventoryCatalogActiveChanges({
+      family: "transformation", retained: context.activeTransformationRevisionIds, requested: extension.activeTransformationRevisionIds ?? {},
+      revisions: inventoryCatalogRevisionsById([...context.transformationRevisions, ...transformationRevisions]), appended: transformationRevisions,
+      /** A transformation revision retains its stable transformation identity. */
+      stableIdentity: (revision) => revision.transformationId,
+    }),
+    activeCollectionRevisionIds: normalizeInventoryCatalogActiveChanges({
+      family: "collection", retained: context.activeCollectionRevisionIds, requested: extension.activeCollectionRevisionIds ?? {},
+      revisions: inventoryCatalogRevisionsById([...context.collectionRevisions, ...collectionRevisions]), appended: collectionRevisions,
+      /** A collection revision retains its stable collection identity. */
+      stableIdentity: (revision) => revision.collectionId,
+    }),
+    activeFungibilityRevisionIds: normalizeInventoryCatalogActiveChanges({
+      family: "fungibility", retained: context.activeFungibilityRevisionIds, requested: extension.activeFungibilityRevisionIds ?? {},
+      revisions: inventoryCatalogRevisionsById([...context.fungibilityRevisions, ...fungibilityRevisions]), appended: fungibilityRevisions,
+      /** A fungibility revision retains its stable pool identity. */
+      stableIdentity: (revision) => revision.poolId,
+    }),
+    sourceCompositionRevisionIds,
+  };
+}
+
+/** Shared immutable identity present on all six catalogue definition families. */
+interface InventoryCatalogRevisionIdentity {
+  /** Exact revision identity within its definition family. */
+  readonly revisionId: string;
+}
+
+/** Existing immutable merge inputs restricted to the fetched portion of one family. */
+interface InventoryCatalogNewRevisionsInput<T extends InventoryCatalogRevisionIdentity> {
+  /** Accepted retained collision candidates and dependencies from this family. */
+  readonly retained: readonly T[];
+  /** Original supplied revisions, including possible identical repeats. */
+  readonly appended: readonly T[];
+  /** Existing complete definition fingerprint for this family. */
+  readonly digest: (revision: T) => string;
+  /** Existing family name used for immutable redefinition errors. */
+  readonly label: string;
+}
+
+/** Reuse immutable merge semantics, then remove the already-retained context from the publication result. */
+function inventoryCatalogNewRevisions<T extends InventoryCatalogRevisionIdentity>({
+  retained, appended, digest, label,
+}: InventoryCatalogNewRevisionsInput<T>): readonly T[] {
+  const merged = mergeInventoryCatalogRevisionFamily(
+    retained, appended,
+    /** Every definition family's immutable key is its revision identity. */
+    (revision) => revision.revisionId,
+    digest, label
+  );
+  /** Retained closure rows participate in validation without becoming writes. */
+  const retainedIds = new Set<string>();
+  for (const revision of retained) retainedIds.add(revision.revisionId);
+  const revisions: T[] = [];
+  for (const revision of merged) {
+    if (!retainedIds.has(revision.revisionId)) revisions.push(revision);
+  }
+  return revisions;
+}
+
+/** Index one already-deduplicated fetched family and its normalized additions by exact revision identity. */
+function inventoryCatalogRevisionsById<T extends InventoryCatalogRevisionIdentity>(
+  revisions: readonly T[]
+): ReadonlyMap<string, T> {
+  const byId = new Map<string, T>();
+  for (const revision of revisions) byId.set(revision.revisionId, revision);
+  return byId;
+}
+
+/** Definition families whose stable identities require active revision pointers. */
+type InventoryCatalogActiveFamily = "item" | "composition" | "transformation" | "collection" | "fungibility";
+
+/** One explicit active-pointer target checked against its exact retained or newly admitted definition. */
+interface InventoryCatalogActiveRevisionInput<T extends InventoryCatalogRevisionIdentity> {
+  /** Definition family owning this active pointer. */
+  readonly family: InventoryCatalogActiveFamily;
+  /** Stable identity being activated. */
+  readonly stableId: string;
+  /** Exact requested target revision. */
+  readonly revisionId: string;
+  /** Definition found under that exact revision identity, or absence. */
+  readonly revision: T | undefined;
+  /** Read the stable identity owned by this family's definition. */
+  readonly stableIdentity: (revision: T) => string;
+}
+
+/** Require an existing exact target owned by the active pointer's stable identity. */
+function requireInventoryCatalogActiveRevision<T extends InventoryCatalogRevisionIdentity>({
+  family, stableId, revisionId, revision, stableIdentity,
+}: InventoryCatalogActiveRevisionInput<T>): T {
+  const label = family === "fungibility" ? "fungibility pool" : family;
+  if (revision === undefined) {
+    throw new Error(`Active ${label} '${stableId}' references unknown revision '${revisionId}'.`);
+  }
+  if (stableIdentity(revision) !== stableId) {
+    if (family === "item") {
+      throw new Error(`Active revision '${revisionId}' belongs to a different item.`);
+    }
+    const owner = family === "fungibility" ? "pool" : family;
+    throw new Error(`Active ${family} revision '${revisionId}' belongs to another ${owner}.`);
+  }
+  return revision;
+}
+
+/** Whether a stable identity has its mandatory current or explicitly requested active pointer. */
+interface InventoryCatalogActiveRevisionPresenceInput {
+  /** Definition family requiring an active pointer. */
+  readonly family: InventoryCatalogActiveFamily;
+  /** Stable identity whose revisions are being admitted. */
+  readonly stableId: string;
+  /** Whether retained truth or the explicit declaration supplies an active pointer. */
+  readonly present: boolean;
+}
+
+/** Preserve the catalogue rule that a new stable identity needs an explicit active revision. */
+function assertInventoryCatalogActiveRevisionPresent({
+  family, stableId, present,
+}: InventoryCatalogActiveRevisionPresenceInput): void {
+  if (present) return;
+  const label = family === "fungibility" ? "fungibility pool" : family;
+  throw new Error(`Inventory ${label} '${stableId}' has no active definition revision.`);
+}
+
+/** Scoped active-pointer inputs over accepted retained pointers and exact definition lookup. */
+interface InventoryCatalogActiveChangesInput<T extends InventoryCatalogRevisionIdentity> {
+  /** Definition family owning these pointers. */
+  readonly family: InventoryCatalogActiveFamily;
+  /** Current pointers for the touched stable identities. */
+  readonly retained: Readonly<Record<string, string>>;
+  /** Explicit activation intent; omitted stable identities retain their current pointer. */
+  readonly requested: Readonly<Record<string, string>>;
+  /** Exact requested targets and newly admitted revisions. */
+  readonly revisions: ReadonlyMap<string, T>;
+  /** Only newly admitted revisions, whose stable identities must have active pointers. */
+  readonly appended: readonly T[];
+  /** Read the stable identity owned by this family's definition. */
+  readonly stableIdentity: (revision: T) => string;
+}
+
+/** Validate explicit activations and required pointers while emitting only actual pointer changes. */
+function normalizeInventoryCatalogActiveChanges<T extends InventoryCatalogRevisionIdentity>({
+  family, retained, requested, revisions, appended, stableIdentity,
+}: InventoryCatalogActiveChangesInput<T>): Readonly<Record<string, string>> {
+  const changed = createInventorySparseRecord<string>();
+  for (const [stableId, revisionId] of Object.entries(requested)) {
+    requireInventoryCatalogActiveRevision({
+      family, stableId, revisionId, revision: revisions.get(revisionId), stableIdentity,
+    });
+    if (inventorySparseRecordValue(retained, stableId) !== revisionId) {
+      setInventorySparseRecordValue(changed, stableId, revisionId);
+    }
+  }
+  for (const revision of appended) {
+    const stableId = stableIdentity(revision);
+    assertInventoryCatalogActiveRevisionPresent({
+      family, stableId,
+      present: inventorySparseRecordValue(requested, stableId) !== undefined ||
+        inventorySparseRecordValue(retained, stableId) !== undefined,
+    });
+  }
+  return changed;
+}
+
+/** One new composition's immutable exact source-package ownership. */
+interface InventoryCompositionSourceOwnershipInput {
+  /** Composition claiming an exact source package. */
+  readonly composition: InventoryCompositionDefinitionRevision;
+  /** Already accepted revision owning that source package, regardless of active pointers. */
+  readonly retainedRevisionId: InventoryCompositionRevisionId | undefined;
+}
+
+/** A source package can retain only one composition revision across its complete history. */
+function assertInventoryCompositionSourceOwnership({
+  composition, retainedRevisionId,
+}: InventoryCompositionSourceOwnershipInput): void {
+  if (retainedRevisionId !== undefined && retainedRevisionId !== composition.revisionId) {
+    throw new Error(
+      `Packaging revision '${composition.sourcePackagingRevisionId}' has more than one heterogeneous composition.`
+    );
+  }
 }
 
 /** Merge one immutable revision family while proving repeated identities retain identical meaning. */
@@ -3192,7 +3574,7 @@ function assertMeasurementAxis(
 }
 
 /** Return one exact item measurement axis or fail closed. */
-function findItemMeasurementAxis(
+export function findItemMeasurementAxis(
   item: InventoryItemDefinitionRevision,
   axisId: InventoryMeasurementAxisId
 ): InventoryMeasurementAxisDefinition {
@@ -3265,7 +3647,7 @@ function compareTransformationLine(
 }
 
 /** Sort transformation revisions by stable transformation then exact revision identity. */
-function compareTransformationRevision(
+export function compareTransformationRevision(
   left: InventoryTransformationDefinitionRevision,
   right: InventoryTransformationDefinitionRevision
 ): number {

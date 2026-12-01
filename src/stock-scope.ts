@@ -1,7 +1,7 @@
 import { assertInventoryEpochMilliseconds } from "./events.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import { inventoryLotIdentity, inventorySerialIdentity, type InventoryStockPosition, type InventoryStockPositionKey } from "./model.js";
-import type { InventoryProjectionState } from "./projection.js";
+import type { InventoryProjectedLotDefinition, InventoryProjectionState } from "./projection.js";
 import type { InventoryReservation, InventoryReservationAllocation } from "./reservations.js";
 import { inventorySparseRecordValue } from "./sparse-record.js";
 import { inventoryLotAndPlacementUseBy } from "./usability.js";
@@ -62,6 +62,10 @@ interface StockPoolPlacementPath {
 export function inventoryStockPoolRowReader(
   metadata: Pick<InventoryProjectionState, "lots" | "placementNodes" | "placementNodeIdByEmbodiedSerialIdentity">,
   parentNodeId: (nodeId: string) => string | undefined,
+  /** Optional indexed lot reader captured under the same published head as these positions. */
+  lotByIdentity: (identity: string) => InventoryProjectedLotDefinition | undefined =
+    /** Canonical readers resolve the lot directly from their captured metadata. */
+    (identity) => inventorySparseRecordValue(metadata.lots, identity),
 ): (position: InventoryStockPosition, layerStartedAtEpochMs: number | undefined) => InventoryScopedStockPosition {
   /** Capture each related direct edge and its inherited cutoff once per read. */
   const byNode = new Map<string, StockPoolPlacementPath>();
@@ -102,7 +106,7 @@ export function inventoryStockPoolRowReader(
     }
     const lotExpires = lotId === undefined
       ? undefined
-      : inventorySparseRecordValue(metadata.lots, inventoryLotIdentity(itemId, lotId))?.definition.expiresAtEpochMs;
+      : lotByIdentity(inventoryLotIdentity(itemId, lotId))?.definition.expiresAtEpochMs;
     const effectiveUseByEpochMs = inventoryLotAndPlacementUseBy(lotExpires, placement?.useByEpochMs);
     const serialId = position.key.serialId;
     const embodiedNodeId = serialId === undefined ? undefined : inventorySparseRecordValue(

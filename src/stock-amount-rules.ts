@@ -1,8 +1,8 @@
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { InventoryAmountKind, type InventoryAmount } from "./amounts.js";
 import {
   InventoryCompositionOutputAmountKind,
   InventoryMeasurementRequirement,
-  type InventoryCatalog,
   type InventoryCompositionOutputDefinition,
   type InventoryItemDefinitionRevision,
   type InventoryPackagingDefinitionRevision,
@@ -81,7 +81,7 @@ export function assertInventoryAmountKind(amount: InventoryAmount): void {
 
 /** Resolve the item revision selected by a package, explicit revision, or active catalogue. */
 export function findCommandItem(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   position: InventoryStockPositionInput,
   amount: InventoryAmount,
   explicitItemRevisionId: string | undefined,

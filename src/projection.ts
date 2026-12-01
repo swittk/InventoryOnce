@@ -1,3 +1,4 @@
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { inventoryEventWhereaboutsMembership } from "./whereabouts-membership.js";
 import { candidateSubtreePositionIds } from "./stock-scope.js";
 import {
@@ -19,7 +20,7 @@ import {
   updateInventorySortedIdentitySet,
 } from "./sparse-record.js";
 import { inventoryMetadataFingerprint } from "./canonical.js";
-import type { InventoryCatalog } from "./catalog.js";
+
 import {
   InventoryEventKind,
   commitInventoryEvent,
@@ -175,7 +176,7 @@ export interface InventoryProjectionState {
 /** Inputs for applying/replaying one committed event. */
 export interface ApplyInventoryCommittedEventInput {
   /** Frozen catalogue needed to validate every event reference. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Current projection before this event. */
   readonly state: InventoryProjectionState;
   /** Event with durable record time/order already assigned. */
@@ -197,7 +198,7 @@ export interface ApplyInventoryCommittedEventResult {
 /** Inputs for replaying a whole event stream. */
 export interface ProjectInventoryEventsInput {
   /** Frozen catalogue used by every event. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Events in any order; projection sorts by durable sequence. */
   readonly events: readonly InventoryCommittedEvent[];
   /** Explicit negative-stock rule. */
@@ -244,7 +245,7 @@ export function applyInventoryCommittedEvent(
 /** Inputs for appending a committed event batch to one already published projection. */
 export interface ApplyInventoryCommittedEventsInput {
   /** Frozen catalogue validating every appended event. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Existing immutable projection; never modified by this operation. */
   readonly state: InventoryProjectionState;
   /** Ordered or unordered committed events, including exact idempotent replays. */
@@ -843,64 +844,17 @@ function applyInventoryCommittedEventInternal(
     }
     for (const definition of normalizedEvent.lotDefinitions ?? []) {
       const identity = inventoryLotIdentity(definition.itemId, definition.lotId);
-      const rootEventId = correctedRootEventId ?? normalizedEvent.eventId;
-      const existingRootEventId = lotRootEventIdByIdentity[identity];
-      const current = lots[identity];
-      if (existingRootEventId === undefined) {
-        setInventorySparseRecordValue(
-          lotRootEventIdByIdentity,
-          identity,
-          rootEventId
-        );
-        setInventorySparseRecordValue(lots, identity, {
-          definition,
-          rootEventId,
-          assertedByEventId: normalizedEvent.eventId,
-        });
-        recordIndexedIdentityMutation(
-          lotIndexMutations,
-          definition.itemId,
-          identity,
-          true
-        );
-        continue;
-      }
-      const sameDefinition =
-        current !== undefined &&
-        inventoryLotDefinitionFingerprint(current.definition) ===
-          inventoryLotDefinitionFingerprint(definition);
-      if (correctedRootEventId === undefined) {
-        if (current === undefined) {
-          throw new Error(
-            `Inventory lot ${identity} was removed by correction; correct its retained root to restore it.`
-          );
-        }
-        if (!sameDefinition) {
-          throw new Error(
-            `Inventory lot ${identity} already has different metadata; correct retained root '${existingRootEventId}'.`
-          );
-        }
-        continue;
-      }
-      if (existingRootEventId !== correctedRootEventId) {
-        if (!sameDefinition) {
-          throw new Error(
-            `Inventory lot ${identity} belongs to retained root '${existingRootEventId}', not '${correctedRootEventId}'.`
-          );
-        }
-        continue;
-      }
-      setInventorySparseRecordValue(lots, identity, {
-        definition,
-        rootEventId: existingRootEventId,
-        assertedByEventId: normalizedEvent.eventId,
+      const current = inventorySparseRecordValue(lots, identity);
+      const projected = applyInventoryLotDefinitionAssertion({
+        definition, eventId: normalizedEvent.eventId,
+        ...(current === undefined ? {} : { current }),
+        ...(lotRootEventIdByIdentity[identity] === undefined ? {} : { retainedRootEventId: lotRootEventIdByIdentity[identity] }),
+        ...(correctedRootEventId === undefined ? {} : { correctedRootEventId }),
       });
-      recordIndexedIdentityMutation(
-        lotIndexMutations,
-        definition.itemId,
-        identity,
-        true
-      );
+      if (projected === current) continue;
+      setInventorySparseRecordValue(lotRootEventIdByIdentity, identity, projected.rootEventId);
+      setInventorySparseRecordValue(lots, identity, projected);
+      recordIndexedIdentityMutation(lotIndexMutations, definition.itemId, identity, true);
     }
     applyIndexedIdentityMutations(lotIdentitiesByItemId, lotIndexMutations);
   }
@@ -1719,6 +1673,49 @@ function inventoryPlacementNodeDefinitionFingerprint(
     definition.useByEpochMs ?? null,
     inventoryMetadataFingerprint(definition.metadata),
   ]);
+}
+
+
+/** Inputs for the shared immutable lot-assertion owner. */
+export interface ApplyInventoryLotDefinitionAssertionInput {
+  /** Validated maker/batch definition carried by the event. */
+  readonly definition: InventoryLotDefinition;
+  /** Immutable event making this assertion. */
+  readonly eventId: string;
+  /** Current retained definition, absent after an authorized removal. */
+  readonly current?: InventoryProjectedLotDefinition;
+  /** Original metadata owner, retained even when the current definition is removed. */
+  readonly retainedRootEventId?: string;
+  /** Retained root explicitly being corrected; ordinary receipts omit it. */
+  readonly correctedRootEventId?: string;
+}
+
+/** Apply the same lot ownership and equality rules for canonical and indexed publication. */
+export function applyInventoryLotDefinitionAssertion({
+  definition, eventId, current, retainedRootEventId, correctedRootEventId,
+}: ApplyInventoryLotDefinitionAssertionInput): InventoryProjectedLotDefinition {
+  const identity = inventoryLotIdentity(definition.itemId, definition.lotId);
+  if (retainedRootEventId === undefined) {
+    return { definition, rootEventId: correctedRootEventId ?? eventId, assertedByEventId: eventId };
+  }
+  const sameDefinition = current !== undefined &&
+    inventoryLotDefinitionFingerprint(current.definition) === inventoryLotDefinitionFingerprint(definition);
+  if (correctedRootEventId === undefined) {
+    if (current === undefined) {
+      throw new Error(`Inventory lot ${identity} was removed by correction; correct its retained root to restore it.`);
+    }
+    if (!sameDefinition) {
+      throw new Error(`Inventory lot ${identity} already has different metadata; correct retained root '${retainedRootEventId}'.`);
+    }
+    return current;
+  }
+  if (retainedRootEventId !== correctedRootEventId) {
+    if (current === undefined || !sameDefinition) {
+      throw new Error(`Inventory lot ${identity} belongs to retained root '${retainedRootEventId}', not '${correctedRootEventId}'.`);
+    }
+    return current;
+  }
+  return { definition, rootEventId: retainedRootEventId, assertedByEventId: eventId };
 }
 
 /** Stable current-lot comparison including JSON-safe metadata. */

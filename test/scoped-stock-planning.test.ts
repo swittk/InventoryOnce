@@ -31,6 +31,7 @@ import {
   createInMemoryInventoryDurableStorage,
   readInventoryScopedStockAvailability,
   type InventoryDurableStorage,
+  type InventoryKeyedCatalogStorageCapability,
   type InventorySegmentedStockEventCommitCapability,
   type InventorySegmentedStockPlanningCapability,
 } from "../src/storage-api.js";
@@ -5155,9 +5156,12 @@ describe("indexed stock planning and availability", () => {
     /** Expose the native event commit through a typed adapter without optional planning reads. */
     const commitOnly = (
       storage: ReturnType<typeof createInMemoryInventoryDurableStorage>
-    ): InventoryDurableStorage & InventorySegmentedStockEventCommitCapability => ({
+    ): InventoryDurableStorage & InventorySegmentedStockEventCommitCapability & InventoryKeyedCatalogStorageCapability => ({
       ...canonicalForwardingStorage(storage),
       commitSegmentedStockEvent: (input) => storage.commitSegmentedStockEvent(input),
+      readSegmentedStockHead: () => storage.readSegmentedStockHead(),
+      readInventoryCatalogRecords: (input) => storage.readInventoryCatalogRecords(input),
+      queryInventoryCatalogRecords: (input) => storage.queryInventoryCatalogRecords(input),
     });
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(commitOnly(storage));
@@ -5486,11 +5490,11 @@ describe("indexed stock planning and availability", () => {
     expect(committed).toBeDefined();
     expect(replay).toEqual({ ...committed, replayed: true });
     expect(storage.readSegmentedStockHead().worldRevision).toBe(before.worldRevision + 2);
-    await expect(inventory.stock.issueManyByPolicy({ ...command, operationId: "new-stale-catalogue-command" }))
-      .rejects.toThrow("publish the retained inventory catalogue first");
+    await expect(inventory.stock.issueManyByPolicy({ ...command, operationId: "new-command-after-earlier-stock-was-issued" }))
+      .rejects.toThrow("Inventory policy has insufficient eligible stock");
   });
 
-  it("replays an exact serialized transfer that wins the canonical planning race", async () => {
+  it("replays an exact serialized transfer that wins the native planning race", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage, undefined, undefined, InventoryDeficitPolicy.Record);
     const from = loosePosition("store", { serialId: "race-serial" });
@@ -5502,7 +5506,7 @@ describe("indexed stock planning and availability", () => {
     const readOperation = storage.readOperation.bind(storage);
     const lookup = vi.spyOn(storage, "readOperation");
     let committed: Awaited<ReturnType<typeof inventory.stock.transfer>> | undefined;
-    lookup.mockImplementationOnce(readOperation).mockImplementationOnce(async (operationId) => {
+    lookup.mockImplementationOnce(async (operationId) => {
       expect(operationId).toBe(command.operationId);
       const prior = await readOperation(operationId);
       committed = await inventory.stock.transfer(command);

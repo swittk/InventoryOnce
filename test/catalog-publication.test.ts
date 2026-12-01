@@ -48,7 +48,7 @@ describe("append-only retained catalogue publication", () => {
     const replayed = await inventory.catalog.publish(command);
 
     expect(published.event.kind).toBe(InventoryEventKind.CatalogPublication);
-    expect(published.event.catalogDigest).toBe(catalog.digest);
+    expect(published.event.catalogDigest).toBe((await inventory.read.world()).catalogCommitment);
     expect(replayed.replayed).toBe(true);
     expect((await inventory.read.world()).catalog).toMatchObject({
       digest: catalog.digest,
@@ -146,7 +146,7 @@ describe("append-only retained catalogue publication", () => {
         to: loosePosition("store", { lotId: "UNPUBLISHED-LOT" }),
         amount: packageAmount(1, "item-a-box-30-v1"),
       })
-    ).rejects.toThrow("publish the retained inventory catalogue first");
+    ).rejects.toThrow("Unknown inventory packaging revision 'item-a-box-30-v1'");
     expect(
       await storage.readOperation("receive-before-catalog-publication")
     ).toBeUndefined();
@@ -171,10 +171,9 @@ describe("append-only retained catalogue publication", () => {
       occurredAtEpochMs: time1,
       reason: "Supplier changed the exact box definition.",
     });
-    expect(extensionPublication.event.catalogDigest).toBe(
-      extendedCatalog.digest
-    );
     const worldAfterPublication = await extendedInventory.read.world();
+    expect(extensionPublication.event.catalogDigest).toBe(worldAfterPublication.catalogCommitment);
+    expect(worldAfterPublication.catalog.digest).toBe(extendedCatalog.digest);
     expect(
       worldAfterPublication.catalog.itemRevisions.map(
         /** Return retained revision identities to prove old definitions remain available. */
@@ -213,13 +212,11 @@ describe("append-only retained catalogue publication", () => {
     );
     expect(rebuilt.positions).toEqual(finalWorld.projection.positions);
     expect(
-      rebuilt.events["inventory:event:publish-before-extension"]
-        ?.catalogSnapshot
-    ).toMatchObject({ digest: baseCatalog.digest });
+      rebuilt.events["inventory:event:publish-before-extension"]?.catalogDelta
+    ).toEqual(finalWorld.projection.events["inventory:event:publish-before-extension"]?.catalogDelta);
     expect(
-      rebuilt.events["inventory:event:publish-extended-catalog"]
-        ?.catalogSnapshot
-    ).toMatchObject({ digest: extendedCatalog.digest });
+      rebuilt.events["inventory:event:publish-extended-catalog"]?.catalogDelta
+    ).toMatchObject({ catalogRoot: worldAfterPublication.catalogCommitment });
   });
 
   it("publishes newer fungibility revisions explicitly without reinterpreting retained pools", async () => {
