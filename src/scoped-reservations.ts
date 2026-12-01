@@ -76,10 +76,10 @@ export interface CommitInventoryReservationOperationInput {
 }
 
 /** Native readers required to capture real stock, claim and metadata dependencies. */
-type InventoryReservationDependencyStorage = InventoryDurableStorage & InventorySegmentedReservationStorageCapability & InventorySegmentedMetadataStorageCapability;
+export type InventoryReservationDependencyStorage = InventoryDurableStorage & InventorySegmentedReservationStorageCapability & InventorySegmentedMetadataStorageCapability;
 
 /** A coherent complete selected claim component and its exact physical evidence. */
-interface InventoryReservationDependencies {
+export interface InventoryReservationDependencies {
   /** Current selected rows plus latest eligible operations at both authority cuts. */
   readonly book: InventoryReservationBook;
   /** Exact signed rows used by both feasibility and policy binding. */
@@ -234,7 +234,7 @@ function sameReservationHead(first: InventorySegmentedStockHead, second: Invento
 }
 
 /** Capture the exact claim cuts and complete signed pools used by one dependency closure. */
-interface ReadInventoryReservationDependenciesInput {
+export interface ReadInventoryReservationDependenciesInput {
   /** Native indexed readers sharing one accepted publication fence. */
   readonly storage: InventoryReservationDependencyStorage;
   /** Extensible keyed catalogue context bound to that fence. */
@@ -253,12 +253,16 @@ interface ReadInventoryReservationDependenciesInput {
   readonly needsStock: boolean;
   /** Explicit global reports seed every active operation before following their physical dependencies. */
   readonly activeOperations?: readonly InventoryReservationOperation[];
-  /** Physical scopes explicitly requested by a report in addition to active claim dependencies. */
+  /** Complete physical scopes required by a command or report in addition to active claim dependencies. */
   readonly additionalScopes?: readonly InventoryReservationPoolScope[];
+  /** Exact pre-event resources whose competing claims remain relevant after physical depletion. */
+  readonly initialPositions?: readonly InventoryStockPositionKey[];
+  /** Current or prospective paths of physical resources whose affected claims must be captured together. */
+  readonly initialQueries?: readonly InventoryReservationPositionQuery[];
 }
 
 /** One complete signed pool selector waiting to be read once. */
-interface InventoryReservationPoolScope {
+export interface InventoryReservationPoolScope {
   /** Exact retained revision whose signed stock is needed. */
   readonly itemRevisionId: string;
   /** Spatial/whereabouts scope with lot, package and ownership restrictions removed. */
@@ -266,7 +270,7 @@ interface InventoryReservationPoolScope {
 }
 
 /** Follow active claim/stock competition to closure without making a partial world. */
-async function readInventoryReservationDependencies(input: ReadInventoryReservationDependenciesInput): Promise<InventoryReservationDependencies> {
+export async function readInventoryReservationDependencies(input: ReadInventoryReservationDependenciesInput): Promise<InventoryReservationDependencies> {
   const { storage } = input;
   const book = emptyInventoryReservationBook();
   /** Each exact current row is read once even when many physical dependencies reach it. */
@@ -309,8 +313,8 @@ async function readInventoryReservationDependencies(input: ReadInventoryReservat
   /** Add one new physical or negative-pool dependency for batched indexed claim discovery. */
   function addQuery(query: InventoryReservationPositionQuery): void {
     const identity = query.deficitPool
-      ? JSON.stringify(["pool", query.position.itemRevisionId, query.position.placementNodeId])
-      : inventoryStockPositionIdentity(query.position);
+      ? JSON.stringify(["pool", query.position.itemRevisionId, query.position.placementNodeId, query.ancestry])
+      : JSON.stringify(["position", inventoryStockPositionIdentity(query.position), query.ancestry]);
     if (!queried.has(identity)) frontier.set(identity, query);
   }
   /** Capture expiry for an empty exact allocation from its actual lot and ancestors. */
@@ -362,17 +366,18 @@ async function readInventoryReservationDependencies(input: ReadInventoryReservat
       await addScope(claim.selector, claim.itemRevisionId);
       return;
     }
-    for (const allocation of claim.allocations) {
-      const position = allocation.position;
-      await capturePosition(position);
-      await addScope({ itemId: position.itemId, itemRevisionIds: [position.itemRevisionId],
-        ...(position.placementNodeId === undefined
-          ? { placement: { kind: InventoryOptionalIdentityConstraintKind.Absent },
-              whereabouts: position.whereaboutsId === undefined ? { kind: InventoryOptionalIdentityConstraintKind.Absent } : { kind: InventoryOptionalIdentityConstraintKind.Allowed, valueIds: [position.whereaboutsId] },
-              ...(position.whereaboutsState === undefined ? {} : { whereaboutsStates: [position.whereaboutsState] }) }
-          : { placementNodeIds: [position.placementNodeId] }),
-      }, claim.itemRevisionId);
-    }
+    for (const allocation of claim.allocations) await addPositionScope(allocation.position);
+  }
+  /** Keep each selected resource and its complete direct signed-stock backing pool. */
+  async function addPositionScope(position: InventoryStockPositionKey): Promise<void> {
+    await capturePosition(position);
+    await addScope({ itemId: position.itemId, itemRevisionIds: [position.itemRevisionId],
+      ...(position.placementNodeId === undefined
+        ? { placement: { kind: InventoryOptionalIdentityConstraintKind.Absent },
+            whereabouts: position.whereaboutsId === undefined ? { kind: InventoryOptionalIdentityConstraintKind.Absent } : { kind: InventoryOptionalIdentityConstraintKind.Allowed, valueIds: [position.whereaboutsId] },
+            ...(position.whereaboutsState === undefined ? {} : { whereaboutsStates: [position.whereaboutsState] }) }
+        : { placementNodeIds: [position.placementNodeId] }),
+    }, position.itemRevisionId);
   }
   /** Preserve current terminal rows and operation evidence before historical reconstruction. */
   function retainState(state: InventorySegmentedReservationState): void {
@@ -398,6 +403,11 @@ async function readInventoryReservationDependencies(input: ReadInventoryReservat
   }
 
   retainState(input.state);
+  if (input.needsStock) for (const position of input.initialPositions ?? []) await addPositionScope(position);
+  if (input.needsStock) for (const query of input.initialQueries ?? []) {
+    await addPositionScope(query.position);
+    addQuery(query);
+  }
   if (input.state.reservation !== undefined) await addClaimScope(input.state.reservation);
   if (input.selector !== undefined && input.itemRevisionId !== undefined) await addScope(input.selector, input.itemRevisionId);
   for (const scope of input.additionalScopes ?? []) await addScope(scope.selector, scope.itemRevisionId);
