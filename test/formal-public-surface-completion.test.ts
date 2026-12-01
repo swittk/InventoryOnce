@@ -12,6 +12,8 @@ import {
   inventoryMeasuredAmountFromVector,
   inventoryMeasurement,
   inventoryMeasurementVector,
+  inventoryPositionEffectiveUseByEpochMs,
+  inventoryPositionIsExpiredAt,
   parseQuantity,
   readPublishedInventorySnapshot,
   stockAmount,
@@ -39,6 +41,9 @@ import {
   createInventoryCountReconciliationPlan,
   createInventoryIssueManyEvent,
   createInventoryPlacementEvent,
+  createInventoryLotMetadataEvent,
+  inventoryPlacementNodesChildrenFirst,
+  inventoryPlacementNodesChildrenFirstFromParents,
   createInventoryReservation,
   createInventoryScrapManyEvent,
   createInventoryTransferManyEvent,
@@ -356,6 +361,88 @@ describe("remaining public implementation surfaces", () => {
     }
     expect(balances.sort()).toEqual([["room", 1], ["store", 46]]);
     expect(projection.lastRecordSequence).toBe(events.length);
+  });
+
+  it("retains zero-stock lot metadata and the earliest inclusive position expiry", () => {
+    const catalog = createTabletCatalog();
+    const common = { catalog, occurredAtEpochMs: time0 };
+    const laterLot = createInventoryLotMetadataEvent({
+      ...common, operationId: "surface-later-lot", itemId: "item-a", lotId: "later",
+      lot: { expiresAtEpochMs: time3 },
+    });
+    const earlierLot = createInventoryLotMetadataEvent({
+      ...common, operationId: "surface-earlier-lot", itemId: "item-a", lotId: "earlier",
+      lot: { expiresAtEpochMs: time0 + 1 },
+    });
+    expect(laterLot.kind).toBe(InventoryEventKind.LotMetadata);
+    expect(laterLot.stockEffects).toEqual([]);
+    expect(laterLot.lotDefinitions).toEqual([
+      { itemId: "item-a", lotId: "later", expiresAtEpochMs: time3 },
+    ]);
+    const placement = createInventoryPlacementEvent({
+      ...common, operationId: "surface-expiry-parent", nodeId: "carrier", toParentNodeId: "room",
+      node: { useByEpochMs: time2 }, parent: { useByEpochMs: time1 },
+    });
+    const laterReceipt = createInventoryReceiptEvent({
+      ...common, operationId: "surface-later-receipt",
+      to: loosePosition("carrier", { lotId: "later" }), amount: stockAmount("1", "piece"),
+    });
+    const earlierReceipt = createInventoryReceiptEvent({
+      ...common, operationId: "surface-earlier-receipt",
+      to: loosePosition("carrier", { lotId: "earlier" }), amount: stockAmount("1", "piece"),
+    });
+    /** Rebuild a real retained projection; metadata assertions contribute no physical stock. */
+    const events = [laterLot, earlierLot, placement, laterReceipt, earlierReceipt];
+    const projection = projectInventoryEvents({
+      catalog, deficitPolicy: InventoryDeficitPolicy.Reject,
+      events: events.map((event, index) => commitInventoryEvent(event, time3, index + 1)),
+    });
+    const laterPosition = laterReceipt.stockEffects[0]?.position;
+    const earlierPosition = earlierReceipt.stockEffects[0]?.position;
+    if (laterPosition === undefined || earlierPosition === undefined) throw new Error("Expiry fixture lost its receipt positions.");
+    const before = structuredClone(projection);
+    expect(inventoryPositionEffectiveUseByEpochMs(projection, laterPosition)).toBe(time1);
+    expect(inventoryPositionEffectiveUseByEpochMs(projection, earlierPosition)).toBe(time0 + 1);
+    expect(inventoryPositionIsExpiredAt(projection, laterPosition, time1 - 1)).toBe(false);
+    expect(inventoryPositionIsExpiredAt(projection, laterPosition, time1)).toBe(true);
+    expect(inventoryPositionIsExpiredAt(projection, earlierPosition, time0 + 1)).toBe(true);
+    expect(Object.values(projection.positions).map((position) => position.measurements.primary.quantity.amountMinor).sort()).toEqual([1, 1]);
+    expect(projection).toEqual(before);
+  });
+
+  it("orders selected nodes child-first through canonical and exact-parent readers", () => {
+    const catalog = createTabletCatalog();
+    const common = { catalog, occurredAtEpochMs: time0 };
+    const events = [
+      createInventoryPlacementEvent({ ...common, operationId: "surface-order-child",
+        nodeId: "child", toParentNodeId: "parent", node: {}, parent: {} }),
+      createInventoryPlacementEvent({ ...common, operationId: "surface-order-grandchild",
+        nodeId: "grandchild", toParentNodeId: "child", node: {} }),
+      createInventoryPlacementEvent({ ...common, operationId: "surface-order-unrelated",
+        nodeId: "unrelated", toParentNodeId: "standalone", node: {}, parent: {} }),
+    ];
+    const projection = projectInventoryEvents({
+      catalog, deficitPolicy: InventoryDeficitPolicy.Reject,
+      events: events.map((event, index) => commitInventoryEvent(event, time1, index + 1)),
+    });
+    const nodeIds = ["parent", "grandchild", "standalone", "child"];
+    const originalNodeIds = [...nodeIds];
+    const before = structuredClone(projection.placement);
+    const expected = ["grandchild", "child", "parent", "standalone"];
+    expect(inventoryPlacementNodesChildrenFirst({ state: projection.placement, nodeIds })).toEqual(expected);
+    /** Only selected direct parents may be read; unrelated topology is outside the ordering input. */
+    const parentReads: string[] = [];
+    expect(inventoryPlacementNodesChildrenFirstFromParents({
+      nodeIds,
+      /** Supply the same retained direct edges without handing over the complete forest. */
+      parentNodeId: (nodeId) => {
+        parentReads.push(nodeId);
+        return projection.placement.relationByNodeId[nodeId]?.parentNodeId;
+      },
+    })).toEqual(expected);
+    expect(parentReads.sort()).toEqual([...nodeIds].sort());
+    expect(nodeIds).toEqual(originalNodeIds);
+    expect(projection.placement).toEqual(before);
   });
 
   it("rejects empty physical batch declarations without publishing a fact", async () => {
