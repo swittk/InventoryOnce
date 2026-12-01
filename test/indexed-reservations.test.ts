@@ -474,6 +474,8 @@ describe("indexed ordinary reservation lifecycle", () => {
       readInventoryCatalogRecords: storage.readInventoryCatalogRecords.bind(storage),
       /** Selected catalogue relationship queries. */
       queryInventoryCatalogRecords: storage.queryInventoryCatalogRecords.bind(storage),
+      /** Selected physical positions remain available independently of missing placement topology. */
+      readPositionSegment: storage.readPositionSegment.bind(storage),
       /** Complete signed stock pools without the placement-reader capability. */
       readSegmentedStockPool: storage.readSegmentedStockPool.bind(storage),
       /** Exact current reservation and lifecycle evidence. */
@@ -503,6 +505,13 @@ describe("indexed ordinary reservation lifecycle", () => {
     const publication = vi.spyOn(adapter, "commitSegmentedReservationOperation");
     const inventory = createInventoryOnce({ storage: adapter, clock: { nowEpochMs: () => time2 }, deficitPolicy: InventoryDeficitPolicy.Record });
     expect.soft(inventoryStorageSupportsSegmentedReservations(adapter)).toBe(false);
+    /** Retain the complete inferred adapter shape for the positive capability control. */
+    const completeAdapter = {
+      ...adapter,
+      /** Adding only the missing topology reader completes the native capability group. */
+      readPlacementSegment: storage.readPlacementSegment.bind(storage),
+    };
+    expect(inventoryStorageSupportsSegmentedReservations(completeAdapter)).toBe(true);
     const reserved = await inventory.reservations.reserve({ operationId: "reserve", reservationId: "claim", itemRevisionId: "item-a-v2",
       selector: { itemId: "item-a", placementNodeIds: ["a"] }, requested: parseQuantity("1", "piece"), createdAtEpochMs: time1 });
     expect(reserved.reservation.status).toBe(InventoryReservationStatus.Active);

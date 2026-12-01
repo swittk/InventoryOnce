@@ -21,7 +21,7 @@ import {
   stockAmount,
   type InventoryOnceHistoricalRepairInput,
 } from "../src/index.js";
-import { createInMemoryInventoryDurableStorage, createInMemoryInventorySegmentedPositionStore } from "../src/storage-api.js";
+import { createInMemoryInventoryDurableStorage, createInMemoryInventorySegmentedPositionStore, InventoryDurableOperationState } from "../src/storage-api.js";
 import { applyInventoryCommittedEvent, projectInventoryEvents } from "../src/projection.js";
 import {
   createInventoryIssueEvent,
@@ -29,6 +29,7 @@ import {
   createInventoryReceiptEvent,
 } from "../src/commands.js";
 import { createInventoryHistoricalRepairEvent } from "../src/historical-repair.js";
+import * as historicalRepairBuilder from "../src/historical-repair.js";
 import { commitInventoryEvent } from "../src/events.js";
 import { createInventoryCorrectionEvent } from "../src/corrections.js";
 import { expandInventoryCountHistory, replayInventoryHistoricalScenario } from "../src/historical-replay.js";
@@ -104,6 +105,8 @@ describe("late historical repair", () => {
       return page;
     });
     const broad = vi.spyOn(storage, "queryInventoryEvents").mockRejectedValue(new Error("Repair queried complete history."));
+    /** Observe the component actually consumed by planning, not only pages fetched and then discarded. */
+    const planner = vi.spyOn(historicalRepairBuilder, "createInventoryHistoricalRepairEvent");
     try {
       const before = storage.readSegmentedStockHead();
       const input: InventoryOnceHistoricalRepairInput = {
@@ -113,6 +116,15 @@ describe("late historical repair", () => {
         }) }],
       };
       expect((await inventory.stock.planHistorical(input)).valid).toBe(true);
+      /** The public plan must pass its accepted indexed component to the replay owner. */
+      const plannedInput = planner.mock.lastCall?.[0];
+      expect(plannedInput?.operationId).toBe(input.operationId);
+      const historyEvents = plannedInput?.historyEvents;
+      if (historyEvents === undefined) throw new Error("Repair planner discarded the indexed history component.");
+      const plannedEventIds = historyEvents.map((event) => event.eventId);
+      expect(plannedEventIds).toContain(creator.event.eventId);
+      expect(plannedEventIds).toContain(removal.event.eventId);
+      expect(plannedEventIds).not.toContain(unrelated.event.eventId);
       expect(storage.readSegmentedStockHead()).toEqual(before);
       expect(returnedEventIds).toContain(creator.event.eventId);
       expect(returnedEventIds).toContain(removal.event.eventId);
@@ -124,6 +136,7 @@ describe("late historical repair", () => {
     } finally {
       query.mockRestore();
       broad.mockRestore();
+      planner.mockRestore();
     }
   });
 
@@ -930,6 +943,86 @@ describe("late historical repair", () => {
     }
   );
 
+
+  /** A genuine active-revision publication after callback capture must not reinterpret the frozen assertion. */
+  it.each([false, true])("keeps the captured historical revision across a later activation (canonical=%s)", async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+    const catalog = createTabletCatalog();
+    const inventory = createTestInventory(storage, catalog);
+    await inventory.catalog.publish({ operationId: "captured-base-catalog", occurredAtEpochMs: time0 });
+    /** Keep the unit compatible while changing the active identity that an uncaptured callback would resolve. */
+    const nextItem = defineScalarInventoryItem({ itemId: "item-a", revisionId: "item-a-v3", axisId: "pieces", unit: "piece" });
+    const updated = createTestInventory(storage, extendInventoryCatalog({
+      catalog, itemRevisions: [nextItem], activeItemRevisionIds: { "item-a": nextItem.revisionId },
+    }));
+    /** The read hook may publish only after the public callback has built its first assertion. */
+    let callbackCalls = 0;
+    /** Publish the competing catalogue once, before any repair operation is retained. */
+    let activatedAfterCapture = false;
+    const command: InventoryOnceHistoricalRepairInput = {
+      /** One durable repair identity reused after the active revision changes. */
+      operationId: "captured-revision-repair",
+      /** Time this late receipt assertion is declared. */
+      occurredAtEpochMs: time2,
+      /** Explain why the earlier physical receipt enters history now. */
+      reason: "Record the earlier receipt using the captured item revision.",
+      /** The ordinary producer resolves the active item once during callback capture. */
+      assertions: [{
+        /** Stable assertion identity within the repair envelope. */
+        assertionId: "captured-revision-receipt",
+        /** Build the receipt before the subsequent operation lookup publishes another revision. */
+        assert: (plans) => {
+          callbackCalls += 1;
+          return plans.receive({ occurredAtEpochMs: time1, to: loosePosition("captured-repair"), amount: stockAmount("1", "piece") });
+        },
+      }],
+    };
+    const readOperation = storage.readOperation.bind(storage);
+    const race = vi.spyOn(storage, "readOperation").mockImplementation(
+      /** Advance the real catalogue after callback capture and before the repair publication starts. */
+      async (operationId) => {
+        const prior = await readOperation(operationId);
+        if (operationId === command.operationId && callbackCalls > 0 && !activatedAfterCapture) {
+          expect(prior).toBeUndefined();
+          expect(callbackCalls).toBe(1);
+          activatedAfterCapture = true;
+          await updated.catalog.publish({ operationId: "captured-next-catalog", occurredAtEpochMs: time3 });
+        }
+        return prior;
+      });
+    try {
+      const recorded = await inventory.stock.recordHistorical(command);
+      expect(activatedAfterCapture).toBe(true);
+      expect(callbackCalls).toBe(1);
+      expect(recorded.replayed).toBe(false);
+      expect(recorded.event.historicalRepair?.assertions).toHaveLength(1);
+      expect(recorded.event.historicalRepair?.assertions[0]).toMatchObject({
+        assertionId: "captured-revision-receipt",
+        event: {
+          kind: InventoryEventKind.Receipt,
+          stockEffects: [{
+            itemRevisionId: "item-a-v2",
+            position: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "captured-repair" },
+            measurementsDelta: { primary: { quantity: parseQuantity("1", "piece") } },
+          }],
+        },
+      });
+      expect((await backing.readWorld()).catalog?.activeItemRevisionIds["item-a"]).toBe(nextItem.revisionId);
+      const rows = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["captured-repair"] });
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.key.itemRevisionId).toBe("item-a-v2");
+      expect(rows[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
+      expect(await readOperation(command.operationId)).toMatchObject({
+        state: InventoryDurableOperationState.Completed, receipt: recorded.receipt, event: recorded.event,
+      });
+      const head = backing.readSegmentedStockHead();
+      expect(await inventory.stock.recordHistorical(command)).toEqual({ ...recorded, replayed: true });
+      expect(backing.readSegmentedStockHead()).toEqual(head);
+    } finally {
+      race.mockRestore();
+    }
+  });
 
   it.each([false, true].flatMap((canonical) =>
     [InventoryDeficitPolicy.Reject, InventoryDeficitPolicy.Record].flatMap((policy) =>

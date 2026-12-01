@@ -1,8 +1,8 @@
 import { inventoryOutgoingGenealogyEventKey } from "../src/event-query.js";
 import { describe, expect, it, vi } from "vitest";
-import { InventoryTraceabilityNodeKind, InventoryTraceabilityRelationKind, parseQuantity, stockAmount } from "../src/index.js";
+import { InventoryTraceabilityNodeKind, InventoryTraceabilityRelationKind, defineInventoryCatalog, defineScalarInventoryItem, parseQuantity, scalarInventoryMeasurements, stockAmount, type InventoryTransformationDefinitionRevision } from "../src/index.js";
 import { createInMemoryInventoryDurableStorage, InventoryDurableOperationState, InventoryStorageWriteStage, repairInventoryDurableOperations, type InventoryDurableStorage } from "../src/storage-api.js";
-import { createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
+import { canonicalForwardingStorage, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 /** An exact same-item conversion line with unambiguous lot genealogy. */
 function line(lotId: string, quantity = "1") {
@@ -107,6 +107,17 @@ describe("indexed ordinary transformations", () => {
     expect(sources.map((row) => row.measurements.primary.quantity)).toEqual(published ? [] : [parseQuantity("1", "piece")]);
     expect(outputs).toHaveLength(published ? 1 : 0);
     expect(outputs.map((row) => row.measurements.primary.quantity)).toEqual(published ? [parseQuantity("1", "piece")] : []);
+    /** Genealogy must become visible at the same cut as both stock legs and the output lot. */
+    const genealogyBeforeRepair = await storage["segmentedOutgoingGenealogy"]({
+      kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: "A",
+    });
+    expect(genealogyBeforeRepair.map(
+      /** Endpoints establish the retained edge without requiring a result from the interrupted call. */
+      (relation) => ({ kind: relation.kind, from: relation.from, to: relation.to }))).toEqual(published ? [{
+        kind: InventoryTraceabilityRelationKind.Genealogy,
+        from: { kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: "A" },
+        to: { kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: "B" },
+      }] : []);
     const repairReceipts = await repairInventoryDurableOperations({ storage });
     expect(repairReceipts.map(({ operationId }) => operationId)).toContain(command.operationId);
     expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
@@ -154,5 +165,84 @@ describe("indexed ordinary transformations", () => {
     expect(await native.readWorld()).toEqual(await canonical.readWorld());
     expect((await native.readOperation("convert"))?.receipt).toEqual((await canonical.readOperation("convert"))?.receipt);
     expect((await native.readOperation("convert"))?.event).toEqual((await canonical.readOperation("convert"))?.event);
+  });
+
+  /** Overlapping lines are independent diagnostics over one physical pool, not a jointly allocated recipe. */
+  it("previews two six-piece inputs against the same ten-piece position without publishing", async () => {
+    const item = defineScalarInventoryItem({ itemId: "shared-input", revisionId: "shared-input-v1", axisId: "pieces", unit: "piece" });
+    /** Distinct input identities intentionally select the same exact form and stock position. */
+    const definition: InventoryTransformationDefinitionRevision = {
+      /** Stable recipe identity used by discovery. */
+      transformationId: "shared-input-recipe",
+      /** Immutable recipe revision read by both preview routes. */
+      revisionId: "shared-input-recipe-v1",
+      /** Each six-piece requirement is checked independently against the same ten pieces. */
+      inputs: [
+        { lineId: "first-six", itemRevisionId: item.revisionId, amount: scalarInventoryMeasurements("pieces", parseQuantity("6", "piece")) },
+        { lineId: "second-six", itemRevisionId: item.revisionId, amount: scalarInventoryMeasurements("pieces", parseQuantity("6", "piece")) },
+      ],
+      /** The preview reports this authored output without creating or allocating it. */
+      outputs: [{ lineId: "output", itemRevisionId: item.revisionId, amount: scalarInventoryMeasurements("pieces", parseQuantity("12", "piece")) }],
+    };
+    const catalog = defineInventoryCatalog({
+      itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId },
+      transformationRevisions: [definition], activeTransformationRevisionIds: { [definition.transformationId]: definition.revisionId },
+    });
+    const storage = createInMemoryInventoryDurableStorage();
+    const native = createTestInventory(storage, catalog);
+    const canonical = createTestInventory(canonicalForwardingStorage(storage), catalog);
+    await native.stock.receive({ operationId: "shared-input-stock", occurredAtEpochMs: time0,
+      to: { itemId: item.itemId, placementNodeId: "shared-store" }, amount: stockAmount("10", "piece") });
+    /** Both public routes must leave this complete publication fence and physical row unchanged. */
+    const beforeHead = storage.readSegmentedStockHead();
+    const beforeRows = await native.read.positions({ itemId: item.itemId });
+    expect(beforeRows).toHaveLength(1);
+    expect(beforeRows[0]?.measurements.primary.quantity).toEqual(parseQuantity("10", "piece"));
+    const request = {
+      /** Read the same immutable recipe on both routes. */
+      transformationRevisionId: definition.revisionId,
+      /** Deliberately overlap both independent input selections. */
+      selectorsByInputLine: {
+        "first-six": { itemId: item.itemId, placementNodeIds: ["shared-store"] },
+        "second-six": { itemId: item.itemId, placementNodeIds: ["shared-store"] },
+      },
+    };
+    /** An empty second selection remains insufficient even though the first line has ten pieces. */
+    const unavailableRequest = { ...request, selectorsByInputLine: {
+      ...request.selectorsByInputLine, "second-six": { itemId: item.itemId, placementNodeIds: ["empty-store"] },
+    } };
+    const nativePublication = vi.spyOn(storage, "commitSegmentedStockEvent");
+    const canonicalBegin = vi.spyOn(storage, "begin");
+    const expected = await canonical.transformations.plan(request);
+    const expectedUnavailable = await canonical.transformations.plan(unavailableRequest);
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Native transformation preview requested the whole world."));
+    try {
+      const planned = await native.transformations.plan(request);
+      expect(planned).toEqual(expected);
+      expect(planned.worldRevision).toBe(beforeHead.worldRevision);
+      expect(planned.applicable).toBe(true);
+      expect(planned.inputs.map((input) => input.lineId)).toEqual(["first-six", "second-six"]);
+      for (const input of planned.inputs) {
+        expect(input.required).toEqual(scalarInventoryMeasurements("pieces", parseQuantity("6", "piece")));
+        expect(input.available).toEqual(scalarInventoryMeasurements("pieces", parseQuantity("10", "piece")));
+        expect(input.sufficient).toBe(true);
+        expect(input.positions).toEqual(beforeRows);
+      }
+      expect(planned.outputs).toEqual(definition.outputs);
+      const unavailable = await native.transformations.plan(unavailableRequest);
+      expect(unavailable).toEqual(expectedUnavailable);
+      expect(unavailable.applicable).toBe(false);
+      expect(unavailable.inputs[0]?.sufficient).toBe(true);
+      expect(unavailable.inputs[1]?.sufficient).toBe(false);
+      expect(unavailable.inputs[1]?.available).toEqual(scalarInventoryMeasurements("pieces", parseQuantity("0", "piece")));
+      expect(unavailable.inputs[1]?.positions).toEqual([]);
+      expect(storage.readSegmentedStockHead()).toEqual(beforeHead);
+      expect(await native.read.positions({ itemId: item.itemId })).toEqual(beforeRows);
+      expect(nativePublication).not.toHaveBeenCalled();
+      expect(canonicalBegin).not.toHaveBeenCalled();
+      expect(world).not.toHaveBeenCalled();
+    } finally {
+      world.mockRestore(); nativePublication.mockRestore(); canonicalBegin.mockRestore();
+    }
   });
 });

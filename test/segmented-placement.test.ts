@@ -46,6 +46,41 @@ function smallForest(): InventoryPlacementState {
 }
 
 describe("adapter-native segmented placement forest", () => {
+  it("rejects overflowing prepared batches before publication and permits an empty final revision", /** Exercise accepted public revision inputs and legal edge batches. */ () => {
+    /** The maximum safe revision is accepted canonical input to the exported storage helper. */
+    const exhausted = createInMemoryInventorySegmentedPlacementStore({ placement: smallForest(), revision: Number.MAX_SAFE_INTEGER });
+    const before = exhausted.materialize();
+    const root = exhausted.contentRoot();
+    expect(/** Reject the general batch before obtaining a publisher. */ () => exhausted.prepareChanges("overflow", [
+      { nodeId: "b", fromParentNodeId: "a", toParentNodeId: "room" },
+    ])).toThrow("nextRevision must be a safe integer");
+    expect(/** Reject the sibling batch before obtaining a publisher. */ () => exhausted.prepareDirectContentsEdges("contents-overflow", [
+      { nodeId: "b", fromParentNodeId: "a", toParentNodeId: "room" },
+    ])).toThrow("nextRevision must be a safe integer");
+    expect(exhausted.materialize()).toEqual(before);
+    expect(exhausted.contentRoot()).toBe(root);
+    expect(exhausted.revision()).toBe(Number.MAX_SAFE_INTEGER);
+    const publishEmpty = exhausted.prepareChanges("empty", []);
+    publishEmpty();
+    expect(exhausted.materialize()).toEqual(before);
+    expect(exhausted.contentRoot()).toBe(root);
+    expect(exhausted.revision()).toBe(Number.MAX_SAFE_INTEGER);
+
+    /** Two valid edge changes consume one revision, with no publication during preparation. */
+    const lastBatch = createInMemoryInventorySegmentedPlacementStore({ placement: smallForest(), revision: Number.MAX_SAFE_INTEGER - 1 });
+    const publish = lastBatch.prepareChanges("last-safe-batch", [
+      { nodeId: "b", fromParentNodeId: "a", toParentNodeId: "room" },
+      { nodeId: "c", fromParentNodeId: "b", toParentNodeId: "room" },
+    ]);
+    expect(lastBatch.materialize()).toEqual(before);
+    expect(lastBatch.revision()).toBe(Number.MAX_SAFE_INTEGER - 1);
+    publish();
+    expect(lastBatch.revision()).toBe(Number.MAX_SAFE_INTEGER);
+    expect(lastBatch.childNodeIds("room")).toEqual(["a", "b", "c"]);
+    expect(lastBatch.childNodeIds("a")).toEqual([]);
+    expect(lastBatch.childNodeIds("b")).toEqual([]);
+  });
+
   it("admits 1k/5k/10k deep chains with linear-traversal constructor scale", () => {
     const elapsed: number[] = [];
     for (const depth of [1_000, 5_000, 10_000]) {

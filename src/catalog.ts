@@ -2477,7 +2477,7 @@ export function inventoryItemRevisionDigest(
   );
 }
 
-/** Fingerprint every field whose change would reinterpret one retained package revision. */
+/** Fingerprint all content of a normalized package revision; callers must normalize the definition first. */
 export function inventoryPackagingRevisionDigest(
   packaging: InventoryPackagingDefinitionRevision
 ): string {
@@ -2500,7 +2500,7 @@ export function inventoryPackagingRevisionDigest(
   );
 }
 
-/** Fingerprint every field whose change would reinterpret one composition revision. */
+/** Fingerprint all content of a normalized composition revision; callers must normalize the definition first. */
 export function inventoryCompositionRevisionDigest(
   composition: InventoryCompositionDefinitionRevision
 ): string {
@@ -2528,7 +2528,7 @@ export function inventoryCompositionRevisionDigest(
   );
 }
 
-/** Fingerprint every field whose change would reinterpret one transformation definition revision. */
+/** Fingerprint all content of a normalized transformation revision; callers must normalize the definition first. */
 export function inventoryTransformationRevisionDigest(
   definition: InventoryTransformationDefinitionRevision
 ): string {
@@ -2551,7 +2551,7 @@ export function inventoryTransformationRevisionDigest(
   );
 }
 
-/** Fingerprint every field whose change would reinterpret one read-only collection revision. */
+/** Fingerprint all content of a normalized collection revision; callers must normalize the definition first. */
 export function inventoryCollectionRevisionDigest(
   collection: InventoryCollectionDefinitionRevision
 ): string {
@@ -2586,7 +2586,7 @@ export function inventoryCollectionRevisionDigest(
   );
 }
 
-/** Fingerprint every field whose change would reinterpret one retained fungibility revision. */
+/** Fingerprint all content of a normalized fungibility revision; callers must normalize the definition first. */
 export function inventoryFungibilityRevisionDigest(
   pool: InventoryFungibilityPoolDefinitionRevision
 ): string {
@@ -3600,7 +3600,7 @@ function assertMeasurementAxis(
   }
 }
 
-/** Return one exact item measurement axis or fail closed. */
+/** Return the primary or a declared independent measurement axis; throw when the axis identity is unknown. */
 export function findItemMeasurementAxis(
   item: InventoryItemDefinitionRevision,
   axisId: InventoryMeasurementAxisId

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { publishInventoryCatalogExtension } from "../src/index.js";
-import { InventoryStorageWriteStage, type ReadInventorySegmentedLotDefinitionInput } from "../src/storage-api.js";
+import { InventoryCatalogRecordKind, InventoryCatalogRevisionConflictError, InventoryDurableOperationState, InventoryStorageWriteStage, type CommitInventorySegmentedStockEventInput, type ReadInventorySegmentedLotDefinitionInput } from "../src/storage-api.js";
 import {
   InventoryCompositionOutputAmountKind,
   InventoryCompositionOutputLotPolicy,
@@ -1154,6 +1154,8 @@ describe("indexed composition preview and opening", () => {
     const inventory = createInventoryOnce({ storage, catalog: fixture.catalog, clock });
     const from = { itemId: fixture.oldPackItem.itemId, placementNodeId: "room", lotId: "PACK-LOT", packagingRevisionId: fixture.oldPack.revisionId };
     await inventory.stock.receive({ operationId: "receive-pack", occurredAtEpochMs: time0, to: from, amount: packageAmount(1, fixture.oldPack.revisionId), lot: { expiresAtEpochMs: time3 } });
+    /** The interrupted opening must publish exactly one successor to this durable head. */
+    const beforeOpening = storage.readSegmentedStockHead();
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Opening repair read the complete world."));
     const command = { operationId: "open-pack", occurredAtEpochMs: time1, from, packageCount: 1 };
     await expect(inventory.compositions.open(command)).rejects.toThrow("Interrupted opening.");
@@ -1162,6 +1164,7 @@ describe("indexed composition preview and opening", () => {
     clock.nowEpochMs.mockClear();
     const replay = await createInventoryOnce({ storage, catalog: fixture.catalog, clock }).compositions.open(command);
     expect(replay).toMatchObject({ replayed: true, receipt: { worldRevision: 2 } });
+    expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
     expect(replay.event.lotDefinitions).toHaveLength(2);
     expect(replay.event.lotDefinitions).toEqual(expect.arrayContaining([
       expect.objectContaining({ itemId: "active-a", lotId: "PACK-LOT", expiresAtEpochMs: time3 }),
@@ -1171,6 +1174,104 @@ describe("indexed composition preview and opening", () => {
     expect(lot).not.toHaveBeenCalled();
     expect(clock.nowEpochMs).not.toHaveBeenCalled();
     expect(world).not.toHaveBeenCalled();
+    head.mockRestore();
+    expect(storage.readSegmentedStockHead()).toEqual({
+      ...beforeOpening, worldRevision: beforeOpening.worldRevision + 1, recordSequence: beforeOpening.recordSequence + 1,
+    });
+  });
+
+  /** A supported catalogue-first publisher must replan a real root conflict without changing the opening intent. */
+  it("retries a catalogue-only publication between opening preparation and commit", async () => {
+    const fixture = ocpCatalog();
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({ storage, catalog: fixture.catalog, clock: clockAt(time3) });
+    const from = { itemId: fixture.oldPackItem.itemId, placementNodeId: "room", lotId: "PACK-LOT", packagingRevisionId: fixture.oldPack.revisionId };
+    await inventory.stock.receive({ operationId: "opening-race-seed", occurredAtEpochMs: time0,
+      to: from, amount: packageAmount(1, fixture.oldPack.revisionId), lot: { expiresAtEpochMs: time3 } });
+    const before = storage.readSegmentedStockHead();
+    const command = { operationId: "opening-catalog-race", occurredAtEpochMs: time1, from, packageCount: 1 };
+    /** Retain the real planner-produced inputs to compare the two publication attempts. */
+    const attempts: CommitInventorySegmentedStockEventInput[] = [];
+    /** Every recorded rejection comes from the real keyed catalogue root check. */
+    const rejectedCatalogRoots: string[] = [];
+    /** Only the first prepared opening encounters a genuine competing catalogue publication. */
+    let competingPublications = 0;
+    const commit = storage.commitSegmentedStockEvent.bind(storage);
+    const publication = vi.spyOn(storage, "commitSegmentedStockEvent").mockImplementation(
+      /** A conforming publisher may check required catalogue definitions before world/journal fences; delegate unchanged after that real check succeeds. */
+      async (input) => {
+        if (input.operationId !== command.operationId) return commit(input);
+        attempts.push(input);
+        if (attempts.length === 1) {
+          const peer = defineScalarInventoryItem({ itemId: "opening-peer", revisionId: "opening-peer-v1", axisId: "pieces", unit: "piece" });
+          await publishInventoryCatalogExtension({ storage, operationId: "opening-catalog-peer", occurredAtEpochMs: time0,
+            extension: { itemRevisions: [peer], activeItemRevisionIds: { [peer.itemId]: peer.revisionId } } });
+          competingPublications += 1;
+          expect(storage.readSegmentedStockHead()).toMatchObject({
+            worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1,
+          });
+          expect(await storage.readOperation(command.operationId)).toBeUndefined();
+        }
+        try {
+          await storage.readInventoryCatalogRecords({
+            /** Check the exact root captured by the public opening planner. */
+            catalogRoot: input.catalogRoot,
+            /** These immutable definitions are genuinely required by the frozen source package. */
+            keys: [
+              { kind: InventoryCatalogRecordKind.ItemRevision, id: fixture.oldPackItem.revisionId },
+              { kind: InventoryCatalogRecordKind.PackagingRevision, id: fixture.oldPack.revisionId },
+              { kind: InventoryCatalogRecordKind.CompositionRevision, id: "brand-x-composition-v1" },
+            ],
+          });
+        } catch (error) {
+          expect(error).toBeInstanceOf(InventoryCatalogRevisionConflictError);
+          expect(error).toMatchObject({
+            expectedCatalogRoot: input.catalogRoot, actualCatalogRoot: storage.readSegmentedStockHead().catalogRoot,
+          });
+          expect(input.catalogRoot).toBe(before.catalogRoot);
+          rejectedCatalogRoots.push(input.catalogRoot);
+          throw error;
+        }
+        return commit(input);
+      });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Opening catalogue retry requested the whole world."));
+    try {
+      const result = await inventory.compositions.open(command);
+      expect(competingPublications).toBe(1);
+      expect(rejectedCatalogRoots).toEqual([before.catalogRoot]);
+      expect(attempts).toHaveLength(2);
+      expect(attempts[0]?.catalogRoot).toBe(before.catalogRoot);
+      expect(attempts[1]?.catalogRoot).not.toBe(before.catalogRoot);
+      expect(attempts[1]?.intentFingerprint).toBe(attempts[0]?.intentFingerprint);
+      expect(attempts[1]?.event).toEqual(attempts[0]?.event);
+      expect(result.event.stockEffects).toHaveLength(3);
+      expect(result.event.stockEffects).toEqual(attempts[0]?.event.stockEffects);
+      expect(await storage.readOperation(command.operationId)).toMatchObject({
+        state: InventoryDurableOperationState.Completed, receipt: result.receipt, event: result.event,
+      });
+      expect((await storage.readOperation("opening-catalog-peer"))?.state).toBe(InventoryDurableOperationState.Completed);
+      const after = storage.readSegmentedStockHead();
+      expect(after.worldRevision).toBe(before.worldRevision + 2);
+      expect(after.recordSequence).toBe(before.recordSequence + 2);
+      expect(after.catalogRoot).toBe(attempts[1]?.catalogRoot);
+      expect(await inventory.read.positions({ itemId: fixture.oldPackItem.itemId })).toEqual([]);
+      /** Both output rows and their quantities must be published exactly once. */
+      const activeRows = await inventory.read.positions({ itemId: "active-a" });
+      const placeboRows = await inventory.read.positions({ itemId: "placebo-a" });
+      expect(activeRows).toHaveLength(1);
+      expect(placeboRows).toHaveLength(1);
+      expect(activeRows[0]?.key).toEqual({ itemId: "active-a", itemRevisionId: "active-a-v1", placementNodeId: "room", lotId: "PACK-LOT" });
+      expect(placeboRows[0]?.key).toEqual({ itemId: "placebo-a", itemRevisionId: "placebo-a-v1", placementNodeId: "room", lotId: "PACK-LOT" });
+      expect(activeRows[0]?.measurements.primary.quantity).toEqual(parseQuantity("21", "tablet"));
+      expect(placeboRows[0]?.measurements.primary.quantity).toEqual(parseQuantity("7", "tablet"));
+      expect(await inventory.compositions.open(command)).toEqual({ ...result, replayed: true });
+      expect(storage.readSegmentedStockHead()).toEqual(after);
+      expect(attempts).toHaveLength(2);
+      expect(competingPublications).toBe(1);
+      expect(world).not.toHaveBeenCalled();
+    } finally {
+      publication.mockRestore(); world.mockRestore();
+    }
   });
 
   it("retries a preview whose exact lot read spans a genuine catalogue publication", async () => {

@@ -237,7 +237,8 @@ export async function ensureInventoryScalarCatalogRevision({
     selectedItemRevisionId: definitions.item.revisionId,
     operationId,
     occurredAtEpochMs,
-    requireAbsentActiveItem: activeItem === undefined && !activateRevision,
+    requireAbsentActiveItem: activeItem === undefined &&
+      (!activateRevision || seed?.primaryUnit === undefined || seed?.packageLevels === undefined),
     ...(inheritedActiveRevisionId === undefined ? {} : { expectedActiveItemRevisionId: inheritedActiveRevisionId }),
     itemRevisions: [definitions.item],
     packagingRevisions: definitions.packaging,
@@ -298,7 +299,7 @@ interface PublishScalarCatalogInput {
   readonly packagingRevisions?: readonly InventoryPackagingDefinitionRevision[];
   /** Active item pointers changed by this publication. */
   readonly activeItemRevisionIds?: Readonly<Record<string, string>>;
-  /** Recheck an implicit first activation against each publication attempt before it can move a pointer. */
+  /** Recheck missing active state when the first activation intent or a physical declaration field depended on its absence. */
   readonly requireAbsentActiveItem?: boolean;
   /** Active revision used to derive any omitted physical declaration fields. */
   readonly expectedActiveItemRevisionId?: string;

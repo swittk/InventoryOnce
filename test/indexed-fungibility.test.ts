@@ -192,14 +192,25 @@ describe("scoped fungibility dependency capture", () => {
 
     const expected = planInventoryFungibilityAllocation({ catalog, world, ...request });
     expect(expected.lines[0]?.position.itemId).toBe("second");
-    const placement = backing.readPlacementSegment();
-    const readChildren = placement.childNodeIds.bind(placement);
+    /** Read the current published topology again after each command instead of retaining a prior segment. */
+    const readPlacement = backing.readPlacementSegment.bind(backing);
     /** Allow the selected carrier subtree; store/destination children would enumerate unrelated siblings. */
     const children = vi.fn((nodeId: string) => {
       if (nodeId === "store" || nodeId === "destination") throw new Error("Unrelated sibling scan");
-      return readChildren(nodeId);
     });
-    vi.spyOn(backing, "readPlacementSegment").mockReturnValue({ ...placement, childNodeIds: children });
+    vi.spyOn(backing, "readPlacementSegment").mockImplementation(
+      /** Wrap only child enumeration on the reader returned for this acquisition. */
+      () => {
+        const placement = readPlacement();
+        return {
+          ...placement,
+          /** Retain the sibling-scan trap while forwarding permitted reads to the current reader. */
+          childNodeIds: (nodeId: string) => {
+            children(nodeId);
+            return placement.childNodeIds(nodeId);
+          },
+        };
+      });
     const readWorld = vi.spyOn(backing, "readWorld").mockImplementation(() => { throw new Error("Unexpected world read"); });
     const result = await inventory.fungibility.plan(request);
     expect(result).toEqual(expected);
@@ -208,7 +219,7 @@ describe("scoped fungibility dependency capture", () => {
     expect(transferred.event.stockEffects.map(({ position, measurementsDelta }) =>
       [position.itemId, position.placementNodeId, measurementsDelta.primary.quantity]))
       .toEqual([["second", "destination", parseQuantity("1", "piece")], ["second", "store", parseQuantity("-1", "piece")]]);
-    expect(await backing.readPlacementSegment().ancestry("carrier")).toEqual(["carrier", "store"]);
+    expect(await readPlacement().ancestry("carrier")).toEqual(["carrier", "store"]);
     const committedHead = backing.readSegmentedStockHead();
     expect(await inventory.fungibility.transfer(command)).toEqual({ ...transferred, replayed: true });
     expect(backing.readSegmentedStockHead()).toEqual(committedHead);
@@ -281,13 +292,25 @@ describe("scoped fungibility dependency capture", () => {
     };
     const expected = planInventoryFungibilityAllocation({ catalog, world, ...request });
     const cargoBefore = await Promise.all(["carrier", "shelf"].map((nodeId) => backing.readPositionSegment().positionsByPlacement(nodeId)));
-    const placement = backing.readPlacementSegment();
+    /** Read the current published topology again after each command instead of retaining a prior segment. */
+    const readPlacement = backing.readPlacementSegment.bind(backing);
     /** Allow the selected carrier subtree; store/destination children would enumerate unrelated siblings. */
     const children = vi.fn((nodeId: string) => {
       if (nodeId === "store" || nodeId === "destination") throw new Error("Unrelated sibling scan");
-      return placement.childNodeIds(nodeId);
     });
-    vi.spyOn(backing, "readPlacementSegment").mockReturnValue({ ...placement, childNodeIds: children });
+    vi.spyOn(backing, "readPlacementSegment").mockImplementation(
+      /** Wrap only child enumeration on the reader returned for this acquisition. */
+      () => {
+        const placement = readPlacement();
+        return {
+          ...placement,
+          /** Retain the sibling-scan trap while forwarding permitted reads to the current reader. */
+          childNodeIds: (nodeId: string) => {
+            children(nodeId);
+            return placement.childNodeIds(nodeId);
+          },
+        };
+      });
     const bindings = vi.spyOn(backing, "readSegmentedEmbodimentNodeId");
     const readWorld = vi.spyOn(backing, "readWorld").mockImplementation(() => { throw new Error("Unexpected world read"); });
     expect(await inventory.fungibility.plan(request)).toEqual(expected);
@@ -296,7 +319,7 @@ describe("scoped fungibility dependency capture", () => {
     expect(transferred.event.stockEffects.map(({ position, measurementsDelta }) =>
       [position.itemId, position.serialId, position.placementNodeId, measurementsDelta.primary.quantity]))
       .toEqual([["first", "carrier", "destination", parseQuantity("1", "piece")], ["first", "carrier", "store", parseQuantity("-1", "piece")]]);
-    expect(await backing.readPlacementSegment().ancestry("shelf")).toEqual(["shelf", "carrier", "destination"]);
+    expect(await readPlacement().ancestry("shelf")).toEqual(["shelf", "carrier", "destination"]);
     expect(await Promise.all(["carrier", "shelf"].map((nodeId) => backing.readPositionSegment().positionsByPlacement(nodeId))))
       .toEqual(cargoBefore);
     expect(bindings).toHaveBeenCalledWith({ itemId: "first", serialId: "carrier" });
@@ -325,13 +348,25 @@ describe("scoped fungibility dependency capture", () => {
       method: InventoryAllocationMethod.Fifo, scope: { withinPlacementNodeIds: ["store"] }, atEpochMs: time2 };
     const expected = planInventoryFungibilityAllocation({ catalog, world, ...request });
     expect(expected.shortfall).toEqual(parseQuantity("0", "equivalent"));
-    const placement = backing.readPlacementSegment();
+    /** Read the current published topology again after each command instead of retaining a prior segment. */
+    const readPlacement = backing.readPlacementSegment.bind(backing);
     /** Both selected carriers need child checks for joint retirement; their store siblings are outside the component. */
     const children = vi.fn((nodeId: string) => {
       if (nodeId === "store") throw new Error("Unrelated sibling scan");
-      return placement.childNodeIds(nodeId);
     });
-    vi.spyOn(backing, "readPlacementSegment").mockReturnValue({ ...placement, childNodeIds: children });
+    vi.spyOn(backing, "readPlacementSegment").mockImplementation(
+      /** Wrap only child enumeration on the reader returned for this acquisition. */
+      () => {
+        const placement = readPlacement();
+        return {
+          ...placement,
+          /** Retain the sibling-scan trap while forwarding permitted reads to the current reader. */
+          childNodeIds: (nodeId: string) => {
+            children(nodeId);
+            return placement.childNodeIds(nodeId);
+          },
+        };
+      });
     const readWorld = vi.spyOn(backing, "readWorld").mockImplementation(() => { throw new Error("Unexpected world read"); });
     expect(await inventory.fungibility.plan(request)).toEqual(expected);
     const command = { ...request, operationId: "scrap-nested-carriers", occurredAtEpochMs: time2, reason: "Discard both empty carriers." };
@@ -340,7 +375,7 @@ describe("scoped fungibility dependency capture", () => {
     for (const [itemId, nodeId] of [["first", "A-parent"], ["second", "Z-child"]] as const) {
       expect(backing.readSegmentedPlacementNode(nodeId)?.retiredByEventId).toBe(scrapped.event.eventId);
       expect(backing.readSegmentedEmbodimentNodeId({ itemId, serialId: nodeId })).toBe(nodeId);
-      expect(await backing.readPlacementSegment().parentNodeId(nodeId)).toBeUndefined();
+      expect(await readPlacement().parentNodeId(nodeId)).toBeUndefined();
     }
     const committedHead = backing.readSegmentedStockHead();
     expect(await inventory.fungibility.scrap(command)).toEqual({ ...scrapped, replayed: true });

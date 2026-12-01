@@ -10,7 +10,7 @@ import { inventoryStorageSupportsSegmentedMetadata } from "./segmented-metadata.
 import { inventoryStorageSupportsSegmentedReservations } from "./reservation-storage.js";
 import type { InventoryPackagingDefinitionRevision } from "./catalog.js";
 import { InventoryApplyingOperationConflictError, InventoryWorldRevisionConflictError, type InventoryDurableOperation } from "./storage.js";
-import { prepareInventoryCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
+import { prepareInventoryExtensibleCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
 import { inventoryCatalogBootstrapIsAvailable, prepareInventoryScopedCatalog, inventoryStorageSupportsKeyedCatalog, inventoryCatalogKeysForStockLines, inventoryCatalogKeysForEvent, inventoryCatalogKeysForSelector, type InventoryScopedCatalogContext, type InventoryCatalogStockLine } from "./scoped-catalog-context.js";
 import { InventoryCatalogRecordKind, InventoryCatalogQueryIndex, InventoryCatalogRevisionConflictError, type InventoryCatalogKey, type InventoryCatalogExtension, type QueryInventoryCatalogRecordsInput } from "./keyed-catalog-contract.js";
 import { prepareInventoryCompositionOpen, inventoryStorageSupportsSegmentedComposition, type InventoryCompositionOpenPreview } from "./scoped-compositions.js";
@@ -1538,7 +1538,7 @@ export interface InventoryOnceCompositionsApi {
   ): Promise<InventoryOnceEventResult>;
 }
 
-/** One exact transformation input line checked against current physical stock. */
+/** One exact transformation input line checked independently against current physical stock. */
 export interface InventoryOnceTransformationInputPlan {
   /** Stable line identity from the frozen transformation definition. */
   readonly lineId: string;
@@ -1548,25 +1548,25 @@ export interface InventoryOnceTransformationInputPlan {
   readonly selector: InventoryStockSelector;
   /** Exact required amount from the transformation definition. */
   readonly required: InventoryMeasurementVector;
-  /** Exact positive physical stock currently available under the selector. */
+  /** Exact positive physical stock under this line's selector, including rows also counted by other lines. */
   readonly available: InventoryMeasurementVector;
-  /** Current exact positions contributing to `available`. */
+  /** Current exact positions contributing to this line's `available`; these are not disjoint allocations. */
   readonly positions: readonly InventoryStockPosition[];
-  /** True when every required measurement axis is currently available. */
+  /** True when this line alone has every required measurement axis available. */
   readonly sufficient: boolean;
 }
 
-/** Read-only plan proving whether one frozen transformation definition can run from current stock. */
+/** Read-only physical coverage per input line; overlapping lines may reuse stock, so this does not prove one execution is feasible. */
 export interface InventoryOnceTransformationPlan {
   /** Exact immutable definition revision being previewed. */
   readonly definition: InventoryTransformationDefinitionRevision;
   /** Current world revision used for every input check. */
   readonly worldRevision: number;
-  /** Exact checked input lines. */
+  /** Independently checked input lines, with no stock allocation between lines or claim protection. */
   readonly inputs: readonly InventoryOnceTransformationInputPlan[];
   /** Frozen outputs the definition says one execution produces. */
   readonly outputs: InventoryTransformationDefinitionRevision["outputs"];
-  /** True only when every input line has enough current physical stock. */
+  /** True when each line independently has enough stock; shared rows may be counted again and are not reserved. */
   readonly applicable: boolean;
 }
 
@@ -1607,7 +1607,7 @@ export interface InventoryOnceTransformationsApi {
     fromRevisionId: string,
     toRevisionId: string
   ): Promise<readonly InventoryTransformationDefinitionRevision[]>;
-  /** Preview current applicability and exact source quantities without writing inventory. */
+  /** Preview each input line's physical coverage and quantities independently, without allocating or writing inventory. */
   plan(
     input: InventoryOncePlanTransformationDefinitionInput
   ): Promise<InventoryOnceTransformationPlan>;
@@ -1856,7 +1856,7 @@ export interface InventoryOnceLotsApi {
 
 /** First-class time-separated physical transfer lifecycle. */
 export interface InventoryOnceTransfersApi {
-  /** Commit exact source stock to one transfer identity without moving it yet. */
+  /** Commit exact source stock to a transfer while preserving its claim competition component; unrelated shortages do not block preparation. */
   prepare(
     input: InventoryOncePrepareTransferInput
   ): Promise<InventoryOnceTransferResult>;
@@ -2044,7 +2044,7 @@ export interface InventoryOnceReadApi {
   snapshot(): Promise<InventoryOnceReadSnapshotApi>;
   /** Read the latest fully published world revision. */
   world(): Promise<InventoryWorldState>;
-  /** Read current positions matching one broad selector. */
+  /** Read matching positions from one coherent publication; reject after three unstable indexed attempts. */
   positions(
     selector: InventoryStockSelector
   ): Promise<ReturnType<typeof findInventoryPositions>>;
@@ -2654,9 +2654,11 @@ async function inspectInventoryItemCatalog(
       }
       const keys: InventoryCatalogKey[] = [{ kind: InventoryCatalogRecordKind.ActiveItem, id: input.itemId }];
       const indexes: Pick<QueryInventoryCatalogRecordsInput, "index" | "id">[] = [{ index: InventoryCatalogQueryIndex.ItemRevisionsByItem, id: input.itemId }];
-      let catalog = await prepareInventoryCatalogLookup({ reader: storage, catalogRoot: head.catalogRoot, keys, indexes });
+      /** Keep completed item and package buckets while later inspection stages add their exact dependencies. */
+      const prepared = await prepareInventoryExtensibleCatalogLookup({ reader: storage, catalogRoot: head.catalogRoot, keys, indexes });
+      let catalog = prepared.catalog;
       for (const item of catalog.itemRevisionsForItem(input.itemId)) indexes.push({ index: InventoryCatalogQueryIndex.PackagingByItemRevision, id: item.revisionId });
-      catalog = await prepareInventoryCatalogLookup({ reader: storage, catalogRoot: head.catalogRoot, keys, indexes });
+      catalog = await prepared.catalogForIndexes(indexes);
       const compositionSources: string[] = [];
       if (input.includeCompositions === true) {
         const sourceKeys: InventoryCatalogKey[] = [];
@@ -2668,7 +2670,7 @@ async function inspectInventoryItemCatalog(
           keys.push({ kind: InventoryCatalogRecordKind.SourceComposition, id: binding.id });
           compositionSources.push(binding.id);
         }
-        if (compositionSources.length !== 0) catalog = await prepareInventoryCatalogLookup({ reader: storage, catalogRoot: head.catalogRoot, keys, indexes });
+        if (compositionSources.length !== 0) catalog = await prepared.catalogForKeys(keys);
       }
       const compositions = compositionSources.map(/** Resolve each selected package’s unique immutable composition. */ (id) => catalog.compositionForSourcePackagingRevision(id));
       compositions.sort(/** Order immutable definitions by exact revision identity. */ (left, right) => compareInventoryIdentityText(left.revisionId, right.revisionId));
@@ -2821,7 +2823,7 @@ async function commitInventoryIndexedCompositionOpen(
         await resumeInventoryDurableOperation(storage, error.applyingOperationId);
         continue;
       }
-      if (error instanceof InventoryWorldRevisionConflictError) continue;
+      if (error instanceof InventoryWorldRevisionConflictError || error instanceof InventoryCatalogRevisionConflictError) continue;
       if (!publicationAttempted) {
         const concurrent = await replay();
         if (concurrent !== undefined) return concurrent;
@@ -2893,7 +2895,7 @@ class InventoryOnceTransformationsImplementation
     const catalog = await readInventoryCatalogForFacade(internals, [], [{ index: InventoryCatalogQueryIndex.TransformationsFromRevision, id: fromRevisionId }]);
     return catalog.transformationsBetweenRevisions(fromRevisionId, toRevisionId);
   }
-  /** Preview whether current physical stock can satisfy every exact transformation input line. */
+  /** Preview each exact transformation input independently; overlapping stock may contribute to several lines. */
   async plan(
     input: InventoryOncePlanTransformationDefinitionInput
   ): Promise<InventoryOnceTransformationPlan> {
@@ -5363,6 +5365,17 @@ function policyMovementInputFromBatchRequest(
   };
 }
 
+/** Normalize an amount-bearing correction position through the event builder's exact package identity owner. */
+function inventoryAmountPositionFingerprint(
+  position: InventoryStockPositionInput,
+  amount: InventoryAmount
+): string | null {
+  assertInventoryAmountKind(amount);
+  return policyDeficitPositionFingerprint(inventoryPositionWithAmountPackaging(
+    position, amount.kind === InventoryAmountKind.Package ? amount.packagingRevisionId : undefined,
+  ));
+}
+
 /** Stable intent identity for an optional unallocated deficit position. */
 function policyDeficitPositionFingerprint(
   position: InventoryStockPositionInput | undefined
@@ -7160,7 +7173,7 @@ class InventoryOnceReplacementPlansImplementation
     input: InventoryOnceOpeningReplacementInput
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "opening", InventoryEventKind.Opening, { ...input, to: policyDeficitPositionFingerprint(input.to), amount: inventoryParsedAmountIntent(input.amount) },
+      "opening", InventoryEventKind.Opening, { ...input, to: inventoryAmountPositionFingerprint(input.to, input.amount), amount: inventoryParsedAmountIntent(input.amount) },
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryOpeningEvent({
         ...input,
@@ -7175,7 +7188,7 @@ class InventoryOnceReplacementPlansImplementation
     input: Omit<InventoryOnceReceiveInput, "operationId">
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "receive", InventoryEventKind.Receipt, { ...input, to: policyDeficitPositionFingerprint(input.to), amount: inventoryParsedAmountIntent(input.amount) },
+      "receive", InventoryEventKind.Receipt, { ...input, to: inventoryAmountPositionFingerprint(input.to, input.amount), amount: inventoryParsedAmountIntent(input.amount) },
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryReceiptEvent({
         ...input,
@@ -7190,7 +7203,7 @@ class InventoryOnceReplacementPlansImplementation
     input: Omit<InventoryOnceIssueInput, "operationId">
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "issue", InventoryEventKind.Issue, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryParsedAmountIntent(input.amount) },
+      "issue", InventoryEventKind.Issue, { ...input, from: inventoryAmountPositionFingerprint(input.from, input.amount), amount: inventoryParsedAmountIntent(input.amount) },
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryIssueEvent({
         ...input,
@@ -7205,7 +7218,7 @@ class InventoryOnceReplacementPlansImplementation
     input: Omit<InventoryOnceTransferInput, "operationId">
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "transfer", InventoryEventKind.Transfer, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryParsedAmountIntent(input.amount) },
+      "transfer", InventoryEventKind.Transfer, { ...input, from: inventoryAmountPositionFingerprint(input.from, input.amount), amount: inventoryParsedAmountIntent(input.amount) },
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryTransferEvent({
         ...input,
@@ -7220,7 +7233,7 @@ class InventoryOnceReplacementPlansImplementation
     input: Omit<InventoryOnceDetachInput, "operationId">
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "detach", InventoryEventKind.Reclassification, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryParsedAmountIntent(input.amount) },
+      "detach", InventoryEventKind.Reclassification, { ...input, from: inventoryAmountPositionFingerprint(input.from, input.amount), amount: inventoryParsedAmountIntent(input.amount) },
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryDetachEvent({
         ...input,
@@ -7238,7 +7251,7 @@ class InventoryOnceReplacementPlansImplementation
     input: Omit<InventoryOncePlaceInput, "operationId">
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "place", InventoryEventKind.Reclassification, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryParsedAmountIntent(input.amount) },
+      "place", InventoryEventKind.Reclassification, { ...input, from: inventoryAmountPositionFingerprint(input.from, input.amount), amount: inventoryParsedAmountIntent(input.amount) },
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryPlaceEvent({
         ...input,
@@ -7253,7 +7266,7 @@ class InventoryOnceReplacementPlansImplementation
     input: Omit<InventoryOnceMarkMissingInput, "operationId">
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "markMissing", InventoryEventKind.Reclassification, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryParsedAmountIntent(input.amount) },
+      "markMissing", InventoryEventKind.Reclassification, { ...input, from: inventoryAmountPositionFingerprint(input.from, input.amount), amount: inventoryParsedAmountIntent(input.amount) },
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryMarkMissingEvent({
         ...input,
@@ -7383,7 +7396,7 @@ class InventoryOnceReplacementPlansImplementation
     input: Omit<InventoryOnceIndividualizeInput, "operationId">
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "individualize", InventoryEventKind.Reclassification, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryParsedAmountIntent(input.amount) },
+      "individualize", InventoryEventKind.Reclassification, { ...input, from: inventoryAmountPositionFingerprint(input.from, input.amount), amount: inventoryParsedAmountIntent(input.amount) },
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryIndividualizeEvent({
         ...input,
@@ -7398,7 +7411,7 @@ class InventoryOnceReplacementPlansImplementation
     input: Omit<InventoryOnceDeindividualizeInput, "operationId">
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "deindividualize", InventoryEventKind.Reclassification, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryParsedAmountIntent(input.amount) },
+      "deindividualize", InventoryEventKind.Reclassification, { ...input, from: inventoryAmountPositionFingerprint(input.from, input.amount), amount: inventoryParsedAmountIntent(input.amount) },
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryDeindividualizeEvent({
         ...input,
@@ -7415,8 +7428,8 @@ class InventoryOnceReplacementPlansImplementation
     return this.createPlan(
       "reclassifyMany", InventoryEventKind.Reclassification, {
         ...input,
-        consume: input.consume.map(/** Preserve consumption order and normalize exact amounts. */ (line) => ({ ...line, from: policyDeficitPositionFingerprint(line.from), amount: inventoryParsedAmountIntent(line.amount) })),
-        produce: input.produce.map(/** Preserve production order and normalize exact amounts. */ (line) => ({ ...line, to: policyDeficitPositionFingerprint(line.to), amount: inventoryParsedAmountIntent(line.amount) })),
+        consume: input.consume.map(/** Preserve consumption order and normalize exact amounts. */ (line) => ({ ...line, from: inventoryAmountPositionFingerprint(line.from, line.amount), amount: inventoryParsedAmountIntent(line.amount) })),
+        produce: input.produce.map(/** Preserve production order and normalize exact amounts. */ (line) => ({ ...line, to: inventoryAmountPositionFingerprint(line.to, line.amount), amount: inventoryParsedAmountIntent(line.amount) })),
       },
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryReclassificationManyEvent({
@@ -7487,8 +7500,8 @@ class InventoryOnceReplacementPlansImplementation
     return this.createPlan(
       "transform", InventoryEventKind.Transformation, {
         ...input,
-        consume: input.consume.map(/** Preserve consumption order and normalize exact amounts. */ (line) => ({ ...line, position: policyDeficitPositionFingerprint(line.position), amount: inventoryParsedAmountIntent(line.amount) })),
-        produce: input.produce.map(/** Preserve production order and normalize exact amounts. */ (line) => ({ ...line, position: policyDeficitPositionFingerprint(line.position), amount: inventoryParsedAmountIntent(line.amount) })),
+        consume: input.consume.map(/** Preserve consumption order and normalize exact amounts. */ (line) => ({ ...line, position: inventoryAmountPositionFingerprint(line.position, line.amount), amount: inventoryParsedAmountIntent(line.amount) })),
+        produce: input.produce.map(/** Preserve production order and normalize exact amounts. */ (line) => ({ ...line, position: inventoryAmountPositionFingerprint(line.position, line.amount), amount: inventoryParsedAmountIntent(line.amount) })),
       },
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryTransformationEvent({
@@ -7504,7 +7517,7 @@ class InventoryOnceReplacementPlansImplementation
     input: Omit<InventoryOnceScrapInput, "operationId">
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "scrap", InventoryEventKind.Scrap, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryParsedAmountIntent(input.amount) },
+      "scrap", InventoryEventKind.Scrap, { ...input, from: inventoryAmountPositionFingerprint(input.from, input.amount), amount: inventoryParsedAmountIntent(input.amount) },
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryScrapEvent({
         ...input,
@@ -7647,7 +7660,7 @@ class InventoryOnceReplacementPlansImplementation
     to: InventoryStockPositionInput
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "reclassification", InventoryEventKind.Reclassification, { ...input, from: policyDeficitPositionFingerprint(input.from), to: policyDeficitPositionFingerprint(to), amount: inventoryParsedAmountIntent(input.amount) },
+      "reclassification", InventoryEventKind.Reclassification, { ...input, from: inventoryAmountPositionFingerprint(input.from, input.amount), to: inventoryAmountPositionFingerprint(to, input.amount), amount: inventoryParsedAmountIntent(input.amount) },
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryReclassificationEvent({
         ...input,
@@ -11654,7 +11667,7 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
     return internals.storage.readWorld();
   }
 
-  /** Read current positions matching one broad selector. */
+  /** Read matching positions from one coherent publication; reject after three unstable indexed attempts. */
   async positions(
     selector: InventoryStockSelector
   ): Promise<ReturnType<typeof findInventoryPositions>> {

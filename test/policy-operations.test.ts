@@ -1365,6 +1365,9 @@ it("keeps a canonical subtree binding on its already selected signed pool", asyn
     await inventory.stock.receive({ operationId: "bind-stock-" + index, occurredAtEpochMs: time0,
       to: loosePosition(nodeId), amount: stockAmount("1", "piece") });
   }
+  /** This same-item position must stay outside the subtree-bound pool. */
+  await inventory.stock.receive({ operationId: "bind-stock-outside", occurredAtEpochMs: time0,
+    to: loosePosition("binding-outside"), amount: stockAmount("1", "piece") });
   const world = await storage.readWorld();
   /** Observe the real internal lazy rows, without changing the immutable caller world or command. */
   const originalReader = stockScope.inventoryStockPoolRowReader;

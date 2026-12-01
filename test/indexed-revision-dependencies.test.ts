@@ -215,6 +215,12 @@ describe("indexed current revision dependencies", () => {
       expect(sourceRows.find((row) => row.key.transferId === "T-repair")?.measurements.primary.quantity)
         .toEqual(timing === "before" ? parseQuantity("2", "piece") : undefined);
       await repairInventoryDurableOperations({ storage });
+      /** Repair must restore the complete free partition, not only terminal lifecycle metadata. */
+      const repairedSourceRows = storage.readPositionSegment().positionsByPlacement("source");
+      expect(repairedSourceRows).toHaveLength(1);
+      expect(repairedSourceRows[0]?.key.transferId).toBeUndefined();
+      expect(repairedSourceRows[0]?.measurements.primary.quantity).toEqual(parseQuantity("4", "piece"));
+      expect(repairedSourceRows.find((row) => row.key.transferId === "T-repair")).toBeUndefined();
       expect(storage.readSegmentedRevisionDependencies("item-a-v2").transfers).toEqual([]);
       expect(storage.readSegmentedTransfer("T-repair")?.status).toBe(InventoryTransferStatus.Released);
       expect(storage.readSegmentedStockHead()).toEqual({

@@ -439,7 +439,23 @@ describe("native selected summary acquisition and read contention", () => {
     const indexes = vi.spyOn(backing, "queryInventoryCatalogRecords");
     const claims = vi.spyOn(backing, "readSegmentedStockPool").mockImplementation(() => { throw new Error("Physical summaries must not read claim pools."); });
     try {
-      expect(await readNativeSummaryFixture(kind, native)).toEqual(expected);
+      if (kind === "collection") {
+        /** Use this one typed collection result for both parity and exact-total assertions. */
+        const summary = await native.collections.summary({ collectionRevisionId: "native-collection-v1", scope: nativeSummaryScope });
+        expect(summary).toEqual(expected);
+        expect(summary.rollups[0]?.total.amountMinor).toBe(8);
+        expect(summary.rollups[0]?.physicalTotal.amountMinor).toBe(9);
+        expect(summary.rollups[0]?.deficitTotal.amountMinor).toBe(1);
+        expect(summary.members.find((member) => member.itemRevisionId === "native-zero-v1")?.physical.positions).toEqual([]);
+      } else {
+        /** Use this one typed fungibility result for both parity and exact-total assertions. */
+        const summary = await native.fungibility.summary({ fungibilityRevisionId: "native-pool-v1", scope: nativeSummaryScope });
+        expect(summary).toEqual(expected);
+        expect(summary.total.amountMinor).toBe(11);
+        expect(summary.physicalTotal.amountMinor).toBe(13);
+        expect(summary.deficitTotal.amountMinor).toBe(2);
+        expect(summary.members.find((member) => member.member.itemRevisionId === "native-zero-v1")?.memberQuantity.amountMinor).toBe(0);
+      }
       expect(query).toHaveBeenCalledTimes(3);
       expect(query.mock.calls.map(([selector]) => selector.itemRevisionIds?.[0]).sort())
         .toEqual(["native-member-v1", "native-shared-v1", "native-zero-v1"]);
@@ -447,19 +463,6 @@ describe("native selected summary acquisition and read contention", () => {
       expect(indexes).not.toHaveBeenCalled();
       expect(claims).not.toHaveBeenCalled();
       expect(world).not.toHaveBeenCalled();
-      if (kind === "collection") {
-        const summary = await native.collections.summary({ collectionRevisionId: "native-collection-v1", scope: nativeSummaryScope });
-        expect(summary.rollups[0]?.total.amountMinor).toBe(8);
-        expect(summary.rollups[0]?.physicalTotal.amountMinor).toBe(9);
-        expect(summary.rollups[0]?.deficitTotal.amountMinor).toBe(1);
-        expect(summary.members.find((member) => member.itemRevisionId === "native-zero-v1")?.physical.positions).toEqual([]);
-      } else {
-        const summary = await native.fungibility.summary({ fungibilityRevisionId: "native-pool-v1", scope: nativeSummaryScope });
-        expect(summary.total.amountMinor).toBe(11);
-        expect(summary.physicalTotal.amountMinor).toBe(13);
-        expect(summary.deficitTotal.amountMinor).toBe(2);
-        expect(summary.members.find((member) => member.member.itemRevisionId === "native-zero-v1")?.memberQuantity.amountMinor).toBe(0);
-      }
     } finally {
       readSegment.mockRestore(); world.mockRestore(); keys.mockRestore(); indexes.mockRestore(); claims.mockRestore();
     }

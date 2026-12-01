@@ -78,7 +78,7 @@ export interface InventoryRevisionAmountLine {
 
 /** Inputs for resolving one human-facing primary/package unit into native amount identity. */
 export interface InventoryAmountFromUnitInput {
-  /** Retained catalogue containing the exact item/package revisions. */
+  /** Exact item keys plus PackagingByItemRevision buckets when resolving package unit text. */
   readonly catalog: InventoryCatalogLookup;
   /** Stable item identity expected to own the selected revision. */
   readonly itemId: ItemId;
@@ -244,7 +244,7 @@ export function inventoryAmountFromUnit({
   return amount;
 }
 
-/** Prove child amount lines exactly conserve one parent amount after package resolution. */
+/** Prove exact amount conservation using retained item keys and exact package revision keys, without package buckets. */
 export function assertInventoryAmountSum({
   catalog,
   itemId,
@@ -287,7 +287,7 @@ export function assertInventoryAmountSum({
   }
 }
 
-/** Resolve one public amount against the exact active/frozen catalogue definitions. */
+/** Resolve one public amount using its retained item and exact package revision key; no package bucket is needed. */
 export function resolveInventoryAmount(
   catalog: InventoryCatalogLookup,
   item: InventoryItemDefinitionRevision,

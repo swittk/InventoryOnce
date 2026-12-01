@@ -365,6 +365,21 @@ describe("remaining public implementation surfaces", () => {
     if (missingPosition === undefined) throw new Error("Missing unresolved stock position.");
     events.push(missing, createInventoryScrapEvent({ ...common, operationId: "pure-scrap", from: missingPosition, amount, reason: "Confirmed destruction" }));
     const committed = events.map((event, index) => commitInventoryEvent(event, time2, index + 1));
+    /** Inspect the detached publication before Place can erase its whereabouts evidence. */
+    const beforePlace = projectInventoryEvents({ catalog, deficitPolicy: InventoryDeficitPolicy.Reject, events: committed.slice(0, 8) });
+    /** Keep only live detached stock so stale zero balances cannot satisfy the state assertion. */
+    const detachedStock = Object.values(beforePlace.positions).filter((position) =>
+      position.key.whereaboutsState === InventoryStockWhereaboutsState.Detached &&
+      position.measurements.primary.quantity.amountMinor !== 0);
+    expect(detachedStock).toHaveLength(1);
+    expect(detachedStock[0]?.key).toEqual({
+      itemId: "item-a", itemRevisionId: "item-a-v2",
+      whereaboutsId: "inventory:whereabouts:pure-detach",
+      whereaboutsState: InventoryStockWhereaboutsState.Detached, lastPlacementNodeId: "store",
+      detachedAtEpochMs: time1,
+    });
+    expect(detachedStock[0]?.key.placementNodeId).toBeUndefined();
+    expect(detachedStock[0]?.measurements.primary.quantity).toEqual(parseQuantity("2", "piece"));
     /** Inspect the published Missing state before the following scrap can consume it. */
     const beforeScrap = projectInventoryEvents({ catalog, deficitPolicy: InventoryDeficitPolicy.Reject, events: committed.slice(0, -1) });
     const missingStock = Object.values(beforeScrap.positions).filter((position) =>

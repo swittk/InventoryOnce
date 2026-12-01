@@ -8,6 +8,7 @@ import {
   createInventoryOnce,
   defineScalarInventoryItem,
   extendInventoryCatalog,
+  parseQuantity,
   stockAmount,
 } from "../src/index.js";
 import { inventorySerialIdentity, inventoryEventIntentFingerprint, createInventoryPlacementNodeMetadataEvent, createInventoryTransferPrepareEvent, createInventoryTransferDispatchEvent, createInventoryTransferReceiveEvent, createInventoryTransferReleaseEvent } from "../src/kernel.js";
@@ -577,9 +578,17 @@ describe("native metadata and lifecycle publication", () => {
       await storage.commitSegmentedStockEvent(await nativeEventInput(storage, receive));
       expect(storage.readSegmentedTransfer("receive")?.status).toBe(InventoryTransferStatus.PartiallyReceived);
       const rows = await inventory.read.positions({ itemId: "item-a" });
-      expect(rows.find((row) => row.key.placementNodeId === "source")?.measurements.primary.quantity.amountMinor).toBe(6);
-      expect(rows.find((row) => row.key.placementNodeId === "transit")?.measurements.primary.quantity.amountMinor).toBe(3);
-      expect(rows.find((row) => row.key.placementNodeId === "destination")?.measurements.primary.quantity.amountMinor).toBe(1);
+      /** The competing receipt remains; release and dispatch consume their source-tagged partitions to zero. */
+      expect(rows).toHaveLength(4);
+      expect(rows.map(
+        /** Compare every complete current key, transfer owner and physical quantity without dropping any row. */
+        (row) => [row.key, row.measurements.primary.quantity]))
+        .toEqual(expect.arrayContaining([
+          [{ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "source" }, parseQuantity("6", "piece")],
+          [{ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "transit", transferId: receiving.transferId }, parseQuantity("3", "piece")],
+          [{ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "destination" }, parseQuantity("1", "piece")],
+          [{ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "elsewhere" }, parseQuantity("1", "piece")],
+        ]));
       expect(trap).not.toHaveBeenCalled();
     } finally { trap.mockRestore(); }
     const world = await storage.readWorld();

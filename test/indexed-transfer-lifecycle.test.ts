@@ -188,6 +188,7 @@ describe("indexed first-class transfer lifecycle", () => {
       expect(await storage.readSegmentedStockHead()).toEqual(afterRelease);
       expect(await inventory.transfers.find({ transferId: "NATIVE-REL" })).toEqual(released.transfer);
       expect(await inventory.read.positions(selector)).toEqual(sourceRows);
+      expect(await inventory.read.positions(inventoryStockSelector("item-a", { placementNodeIds: ["TRANSIT", "B"] }))).toEqual([]);
       expect(materialization).not.toHaveBeenCalled();
     } finally {
       materialization.mockRestore();

@@ -796,7 +796,9 @@ describe("prepared keyed catalogue lookup", () => {
     expect(fixture.queryCalls.filter((call) => call.index === InventoryCatalogQueryIndex.PackagingByItemRevision)
       .map((call) => call.afterRevisionId ?? null)).toEqual([null, first.revisionId]);
     expect(fixture.queryCalls.every((call) => call.catalogRoot === fixture.catalogRoot)).toBe(true);
-    expect(fixture.queryCalls.every((call) => call.id === "item" || call.id === old.revisionId)).toBe(true);
+    expect(fixture.queryCalls.every((call) =>
+      (call.index === InventoryCatalogQueryIndex.ItemRevisionsByItem && call.id === "item") ||
+      (call.index === InventoryCatalogQueryIndex.PackagingByItemRevision && call.id === old.revisionId))).toBe(true);
     expect(fixture.readKeys.some((key) => key.id.startsWith("unrelated"))).toBe(false);
     expect(() => lookup.packagingRevisionsForItemRevision(current.revisionId)).toThrow();
     expect(indexes).toEqual(originalIndexes);

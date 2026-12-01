@@ -71,7 +71,7 @@ describe("atomic conserved split/merge/reclassification", () => {
     const command = { operationId: "clear-grade", occurredAtEpochMs: time1, from: withoutAuthority, amount, dimensionId: "grade" };
     const cleared = await inventory.stock.clearQualifiedDimension(command);
     expect(await inventory.stock.clearQualifiedDimension(command)).toEqual({ ...cleared, replayed: true });
-    const rows = await storePositions(inventory);
+    const rows = await inventory.read.positions({ itemId: "item-a" });
     expect(rows).toHaveLength(1);
     expect(rows[0]?.key).toEqual({ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "store", lotId: "retained-lot" });
     expect(rows[0]?.measurements.primary.quantity).toEqual(parseQuantity("5", "piece"));

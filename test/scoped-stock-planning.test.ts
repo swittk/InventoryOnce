@@ -7021,3 +7021,72 @@ it("bounds a newly connected claim group before expanding every claim over revis
   expect(storage.readSegmentedStockHead()).toEqual(head);
 // The setup publishes 129 independent claims before the measured component-discovery call.
 }, 20_000);
+
+
+describe("captured reservation authority after a public clock rollback", /** Compare supported public producers at both exact lifecycle cuts. */ () => {
+  it.each([
+    { canonical: false, shortage: false }, { canonical: true, shortage: false },
+    { canonical: false, shortage: true }, { canonical: true, shortage: true },
+  ])("uses authoritative publication-cut claims after a clock rollback (canonical=$canonical, shortage=$shortage)", /** Keep per-claim chronology valid while the reopened durable record clock moves backward. */ async ({ canonical, shortage }) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+    /** Every initial operation has a legal occurrence at or before this safe record instant. */
+    const time4 = time3 + 1;
+    const seed = createTestInventory(storage, undefined, clockAt(time4));
+    const a = { ...loosePosition("A"), itemRevisionId: "item-a-v2" };
+    const b = { ...loosePosition("B"), itemRevisionId: "item-a-v2" };
+    const selected = inventoryStockSelector("item-a", { itemRevisionIds: ["item-a-v2"], placementNodeIds: ["A"] });
+    await seed.stock.receiveMany({ operationId: "clock-stock", occurredAtEpochMs: time0, lines: [
+      { to: a, amount: stockAmount("10", "piece") },
+      { to: b, amount: stockAmount("10", "piece") },
+    ] });
+    await seed.reservations.reserve({ operationId: "clock-peer", reservationId: "peer", itemRevisionId: "item-a-v2",
+      selector: inventoryStockSelector("item-a", { itemRevisionIds: ["item-a-v2"], placementNodeIds: ["A", "B"] }),
+      requested: parseQuantity("2", "piece"), createdAtEpochMs: time1 });
+    await seed.reservations.allocate({ operationId: "clock-peer-a", reservationId: "peer", occurredAtEpochMs: time1,
+      allocations: [{ position: a, quantity: parseQuantity("2", "piece") }] });
+    await seed.reservations.reserve({ operationId: "clock-target", reservationId: "target", itemRevisionId: "item-a-v2",
+      selector: selected, requested: parseQuantity("8", "piece"), createdAtEpochMs: time1 });
+    await seed.reservations.allocate({ operationId: "clock-peer-b", reservationId: "peer", occurredAtEpochMs: time2,
+      allocations: [{ position: b, quantity: parseQuantity("2", "piece") }] });
+    await seed.reservations.release({ operationId: "clock-peer-release", reservationId: "peer", occurredAtEpochMs: time4 });
+    await seed.reservations.reserve({ operationId: "clock-replacement", reservationId: "replacement", itemRevisionId: "item-a-v2",
+      selector: selected, requested: parseQuantity("2", "piece"), createdAtEpochMs: time3 });
+    if (shortage) await seed.stock.issue({ operationId: "clock-loss", occurredAtEpochMs: time3, from: a, amount: stockAmount("1", "piece") });
+
+    /** The complete journal independently places the peer on A at t1 and B at t3. */
+    const oracle = createTestInventory(canonicalForwardingStorage(backing), undefined, clockAt(time3));
+    const occurrence = await oracle.read.reservationFeasibility(time1);
+    const publication = await oracle.read.reservationFeasibility(time3);
+    expect(occurrence.groups).toHaveLength(1);
+    expect(publication.groups).toHaveLength(1);
+    expect(occurrence.groups[0]?.requested).toEqual(parseQuantity("10", "piece"));
+    expect(publication.groups[0]?.requested).toEqual(parseQuantity("12", "piece"));
+    expect(publication.groups[0]?.shortage).toEqual(parseQuantity(shortage ? "1" : "0", "piece"));
+    const reopened = createTestInventory(storage, undefined, clockAt(time3));
+    const before = await backing.readSegmentedStockHead();
+    const positions = await reopened.read.positions(inventoryStockSelector("item-a"));
+    /** Ordinary indexed allocation must use its captured component without materializing the world. */
+    const worldRead = vi.spyOn(backing, "readWorld");
+    if (!canonical) worldRead.mockRejectedValue(new Error("Clock rollback allocation requested a whole world."));
+    try {
+      const command = { operationId: "clock-target-bind", reservationId: "target", occurredAtEpochMs: time1,
+        allocations: [{ position: a, quantity: parseQuantity("8", "piece") }] };
+      if (shortage) {
+        await expect(reopened.reservations.allocate(command)).rejects.toThrow("cannot all be fulfilled simultaneously");
+        expect(await backing.readSegmentedStockHead()).toEqual(before);
+        expect(await backing.readOperation(command.operationId)).toBeUndefined();
+      } else {
+        const allocated = await reopened.reservations.allocate(command);
+        expect(allocated.reservation.allocations).toEqual(command.allocations);
+        expect((await backing.readSegmentedStockHead()).worldRevision).toBe(before.worldRevision + 1);
+        expect((await backing.readSegmentedReservationState({ reservationId: "target" })).reservation?.allocations).toEqual(command.allocations);
+        const replay = await reopened.reservations.allocate(command);
+        expect(replay.replayed).toBe(true);
+        expect(replay.receipt).toEqual(allocated.receipt);
+      }
+      expect(await reopened.read.positions(inventoryStockSelector("item-a"))).toEqual(positions);
+      if (!canonical) expect(worldRead).not.toHaveBeenCalled();
+    } finally { worldRead.mockRestore(); }
+  });
+});

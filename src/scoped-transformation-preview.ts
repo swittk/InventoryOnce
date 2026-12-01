@@ -30,13 +30,14 @@ export interface PlanInventoryTransformationPreviewInput extends InventoryOncePl
   ) => readonly InventoryStockPosition[];
 }
 
-/** Preview exact transformation inputs through one shared calculation for indexed and canonical readers. */
+/** Independently check each transformation input through the shared indexed/canonical preview; overlapping stock is not allocated. */
 export function planInventoryTransformationPreview(
   input: PlanInventoryTransformationPreviewInput
 ): InventoryOnceTransformationPlan {
   const definition = input.catalog.transformationRevision(input.transformationRevisionId);
   /** Keep one result per authored input line without replacing its exact item/form identity. */
   const plannedInputs: InventoryOnceTransformationInputPlan[] = [];
+  /** Every line must be sufficient on its own; repeated physical rows do not prove joint feasibility. */
   let applicable = true;
   for (const line of definition.inputs) {
     const selector = inventoryTransformationPreviewSelector({
@@ -46,6 +47,7 @@ export function planInventoryTransformationPreview(
     });
     /** Deficit rows are debt evidence, never allocatable transformation input. */
     const positions: InventoryStockPosition[] = [];
+    /** This line counts its full selected stock independently of every other input line. */
     let available = zeroInventoryMeasurements(line.amount);
     for (const position of input.positionsForSelector(selector)) {
       if (inventoryPositionIsDeficit(position)) continue;

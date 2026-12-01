@@ -3,6 +3,7 @@ import {
   createInventoryOnce, defineInventoryCatalog, defineInventoryItem, defineScalarInventoryItem,
   InventoryCountStatus, InventoryMeasurementAxisRole, InventoryMeasurementRequirement,
   measuredStockAmount, packageAmount, parseQuantity, publishInventoryCatalogExtension, stockAmount, unitCode,
+  type InventoryOnceCorrectInput,
 } from "../src/index.js";
 import { InMemoryInventoryDurableStorage, InventoryDurableOperationState } from "../src/storage-api.js";
 import { canonicalForwardingStorage, clockAt, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
@@ -358,6 +359,8 @@ describe("public retry and read capability parity", () => {
     };
     const expected = (await inventory.read.snapshot()).availability(selector, time2);
     expect(expected.revisions[0]?.physicalOnHand.primary.quantity).toEqual(parseQuantity("5", "piece"));
+    expect(expected.revisions[0]?.broadRequested).toEqual(parseQuantity("2", "piece"));
+    expect(expected.revisions[0]?.broadReservationIds).toEqual(["availability-claim"]);
     /** Expose the reservation and metadata capabilities, omitting only the optional position reader. */
     const partial = {
       ...canonicalForwardingStorage(storage),
@@ -717,5 +720,126 @@ describe("public retry and read capability parity", () => {
     })).rejects.toThrow("changed intent");
     expect(storage.readSegmentedStockHead()).toEqual(afterActivation);
     expect(definitions).not.toHaveBeenCalled();
+  });
+});
+
+
+/** Historical replacements retain the same inferred package identity as their ordinary physical producers. */
+describe("historical package intent parity", () => {
+  it.each([
+    [false, false], [false, true], [true, false], [true, true],
+  ] as const)("replays equivalent replacement receipt packaging (canonical=%s, explicit first=%s)", async (canonical, explicitFirst) => {
+    const storage = new InMemoryInventoryDurableStorage();
+    const route = canonical ? canonicalForwardingStorage(storage) : storage;
+    const inventory = createTestInventory(route);
+    const packagingRevisionId = "item-a-box-24-v1";
+    const omitted = loosePosition("corrected-store");
+    const explicit = loosePosition("corrected-store", { packagingRevisionId });
+    /** Replace a genuine two-package receipt with the one package that physically arrived. */
+    const original = await inventory.stock.receive({ operationId: "original-package-receipt", occurredAtEpochMs: time0,
+      to: explicit, amount: packageAmount(2, packagingRevisionId) });
+    const command: InventoryOnceCorrectInput = {
+      /** One correction identity shared by equivalent authored package spellings. */
+      operationId: "correct-package-receipt",
+      /** Time the receipt discrepancy is recorded. */
+      occurredAtEpochMs: time2,
+      /** Preserve the real receipt as the historical correction target. */
+      correctsEventId: original.event.eventId,
+      /** The physical receipt contained one package instead of two. */
+      reason: "Correct the receipt to one package.",
+      /** Build the replacement through the public ordinary receipt producer. */
+      replaceWith: (plans) => plans.receive({ occurredAtEpochMs: time0,
+        to: explicitFirst ? explicit : omitted, amount: packageAmount(1, packagingRevisionId) }),
+    };
+    const nativePublication = vi.spyOn(storage, "commitSegmentedStockEvent");
+    const canonicalBegin = vi.spyOn(storage, "begin");
+    try {
+      const first = await inventory.stock.correct(command);
+      expect(first.event.correctionReplacement?.stockEffects).toHaveLength(1);
+      expect(first.event.correctionReplacement?.stockEffects[0]?.position.packagingRevisionId).toBe(packagingRevisionId);
+      expect(first.event.correctionReplacement?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("24", "piece"));
+      if (canonical) {
+        expect(nativePublication).not.toHaveBeenCalled();
+        expect(canonicalBegin.mock.calls.some(([input]) => input.operationId === command.operationId)).toBe(true);
+      } else {
+        /** A returned native receipt establishes acceptance, beyond merely attempting the optional publisher. */
+        const call = nativePublication.mock.calls.findIndex(([input]) => input.operationId === command.operationId);
+        const result = nativePublication.mock.results[call];
+        if (result?.type !== "return") throw new Error("Native correction did not return a publication result.");
+        expect(await result.value).toMatchObject({ event: { operationId: command.operationId } });
+        expect(canonicalBegin).not.toHaveBeenCalled();
+      }
+      const reopened = createTestInventory(route);
+      const head = storage.readSegmentedStockHead();
+      const rows = await reopened.read.positions({ itemId: "item-a" });
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.key).toEqual({ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "corrected-store", packagingRevisionId });
+      expect(rows[0]?.measurements.primary.quantity).toEqual(parseQuantity("24", "piece"));
+      const retained = await storage.readOperation(command.operationId);
+      expect(retained?.state).toBe(InventoryDurableOperationState.Completed);
+      expect(await reopened.stock.correct({
+        ...command,
+        /** Switch only the redundant package declaration while retaining the same physical replacement. */
+        replaceWith: (plans) => plans.receive({ occurredAtEpochMs: time0,
+          to: explicitFirst ? omitted : explicit, amount: packageAmount(1, packagingRevisionId) }),
+      })).toEqual({ ...first, replayed: true });
+      /** A different real package identity still conflicts with the amount's exact package. */
+      const mismatched = loosePosition("corrected-store", { packagingRevisionId: "item-a-box-20-v1" });
+      await expect(reopened.stock.correct({
+        ...command,
+        /** A retained operation must reject a genuinely different package declaration. */
+        replaceWith: (plans) => plans.receive({ occurredAtEpochMs: time0, to: mismatched, amount: packageAmount(1, packagingRevisionId) }),
+      })).rejects.toThrow(/changed intent|packaging revision/i);
+      await expect(reopened.stock.correct({
+        ...command,
+        /** A fresh correction must reject the same mismatch before retaining any operation. */
+        operationId: "mismatched-package-correction",
+        /** The ordinary builder rejects the mismatched package even without a retained receipt. */
+        replaceWith: (plans) => plans.receive({ occurredAtEpochMs: time0, to: mismatched, amount: packageAmount(1, packagingRevisionId) }),
+      })).rejects.toThrow("Stock position packaging revision differs from package amount.");
+      expect(await storage.readOperation("mismatched-package-correction")).toBeUndefined();
+      expect(await storage.readOperation(command.operationId)).toEqual(retained);
+      expect(storage.readSegmentedStockHead()).toEqual(head);
+      expect(await reopened.read.positions({ itemId: "item-a" })).toEqual(rows);
+    } finally {
+      nativePublication.mockRestore(); canonicalBegin.mockRestore();
+    }
+  });
+
+  /** The same amount normalization applies to a replacement source position, not only receipt destinations. */
+  it("replays inferred source packaging in a replacement issue", async () => {
+    const storage = new InMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    const packagingRevisionId = "item-a-box-24-v1";
+    const omitted = loosePosition("corrected-issue-store");
+    const explicit = loosePosition("corrected-issue-store", { packagingRevisionId });
+    await inventory.stock.receive({ operationId: "correction-issue-seed", occurredAtEpochMs: time0,
+      to: explicit, amount: packageAmount(2, packagingRevisionId) });
+    const original = await inventory.stock.issue({ operationId: "original-package-issue", occurredAtEpochMs: time1,
+      from: explicit, amount: packageAmount(1, packagingRevisionId) });
+    const command: InventoryOnceCorrectInput = {
+      /** One retained correction of the original physical issue. */
+      operationId: "correct-package-issue",
+      /** Time the larger physical issue is recorded. */
+      occurredAtEpochMs: time2,
+      /** Keep the original issue as the correction target. */
+      correctsEventId: original.event.eventId,
+      /** Both stocked packages were physically issued. */
+      reason: "Correct the issue to two packages.",
+      /** Let the amount supply the source's omitted exact package identity. */
+      replaceWith: (plans) => plans.issue({ occurredAtEpochMs: time1, from: omitted, amount: packageAmount(2, packagingRevisionId) }),
+    };
+    const first = await inventory.stock.correct(command);
+    expect(first.event.correctionReplacement?.stockEffects[0]?.position.packagingRevisionId).toBe(packagingRevisionId);
+    expect(first.event.correctionReplacement?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("-48", "piece"));
+    expect(await inventory.read.positions({ itemId: "item-a" })).toEqual([]);
+    const head = storage.readSegmentedStockHead();
+    expect(await createTestInventory(storage).stock.correct({
+      ...command,
+      /** Explicitly repeat the package already fixed by the replacement amount. */
+      replaceWith: (plans) => plans.issue({ occurredAtEpochMs: time1, from: explicit, amount: packageAmount(2, packagingRevisionId) }),
+    })).toEqual({ ...first, replayed: true });
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+    expect(await inventory.read.positions({ itemId: "item-a" })).toEqual([]);
   });
 });

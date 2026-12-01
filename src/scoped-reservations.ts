@@ -141,6 +141,8 @@ export async function commitInventoryReservationOperation(input: CommitInventory
           } : {}),
         });
         const { stock, book, rows } = dependencies;
+        // Occurrence reducers retain every relevant operation from the same two-cut frontier.
+        // Publication checks below use exact rows because hydration may contain later wall-clock facts.
         const logical = await input.plan({
           catalog: context.catalog, stock, book, recordedAtEpochMs, lifecycleSequence: head.worldRevision + 1,
           /** Bind through the same policy owner using complete selected claims at both cuts. */
@@ -160,6 +162,12 @@ export async function commitInventoryReservationOperation(input: CommitInventory
         const delta = createInventoryReservationBookDelta(book, logical.reservationResult.book, operationId, reservationId, stock.placement);
         if (delta === undefined) throw new Error("A reservation lifecycle operation must retain its reservation delta.");
         const closes = delta.operation.kind === InventoryReservationOperationKind.Release || delta.operation.kind === InventoryReservationOperationKind.Expire;
+        /** The lifecycle union retains replay metadata; feasibility requires authoritative rows at this exact cut. */
+        const publicationClaims = closes ? undefined : dependencies.reservationsAt(recordedAtEpochMs);
+        const beforePublication = publicationClaims === undefined ? book
+          : reservationBookFromCapturedRows(publicationClaims, state.reservation);
+        const afterPublication = publicationClaims === undefined ? logical.reservationResult.book
+          : reservationBookFromCapturedRows(publicationClaims, delta.reservation);
         /** Captured stock after a coupled Issue; unchanged for claim-only operations. */
         let afterStock = stock;
         /** Exact consumption can skip feasibility only when it cannot increase shortage. */
@@ -169,16 +177,16 @@ export async function commitInventoryReservationOperation(input: CommitInventory
           assertReservationConsumptionMatchesIssue({ catalog: context.catalog, baseBook: book, reservationDelta: delta, committedEvent: event, operationId });
           afterStock = applyInventoryReservationStockEvent({ rows, stock, event, expectedRevision: head.worldRevision, nextRevision: head.worldRevision + 1, deficitPolicy: input.deficitPolicy });
           consumedWithoutMoreShortage = inventoryReservationConsumptionDoesNotIncreaseShortage({
-            catalog: context.catalog, baseProjection: stock, baseReservations: book,
-            projection: afterStock, reservations: logical.reservationResult.book, recordedAtEpochMs, consumedReservationId: reservationId,
+            catalog: context.catalog, baseProjection: stock, baseReservations: beforePublication,
+            projection: afterStock, reservations: afterPublication, recordedAtEpochMs, consumedReservationId: reservationId,
           });
         }
         if (!closes && !consumedWithoutMoreShortage) {
           if (logical.event !== undefined) {
             // Depletion can disconnect the after-state graph; this book retains the complete pre-event component.
-            assertInventoryReservationsFeasible({ catalog: context.catalog, projection: afterStock, book: logical.reservationResult.book, atEpochMs: recordedAtEpochMs });
+            assertInventoryReservationsFeasible({ catalog: context.catalog, projection: afterStock, book: afterPublication, atEpochMs: recordedAtEpochMs });
           } else assertInventoryAffectedReservationsFeasible({
-            catalog: context.catalog, projection: afterStock, book: logical.reservationResult.book, atEpochMs: recordedAtEpochMs, reservationId,
+            catalog: context.catalog, projection: afterStock, book: afterPublication, atEpochMs: recordedAtEpochMs, reservationId,
             ...(state.reservation === undefined ? {} : { previousReservation: state.reservation }),
           });
         }
@@ -220,6 +228,20 @@ export async function commitInventoryReservationOperation(input: CommitInventory
   const reservation = inventorySparseRecordValue(result.world.reservations.reservations, reservationId);
   if (reservation === undefined) throw new Error("Inventory reservation receipt references missing reservation.");
   return { receipt: result.receipt, reservation, ...(result.event === undefined ? {} : { event: result.event }), replayed: result.replayed };
+}
+
+/** Build a feasibility-only book from one authoritative cut and overlay the target's validated before/after row. */
+function reservationBookFromCapturedRows(
+  reservations: readonly InventoryReservation[],
+  target: InventoryReservation | undefined
+): InventoryReservationBook {
+  /** No partial lifecycle history is attached to a book already resolved at its checked time. */
+  const book = emptyInventoryReservationBook();
+  for (const reservation of reservations) {
+    setInventorySparseRecordValue(book.reservations, reservation.reservationId, reservation);
+  }
+  if (target !== undefined) setInventorySparseRecordValue(book.reservations, target.reservationId, target);
+  return book;
 }
 
 /** Resolve one canonical logical result while retaining the outer claim identity. */

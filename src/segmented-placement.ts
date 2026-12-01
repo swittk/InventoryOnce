@@ -333,6 +333,11 @@ export class InMemoryInventorySegmentedPlacementStore
       /** The semantic planner already validated event-final node metadata. */
       acceptsPlacement: () => true,
     });
+    /** Validate the frozen batch revision before its publisher can change any edge. */
+    const nextRevision = this.currentRevision + (planned.length === 0 ? 0 : 1);
+    if (!Number.isSafeInteger(nextRevision)) {
+      throw new Error("Inventory segmented placement nextRevision must be a safe integer.");
+    }
     /** Freeze touched predecessors before any published component can change. */
     const originals = new Map<string, InventoryPlacementRelation | undefined>();
     for (const change of planned) originals.set(change.nodeId, this.relationByNodeId.get(change.nodeId));
@@ -343,7 +348,7 @@ export class InMemoryInventorySegmentedPlacementStore
           ? undefined
           : { nodeId: change.nodeId, parentNodeId: change.toParentNodeId, createdByEventId: eventId });
       }
-      if (planned.length > 0) this.currentRevision += 1;
+      this.currentRevision = nextRevision;
     };
   }
 
@@ -374,6 +379,11 @@ export class InMemoryInventorySegmentedPlacementStore
       }
       originals.push(current);
     }
+    /** Direct-contents publication has the same safe revision boundary as a general batch. */
+    const nextRevision = this.currentRevision + 1;
+    if (!Number.isSafeInteger(nextRevision)) {
+      throw new Error("Inventory segmented placement nextRevision must be a safe integer.");
+    }
     /** Publish the prepared siblings without revisiting ancestry or descendants. */
     return () => {
       for (const current of originals) {
@@ -383,7 +393,7 @@ export class InMemoryInventorySegmentedPlacementStore
           createdByEventId: eventId,
         });
       }
-      this.currentRevision += 1;
+      this.currentRevision = nextRevision;
     };
   }
 

@@ -840,10 +840,10 @@ describe("indexed physical count lifecycle", () => {
       /** Number of genuine competing publications before a count can freeze. */
       races = 0;
       /** Publish another position between the count read and its attempted freeze. */
-      override async commitSegmentedCountOperation(_input: CommitInventorySegmentedCountOperationInput): Promise<CommitInventoryCountOperationResult | undefined> {
+      override async commitSegmentedCountOperation(input: CommitInventorySegmentedCountOperationInput): Promise<CommitInventoryCountOperationResult | undefined> {
         this.races += 1;
         await createTestInventory(this).stock.receive({ operationId: "competitor-" + this.races, occurredAtEpochMs: time0, to: loosePosition("other"), amount: stockAmount("1", "piece") });
-        return undefined;
+        return super.commitSegmentedCountOperation(input);
       }
     }
     const storage = new RacingStorage();
@@ -852,6 +852,7 @@ describe("indexed physical count lifecycle", () => {
     await expect(inventory.counts.start({ operationId: "start", countId: "count", selector: { itemId: "item-a", placementNodeIds: ["store"] }, startedAtEpochMs: time1 })).rejects.toThrow("could not freeze a current count revision");
     expect(storage.races).toBe(8);
     expect(await inventory.read.count("count")).toBeUndefined();
+    expect(await storage.readOperation("start")).toBeUndefined();
     expect(world).not.toHaveBeenCalled();
   });
 

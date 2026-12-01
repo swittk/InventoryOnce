@@ -68,6 +68,10 @@ export interface InventoryExtensibleCatalogLookup {
   readonly catalog: InventoryCatalogLookup;
   /** Load only unseen exact keys and dependencies, retaining the same semantic lookup. */
   readonly catalogForKeys: (keys: readonly InventoryCatalogKey[]) => Promise<InventoryCatalogLookup>;
+  /** Complete only new relationship buckets at this captured root, retaining earlier pages and dependencies. */
+  readonly catalogForIndexes: (
+    indexes: readonly Pick<QueryInventoryCatalogRecordsInput, "index" | "id">[],
+  ) => Promise<InventoryCatalogLookup>;
 }
 
 /** Read selected buckets and their exact dependency closure once, then expose synchronous catalogue methods. */
@@ -75,7 +79,7 @@ export async function prepareInventoryCatalogLookup(input: PrepareInventoryCatal
   return (await prepareInventoryExtensibleCatalogLookup(input)).catalog;
 }
 
-/** Prepare a captured-root lookup whose selected stock pools can add only their new dependencies. */
+/** Prepare a captured-root lookup that can add selected relationship buckets and exact dependencies. */
 export async function prepareInventoryExtensibleCatalogLookup({
   reader,
   catalogRoot,
@@ -84,60 +88,71 @@ export async function prepareInventoryExtensibleCatalogLookup({
 }: PrepareInventoryCatalogLookupInput): Promise<InventoryExtensibleCatalogLookup> {
   /** Complete bucket results stay distinct from incidental definition rows in the dependency closure. */
   const buckets = new Map<string, readonly InventoryCatalogRecord[]>();
-  /** Same-root page rows seed the shared exact reader without requesting those rows again. */
-  const pageRecords: InventoryCatalogRecord[] = [];
-  /** Active pointers are read before deciding which transformation dependencies are relevant. */
-  const transformationPointers = new Map<string, InventoryCatalogRecord | undefined>();
-  for (const selection of indexes) {
-    const identity = inventoryCatalogLookupBucketIdentity(selection);
-    if (buckets.has(identity)) continue;
-    /** Complete rows accumulated for this selected relationship bucket across its bounded pages. */
-    const records: InventoryCatalogRecord[] = [];
-    /** Last retained revision identity advances only this bucket's next page. */
-    let afterRevisionId: string | undefined;
-    do {
-      const page = await reader.queryInventoryCatalogRecords({
-        catalogRoot,
-        index: selection.index,
-        id: selection.id,
-        limit: catalogLookupPageSize,
-        ...(afterRevisionId === undefined ? {} : { afterRevisionId }),
-      });
-      for (const record of page.records) records.push(record);
-      afterRevisionId = page.nextAfterRevisionId;
-    } while (afterRevisionId !== undefined);
-    if (selection.index === InventoryCatalogQueryIndex.TransformationsFromRevision ||
-        selection.index === InventoryCatalogQueryIndex.TransformationsToRevision) {
-      /** Repeated historical rows share one exact active-pointer read. */
-      const pointerKeys = new Map<string, InventoryCatalogKey>();
-      for (const record of records) {
-        if (record.kind !== InventoryCatalogRecordKind.TransformationRevision) continue;
-        const id = record.definition.transformationId;
-        if (!transformationPointers.has(id)) pointerKeys.set(id, { kind: InventoryCatalogRecordKind.ActiveTransformation, id });
-      }
-      if (pointerKeys.size > 0) {
-        const requested = [...pointerKeys.values()];
-        const pointers = await reader.readInventoryCatalogRecords({ catalogRoot, keys: requested });
-        for (const [index, key] of requested.entries()) transformationPointers.set(key.id, pointers[index]);
-      }
-      /** Inactive matches do not load either their own dependencies or an unrelated active recipe. */
-      const activeRecords: InventoryCatalogRecord[] = [];
-      for (const record of records) {
-        if (record.kind !== InventoryCatalogRecordKind.TransformationRevision) continue;
-        const pointer = transformationPointers.get(record.definition.transformationId);
-        if (pointer?.kind !== InventoryCatalogRecordKind.ActiveTransformation || pointer.revisionId !== record.id) continue;
-        activeRecords.push(record);
-        pageRecords.push(pointer, record);
-      }
-      buckets.set(identity, activeRecords);
-    } else {
-      buckets.set(identity, records);
-      for (const record of records) pageRecords.push(record);
-    }
-  }
   /** Exact rows, known absences and visited dependencies survive only within this lookup attempt. */
   const closure = createInventoryCatalogClosureState();
-  await extendInventoryCatalogClosure({ reader, catalogRoot, keys, records: pageRecords }, closure);
+  /** Active pointers are read before deciding which transformation dependencies are relevant. */
+  const transformationPointers = new Map<string, InventoryCatalogRecord | undefined>();
+
+  /** Reuse the same page walker and closure, exposing new buckets only after their dependencies finish. */
+  const loadIndexes = async (
+    additionalIndexes: readonly Pick<QueryInventoryCatalogRecordsInput, "index" | "id">[],
+    additionalKeys: readonly InventoryCatalogKey[],
+  ): Promise<void> => {
+    /** New same-root page rows seed the exact reader without requesting those rows again. */
+    const pageRecords: InventoryCatalogRecord[] = [];
+    /** A failed extension leaves unfinished buckets retryable while earlier completed buckets remain available. */
+    const completedBuckets = new Map<string, readonly InventoryCatalogRecord[]>();
+    for (const selection of additionalIndexes) {
+      const identity = inventoryCatalogLookupBucketIdentity(selection);
+      if (buckets.has(identity) || completedBuckets.has(identity)) continue;
+      /** Complete rows accumulated for this selected relationship bucket across its bounded pages. */
+      const records: InventoryCatalogRecord[] = [];
+      /** Last retained revision identity advances only this bucket's next page. */
+      let afterRevisionId: string | undefined;
+      do {
+        const page = await reader.queryInventoryCatalogRecords({
+          catalogRoot,
+          index: selection.index,
+          id: selection.id,
+          limit: catalogLookupPageSize,
+          ...(afterRevisionId === undefined ? {} : { afterRevisionId }),
+        });
+        for (const record of page.records) records.push(record);
+        afterRevisionId = page.nextAfterRevisionId;
+      } while (afterRevisionId !== undefined);
+      if (selection.index === InventoryCatalogQueryIndex.TransformationsFromRevision ||
+          selection.index === InventoryCatalogQueryIndex.TransformationsToRevision) {
+        /** Repeated historical rows share one exact active-pointer read. */
+        const pointerKeys = new Map<string, InventoryCatalogKey>();
+        for (const record of records) {
+          if (record.kind !== InventoryCatalogRecordKind.TransformationRevision) continue;
+          const id = record.definition.transformationId;
+          if (!transformationPointers.has(id)) pointerKeys.set(id, { kind: InventoryCatalogRecordKind.ActiveTransformation, id });
+        }
+        if (pointerKeys.size > 0) {
+          const requested = [...pointerKeys.values()];
+          const pointers = await reader.readInventoryCatalogRecords({ catalogRoot, keys: requested });
+          for (const [index, key] of requested.entries()) transformationPointers.set(key.id, pointers[index]);
+        }
+        /** Inactive matches do not load either their own dependencies or an unrelated active recipe. */
+        const activeRecords: InventoryCatalogRecord[] = [];
+        for (const record of records) {
+          if (record.kind !== InventoryCatalogRecordKind.TransformationRevision) continue;
+          const pointer = transformationPointers.get(record.definition.transformationId);
+          if (pointer?.kind !== InventoryCatalogRecordKind.ActiveTransformation || pointer.revisionId !== record.id) continue;
+          activeRecords.push(record);
+          pageRecords.push(pointer, record);
+        }
+        completedBuckets.set(identity, activeRecords);
+      } else {
+        completedBuckets.set(identity, records);
+        for (const record of records) pageRecords.push(record);
+      }
+    }
+    await extendInventoryCatalogClosure({ reader, catalogRoot, keys: additionalKeys, records: pageRecords }, closure);
+    for (const [identity, records] of completedBuckets) buckets.set(identity, records);
+  };
+  await loadIndexes(indexes, keys);
   const retained = closure.retained;
   /** Derived collection membership is cached only within this captured lookup. */
   const collectionItemsByRevisionId = new Map<InventoryCollectionRevisionId, readonly ItemRevisionId[]>();
@@ -361,6 +376,11 @@ export async function prepareInventoryExtensibleCatalogLookup({
     /** Later selected pools share the captured root and only follow unseen exact dependencies. */
     catalogForKeys: async (additionalKeys) => {
       await extendInventoryCatalogClosure({ reader, catalogRoot, keys: additionalKeys }, closure);
+      return lookup;
+    },
+    /** Later inspection stages keep complete earlier buckets and read only newly requested relationships. */
+    catalogForIndexes: async (additionalIndexes) => {
+      await loadIndexes(additionalIndexes, []);
       return lookup;
     },
   };
