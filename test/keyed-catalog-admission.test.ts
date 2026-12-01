@@ -60,18 +60,32 @@ function committedRecord(content: InventoryCatalogRecordContent): InventoryCatal
 }
 
 /** Convert a complete canonically validated fixture into independently retained keyed rows. */
-function keyedCatalogFixture(catalog: InventoryCatalog): KeyedCatalogFixture {
+function keyedCatalogFixture(catalog: Pick<InventoryCatalog,
+  "itemRevisions" | "packagingRevisions" | "compositionRevisions" | "transformationRevisions" |
+  "collectionRevisions" | "fungibilityRevisions" | "activeItemRevisionIds" |
+  "activeCompositionRevisionIds" | "activeTransformationRevisionIds" |
+  "activeCollectionRevisionIds" | "activeFungibilityRevisionIds"
+>): KeyedCatalogFixture {
   /** Only these fixture records exist in the persistent view. */
   const records = new Map<string, InventoryCatalogRecord>();
   /** Every exact read is retained so unrelated-key access remains observable. */
   const readKeys: InventoryCatalogKey[] = [];
+  /** Resolve transformation item identities from the retained data without requiring catalogue lookup methods. */
+  const itemIdsByRevisionId = new Map<string, string>();
   /** Store a complete typed fixture row under its exact family identity. */
   const add = (content: InventoryCatalogRecordContent): void => {
     records.set(inventoryCatalogKeyIdentity(content), committedRecord(content));
   };
   for (const definition of catalog.itemRevisions) {
+    itemIdsByRevisionId.set(definition.revisionId, definition.itemId);
     add({ kind: InventoryCatalogRecordKind.ItemRevision, id: definition.revisionId, definition });
   }
+  /** Require each transformation reference to resolve within this complete typed fixture. */
+  const itemIdForRevision = (revisionId: string): string => {
+    const itemId = itemIdsByRevisionId.get(revisionId);
+    if (itemId === undefined) throw new Error("Fixture transformation references a missing item revision.");
+    return itemId;
+  };
   for (const definition of catalog.packagingRevisions) {
     add({ kind: InventoryCatalogRecordKind.PackagingRevision, id: definition.revisionId, definition });
   }
@@ -86,8 +100,8 @@ function keyedCatalogFixture(catalog: InventoryCatalog): KeyedCatalogFixture {
   for (const definition of catalog.transformationRevisions) {
     /** Stable identities are resolved once from this complete canonical fixture. */
     const itemIds = new Set<string>();
-    for (const line of definition.inputs) itemIds.add(catalog.itemRevision(line.itemRevisionId).itemId);
-    for (const line of definition.outputs) itemIds.add(catalog.itemRevision(line.itemRevisionId).itemId);
+    for (const line of definition.inputs) itemIds.add(itemIdForRevision(line.itemRevisionId));
+    for (const line of definition.outputs) itemIds.add(itemIdForRevision(line.itemRevisionId));
     add({
       kind: InventoryCatalogRecordKind.TransformationRevision, id: definition.revisionId, definition,
       itemIds: [...itemIds].sort(),
@@ -137,8 +151,8 @@ function pieceItem(itemId: string, revisionId: string): InventoryItemDefinitionR
   return defineScalarInventoryItem({ itemId, revisionId, axisId: "pieces", unit: "piece" });
 }
 
-/** Show changed family identities independently of their opaque encoded storage keys. */
-function recordNames(records: readonly InventoryCatalogRecord[]): string[] {
+/** Show row or key family identities independently of their opaque encoded storage keys. */
+function recordNames(records: readonly InventoryCatalogKey[]): string[] {
   return records.map((record) => record.kind + ":" + record.id).sort();
 }
 
@@ -981,4 +995,118 @@ it.each(["same-key", "new-parent"] as const)("awaits overlapping same-root catal
   expect(readKeys.some((key) => key.id === unrelated.itemId || key.id === unrelated.revisionId)).toBe(false);
   expect(world).not.toHaveBeenCalled();
   expect(query).not.toHaveBeenCalled();
+});
+
+
+it("admits a new composition head above a long retained chain without recursive validation", async () => {
+  const even = pieceItem("composition-chain-even", "composition-chain-even-v1");
+  const odd = pieceItem("composition-chain-odd", "composition-chain-odd-v1");
+  const itemRevisions = [even, odd];
+  /** Stable identities run from leaf to head, so complete construction need not recurse deeply. */
+  const chainLength = 10000;
+  const packagingRevisions: InventoryPackagingDefinitionRevision[] = [];
+  const compositionRevisions: InventoryCompositionDefinitionRevision[] = [];
+  const activeCompositionRevisionIds: Record<string, string> = {};
+  for (let index = 0; index <= chainLength + 1; index += 1) {
+    packagingRevisions.push(defineScalarInventoryPackaging({
+      revisionId: "chain-package-" + index, item: index % 2 === 0 ? even : odd, packageUnit: "pack-" + index, contains: "1",
+    }));
+  }
+  for (let index = 1; index <= chainLength; index += 1) {
+    const source = packagingRevisions[index];
+    const output = packagingRevisions[index - 1];
+    if (source === undefined || output === undefined) throw new Error("Missing retained composition chain package.");
+    const identity = "chain-composition-" + String(index).padStart(5, "0");
+    const composition = packageComposition({
+      compositionId: identity, revisionId: identity, source, output, itemRevisions,
+    });
+    compositionRevisions.push(composition);
+    activeCompositionRevisionIds[identity] = identity;
+  }
+  /** Shared constructors normalize each retained row; descending package indexes make the retained graph acyclic. */
+  const fixture = keyedCatalogFixture({
+    itemRevisions, activeItemRevisionIds: { [even.itemId]: even.revisionId, [odd.itemId]: odd.revisionId },
+    packagingRevisions, compositionRevisions, activeCompositionRevisionIds,
+    transformationRevisions: [], activeTransformationRevisionIds: {},
+    collectionRevisions: [], activeCollectionRevisionIds: {},
+    fungibilityRevisions: [], activeFungibilityRevisionIds: {},
+  });
+  const source = packagingRevisions[chainLength + 1];
+  const output = packagingRevisions[chainLength];
+  if (source === undefined || output === undefined) throw new Error("Missing appended composition chain package.");
+  const head = packageComposition({
+    compositionId: "chain-composition-new", revisionId: "chain-composition-new",
+    source, output, itemRevisions,
+  });
+  const extension = {
+    compositionRevisions: [head], activeCompositionRevisionIds: { [head.compositionId]: head.revisionId },
+  };
+  /** One new head reaches every retained composition without relying on a leaf-first validation warm-up. */
+  const delta = await prepareInventoryCatalogDelta({ reader: fixture.reader, catalogRoot: fixture.catalogRoot, extension });
+  expect(recordNames(delta.records)).toEqual([
+    "active-composition:" + head.compositionId,
+    "composition-revision:" + head.revisionId,
+    "source-composition:" + source.revisionId,
+  ]);
+  expect(delta.records.find((record) => record.kind === InventoryCatalogRecordKind.CompositionRevision))
+    .toMatchObject({ definition: head });
+  expect(fixture.readKeys).toContainEqual({ kind: InventoryCatalogRecordKind.CompositionRevision, id: "chain-composition-00001" });
+}, 20000);
+
+it("reads a historical collection's active pointer without expanding its unrelated active tree", async () => {
+  const selected = pieceItem("collection-selected", "collection-selected-v1");
+  const unrelated = pieceItem("collection-unrelated", "collection-unrelated-v1");
+  const nested: InventoryCollectionDefinitionRevision = {
+    collectionId: "collection-child", revisionId: "collection-child-v1",
+    members: [{ kind: InventoryCollectionMemberKind.ItemRevision, revisionId: unrelated.revisionId }],
+  };
+  const active: InventoryCollectionDefinitionRevision = {
+    collectionId: "collection-root", revisionId: "collection-root-v1",
+    members: [{ kind: InventoryCollectionMemberKind.CollectionRevision, revisionId: nested.revisionId }],
+  };
+  const historical: InventoryCollectionDefinitionRevision = {
+    collectionId: active.collectionId, revisionId: "collection-root-v2",
+    members: [{ kind: InventoryCollectionMemberKind.ItemRevision, revisionId: selected.revisionId }],
+  };
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [selected, unrelated],
+    activeItemRevisionIds: { [selected.itemId]: selected.revisionId, [unrelated.itemId]: unrelated.revisionId },
+    collectionRevisions: [active, nested],
+    activeCollectionRevisionIds: { [active.collectionId]: active.revisionId, [nested.collectionId]: nested.revisionId },
+  });
+  const fixture = keyedCatalogFixture(catalog);
+  const extension = { collectionRevisions: [historical] };
+  const delta = await prepareInventoryCatalogDelta({ reader: fixture.reader, catalogRoot: fixture.catalogRoot, extension });
+  expect(recordNames(delta.records)).toEqual(["collection-revision:" + historical.revisionId]);
+  expect(delta.records[0]).toMatchObject({ definition: extendInventoryCatalog({ catalog, ...extension }).collectionRevision(historical.revisionId) });
+  expect(recordNames(fixture.readKeys)).toEqual([
+    "active-collection:" + active.collectionId,
+    "collection-revision:" + historical.revisionId,
+    "item-revision:" + selected.revisionId,
+  ]);
+
+  /** Explicit activation needs the exact retained target and every referenced descendant. */
+  fixture.readKeys.length = 0;
+  await prepareInventoryCatalogDelta({
+    reader: fixture.reader, catalogRoot: fixture.catalogRoot,
+    extension: { activeCollectionRevisionIds: { [active.collectionId]: active.revisionId } },
+  });
+  expect(fixture.readKeys).toContainEqual({ kind: InventoryCatalogRecordKind.CollectionRevision, id: active.revisionId });
+  expect(fixture.readKeys).toContainEqual({ kind: InventoryCatalogRecordKind.CollectionRevision, id: nested.revisionId });
+  expect(fixture.readKeys).toContainEqual({ kind: InventoryCatalogRecordKind.ItemRevision, id: unrelated.revisionId });
+
+  /** A real exact reference promotes the retained collection to a full dependency root. */
+  fixture.readKeys.length = 0;
+  await prepareInventoryCatalogDelta({
+    reader: fixture.reader, catalogRoot: fixture.catalogRoot,
+    extension: {
+      collectionRevisions: [{
+        collectionId: "collection-parent", revisionId: "collection-parent-v1",
+        members: [{ kind: InventoryCollectionMemberKind.CollectionRevision, revisionId: active.revisionId }],
+      }],
+      activeCollectionRevisionIds: { "collection-parent": "collection-parent-v1" },
+    },
+  });
+  expect(fixture.readKeys).toContainEqual({ kind: InventoryCatalogRecordKind.CollectionRevision, id: nested.revisionId });
+  expect(fixture.readKeys).toContainEqual({ kind: InventoryCatalogRecordKind.ItemRevision, id: unrelated.revisionId });
 });

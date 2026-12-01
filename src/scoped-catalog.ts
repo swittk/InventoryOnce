@@ -1,5 +1,5 @@
 import type { InventoryWorldState } from "./world.js";
-import { assertInventoryCatalogRetainsSnapshot, inventoryCatalogFromSnapshot, inventoryCatalogSnapshot, type InventoryCatalog } from "./catalog.js";
+import { inventoryCatalogExtensionDigest, assertInventoryCatalogRetainsSnapshot, inventoryCatalogFromSnapshot, inventoryCatalogSnapshot, type InventoryCatalog } from "./catalog.js";
 import { createInventoryCatalogDeltaPublicationEvent, type InventoryCommandHeader } from "./commands.js";
 import { commitInventoryOperation, resumeInventoryDurableOperation, type InventoryClock } from "./coordinator.js";
 import type { InventoryCommittedEvent, InventoryEventDraft } from "./events.js";
@@ -11,13 +11,14 @@ import {
   type InventoryDurableStorage, type InventoryOperationReceipt, type InventorySegmentedStockHead, type InventorySegmentedStockPlanningCapability,
 } from "./storage.js";
 import {
-  InventoryCatalogRevisionConflictError,
+  InventoryCatalogRecordKind, InventoryCatalogRevisionConflictError,
   type InventoryCatalogDelta, type InventoryCatalogExtension, type InventoryCatalogKeyedReader,
 } from "./keyed-catalog-contract.js";
 import { prepareInventoryCatalogDelta } from "./keyed-catalog-admission.js";
 import { prepareInventoryCatalogLookup } from "./catalog-lookup.js";
 import { InMemoryInventoryKeyedCatalogStore } from "./keyed-catalog-store.js";
 import { inventoryStorageSupportsKeyedCatalog } from "./scoped-catalog-context.js";
+import { inventoryIntentFingerprint, inventoryMetadataFingerprint } from "./canonical.js";
 
 /** Durable catalogue result without an invented or reconstructed inventory world. */
 export interface InventoryCatalogPublicationResult {
@@ -80,6 +81,21 @@ export interface InventoryCatalogCompleteDeclaration {
 /** Explicit distinction between routine incremental declarations and complete catalogue administration. */
 export type InventoryCatalogDeclaration = InventoryCatalogExtensionDeclaration | InventoryCatalogCompleteDeclaration;
 
+/** Original extension and command metadata whose semantics are shared by every publication caller. */
+export interface InventoryCatalogExtensionIntentInput extends InventoryCommandHeader {
+  /** Added definitions and explicit active selections before any publication-time rebase. */
+  readonly extension: InventoryCatalogExtension;
+}
+
+/** Freeze the same authored extension and optional header fields through both public entry points. */
+export function inventoryCatalogExtensionIntentFingerprint(input: InventoryCatalogExtensionIntentInput): string {
+  return inventoryIntentFingerprint([
+    "catalog-extension", input.operationId, input.occurredAtEpochMs, input.actorId ?? null,
+    input.sourcePartyId ?? null, input.destinationPartyId ?? null, input.sourceReference ?? null,
+    input.reason ?? null, inventoryMetadataFingerprint(input.metadata), inventoryCatalogExtensionDigest(input.extension),
+  ]);
+}
+
 /** Shared declaration publication inputs. */
 export interface CommitInventoryCatalogOperationInput {
   /** Durable storage exposing keyed publication for the ordinary native route. */
@@ -94,6 +110,8 @@ export interface CommitInventoryCatalogOperationInput {
   readonly declaration: InventoryCatalogDeclaration;
   /** Permit an unchanged declaration to retain an eventless receipt. */
   readonly allowUnchanged: boolean;
+  /** An implicit first scalar revision may activate only while this item still has no active pointer. */
+  readonly requireAbsentActiveItemId?: string;
   /** Bound when competing publishers repeatedly advance the shared head. */
   readonly maxRevisionRetries?: number;
 }
@@ -120,6 +138,7 @@ export async function commitInventoryCatalogOperation(input: CommitInventoryCata
     if (retained !== undefined) return retained;
     const native = inventoryStorageSupportsSegmentedCatalog(storage) ? storage : undefined;
     // Complete declarations and explicitly canonical adapters use their real complete world.
+    /** When present, this complete snapshot must match the captured publication head below. */
     let world: InventoryWorldState | undefined;
     let head: InventorySegmentedStockHead;
     if (native === undefined) {
@@ -141,6 +160,15 @@ export async function commitInventoryCatalogOperation(input: CommitInventoryCata
         assertInventoryCatalogRetainsSnapshot(declaration.catalog, world.catalog);
       }
       const extension = declaration.kind === "extension" ? declaration.extension : inventoryCatalogSnapshot(declaration.catalog);
+      if (input.requireAbsentActiveItemId !== undefined) {
+        const [active] = await reader.readInventoryCatalogRecords({
+          catalogRoot: head.catalogRoot,
+          keys: [{ kind: InventoryCatalogRecordKind.ActiveItem, id: input.requireAbsentActiveItemId }],
+        });
+        if (active !== undefined) {
+          throw new Error("Inventory item '" + input.requireAbsentActiveItemId + "' already has an active definition revision; select the scalar declaration again.");
+        }
+      }
       const catalogDelta = await prepareInventoryCatalogDelta({ reader, catalogRoot: head.catalogRoot, extension });
       const changed = catalogDelta.records.length > 0;
       if (!changed && !allowUnchanged) throw new Error("This inventory catalogue is already the current durable catalogue.");
@@ -164,6 +192,7 @@ export async function commitInventoryCatalogOperation(input: CommitInventoryCata
       const result = await commitInventoryOperation({
         storage, operationId: header.operationId, intentFingerprint,
         /** Rebase a changed catalogue before every canonical retention check, including Begin retries. */
+        /** Stock-only retries reuse the event; any catalogue-root change restarts admission and its absence condition. */
         catalog: (current) => {
           if (current.catalogCommitment !== head.catalogRoot) throw new InventoryCatalogRevisionConflictError(head.catalogRoot, current.catalogCommitment);
           return catalog;

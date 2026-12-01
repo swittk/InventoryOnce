@@ -149,6 +149,9 @@ export function inventoryCatalogKeysForEvent(event: InventoryEventDraft): readon
       addCatalogKey(keys, InventoryCatalogRecordKind.ItemRevision, current.revisionTransition.fromRevisionId);
       addCatalogKey(keys, InventoryCatalogRecordKind.ItemRevision, current.revisionTransition.toRevisionId);
     }
+    for (const deficit of current.historicalImpact?.deficits ?? []) {
+      addCatalogKey(keys, InventoryCatalogRecordKind.ItemRevision, deficit.itemRevisionId);
+    }
     if (current.correctionReplacement != null) pending.push(current.correctionReplacement);
     for (const assertion of current.historicalRepair?.assertions ?? []) pending.push(assertion.event);
   }
@@ -168,4 +171,9 @@ export function inventoryCatalogKeysForSelector(selector: InventoryStockSelector
 function addCatalogKey(keys: Map<string, InventoryCatalogKey>, kind: InventoryCatalogRecordKind, id: string): void {
   const key = { kind, id };
   keys.set(JSON.stringify([kind, id]), key);
+}
+
+/** Compare every authority component before accepting reads from one published state. */
+export function inventoryPublicationHeadsMatch(first: InventorySegmentedStockHead, second: InventorySegmentedStockHead): boolean {
+  return first.worldRevision === second.worldRevision && first.recordSequence === second.recordSequence && first.catalogRoot === second.catalogRoot;
 }

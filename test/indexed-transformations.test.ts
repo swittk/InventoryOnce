@@ -7,7 +7,13 @@ import { createTestInventory, loosePosition, time0, time1, time2, time3 } from "
 /** An exact same-item conversion line with unambiguous lot genealogy. */
 function line(lotId: string, quantity = "1") {
   return {
-    position: loosePosition("store", { lotId }), itemRevisionId: "item-a-v2", amount: stockAmount(quantity, "piece"),
+    /** Exact physical stock consumed or produced at the fixed location. */
+    position: loosePosition("store", { lotId }),
+    /** Retained item definition used to interpret the conversion amount. */
+    itemRevisionId: "item-a-v2",
+    /** Exact quantity on this physical leg. */
+    amount: stockAmount(quantity, "piece"),
+    /** Lot genealogy identity corresponding to that same physical stock. */
     traceabilityNode: { kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: lotId },
   };
 }
@@ -67,6 +73,7 @@ describe("indexed ordinary transformations", () => {
     [InventoryStorageWriteStage.PublishWorld, "after", true],
     [InventoryStorageWriteStage.CompactOperation, "before", true],
   ] as const)("repairs a transformation interrupted at %s/%s with published=%s", async (stage, timing, published) => {
+    /** Interrupt the first publication only; recovery must pass the same boundary. */
     let interrupted = false;
     const storage = createInMemoryInventoryDurableStorage({
       /** Break exactly one staged/publication boundary of the conversion under test. */
@@ -84,7 +91,12 @@ describe("indexed ordinary transformations", () => {
     await expect(inventory.stock.transform(command)).rejects.toThrow("Interrupted transformation.");
     expect(storage.readSegmentedStockHead().worldRevision).toBe(published ? 2 : 1);
     expect(storage.readSegmentedLotDefinition({ itemId: "item-a", lotId: "B" }) !== undefined).toBe(published);
-    expect(await inventory.read.positions({ itemId: "item-a", lotIds: ["B"] })).toHaveLength(published ? 1 : 0);
+    // Both physical legs must agree with the publication cut before recovery changes either row.
+    const sources = await inventory.read.positions({ itemId: "item-a", lotIds: ["A"] });
+    const outputs = await inventory.read.positions({ itemId: "item-a", lotIds: ["B"] });
+    expect(sources.map((row) => row.measurements.primary.quantity)).toEqual(published ? [] : [parseQuantity("1", "piece")]);
+    expect(outputs).toHaveLength(published ? 1 : 0);
+    expect(outputs.map((row) => row.measurements.primary.quantity)).toEqual(published ? [parseQuantity("1", "piece")] : []);
     const repairReceipts = await repairInventoryDurableOperations({ storage });
     expect(repairReceipts.map(({ operationId }) => operationId)).toContain(command.operationId);
     expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);

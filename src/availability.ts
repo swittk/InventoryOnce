@@ -300,7 +300,7 @@ export function summarizeInventoryAvailabilityRevisionFromPool(input: SummarizeI
   const { catalog, stock, selector, positions, signedRows, activeReservations, revisionId, atEpochMs } = input;
   const item = catalog.itemRevision(revisionId);
   const reservationAxis = catalog.measurementAxis(item, item.reservationAxisId);
-  const reservationIndex = availabilityClaimTotals({ activeReservations, projection: stock, selector, positions, revisionId, unit: reservationAxis.unit, atEpochMs });
+  const reservationIndex = availabilityClaimTotals({ activeReservations, stock, selector, positions, revisionId, unit: reservationAxis.unit, atEpochMs });
   return {
     ...summarizeInventoryPhysicalAvailability({ catalog, selector, item, atEpochMs, pool: { positions: signedRows, reservations: activeReservations } }),
     unbackedExactlyAllocated: reservationIndex.unbacked.quantity,
@@ -783,8 +783,8 @@ interface AvailabilityReservationIndex {
 interface IndexAvailabilityReservationsInput {
   /** Active reservation rows reconstructed at the requested authority time. */
   readonly activeReservations: readonly InventoryReservation[];
-  /** Current published projection. */
-  readonly projection: InventoryReservationStockContext;
+  /** Selected positions with their captured placement paths and effective-expiry evidence. */
+  readonly stock: InventoryReservationStockContext;
   /** Normalized read selector. */
   readonly selector: InventoryStockSelector;
   /** Selected current positions for this revision. */
@@ -804,7 +804,7 @@ interface IndexAvailabilityReservationsInput {
  */
 function availabilityClaimTotals({
   activeReservations,
-  projection,
+  stock,
   selector,
   positions,
   revisionId,
@@ -837,7 +837,7 @@ function availabilityClaimTotals({
       if (touches === undefined) {
         touches = reservationTouchesPositions(
           reservation,
-          projection,
+          stock,
           positions,
           atEpochMs
         );
@@ -855,11 +855,11 @@ function availabilityClaimTotals({
       const identity = inventoryStockPositionIdentity(allocation.position);
       if (selectedPositionIdentities.has(identity)) continue;
       if (
-        projection.positions[identity] === undefined &&
+        stock.positions[identity] === undefined &&
         inventoryStockPositionMatchesNormalizedSelector(
           allocation.position,
           normalizedSelector,
-          projection.placement
+          stock.placement
         )
       ) {
         addExactQuantityDigits(unbackedQuantity, BigInt(allocation.quantity.amountMinor), allocation.quantity.decimals);
@@ -903,7 +903,7 @@ function unheldWorkingCapacity(
 /** Return whether one broad claim can use at least one selected current position. */
 function reservationTouchesPositions(
   reservation: InventoryReservation,
-  projection: InventoryReservationStockContext,
+  stock: InventoryReservationStockContext,
   positions: readonly InventoryStockPosition[],
   atEpochMs: number
 ): boolean {
@@ -913,14 +913,14 @@ function reservationTouchesPositions(
       !inventoryStockPositionMatchesNormalizedSelector(
         position.key,
         normalizedSelector,
-        projection.placement
+        stock.placement
       )
     ) {
       continue;
     }
     if (
       reservation.allowExpiredStock !== true &&
-      projection.isExpiredAt(position.key, atEpochMs)
+      stock.isExpiredAt(position.key, atEpochMs)
     ) {
       continue;
     }

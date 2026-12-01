@@ -15,13 +15,13 @@ import type { InventoryDeficitPolicy, InventoryProjectedPlacementNodeDefinition 
 import { createInventoryReservationStockContext } from "./reservation-stock.js";
 import { inventoryStorageSupportsSegmentedReservations, type InventoryReservationPositionQuery, type InventorySegmentedReservationStorageCapability } from "./reservation-storage.js";
 import { inventoryReservationsAt, type InventoryReservationBook } from "./reservations.js";
-import { prepareInventoryScopedCatalog, type InventoryScopedCatalogContext } from "./scoped-catalog-context.js";
+import { inventoryPublicationHeadsMatch, prepareInventoryScopedCatalog, type InventoryScopedCatalogContext } from "./scoped-catalog-context.js";
 import { readInventoryReservationDependencies, type InventoryReservationPoolScope } from "./scoped-reservations.js";
 import { inventoryStorageSupportsSegmentedMetadata, type InventorySegmentedMetadataStorageCapability } from "./segmented-metadata.js";
 import { inventoryStockSelectorIdentity, type InventoryStockSelector } from "./selectors.js";
 import { createInventorySparseRecord, setInventorySparseRecordValue } from "./sparse-record.js";
 import { inventoryScopedStockMatches, type InventoryScopedStockPosition } from "./stock-scope.js";
-import type { InventoryDurableStorage, InventorySegmentedStockHead } from "./storage.js";
+import type { InventoryDurableStorage } from "./storage.js";
 import { inventoryEffectiveUseByFromAncestry } from "./usability.js";
 
 /** Native readers needed for the complete selected physical and claim dependency component. */
@@ -267,17 +267,12 @@ export async function readInventoryScopedFungibilityPlan(input: ReadInventorySco
     try {
       const context = await readInventoryScopedFungibilityContext({ ...request, storage, catalogContext });
       const result = planInventoryFungibilityAllocationInContext({ ...request, context, catalog: catalogContext.catalog }, deficitPolicy);
-      if (!sameFungibilityHead(catalogContext.head, await storage.readSegmentedStockHead())) continue;
+      if (!inventoryPublicationHeadsMatch(catalogContext.head, await storage.readSegmentedStockHead())) continue;
       return result;
     } catch (error) {
-      if (error instanceof InventoryCatalogRevisionConflictError || !sameFungibilityHead(catalogContext.head, await storage.readSegmentedStockHead())) continue;
+      if (error instanceof InventoryCatalogRevisionConflictError || !inventoryPublicationHeadsMatch(catalogContext.head, await storage.readSegmentedStockHead())) continue;
       throw error;
     }
   }
   throw new Error("Inventory fungibility preview could not capture one published revision after 8 attempts.");
-}
-
-/** Compare every publication authority used by the selected capture. */
-function sameFungibilityHead(first: InventorySegmentedStockHead, second: InventorySegmentedStockHead): boolean {
-  return first.worldRevision === second.worldRevision && first.recordSequence === second.recordSequence && first.catalogRoot === second.catalogRoot;
 }

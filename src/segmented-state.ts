@@ -259,14 +259,6 @@ export function inventoryStorageSupportsSegmentedPositions(
   return typeof Reflect.get(value, "readPositionSegment") === "function";
 }
 
-/** Result of one coherent segmented read attempt across one stable published revision. */
-export interface InventorySegmentedPositionSnapshotRead<Result> {
-  /** True only when revision stayed unchanged for the complete read callback. */
-  readonly coherent: boolean;
-  /** Callback result when one coherent attempt succeeded. */
-  readonly value?: Result;
-}
-
 /**
  * Read one logical result across a single segmented revision.
  * Async adapters retry interleaved publication and reject after bounded contention;
@@ -278,7 +270,7 @@ export async function readInventorySegmentedPositionSnapshot<Result>(
     segment: InventorySegmentedPositionReader
   ) => InventorySegmentedResult<Result>,
   maxAttempts = 3
-): Promise<InventorySegmentedPositionSnapshotRead<Result>> {
+): Promise<Result> {
   if (!Number.isSafeInteger(maxAttempts) || maxAttempts <= 0) {
     throw new Error(
       "Inventory segmented snapshot maxAttempts must be a positive safe integer."
@@ -293,7 +285,7 @@ export async function readInventorySegmentedPositionSnapshot<Result>(
     const latest = await storage.readPositionSegment();
     const latestRevision = await latest.revision();
     if (beforeRevision === afterRevision && afterRevision === latestRevision) {
-      return { coherent: true, value };
+      return value;
     }
   }
   throw new Error(`Inventory position read could not capture one published revision after ${maxAttempts} attempts.`);

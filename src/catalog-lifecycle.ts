@@ -13,6 +13,7 @@ import {
   unitCode,
 } from "./quantity.js";
 import type { InventoryDurableStorage } from "./storage.js";
+import { commitInventoryCatalogOperation, inventoryCatalogExtensionIntentFingerprint } from "./scoped-catalog.js";
 
 /** One exact package unit expressed as a quantity of the scalar item's primary unit. */
 export interface InventoryScalarPackageLevel {
@@ -231,6 +232,7 @@ export async function ensureInventoryScalarCatalogRevision({
     selectedItemRevisionId: definitions.item.revisionId,
     operationId,
     occurredAtEpochMs,
+    requireAbsentActiveItem: activeItem === undefined && !activateRevision,
     itemRevisions: [definitions.item],
     packagingRevisions: definitions.packaging,
     activeItemRevisionIds:
@@ -290,6 +292,8 @@ interface PublishScalarCatalogInput {
   readonly packagingRevisions?: readonly InventoryPackagingDefinitionRevision[];
   /** Active item pointers changed by this publication. */
   readonly activeItemRevisionIds?: Readonly<Record<string, string>>;
+  /** Recheck an implicit first activation against each publication attempt before it can move a pointer. */
+  readonly requireAbsentActiveItem?: boolean;
   /** Human/operator reason retained on the catalogue event. */
   readonly reason: string;
 }
@@ -305,14 +309,17 @@ async function publishScalarCatalog({
   itemRevisions = [],
   packagingRevisions = [],
   activeItemRevisionIds = {},
+  requireAbsentActiveItem = false,
   reason,
 }: PublishScalarCatalogInput): Promise<EnsureInventoryScalarCatalogRevisionResult> {
   const inventory = createInventoryOnce({ storage });
-  const publication = await inventory.catalog.extend({
-    operationId: requireCatalogIdentity(operationId, "operationId"),
-    occurredAtEpochMs,
-    reason,
-    extension: { itemRevisions, packagingRevisions, activeItemRevisionIds },
+  const header = { operationId: requireCatalogIdentity(operationId, "operationId"), occurredAtEpochMs, reason };
+  const extension = { itemRevisions, packagingRevisions, activeItemRevisionIds };
+  const publication = await commitInventoryCatalogOperation({
+    storage, header, allowUnchanged: true,
+    intentFingerprint: inventoryCatalogExtensionIntentFingerprint({ ...header, extension }),
+    declaration: { kind: "extension", extension },
+    ...(requireAbsentActiveItem ? { requireAbsentActiveItemId: itemId } : {}),
   });
   const publishedCatalog = (await inventory.catalog.inspectItem({ itemId })).lookup;
   assertScalarRevisionBelongsToItem(

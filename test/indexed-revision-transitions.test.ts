@@ -24,7 +24,18 @@ async function revisionFixture(canonical = false, storage = createInMemoryInvent
   const oldInventory = createInventoryOnce({ catalog: firstCatalog, storage: route, clock: clockAt(time1) });
   await oldInventory.catalog.publish({ operationId: "publish-source", occurredAtEpochMs: time0 });
   const inventory = createInventoryOnce({ catalog: secondCatalog, storage: route, clock: clockAt(time3) });
-  return { oldInventory, inventory, storage, route, firstCatalog };
+  return {
+    /** Facade configured with the source revision and the earlier durable clock. */
+    oldInventory,
+    /** Facade configured with the target revision over the same storage. */
+    inventory,
+    /** Shared reference adapter used to inspect published state and native reads. */
+    storage,
+    /** Shared adapter route, with native capabilities hidden for the canonical control. */
+    route,
+    /** Catalogue retaining the source revision for an earlier-clock facade. */
+    firstCatalog,
+  };
 }
 
 /** Stable source-to-target intent shared by exact scoped fixtures. */
@@ -165,6 +176,7 @@ describe("indexed revision transition", () => {
     expect(await storage.readOperation("stale-transition")).toBeUndefined();
     const planningStorage: InventoryDurableStorage & InventorySegmentedStockPlanningCapability = storage;
     const readPool = planningStorage.readSegmentedStockPool.bind(planningStorage);
+    /** Publish one unrelated receipt during the first preview capture only. */
     let interleave = true;
     const pools = vi.spyOn(planningStorage, "readSegmentedStockPool").mockImplementation(async (input) => {
       const selected = await readPool(input);
@@ -209,6 +221,7 @@ describe("indexed revision transition", () => {
   });
 
   it("repairs the frozen transition atomically after interruption before publication", async () => {
+    /** Arm one failure immediately before the transition publishes, then permit repair. */
     let interrupt = false;
     const storage = createInMemoryInventoryDurableStorage({
       guarantee: InventoryStorageGuarantee.OptimisticRepairable,

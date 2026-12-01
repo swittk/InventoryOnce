@@ -710,6 +710,14 @@ it.each([false, true])("resumes authored historical callbacks from frozen Applyi
       expect(backing.readSegmentedStockHead()).toEqual(completed);
       expect(readWorld).not.toHaveBeenCalled();
     } finally { readWorld.mockRestore(); }
+    /** Completed recovery must replace the old revision's stock, then add the late receipt to that same new revision. */
+    const positions = await reopened.read.positions({ itemId: first.itemId });
+    expect(positions).toHaveLength(1);
+    expect(positions[0]?.key).toEqual({ ...position, itemRevisionId: second.revisionId });
+    expect(positions[0]?.measurements).toEqual({
+      primary: { axisId: "pieces", quantity: parseQuantity(kind === "correction" ? "8" : "10", "piece") },
+      independent: [],
+    });
   }
 });
 
@@ -750,9 +758,15 @@ it.each(["catalogue", "stock"] as const)("rebases a canonical catalogue append a
     return begin(input);
   });
   const pending = inventory.catalog.extend(command);
-  await beginEntered;
   let competingCommitment = baseCommitment;
   try {
+    await Promise.race([
+      beginEntered,
+      pending.then(
+        /** Early completion never exercised the intended publication interleaving; rejection propagates unchanged. */
+        () => { throw new Error("Catalogue append completed before entering Begin."); },
+      ),
+    ]);
     if (competitor === "catalogue") {
       const secondItem = defineScalarInventoryItem({
         itemId: "append-second", revisionId: "append-second-v1", axisId: "pieces", unit: "piece",

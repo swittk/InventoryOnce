@@ -13,12 +13,11 @@ import {
   type InventoryRevisionTransitionPlan,
   type InventoryRevisionTransitionRequest,
 } from "./revision-transitions.js";
-import { prepareInventoryScopedCatalog, type InventoryScopedCatalogContext } from "./scoped-catalog-context.js";
+import { inventoryPublicationHeadsMatch, prepareInventoryScopedCatalog, type InventoryScopedCatalogContext } from "./scoped-catalog-context.js";
 import { applyInventoryReservationStockEvent, readInventoryReservationDependencies } from "./scoped-reservations.js";
 import { inventoryStorageSupportsSegmentedMetadata, type InventorySegmentedMetadataStorageCapability } from "./segmented-metadata.js";
 import {
   type InventoryDurableStorage,
-  type InventorySegmentedStockHead,
   type InventorySegmentedStockPlanningCapability,
 } from "./storage.js";
 
@@ -146,18 +145,13 @@ export async function readInventoryScopedRevisionTransitionPlan(
     try {
       const context = await readInventoryScopedRevisionTransitionContext({ storage, catalogContext, request });
       const plan = planInventoryRevisionTransitionInContext({ context, request });
-      if (!sameRevisionTransitionHead(catalogContext.head, await storage.readSegmentedStockHead())) continue;
+      if (!inventoryPublicationHeadsMatch(catalogContext.head, await storage.readSegmentedStockHead())) continue;
       return plan;
     } catch (error) {
       if (error instanceof InventoryCatalogRevisionConflictError ||
-        !sameRevisionTransitionHead(catalogContext.head, await storage.readSegmentedStockHead())) continue;
+        !inventoryPublicationHeadsMatch(catalogContext.head, await storage.readSegmentedStockHead())) continue;
       throw error;
     }
   }
   throw new Error("Inventory revision-transition preview could not capture one published revision after 8 attempts.");
-}
-
-/** Compare the complete catalogue, journal and stock authority used by a reviewed transition. */
-function sameRevisionTransitionHead(first: InventorySegmentedStockHead, second: InventorySegmentedStockHead): boolean {
-  return first.worldRevision === second.worldRevision && first.recordSequence === second.recordSequence && first.catalogRoot === second.catalogRoot;
 }

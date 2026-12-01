@@ -3513,42 +3513,52 @@ function validateInnerPackaging(
   }
 }
 
+/** One enter/complete step in the shared heterogeneous package graph traversal. */
+interface InventoryCompositionGraphFrame {
+  /** Exact source package whose packaged outputs are being checked. */
+  readonly sourcePackagingRevisionId: string;
+  /** Complete this source only after all its descendant frames have finished. */
+  readonly complete: boolean;
+}
+
 /** Reject recursive heterogeneous package decompositions while permitting acyclic nested kits. */
 function validateCompositionGraph(
   revisions: readonly InventoryCompositionDefinitionRevision[],
-  bySourcePackagingRevisionId: ReadonlyMap<
-    string,
-    InventoryCompositionDefinitionRevision
-  >
+  bySourcePackagingRevisionId: ReadonlyMap<string, InventoryCompositionDefinitionRevision>
 ): void {
+  /** Completed sources can be shared by several parent compositions. */
   const visited = new Set<string>();
+  /** Sources on the current depth-first path detect cycles before completion. */
   const visiting = new Set<string>();
-
-  /** Visit one source package and every packaged output that itself has a composition. */
-  const visit = (sourcePackagingRevisionId: string): void => {
-    if (visited.has(sourcePackagingRevisionId)) return;
-    if (visiting.has(sourcePackagingRevisionId)) {
-      throw new Error(
-        `Inventory composition graph contains a cycle at package '${sourcePackagingRevisionId}'.`
-      );
-    }
-    const composition = bySourcePackagingRevisionId.get(
-      sourcePackagingRevisionId
-    );
-    if (composition === undefined) return;
-    visiting.add(sourcePackagingRevisionId);
-    for (const output of composition.outputs) {
-      if (output.amount.kind !== InventoryCompositionOutputAmountKind.Package) {
+  /** An explicit stack keeps valid retained chains independent of JavaScript call-stack depth. */
+  const stack: InventoryCompositionGraphFrame[] = [];
+  for (const revision of revisions) {
+    stack.push({ sourcePackagingRevisionId: revision.sourcePackagingRevisionId, complete: false });
+    while (stack.length > 0) {
+      const frame = stack.pop();
+      if (frame === undefined) break;
+      const sourcePackagingRevisionId = frame.sourcePackagingRevisionId;
+      if (frame.complete) {
+        visiting.delete(sourcePackagingRevisionId);
+        visited.add(sourcePackagingRevisionId);
         continue;
       }
-      visit(output.amount.packagingRevisionId);
+      if (visited.has(sourcePackagingRevisionId)) continue;
+      if (visiting.has(sourcePackagingRevisionId)) {
+        throw new Error("Inventory composition graph contains a cycle at package '" + sourcePackagingRevisionId + "'.");
+      }
+      const composition = bySourcePackagingRevisionId.get(sourcePackagingRevisionId);
+      if (composition === undefined) continue;
+      visiting.add(sourcePackagingRevisionId);
+      stack.push({ sourcePackagingRevisionId, complete: true });
+      /** Reverse pushes preserve the existing declaration-order depth-first traversal. */
+      for (let index = composition.outputs.length - 1; index >= 0; index -= 1) {
+        const output = composition.outputs[index];
+        if (output?.amount.kind === InventoryCompositionOutputAmountKind.Package) {
+          stack.push({ sourcePackagingRevisionId: output.amount.packagingRevisionId, complete: false });
+        }
+      }
     }
-    visiting.delete(sourcePackagingRevisionId);
-    visited.add(sourcePackagingRevisionId);
-  };
-
-  for (const revision of revisions) {
-    visit(revision.sourcePackagingRevisionId);
   }
 }
 

@@ -14,6 +14,7 @@ import { inventoryStockPositionIdentity, type InventoryStockPosition, type Inven
 import { inventoryStorageSupportsSegmentedReservations } from "./reservation-storage.js";
 import { assertInventoryReservationsFeasible, inventoryReservationCompetitionBookForPositions } from "./reservations.js";
 import {
+  inventoryPublicationHeadsMatch,
   inventoryCatalogKeysForStockLines, inventoryStorageSupportsKeyedCatalog,
   prepareInventoryScopedCatalog, type InventoryKeyedCatalogStorageCapability, type InventoryScopedCatalogContext,
 } from "./scoped-catalog-context.js";
@@ -22,7 +23,7 @@ import { applyInventoryReservationStockEvent, readInventoryReservationDependenci
 import { inventoryStorageSupportsSegmentedStockEventCommit, type InventorySegmentedStockEventCommitCapability } from "./segmented-state.js";
 import {
   InventoryApplyingOperationConflictError, InventoryWorldRevisionConflictError,
-  type InventoryDurableStorage, type InventoryOperationReceipt, type InventorySegmentedStockHead,
+  type InventoryDurableStorage, type InventoryOperationReceipt,
 } from "./storage.js";
 import {
   applyInventoryTransferLifecycleEvent, createInventoryTransferPrepareEvent, createInventoryTransferDispatchEvent, createInventoryTransferReceiveEvent,
@@ -165,14 +166,14 @@ export async function commitInventoryScopedTransferOperation(
         ...(input.catalog === undefined ? {} : { configuredCatalog: input.catalog }),
         keys: inventoryScopedTransferCatalogKeys(command, transfer),
       });
-      if (!sameTransferHead(head, context.head)) continue;
+      if (!inventoryPublicationHeadsMatch(head, context.head)) continue;
       const recordedAtEpochMs = input.clock.nowEpochMs();
       assertInventoryEpochMilliseconds(recordedAtEpochMs, "inventory durable record time");
       const event = createInventoryScopedTransferEvent(command, context.catalog, transfer);
       if (protectPrepare !== undefined) await protectPrepare({
         context, event, recordedAtEpochMs, ...(transfer === undefined ? {} : { transfer }),
       });
-      if (!sameTransferHead(head, await storage.readSegmentedStockHead())) continue;
+      if (!inventoryPublicationHeadsMatch(head, await storage.readSegmentedStockHead())) continue;
 
       publicationAttempted = true;
       const committed = await storage.commitSegmentedStockEvent({
@@ -191,7 +192,7 @@ export async function commitInventoryScopedTransferOperation(
         },
         event: committed.event, transfer: await currentTransfer(), replayed: committed.replayed,
       };
-      if (!sameTransferHead(head, await storage.readSegmentedStockHead())) continue;
+      if (!inventoryPublicationHeadsMatch(head, await storage.readSegmentedStockHead())) continue;
       // An ordinary native transfer must not silently become a whole-world operation after planning.
       throw new Error("Inventory native transfer '" + operationId + "' declined its current publication head.");
     } catch (error) {
@@ -203,19 +204,13 @@ export async function commitInventoryScopedTransferOperation(
       if (publicationAttempted) throw error;
       const concurrent = await replay();
       if (concurrent !== undefined) return concurrent;
-      if (!sameTransferHead(head, await storage.readSegmentedStockHead())) continue;
+      if (!inventoryPublicationHeadsMatch(head, await storage.readSegmentedStockHead())) continue;
       throw error;
     }
   }
   const concurrent = await replay();
   if (concurrent !== undefined) return concurrent;
   throw new Error("Inventory transfer '" + operationId + "' could not freeze a current revision after 8 attempts.");
-}
-
-/** Compare every shared authority component before accepting lifecycle and catalogue reads. */
-function sameTransferHead(first: InventorySegmentedStockHead, second: InventorySegmentedStockHead): boolean {
-  return first.worldRevision === second.worldRevision &&
-    first.recordSequence === second.recordSequence && first.catalogRoot === second.catalogRoot;
 }
 
 /** Select authored Prepare choices or exact retained line definitions and explicit receipt packages. */

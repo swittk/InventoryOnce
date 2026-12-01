@@ -133,7 +133,7 @@ export type InventoryCatalogRecordContent =
   | InventoryCatalogFungibilityRecordContent
   | InventoryCatalogPointerRecordContent;
 
-/** Exact payload commitment checked when a published keyed row is read. */
+/** Payload commitment established during catalogue admission and publication; readers enforce the captured catalogue root. */
 export interface InventoryCatalogRecordCommitment {
   /** Digest binding row kind, identity and complete normalized content. */
   readonly digest: string;

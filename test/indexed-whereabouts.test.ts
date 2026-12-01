@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { inventoryWhereaboutsLifecycles } from "../src/whereabouts.js";
+import * as whereaboutsMembership from "../src/whereabouts-membership.js";
 import {
   createInventoryOnce,
   defineInventoryCatalog,
@@ -91,12 +93,46 @@ async function whereaboutsFixture() {
     })),
   });
   return {
-    storage, inventory, currentA, resolvedA, resolvedB, correctedA, omittedA,
+    /** Real indexed adapter retaining every current and resolved cohort. */
+    storage,
+    /** Configured writer used to publish fixture changes and canonical snapshots. */
+    inventory,
+    /** Live item-a cohort split between detached and missing stock. */
+    currentA,
+    /** Item-a cohort fully issued by the shared multi-item event. */
+    resolvedA,
+    /** Item-b cohort resolved by that same event, for item-filter isolation. */
+    resolvedB,
+    /** Original detached cohort whose correction replaced it with an issue. */
+    correctedA,
+    /** Historical missing cohort retained after its assertion pair was omitted. */
+    omittedA,
+    /** Reader reopened without configured catalogue state. */
     cold: createInventoryOnce({ storage, clock: clockAt(time3) }),
   };
 }
 
 describe("indexed item whereabouts reads", () => {
+  it("reuses each wide event's item membership across selected whereabouts lifecycles", async () => {
+    const { storage, resolvedA, resolvedB } = await whereaboutsFixture();
+    const projection = (await storage.readWorld()).projection;
+    const derive = vi.spyOn(whereaboutsMembership, "inventoryEventWhereaboutsItemMembership");
+    // The fixture helper has already proved both emitted positions carry cohort identities.
+    const lifecycles = inventoryWhereaboutsLifecycles(
+      projection, new Set([resolvedA.whereaboutsId!, resolvedB.whereaboutsId!]),
+    );
+    expect(lifecycles).toHaveLength(2);
+    for (const [position, itemId, origin] of [
+      [resolvedA, "item-a", "resolved-a"], [resolvedB, "item-b", "resolved-b"],
+    ] as const) {
+      const lifecycle = lifecycles.find((row) => row.whereaboutsId === position.whereaboutsId);
+      expect(lifecycle).toMatchObject({ itemIds: [itemId], currentPositions: [], resolved: true });
+      expect(lifecycle?.history.map(({ event }) => event.operationId)).toEqual([origin, "resolve-wide"]);
+    }
+    expect(derive).toHaveBeenCalledTimes(3);
+    expect(derive.mock.calls.filter(([event]) => event.operationId === "resolve-wide")).toHaveLength(1);
+  });
+
   it("reads current item/state/time cohorts without catalogue, claim, whole-world or all-item history reads", async () => {
     const { storage, inventory, cold, currentA } = await whereaboutsFixture();
     const input = {
@@ -248,7 +284,9 @@ describe("indexed item whereabouts reads", () => {
     const { storage, inventory, cold, currentA } = await whereaboutsFixture();
     const reader = storage.readPositionSegment();
     const capability: InventorySegmentedPositionStorageCapability = storage;
+    /** Publish one recovery after the first position query that discovers item cohorts. */
     let injected = false;
+    /** Count cohort discovery queries across discarded and accepted capture attempts. */
     let discoveries = 0;
     vi.spyOn(capability, "readPositionSegment").mockReturnValue({
       ...reader,
@@ -282,6 +320,7 @@ describe("indexed item whereabouts reads", () => {
     const { storage, inventory, cold, currentA } = await whereaboutsFixture();
     const trigger = selection === "item" ? "whereabouts-item:item-a" : "dep:whereabouts:" + currentA.whereaboutsId;
     const query = storage.queryInventoryEventsByResourceKeys.bind(storage);
+    /** Advance the head after each selected cohort journal read to exhaust capture attempts. */
     let publications = 0;
     vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(async (request) => {
       const page = await query(request);

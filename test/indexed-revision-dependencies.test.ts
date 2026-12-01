@@ -11,8 +11,11 @@ import { canonicalForwardingStorage, createTestInventory, loosePosition, time0, 
 /** Preserve every row and duplicate while comparing unordered dependency memberships. */
 function orderedDependencies(dependencies: InventoryRevisionDependencies): InventoryRevisionDependencies {
   return {
+    /** Current reservation memberships ordered by reservation identity. */
     reservations: [...dependencies.reservations].sort((left, right) => left.reservationId.localeCompare(right.reservationId)),
+    /** Unfinished count memberships ordered by count identity. */
     counts: [...dependencies.counts].sort((left, right) => left.countId.localeCompare(right.countId)),
+    /** Unfinished transfer memberships ordered by transfer identity. */
     transfers: [...dependencies.transfers].sort((left, right) => left.transferId.localeCompare(right.transferId)),
   };
 }
@@ -165,6 +168,7 @@ describe("indexed current revision dependencies", () => {
   });
 
   it.each(["before", "after"] as const)("repairs terminal transfer postings at the same publication cut (%s)", async (timing) => {
+    /** Interrupt the original publication once so repair can pass the same stage. */
     let interrupted = false;
     const storage = createInMemoryInventoryDurableStorage({
       failpoint: (point) => {
@@ -195,6 +199,8 @@ describe("indexed current revision dependencies", () => {
       expect(storage.readSegmentedRevisionDependencies("item-a-v2").transfers.map((row) => row.transferId))
         .toEqual(timing === "before" ? ["T-repair"] : []);
       expect(storage.readSegmentedStockHead().worldRevision).toBe(before.worldRevision + (timing === "before" ? 0 : 1));
+      expect(storage.readSegmentedTransfer("T-repair")?.status)
+        .toBe(timing === "before" ? InventoryTransferStatus.Prepared : InventoryTransferStatus.Released);
       await repairInventoryDurableOperations({ storage });
       expect(storage.readSegmentedRevisionDependencies("item-a-v2").transfers).toEqual([]);
       expect(storage.readSegmentedTransfer("T-repair")?.status).toBe(InventoryTransferStatus.Released);

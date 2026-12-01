@@ -21,13 +21,35 @@ describe("indexed first-class transfer lifecycle", () => {
     });
     const before = await storage.readSegmentedStockHead();
     const prepare = {
-      operationId: "native-transfer-prepare", occurredAtEpochMs: time1, transferId: "NATIVE-T",
-      transitPlacementNodeId: "TRANSIT", destinationPlacementNodeId: "B",
+      /** Stable Prepare identity also used for exact replay. */
+      operationId: "native-transfer-prepare",
+      /** Physical time the source stock is assigned to this transfer. */
+      occurredAtEpochMs: time1,
+      /** Lifecycle identity retained through Prepare, Dispatch and Receive. */
+      transferId: "NATIVE-T",
+      /** Placement partition occupied after Dispatch. */
+      transitPlacementNodeId: "TRANSIT",
+      /** Placement partition occupied after Receive. */
+      destinationPlacementNodeId: "B",
+      /** Custodian applied to the received destination partition. */
       destinationCustodianId: "destination-custodian",
-      lines: [{ lineId: "stock", from: source, amount: stockAmount("6", "piece") }],
+      /** Exact source stock assigned to the transfer before it leaves the source. */
+      lines: [{
+        /** Stable line identity within this transfer. */
+        lineId: "stock",
+        /** Source placement, owner and custodian retained by the prepared partition. */
+        from: source,
+        /** Six of the ten source pieces enter the transfer. */
+        amount: stockAmount("6", "piece"),
+      }],
     };
     const receive = {
-      operationId: "native-transfer-receive", occurredAtEpochMs: time3, transferId: "NATIVE-T",
+      /** Stable receipt identity reused by the exact retry. */
+      operationId: "native-transfer-receive",
+      /** Arrival time after Dispatch. */
+      occurredAtEpochMs: time3,
+      /** Prepared lifecycle whose complete remaining partition is received. */
+      transferId: "NATIVE-T",
     };
     /** Public selected reads remain under the same no-materialization trap as lifecycle mutation. */
     const at = (placementNodeId: string) =>
@@ -117,7 +139,12 @@ describe("indexed first-class transfer lifecycle", () => {
     });
     const before = await storage.readSegmentedStockHead();
     const release = {
-      operationId: "native-release", occurredAtEpochMs: time2, transferId: "NATIVE-REL",
+      /** Stable Release identity reused by the exact retry. */
+      operationId: "native-release",
+      /** Time the prepared stock returns to its original partition. */
+      occurredAtEpochMs: time2,
+      /** Prepared lifecycle cancelled before Dispatch. */
+      transferId: "NATIVE-REL",
     };
     /** All lifecycle mutations and selected observations must avoid complete-world reads. */
     const materialization = vi.spyOn(storage, "readWorld").mockRejectedValue(
@@ -192,9 +219,25 @@ describe("indexed first-class transfer lifecycle", () => {
     expect(reportBefore.groups[0]?.shortage).toEqual(parseQuantity("1", "piece"));
     const before = await storage.readSegmentedStockHead();
     const prepare = {
-      operationId: "native-component-prepare", occurredAtEpochMs: time3,
-      transferId: "DISJOINT-T", transitPlacementNodeId: "TRANSIT", destinationPlacementNodeId: "B",
-      lines: [{ lineId: "selected", from: selected, amount: stockAmount("2", "piece") }],
+      /** Stable Prepare identity for the component unaffected by the existing shortage. */
+      operationId: "native-component-prepare",
+      /** Command time after the unrelated component loses stock. */
+      occurredAtEpochMs: time3,
+      /** Lifecycle identity confined to the selected source component. */
+      transferId: "DISJOINT-T",
+      /** Planned placement partition after Dispatch. */
+      transitPlacementNodeId: "TRANSIT",
+      /** Planned placement partition after Receive. */
+      destinationPlacementNodeId: "B",
+      /** Exact stock that must not inherit the unrelated reservation shortage. */
+      lines: [{
+        /** Stable selected line identity. */
+        lineId: "selected",
+        /** Source partition outside the short reservation component. */
+        from: selected,
+        /** Physical quantity assigned only to this transfer. */
+        amount: stockAmount("2", "piece"),
+      }],
     };
     /** Both accepted and rejected Prepare paths must remain within indexed dependencies. */
     const materialization = vi.spyOn(storage, "readWorld").mockRejectedValue(

@@ -1163,12 +1163,15 @@ export class InMemoryInventoryDurableStorage
   /** Freeze one count delta under the same exclusive Applying fence as canonical operations. */
   private async beginSegmentedCountOperation(input: CommitInventorySegmentedCountOperationInput): Promise<boolean | undefined> {
     await this.fire(InventoryStorageWriteStage.Begin, "before", input.operationId);
-    const retained = this.operations.get(input.operationId)?.value ??
-      retainedInventoryOperation(this.eventJournal.eventByOperation(input.operationId));
+    const stored = this.operations.get(input.operationId)?.value;
+    /** A journal fact can own this identity before its first durable receipt is bound. */
+    const retainedEvent = stored === undefined ? this.eventJournal.eventByOperation(input.operationId) : undefined;
+    const retained = stored ?? retainedInventoryOperation(retainedEvent);
     if (retained !== undefined) {
       assertSameInventoryOperationIntent(retained, input.intentFingerprint);
       return false;
     }
+    assertInventoryEventlessOperationHasNoKernelFact(input.event, retainedEvent);
     for (const stored of this.applyingOperations.values()) {
       throw new InventoryApplyingOperationConflictError(stored.value.operationId);
     }
@@ -1243,12 +1246,15 @@ export class InMemoryInventoryDurableStorage
   /** Freeze one reservation delta under the same exclusive Applying fence as canonical operations. */
   private async beginSegmentedReservationOperation(input: CommitInventorySegmentedReservationOperationInput): Promise<boolean | undefined> {
     await this.fire(InventoryStorageWriteStage.Begin, "before", input.operationId);
-    const retained = this.operations.get(input.operationId)?.value ??
-      retainedInventoryOperation(this.eventJournal.eventByOperation(input.operationId));
+    const stored = this.operations.get(input.operationId)?.value;
+    /** A journal fact can own this identity before its first durable receipt is bound. */
+    const retainedEvent = stored === undefined ? this.eventJournal.eventByOperation(input.operationId) : undefined;
+    const retained = stored ?? retainedInventoryOperation(retainedEvent);
     if (retained !== undefined) {
       assertSameInventoryOperationIntent(retained, input.intentFingerprint);
       return false;
     }
+    assertInventoryEventlessOperationHasNoKernelFact(input.event, retainedEvent);
     for (const stored of this.applyingOperations.values()) {
       throw new InventoryApplyingOperationConflictError(stored.value.operationId);
     }

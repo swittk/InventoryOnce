@@ -14,9 +14,8 @@ import { prepareInventoryScopedCatalog, inventoryStorageSupportsKeyedCatalog, in
 import { InventoryCatalogRecordKind, InventoryCatalogQueryIndex, InventoryCatalogRevisionConflictError, type InventoryCatalogKey, type InventoryCatalogExtension, type QueryInventoryCatalogRecordsInput } from "./keyed-catalog-contract.js";
 import { prepareInventoryCompositionOpen, inventoryStorageSupportsSegmentedComposition, type InventoryCompositionOpenPreview } from "./scoped-compositions.js";
 export type { InventoryCompositionOpenPreview } from "./scoped-compositions.js";
-import { commitInventoryCatalogOperation, inventoryStorageSupportsSegmentedCatalog, type InventoryCatalogPublicationResult } from "./scoped-catalog.js";
+import { commitInventoryCatalogOperation, inventoryCatalogExtensionIntentFingerprint, inventoryStorageSupportsSegmentedCatalog, type InventoryCatalogPublicationResult } from "./scoped-catalog.js";
 export type { InventoryCatalogPublicationResult } from "./scoped-catalog.js";
-import { inventoryCatalogExtensionDigest } from "./catalog.js";
 import { commitInventoryCountOperation, inventoryStorageSupportsSegmentedCounts } from "./scoped-counts.js";
 import { readInventoryScopedAvailability, type InventoryOnceScopedReadInput, type InventoryOnceScopedReadResult } from "./scoped-availability.js";
 import { readInventoryScopedWhereabouts } from "./scoped-whereabouts.js";
@@ -490,15 +489,6 @@ export interface PublishInventoryCatalogExtensionInput
   readonly extension: InventoryCatalogExtension;
   /** Bounded retry count when another catalogue publisher wins first. */
   readonly maxRevisionRetries?: number;
-}
-
-/** Freeze the same authored extension and optional header fields through both public entry points. */
-function inventoryCatalogExtensionIntentFingerprint(input: InventoryOnceExtendCatalogInput): string {
-  return inventoryIntentFingerprint([
-    "catalog-extension", input.operationId, input.occurredAtEpochMs, input.actorId ?? null,
-    input.sourcePartyId ?? null, input.destinationPartyId ?? null, input.sourceReference ?? null,
-    input.reason ?? null, inventoryMetadataFingerprint(input.metadata), inventoryCatalogExtensionDigest(input.extension),
-  ]);
 }
 
 /** Rebase the original append/activation declaration, retaining exact intent even when unchanged. */
@@ -9204,6 +9194,7 @@ class InventoryOnceReservationsImplementation
       operationId: input.operationId,
       reservationId: input.reservationId,
       atEpochMs: input.occurredAtEpochMs,
+      selector,
       intentFingerprint: fingerprint,
       clock: internals.clock,
       deficitPolicy: internals.deficitPolicy,
@@ -11664,7 +11655,7 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
         (segment) => findInventoryPositionsFromSegment(segment, selector)
       );
       // A coherent undefined result is the adapter's supported selector decline.
-      if (segmented.value !== undefined) return segmented.value;
+      if (segmented !== undefined) return segmented;
     }
     const world = await this.world();
     return findInventoryPositions(world.projection, selector);

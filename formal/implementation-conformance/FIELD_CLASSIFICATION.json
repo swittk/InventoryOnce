@@ -4,14 +4,14 @@
     "callableFields": 23,
     "callbackArgumentFields": 464,
     "callbackResultFields": 490,
-    "fields": 3281,
+    "fields": 3279,
     "inputFields": 2623,
     "nullableFields": 9,
-    "optionalFields": 1249,
-    "outputFields": 1356,
+    "optionalFields": 1248,
+    "outputFields": 1354,
     "recursiveTypeReferences": 6,
     "truncatedTypes": 0,
-    "types": 577,
+    "types": 576,
     "undefinedFields": 11
   },
   "entries": {
@@ -66325,54 +66325,6 @@
       "optional": true,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "InventorySegmentedPositionSnapshotRead<17917904e285>.coherent": {
-      "allowsNull": false,
-      "allowsUndefined": false,
-      "callSignatures": [],
-      "callable": false,
-      "classification": "abstract-semantic",
-      "declaration": "src/segmented-state.ts",
-      "directions": [
-        "output"
-      ],
-      "discoveredType": "boolean",
-      "executableEvidence": [
-        "test/formal-implementation-refinement.test.ts",
-        "test/formal-implementation-conformance.test.ts"
-      ],
-      "formalModels": [
-        "InventoryOperation",
-        "PublishedHeadCAS",
-        "ResourceDimensions"
-      ],
-      "gaps": [],
-      "optional": false,
-      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
-    },
-    "InventorySegmentedPositionSnapshotRead<17917904e285>.value": {
-      "allowsNull": false,
-      "allowsUndefined": false,
-      "callSignatures": [],
-      "callable": false,
-      "classification": "abstract-semantic",
-      "declaration": "src/segmented-state.ts",
-      "directions": [
-        "output"
-      ],
-      "discoveredType": "Result",
-      "executableEvidence": [
-        "test/formal-implementation-refinement.test.ts",
-        "test/formal-implementation-conformance.test.ts"
-      ],
-      "formalModels": [
-        "InventoryOperation",
-        "PublishedHeadCAS",
-        "ResourceDimensions"
-      ],
-      "gaps": [],
-      "optional": true,
-      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
-    },
     "InventorySegmentedReservationQueryResult.operations": {
       "allowsNull": false,
       "allowsUndefined": false,
@@ -78057,7 +78009,7 @@
       "optional": false,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/facade.ts:802:5.deficitPosition": {
+    "anonymous@src/facade.ts:792:5.deficitPosition": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78082,7 +78034,7 @@
       "optional": true,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/facade.ts:802:5.groupId": {
+    "anonymous@src/facade.ts:792:5.groupId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78106,7 +78058,7 @@
       "optional": true,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/facade.ts:802:5.requestId": {
+    "anonymous@src/facade.ts:792:5.requestId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78964,5 +78916,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "31d50f6d8565550a0f811f558ac75632dddb8c17f72f01cb1fdcdb6fc35af0db"
+  "surfaceSha256": "0176049555c8469f2353e52eed65f80ad8967eced4d48b0b1273cb7100fa4b5f"
 }

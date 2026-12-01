@@ -673,6 +673,7 @@ export function defineInventoryEvent({
   assertInventoryEpochMilliseconds(event.occurredAtEpochMs, "occurredAtEpochMs");
   assertSupportedInventoryEventKind(event.kind);
   if (event.kind === InventoryEventKind.CatalogPublication && event.catalogDelta !== undefined) {
+    // Check the event envelope; catalogue admission already validated the records and derived their publication root.
     if (event.catalogSnapshot !== undefined) throw new Error("Catalogue publication must declare either touched records or a complete snapshot.");
     if (event.catalogDigest !== event.catalogDelta.catalogRoot) throw new Error("Catalogue-publication commitment does not match its frozen delta.");
     if (event.catalogDelta.records.length === 0) throw new Error("An unchanged catalogue declaration retains a receipt without a catalogue event.");

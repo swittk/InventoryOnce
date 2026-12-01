@@ -46,12 +46,21 @@ describe("indexed ordinary reservation lifecycle", () => {
         selection: InventoryReservationQuerySelection.ExactAllocations,
         positions: [{ position, ancestry: [placementNodeId] }], atEpochMs,
       });
-      expect(exact.operations.map(({ reservationId }) => reservationId).sort()).toEqual(expected);
+      const expectedHolds = expected.map(
+        /** Every retained exact hold must preserve both its selected identity and one-piece amount. */
+        (reservationId) => ({ reservationId, allocations: [{ position, quantity: parseQuantity("1", "piece") }] }));
+      expect(exact.operations.map(
+        /** Inspect the actual latest eligible allocation, including equal-time replacement quantities. */
+        ({ reservationId, reservationAfter }) => ({ reservationId, allocations: reservationAfter.allocations }))
+        .sort((left, right) => left.reservationId.localeCompare(right.reservationId))).toEqual(expectedHolds);
       const pool = storage.readSegmentedStockPool({
         selector: { itemId: "item-a", placementNodeIds: [placementNodeId] },
         itemRevisionId: "item-a-v2", reservationAtEpochMs: atEpochMs,
       });
-      expect(pool.reservations.filter(({ allocations }) => allocations.length > 0).map(({ reservationId }) => reservationId).sort()).toEqual(expected);
+      expect(pool.reservations.filter(({ allocations }) => allocations.length > 0).map(
+        /** The compact physical-pool route must retain the same complete exact allocations. */
+        ({ reservationId, allocations }) => ({ reservationId, allocations }))
+        .sort((left, right) => left.reservationId.localeCompare(right.reservationId))).toEqual(expectedHolds);
     };
     now = time1;
     for (const reservationId of ["expires", "releases"]) {
@@ -330,6 +339,66 @@ describe("indexed ordinary reservation lifecycle", () => {
     }
   });
 
+  it.each([false, true])("captures empty placement ancestry when refining a subtree (canonical=%s)", async (canonical) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({ catalog: createTabletCatalog(),
+      storage: canonical ? canonicalForwardingStorage(storage) : storage,
+      clock: { nowEpochMs: () => time3 }, deficitPolicy: InventoryDeficitPolicy.Record });
+    for (const nodeId of ["a", "b", "stocked", "empty", "outside"]) {
+      await inventory.placement.define({ operationId: "define-" + nodeId, nodeId, occurredAtEpochMs: time0,
+        placementNode: { acceptsPlacement: true } });
+    }
+    for (const nodeId of ["stocked", "empty"]) {
+      await inventory.placement.move({ operationId: "place-" + nodeId, nodeId, into: "a", occurredAtEpochMs: time0 });
+    }
+    await inventory.placement.move({ operationId: "place-outside", nodeId: "outside", into: "b", occurredAtEpochMs: time0 });
+    await inventory.stock.receive({ operationId: "stock", to: loosePosition("stocked"), amount: stockAmount("3", "piece"), occurredAtEpochMs: time0 });
+    await inventory.reservations.reserve({ operationId: "reserve", reservationId: "claim", itemRevisionId: "item-a-v2",
+      selector: { itemId: "item-a", withinPlacementNodeIds: ["a"] }, requested: parseQuantity("2", "piece"), createdAtEpochMs: time1 });
+    const world = canonical ? undefined : vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Refinement materialized the world."));
+    try {
+      const before = storage.readSegmentedStockHead();
+      await expect(inventory.reservations.refine({ operationId: "invalid-refine", reservationId: "claim", occurredAtEpochMs: time2,
+        selector: { itemId: "item-a", placementNodeIds: ["stocked", "outside"] } })).rejects.toThrow("must narrow");
+      expect(storage.readSegmentedStockHead()).toEqual(before);
+      const command = { operationId: "refine", reservationId: "claim", occurredAtEpochMs: time2,
+        selector: { itemId: "item-a", placementNodeIds: ["stocked", "empty"] } };
+      const refined = await inventory.reservations.refine(command);
+      expect(refined.reservation.selector.placementNodeIds).toEqual(["empty", "stocked"]);
+      expect(refined.reservation.requested).toEqual(parseQuantity("2", "piece"));
+      expect(await inventory.reservations.refine(command)).toMatchObject({ receipt: refined.receipt, replayed: true });
+      if (world !== undefined) expect(world).not.toHaveBeenCalled();
+    } finally {
+      world?.mockRestore();
+    }
+  });
+
+  it("does not read lazy ancestry when binding without a subtree selector", async () => {
+    const catalog = createTabletCatalog();
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({ catalog, storage, clock: { nowEpochMs: () => time3 } });
+    await inventory.stock.receive({ operationId: "stock", occurredAtEpochMs: time0,
+      to: loosePosition("selected"), amount: stockAmount("2", "piece") });
+    const selector = { itemId: "item-a", placementNodeIds: ["selected"] };
+    const amount = stockAmount("1", "piece");
+    const pool = storage.readSegmentedStockPool({ selector, itemRevisionId: "item-a-v2", reservationAtEpochMs: time2 });
+    /** Observe only ancestry access; all stock, signed-pool and policy facts remain the real captured values. */
+    let ancestryReads = 0;
+    const positions = pool.positions.map(
+      /** Preserve the captured row while making its optional lazy ancestry access observable. */
+      (row) => ({ ...row,
+        /** A direct-placement selector needs no ancestry materialization. */
+        get ancestry() { ancestryReads += 1; return row.ancestry; },
+      }));
+    const planned = planInventoryReservationBindingInPool({ catalog, amount, atEpochMs: time2,
+      method: InventoryAllocationMethod.Fifo, selection: resolveAllocationItemAndSelector(catalog, selector, amount, "item-a-v2"),
+      pool: { ...pool, positions } });
+    expect(planned.shortfall).toEqual(parseQuantity("0", "piece"));
+    expect(planned.lines).toHaveLength(1);
+    expect(planned.lines[0]?.position.placementNodeId).toBe("selected");
+    expect(ancestryReads).toBe(0);
+  });
+
   it.each([false, true])("reallocates FIFO over the declared scope instead of the old binding (canonical=%s)", async (canonical) => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createInventoryOnce({ catalog: createTabletCatalog(),
@@ -356,7 +425,7 @@ describe("indexed ordinary reservation lifecycle", () => {
   });
 
   it.each([InventoryReservationQuerySelection.Matching, InventoryReservationQuerySelection.ExactAllocations] as const)(
-    "keeps indexed residual checks linear in disjoint selected positions (%s)", async (selection) => {
+    "bounds selected-position property reads in indexed reservation queries (%s)", async (selection) => {
       const storage = createInMemoryInventoryDurableStorage();
       const inventory = createInventoryOnce({ catalog: createTabletCatalog(), storage,
         clock: { nowEpochMs: () => time2 }, deficitPolicy: InventoryDeficitPolicy.Record });
@@ -372,6 +441,7 @@ describe("indexed ordinary reservation lifecycle", () => {
         await inventory.reservations.allocate({ operationId: "allocate-" + reservationId, reservationId, occurredAtEpochMs: time1,
           allocations: [{ position, quantity: parseQuantity("1", "piece") }] });
       }
+      /** Count protocol property reads; this does not measure the number of semantic residual comparisons. */
       let positionReads = 0;
       const selected = positions.map(
         /** Count protocol input visits without replacing either postings or semantic matching. */
@@ -392,21 +462,37 @@ describe("indexed ordinary reservation lifecycle", () => {
     await setup.stock.receive({ operationId: "stock", to: loosePosition("a"), amount: stockAmount("3", "piece"), occurredAtEpochMs: time0 });
     // A canonical adapter may expose independent indexed capabilities without claiming the placement bundle.
     const adapter = {
+      /** Required canonical protocol remains available when the optional native bundle is incomplete. */
       ...canonicalForwardingStorage(storage),
+      /** Shared publication fence used by the optional indexed readers. */
       readSegmentedStockHead: storage.readSegmentedStockHead.bind(storage),
+      /** Exact keyed catalogue definitions for selected commands. */
       readInventoryCatalogRecords: storage.readInventoryCatalogRecords.bind(storage),
+      /** Selected catalogue relationship queries. */
       queryInventoryCatalogRecords: storage.queryInventoryCatalogRecords.bind(storage),
+      /** Complete signed stock pools without the placement-reader capability. */
       readSegmentedStockPool: storage.readSegmentedStockPool.bind(storage),
+      /** Exact current reservation and lifecycle evidence. */
       readSegmentedReservationState: storage.readSegmentedReservationState.bind(storage),
+      /** Selected temporal claim dependencies. */
       querySegmentedReservations: storage.querySegmentedReservations.bind(storage),
+      /** Native reservation publication cannot be selected without its complete capability group. */
       commitSegmentedReservationOperation: storage.commitSegmentedReservationOperation.bind(storage),
+      /** Exact lot metadata from the optional metadata capability. */
       readSegmentedLotDefinition: storage.readSegmentedLotDefinition.bind(storage),
+      /** Exact placement-node metadata, distinct from the missing topology reader. */
       readSegmentedPlacementNode: storage.readSegmentedPlacementNode.bind(storage),
+      /** Exact serial-to-node binding metadata. */
       readSegmentedEmbodimentNodeId: storage.readSegmentedEmbodimentNodeId.bind(storage),
+      /** Selected placement definition records. */
       listSegmentedPlacementNodes: storage.listSegmentedPlacementNodes.bind(storage),
+      /** Selected lot definition records. */
       listSegmentedLots: storage.listSegmentedLots.bind(storage),
+      /** Exact transfer lifecycle evidence. */
       readSegmentedTransfer: storage.readSegmentedTransfer.bind(storage),
+      /** Selected retained revision dependencies. */
       readSegmentedRevisionDependencies: storage.readSegmentedRevisionDependencies.bind(storage),
+      /** Exact event facts for dependency reads. */
       readSegmentedEvent: storage.readSegmentedEvent.bind(storage),
     };
     const world = vi.spyOn(adapter, "readWorld");
@@ -429,7 +515,9 @@ describe("indexed ordinary reservation lifecycle", () => {
       selector: { itemId: "item-a", placementNodeIds: ["selected"] }, requested: parseQuantity("1", "piece"), createdAtEpochMs: time2 };
     const reader: InventorySegmentedStockPlanningCapability = storage;
     const originalRead = storage.readSegmentedStockPool.bind(storage);
+    /** Count outer scoped reads that each encounter a competing publication. */
     let attempts = 0;
+    /** A nested same-identity publication must not inject another outer race. */
     let publishingSameOperation = false;
     const pool = vi.spyOn(reader, "readSegmentedStockPool").mockImplementation(async (request) => {
       const captured = originalRead(request);

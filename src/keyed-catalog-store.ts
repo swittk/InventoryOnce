@@ -100,12 +100,14 @@ export function inventoryCatalogRecordsFromSnapshot(snapshot: InventoryCatalogSn
 
 /** Materialize a deliberately complete keyed export through the existing full catalogue validator. */
 export function inventoryCatalogSnapshotFromRecords(records: readonly InventoryCatalogRecord[]): InventoryCatalogSnapshot {
+  /** Retained immutable revisions are collected independently of which revision is currently active. */
   const itemRevisions: InventoryItemDefinitionRevision[] = [];
   const packagingRevisions: InventoryPackagingDefinitionRevision[] = [];
   const compositionRevisions: InventoryCompositionDefinitionRevision[] = [];
   const transformationRevisions: InventoryTransformationDefinitionRevision[] = [];
   const collectionRevisions: InventoryCollectionDefinitionRevision[] = [];
   const fungibilityRevisions: InventoryFungibilityPoolDefinitionRevision[] = [];
+  /** Current entity pointers select among the retained revisions without discarding historical definitions. */
   const activeItemRevisionIds = createInventorySparseRecord<string>();
   const activeCompositionRevisionIds = createInventorySparseRecord<string>();
   const activeTransformationRevisionIds = createInventorySparseRecord<string>();

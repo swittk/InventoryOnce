@@ -331,6 +331,8 @@ export interface ReadInventoryCatalogClosureInput {
   readonly catalogRoot: string;
   /** Exact root identities needed by the operation. */
   readonly keys: readonly InventoryCatalogKey[];
+  /** Exact rows whose presence is needed without following their outgoing dependencies. */
+  readonly presenceKeys?: readonly InventoryCatalogKey[];
   /** Complete same-root query-page records already read by the caller. */
   readonly records?: readonly InventoryCatalogRecord[];
   /** Proposed declaration values used only to resolve admission forward references. */
@@ -376,6 +378,7 @@ async function loadInventoryCatalogClosure({
   reader,
   catalogRoot,
   keys,
+  presenceKeys = [],
   records = [],
   proposed = [],
 }: ReadInventoryCatalogClosureInput, state: InventoryCatalogClosureState): Promise<void> {
@@ -387,13 +390,22 @@ async function loadInventoryCatalogClosure({
   const visited = state.visited;
   /** The next exact dependency frontier preserves deterministic declaration order. */
   const pending = new Map<string, InventoryCatalogKey>();
+  /** Presence-only requests are promoted if an actual dependency needs the same row. */
+  const presenceOnly = new Set<string>();
 
   /** Send only the key fields across the reader protocol, never complete declaration payloads. */
   const enqueue = (key: InventoryCatalogKey): void => {
     const identity = inventoryCatalogKeyIdentity(key);
+    presenceOnly.delete(identity);
     if (!visited.has(identity)) pending.set(identity, { kind: key.kind, id: key.id });
   };
 
+  for (const key of presenceKeys) {
+    const identity = inventoryCatalogKeyIdentity(key);
+    if (retained.has(identity)) continue;
+    presenceOnly.add(identity);
+    pending.set(identity, { kind: key.kind, id: key.id });
+  }
   for (const record of records) {
     retained.set(inventoryCatalogKeyIdentity(record), record);
     enqueue(record);
@@ -418,8 +430,13 @@ async function loadInventoryCatalogClosure({
         retained.set(inventoryCatalogKeyIdentity(key), rows[index]);
       }
     }
-    for (const key of frontier) visited.add(inventoryCatalogKeyIdentity(key));
-    for (const key of frontier) {
+    /** Presence-only rows remain unvisited so a later true reference can expand them from the same cache. */
+    const dependencies = frontier.filter(
+      /** Only selected roots and actual references need their target definitions. */
+      (key) => !presenceOnly.has(inventoryCatalogKeyIdentity(key))
+    );
+    for (const key of dependencies) visited.add(inventoryCatalogKeyIdentity(key));
+    for (const key of dependencies) {
       const identity = inventoryCatalogKeyIdentity(key);
       const effective = proposedByKey.get(identity) ?? retained.get(identity);
       if (effective !== undefined) enqueueInventoryCatalogDependencies(effective, enqueue);
@@ -448,7 +465,7 @@ export async function prepareInventoryCatalogDelta({
       revisionId: composition.revisionId,
     });
   }
-  const retained = await readInventoryCatalogClosure({ reader, catalogRoot, keys, proposed });
+  const retained = await readInventoryCatalogClosure({ reader, catalogRoot, keys: [], presenceKeys: keys, proposed });
 
   /** Existing validators decide immutability, references, active targets and completed graphs. */
   const admitted = normalizeInventoryCatalogAdmission({

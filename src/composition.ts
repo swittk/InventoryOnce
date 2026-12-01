@@ -141,6 +141,7 @@ export function inventoryCompositionOpenIntentFingerprint(
         placement.lot?.manufacturedAtEpochMs ?? null,
         placement.lot?.expiresAtEpochMs ?? null,
         inventoryMetadataFingerprint(placement.lot?.metadata),
+        placement.lot === undefined ? null : "lot-asserted",
         placement.placementNode?.category ?? null,
         placement.placementNode?.acceptsPlacement ?? null,
         placement.placementNode?.embodiedBy?.itemId ?? null,

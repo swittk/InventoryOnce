@@ -104,6 +104,8 @@ export function inventoryWhereaboutsLifecycles(
       readonly currentPositions: InventoryStockPosition[];
     }
   >();
+  /** Reuse each retained event's complete item membership only within this projection read. */
+  const itemMembershipByEventId = new Map<string, ReadonlyMap<string, ReadonlySet<string>>>();
   for (const whereaboutsId of lifecycleIds) {
     const sequences =
       inventorySparseRecordValue(
@@ -137,11 +139,14 @@ export function inventoryWhereaboutsLifecycles(
         event,
         actions: inventoryWhereaboutsActionsForEvent(event, whereaboutsId),
       });
-      for (const itemId of inventoryItemIdsTouchedByWhereaboutsEvent(
-        projection,
-        event,
-        whereaboutsId
-      )) {
+      let itemMembership = itemMembershipByEventId.get(eventId);
+      if (itemMembership === undefined) {
+        const rootId = event.correction?.correctsEventId;
+        const root = rootId === undefined ? undefined : inventorySparseRecordValue(projection.events, rootId);
+        itemMembership = inventoryEventWhereaboutsItemMembership(event, root);
+        itemMembershipByEventId.set(eventId, itemMembership);
+      }
+      for (const itemId of itemMembership.get(whereaboutsId) ?? []) {
         builder.itemIds.add(itemId);
       }
     }
@@ -279,17 +284,6 @@ export function findInventoryWhereaboutsHistory(
     result.push(lifecycle);
   }
   return result;
-}
-
-/** Return every item identity directly touched by one whereabouts event/correction root. */
-function inventoryItemIdsTouchedByWhereaboutsEvent(
-  projection: InventoryWhereaboutsReadState,
-  event: InventoryCommittedEvent,
-  whereaboutsId: string
-): ReadonlySet<string> {
-  const rootId = event.correction?.correctsEventId;
-  const root = rootId === undefined ? undefined : inventorySparseRecordValue(projection.events, rootId);
-  return inventoryEventWhereaboutsItemMembership(event, root).get(whereaboutsId) ?? new Set<string>();
 }
 
 /** Whether an assertion directly references this exact whereabouts cohort. */

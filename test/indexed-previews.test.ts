@@ -91,19 +91,27 @@ async function transformationPreviewFixture() {
     extension: { transformationRevisions: [definition], activeTransformationRevisionIds: { [definition.transformationId]: definition.revisionId } },
   });
   return {
+    /** Shared durable facts used by the indexed facade and canonical control. */
     storage,
+    /** Configured writer used to publish an interleaved topology change. */
     inventory,
     /** Cold facade must discover the published definition without configured catalogue state. */
     cold: createInventoryOnce({ storage, clock: clockAt(time3), deficitPolicy: InventoryDeficitPolicy.Record }),
+    /** Canonical planner over the same published facts for semantic comparison. */
     canonical: createInventoryOnce({
       storage: canonicalForwardingStorage(storage),
       clock: clockAt(time3),
       deficitPolicy: InventoryDeficitPolicy.Record,
     }),
+    /** One exact definition and input scope shared by all preview comparisons. */
     input: {
+      /** Published transformation revision resolved by the cold reader. */
       transformationRevisionId: definition.revisionId,
+      /** Input membership changes when the selected shelf leaves this room. */
       selectorsByInputLine: {
+        /** First input whose indexed read triggers the interleaved publication. */
         a: { itemId: a.itemId, withinPlacementNodeIds: ["room"] },
+        /** Second input must be captured from the same accepted head. */
         b: { itemId: b.itemId, withinPlacementNodeIds: ["room"] },
       },
     },
@@ -138,7 +146,9 @@ describe("indexed transformation previews", () => {
     const { storage, inventory, cold, canonical, input } = await transformationPreviewFixture();
     const before = storage.readSegmentedStockHead();
     const segment = storage.readPositionSegment();
+    /** Publish one parent move after the first input read, then allow capture to settle. */
     let moved = false;
+    /** Count reads of the first input across discarded and accepted attempts. */
     let firstInputReads = 0;
     const indexedStorage: InventoryDurableStorage & InventorySegmentedStockPlanningCapability = storage;
     vi.spyOn(indexedStorage, "readPositionSegment").mockReturnValue({

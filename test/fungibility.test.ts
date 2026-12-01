@@ -3341,7 +3341,7 @@ it("keeps negative direct contents in selected fungibility carrier-depletion tri
     catalog, storage: backing, clock: clockAt(time3), deficitPolicy: InventoryDeficitPolicy.Record,
   });
   const carrier = { itemId: "old-brand", placementNodeId: "store" };
-  const cargo = { itemId: "new-brand", placementNodeId: "CART" };
+  const cargo = { itemId: "double-strength", placementNodeId: "CART" };
   const one = stockAmount("1", "piece");
   await inventory.stock.receive({
     operationId: "selected-carrier-receive", occurredAtEpochMs: time0, to: carrier, amount: one,
@@ -3360,6 +3360,7 @@ it("keeps negative direct contents in selected fungibility carrier-depletion tri
     const rows = [
       ...inventoryStockPoolRowsFromProjection(world.projection, inventoryStockSelector("old-brand")),
       ...inventoryStockPoolRowsFromProjection(world.projection, inventoryStockSelector("new-brand")),
+      ...inventoryStockPoolRowsFromProjection(world.projection, inventoryStockSelector("double-strength")),
     ];
     const node = world.projection.placementNodes.CART;
     if (node === undefined) throw new Error("Expected the ordinary carrier definition.");
@@ -3407,10 +3408,21 @@ it("keeps negative direct contents in selected fungibility carrier-depletion tri
   }
 
   const request = {
-    catalog, fungibilityRevisionId: "brand-pool-v1", requested: parseQuantity("1", "dose-equivalent"),
+    fungibilityRevisionId: "brand-pool-v1", requested: parseQuantity("1", "dose-equivalent"),
     method: InventoryAllocationMethod.Fifo, atEpochMs: time3, scope: { placementNodeIds: ["store"] },
     reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Deplete },
   };
+  /** Exercise the native context collector while forbidding canonical materialization. */
+  async function indexedPlan() {
+    const world = vi.spyOn(backing, "readWorld").mockRejectedValue(new Error("Indexed cargo planning materialized the world."));
+    try {
+      const planned = await inventory.fungibility.plan(request);
+      expect(world).not.toHaveBeenCalled();
+      return planned;
+    } finally {
+      world.mockRestore();
+    }
+  }
   const blockedContext = await captureContext();
   const cargoRows = Object.values(blockedContext.stock.positions).filter(
     /** Confirm the supported overissue produced actual negative direct contents. */
@@ -3419,19 +3431,23 @@ it("keeps negative direct contents in selected fungibility carrier-depletion tri
   expect(cargoRows).toHaveLength(1);
   expect(cargoRows[0]?.measurements.primary.quantity).toEqual(parseQuantity("-1", "piece"));
   const before = await backing.readWorld();
-  const blocked = planInventoryFungibilityAllocationInContext({ ...request, context: blockedContext });
+  const blocked = planInventoryFungibilityAllocationInContext({ catalog, ...request, context: blockedContext });
   expect(blocked.lines).toEqual([]);
   expect(blocked.shortfall).toEqual(request.requested);
   expect(await backing.readWorld()).toEqual(before);
+  expect(await indexedPlan()).toMatchObject({ lines: [], shortfall: request.requested });
 
   await inventory.stock.receive({
     operationId: "selected-cargo-settle", occurredAtEpochMs: time2, to: cargo, amount: one,
   });
   const clearedContext = await captureContext();
   expect(clearedContext.stock.positionIdsByPlacementNodeId.CART).toBeUndefined();
-  const allowed = planInventoryFungibilityAllocationInContext({ ...request, context: clearedContext });
+  const allowed = planInventoryFungibilityAllocationInContext({ catalog, ...request, context: clearedContext });
   expect(allowed.shortfall).toEqual(parseQuantity("0", "dose-equivalent"));
   expect(allowed.lines).toHaveLength(1);
+  const indexedAllowed = await indexedPlan();
+  expect(indexedAllowed.shortfall).toEqual(allowed.shortfall);
+  expect(indexedAllowed.lines).toEqual(allowed.lines);
   expect(allowed.lines[0]?.position).toMatchObject({
     itemId: "old-brand", itemRevisionId: "old-brand-v1", placementNodeId: "store", serialId: "CART",
   });

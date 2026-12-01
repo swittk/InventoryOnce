@@ -91,7 +91,9 @@ export async function prepareInventoryExtensibleCatalogLookup({
   for (const selection of indexes) {
     const identity = inventoryCatalogLookupBucketIdentity(selection);
     if (buckets.has(identity)) continue;
+    /** Complete rows accumulated for this selected relationship bucket across its bounded pages. */
     const records: InventoryCatalogRecord[] = [];
+    /** Last retained revision identity advances only this bucket's next page. */
     let afterRevisionId: string | undefined;
     do {
       const page = await reader.queryInventoryCatalogRecords({

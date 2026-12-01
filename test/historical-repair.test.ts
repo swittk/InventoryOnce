@@ -12,6 +12,8 @@ import {
   defineScalarInventoryItem,
   InventoryDeficitPolicy,
   InventoryEventKind,
+  InventoryTraceabilityNodeKind,
+  InventoryTraceabilityRelationAction,
   InventoryWhereaboutsAction,
   InventoryStockWhereaboutsState,
   inventoryCatalogSnapshot,
@@ -31,6 +33,7 @@ import { commitInventoryEvent } from "../src/events.js";
 import { createInventoryCorrectionEvent } from "../src/corrections.js";
 import { expandInventoryCountHistory, replayInventoryHistoricalScenario } from "../src/historical-replay.js";
 import * as eventQuery from "../src/event-query.js";
+import { inventoryTraceabilityRelationIdentity } from "../src/traceability.js";
 import {
   canonicalForwardingStorage,
   createTabletCatalog,
@@ -55,6 +58,75 @@ function requiredReplaySequence(sequences: ReadonlyMap<string, number>, identity
 }
 
 describe("late historical repair", () => {
+  it("loads the retained genealogy creator for an indexed repair envelope invalidation", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    const one = stockAmount("1", "piece");
+    /** Each real transformation line names the same lot as its physical stock. */
+    const line = (lotId: string) => ({
+      position: loosePosition("repair-genealogy", { lotId }), amount: one,
+      traceabilityNode: { kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: lotId },
+    });
+    await inventory.stock.receive({ operationId: "genealogy-input", occurredAtEpochMs: time0,
+      to: line("A").position, amount: one });
+    const unrelated = await inventory.stock.receive({ operationId: "genealogy-unrelated", occurredAtEpochMs: time0,
+      to: loosePosition("genealogy-unrelated"), amount: one });
+    const creator = await inventory.stock.recordHistorical({
+      operationId: "genealogy-creator", occurredAtEpochMs: time2, reason: "Retain the earlier lot conversion.",
+      assertions: [{ assertionId: "genealogy-conversion", assert: (plans) => plans.transform({
+        occurredAtEpochMs: time1, consume: [line("A")], produce: [line("B")],
+      }) }],
+    });
+    const removal = await inventory.stock.recordHistorical({
+      operationId: "genealogy-removal", occurredAtEpochMs: time3, reason: "The retained conversion did not occur.",
+      assertions: [], omittedAssertionIds: ["genealogy-conversion"],
+    });
+    expect(removal.event.traceabilityChanges).toHaveLength(1);
+    const invalidation = removal.event.traceabilityChanges[0]!;
+    expect(invalidation).toMatchObject({
+      action: InventoryTraceabilityRelationAction.Invalidate,
+      invalidatesCreatedByEventId: creator.event.eventId,
+    });
+    const relationKey = "dep:relation:" + inventoryTraceabilityRelationIdentity(
+      invalidation.kind, invalidation.from, invalidation.to,
+    );
+    expect(eventQuery.inventoryEventDependencyKeys(removal.event)).toContain(relationKey);
+    expect(eventQuery.inventoryEventDependencyIndexKeys(creator.event)).toContain(relationKey);
+    const exactRelation = await storage.queryInventoryEventsByResourceKeys({ resourceKeys: [relationKey], limit: 10 });
+    expect(exactRelation.events.map((event) => event.eventId)).toEqual([creator.event.eventId, removal.event.eventId]);
+
+    /** Observe the accepted indexed closure, independently of the complete-world snapshot used for planning. */
+    const returnedEventIds = new Set<string>();
+    const originalQuery = storage.queryInventoryEventsByResourceKeys.bind(storage);
+    const query = vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(async (input) => {
+      const page = await originalQuery(input);
+      for (const event of page.events) returnedEventIds.add(event.eventId);
+      return page;
+    });
+    const broad = vi.spyOn(storage, "queryInventoryEvents").mockRejectedValue(new Error("Repair queried complete history."));
+    try {
+      const before = storage.readSegmentedStockHead();
+      const input: InventoryOnceHistoricalRepairInput = {
+        operationId: "genealogy-followup", occurredAtEpochMs: time3, reason: "Retain an issue after the omitted conversion.",
+        assertions: [{ assertionId: "genealogy-followup-issue", assert: (plans) => plans.issue({
+          occurredAtEpochMs: time2, from: line("A").position, amount: one,
+        }) }],
+      };
+      expect((await inventory.stock.planHistorical(input)).valid).toBe(true);
+      expect(storage.readSegmentedStockHead()).toEqual(before);
+      expect(returnedEventIds).toContain(creator.event.eventId);
+      expect(returnedEventIds).toContain(removal.event.eventId);
+      expect(returnedEventIds).not.toContain(unrelated.event.eventId);
+      expect(query.mock.calls.some(([input]) => input.resourceKeys.includes(relationKey))).toBe(true);
+      await inventory.stock.recordHistorical(input);
+      expect(await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["repair-genealogy"] })).toEqual([]);
+      expect(broad).not.toHaveBeenCalled();
+    } finally {
+      query.mockRestore();
+      broad.mockRestore();
+    }
+  });
+
 
   it.each([false, true].flatMap((canonical) => [false, true].map((delayOpening) => ({ canonical, delayOpening }))))(
     "compares optional-axis shortage coverage while the primary stays funded (canonical=$canonical, delay=$delayOpening)",

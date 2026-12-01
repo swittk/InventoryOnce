@@ -233,6 +233,120 @@ describe("segmented inventory position store", () => {
   });
 
 
+
+  for (const kind of ["count", "reservation"]) {
+    it.each([false, true])("rejects eventless " + kind + " reuse of a kernel operation identity (canonical=%s)", async (canonical) => {
+      const catalog = createTabletCatalog();
+      /** Current kernel publication owns this identity before a durable receipt exists. */
+      const receiptCommand = {
+        catalog, operationId: "kernel-lifecycle-receive", occurredAtEpochMs: time0,
+        to: loosePosition("store"), amount: stockAmount("5", "piece"),
+      };
+      const retained = commitInventoryEvent(createInventoryReceiptEvent(receiptCommand), time1, 1);
+      const snapshot = inventoryCatalogSnapshot(catalog);
+      const initialWorld = {
+        ...emptyInventoryWorldState(), revision: 1, catalog: snapshot,
+        catalogCommitment: inventoryCatalogRootFromSnapshot(snapshot),
+        projection: projectInventoryEvents({ catalog, events: [retained], deficitPolicy: InventoryDeficitPolicy.Reject }),
+      };
+      const backing = createInMemoryInventoryDurableStorage({ initialWorld });
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, catalog);
+      /** Both commands are eventless and carry a different intent from the retained receipt. */
+      const publish = (operationId: string, changed = false) => kind === "count"
+        ? inventory.counts.start({
+          operationId, countId: "identity-count", startedAtEpochMs: time2,
+          selector: { itemId: "item-a", placementNodeIds: ["store"] },
+          ...(changed ? { metadata: { reason: "changed" } } : {}),
+        })
+        : inventory.reservations.reserve({
+          operationId, reservationId: "identity-claim", itemRevisionId: "item-a-v2",
+          selector: { itemId: "item-a", placementNodeIds: ["store"] },
+          requested: parseQuantity("1", "piece"), createdAtEpochMs: time2,
+          ...(changed ? { metadata: { reason: "changed" } } : {}),
+        });
+      const before = backing.readSegmentedStockHead();
+      /** Separate public planning reads from the explicit world comparisons below. */
+      const world = vi.spyOn(backing, "readWorld");
+      await expect(publish(receiptCommand.operationId)).rejects.toThrow("changed intent");
+      if (!canonical) expect(world).not.toHaveBeenCalled();
+      expect(await backing.readOperation(receiptCommand.operationId)).toBeUndefined();
+      expect(await backing.listApplyingOperations({ limit: 10 })).toEqual([]);
+      expect(backing.readSegmentedStockHead()).toEqual(before);
+      expect(backing.readSegmentedCountState({ countId: "identity-count" })).toEqual({});
+      expect(backing.readSegmentedReservationState({ reservationId: "identity-claim" })).toEqual({});
+      expect(await backing.readWorld()).toEqual(initialWorld);
+      world.mockClear();
+
+      /** A fresh identity publishes its own eventless receipt and replays before mutable lifecycle checks. */
+      const fresh = await publish("fresh-lifecycle");
+      expect(fresh.replayed).toBe(false);
+      expect(fresh.event).toBeUndefined();
+      expect(fresh.receipt.eventId).toBeUndefined();
+      expect(fresh.receipt.worldRevision).toBe(2);
+      expect((await backing.readOperation("fresh-lifecycle"))?.state).toBe(InventoryDurableOperationState.Completed);
+      const accepted = backing.readSegmentedStockHead();
+      expect(await publish("fresh-lifecycle")).toEqual({ ...fresh, replayed: true });
+      await expect(publish("fresh-lifecycle", true)).rejects.toThrow("changed intent");
+      expect(backing.readSegmentedStockHead()).toEqual(accepted);
+      expect(backing.readSegmentedEvent(retained.eventId)).toEqual(retained);
+      if (!canonical) expect(world).not.toHaveBeenCalled();
+      world.mockRestore();
+      expect((await backing.readWorld()).projection).toEqual(initialWorld.projection);
+    });
+  }
+
+  it("captures historical deficit revisions for an omission with no current stock delta", async () => {
+    const catalog = createTabletCatalog();
+    const canonicalStorage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonicalForwardingStorage(canonicalStorage), catalog, undefined, InventoryDeficitPolicy.Record);
+    const position = loosePosition("historical-interval");
+    const amount = stockAmount("1", "piece");
+    await inventory.stock.recordHistorical({
+      operationId: "retained-pair", occurredAtEpochMs: time2,
+      reason: "Record the earlier opening and closing movements.",
+      assertions: [
+        { assertionId: "retained-open", assert: (plans) => plans.receive({ occurredAtEpochMs: time0, to: position, amount }) },
+        { assertionId: "retained-close", assert: (plans) => plans.issue({ occurredAtEpochMs: time0 + 40, from: position, amount }) },
+      ],
+    });
+    const issue = await inventory.stock.issue({ operationId: "interval-issue", occurredAtEpochMs: time0 + 10, from: position, amount });
+    const receipt = await inventory.stock.receive({ operationId: "interval-receipt", occurredAtEpochMs: time0 + 30, to: position, amount });
+    const before = await canonicalStorage.readWorld();
+    const omitted = await inventory.stock.recordHistorical({
+      operationId: "omit-retained-pair", occurredAtEpochMs: time3,
+      reason: "Both retained assertions duplicate external records.",
+      assertions: [], omittedAssertionIds: ["retained-open", "retained-close"],
+    });
+    expect(omitted.event.stockEffects).toEqual([]);
+    expect(omitted.event.positiveLayerProvenanceOverrides).toEqual([]);
+    expect(omitted.event.historicalRepair?.assertions).toEqual([]);
+    expect(omitted.event.historicalImpact?.deficits).toMatchObject([{
+      itemRevisionId: "item-a-v2", position: { ...position, itemRevisionId: "item-a-v2" },
+      startedByEventId: issue.event.eventId, startedAtEpochMs: time0 + 10,
+      endedByEventId: receipt.event.eventId, endedAtEpochMs: time0 + 30,
+    }]);
+    const operation = await canonicalStorage.readOperation("omit-retained-pair");
+    if (operation === undefined) throw new Error("Missing the admitted historical operation.");
+    const native = createInMemoryInventoryDurableStorage({ initialWorld: before });
+    const head = native.readSegmentedStockHead();
+    /** Exercise the optional native publisher with the canonical builder's real event and intent. */
+    const input = {
+      catalogRoot: head.catalogRoot, operationId: operation.operationId,
+      intentFingerprint: operation.intentFingerprint, recordedAtEpochMs: operation.recordedAtEpochMs,
+      expectedWorldRevision: head.worldRevision, expectedRecordSequence: head.recordSequence,
+      deficitPolicy: InventoryDeficitPolicy.Record, event: omitted.event,
+    };
+    const world = vi.spyOn(native, "readWorld");
+    const published = await native.commitSegmentedStockEvent(input);
+    expect(published).toMatchObject({ worldRevision: before.revision + 1, replayed: false, event: omitted.event });
+    expect(world).not.toHaveBeenCalled();
+    world.mockRestore();
+    expect(await native.readWorld()).toEqual(await canonicalStorage.readWorld());
+    const accepted = native.readSegmentedStockHead();
+    expect(await native.commitSegmentedStockEvent(input)).toEqual({ ...published, replayed: true });
+    expect(native.readSegmentedStockHead()).toEqual(accepted);
+  });
+
   it.each(["correction", "historical repair"])("resumes an unrelated Applying receipt before replanning %s", async (kind) => {
     let interrupted = false;
     const storage = createInMemoryInventoryDurableStorage({

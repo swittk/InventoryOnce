@@ -23,6 +23,7 @@ import { inventoryStockPositionIdentity, type InventoryStockPosition } from "./m
 import { compareInventoryIdentityText } from "./ordering.js";
 import { summarizeInventoryStockPositions, type InventoryStockSummary } from "./read-model.js";
 import {
+  inventoryPublicationHeadsMatch,
   inventoryCatalogKeysForSelector,
   inventoryCatalogKeysForStockLines,
   inventoryStorageSupportsKeyedCatalog,
@@ -150,6 +151,7 @@ export async function readInventoryScopedPositionSelection<Result>(
       const selectedRows = new Map<string, readonly InventoryStockPosition[]>();
       /** Position dependencies extend only this captured catalogue closure. */
       const positions: InventoryStockPosition[] = [];
+      /** A declined selector still waits for an unchanged fence before it rejects. */
       let unsupportedSelector = false;
       for (const selector of selectors) {
         const rows = await segment.queryPositions(selector);
@@ -171,8 +173,7 @@ export async function readInventoryScopedPositionSelection<Result>(
       const latestRevision = await latest.revision();
       const after = await storage.readSegmentedStockHead();
       if (afterRevision !== context.head.worldRevision || latestRevision !== context.head.worldRevision ||
-          after.worldRevision !== context.head.worldRevision || after.recordSequence !== context.head.recordSequence ||
-          after.catalogRoot !== context.head.catalogRoot) continue;
+          !inventoryPublicationHeadsMatch(context.head, after)) continue;
       if (unsupportedSelector) throw new Error("Inventory native position read does not support the requested selector.");
       return input.read(catalog,
         /** Only selectors planned by the same semantic owner can consume captured rows. */

@@ -228,7 +228,9 @@ export function planInventoryReservationBindingInPool(input: PlanInventoryAlloca
       // the picker still applies lot/owner restrictions only to candidates, never to deficit backing.
       positions: input.pool.positions.filter(
         /** Use the real captured ancestry and whereabouts belonging to each signed row. */
-        (row) => inventoryScopedStockMatches(row.position.key, poolSelector, row.ancestry)),
+        (row) => inventoryScopedStockMatches(
+          row.position.key, poolSelector,
+          poolSelector.withinPlacementNodeIds === undefined ? [] : row.ancestry)),
     },
   };
   const selected = planInventoryAllocationInPool(scoped);

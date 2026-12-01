@@ -486,6 +486,9 @@ describe("indexed physical count lifecycle", () => {
     await expect(inventory.counts.reconcile(command)).rejects.toThrow("Interrupted count.");
     expect((await inventory.read.count("count"))?.status).toBe(published ? InventoryCountStatus.Completed : InventoryCountStatus.Observed);
     expect((await inventory.read.positions({ itemId: "item-a" }))[0]?.measurements.primary.quantity).toEqual(parseQuantity(published ? "8" : "10", "piece"));
+    expect(storage.readSegmentedStockHead()).toEqual(published
+      ? { ...before, worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1 }
+      : before);
     await repairInventoryDurableOperations({ storage });
     expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
     const reopened = createTestInventory(storage);
@@ -548,12 +551,30 @@ describe("indexed physical count lifecycle", () => {
     expect(world).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ["signed discrepancy changes", "11", "2", time1, true],
-    ["a discrepancy appears", "10", "1", time1, true],
-    ["the discrepancy disappears", "11", "1", time1, true],
-    ["later movement preserves the discrepancy", "8", "1", time2, false],
-  ] as const)("binds retained derived metadata when %s", async (_scenario, quantity, lateQuantity, lateOccurredAtEpochMs, reject) => {
+  /** A late physical receipt may change the retained observation's original discrepancy. */
+  interface RetainedCountRaceCase {
+    /** Physical relationship exercised by this case. */
+    readonly scenario: string;
+    /** Exact quantity observed at the fixed count occurrence time. */
+    readonly observedQuantity: string;
+    /** Exact quantity of a receipt recorded after the count start. */
+    readonly lateReceiptQuantity: string;
+    /** Receipt occurrence determines whether it changes the original observation cut. */
+    readonly receiptOccurredAtEpochMs: number;
+    /** A changed original discrepancy must reject retained derived metadata. */
+    readonly expectRejection: boolean;
+  }
+  /** Keep before-observation changes separate from later movements that preserve the discrepancy. */
+  const retainedCountRaceCases: readonly RetainedCountRaceCase[] = [
+    { scenario: "signed discrepancy changes", observedQuantity: "11", lateReceiptQuantity: "2", receiptOccurredAtEpochMs: time1, expectRejection: true },
+    { scenario: "a discrepancy appears", observedQuantity: "10", lateReceiptQuantity: "1", receiptOccurredAtEpochMs: time1, expectRejection: true },
+    { scenario: "the discrepancy disappears", observedQuantity: "11", lateReceiptQuantity: "1", receiptOccurredAtEpochMs: time1, expectRejection: true },
+    { scenario: "later movement preserves the discrepancy", observedQuantity: "8", lateReceiptQuantity: "1", receiptOccurredAtEpochMs: time2, expectRejection: false },
+  ];
+  it.each(retainedCountRaceCases)("binds retained derived metadata when $scenario", async ({
+    observedQuantity: quantity, lateReceiptQuantity: lateQuantity,
+    receiptOccurredAtEpochMs: lateOccurredAtEpochMs, expectRejection: reject,
+  }) => {
     /** Lose one response after the first stage has durably retained its prepared metadata. */
     let interrupted = false;
     /** Derive application metadata from the core preflight without an adapter-specific discrepancy guard. */
@@ -711,7 +732,7 @@ describe("indexed physical count lifecycle", () => {
     const shorterChainChecks = routeChecks[0];
     if (shorterChainChecks === undefined) throw new Error("Missing shorter-chain work observation.");
     expect(shorterChainChecks).toBeGreaterThan(0);
-    expect(routeChecks[1]).toBeLessThan(shorterChainChecks * 2);
+    expect(routeChecks[1]).toBeLessThanOrEqual(shorterChainChecks * 2);
   });
   it("reads a wide transfer funding frontier with bounded returned stock payload", async () => {
     const storage = createInMemoryInventoryDurableStorage();

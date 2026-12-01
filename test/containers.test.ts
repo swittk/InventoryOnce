@@ -1518,7 +1518,7 @@ describe("generic placement topology", () => {
 });
 
 
-it("moves a metadata-bearing embodied node without a configured catalogue", async () => {
+it("moves an embodied node with move metadata and no configured catalogue", async () => {
   const storage = createInMemoryInventoryDurableStorage();
   const setup = createTestInventory(storage);
   await setup.stock.receive({ operationId: "metadata-node-receive", occurredAtEpochMs: time0,

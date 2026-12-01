@@ -8,7 +8,7 @@ import {
   type InventoryScalarCatalogDeclaration,
 } from "../src/index.js";
 import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
-import { time0, time1, time2 } from "./test-fixtures.js";
+import { canonicalForwardingStorage, time0, time1, time2 } from "./test-fixtures.js";
 
 /** Build deterministic item/package revisions from one scalar catalogue declaration. */
 function defineRevision(declaration: InventoryScalarCatalogDeclaration): {
@@ -457,4 +457,124 @@ describe("native scalar catalogue lifecycle", () => {
       })
     ).rejects.toThrow("matches 2 retained revisions");
   });
+});
+
+
+it.each([false, true])("fences an implicit first-revision activation after a competing publication (canonical=%s)", async (canonical) => {
+  const backing = createInMemoryInventoryDurableStorage();
+  const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+  /** Preserve the native selected-read boundary during both publishers and the retry. */
+  const readWorld = canonical ? undefined : vi.spyOn(backing, "readWorld").mockImplementation(() => {
+    throw new Error("Scalar catalogue race read the complete world.");
+  });
+  /** Freeze the losing declaration before the real durable compare-and-swap. */
+  let release = (): void => {};
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let entered = (): void => {};
+  const atPublication = new Promise<void>((resolve) => { entered = resolve; });
+  /** Only the stale first attempt waits; the peer publication proceeds normally. */
+  let held = false;
+  if (canonical) {
+    const begin = storage.begin.bind(storage);
+    vi.spyOn(storage, "begin").mockImplementation(async (input) => {
+      if (input.operationId === "scalar-race-loser" && !held) {
+        held = true; entered(); await gate;
+      }
+      return begin(input);
+    });
+  } else {
+    const commit = backing.commitSegmentedCatalogOperation.bind(backing);
+    vi.spyOn(backing, "commitSegmentedCatalogOperation").mockImplementation(async (input) => {
+      if (input.operationId === "scalar-race-loser" && !held) {
+        held = true; entered(); await gate;
+      }
+      return commit(input);
+    });
+  }
+  const command = {
+    storage, itemId: "scalar-race", requestedUnit: "box", allowCreate: true,
+    seed: { primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "20" }] },
+    operationId: "scalar-race-loser", occurredAtEpochMs: time1, defineRevision,
+  };
+  const pending = ensureInventoryScalarCatalogRevision(command);
+  try {
+    await Promise.race([
+      atPublication,
+      pending.then(() => { throw new Error("Scalar publication settled before reaching its compare-and-swap."); }),
+    ]);
+    const peer = await ensureInventoryScalarCatalogRevision({
+      ...command, operationId: "scalar-race-peer", occurredAtEpochMs: time0,
+      seed: { primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "10" }] },
+    });
+    expect(peer.itemRevisionId).toBe("scalar-race:piece:box-10");
+  } finally { release(); }
+  await expect(pending).rejects.toThrow("already has an active definition revision");
+  const peerHead = backing.readSegmentedStockHead();
+  expect(peerHead.worldRevision).toBe(1);
+  expect(peerHead.recordSequence).toBe(1);
+  expect(await backing.readOperation(command.operationId)).toBeUndefined();
+  const inventory = createInventoryOnce({ storage });
+  expect((await inventory.catalog.activeItem(command.itemId)).revisionId).toBe("scalar-race:piece:box-10");
+  expect((await inventory.catalog.itemRevisionsForItem(command.itemId)).map(({ revisionId }) => revisionId))
+    .toEqual(["scalar-race:piece:box-10"]);
+
+  /** Selecting again after rejection appends historically without activating the new definition. */
+  const historical = await ensureInventoryScalarCatalogRevision(command);
+  expect(historical).toMatchObject({ itemRevisionId: "scalar-race:piece:box-20", published: true, replayed: false });
+  expect(historical.catalog.activeItem(command.itemId).revisionId).toBe("scalar-race:piece:box-10");
+  expect(backing.readSegmentedStockHead().worldRevision).toBe(peerHead.worldRevision + 1);
+  const activated = await ensureInventoryScalarCatalogRevision({
+    ...command, operationId: "scalar-race-activate", activateRevision: true,
+  });
+  expect(activated.catalog.activeItem(command.itemId).revisionId).toBe(historical.itemRevisionId);
+  expect(activated.published).toBe(true);
+  expect(backing.readSegmentedStockHead().worldRevision).toBe(peerHead.worldRevision + 2);
+  expect(readWorld?.mock.calls ?? []).toHaveLength(0);
+  readWorld?.mockRestore();
+});
+
+it.each([false, true])("allows an explicit first-revision activation to rebase after a competing publication (canonical=%s)", async (canonical) => {
+  const backing = createInMemoryInventoryDurableStorage();
+  const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+  /** Stop only the first authored activation before its durable publication fence. */
+  let release = (): void => {};
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let entered = (): void => {};
+  const atPublication = new Promise<void>((resolve) => { entered = resolve; });
+  let held = false;
+  if (canonical) {
+    const begin = storage.begin.bind(storage);
+    vi.spyOn(storage, "begin").mockImplementation(async (input) => {
+      if (input.operationId === "scalar-explicit" && !held) {
+        held = true; entered(); await gate;
+      }
+      return begin(input);
+    });
+  } else {
+    const commit = backing.commitSegmentedCatalogOperation.bind(backing);
+    vi.spyOn(backing, "commitSegmentedCatalogOperation").mockImplementation(async (input) => {
+      if (input.operationId === "scalar-explicit" && !held) {
+        held = true; entered(); await gate;
+      }
+      return commit(input);
+    });
+  }
+  const command = {
+    storage, itemId: "scalar-explicit", requestedUnit: "box", allowCreate: true, activateRevision: true,
+    seed: { primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "20" }] },
+    operationId: "scalar-explicit", occurredAtEpochMs: time1, defineRevision,
+  };
+  const pending = ensureInventoryScalarCatalogRevision(command);
+  try {
+    await Promise.race([atPublication, pending.then(() => { throw new Error("Explicit activation settled before its compare-and-swap."); })]);
+    await ensureInventoryScalarCatalogRevision({
+      ...command, activateRevision: false, operationId: "scalar-explicit-peer", occurredAtEpochMs: time0,
+      seed: { primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "10" }] },
+    });
+  } finally { release(); }
+  const activated = await pending;
+  expect(activated).toMatchObject({ itemRevisionId: "scalar-explicit:piece:box-20", published: true, replayed: false });
+  expect(activated.catalog.activeItem(command.itemId).revisionId).toBe(activated.itemRevisionId);
+  expect(activated.catalog.itemRevisionsForItem(command.itemId)).toHaveLength(2);
+  expect(backing.readSegmentedStockHead().worldRevision).toBe(2);
 });

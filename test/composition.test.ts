@@ -1037,6 +1037,49 @@ describe("composition amount discriminator admission", () => {
 });
 
 describe("indexed composition preview and opening", () => {
+  it.each([false, true])("freezes whether an explicit output lot was asserted (lot present=%s)", async (assertLot) => {
+    const fixture = ocpCatalog();
+    const composition = fixture.catalog.compositionRevision("brand-x-composition-v1");
+    const catalog = defineInventoryCatalog({
+      itemRevisions: fixture.catalog.itemRevisions,
+      activeItemRevisionIds: fixture.catalog.activeItemRevisionIds,
+      packagingRevisions: fixture.catalog.packagingRevisions,
+      compositionRevisions: [{ ...composition, outputs: composition.outputs.map(
+        /** Explicit output identities allow lot assertion to differ from a bare lot reference. */
+        (output) => ({ ...output, lotPolicy: InventoryCompositionOutputLotPolicy.Explicit })) }],
+      activeCompositionRevisionIds: { [composition.compositionId]: composition.revisionId },
+    });
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({ catalog, storage, clock: clockAt(time3) });
+    const from = { itemId: fixture.oldPackItem.itemId, placementNodeId: "store", packagingRevisionId: fixture.oldPack.revisionId };
+    await inventory.stock.receive({ operationId: "receive-explicit", occurredAtEpochMs: time0,
+      to: from, amount: packageAmount(1, fixture.oldPack.revisionId) });
+    const command = {
+      /** One durable identity must freeze the lot assertion as part of its caller intent. */
+      operationId: "open-explicit",
+      /** Physical opening time retained on exact replay. */
+      occurredAtEpochMs: time1,
+      /** The retained source package fixes the composition outputs. */
+      from,
+      /** Produce one complete output vector. */
+      packageCount: 1,
+      /** A bare reference and an empty master assertion have different event meaning. */
+      outputPlacements: {
+        "active-a": { lotId: "ACTIVE", ...(assertLot ? { lot: {} } : {}) },
+        "placebo-a": { lotId: "PLACEBO" },
+      },
+    };
+    const opened = await inventory.compositions.open(command);
+    expect(opened.event.lotDefinitions?.some((lot) => lot.itemId === "active-a") ?? false).toBe(assertLot);
+    expect((await inventory.compositions.open(command)).replayed).toBe(true);
+    const before = storage.readSegmentedStockHead();
+    await expect(inventory.compositions.open({ ...command, outputPlacements: {
+      ...command.outputPlacements,
+      "active-a": { lotId: "ACTIVE", ...(assertLot ? {} : { lot: {} }) },
+    } })).rejects.toThrow("changed intent");
+    expect(storage.readSegmentedStockHead()).toEqual(before);
+  });
+
   it("previews and opens the frozen 21+7 package with inherited source expiry and no whole-world read", async () => {
     const fixture = ocpCatalog();
     const storage = createInMemoryInventoryDurableStorage();
@@ -1052,9 +1095,14 @@ describe("indexed composition preview and opening", () => {
     const before = storage.readSegmentedStockHead();
     const preview = await inventory.compositions.previewOpen(command);
     expect(preview).toMatchObject({ worldRevision: before.worldRevision, recordSequence: before.recordSequence });
-    expect(Object.fromEntries(preview.event.stockEffects.map((effect) => [effect.position.itemId, effect.measurementsDelta.primary.quantity]))).toEqual({
-      "brand-x-pack": parseQuantity("-1", "pack"), "active-a": parseQuantity("21", "tablet"), "placebo-a": parseQuantity("7", "tablet"),
-    });
+    expect(preview.event.stockEffects.map(
+      /** Preserve each complete position so additional effects cannot be hidden by item-key deduplication. */
+      (effect) => ({ position: effect.position, quantity: effect.measurementsDelta.primary.quantity }))
+      .sort((left, right) => left.position.itemId.localeCompare(right.position.itemId))).toEqual([
+      { position: { itemId: "active-a", itemRevisionId: "active-a-v1", placementNodeId: "room", lotId: "PACK-LOT" }, quantity: parseQuantity("21", "tablet") },
+      { position: { ...from, itemRevisionId: fixture.oldPackItem.revisionId }, quantity: parseQuantity("-1", "pack") },
+      { position: { itemId: "placebo-a", itemRevisionId: "placebo-a-v1", placementNodeId: "room", lotId: "PACK-LOT" }, quantity: parseQuantity("7", "tablet") },
+    ]);
     expect(preview.event.lotDefinitions).toHaveLength(2);
     expect(preview.event.lotDefinitions?.every((lot) => lot.expiresAtEpochMs === time3 && lot.manufacturedAtEpochMs === time0)).toBe(true);
     expect(await storage.readOperation("open-pack")).toBeUndefined();

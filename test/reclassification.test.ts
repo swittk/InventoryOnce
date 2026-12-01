@@ -41,8 +41,23 @@ describe("atomic conserved split/merge/reclassification", () => {
   it("clears optional ownership dimensions while preserving exact physical stock", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
-    const from = loosePosition("store", { lotId: "retained-lot", ownerId: "owner", custodianId: "custodian",
-      dispositionAuthorityId: "authority", qualifiedDimensions: [{ dimensionId: "grade", valueId: "A" }] });
+    const from = loosePosition("store", {
+      /** Physical lot identity that survives every dimension-clearing command. */
+      lotId: "retained-lot",
+      /** Initial owner removed by clearOwner. */
+      ownerId: "owner",
+      /** Initial custodian removed by clearCustodian. */
+      custodianId: "custodian",
+      /** Initial disposition authority removed by clearDispositionAuthority. */
+      dispositionAuthorityId: "authority",
+      /** Initial qualified grade removed only by the final command. */
+      qualifiedDimensions: [{
+        /** Catalogue-declared dimension selected for clearing. */
+        dimensionId: "grade",
+        /** Retained grade value until the final clearing operation. */
+        valueId: "A",
+      }],
+    });
     const amount = stockAmount("5", "piece");
     await inventory.stock.receive({ operationId: "clear-seed", occurredAtEpochMs: time0, to: from, amount });
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Reclassification read the whole world."));
@@ -52,6 +67,7 @@ describe("atomic conserved split/merge/reclassification", () => {
     const { custodianId, ...withoutCustodian } = withoutOwner;
     await inventory.stock.clearDispositionAuthority({ operationId: "clear-authority", occurredAtEpochMs: time1, from: withoutCustodian, amount });
     const { dispositionAuthorityId, ...withoutAuthority } = withoutCustodian;
+    /** Exact final clearing intent reused after publication to prove receipt replay. */
     const command = { operationId: "clear-grade", occurredAtEpochMs: time1, from: withoutAuthority, amount, dimensionId: "grade" };
     const cleared = await inventory.stock.clearQualifiedDimension(command);
     expect(await inventory.stock.clearQualifiedDimension(command)).toEqual({ ...cleared, replayed: true });

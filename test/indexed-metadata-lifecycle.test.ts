@@ -1,4 +1,5 @@
 import { inventoryOutgoingGenealogyEventKey } from "../src/event-query.js";
+import { inventoryTraceabilityRelationIdentity } from "../src/traceability.js";
 import { describe, expect, it, vi } from "vitest";
 import {
   createInventoryOnce, defineScalarInventoryItem, InventoryEventKind,
@@ -272,6 +273,10 @@ describe("indexed metadata lifecycle", () => {
     expect(frozen?.event?.stockEffects).toEqual([]);
     const published = storage.readSegmentedStockHead();
     expect(published).toMatchObject({ worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1 });
+    // Read the current indexed relation before recovery can conceal an incomplete publication.
+    expect(storage["segmentedTraceabilityRelation"](inventoryTraceabilityRelationIdentity(
+      InventoryTraceabilityRelationKind.Association, endpoints.from, endpoints.to,
+    ))).toBeUndefined();
     await repairInventoryDurableOperations({ storage });
     expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
     const fresh = createInventoryOnce({ storage, clock });
