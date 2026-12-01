@@ -8385,71 +8385,84 @@ async function commitInventoryPlacementContentsOperation(
     input.reason ?? null,
     inventoryMetadataFingerprint(input.metadata),
   ]);
-  const result = await commitInventoryOperation({
-    catalog: internals.catalog,
-    storage: internals.storage,
-    operationId: input.operationId,
-    intentFingerprint,
-    clock: internals.clock,
-    deficitPolicy: internals.deficitPolicy,
-    /** Read subtree contents and freeze every exact line before the durable Begin write. */
-    plan: ({ world, recordedAtEpochMs }) => {
-      assertInventoryLifecycleTimeWasRecorded(
-        input.occurredAtEpochMs,
-        recordedAtEpochMs,
-        `placement subtree ${kind}`
-      );
-      const contents = findInventoryPlacementSubtreeContents(
-        world,
-        input.nodeId
-      );
-      const affectedPositions = findPositionsChangedByPlacementContentsOperation(
-        operation,
-        contents
-      );
-      // Keep exact claims in place so feasibility can report any resulting shortage.
-      const event = createInventoryPlacementContentsEvent(
-        internals.catalog,
-        operation,
-        affectedPositions
-      );
-      return {
-        event,
-      };
-    },
+  /** Indexed readers keep state-dependent selection inside the shared publication fence. */
+  const scopedStorage = inventoryStorageSupportsSegmentedStockPlanning(internals.storage)
+    ? internals.storage : undefined;
+  /** Build one physical fact from selected rows and their accepted catalogue definitions. */
+  const plan = async (
+    recordedAtEpochMs: number,
+    readContents: () => Promise<InventoryPlacementSubtreeContents>,
+    catalogForPositions: (positions: readonly InventoryStockPositionKey[]) => Promise<InventoryCatalogLookup>,
+  ): Promise<InventoryEventDraft> => {
+    assertInventoryLifecycleTimeWasRecorded(input.occurredAtEpochMs, recordedAtEpochMs, "placement subtree " + kind);
+    const contents = await readContents();
+    const affectedPositions = findPositionsChangedByPlacementContentsOperation(operation, contents);
+    const catalog = await catalogForPositions(affectedPositions.map(
+      /** Resolve only retained definitions for rows this disposition actually changes. */
+      (position) => position.key,
+    ));
+    // Keep exact claims in place so feasibility can report any resulting shortage.
+    return createInventoryPlacementContentsEvent(catalog, operation, affectedPositions);
+  };
+  return commitInventoryScopedMovement({
+    internals, operationId: input.operationId, intentFingerprint,
+    ...(scopedStorage === undefined ? {} : {
+      /** Capture this subtree through existing indexes at the accepted publication cut. */
+      planScoped: async (context: InventoryScopedCatalogContext, recordedAtEpochMs: number) => {
+        const [placement, positions] = await Promise.all([
+          scopedStorage.readPlacementSegment(), scopedStorage.readPositionSegment(),
+        ]);
+        return plan(
+          recordedAtEpochMs,
+          /** Collect direct rows only at the selected root and its descendants. */
+          () => findInventoryPlacementSubtreeContents(
+            input.nodeId,
+            /** The placement index owns the selected descendant traversal. */
+            () => placement.subtreeNodeIds(input.nodeId),
+            /** Direct postings retain signed rows for the shared physical selection. */
+            (nodeId) => positions.positionsByPlacement(nodeId),
+          ),
+          /** Extend this captured catalogue with the affected exact stock definitions. */
+          (selected) => context.catalogForKeys(inventoryCatalogKeysForStockLines(selected.map(
+            /** Existing stock retains its immutable item revision and package identity. */
+            (position) => ({ position, itemRevisionId: position.itemRevisionId }),
+          ))),
+        );
+      },
+    }),
+    /** Canonical adapters provide the same planner with their actual accepted world and catalogue. */
+    planCanonical: (world, recordedAtEpochMs, catalog) => plan(
+      recordedAtEpochMs,
+      /** Read exact direct postings from the coordinator's real complete projection. */
+      () => findInventoryPlacementSubtreeContents(
+        input.nodeId,
+        /** Use the canonical descendant owner without constructing a partial placement state. */
+        () => inventoryPlacementSubtreeNodeIds(world.projection.placement, input.nodeId),
+        /** Preserve canonical direct-index consistency checks and physical row selection. */
+        (nodeId) => inventoryDirectPositivePositionsAtNode(world, nodeId),
+      ),
+      /** The canonical coordinator already resolved its accepted complete catalogue. */
+      async () => catalog,
+    ),
   });
-  return createInventoryOnceEventResult(result);
 }
 
 /** Find every positive stock row anchored at the root node or one current descendant. */
-function findInventoryPlacementSubtreeContents(
-  world: InventoryWorldState,
-  nodeId: string
-): InventoryPlacementSubtreeContents {
+async function findInventoryPlacementSubtreeContents(
+  nodeId: string,
+  subtreeNodeIds: () => InventorySegmentedResult<readonly string[]>,
+  positionsByPlacement: (nodeId: string) => InventorySegmentedResult<readonly InventoryStockPosition[]>,
+): Promise<InventoryPlacementSubtreeContents> {
   inventoryPlacementNodeIdentity(nodeId);
+  /** Physical rows selected once across the requested subtree. */
   const positions: InventoryStockPosition[] = [];
+  /** Preserve exact identity deduplication before sorting the selected rows. */
   const seenPositionIds = new Set<string>();
-  for (const includedNodeId of inventoryPlacementSubtreeNodeIds(
-    world.projection.placement,
-    nodeId
-  )) {
-    const positionIds =
-      inventorySparseRecordValue(
-        world.projection.positionIdsByPlacementNodeId,
-        includedNodeId
-      ) ?? [];
-    for (const positionId of positionIds) {
+  for (const includedNodeId of await subtreeNodeIds()) {
+    for (const position of await positionsByPlacement(includedNodeId)) {
+      const positionId = inventoryStockPositionIdentity(position.key);
       if (seenPositionIds.has(positionId)) continue;
       seenPositionIds.add(positionId);
-      const position = inventorySparseRecordValue(
-        world.projection.positions,
-        positionId
-      );
-      if (position === undefined) {
-        throw new Error(
-          `Inventory direct-placement index references missing position ${positionId}.`
-        );
-      }
       // Deficits and zero rows are bookkeeping truth, not physical subtree contents.
       if (position.measurements.primary.quantity.amountMinor <= 0) continue;
       positions.push(position);
@@ -8457,7 +8470,7 @@ function findInventoryPlacementSubtreeContents(
   }
   if (positions.length === 0) {
     throw new Error(
-      `Inventory placement node '${nodeId}' has no current positive physical contents.`
+      "Inventory placement node '" + nodeId + "' has no current positive physical contents."
     );
   }
   positions.sort(comparePlacementContentsPosition);
