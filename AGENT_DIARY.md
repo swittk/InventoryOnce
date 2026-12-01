@@ -2904,3 +2904,10 @@ The first complete qualification attempt stopped at this diagnostic assertion af
 ## 2026-12-01 — Package every assurance input and exclude execution receipts
 
 The complete trace suite passed all 1,407 cases. Package self-testing then detected that npm omits its own nested ignore file even when the file is tracked under the formal input directory. The exact generated-report exclusion now lives in the package files manifest, and the nested ignore file is removed. Both npm and pnpm retain every required input while excluding the execution receipt. The strict package completeness assertion and repository fingerprint rules are unchanged.
+
+
+## 2026-12-01 — Bind retained kernel facts before staged serial publication
+
+The complete runtime suite exposed two serial transfer retry cases where staged publication treated a retained kernel fact without a durable operation receipt as a new append. The staged entry now distinguishes that raw journal fact after checking retained operation intent and before any begin hook or planning. It delegates the existing fact to the same canonical comparison and receipt-binding owner already used by atomic native publication.
+
+The unchanged regression cases require changed intent to reject without writes, the first exact retry to publish a present receipt at the original fact time with unchanged projection, and later exact retries to return that same receipt. Ordinary new serial facts still use native staged publication. The stopped full run retained 1,407 trace passes, 39 Node self-test passes, and 2,286 runtime passes with these two failures; later build and formal phases were not reached.

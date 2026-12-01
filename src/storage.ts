@@ -1299,12 +1299,16 @@ export class InMemoryInventoryDurableStorage
 
   /** Freeze ordinary stock, lot and genealogy facts before the first durable stage. */
   private async beginSegmentedStockOperation(input: CommitInventorySegmentedStockEventInput): Promise<boolean | undefined> {
-    const retained = this.operations.get(input.operationId)?.value ??
-      retainedInventoryOperation(this.eventJournal.eventByOperation(input.operationId));
+    const stored = this.operations.get(input.operationId)?.value;
+    /** A missing operation row may still have a retained kernel fact without replay metadata. */
+    const retainedEvent = stored === undefined ? this.eventJournal.eventByOperation(input.operationId) : undefined;
+    const retained = stored ?? retainedInventoryOperation(retainedEvent);
     if (retained !== undefined) {
       assertSameInventoryOperationIntent(retained, input.intentFingerprint);
       return false;
     }
+    // The existing canonical owner compares that fact and binds its present receipt without appending it again.
+    if (retainedEvent !== undefined) return undefined;
     for (const stored of this.applyingOperations.values()) {
       throw new InventoryApplyingOperationConflictError(stored.value.operationId);
     }
