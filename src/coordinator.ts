@@ -1,3 +1,4 @@
+import { stampInventoryOperationReplay } from "./operation-replay.js";
 import {
   inventoryIntentFingerprint,
   inventoryMetadataFingerprint,
@@ -28,18 +29,19 @@ import {
 } from "./projection.js";
 import {
   assertInventoryReservationsFeasible,
-  inspectInventoryReservationFeasibility,
+  inspectWorkingInventoryReservationFeasibility,
   InventoryReservationFeasibilityStatus,
   InventoryReservationOperationKind,
   InventoryReservationStatus,
   type InventoryReservation,
   type InventoryReservationBook,
-  type InventoryReservationFeasibilityGroup,
+  type InventoryWorkingReservationFeasibilityGroup,
   type InventoryReservationBookResult,
 } from "./reservations.js";
 import { inventoryMeasurementAt } from "./measurements.js";
 import { inventoryStockPositionIdentity } from "./model.js";
-import { compareQuantity, negateQuantity, quantityEq } from "./quantity.js";
+import { compareWorkingQuantities } from "./quantity-storage.js";
+import { negateQuantity, quantityEq } from "./quantity.js";
 import { inventoryStockSelectorIdentity } from "./selectors.js";
 import { inventorySparseRecordValue } from "./sparse-record.js";
 import {
@@ -87,7 +89,7 @@ export interface InventoryOperationPlan {
   readonly reservationId?: string;
   /** Count identity changed by this operation. */
   readonly countId?: string;
-  /** Default protects claims; counts/corrections/scrap may record shortage truth. */
+  /** Override claim protection for a deliberate coordinator operation. Ordinary recording leaves claims intact. */
   readonly reservationProtection?: InventoryReservationProtection;
 }
 
@@ -145,8 +147,10 @@ export async function commitInventoryOperation({
   assertOperationIdentity(operationId, intentFingerprint);
   assertPositiveSafeInteger(maxRevisionRetries, "maxRevisionRetries");
 
-  const existing = await storage.readOperation(operationId);
-  if (existing !== undefined) {
+  /** Replay an already frozen operation before consulting mutable physical stock. */
+  const readReplay = async (): Promise<CommitInventoryOperationResult | undefined> => {
+    const existing = await storage.readOperation(operationId);
+    if (existing === undefined) return undefined;
     assertSameIntent(existing, intentFingerprint);
     const receipt = await resumeInventoryDurableOperation(storage, operationId);
     const completedWorld = await storage.readWorld();
@@ -157,30 +161,32 @@ export async function commitInventoryOperation({
       ...(event === undefined ? {} : { event }),
       replayed: true,
     };
-  }
+  };
+  const replay = await readReplay();
+  if (replay !== undefined) return replay;
 
-  const initialWorld = await storage.readWorld();
-  assertInventoryCatalogRetainsSnapshot(catalog, initialWorld.catalog);
   for (let attempt = 0; attempt < maxRevisionRetries; attempt += 1) {
     const world = await storage.readWorld();
-    assertInventoryCatalogRetainsSnapshot(catalog, world.catalog);
     const recordedAtEpochMs = clock.nowEpochMs();
     assertInventoryEpochMilliseconds(recordedAtEpochMs, "inventory durable record time");
-    const logicalPlan = await plan({ world, recordedAtEpochMs });
-    const durablePlan = createDurableOperationPlan({
-      catalog,
-      world,
-      recordedAtEpochMs,
-      operationId,
-      deficitPolicy,
-      logicalPlan,
-    });
+    let durablePlan: InventoryDurableOperationPlan;
+    try {
+      assertInventoryCatalogRetainsSnapshot(catalog, world.catalog);
+      const logicalPlan = await plan({ world, recordedAtEpochMs });
+      durablePlan = createDurableOperationPlan({ catalog, world, recordedAtEpochMs, operationId, intentFingerprint, deficitPolicy, logicalPlan });
+    } catch (error) {
+      // A matching caller may have published before this attempt read its planning world.
+      const concurrent = await readReplay();
+      if (concurrent !== undefined) return concurrent;
+      throw error;
+    }
     try {
       const beginResult = await storage.begin({
         operationId,
         intentFingerprint,
         baseRevision: world.revision,
-        recordedAtEpochMs,
+        /** A retained kernel fact keeps its original record time when a durable receipt is first bound. */
+        recordedAtEpochMs: durablePlan.receipt.recordedAtEpochMs,
         plan: durablePlan,
       });
       const begun = beginResult.operation;
@@ -209,6 +215,9 @@ export async function commitInventoryOperation({
       throw error;
     }
   }
+  // A winner may have begun while the final revision conflict was returned.
+  const concurrent = await readReplay();
+  if (concurrent !== undefined) return concurrent;
   throw new Error(
     `Inventory operation '${operationId}' could not freeze a current world revision after ${maxRevisionRetries} attempts.`
   );
@@ -244,16 +253,19 @@ interface CreateDurableOperationPlanInput {
   readonly operationId: string;
   /** Negative physical stock rule. */
   readonly deficitPolicy: InventoryDeficitPolicy;
+  /** Frozen public command identity, before planning changes its event. */
+  readonly intentFingerprint: string;
   /** Pure logical plan. */
   readonly logicalPlan: InventoryOperationPlan;
 }
 
-/** Build one compact checked next-world manifest before the durable begin boundary. */
+/** Build a checked next-world manifest and bind its receipt to the committed fact's record time. */
 function createDurableOperationPlan({
   catalog,
   world,
   recordedAtEpochMs,
   operationId,
+  intentFingerprint,
   deficitPolicy,
   logicalPlan,
 }: CreateDurableOperationPlanInput): InventoryDurableOperationPlan {
@@ -276,11 +288,32 @@ function createDurableOperationPlan({
       "Inventory catalogue-publication event must publish the complete catalogue used by this operation."
     );
   }
+  const receipt: InventoryOperationReceipt = {
+    operationId,
+    recordedAtEpochMs,
+    worldRevision: world.revision + 1,
+    ...(logicalPlan.event === undefined
+      ? {}
+      : { eventId: logicalPlan.event.eventId }),
+    ...(logicalPlan.reservationId === undefined
+      ? {}
+      : { reservationId: logicalPlan.reservationId }),
+    ...(logicalPlan.countId === undefined
+      ? {}
+      : { countId: logicalPlan.countId }),
+  };
   const firstCommittedEvent =
     logicalPlan.event === undefined
       ? undefined
       : commitInventoryEvent(
-          logicalPlan.event,
+          // An existing kernel fact has no originating durable receipt. Leave its
+          // intent intact for the reducer's comparison; stamp only a new fact.
+          inventorySparseRecordValue(
+            world.projection.eventIdByOperationId,
+            logicalPlan.event.operationId
+          ) === undefined
+            ? stampInventoryOperationReplay(logicalPlan.event, intentFingerprint, receipt)
+            : logicalPlan.event,
           recordedAtEpochMs,
           world.projection.lastRecordSequence + 1
         );
@@ -348,14 +381,13 @@ function createDurableOperationPlan({
       });
   }
   if (
-    (logicalPlan.reservationProtection ??
-      InventoryReservationProtection.ProtectClaims) ===
-      InventoryReservationProtection.ProtectClaims &&
+    (logicalPlan.reservationProtection === InventoryReservationProtection.ProtectClaims ||
+      (logicalPlan.reservationProtection === undefined && reservationDelta !== undefined)) &&
     !closesReservationWithoutPhysicalEvent &&
     !consumptionDoesNotIncreaseShortage
   ) {
-    // Ordinary commands protect the claim book that exists when durable truth is recorded.
-    // Backdating occurredAtEpochMs must not bypass a reservation created before this commit.
+    // Explicit claims use the durable record time, even when their action is backdated.
+    // Physical-only recording leaves retained claims and their derived shortages intact.
     assertInventoryReservationsFeasible({
       catalog,
       projection,
@@ -363,20 +395,6 @@ function createDurableOperationPlan({
       atEpochMs: recordedAtEpochMs,
     });
   }
-  const receipt: InventoryOperationReceipt = {
-    operationId,
-    recordedAtEpochMs,
-    worldRevision: world.revision + 1,
-    ...(committedEvent === undefined
-      ? {}
-      : { eventId: committedEvent.eventId }),
-    ...(logicalPlan.reservationId === undefined
-      ? {}
-      : { reservationId: logicalPlan.reservationId }),
-    ...(logicalPlan.countId === undefined
-      ? {}
-      : { countId: logicalPlan.countId }),
-  };
   const catalogSnapshot = inventoryCatalogSnapshot(catalog);
   const nextWorld: InventoryWorldState = {
     revision: world.revision + 1,
@@ -396,7 +414,14 @@ function createDurableOperationPlan({
     ...(committedEvent === undefined ? {} : { event: committedEvent }),
     ...(reservationDelta === undefined ? {} : { reservationDelta }),
     ...(countDelta === undefined ? {} : { countDelta }),
-    receipt,
+    /** The reducer can return an existing kernel fact recorded before this binding attempt. */
+    receipt: committedEvent === undefined || committedEvent.recordedAtEpochMs === receipt.recordedAtEpochMs
+      ? receipt
+      : {
+          ...receipt,
+          /** Retain the fact's time without changing present-time reservation checks. */
+          recordedAtEpochMs: committedEvent.recordedAtEpochMs,
+        },
     nextRoots,
   };
   return {
@@ -584,14 +609,14 @@ function inventoryReservationConsumptionDoesNotIncreaseShortage({
 }: InventoryReservationConsumptionShortageInput): boolean {
   // Most consumes leave every group feasible; calculate the prior max-flow only
   // when an existing shortage actually needs the non-worsening exception.
-  const after = inspectInventoryReservationFeasibility({
+  const after = inspectWorkingInventoryReservationFeasibility({
     catalog,
     projection,
     book: reservations,
     atEpochMs: recordedAtEpochMs,
   });
   if (after.status === InventoryReservationFeasibilityStatus.Feasible) return true;
-  const before = inspectInventoryReservationFeasibility({
+  const before = inspectWorkingInventoryReservationFeasibility({
     catalog,
     projection: baseWorld.projection,
     book: baseWorld.reservations,
@@ -601,7 +626,7 @@ function inventoryReservationConsumptionDoesNotIncreaseShortage({
   // identity locates its one prior group without a quadratic cross-group scan.
   const beforeByReservationId = new Map<
     string,
-    InventoryReservationFeasibilityGroup
+    InventoryWorkingReservationFeasibilityGroup
   >();
   for (const group of before.groups) {
     for (const reservationId of group.reservationIds) {
@@ -609,7 +634,7 @@ function inventoryReservationConsumptionDoesNotIncreaseShortage({
     }
   }
   for (const afterGroup of after.groups) {
-    if (afterGroup.shortage.amountMinor === 0) continue;
+    if (afterGroup.shortage.amountMinor === 0n) continue;
     const survivor = afterGroup.reservationIds[0];
     const beforeGroup = survivor === undefined
       ? undefined
@@ -621,7 +646,7 @@ function inventoryReservationConsumptionDoesNotIncreaseShortage({
         afterGroup,
         consumedReservationId
       ) ||
-      compareQuantity(afterGroup.shortage, beforeGroup.shortage) > 0
+      compareWorkingQuantities(afterGroup.shortage, beforeGroup.shortage) > 0
     ) {
       return false;
     }
@@ -631,8 +656,8 @@ function inventoryReservationConsumptionDoesNotIncreaseShortage({
 
 /** Match one surviving group to its unique pre-Consume membership and measurement identity. */
 function reservationFeasibilityGroupsMatchAfterConsumption(
-  before: InventoryReservationFeasibilityGroup,
-  after: InventoryReservationFeasibilityGroup,
+  before: InventoryWorkingReservationFeasibilityGroup,
+  after: InventoryWorkingReservationFeasibilityGroup,
   consumedReservationId: string
 ): boolean {
   if (

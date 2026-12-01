@@ -2,7 +2,6 @@ import { compareInventoryIdentityText } from "./ordering.js";
 import {
   InventoryEventKind,
   InventoryTraceabilityRelationAction,
-  commitInventoryEvent,
   inventoryEventIntentFingerprint,
   type InventoryCommittedEvent,
   type InventoryEventDraft,
@@ -12,15 +11,14 @@ import {
 } from "./events.js";
 import {
   addInventoryMeasurements,
-  inventoryMeasurementAt,
-  inventoryMeasurementVector,
   inventoryMeasurementsAreZero,
   negateInventoryMeasurements,
   zeroInventoryMeasurements,
-  type InventoryMeasurement,
   type InventoryMeasurementVector,
 } from "./measurements.js";
 import {
+  inventoryLotIdentity,
+  inventorySerialIdentity,
   inventoryStockPositionIdentity,
 } from "./model.js";
 import {
@@ -29,10 +27,17 @@ import {
   type InventoryProjectionState,
 } from "./projection.js";
 import { inventoryTraceabilityRelationIdentity } from "./traceability.js";
-import { compareQuantity, zeroQuantity } from "./quantity.js";
+import { addExactQuantityDigits } from "./quantity-storage.js";
 import type { InventoryCatalog } from "./catalog.js";
 import { inventoryEventDependencyKeys } from "./event-query.js";
 import { inventorySparseRecordValue } from "./sparse-record.js";
+import { replayEffectiveStockAge } from "./stock-age.js";
+import {
+  addInventoryMeasurementTotals,
+  inventoryMeasurementTotalsAreZero,
+  materializeInventoryMeasurementTotals,
+  type InventoryMeasurementTotals,
+} from "./measurement-totals.js";
 
 /** Machine-readable reason one proposed historical scenario cannot become inventory truth. */
 export type InventoryHistoricalReplayConflictCode =
@@ -115,6 +120,20 @@ export interface InventoryHistoricalReplayResult {
   readonly impact: InventoryHistoricalImpact;
 }
 
+/** Project effective history after separately checking the newly exposed deficits. */
+function projectEffectiveInventoryEvents(
+  catalog: InventoryCatalog,
+  events: readonly InventoryCommittedEvent[]
+): InventoryProjectionState {
+  const effectiveHistory = {
+    catalog,
+    events,
+    deficitPolicy: InventoryDeficitPolicy.Record,
+    [replayEffectiveStockAge]: "effective-history",
+  };
+  return projectInventoryEvents(effectiveHistory);
+}
+
 /** Build and validate one proposed effective history, preserving published history unchanged. */
 export function replayInventoryHistoricalScenario({
   catalog,
@@ -125,54 +144,38 @@ export function replayInventoryHistoricalScenario({
   assertions = [],
   omittedAssertionIds = [],
 }: ReplayInventoryHistoricalScenarioInput): InventoryHistoricalReplayResult {
+  const ordered = sourceEvents === undefined
+    ? orderedProjectionEvents(projection)
+    : [...sourceEvents].sort(
+        /** Replay one indexed component in exact durable order. */
+        (left, right) => left.recordSequence - right.recordSequence
+      );
+  /** Original operation identities for embedded events aliased in the actual replay. */
+  const actualOperationIds = new Map<string, string>();
+  /** Original operation identities for embedded events aliased in the proposed replay. */
+  const proposedOperationIds = new Map<string, string>();
+  /** Anchor-constrained occurrence boundaries, kept separate from retained authored timestamps. */
+  const actualOccurrenceByEventId = new Map<string, number>();
+  /** Proposed boundaries from the same ordering authority used for funding eligibility. */
+  const proposedOccurrenceByEventId = new Map<string, number>();
   const actualEvents = reconcileInventoryHistoricalGraphEvents(
     effectiveInventoryHistoryEvents({
-      projection,
-      ...(sourceEvents === undefined ? {} : { sourceEvents }),
+      ordered, originalOperationIds: actualOperationIds, occurrenceByEventId: actualOccurrenceByEventId,
     })
   );
   const effectiveEvents = reconcileInventoryHistoricalGraphEvents(
     effectiveInventoryHistoryEvents({
-      projection,
-      ...(sourceEvents === undefined ? {} : { sourceEvents }),
+      ordered,
       assertions,
       omittedAssertionIds,
+      originalOperationIds: proposedOperationIds,
+      occurrenceByEventId: proposedOccurrenceByEventId,
       ...(rootReplacement === undefined ? {} : { rootReplacement }),
     })
   );
-  const actualDeficits = inventoryHistoricalDeficitIntervals(actualEvents);
-  const proposedDeficits = inventoryHistoricalDeficitIntervals(effectiveEvents);
-  const actualDeficitsByIdentity = new Map(
-    actualDeficits.map(
-      /** Key existing shortages independently of their severity and eventual resolution. */
-      (deficit) => [inventoryHistoricalDeficitIdentity(deficit), deficit]
-    )
-  );
-  const deficits = proposedDeficits.filter(
-    /** Report a genuinely new or longer/deeper interval, not an improvement. */
-    (deficit) => {
-      const previous = actualDeficitsByIdentity.get(
-        inventoryHistoricalDeficitIdentity(deficit)
-      );
-      if (previous === undefined) return true;
-      if (
-        historicalDeficitMagnitudeIncreased(
-          previous.maximumDeficit,
-          deficit.maximumDeficit
-        ) ||
-        deficit.startedAtEpochMs < previous.startedAtEpochMs
-      ) {
-        return true;
-      }
-      if (deficit.endedAtEpochMs === undefined) {
-        return previous.endedAtEpochMs !== undefined;
-      }
-      return (
-        previous.endedAtEpochMs !== undefined &&
-        deficit.endedAtEpochMs > previous.endedAtEpochMs
-      );
-    }
-  );
+  const actualDeficits = inventoryHistoricalDeficitIntervals(actualEvents, actualOccurrenceByEventId);
+  const proposedDeficits = inventoryHistoricalDeficitIntervals(effectiveEvents, proposedOccurrenceByEventId);
+  const deficits = newHistoricalDeficitIntervals({ actual: actualDeficits, proposed: proposedDeficits });
   // An existing recorded serialized shortage is retained historical truth;
   // only a newly exposed negative serialized interval is a new identity error.
   for (const deficit of deficits) {
@@ -194,20 +197,19 @@ export function replayInventoryHistoricalScenario({
       eventId: deficits[0]!.startedByEventId,
     });
   }
+  /** Public shortage evidence is narrowed only after identity and deficit policy accept it. */
+  const publicDeficits: InventoryHistoricalDeficitInterval[] = [];
   let actualProjection: InventoryProjectionState;
   let desired: InventoryProjectionState;
   try {
-    actualProjection = projectInventoryEvents({
-      catalog,
-      events: actualEvents,
-      deficitPolicy: InventoryDeficitPolicy.Record,
-    });
-    desired = projectInventoryEvents({
-      catalog,
-      events: effectiveEvents,
-      // Analyze first-class deficits explicitly above; Record lets replay reach later facts.
-      deficitPolicy: InventoryDeficitPolicy.Record,
-    });
+    for (const { primaryAxisId, maximumDeficit, ...evidence } of deficits) {
+      publicDeficits.push({
+        ...evidence,
+        maximumDeficit: materializeInventoryMeasurementTotals(maximumDeficit, primaryAxisId),
+      });
+    }
+    actualProjection = projectEffectiveInventoryEvents(catalog, actualEvents);
+    desired = projectEffectiveInventoryEvents(catalog, effectiveEvents);
   } catch (error) {
     if (error instanceof InventoryHistoricalReplayConflictError) throw error;
     throw new InventoryHistoricalReplayConflictError({
@@ -215,34 +217,12 @@ export function replayInventoryHistoricalScenario({
       message: error instanceof Error ? error.message : String(error),
     });
   }
-  if (deficitPolicy === InventoryDeficitPolicy.Reject) {
-    // An already-open interval may retain its historical peak while a changed
-    // receipt deepens the current shortage. Reject this new burden using only
-    // indexed positions for open intervals, not a second full-history replay.
-    for (const interval of proposedDeficits) {
-      if (interval.endedByEventId !== undefined) continue;
-      const positionId = inventoryStockPositionIdentity(interval.position);
-      const before = inventorySparseRecordValue(
-        actualProjection.positions,
-        positionId
-      )?.measurements;
-      const after = inventorySparseRecordValue(
-        desired.positions,
-        positionId
-      )?.measurements;
-      if (
-        after !== undefined &&
-        (before === undefined ||
-          historicalSignedBalanceDecreased(before, after))
-      ) {
-        throw new InventoryHistoricalReplayConflictError({
-          code: "negative-stock",
-          message: "Historical replay would deepen an existing recorded shortage.",
-          ...(rootReplacement === undefined ? {} : { eventId: rootReplacement.rootEventId }),
-        });
-      }
-    }
-  }
+  /** Compare retained intent and effective occurrence without exposing private reducer aliases. */
+  const sameIntent = (before: InventoryCommittedEvent, after: InventoryCommittedEvent): boolean =>
+    inventoryHistoricalIntentFingerprint(before, actualOperationIds) ===
+      inventoryHistoricalIntentFingerprint(after, proposedOperationIds) &&
+    (actualOccurrenceByEventId.get(before.eventId) ?? before.occurredAtEpochMs) ===
+      (proposedOccurrenceByEventId.get(after.eventId) ?? after.occurredAtEpochMs);
   return {
     actualProjection,
     projection: desired,
@@ -250,47 +230,73 @@ export function replayInventoryHistoricalScenario({
     impact: {
       affectedEventIds: inventoryAffectedHistoricalEventIds(
         actualEvents,
-        effectiveEvents
+        effectiveEvents,
+        sameIntent
       ),
       whereaboutsIds: inventoryChangedHistoricalWhereaboutsIds(
         actualEvents,
-        effectiveEvents
+        effectiveEvents,
+        sameIntent
       ),
-      deficits,
+      deficits: publicDeficits,
     },
   };
 }
 
+/** Reuse corrected root meanings and explicit-anchor occurrence boundaries for count cuts. */
+export function expandInventoryCountHistory(
+  ordered: readonly InventoryCommittedEvent[],
+  occurrenceByEventId: Map<string, number>,
+): readonly InventoryCommittedEvent[] {
+  if (!ordered.some(
+    /** Ordinary histories need no corrected-root or embedded-assertion expansion. */
+    (event) => event.kind === InventoryEventKind.HistoricalRepair || event.kind === InventoryEventKind.Correction
+  )) return ordered;
+  return effectiveInventoryHistoryEvents({
+    ordered,
+    occurrenceByEventId,
+  });
+}
+
 /** Collect current active embedded assertions, merge new evidence, then replay in deterministic order. */
 function effectiveInventoryHistoryEvents({
-  projection,
-  sourceEvents,
+  ordered,
   assertions = [],
   omittedAssertionIds = [],
   rootReplacement,
+  originalOperationIds,
+  occurrenceByEventId,
 }: {
-  /** Current projection owning the complete durable event indexes. */
-  readonly projection: InventoryProjectionState;
-  /** Optional indexed transitive event component. */
-  readonly sourceEvents?: readonly InventoryCommittedEvent[];
+  /** Retained event component in durable order. */
+  readonly ordered: readonly InventoryCommittedEvent[];
   /** New late assertions to merge into effective history. */
   readonly assertions?: readonly InventoryPendingHistoricalAssertion[];
   /** Active embedded assertions to remove from effective history. */
   readonly omittedAssertionIds?: readonly string[];
   /** Optional retained root replacement used by correction planning. */
   readonly rootReplacement?: InventoryHistoricalRootReplacement;
+  /** Capture original operation identities only when the reducer needs a private alias. */
+  readonly originalOperationIds?: Map<string, string>;
+  /** Capture only anchor-delayed occurrence boundaries needed by occurrence-time readers. */
+  readonly occurrenceByEventId?: Map<string, number>;
 }): readonly InventoryCommittedEvent[] {
-  const ordered = sourceEvents === undefined
-    ? orderedProjectionEvents(projection)
-    : [...sourceEvents].sort(
-        /** Replay one indexed component in exact durable order. */
-        (left, right) => left.recordSequence - right.recordSequence
-      );
   const active = new Map<string, InventoryPendingHistoricalAssertion>();
   const ordinary: InventoryCommittedEvent[] = [];
   /** Last current-format replacement (including explicit omitted-root null) by root event. */
   const correctionByRoot = new Map<string, InventoryEventDraft | null>();
+  /** First durable metadata owners remain authoritative even when their current definitions are omitted. */
+  const placementOwnerByNodeId = new Map<string, string>();
+  /** Lot masters use the same retained-root rule, independently of physical receipt order. */
+  const lotOwnerByIdentity = new Map<string, string>();
   for (const event of ordered) {
+    const rootEventId = event.correction?.correctsEventId ?? event.eventId;
+    for (const { nodeId } of event.placementNodeDefinitions ?? []) {
+      if (!placementOwnerByNodeId.has(nodeId)) placementOwnerByNodeId.set(nodeId, rootEventId);
+    }
+    for (const { itemId, lotId } of event.lotDefinitions ?? []) {
+      const identity = inventoryLotIdentity(itemId, lotId);
+      if (!lotOwnerByIdentity.has(identity)) lotOwnerByIdentity.set(identity, rootEventId);
+    }
     if (event.kind === InventoryEventKind.Correction) {
       const rootId = event.correction?.correctsEventId;
       if (rootId === undefined) {
@@ -352,29 +358,47 @@ function effectiveInventoryHistoryEvents({
       });
     }
   }
+  /** Remove non-owning metadata repeats only from contributions already admitted to durable history. */
+  function retainedMetadataContribution(event: InventoryEventDraft, rootEventId: string): InventoryEventDraft {
+    const placementNodeDefinitions = event.placementNodeDefinitions?.filter(
+      /** The first durable root keeps ownership through replacement and omission. */
+      ({ nodeId }) => {
+        const owner = placementOwnerByNodeId.get(nodeId);
+        return owner === undefined || owner === rootEventId;
+      }
+    );
+    const lotDefinitions = event.lotDefinitions?.filter(
+      /** Physical receipts cannot retake an existing lot master during effective replay. */
+      ({ itemId, lotId }) => {
+        const owner = lotOwnerByIdentity.get(inventoryLotIdentity(itemId, lotId));
+        return owner === undefined || owner === rootEventId;
+      }
+    );
+    if (placementNodeDefinitions?.length === event.placementNodeDefinitions?.length &&
+        lotDefinitions?.length === event.lotDefinitions?.length) return event;
+    return {
+      ...event,
+      ...(placementNodeDefinitions === undefined ? {} : { placementNodeDefinitions }),
+      ...(lotDefinitions === undefined ? {} : { lotDefinitions }),
+    };
+  }
+  // The proposed correction replaces the same root meaning used by both replay and anchor resolution.
+  if (rootReplacement !== undefined) {
+    correctionByRoot.set(rootReplacement.rootEventId, rootReplacement.replacement ?? null);
+  }
   const base: InventoryCommittedEvent[] = [];
   let replacedRootFound = rootReplacement === undefined;
   for (const event of ordinary) {
-    if (rootReplacement?.rootEventId === event.eventId) {
-      replacedRootFound = true;
-      if (rootReplacement.replacement === undefined) continue;
-      base.push({
-        ...rootReplacement.replacement,
-        eventId: event.eventId,
-        operationId: event.operationId,
-        recordedAtEpochMs: event.recordedAtEpochMs,
-        recordSequence: event.recordSequence,
-      });
-      continue;
-    }
+    if (rootReplacement?.rootEventId === event.eventId) replacedRootFound = true;
     const replacement = correctionByRoot.get(event.eventId);
-    if (replacement === undefined) {
-      base.push(event);
-      continue;
-    }
     if (replacement === null) continue;
-    base.push({
-      ...replacement,
+    // New proposals retain all metadata so ordinary ownership validation still rejects changed intent.
+    const contribution = replacement ?? event;
+    const effective = rootReplacement?.rootEventId === event.eventId
+      ? contribution
+      : retainedMetadataContribution(contribution, event.eventId);
+    base.push(effective === event ? event : {
+      ...effective,
       eventId: event.eventId,
       operationId: event.operationId,
       recordedAtEpochMs: event.recordedAtEpochMs,
@@ -396,6 +420,12 @@ function effectiveInventoryHistoryEvents({
       });
     }
   }
+  for (const [id, pending] of active) {
+    const event = retainedMetadataContribution(pending.assertion.event, pending.assertion.event.eventId);
+    if (event !== pending.assertion.event) {
+      active.set(id, { ...pending, assertion: { ...pending.assertion, event } });
+    }
+  }
   for (const pending of assertions) {
     const id = pending.assertion.assertionId;
     if (active.has(id)) {
@@ -407,24 +437,61 @@ function effectiveInventoryHistoryEvents({
     }
     active.set(id, pending);
   }
-  const pending = [...active.values()];
-  pending.sort(comparePendingHistoricalAssertion);
-  const merged: Array<{
-    /** Effective assertion replayed into this temporary history. */
-    readonly event: InventoryEventDraft | InventoryCommittedEvent;
-    /** Durable time when the system learned this assertion. */
-    readonly recordedAtEpochMs: number;
-  }> = base.map(
+  const pending = orderPendingHistoricalAssertions([...active.values()]);
+  /** Greatest effective occurrence already merged, including corrected anchors. */
+  let latestMergedOccurrenceAt = -Infinity;
+  const merged: InventoryHistoricalReplayEntry[] = base.map(
     /** Preserve each retained assertion's durable evidence time. */
-    (event) => ({ event, recordedAtEpochMs: event.recordedAtEpochMs })
+    (event) => {
+      latestMergedOccurrenceAt = Math.max(latestMergedOccurrenceAt, event.occurredAtEpochMs);
+      return { event, recordedAtEpochMs: event.recordedAtEpochMs, effectiveOccurredAtEpochMs: event.occurredAtEpochMs };
+    }
   );
+  /** Identify embedded assertions and retain their authored priority after prerequisite ordering. */
+  const pendingByEvent = new Map<InventoryEventDraft | InventoryCommittedEvent, InventoryPendingHistoricalAssertion>();
+  for (const entry of pending) pendingByEvent.set(entry.assertion.event, entry);
+  const embeddedEvents = new Set(pendingByEvent.keys());
   for (const entry of pending) {
-    insertHistoricalAssertion(merged, entry);
+    const { assertion, recordedAtEpochMs } = entry;
+    // Explicit embedded prerequisites may precede authored order. An unanchored assertion
+    // can append only past every effective time already merged.
+    if (assertion.afterEventId === undefined &&
+        assertion.event.occurredAtEpochMs >= latestMergedOccurrenceAt) {
+      merged.push({ event: assertion.event, recordedAtEpochMs, effectiveOccurredAtEpochMs: assertion.event.occurredAtEpochMs });
+      latestMergedOccurrenceAt = assertion.event.occurredAtEpochMs;
+      continue;
+    }
+    latestMergedOccurrenceAt = Math.max(latestMergedOccurrenceAt,
+      insertHistoricalAssertion({ target: merged, pending: entry, embeddedEvents, pendingByEvent, latestMergedOccurrenceAt }));
   }
+  const usedOperationIds = new Set<string>();
+  for (const entry of merged) {
+    if (embeddedEvents.has(entry.event)) continue;
+    usedOperationIds.add(entry.event.operationId);
+  }
+  let embeddedCounter = 0;
   return merged.map(
-    /** Assign contiguous local replay sequence without changing durable evidence time. */
-    (entry, index) =>
-      commitInventoryEvent(entry.event, entry.recordedAtEpochMs, index + 1)
+    /** Isolate embedded operationIds from ordinary operations inside reducer receipts while keeping disjoint eventIds intact. */
+    (entry, index) => {
+      if (entry.effectiveOccurredAtEpochMs !== entry.event.occurredAtEpochMs) {
+        occurrenceByEventId?.set(entry.event.eventId, entry.effectiveOccurredAtEpochMs);
+      }
+      if (!embeddedEvents.has(entry.event)) {
+        return { ...entry.event, recordedAtEpochMs: entry.recordedAtEpochMs, recordSequence: index + 1 };
+      }
+      let operationId = entry.event.operationId;
+      if (usedOperationIds.has(operationId)) {
+        originalOperationIds?.set(entry.event.eventId, operationId);
+        embeddedCounter += 1;
+        operationId = `inventory:historical-assertion-op:${embeddedCounter}`;
+        while (usedOperationIds.has(operationId)) {
+          embeddedCounter += 1;
+          operationId = `inventory:historical-assertion-op:${embeddedCounter}`;
+        }
+      }
+      usedOperationIds.add(operationId);
+      return { ...entry.event, operationId, recordedAtEpochMs: entry.recordedAtEpochMs, recordSequence: index + 1 };
+    }
   );
 }
 
@@ -467,18 +534,183 @@ function comparePendingHistoricalAssertion(
   );
 }
 
-/** Insert after an explicit anchor, otherwise after the latest no-later physical assertion. */
-function insertHistoricalAssertion(
-  target: Array<{
-    /** Effective assertion already placed in temporary replay order. */
-    readonly event: InventoryEventDraft | InventoryCommittedEvent;
-    /** Durable time when the system learned this assertion. */
-    readonly recordedAtEpochMs: number;
-  }>,
-  pending: InventoryPendingHistoricalAssertion
-): void {
+/** Keep authored/durable order unless an embedded anchor must be inserted before its dependent. */
+function orderPendingHistoricalAssertions(
+  pending: InventoryPendingHistoricalAssertion[],
+): readonly InventoryPendingHistoricalAssertion[] {
+  pending.sort(comparePendingHistoricalAssertion);
+  if (pending.length < 2) return pending;
+  /** Locate embedded prerequisites without searching the retained ordinary event sequence. */
+  const indexByEventId = new Map<string, number>();
+  for (let index = 0; index < pending.length; index += 1) {
+    indexByEventId.set(pending[index]!.assertion.event.eventId, index);
+  }
+  /** Most histories already insert every embedded prerequisite first and need no ordering graph. */
+  let needsAnchorOrdering = false;
+  for (let index = 0; index < pending.length; index += 1) {
+    const anchorId = pending[index]!.assertion.afterEventId;
+    const anchorIndex = anchorId === undefined ? undefined : indexByEventId.get(anchorId);
+    if (anchorIndex !== undefined && anchorIndex > index) {
+      needsAnchorOrdering = true;
+      break;
+    }
+  }
+  if (!needsAnchorOrdering) return pending;
+  // A forward prerequisite may move across disjoint callers, but cannot reverse
+  // unanchored stock facts sharing a position or one item-scoped serial.
+  /** Previous unanchored stock fact at each position within the current physical-time group. */
+  const previousUnanchoredByPosition = new Map<string, number>();
+  /** Serial movements retain caller order across different positions and item revisions. */
+  const previousUnanchoredBySerial = new Map<string, number>();
+  /** Stock-resource predecessors that must accompany an unanchored forward prerequisite. */
+  const unanchoredPredecessorsByIndex = new Map<number, readonly number[]>();
+  /** Resource precedence is local to equal authored timestamps. */
+  let previousOccurredAt: number | undefined;
+  for (let index = 0; index < pending.length; index += 1) {
+    const { assertion } = pending[index]!;
+    if (assertion.event.occurredAtEpochMs !== previousOccurredAt) {
+      previousUnanchoredByPosition.clear();
+      previousUnanchoredBySerial.clear();
+      previousOccurredAt = assertion.event.occurredAtEpochMs;
+    }
+    if (assertion.afterEventId !== undefined) continue;
+    const predecessors = new Set<number>();
+    for (const effect of assertion.event.stockEffects) {
+      const positionId = inventoryStockPositionIdentity(effect.position);
+      const previous = previousUnanchoredByPosition.get(positionId);
+      // Multiple legs of one atomic fact never create a self-prerequisite.
+      if (previous !== undefined && previous !== index) predecessors.add(previous);
+      previousUnanchoredByPosition.set(positionId, index);
+      if (effect.position.serialId !== undefined) {
+        const serialIdentity = inventorySerialIdentity(effect.position.itemId, effect.position.serialId);
+        const previousSerial = previousUnanchoredBySerial.get(serialIdentity);
+        if (previousSerial !== undefined && previousSerial !== index) predecessors.add(previousSerial);
+        previousUnanchoredBySerial.set(serialIdentity, index);
+      }
+    }
+    if (predecessors.size !== 0) unanchoredPredecessorsByIndex.set(index, [...predecessors].sort(
+      /** Visit independent prerequisites in their established caller order. */
+      (left, right) => left - right
+    ));
+  }
+  /** Zero is unseen, one is on the current prerequisite path, and two is already ordered. */
+  const stateByIndex = new Uint8Array(pending.length);
+  /** Pull only a caller's unmet explicit and stock-resource prerequisites ahead of it. */
+  const ordered: InventoryPendingHistoricalAssertion[] = [];
+  for (let index = 0; index < pending.length; index += 1) {
+    if (stateByIndex[index] === 2) continue;
+    /** Iterative prerequisite stack preserves caller priority without recursive anchor depth. */
+    const chain: number[] = [index];
+    while (chain.length !== 0) {
+      const current = chain[chain.length - 1]!;
+      if (stateByIndex[current] === 0) {
+        stateByIndex[current] = 1;
+        const anchorId = pending[current]!.assertion.afterEventId;
+        const anchorIndex = anchorId === undefined ? undefined : indexByEventId.get(anchorId);
+        const prerequisites = anchorIndex === undefined
+          ? unanchoredPredecessorsByIndex.get(current) ?? [] : [anchorIndex];
+        for (let prerequisite = prerequisites.length - 1; prerequisite >= 0; prerequisite -= 1) {
+          const required = prerequisites[prerequisite]!;
+          if (stateByIndex[required] === 1) {
+            // Keep unresolved cycles in authored order; insertion remains the missing-anchor authority.
+            return pending;
+          }
+          if (stateByIndex[required] === 0) chain.push(required);
+        }
+        continue;
+      }
+      chain.pop();
+      if (stateByIndex[current] === 2) continue;
+      stateByIndex[current] = 2;
+      ordered.push(pending[current]!);
+    }
+  }
+  return ordered;
+}
+
+/** A retained fact in the temporary effective history. */
+interface InventoryHistoricalReplayEntry {
+  /** Effective event replayed into this temporary history. */
+  readonly event: InventoryEventDraft | InventoryCommittedEvent;
+  /** Durable time when the system learned this event. */
+  readonly recordedAtEpochMs: number;
+  /** An explicit ordering constraint on a previously inserted assertion. */
+  readonly afterEventId?: string;
+  /** Earliest occurrence consistent with the authored time and every explicit anchor. */
+  readonly effectiveOccurredAtEpochMs: number;
+  /** Dependency keys cached only on this temporary entry for the current history expansion. */
+  dependencyKeys?: readonly string[];
+}
+
+/** Derive an immutable event's resource keys at most once during this temporary expansion. */
+function historicalEntryDependencyKeys(entry: InventoryHistoricalReplayEntry): readonly string[] {
+  return entry.dependencyKeys ??= inventoryEventDependencyKeys(entry.event);
+}
+
+/** True when a candidate replay entry shares at least one dependency key with the target assertion. */
+function historicalEntrySharesDependency(
+  entry: InventoryHistoricalReplayEntry,
+  dependencies: ReadonlySet<string>
+): boolean {
+  for (const key of historicalEntryDependencyKeys(entry)) {
+    if (dependencies.has(key)) return true;
+  }
+  return false;
+}
+
+/** Check whether both an entry and every explicit prerequisite occurred by the physical cut. */
+function historicalEntryOccurredBy(entry: InventoryHistoricalReplayEntry, occurredAt: number): boolean {
+  return entry.effectiveOccurredAtEpochMs <= occurredAt;
+}
+
+/** Identify an ordinary fact whose position around the explicit anchor controls a physical tie. */
+function isOrdinaryHistoricalTie(
+  entry: InventoryHistoricalReplayEntry,
+  occurredAt: number,
+  embeddedEvents: ReadonlySet<InventoryEventDraft | InventoryCommittedEvent>
+): boolean {
+  return entry.event.occurredAtEpochMs === occurredAt &&
+    !embeddedEvents.has(entry.event);
+}
+
+/** True when an entry sharing stock or topology is blocked by a later physical fact. */
+function isLaterConflictingHistoricalEntry(
+  entry: InventoryHistoricalReplayEntry,
+  occurredAt: number,
+  dependencies: ReadonlySet<string>
+): boolean {
+  return !historicalEntryOccurredBy(entry, occurredAt) &&
+    historicalEntrySharesDependency(entry, dependencies);
+}
+
+/** One assertion and the retained evidence used to establish its replay boundary. */
+interface InsertHistoricalAssertionInput {
+  /** Mutable effective sequence receiving the assertion. */
+  readonly target: InventoryHistoricalReplayEntry[];
+  /** Authored assertion with its durable evidence time. */
+  readonly pending: InventoryPendingHistoricalAssertion;
+  /** Embedded assertions whose durable order controls ordinary-event ties. */
+  readonly embeddedEvents: ReadonlySet<InventoryEventDraft | InventoryCommittedEvent>;
+  /** Original authored priority for embedded facts that explicit prerequisites may have moved ahead. */
+  readonly pendingByEvent: ReadonlyMap<InventoryEventDraft | InventoryCommittedEvent, InventoryPendingHistoricalAssertion>;
+  /** Greatest effective occurrence among all current entries, unchanged by predecessor relocation. */
+  readonly latestMergedOccurrenceAt: number;
+}
+
+/** Insert after required earlier facts and return its effective occurrence for the shared tail bound. */
+function insertHistoricalAssertion({
+  target, pending, embeddedEvents, pendingByEvent, latestMergedOccurrenceAt,
+}: InsertHistoricalAssertionInput): number {
   const assertion = pending.assertion;
+  /** Reuse the assertion's own derived keys after it joins the temporary replay sequence. */
+  const dependencyKeys = inventoryEventDependencyKeys(assertion.event);
+  /** Resource membership used by both sides of the same physical insertion boundary. */
+  const dependencies = new Set(dependencyKeys);
+  const occurredAt = assertion.event.occurredAtEpochMs;
+  /** Last retained predecessor that must remain before this assertion. */
   let insertionIndex = -1;
+  /** Explicit anchors can delay the assertion without rewriting its authored timestamp. */
+  let effectiveOccurredAtEpochMs = occurredAt;
   if (assertion.afterEventId !== undefined) {
     insertionIndex = target.findIndex(
       /** Find the exact retained/effective anchor requested by the assertion. */
@@ -491,38 +723,437 @@ function insertHistoricalAssertion(
         eventId: assertion.event.eventId,
       });
     }
+    const anchor = target[insertionIndex]!;
+    const anchorOccurredAt = anchor.effectiveOccurredAtEpochMs;
+    effectiveOccurredAtEpochMs = Math.max(occurredAt, anchorOccurredAt);
+    // The anchor and assertion precede later shared facts even when the anchor delays
+    // the authored assertion. Both sides of insertion use that same effective boundary.
+    // If every merged fact already occurred, no prefix entry can be a later conflict.
+    if (effectiveOccurredAtEpochMs < latestMergedOccurrenceAt) {
+      for (let index = 0; index < insertionIndex; index += 1) {
+        const candidate = target[index]!;
+        if (isLaterConflictingHistoricalEntry(candidate, effectiveOccurredAtEpochMs, dependencies)) {
+          bringForwardHistoricalPredecessors({
+            target,
+            firstLater: index,
+            occurredAt: effectiveOccurredAtEpochMs,
+            dependencies,
+            anchoredTieAssertions: embeddedEvents,
+            requiredAnchorEventId: assertion.afterEventId,
+            ordinaryTieBeforeIndex: insertionIndex,
+          });
+          insertionIndex = target.findIndex(
+            /** Re-locate the anchor after bringing it ahead of the strictly later resource conflict. */
+            (entry) => entry.event.eventId === assertion.afterEventId
+          );
+          break;
+        }
+      }
+    }
+    // Prerequisite ordering can pull a later caller ahead. Beyond this actual anchor,
+    // preserve same-time resource priority instead of borrowing that caller's later supply.
+    // Strictly later conflicts still use the existing predecessor relocation.
+    for (let scanIndex = insertionIndex + 1; scanIndex < target.length; scanIndex += 1) {
+      const nextEntry = target[scanIndex]!;
+      if (embeddedEvents.has(nextEntry.event) && historicalEntryOccurredBy(nextEntry, effectiveOccurredAtEpochMs)) {
+        const nextPending = pendingByEvent.get(nextEntry.event);
+        if (nextPending !== undefined && nextEntry.event.occurredAtEpochMs === occurredAt &&
+            nextEntry.effectiveOccurredAtEpochMs === effectiveOccurredAtEpochMs &&
+            comparePendingHistoricalAssertion(pending, nextPending) < 0 &&
+            historicalEntrySharesDependency(nextEntry, dependencies)) {
+          const predecessors = bringForwardHistoricalPredecessors({
+            target, firstLater: scanIndex, occurredAt: effectiveOccurredAtEpochMs, dependencies,
+            anchoredTieAssertions: embeddedEvents, callerBoundary: { pending, pendingByEvent },
+          });
+          if (predecessors > 0) insertionIndex = scanIndex + predecessors - 1;
+          break;
+        }
+        insertionIndex = scanIndex;
+        continue;
+      }
+      const ordinaryTieBlocksInsertion = isOrdinaryHistoricalTie(nextEntry, effectiveOccurredAtEpochMs, embeddedEvents) &&
+        historicalEntrySharesDependency(nextEntry, dependencies);
+      // An explicit anchor orders the tie. Stock recorded later can still have arrived earlier.
+      if (
+        nextEntry.effectiveOccurredAtEpochMs < effectiveOccurredAtEpochMs &&
+        historicalEntrySharesDependency(nextEntry, dependencies)
+      ) {
+        insertionIndex = scanIndex;
+        continue;
+      }
+      if (ordinaryTieBlocksInsertion || isLaterConflictingHistoricalEntry(nextEntry, effectiveOccurredAtEpochMs, dependencies)) {
+        // Pull strictly earlier facts ahead of this boundary instead of carrying the tied fact across it.
+        const predecessors = bringForwardHistoricalPredecessors({
+          target,
+          firstLater: scanIndex,
+          occurredAt: effectiveOccurredAtEpochMs,
+          dependencies,
+          anchoredTieAssertions: embeddedEvents,
+        });
+        if (predecessors > 0) insertionIndex = scanIndex + predecessors - 1;
+        break;
+      }
+    }
   } else {
     for (let index = 0; index < target.length; index += 1) {
-      if (
-        target[index]!.event.occurredAtEpochMs <=
-        assertion.event.occurredAtEpochMs
-      ) {
+      const entry = target[index]!;
+      if (historicalEntryOccurredBy(entry, occurredAt)) {
         insertionIndex = index;
+      } else if (isLaterConflictingHistoricalEntry(entry, occurredAt, dependencies)) {
+        // First put any backdated predecessors ahead of this later fact.
+        const predecessors = bringForwardHistoricalPredecessors({
+          target,
+          firstLater: index,
+          occurredAt,
+          dependencies,
+        });
+        if (predecessors > 0) insertionIndex = index + predecessors - 1;
+        break;
       }
     }
   }
   target.splice(insertionIndex + 1, 0, {
     event: assertion.event,
     recordedAtEpochMs: pending.recordedAtEpochMs,
+    ...(assertion.afterEventId === undefined ? {} : { afterEventId: assertion.afterEventId }),
+    effectiveOccurredAtEpochMs,
+    dependencyKeys,
   });
+  return effectiveOccurredAtEpochMs;
+}
+
+/** Authored priority to preserve while moving funding across an embedded same-time boundary. */
+interface InventoryHistoricalCallerBoundary {
+  /** Assertion whose earlier funding must remain before it. */
+  readonly pending: InventoryPendingHistoricalAssertion;
+  /** Original priority of every embedded fact, independent of prerequisite insertion order. */
+  readonly pendingByEvent: ReadonlyMap<InventoryEventDraft | InventoryCommittedEvent, InventoryPendingHistoricalAssertion>;
+}
+
+/** Inputs for moving eligible earlier related facts ahead of a later resource conflict. */
+interface BringForwardHistoricalPredecessorsInput {
+  /** Mutable replay entry sequence ordered up to the current effective point. */
+  readonly target: InventoryHistoricalReplayEntry[];
+  /** First later resource conflict or ordinary tie blocking direct insertion. */
+  readonly firstLater: number;
+  /** Effective physical cutoff for facts and their explicit-anchor tie rule. */
+  readonly occurredAt: number;
+  /** Normalized resource dependency keys shared with the assertion being inserted. */
+  readonly dependencies: ReadonlySet<string>;
+  /** Pending assertions eligible at an explicit tie where ordinary peers remain after the anchor. */
+  readonly anchoredTieAssertions?: ReadonlySet<InventoryEventDraft | InventoryCommittedEvent>;
+  /** Explicit anchor event identity that must be included when moving left-side conflicts. */
+  readonly requiredAnchorEventId?: string;
+  /** Original anchor index, before which relevant ordinary ties retain their precedence. */
+  readonly ordinaryTieBeforeIndex?: number;
+  /** Restrict equal-time funding seeds to earlier authored priority while retaining required anchors. */
+  readonly callerBoundary?: InventoryHistoricalCallerBoundary;
+}
+
+/** Move earlier related facts and their earlier predecessors ahead of the first later dependency. */
+function bringForwardHistoricalPredecessors({
+  target,
+  firstLater,
+  occurredAt,
+  dependencies,
+  anchoredTieAssertions,
+  requiredAnchorEventId,
+  ordinaryTieBeforeIndex,
+  callerBoundary,
+}: BringForwardHistoricalPredecessorsInput): number {
+  /** Events already ordered before the insertion slice satisfy anchor prerequisites immediately. */
+  const priorEventIds = new Set<string>();
+  for (let index = 0; index < firstLater; index += 1) {
+    priorEventIds.add(target[index]!.event.eventId);
+  }
+  /** Equal-time retained facts stay behind an ordinary tie that can already fund them. */
+  const ordinaryTieBoundary = anchoredTieAssertions !== undefined &&
+    isOrdinaryHistoricalTie(target[firstLater]!, occurredAt, anchoredTieAssertions);
+  /** Earlier facts can be connected through ordinary keys or already-selected anchors. */
+  const keysByIndex = new Map<number, readonly string[]>();
+  /** Eligible earlier facts indexed by dependency key, including explicitly anchored supplies. */
+  const indexesByKey = new Map<string, number[]>();
+  /** Disjoint ordinary ties available only as prerequisites of a moved entry's own anchor. */
+  const ordinaryTieIndexesByKey = new Map<string, number[]>();
+  /** Each ordinary tie is considered once per resource as selected anchor boundaries advance. */
+  const nextOrdinaryTieByKey = new Map<string, number>();
+  /** Eligible in-slice positions by event id so anchored supplies can pull their anchor chain. */
+  const eligibleIndexByEventId = new Map<string, number>();
+  for (let index = firstLater; index < target.length; index += 1) {
+    const entry = target[index]!;
+    const { event } = entry;
+    if (!historicalEntryOccurredBy(entry, occurredAt)) continue;
+    // Only strictly earlier facts may cross an ordinary tie fixed by the requested anchor.
+    if (ordinaryTieBoundary && entry.effectiveOccurredAtEpochMs === occurredAt) continue;
+    // An embedded tie may be required by an earlier caller's own anchor chain.
+    if (index === firstLater && callerBoundary === undefined) continue;
+    const keys = historicalEntryDependencyKeys(entry);
+    // An ordinary tie after the requested anchor cannot fund the assertion through another fact's anchor chain.
+    const ordinaryTieAfterAnchor = anchoredTieAssertions !== undefined &&
+      (ordinaryTieBeforeIndex === undefined || index >= ordinaryTieBeforeIndex) &&
+      isOrdinaryHistoricalTie(entry, occurredAt, anchoredTieAssertions);
+    if (ordinaryTieAfterAnchor && event.eventId !== requiredAnchorEventId &&
+        keys.some(
+          /** Check whether this tied fact can change the requested assertion's stock or placement. */
+          (key) => dependencies.has(key)
+        )) {
+      continue;
+    }
+    keysByIndex.set(index, keys);
+    eligibleIndexByEventId.set(event.eventId, index);
+    if (callerBoundary !== undefined && !ordinaryTieAfterAnchor && entry.effectiveOccurredAtEpochMs === occurredAt) {
+      const sourcePending = callerBoundary.pendingByEvent.get(event);
+      // Later callers cannot seed funding, but remain available as explicit prerequisites.
+      if (sourcePending === undefined || comparePendingHistoricalAssertion(sourcePending, callerBoundary.pending) >= 0) continue;
+    }
+    // Ties after the requested anchor enter only through a selected predecessor's earlier funding.
+    const resourceIndexes = ordinaryTieAfterAnchor ? ordinaryTieIndexesByKey : indexesByKey;
+    for (const key of keys) {
+      const indexes = resourceIndexes.get(key);
+      if (indexes === undefined) resourceIndexes.set(key, [index]);
+      else indexes.push(index);
+    }
+  }
+  /** Expand reached dependency keys while keeping anchored supplies contingent on eligible anchors. */
+  const reached = new Set(dependencies);
+  const pendingKeys = [...reached];
+  /** Eligible suffix entries, including their anchors, selected to move before the blocking fact. */
+  const predecessors = new Set<number>();
+  /** Failed chains remain blocked within this fixed insertion boundary and eligibility map. */
+  const blockedIndexes = new Set<number>();
+  /** Resolve an eligible anchor prerequisite chain, returning in-slice anchors or undefined if blocked. */
+  function resolveAnchorChain(startIndex: number): number[] | undefined {
+    const chain: number[] = [];
+    const seen = new Set<number>([startIndex]);
+    let anchorId = target[startIndex]!.afterEventId;
+    while (anchorId !== undefined) {
+      if (priorEventIds.has(anchorId)) break;
+      const anchorIndex = eligibleIndexByEventId.get(anchorId);
+      if (anchorIndex === undefined || seen.has(anchorIndex) || blockedIndexes.has(anchorIndex)) {
+        for (const blockedIndex of seen) blockedIndexes.add(blockedIndex);
+        return undefined;
+      }
+      // Selected predecessors already admitted the entire required chain.
+      if (predecessors.has(anchorIndex)) break;
+      seen.add(anchorIndex);
+      chain.push(anchorIndex);
+      anchorId = target[anchorIndex]!.afterEventId;
+    }
+    return chain;
+  }
+  /** Select one predecessor and its anchor prerequisites, enqueueing newly reached resource keys. */
+  function selectPredecessor(index: number): void {
+    if (predecessors.has(index) || blockedIndexes.has(index)) return;
+    const anchorChain = resolveAnchorChain(index);
+    if (anchorChain === undefined) return;
+    const batch = [index, ...anchorChain];
+    for (const selectedIndex of batch) {
+      if (predecessors.has(selectedIndex)) continue;
+      predecessors.add(selectedIndex);
+      for (const dependency of keysByIndex.get(selectedIndex) ?? []) {
+        if (reached.has(dependency)) continue;
+        reached.add(dependency);
+        pendingKeys.push(dependency);
+      }
+      const ownAnchorId = target[selectedIndex]!.afterEventId;
+      const ownAnchorIndex = ownAnchorId === undefined ? undefined : eligibleIndexByEventId.get(ownAnchorId);
+      if (ownAnchorIndex === undefined) continue;
+      for (const dependency of keysByIndex.get(selectedIndex) ?? []) {
+        const tiedIndexes = ordinaryTieIndexesByKey.get(dependency);
+        if (tiedIndexes === undefined) continue;
+        let next = nextOrdinaryTieByKey.get(dependency) ?? 0;
+        while (next < tiedIndexes.length && tiedIndexes[next]! < ownAnchorIndex) {
+          const tiedIndex = tiedIndexes[next++]!;
+          nextOrdinaryTieByKey.set(dependency, next);
+          // Ordinary retained facts have no embedded anchor, so this selection cannot recurse into another chain.
+          selectPredecessor(tiedIndex);
+        }
+      }
+    }
+  }
+  if (requiredAnchorEventId !== undefined) {
+    const requiredAnchorIndex = eligibleIndexByEventId.get(requiredAnchorEventId);
+    if (requiredAnchorIndex !== undefined) selectPredecessor(requiredAnchorIndex);
+  }
+  while (pendingKeys.length > 0) {
+    const key = pendingKeys.pop()!;
+    for (const index of indexesByKey.get(key) ?? []) selectPredecessor(index);
+  }
+  if (predecessors.size === 0) return 0;
+
+  /** Selected entries collected in their retained order before prerequisite ordering. */
+  const earlier: InventoryHistoricalReplayEntry[] = [];
+  /** Unselected suffix entries that stay after the inserted assertion. */
+  const remaining: InventoryHistoricalReplayEntry[] = [];
+  /** Selected ordinary facts that must still precede the moved explicit anchor. */
+  const ordinaryTiesBeforeAnchor: string[] = [];
+  for (let index = firstLater; index < target.length; index += 1) {
+    const entry = target[index]!;
+    if (!predecessors.has(index)) {
+      remaining.push(entry);
+      continue;
+    }
+    earlier.push(entry);
+    if (ordinaryTieBeforeIndex !== undefined && index < ordinaryTieBeforeIndex &&
+        anchoredTieAssertions !== undefined && isOrdinaryHistoricalTie(entry, occurredAt, anchoredTieAssertions)) {
+      ordinaryTiesBeforeAnchor.push(entry.event.eventId);
+    }
+  }
+  // Keep unrelated facts in their original order and avoid a variable-size splice argument list.
+  const ordered = orderHistoricalPredecessors({
+    selectedEntries: earlier,
+    requiredAnchorEventId,
+    ordinaryTiesBeforeAnchor,
+  });
+  let index = firstLater;
+  for (const entry of ordered) target[index++] = entry;
+  for (const entry of remaining) target[index++] = entry;
+  return ordered.length;
+}
+
+/** True when ready entry `left` precedes `right` by physical time, then original slice order. */
+function isEarlierHistoricalReadyIndex(
+  earlier: readonly InventoryHistoricalReplayEntry[],
+  left: number,
+  right: number
+): boolean {
+  const timeDelta =
+    earlier[left]!.effectiveOccurredAtEpochMs -
+    earlier[right]!.effectiveOccurredAtEpochMs;
+  return timeDelta < 0 || (timeDelta === 0 && left < right);
+}
+
+/** Insert one unblocked predecessor index into the min-heap. */
+function pushHistoricalReadyIndex(
+  heap: number[],
+  earlier: readonly InventoryHistoricalReplayEntry[],
+  index: number
+): void {
+  heap.push(index);
+  let child = heap.length - 1;
+  while (child > 0) {
+    const parent = (child - 1) >> 1;
+    if (isEarlierHistoricalReadyIndex(earlier, heap[parent]!, heap[child]!)) break;
+    const swap = heap[parent]!;
+    heap[parent] = heap[child]!;
+    heap[child] = swap;
+    child = parent;
+  }
+}
+
+/** Pop the earliest unblocked predecessor index from the min-heap. */
+function popHistoricalReadyIndex(
+  heap: number[],
+  earlier: readonly InventoryHistoricalReplayEntry[]
+): number | undefined {
+  if (heap.length === 0) return undefined;
+  const root = heap[0]!;
+  const last = heap.pop()!;
+  if (heap.length > 0) {
+    heap[0] = last;
+    let parent = 0;
+    while (true) {
+      const left = parent * 2 + 1;
+      if (left >= heap.length) break;
+      const right = left + 1;
+      const smaller =
+        right < heap.length &&
+        isEarlierHistoricalReadyIndex(earlier, heap[right]!, heap[left]!)
+          ? right
+          : left;
+      if (isEarlierHistoricalReadyIndex(earlier, heap[parent]!, heap[smaller]!)) break;
+      const swap = heap[parent]!;
+      heap[parent] = heap[smaller]!;
+      heap[smaller] = swap;
+      parent = smaller;
+    }
+  }
+  return root;
+}
+
+/** Replay entries and additional ordinary prerequisites that constrain their order. */
+interface OrderHistoricalPredecessorsInput {
+  /** Replay entries whose in-slice anchors must precede their dependents. */
+  readonly selectedEntries: readonly InventoryHistoricalReplayEntry[];
+  /** Explicit anchor being moved when the assertion names one. */
+  readonly requiredAnchorEventId: string | undefined;
+  /** Ordinary same-time facts that must still precede the explicit anchor. */
+  readonly ordinaryTiesBeforeAnchor: readonly string[];
+}
+
+/** Order replay entries by occurrence time while retaining in-slice anchor dependencies. */
+function orderHistoricalPredecessors({
+  selectedEntries: earlier, requiredAnchorEventId, ordinaryTiesBeforeAnchor,
+}: OrderHistoricalPredecessorsInput): readonly InventoryHistoricalReplayEntry[] {
+  /** Resolve explicit anchor identities to indexes within the selected slice. */
+  const indexByEventId = new Map<string, number>();
+  for (let index = 0; index < earlier.length; index += 1) {
+    indexByEventId.set(earlier[index]!.event.eventId, index);
+  }
+  /** Direct prerequisite edges between the selected physical facts. */
+  const dependentsByIndex = new Map<number, number[]>();
+  /** Unemitted prerequisite counts that determine when each selected entry becomes ready. */
+  const inDegree = new Array<number>(earlier.length).fill(0);
+  /** Add one explicit prerequisite edge among selected facts. */
+  function addDependency(predecessorIndex: number, dependentIndex: number): void {
+    inDegree[dependentIndex] = inDegree[dependentIndex]! + 1;
+    const dependents = dependentsByIndex.get(predecessorIndex);
+    if (dependents === undefined) dependentsByIndex.set(predecessorIndex, [dependentIndex]);
+    else dependents.push(dependentIndex);
+  }
+  for (let index = 0; index < earlier.length; index += 1) {
+    const { afterEventId } = earlier[index]!;
+    if (afterEventId === undefined) continue;
+    const predecessorIndex = indexByEventId.get(afterEventId);
+    if (predecessorIndex !== undefined && predecessorIndex !== index) addDependency(predecessorIndex, index);
+  }
+  const anchorIndex = requiredAnchorEventId === undefined ? undefined : indexByEventId.get(requiredAnchorEventId);
+  if (anchorIndex !== undefined) {
+    for (const eventId of ordinaryTiesBeforeAnchor) addDependency(indexByEventId.get(eventId)!, anchorIndex);
+  }
+  if (dependentsByIndex.size === 0) {
+    const sorted = [...earlier];
+    sorted.sort(
+      /** Keep the collected durable/anchor order for equal occurrences. */
+      (left, right) => left.effectiveOccurredAtEpochMs - right.effectiveOccurredAtEpochMs
+    );
+    return sorted;
+  }
+  /** Ready selected indexes ordered by physical time and retained tie order. */
+  const readyHeap: number[] = [];
+  for (let index = 0; index < earlier.length; index += 1) {
+    if (inDegree[index] === 0) pushHistoricalReadyIndex(readyHeap, earlier, index);
+  }
+  const ordered: InventoryHistoricalReplayEntry[] = [];
+  for (
+    let chosenIndex = popHistoricalReadyIndex(readyHeap, earlier);
+    chosenIndex !== undefined;
+    chosenIndex = popHistoricalReadyIndex(readyHeap, earlier)
+  ) {
+    ordered.push(earlier[chosenIndex]!);
+    for (const dependentIndex of dependentsByIndex.get(chosenIndex) ?? []) {
+      const nextDegree = inDegree[dependentIndex]! - 1;
+      inDegree[dependentIndex] = nextDegree;
+      if (nextDegree === 0) pushHistoricalReadyIndex(readyHeap, earlier, dependentIndex);
+    }
+  }
+  if (ordered.length < earlier.length) {
+    for (let index = 0; index < earlier.length; index += 1) {
+      if ((inDegree[index] ?? 0) > 0) ordered.push(earlier[index]!);
+    }
+  }
+  return ordered;
 }
 
 /** Reconcile graph-only later intents after corrected/late earlier history changes. */
-function reconcileInventoryHistoricalGraphEvents(
+export function reconcileInventoryHistoricalGraphEvents(
   effectiveEvents: readonly InventoryCommittedEvent[]
 ): readonly InventoryCommittedEvent[] {
   const reconciled: InventoryCommittedEvent[] = [];
   const parentByNodeId = new Map<string, string>();
   const relationCreatorById = new Map<string, string>();
-  const droppedGraphEventIds = new Set<string>();
   let nextSequence = 1;
   for (const event of effectiveEvents) {
-    if (
-      event.correction !== undefined &&
-      droppedGraphEventIds.has(event.correction.correctsEventId)
-    ) {
-      continue;
-    }
     const placementChanges = reconcileHistoricalPlacementChanges(
       event.placementChanges ?? [],
       parentByNodeId
@@ -540,27 +1171,27 @@ function reconcileInventoryHistoricalGraphEvents(
       (redundantPlacement &&
         (event.placementNodeDefinitions?.length ?? 0) === 0) ||
       (event.kind === InventoryEventKind.Traceability &&
-        traceabilityChanges.length === 0)
+        traceabilityChanges.length === 0) ||
+      (event.kind === InventoryEventKind.PlacementNodeMetadata &&
+        (event.placementNodeDefinitions?.length ?? 0) === 0) ||
+      (event.kind === InventoryEventKind.LotMetadata &&
+        (event.lotDefinitions?.length ?? 0) === 0)
     ) {
-      droppedGraphEventIds.add(event.eventId);
+      // Empty metadata repeats remain available as anchors until insertion has resolved their boundaries.
       continue;
     }
     // A redundant move may still establish durable placement-node metadata.
     const kind = redundantPlacement
       ? InventoryEventKind.PlacementNodeMetadata
       : event.kind;
-    reconciled.push(
-      commitInventoryEvent(
-        {
-          ...event,
-          kind,
-          placementChanges,
-          traceabilityChanges,
-        },
-        event.recordedAtEpochMs,
-        nextSequence
-      )
-    );
+    // Replay views share immutable payloads; the projection owns validation and durable copies.
+    reconciled.push({
+      ...event,
+      kind,
+      placementChanges,
+      traceabilityChanges,
+      recordSequence: nextSequence,
+    });
     nextSequence += 1;
   }
   return reconciled;
@@ -618,165 +1249,247 @@ function reconcileHistoricalTraceabilityChanges(
   return filtered ?? changes;
 }
 
-/** True when any measured axis reaches a deeper shortage, including optional axes. */
+/** True when any same-schema axis reaches a deeper shortage, without narrowing private totals. */
 function historicalDeficitMagnitudeIncreased(
-  earlier: InventoryMeasurementVector,
-  proposed: InventoryMeasurementVector
+  earlier: InventoryMeasurementTotals,
+  proposed: InventoryMeasurementTotals
 ): boolean {
-  if (compareQuantity(proposed.primary.quantity, earlier.primary.quantity) > 0) {
-    return true;
-  }
-  for (const measured of proposed.independent) {
-    const previous = inventoryMeasurementAt(
-      earlier,
-      measured.axisId,
-      measured.quantity.unit
-    );
-    if (compareQuantity(measured.quantity, previous) > 0) return true;
+  for (const [axisId, total] of proposed) {
+    const previous = earlier.get(axisId);
+    const difference = { minor: total.minor, decimals: total.decimals };
+    if (previous !== undefined) addExactQuantityDigits(difference, -previous.minor, previous.decimals);
+    if (difference.minor > 0n) return true;
   }
   return false;
 }
 
-/** Keep each axis's largest historical deficit even when the axes peak at different times. */
+/** Keep exact per-axis peaks while sharing unchanged private shortage values. */
 function historicalMaximumDeficitMeasurements(
-  earlier: InventoryMeasurementVector,
-  proposed: InventoryMeasurementVector
-): InventoryMeasurementVector {
-  const primaryIncreased =
-    compareQuantity(proposed.primary.quantity, earlier.primary.quantity) > 0;
-  const primary = primaryIncreased ? proposed.primary : earlier.primary;
-  // Most stocked items have only the primary axis; don't allocate a map for those.
-  if (earlier.independent.length === 0 && proposed.independent.length === 0) {
-    return primaryIncreased ? proposed : earlier;
-  }
-  const maximumByAxis = new Map<string, InventoryMeasurement>();
-  for (const measured of earlier.independent) {
-    maximumByAxis.set(measured.axisId, measured);
-  }
-  let changed = primaryIncreased;
-  for (const measured of proposed.independent) {
-    const previous = maximumByAxis.get(measured.axisId);
-    if (
-      previous === undefined ||
-      compareQuantity(measured.quantity, previous.quantity) > 0
-    ) {
-      maximumByAxis.set(measured.axisId, measured);
-      changed = true;
+  earlier: InventoryMeasurementTotals,
+  proposed: InventoryMeasurementTotals
+): InventoryMeasurementTotals {
+  /** Allocate another axis map only when a later effect increases a peak or introduces an axis. */
+  let maximum: InventoryMeasurementTotals | undefined;
+  for (const [axisId, total] of proposed) {
+    const previous = earlier.get(axisId);
+    if (previous !== undefined) {
+      const difference = { minor: total.minor, decimals: total.decimals };
+      addExactQuantityDigits(difference, -previous.minor, previous.decimals);
+      if (difference.minor <= 0n) continue;
     }
+    maximum ??= new Map(earlier);
+    maximum.set(axisId, total);
   }
-  return changed
-    ? inventoryMeasurementVector(primary, [...maximumByAxis.values()])
-    : earlier;
+  return maximum ?? earlier;
 }
 
-/** True when a currently open deficit loses stock on any measured axis. */
-function historicalSignedBalanceDecreased(
-  earlier: InventoryMeasurementVector,
-  proposed: InventoryMeasurementVector
-): boolean {
-  if (compareQuantity(proposed.primary.quantity, earlier.primary.quantity) < 0) {
-    return true;
-  }
-  for (const measured of proposed.independent) {
-    const previous = inventoryMeasurementAt(
-      earlier,
-      measured.axisId,
-      measured.quantity.unit
-    );
-    if (compareQuantity(measured.quantity, previous) < 0) return true;
-  }
-  return false;
+/** Private interval evidence whose peak may exceed the public quantity storage range. */
+interface InventoryWorkingHistoricalDeficitInterval extends Omit<InventoryHistoricalDeficitInterval, "maximumDeficit"> {
+  /** Exact per-axis peak, narrowed only when newly exposed shortage must be returned. */
+  maximumDeficit: InventoryMeasurementTotals;
+  /** Frozen primary axis needed when materializing the public measurement vector. */
+  readonly primaryAxisId: string;
 }
 
-/** Derive every negative-balance interval without manufacturing missing physical stock. */
+/** One exact negative balance and the proposed interval to which it belongs. */
+interface InventoryHistoricalDeficitCoverage {
+  /** Positive missing working digits for each measured axis at this point. */
+  readonly measurements: InventoryMeasurementTotals;
+  /** Opening identity used only to report the interval containing new exposure. */
+  readonly startedByEventId: string;
+}
+
+/** A shortage change at an effective occurrence boundary; absence means the shortage closed. */
+interface InventoryHistoricalDeficitCoverageStep {
+  /** Effective physical time of this balance change. */
+  readonly occurredAtEpochMs: number;
+  /** Exact shortage after this effect, absent when every axis is nonnegative. */
+  readonly deficit?: InventoryHistoricalDeficitCoverage;
+}
+
+/** Private intervals and shortage changes derived by the same exact balance walk. */
+interface InventoryHistoricalDeficitAnalysis {
+  /** Working summaries retaining their actual opening and closing event identities. */
+  readonly intervals: readonly InventoryWorkingHistoricalDeficitInterval[];
+  /** Chronological shortage changes grouped by complete stock position, including item revision. */
+  readonly coverageByPosition: ReadonlyMap<string, readonly InventoryHistoricalDeficitCoverageStep[]>;
+}
+
+/** Actual and proposed shortage walks for one correction or historical insertion. */
+interface NewHistoricalDeficitIntervalsInput {
+  /** Retained historical shortage coverage before the proposal. */
+  readonly actual: InventoryHistoricalDeficitAnalysis;
+  /** Proposed shortage coverage and the intervals whose exposure must be classified. */
+  readonly proposed: InventoryHistoricalDeficitAnalysis;
+}
+
+/** Find newly exposed intervals at working precision before checking policy or narrowing public evidence. */
+function newHistoricalDeficitIntervals({ actual, proposed }: NewHistoricalDeficitIntervalsInput): readonly InventoryWorkingHistoricalDeficitInterval[] {
+  /** Proposed opening identities with a deeper or newly extended shortage, grouped by position. */
+  const exposedByPosition = new Map<string, Set<string>>();
+  for (const [positionId, proposedSteps] of proposed.coverageByPosition) {
+    /** Retained changes for this same complete position; an absent history offers no shortage coverage. */
+    const actualSteps = actual.coverageByPosition.get(positionId) ?? [];
+    /** Each actual change is consumed once while the proposed changes advance in time. */
+    let actualIndex = 0;
+    /** Actual coverage continuing between occurrence boundaries. */
+    let actualCurrent: InventoryHistoricalDeficitCoverage | undefined;
+    /** Proposed coverage continuing between occurrence boundaries. */
+    let proposedCurrent: InventoryHistoricalDeficitCoverage | undefined;
+    /** Opening identities local to this position that contain newly exposed shortage. */
+    const exposedStarts = new Set<string>();
+    /** Mark an actual proposed shortage only when retained coverage cannot contain every axis. */
+    function compareCoverage(deficit: InventoryHistoricalDeficitCoverage | undefined, available: InventoryMeasurementTotals | undefined): void {
+      if (deficit !== undefined && (available === undefined || historicalDeficitMagnitudeIncreased(available, deficit.measurements))) {
+        exposedStarts.add(deficit.startedByEventId);
+      }
+    }
+    /** Consume one actual time boundary, retaining its intra-boundary peak and its ending balance separately. */
+    function takeActualTime(): InventoryMeasurementTotals | undefined {
+      const first = actualSteps[actualIndex];
+      // At the end of the recorded changes, the last balance continues without a new boundary.
+      if (first === undefined) return actualCurrent?.measurements;
+      /** Largest deficit touched within this occurrence boundary, including its entering balance. */
+      let peak = actualCurrent?.measurements;
+      /** Next retained change within the same occurrence boundary. */
+      let step: InventoryHistoricalDeficitCoverageStep | undefined = first;
+      while (step !== undefined && step.occurredAtEpochMs === first.occurredAtEpochMs) {
+        actualCurrent = step.deficit;
+        if (actualCurrent !== undefined) peak = peak === undefined ? actualCurrent.measurements
+          : historicalMaximumDeficitMeasurements(peak, actualCurrent.measurements);
+        actualIndex += 1;
+        step = actualSteps[actualIndex];
+      }
+      return peak;
+    }
+    /** Proposed changes are already chronological; equal-time effects retain their established order. */
+    let proposedIndex = 0;
+    /** Next proposed change, advanced once after its coverage comparison. */
+    let proposedStep = proposedSteps[proposedIndex];
+    while (proposedStep !== undefined) {
+      const occurredAt = proposedStep.occurredAtEpochMs;
+      /** Next retained change that may tighten coverage before the proposal changes again. */
+      let actualStep = actualSteps[actualIndex];
+      while (actualStep !== undefined && actualStep.occurredAtEpochMs < occurredAt) {
+        takeActualTime();
+        compareCoverage(proposedCurrent, actualCurrent?.measurements);
+        actualStep = actualSteps[actualIndex];
+      }
+      // A transient shortage at a tied occurrence is bounded by that time's actual peak;
+      // a shortage continuing beyond the tie must also fit the actual ending balance.
+      const availableAtTime = actualStep?.occurredAtEpochMs === occurredAt
+        ? takeActualTime() : actualCurrent?.measurements;
+      while (proposedStep !== undefined && proposedStep.occurredAtEpochMs === occurredAt) {
+        proposedCurrent = proposedStep.deficit;
+        compareCoverage(proposedCurrent, availableAtTime);
+        proposedIndex += 1;
+        proposedStep = proposedSteps[proposedIndex];
+      }
+      compareCoverage(proposedCurrent, actualCurrent?.measurements);
+    }
+    // An open proposed interval cannot outlive an actual closure or deepen after a later actual receipt.
+    while (proposedCurrent !== undefined && actualIndex < actualSteps.length) {
+      takeActualTime();
+      compareCoverage(proposedCurrent, actualCurrent?.measurements);
+    }
+    if (exposedStarts.size !== 0) exposedByPosition.set(positionId, exposedStarts);
+  }
+  /** Policy needs opening identities and exact exposure, even when a rejected peak cannot be stored. */
+  const intervals: InventoryWorkingHistoricalDeficitInterval[] = [];
+  for (const interval of proposed.intervals) {
+    if (exposedByPosition.get(inventoryStockPositionIdentity(interval.position))?.has(interval.startedByEventId) !== true) continue;
+    intervals.push(interval);
+  }
+  return intervals;
+}
+
+/** Derive exact working intervals and coverage changes without manufacturing missing stock. */
 function inventoryHistoricalDeficitIntervals(
-  events: readonly InventoryCommittedEvent[]
-): readonly InventoryHistoricalDeficitInterval[] {
-  const balances = new Map<
-    string,
-    {
-      /** Item revision governing this signed balance. */
-      readonly itemRevisionId: string;
-      /** Exact stock bucket whose balance is accumulated. */
-      readonly position: InventoryCommittedEvent["stockEffects"][number]["position"];
-      /** Current signed measurements at this replay point. */
-      measurements: InventoryMeasurementVector;
-    }
-  >();
-  const open = new Map<
-    string,
-    {
-      /** Item revision governing this deficit interval. */
-      readonly itemRevisionId: string;
-      /** Exact stock bucket that became negative. */
-      readonly position: InventoryCommittedEvent["stockEffects"][number]["position"];
-      /** Largest positive deficit magnitude reached while open. */
-      maximumDeficit: InventoryMeasurementVector;
-      /** Effective assertion that opened this interval. */
-      readonly startedByEventId: string;
-      /** Physical occurrence time when the interval opened. */
-      readonly startedAtEpochMs: number;
-    }
-  >();
-  const result: InventoryHistoricalDeficitInterval[] = [];
-  for (const event of events) {
+  events: readonly InventoryCommittedEvent[],
+  occurrenceByEventId: ReadonlyMap<string, number>
+): InventoryHistoricalDeficitAnalysis {
+  /** Private chronological prefixes can be wider than any retained or final stock balance. */
+  const balances = new Map<string, InventoryMeasurementTotals>();
+  /** One private interval per position, retaining its original opening evidence. */
+  const open = new Map<string, InventoryWorkingHistoricalDeficitInterval>();
+  /** Closed intervals followed by still-open intervals before stable ordering. */
+  const result: InventoryWorkingHistoricalDeficitInterval[] = [];
+  /** Retain only shortage changes, reusing the magnitudes already needed by interval summaries. */
+  const coverageByPosition = new Map<string, InventoryHistoricalDeficitCoverageStep[]>();
+  // Stock/graph replay retains durable dependencies; temporal shortages follow effective occurrence.
+  // Equal-time facts retain that replay's established order, including explicit anchors.
+  const chronological = [...events].sort(
+    /** Compare effective occurrence boundaries without rewriting retained event timestamps. */
+    (left, right) =>
+      (occurrenceByEventId.get(left.eventId) ?? left.occurredAtEpochMs) -
+        (occurrenceByEventId.get(right.eventId) ?? right.occurredAtEpochMs) ||
+      left.recordSequence - right.recordSequence
+  );
+  for (const event of chronological) {
+    const occurredAtEpochMs = occurrenceByEventId.get(event.eventId) ?? event.occurredAtEpochMs;
     for (const effect of event.stockEffects) {
       const identity = inventoryStockPositionIdentity(effect.position);
-      const earlier = balances.get(identity);
-      const next = addInventoryMeasurements(
-        earlier?.measurements ?? zeroInventoryMeasurements(effect.measurementsDelta),
-        effect.measurementsDelta
-      );
-      if (inventoryMeasurementsAreZero(next)) balances.delete(identity);
-      else {
-        balances.set(identity, {
-          itemRevisionId: effect.itemRevisionId,
-          position: effect.position,
-          measurements: next,
-        });
+      const next: InventoryMeasurementTotals = balances.get(identity) ?? new Map();
+      addInventoryMeasurementTotals(next, effect.measurementsDelta);
+      if (inventoryMeasurementTotalsAreZero(next)) balances.delete(identity);
+      else balances.set(identity, next);
+      // A shortage opens or remains open while any accumulated axis is negative.
+      let negative = false;
+      for (const { minor } of next.values()) {
+        if (minor < 0n) {
+          negative = true;
+          break;
+        }
       }
-      const primary = next.primary.quantity;
-      const negative =
-        compareQuantity(
-          primary,
-          zeroQuantity(primary.unit, primary.decimals)
-        ) < 0;
       const current = open.get(identity);
+      /** Exact coverage after this effect, absent when the open shortage closes. */
+      let coverage: InventoryHistoricalDeficitCoverage | undefined;
       if (negative) {
-        const magnitude = negateInventoryMeasurements(next);
+        /** Shortage evidence records only each axis's missing magnitude, never a positive surplus. */
+        const shortage: InventoryMeasurementTotals = new Map();
+        for (const [axisId, total] of next) {
+          shortage.set(axisId, { ...total, minor: total.minor < 0n ? -total.minor : 0n });
+        }
+        coverage = { measurements: shortage, startedByEventId: current?.startedByEventId ?? event.eventId };
         if (current === undefined) {
           open.set(identity, {
             itemRevisionId: effect.itemRevisionId,
             position: effect.position,
-            maximumDeficit: magnitude,
+            maximumDeficit: shortage,
+            primaryAxisId: effect.measurementsDelta.primary.axisId,
             startedByEventId: event.eventId,
-            startedAtEpochMs: event.occurredAtEpochMs,
+            startedAtEpochMs: occurredAtEpochMs,
           });
         } else {
           current.maximumDeficit = historicalMaximumDeficitMeasurements(
             current.maximumDeficit,
-            magnitude
+            shortage
           );
         }
       } else if (current !== undefined) {
         result.push({
           ...current,
           endedByEventId: event.eventId,
-          endedAtEpochMs: event.occurredAtEpochMs,
+          endedAtEpochMs: occurredAtEpochMs,
         });
         open.delete(identity);
+      }
+      if (negative || current !== undefined) {
+        let steps = coverageByPosition.get(identity);
+        if (steps === undefined) coverageByPosition.set(identity, steps = []);
+        steps.push({ occurredAtEpochMs, ...(coverage === undefined ? {} : { deficit: coverage }) });
       }
     }
   }
   for (const interval of open.values()) result.push(interval);
   result.sort(compareHistoricalDeficitInterval);
-  return result;
+  return { intervals: result, coverageByPosition };
 }
 
 /** Stable historical-deficit ordering. */
 function compareHistoricalDeficitInterval(
-  left: InventoryHistoricalDeficitInterval,
-  right: InventoryHistoricalDeficitInterval
+  left: InventoryWorkingHistoricalDeficitInterval,
+  right: InventoryWorkingHistoricalDeficitInterval
 ): number {
   const time = left.startedAtEpochMs - right.startedAtEpochMs;
   if (time !== 0) return time;
@@ -792,21 +1505,11 @@ function compareHistoricalDeficitInterval(
       );
 }
 
-/** Match one retained shortage by its opening assertion, regardless of later improvement. */
-function inventoryHistoricalDeficitIdentity(
-  deficit: InventoryHistoricalDeficitInterval
-): string {
-  return JSON.stringify([
-    deficit.itemRevisionId,
-    inventoryStockPositionIdentity(deficit.position),
-    deficit.startedByEventId,
-  ]);
-}
-
 /** Cohort identities named by changed effective assertions before or after repair. */
 function inventoryChangedHistoricalWhereaboutsIds(
   actual: readonly InventoryCommittedEvent[],
-  proposed: readonly InventoryCommittedEvent[]
+  proposed: readonly InventoryCommittedEvent[],
+  sameIntent: (before: InventoryCommittedEvent, after: InventoryCommittedEvent) => boolean,
 ): readonly string[] {
   const actualById = new Map(
     actual.map(
@@ -827,8 +1530,7 @@ function inventoryChangedHistoricalWhereaboutsIds(
     if (
       before !== undefined &&
       after !== undefined &&
-      inventoryEventIntentFingerprint(before) ===
-        inventoryEventIntentFingerprint(after)
+      sameIntent(before, after)
     ) continue;
     for (const event of [before, after]) {
       if (event === undefined) continue;
@@ -846,10 +1548,22 @@ function inventoryChangedHistoricalWhereaboutsIds(
   return [...result].sort(compareInventoryIdentityText);
 }
 
+/** Compare physical intent without publisher receipts or temporary reducer operation aliases. */
+function inventoryHistoricalIntentFingerprint(
+  event: InventoryCommittedEvent,
+  originalOperationIds: ReadonlyMap<string, string>,
+): string {
+  const { operationReplay: _operationReplay, ...intent } = event;
+  const operationId = originalOperationIds.get(event.eventId);
+  if (operationId !== undefined) intent.operationId = operationId;
+  return inventoryEventIntentFingerprint(intent);
+}
+
 /** Find the transitive event cone connected to modified resource identities. */
 function inventoryAffectedHistoricalEventIds(
   actual: readonly InventoryCommittedEvent[],
-  proposed: readonly InventoryCommittedEvent[]
+  proposed: readonly InventoryCommittedEvent[],
+  sameIntent: (before: InventoryCommittedEvent, after: InventoryCommittedEvent) => boolean,
 ): readonly string[] {
   const actualById = new Map(
     actual.map(
@@ -871,12 +1585,14 @@ function inventoryAffectedHistoricalEventIds(
     if (
       before === undefined ||
       after === undefined ||
-      inventoryEventIntentFingerprint(before) !==
-        inventoryEventIntentFingerprint(after)
+      !sameIntent(before, after)
     ) {
       changed.add(eventId);
-      for (const key of inventoryEventDependencyKeys(before ?? after!)) {
-        resourceKeys.add(key);
+      for (const variant of [before, after]) {
+        if (variant === undefined) continue;
+        for (const key of inventoryEventDependencyKeys(variant)) {
+          resourceKeys.add(key);
+        }
       }
     }
   }

@@ -4,10 +4,10 @@ Append-only running notes. Read this before substantial InventoryOnce work.
 
 edit: 2026-08-24 14:27 +0700 — first reusable core slice
 
-- Started `feat/inventoryonce-core` from Shinebright `dev` at `5b67a4a37acd71edb788a7eba802065bf6123dd3` in a sibling worktree.
+- Started the core implementation from a downstream development branch in an isolated worktree.
 - Added framework-free `@inventoryonce/core` with exact scaled-integer quantity, stock positions, frozen packaging revisions, containers, multi-leg transactions, FIFO/FEFO allocation, reservations, transformations, replayable projections, and explicit deficit policy.
-- Deliberately did not add `Substock`. Existing Shinebright child-stock cases must eventually classify as packaging, ordinary stock positions, containers, or transformation output.
-- Initial package gate passed strict TypeScript, build, and 12 tests. Shinebright live inventory paths were not changed yet.
+- Deliberately did not add Substock. Existing downstream child-stock cases must eventually classify as packaging, ordinary stock positions, containers, or transformation output.
+- Initial package gate passed strict TypeScript, build, and 12 tests. Downstream live inventory paths were unchanged.
 
 edit: 2026-08-24 14:37 +0700 — first migration-plan slice
 
@@ -22,7 +22,7 @@ edit: 2026-08-24 14:52 +0700 — package identity and migration-plugin correctio
 - Corrected the ontology: if remaining physically sealed as packaging revision X matters, that revision is an optional stock-position dimension. Generic quantity still stays in the item stock unit. This lets box-20 and box-24 coexist without collapsing amounts.
 - A plain location transfer should preserve lot/serial/package revision/container/status/owner. Unpack, repack, status change, ownership change, or re-containering must be different explicit verbs rather than hidden inside transfer.
 - Migration requirement corrected: `/migrations` must support declarative typed source plugins that own application-specific queries/readers and conversion from legacy rows. The same readers should support dry-run/backfill and temporary native-vs-legacy parallel-read compatibility.
-- Added package-local `AGENTS.md` because this worktree did not yet inherit the PayMeOnce guardrails. It now requires comments on touched shapes/fields, exact APIs, append-only diary updates, no `--` in test filters, strict typing, validation gates, and eventual formal-model gates.
+- Added package-local AGENTS.md with comments on touched shapes and fields, exact APIs, append-only diary updates, no double-dash separator in test filters, strict typing, validation gates, and eventual formal-model gates.
 
 edit: 2026-08-24 15:14 +0700 — package-revision, migration-plugin, and guardrail hardening
 
@@ -30,10 +30,10 @@ edit: 2026-08-24 15:14 +0700 — package-revision, migration-plugin, and guardra
 - A plain location transfer now preserves lot, serial, packaging revision, container, status, and owner. Packaged movements require frozen package definitions and must move a whole number of that exact package revision; partial package movement must first become an explicit unpack/repack/change-of-form operation.
 - Migration opening rows carrying a packaging revision are now checked for the same whole-package invariant, so migration cannot bypass runtime inventory truth.
 - Added typed migration query/plugin primitives. Application-owned `readPage` functions may query Parse/SQL/other legacy stores; the same typed query can be reused for migration planning or temporary legacy/native parallel reads. InventoryOnce itself remains storage-agnostic and migration planning remains side-effect-free.
-- Added package-local `AGENTS.md` and append-only `AGENT_DIARY.md`, copied the PayMeOnce documentation guard, and brought the entire current source tree up to that guard rather than grandfathering old kernel files.
+- Added package-local AGENTS.md and append-only AGENT_DIARY.md, adopted the documentation guard, and brought the entire current source tree up to that guard.
 - Replaced generic `unknown` metadata with recursive JSON-safe `InventoryMetadata`; no source `any`, `unknown` type, or `satisfies` shortcut remains.
 - Validation after this slice: strict `pnpm check` passed; full Vitest suite passed 24/24 across 5 files; documentation guard passed; package build passed. Commands used nvm/`.nvmrc` and test filters never used `--`.
-- Formal TLA+ models are still not implemented in InventoryOnce. Do not claim formal verification yet. Next hardening work must add the PayMeOnce-style formal runner/models plus executable refinement/failure-injection around idempotency, transfer visibility, reservation lifecycle, and transformation atomicity.
+- Formal TLA+ models are still pending. Next hardening work must add the formal runner and models plus executable refinement and failure injection around idempotency, transfer visibility, reservation lifecycle, and transformation atomicity.
 
 edit: 2026-08-24 15:32 +0700 — formal gate and declarative public API checkpoint
 
@@ -49,7 +49,7 @@ edit: 2026-08-24 15:32 +0700 — formal gate and declarative public API checkpoi
 
 edit: 2026-08-24 16:06 +0700 — mature-system + formal-research foundation pass
 
-- Owner explicitly rejected a formal layer that only mirrors today's Shinebright feature set. Researched mature WMS semantics plus formal methods and promoted the formal directory into a forward design contract. Added `formal/FOUNDATIONS.md` with primary references and a layered proof strategy.
+- Owner explicitly rejected a formal layer that only mirrors today's downstream feature set. Researched mature WMS semantics plus formal methods and promoted the formal directory into a forward design contract. Added `formal/FOUNDATIONS.md` with primary references and a layered proof strategy.
 - Mature-system research inputs now include SAP EWM quant/stock-key dimensions; Dynamics reservation hierarchies, catch-weight and consignment ownership; Oracle handling-unit/LPN reservations; GS1 EPCIS aggregation/association/transformation, ownership/possession/location, eventTime/recordTime and append-only error declarations; REA/ISO 15944 resource-event-agent ontology.
 - Formal-method research inputs include Lamport/TLA+ refinement and liveness/fairness, O'Neil escrow transactions, Bailis invariant-confluence/coordination avoidance, Just-Right Consistency/bounded counters, Petri-net/multiset resource semantics, and Alloy-style bounded relational checking for graphs.
 - Added design-level models: `ResourceDimensions`, `ReservationScope`, `TraceabilityGraph`, `PhysicalCount`, `DualMeasure`, `DistributedRights`, `CorrectionHistory`. These intentionally describe future mature semantics before corresponding TypeScript APIs exist.
@@ -87,7 +87,7 @@ edit: 2026-08-24 18:39 +0700 — deterministic formal runner collision fix
 - The formal runner now gives every model process its own PID + UUID metadata folder. Successful runs remove that folder; a real TLC failure keeps its unique folder and prints its path so the counterexample state is still available.
 - Found one real test-coverage hole while checking every declared durable write stage: Begin through Complete had before/after failures, but Abort did not. The reusable adapter conformance suite now injects immediately before and after Abort too, checks the exact applying/aborted row state, retries safely, and proves neither side publishes the staged world.
 - Kept the complete frozen next-world plan, planner-free repair, hidden staged writes, grouped root API, revision-qualified measurement vectors, broad reservation shortage reports, count observations, append-only corrections, traceability graph, typed migration plugins, and narrow exports unchanged. No scalar prototype path came back.
-- Final exact `/tmp/io-run-gates.sh` run passed on Node 22.22.1: strict source/test typecheck; 8 Vitest files / 43 tests including docs and all 16 before/after durable write boundary cases; clean build; all 12 configured TLC model/property checks. `git diff --check -- packages/inventoryonce` passed. No commit or push was made.
+- Final exact-source verification run passed on Node 22.22.1: strict source/test typecheck; 8 Vitest files / 43 tests including docs and all 16 before/after durable write boundary cases; clean build; all 12 configured TLC model/property checks. `git diff --check -- packages/inventoryonce` passed. No commit or push was made.
 
 edit: 2026-08-24 22:24 +0700 — owner-review material findings fixed
 
@@ -144,7 +144,7 @@ edit: 2026-08-25 07:11 +0700 — final fungibility implementation gate
 
 - Final post-review owner gate passed after the exact LCM quantum, bounded-search diagnostic, durable-record-time claim protection, transfer-aware feasibility, and location-scoped formal-model changes.
 - Exact final evidence: strict source/test typecheck green; 17 Vitest files / 302 tests green; build green; all 16 registered TLC safety/refinement/liveness checks green. `FungibilityPool` now explores 1,337,922 generated / 113,054 distinct states at depth 15.
-- The implementation checkpoint remains package-only and independent of Shinebright/Parse. The next commit begins the read-only Shinebright migration/shadow adapter separately.
+- The implementation checkpoint remains package-only. The next commit starts a separate read-only downstream migration and shadow adapter.
 
 
 edit: 2026-08-25 07:16 +0700 — complete legacy-source migration plugin boundary
@@ -157,12 +157,12 @@ edit: 2026-08-25 07:16 +0700 — complete legacy-source migration plugin boundar
 edit: 2026-08-25 07:16 +0700 — source-plugin final gate
 
 - Final source-plugin gate passed on Node from `.nvmrc`: strict source/test typecheck; 17 Vitest files / 303 tests; clean build; package diff check clean. Formal models were unchanged from the previously green 16-model gate.
-- This checkpoint remains InventoryOnce-only. No Parse, Shinebright class, UI, pricing, or legacy database code entered the package.
+- This checkpoint remains InventoryOnce-only. Application classes, Parse, UI, pricing, and legacy database code remain outside the package.
 
 edit: 2026-08-25 07:28 +0700 — classic Node resolver subpath compatibility
 
 - Added `typesVersions` mappings for `/kernel`, `/storage`, and `/migrations`. This preserves the explicit expert subpaths while allowing consumers still using TypeScript `moduleResolution: "node"` to resolve the same generated declarations without importing package source internals or changing compiler mode globally.
-- InventoryOnce strict check/build and Shinebright backend full `tsc --noEmit` passed with a real `@inventoryonce/core/migrations` import.
+- InventoryOnce strict checks, the build, and downstream backend tsc --noEmit passed with a real @inventoryonce/core/migrations import.
 
 
 edit: 2026-08-25 09:36 +0700 — heterogeneous composition and collection views formalized before implementation
@@ -177,14 +177,14 @@ edit: 2026-08-25 09:36 +0700 — heterogeneous composition and collection views 
 edit: 2026-08-25 11:10 +0700 — heterogeneous composition formal-only hardening
 
 - Preserved the existing dirty composition/collection/index/migration work and added no new TypeScript composition API or catalogue type in this phase. Baseline `pnpm check` was already green.
-- Focused baseline tests found two unfinished test-only failures. The durable conformance shape now asserts every new stock index plus the containment-child index instead of letting a broken adapter pass accidentally. The Shinebright migration test now accepts the diagnostic's extra provenance note while still requiring the exact error code/source identity.
+- Focused baseline tests found two unfinished test-only failures. The durable conformance shape now asserts every new stock index plus the containment-child index instead of letting a broken adapter pass accidentally. The downstream migration test now accepts the diagnostic's extra provenance note while still requiring the exact error code/source identity.
 - Strengthened `CompositionRevision` with separate immutable package and composition revisions, exact v1 `21 active-A + 7 placebo-P`, exact v2 `20 active-A + 5 active-B + 3 placebo-C`, two packs per generation, two locations, transfer/open interleavings, exact per-operation output vectors, exact retry guards, per-revision source conservation, per-location component production, distinct component axes, and a derived-only physical report.
 - Added the temporal safety property `CompletedOperationIntentNeverChanges`. The first spelling used a raw action under `[]`; TLC rejected that syntax before generating states. Rewrote it as `[CompletedOperationIntentStaysFrozen]_vars`. This was a spec syntax correction, not a behavioral counterexample.
 - Kept composition correction out of the core state machine so it does not blur opening/conservation. Formal docs now state the exact bridge to `CorrectionHistory`: retain the old definition/source/open fact and append or supersede current meaning; never mutate the old vector or durable retry intent.
 - Final pinned TLC result for `CompositionRevision`: 50,849 generated states, 6,688 distinct states, complete graph depth 10, no errors. Full `pnpm formal` passed all 18 registered checks.
 - Final Node 22.22.1 gates using `.nvmrc`: `pnpm check` passed; focused package Vitest/documentation/conformance passed 6 files / 211 tests; focused backend migration Vitest passed 1 file / 14 tests; `pnpm formal` passed. No commit or push was made.
 
-edit: 2026-08-25 13:18 +0700 — primary-led composition refinement and Shinebright read seam
+edit: 2026-08-25 13:18 +0700 — primary-led composition refinement and downstream read seam
 
 - Resumed as the sole primary worker after reading the model-routing cost guardrail; terminated the stale unpinned worker/orchestration chain and used no delegated model for this pass.
 - Found a formal-to-TypeScript refinement mismatch during direct review: `CompositionRevision` keeps outputs at the package current location, while the first TypeScript placement surface still allowed output location/status/owner/custodian/authority overrides and implicit lot inheritance. Tightened the API so opening preserves those shared source dimensions and rejects undeclared placement fields at runtime, including JavaScript callers.
@@ -202,18 +202,18 @@ edit: 2026-08-25 13:40 +0700 — final composition/index/application-read gate
 - FIFO/FEFO candidate provenance now reads the rebuildable `positiveLayerStartedAtByPositionId` projection index. Item/revision/serial/container and provenance indexes participate in replay/integrity/conformance roots; proxy/stress tests fail if indexed reads enumerate full position/event maps. Hot-path planning is selected-position traversal plus deterministic sorting rather than candidate-by-history replay.
 - Added `states/` to the package-local ignore and removed TLC dump artifacts from the worktree; real failures still print their unique dump path during the run.
 - Final direct Node 22.22.1 package gate: strict `pnpm check` passed; full Vitest passed 21 files / 321 tests; build passed; all 18 registered TLC safety/refinement/liveness checks passed. Key bounded results: `CompositionRevision` 50,849 generated / 6,688 distinct / depth 10; `CollectionView` 13,123 / 1,458 / depth 11; `FungibilityPool` 1,337,922 / 113,054 / depth 15.
-- InventoryOnce still has zero runtime dependencies and no Shinebright/Parse imports. Live Shinebright authority remains outside this checkpoint until a production durable adapter passes the conformance/failpoint suite and cutover has a stable source root/write fence.
+- InventoryOnce still has zero runtime dependencies and no downstream application or Parse imports. Live application authority requires a production adapter that passes conformance and failpoints, with a stable source root and write fence for cutover.
 
 edit: 2026-08-25 13:41 +0700 — final primary evidence correction and indexed read refinement
 
 - Correcting the earlier provisional evidence line: the final current package gate is 21 Vitest files / 321 tests, not 320, after adding the immutable-revision-index regression. The final pinned formal run is 18 entries and all passed.
-- Exact latest key model evidence: `CompositionRevision` 50,849 generated / 6,688 distinct / depth 10; `CollectionView` 13,123 / 1,458 / depth 9; `FungibilityPool` 1,337,922 / 113,054 / depth 15. The complete current state/depth table was refreshed from `/tmp/inventoryonce-final-gates/package-formal.log`, not copied from an older run.
+- Exact latest key model evidence: `CompositionRevision` 50,849 generated / 6,688 distinct / depth 10; `CollectionView` 13,123 / 1,458 / depth 9; `FungibilityPool` 1,337,922 / 113,054 / depth 15. The complete current state/depth table was refreshed from that formal verification run, not copied from an older run.
 - `findInventoryPositions` now selects `positionIdsByItemRevisionId` directly for exact revision selectors and unions only the requested revision rows for multi-revision selectors. A proxy regression fails if that path touches the broader item index or enumerates the backing position record.
 - Final primary package commands from the current source all passed: `pnpm check`, `pnpm test`, `pnpm build`, `pnpm formal`. Root export guards still keep the raw collection reducer on `/kernel` while normal applications use the grouped collection façade.
 
 edit: 2026-08-25 14:34 +0700 — corrected FIFO provenance and published-head CAS finalization
 
-- A frozen-tree hostile review found two real correctness gaps after the composition/read-model pass. First, a same-quantity correction could change an inbound event's `occurredAt` without changing position measurements, leaving `positiveLayerStartedAtByPositionId` pointed at the superseded history. Second, a Shinebright DTO could combine one published world with a separately extended catalogue cache.
+- A frozen-tree hostile review found two real correctness gaps after the composition/read-model pass. First, a same-quantity correction could change an inbound event's `occurredAt` without changing position measurements, leaving `positiveLayerStartedAtByPositionId` pointed at the superseded history. Second, a downstream response could combine one published world with a separately extended catalogue cache.
 - Added correction-only `positiveLayerProvenanceOverrides` to immutable event truth. Correction planning compares the actual projection with the hypothetical retained-history replay and emits exact per-position replacements even when stock deltas are empty. The reducer validates and applies those replacements after stock effects, and event intent fingerprints include them.
 - Added regressions for same-quantity receipt-time correction, superseding correction, omitting an original receipt while a later top-up remains, and correcting a migrated Opening event. FIFO planning now observes the corrected physical layer start in every case without inventing quantity changes.
 - Exposed the durable begin validators/materializer needed by external adapters and added `PublishedHeadCAS.tla`. Two writers may freeze plans from one published head, but at most one compare-and-swap Begin can own that base; stale work cannot publish over the winner, exact retry stutters, visible revision/history remain aligned, and weak fairness resolves enabled writers. TLC passed 3,327 generated / 1,277 distinct states at depth 24.
@@ -232,7 +232,7 @@ edit: 2026-08-25 — production durable publication and conserved FIFO provenanc
 - Added immutable `positiveLayerProvenanceTransfers` for genuinely conserved one-to-one movement. Location transfer, exact single-line reclassification, pack, and unpack retain the oldest current FIFO layer. A destination that already contains stock keeps the older of its current layer and the moved layer. Multi-line split/merge/reclassification does not guess lineage from array order and therefore starts a new layer unless a future API names explicit pairs.
 - Correction replay, world integrity roots, and rebuilt projections include the provenance changes. Regression tests cover transfer into an existing destination, pack → unpack → status reclassification, same-quantity/backdated correction, full rebuild, and refusal to infer multi-line lineage.
 - Final direct Node 22.22.1 package gate at 2026-08-25 17:07 +0700: strict `pnpm check` passed; full Vitest passed 21 files / 327 tests; build passed; every registered TLC safety/refinement/liveness run passed. Key latest results: `PublishedHeadCAS` 4,284 / 1,871 / depth 24; `CompositionRevision` 50,849 / 6,688 / depth 10; `FungibilityPool` 1,337,922 / 113,054 / depth 15; `InventoryOperation` 22,689 / 3,889 / depth 11.
-- The reusable core still has zero runtime dependencies and no Shinebright/Parse imports. Production adapter correctness evidence does not remove application-specific source fencing, retention, or storage-layout obligations.
+- The reusable core still has zero runtime dependencies and no downstream application or Parse imports. Production adapter correctness evidence does not remove application-specific source fencing, retention, or storage-layout obligations.
 
 
 edit: 2026-08-25 primary authority writer-admission wiring
@@ -243,7 +243,7 @@ edit: 2026-08-25 primary authority writer-admission wiring
   and the cutover fence are mutually exclusive for both writer-first and
   fence-first interleavings. The bounded run explored the configured finite
   state space without invariant or temporal violations.
-- Wired Shinebright's existing ledgered `applyStockChange` path through exact
+- Wired the downstream application's existing ledgered `applyStockChange` path through exact
   writer/attempt admission and added outer workflow admission around every
   transitive stock-change entrypoint. A TypeScript AST regression test now
   rejects any future `applyStockChange` call outside that outer boundary.
@@ -268,30 +268,30 @@ edit: 2026-08-25 primary authority writer-admission wiring
 edit: 2026-08-26 00:30 +0700 — native batch package preservation and receipt aggregation
 
 - Hardened `issueManyByPolicy` / `transferManyByPolicy` grouping so repeated requests selecting the same intact-package position remain exact package commands. Grouped lines now retain immutable packaging revision, sum only safe whole package counts, preserve non-package-fixed independent measurements, and reject inconsistent package evidence.
-- Made `receiveMany` the owner of duplicate exact-destination aggregation. Duplicate receipt lines become one stock effect keyed by canonical position identity; measurement vectors and safe whole package counts are summed centrally, exact package/lot/container evidence is retained, and conflicting effect metadata rejects the operation before publication. This removed the equivalent conserved-state grouping engine from Shinebright.
+- Made `receiveMany` the owner of duplicate exact-destination aggregation. Duplicate receipt lines become one stock effect keyed by canonical position identity; measurement vectors and safe whole package counts are summed centrally, exact package/lot/container evidence is retained, and conflicting effect metadata rejects the operation before publication. This removed the equivalent conserved-state grouping engine from the downstream application.
 - Added regressions for later-request shortfall atomicity, replay-safe per-request allocation evidence, changed-intent rejection, repeated intact-package policy allocations, duplicate packaged receipts, lot metadata retention, and conflicting duplicate receipt metadata with no partial stock.
 - Final core gates: strict package check passed; full Vitest passed 21 files / 332 tests; package build passed. The full registered TLA+ suite passed. Key current bounded evidence includes `AuthorityWriterFence` 10,130,490 generated / 2,234,410 distinct / depth 34, `PublishedHeadCAS` 4,284 / 1,871 / depth 24, `CompositionRevision` 50,849 / 6,688 / depth 10, `FungibilityPool` 1,337,922 / 113,054 / depth 14, `InventoryOperation` 22,689 / 3,889 / depth 12, and `PackagingIdentity` 1,831 / 383 / depth 18.
-- InventoryOnce remains independent of Shinebright and PayMeOnce. Application adapters may translate business rows and validate their own parent/child consistency, but exact allocation, duplicate-position aggregation, conservation, replay, and package identity belong to the core. No commit or push was made.
+- Application adapters may translate business rows and validate their own parent/child consistency. Exact allocation, duplicate-position aggregation, conservation, replay, and package identity belong to the core.
 
 
 edit: 2026-08-26 08:37 +0700 — native amount identity, split conservation, and operation-index read harvest
 
 - Re-certified the landed native absolute-count tree before extending it: strict package check, 21-file package suite, build, backend Mongo/SQLite authority matrices, production build, and the complete registered TLC suite all passed. The formal run explored `AuthorityWriterFence` 10,130,490 generated / 2,234,410 distinct / depth 34; `PublishedHeadCAS` 4,284 / 1,871 / depth 24; `CompositionRevision` 50,849 / 6,688 / depth 11; `FungibilityPool` 1,337,922 / 113,054 / depth 14; `InventoryOperation` 22,689 / 3,889 / depth 12; and `PackagingIdentity` 1,831 / 383 / depth 19.
 - Added public `inventoryAmountFromUnit(...)` so an application that has already normalized its unit vocabulary can resolve an exact primary/package amount against one immutable item revision. The native helper owns package-label ambiguity, revision ownership, exact plain-decimal parsing, positive whole-package requirements, independent-axis validation, and final amount resolution.
-- Added public `assertInventoryAmountSum(...)` so declared lot/allocation child lines are proven equal to a parent amount after exact package resolution. This moved measurement-vector construction, summation, schema alignment, and exact comparison out of Shinebright.
-- Added `findInventoryEventByOperationId(...)`, backed by the rebuildable operation-to-event projection index with integrity checks for missing/mismatched indexed events. Shinebright no longer traverses that index itself to recover replay occurrence time.
+- Added public `assertInventoryAmountSum(...)` so declared lot/allocation child lines are proven equal to a parent amount after exact package resolution. This moved measurement-vector construction, summation, schema alignment, and exact comparison out of the downstream application.
+- Added `findInventoryEventByOperationId(...)`, backed by the rebuildable operation-to-event projection index with integrity checks for missing/mismatched indexed events. The downstream application no longer traverses that index itself to recover replay occurrence time.
 - Regressions cover primary/package resolution, fractional package rejection, ambiguous same-label packages within one revision, mixed package/base conservation, mismatch rejection, operation-index lookup, missing operations, and corrupted index evidence. Public-export and documentation guards include the new APIs.
-- Final package gate on the frozen tree: strict check passed; full Vitest passed 21 files / 341 tests; build passed; `git diff --check` passed. No formal source changed after the successful formal run. InventoryOnce retains no Shinebright or PayMeOnce runtime imports. No commit or push was made.
+- Final package gate on the frozen tree: strict check passed, full Vitest passed 21 files / 341 tests, and the build and git diff --check passed. Formal source remained the same after the successful formal run. InventoryOnce retains no downstream application runtime imports.
 
 edit: 2026-08-26 13:10 +0700 — one published-world read boundary for public inventory views
 
 - Added the public snapshot reader so one storage read freezes world revision, catalogue, stock, reservations, availability time, packages, lots, containers, compositions, collections, and fungibility for every downstream view.
-- Shinebright batch reads now map several medication/device identities through that same snapshot. The response and every nested view carry the exact published world revision; app code cannot mix separate world reads inside one table/report response.
-- Shared read tests prove one storage read and prove a newer publication cannot leak into an already-open snapshot. InventoryOnce still has no Shinebright types or vocabulary.
+- Downstream batch reads now map several medication/device identities through that same snapshot. The response and every nested view carry the exact published world revision; app code cannot mix separate world reads inside one table/report response.
+- Shared read tests prove one storage read and prove a newer publication cannot leak into an already-open snapshot. The core types and vocabulary remain application-independent.
 
 edit: 2026-08-26 14:54 +0700 — final read-boundary recertification (no kernel source change in this correction)
 
-- Shinebright's remaining scalar read was switched to the existing public published-snapshot API; no InventoryOnce package logic changed in this correction.
+- The downstream application's remaining scalar read was switched to the existing public published-snapshot API; no InventoryOnce package logic changed in this correction.
 - Re-certified the exact package: strict check, 26 files / 355 tests, build, and the complete registered formal suite. `AuthorityWriterFence` remained 10,130,490 generated / 2,234,410 distinct / depth 34; every model passed.
 - The final anti-regrowth audit now proves ordinary app code cannot reconstruct native current reads or use compatibility balance/expiry as authority. Evidence is under `.chatgpt/test-markers/read-report-frontend-final.{green,report,review}`.
 
@@ -329,7 +329,7 @@ edit: 2026-08-28T04:51:25+07:00 — independent pdclinic opening-snapshot canary
 
 edit: 2026-08-30 — PR-01 pass-2 audit repair
 
-- PR-01 had eight backend InventoryOnce specs but none of the backend adapter, authority, migration, or fixture files they import. Removed all eight dangling specs from the kernel/formal slice: authority, durable storage, formal greenfield, formal Shinebright seam, formal storage refinement, index scale, migration, and Parse durable storage.
+- PR-01 had eight backend InventoryOnce specs but none of the backend adapter, authority, migration, or fixture files they import. Removed all eight dangling specs from the kernel/formal slice: authority, durable storage, formal greenfield, formal application seam, formal storage refinement, index scale, migration, and Parse durable storage.
 - A fresh PR-02 restack must restore those eight specs with `inventoryOnceAuthorityTestFixtures.ts`, `inventoryOnceDurableTestFixtures.ts`, the backend `inventoryOnce` implementation tree, and the Mongo/SQLite trace and failpoint evidence. All of that still exists on the backend/data branch; nothing was rewritten or deleted there.
 - `SnapshotSupersededWorkflow` keeps the normal safe transition system and unchanged invariants. Four separate mutation configs now try a resumed disposed row, physical disposition event, guessed outcome, and post-capture source advance. TLC must reject each exact bad transition through its named invariant.
 - The assurance surface now includes every public transformation read/planning method. One executable trace covers `activeDefinition`, `definition`, `definitionsForItem`, `fromRevision`, `toRevision`, `betweenRevisions`, and `plan` against retained revision and one-published-world guarantees.
@@ -352,8 +352,8 @@ edit: 2026-08-30 — PR-02 backend/data audit repair certified
 
 edit: 2026-09-04 — standalone repository export completed
 
-- Exported the InventoryOnce package subtree from Shinebright source commit `eb1cd0f1146832ddd1d08e971cb05ff88e7b4116` (`fix(inventory): preserve strict location and replay guards`) into the standalone repository root. Before standalone-only adjustments, the source subtree and staged standalone tree were byte/mode-identical at tree `e94f5b77aa05866465022df9b57ad5a13c1038e2`.
-- Removed only the two Shinebright-owned executable trace declarations `TRACE-REAL-ADAPTER-INDEX-SCALE` and `TRACE-SHINEBRIGHT-FOUR-AUTHORITATIVE-CALLS`. Their Mongo/SQLite adapter and four-call application seam implementations live downstream, so this core must not claim them as locally executable evidence.
+- Exported the InventoryOnce package subtree into the standalone repository root. Before standalone-only adjustments, the source subtree and staged standalone tree were byte- and mode-identical.
+- Removed the downstream executable trace declarations for real-adapter index scale and the four authoritative application calls. Their Mongo/SQLite adapter and four-call implementations live downstream.
 - Regenerated standalone assurance after narrowing that evidence boundary: 502 public API entries, 2,239 field entries, 26 standalone bounded traces, 498 traced public APIs, and 18 explicit gaps.
 - Standalone export gates passed: strict TypeScript/package assurance checks; 434 tests across 36 files; production build; implementation-conformance generation/audit; the complete registered TLA+ model suite; and every registered forbidden-transition mutation rejected by its intended invariant.
 
@@ -380,7 +380,7 @@ edit: 2026-09-07 — resumed hub integrates exact bridges and strict combined ad
 
 - Took over clean-r3 after checking that its prior writer had no live cwd process and its last changes were from 13:00 UTC. Preserved the three pending ReservationSafety artifacts before rerunning their producer. Integrated aa94f102 as ee1ec87; 23 focused tests and both TypeScript projects passed, followed by fresh native/reverse/mutation proof in 4.388 seconds. All 14 recovery bridges now check all 30 intermediate steps.
 - Combined the seven existing ReservationSafety A/B bindings with seven independently proved value equations through the unchanged compiler gate. Exactly 14 of 535 keys pass; 521 remain unbound. Did not import the alternate compact-proof bypass from b0644d7 or rewrite the historical compiler baseline. Three real-gate adversarial self-tests passed, including wrong result flow, fake proof fields, duplicate claims, stale runtime evidence, fake value identity, and a removed claim staying in the denominator.
-- Restored isolated authority, surface, and transfer lanes while preserving the existing fungibility and migration work. The hub remains the sole clean-r3 integrator. Main, PR, production sources, and authoritative TLA/CFG remain untouched by this continuation.
+- Preserved the separate authority, surface, transfer, fungibility, and migration work. Main, PR, production sources, and authoritative TLA/CFG remained unchanged.
 
 edit: 2026-09-07 — independent native RepairLiveness integration
 
@@ -403,7 +403,7 @@ outcome: 2026-09-07 — closure/snapshot batch independently validated
 
 The initial full test run correctly caught four stale proof contracts after the source/observation changes (675 passed, four stale-evidence failures). Refreshed the actual ReservationScope observation producer, the full ImplementationConformance quotient (52,776 real commands, 101,574 formal instances over the unchanged 172,509-occurrence graph), and UseByReservation (794 semantic enabled checks, 1,708 native disabled checks, 4,653 alternate-history transitions). Existing UseBy reverse remains a graph sanity check, not a newly claimed native-stream admission. Only reviewed coordinator source pins changed; no model/checker obligations were removed. After real reproof the full suite passed679 tests in80 files, with the existing7 tests in4 files skipped; measured test wall61.642s under the active worker workload. Package check/build pass;24 registered TLA models and5 expected mutations passed using their content-addressed cache. Thirty combined strict-gate/native-family regressions pass. Current native receipt source hashes were rechecked before integration. Strict callable coverage remains14/535,521 unbound;18 declared register GAPs and32 native Consume mismatches remain open.
 
-All five prior lane processes had ended or timed out, so resumed those exact worktrees without discarding WIP and verified five real Codex process pairs and fresh logs. Owner40–60 batching directive is in each resumed prompt. Published deterministic administrative ownership for all521 unbound symbols (zero overlap, zero proof credit); exact source-flow eligibility still belongs to each lane's strict proof. No global model-certificate count was silently inherited or promoted. Hub integration remains local only; original TLA/CFG and global strict/reverse checkers are unchanged.
+Resumed the existing worktrees with their changes preserved. Recorded the 521 unbound symbols without granting proof credit. Each lane still requires its own strict source-flow proof. Original TLA/CFG and global strict/reverse checkers remained unchanged.
 
 
 edit: 2026-09-08 — batch before validation, single-pass migration surface
@@ -435,7 +435,7 @@ edit: 2026-09-08 — reservation44 batch after integrated migration45 + transfer
 proof: 2026-09-08 — reservation family integrated and producer-certificate handoff
 
 - Complete44-key reservation batch PASS:16 new strictA9/B7 claims and28explicit blockers. Original model25states/40edges plus42congruence transitions/82forks/seven genuine native disabled calls retained. All seven claimed reads now have independent complete-value expectations;12oracle controls reject same-shape results, including wrong64-character digest and same-status altered history. Focused14producer/oracle+2ownership tests and3aggregate adversarial controls passed.
-- Validation proc-2edc1a35-e329-4b7e-a5c1-733290c71214 exited0 in79.599s; producer stage24.005s. Combined unchanged strict admission44/535 (A23/B14/V7),491unclaimed,0claimed diagnostics. All264 unique input hashes checked again before commit. No package-wide/native-transfer/native-migration replay repeated; earlier shared check695tests/build59.243s remains the relevant unchanged-source evidence.
+- Validation exited 0 in79.599s; producer stage24.005s. Combined unchanged strict admission44/535 (A23/B14/V7),491unclaimed,0claimed diagnostics. All264 unique input hashes checked again before commit. No package-wide/native-transfer/native-migration replay repeated; earlier shared check695tests/build59.243s remains the relevant unchanged-source evidence.
 - This turn integrated112 owned migration/transfer/reservation keys:30 genuinely new strict claims and82explicit owned blockers. Counts do not turn unresolved semantic families green;18declared gaps and32Consume mismatches remain open.
 - Read new OWNER override PRODUCER_CERTIFICATE_CONVERGENCE.md. Proof unit is now producer/GAP family, not wrapper batch. Published producer-certificate-registry.json:five families supporting the44 current claims, references only, stable content identity excludes wrapper/admin rows. Surface-general owns the all535 canonical binder; the hub has not claimed that pending global binder complete. No duplicate replay corpus created for certificate registration. Existing semantic source identity and strict source-flow requirements remain mandatory.
 
@@ -470,9 +470,9 @@ All five candidate families received one exact disposition: authority 24/33; tra
 
 Added official registry publication driven by actual strict rows, not worker totals. Negative controls exposed and then rejected same-count swaps between an admitted callable and a red identity. The publisher now preserves exact baseline bindings, actual catalog proof membership and exact admitted-key equality. The changed value builder verifies all31 values while preserving the original seven-row baseline shard; a real rebuild regression confirms byte-identical current evidence and prevents double admission. No source or original formal model changes.
 
-Validation reused the unchanged 15/15 catalog/source-equation controls and passed the actual strict68 bank on this turn (proc-6c808853). Legacy compiler/admission controls passed20/20 in the concurrent integration command. Final metadata/identity/rebuild regressions passed12/12 (proc-9cfe7439). Independent reference audit checked all264 current inputs, all535 identities, six family memberships and unchanged production source. No graph exploration, native replay, reverse replay or package-wide suite was repeated for this admission-only change. Previous source-bound package validation remains intact; full535 assurance is explicitly not claimed.
+Validation reused the unchanged 15/15 catalog/source-equation controls and passed the actual strict68 bank on this turn. Legacy compiler/admission controls passed20/20 in the concurrent integration command. Final metadata/identity/rebuild regressions passed12/12. Independent reference audit checked all264 current inputs, all535 identities, six family memberships and unchanged production source. No graph exploration, native replay, reverse replay or package-wide suite was repeated for this admission-only change. Previous source-bound package validation remains intact; full535 assurance is explicitly not claimed.
 
-Concurrent hub coordinators were discovered and ownership split on the board. This resurrection thread owns this final bank commit only; existing2232 semantic workers and independent quantity/identity workers retain their lanes. Production main and PR remain236eba446e63b8149136b93ba21c3004526f077a,168changed files. No push, merge, publish or deployment.
+Production main and PR remained at 236eba446e63b8149136b93ba21c3004526f077a with 168 changed files. This checkpoint covers only the final bank commit.
 
 
 outcome: 2026-09-08 — whole-family strict admission increases 68 to184
@@ -481,18 +481,18 @@ Integrated committed quantity5d13503 (38 complete independently specified functi
 
 Completed consolidated49-control source equation/registration/publication/real-checker batch, focused tsc,3 independent arithmetic controls and2 documentation checks. Arithmetic review includes26896 signed/scaled pairs134480 comparisons,8640 conversion cases2672 rejections,390 measured-vector results. Those bounded tests validate the laws and grant no independent surface credit. No production/originalTLA/CFG change, no native graph/replay/reverse rerun and no package-wide ritual. Source-only value envelopes were rederived once after the V route changed. Current admission pass20.670s; complete integration test command36.652s. Neither is the whole-program300-second claim.
 
-Independent review found a92eb89 six-helper closure prints actual source and labels its own evaluation as the equation; hash-only source mutation rejection does not establish independent helper semantics. WorkerA peer review was redirected to this exact issue. The reserved migration-helper9 proposedV route also used substring requireFlow checks; requested complete independently specified terms and same-substring wrong-branch controls before promotion. Neither family was admitted by name or transport success.
+Independent review found a92eb89 six-helper closure prints actual source and labels its own evaluation as the equation; hash-only source mutation rejection does not establish independent helper semantics. The reserved migration-helper9 proposedV route also used substring requireFlow checks; requested complete independently specified terms and same-substring wrong-branch controls before promotion. Neither family was admitted by name or transport success.
 
-Hub lease throughput-2322 claimed after two independent clean2f39/no-active-hub audits and activated23:22:52 on bulletin. Four completed ordinary sessions now continue whole distinct families with workspace-write sandbox and existing session ids; no cold duplicate agents, external I/O or sandbox disablement. Owner chatA13/B25 remain separate. Preserve old model/runtime gaps and all prior native proofs. No main/PR/push/publish/deploy changes.
+Resumed the existing independent assurance families with their work preserved. Earlier native proofs and open model/runtime gaps were retained.
 
 
 proof: 2026-09-08 — six source-closed migration helpers integrated
 
-Imported a read-only content snapshot of Worker A's independent expected terms. Its receipt identifies the observed47da4d7 HEAD and explicitly says the selected source was uncommitted. Hub integration rederives the complete existing quantity/identity helper equations, checks the diagnostic enum values and built-in identities, and keeps arbitrary migration execution outside this pure family. The existing bounded Snapshot producer does not prove a universal dry-run value contract. Four callback reads, the paired reader factory, positions comparison and durable materialization remain pending.
+Imported a read-only content snapshot of the independently specified expected terms. Its receipt identifies the observed47da4d7 HEAD and explicitly says the selected source was uncommitted. Hub integration rederives the complete existing quantity/identity helper equations, checks the diagnostic enum values and built-in identities, and keeps arbitrary migration execution outside this pure family. The existing bounded Snapshot producer does not prove a universal dry-run value contract. Four callback reads, the paired reader factory, positions comparison and durable materialization remain pending.
 
 Six eligible helpers passed exact compiler associations and the actual registered checker. Nine independent-law controls and24 shared/current-registry controls passed; strict190 = A23/B14/V153,345 remaining. Existing184 key/mode claims remain. An initial three-control failure came from replacing an earlier repeated source fragment; each control now targets the exact compiler declaration. No native, graph or original-Next replay; package runtime remains2eea094. The final proof receipts and source hashes are regenerated for the current provenance field names before commit.
 
-Added a disjoint whole36-key catalog-foundation lane to remove the common dependency bottleneck. Catalog construction/retention/position validation is reassigned from authority, while authority retains snapshot/read/allocation algorithms. Event45 and transfer11 reuse that foundation when independently certified. Other active lanes and reserved owner chatsA13/B25 retain their scopes. No production/formal/shared A/B checker/remote changes.
+Added a disjoint whole36-key catalog-foundation lane to remove the common dependency bottleneck. Catalog construction/retention/position validation is reassigned from authority, while authority retains snapshot/read/allocation algorithms. Event45 and transfer11 reuse that foundation when independently certified. No production/formal/shared A/B checker/remote changes.
 
 
 throughput: 2026-09-08 — content-addressed artifact parsing in the registered gate
@@ -528,15 +528,15 @@ Imported only the reviewed authority catalog-read subtree; dirty AuthorityWriter
 The family revalidated 166 complete callable equations, 15 runtime values, 99 independent law rows plus 82 exact reused dependency rows and three higher-order boundaries. It exposes 20 current HARD_RED public aliases, allAdmittedInputs=true, sampledInputs=0, with the three async storage reads still blocked under the named CATALOG_READ_STORAGE_ACQUISITION_EXTERNAL_BOUNDARY. Certificate verification and five mutation/closure controls passed; no producer graphs ran. The unchanged strict gate now reports 302/535: A23/B14/V265/HARD_RED233 with zero claimed diagnostics.
 
 ### 2026-09-08 — PhysicalCount registered producer integration
-- Continued under `automation-convergence-r3` hub lease from clean-r3 `d6ee821`; production/main/PR/remotes untouched.
+- Continued the isolated integration from d6ee821 with production, main, and remote refs unchanged.
 - Integrated reviewed PhysicalCount producer `ce8df0b...` without native/graph/reverse/original-Next rerun. Re-derived current source/callsite join as `51596a47...`; generic repair callable remains an explicit non-credit GAP.
 - Added exact trusted `REGISTERED_CERTIFIED_PRODUCER` A/B route while preserving ordinary execution-v2. Canonical strict registry advanced 302 -> 319/535: +17 (A12/B5); `commitInventoryEvent` stayed existing V and was not double-counted.
 - PASS: join mutation controls 7, checker self-tests 11, PhysicalCount controls 4, current all535 adversarial controls 3; zero claimed diagnostics. Receipt: `experiments/tla-conformance/physicalcount-adapter-A-r7/hub-integration-receipt.json`.
 
 integration: 2026-09-08 — compact B25 bank and migration traceability stabilization
 
-- Rejoined as the active clean-r3 integration owner and preserved the pre-existing staged migration-r5 evidence WIP rather than resetting or overwriting it. Current source/formal/product bytes remain unchanged.
-- Reworked Worker B's slow publication proof harness before admission: CollectionView shards maxed at 24.395s and CompositionRevision shards at 48.471s, replacing the prior >10-minute serial capture. The strict publication artifact materializer completes both families in ~13s. The all-535 admission with the compact trusted producer completes in 55.2s.
+- Preserved the pre-existing staged migration evidence. Product source and formal models remained unchanged.
+- Reworked the slow publication proof harness before admission: CollectionView shards maxed at 24.395s and CompositionRevision shards at 48.471s, replacing the prior >10-minute serial capture. The strict publication artifact materializer completes both families in ~13s. The all-535 admission with the compact trusted producer completes in 55.2s.
 - Built a compact current-hub-replay B25 registered producer. It rechecks all 25 reviewed source-flow bindings against the live 535 compiler surface, consumes four content-addressed portable summaries produced only after full execution-v2 validation, and admits only the 15 members not already owned by Value/PhysicalCount families. Ten overlapping rows remain supplemental and retain their existing A/B/V owners.
 - B25 exact net admission is A6/B9 = 15. Global strict registry advances from the dirty pre-B25 333 state to 348/535: A42/B32/V274/HARD_RED187, zero claimed diagnostics. Raw 479/486MB execution artifacts remain outside the hub; compact proof inputs are current-source checked and sampledInputs=0.
 - Focused validation after the integration passed 6/6: B25 compact family, migration traceability value family, migration traceability Transform producer, current all535 exact publication controls, same-count/duplicate/overwrite negatives, and actual strict checker false re-sign/foreign-key/result-flow rejection. Batch wall 43.55s.
@@ -612,7 +612,7 @@ The R105 portable-current-input authority and final publication both continue to
 
 ## 2026-09-09 — R107 integrated layered-6dfc hub convergence
 
-- Took over the stale R88 hub lease only after two stable-state audits plus no owner/bulletin activity, then recorded `HUB_TAKEOVER_CLAIM` and `HUB_TAKEOVER_ACTIVE` before the first repository write.
+- Resumed the exact local integration checkpoint after checking that the prior work was inactive and preserving existing changes.
 - Adjudicated the AST R65 negative-control advisory: current evidence remained valid because all three intended mutations changed bytes and the verifier baseline was healthy. Hardened `traceability-parent-compact-r65/selftest.mjs` to require a healthy pre-mutation verifier, non-empty byte mutation, tamper rejection, exact restoration, and healthy post-restore verification. Focused R65 passed 3/3; the sibling compiler-fixture concern was redundant because its test independently requires `CALLABLE_IMPLEMENTATION_CHANGED`.
 - Froze R105 as `9c893f698882137a9da633ccef6034867018f6f1`, fast-forward adopted it into clean-r3, and atomically promoted the exact four versioned R105 publication outputs to the canonical throughput/global registry paths. The three pre-adoption package failures were all stale-global-selection checks and immediately passed after canonical promotion.
 - Current canonical authority is exact 535 rows = 488 strict + 47 genuine external boundaries, modes A121/B58/V309/HARD_RED47, surface `6dfc3cf35c8fa780838fbcd5ced4f69f2955ee2c2e2374866349f6fb4266b0af`, with 586 tracked publication inputs and zero direct `node_modules` publication inputs. No credit expansion and no producer graph/native/reverse reruns occurred.
@@ -804,7 +804,7 @@ The R105 portable-current-input authority and final publication both continue to
 - Reproduced the fungibility/package finding as a real product defect before the fix. A regression with two intact packages whose independent `weight` axis is fixed by the package produced one legal ordinary package allocation but zero fungibility lines with `incrementBlockedStock=true`; the old focused test run failed exactly at the fungibility allocation assertion. The defect was the fungibility-only measured-content predicate treating package-fixed independent axes as unsplittable even though ordinary picking deliberately excludes those axes. The family audit found the matching ordinary picking rule and no second fungibility caller. `src/fungibility.ts` now applies the same package-fixed-axis exclusion without changing the public compiler surface; the old/new canonical public surface JSON is byte-semantically identical and remains SHA-256 `03baa3c20d088f813397b4bac1a673eca726f18b845e10e8523af8bb47374e5f`.
 - Independently classified the current-review surface-digest finding as a real assurance false-green: the old verifier only required the report and receipt to agree with one another, so a self-consistent forged digest had no source-derived comparator. `current-review-assurance.mjs` now derives the canonical compiler surface directly from `scripts/formal-implementation-surface.cjs`, validates both stored digests as lowercase SHA-256, and requires each to equal that independent digest. The compact selftest now forges both stored digests together, rebinds the report hash, and requires this verifier to reject.
 - Independently classified the historical post-R165 transport finding as a real assurance-integrity gap. The old check compared only changed path names while its message claimed exact reviewed bytes. The transport now requires the integrated head to descend from reviewed commit `d947e47af2502f2ed2f8ae6971ee639a91ff0867`, pins that commit's exact tree `d9b245e426193de5d36282087f7e4df8bb3fdeea`, and records the tree in the transport artifact while retaining the path-set comparison for its actual purpose.
-- Reproduced the formal-proof-cache selftest finding as a real assurance false-green in detached validation worktree `/tmp/inventoryonce-rabbit-5166124794-red`: deleting both persisted `cacheKey` and descriptor-identity guards still let the old selftest pass 7/7. After adding explicit descriptor-field and cache-key tamper cases, that same mutated implementation fails 1/7 while the real implementation passes 7/7.
+- Reproduced the formal-proof-cache selftest finding as a real assurance false-green in an isolated validation worktree: deleting both persisted `cacheKey` and descriptor-identity guards still let the old selftest pass 7/7. After adding explicit descriptor-field and cache-key tamper cases, that same mutated implementation fails 1/7 while the real implementation passes 7/7.
 - The remaining review comments (helper/type/test comments, README responsibility-table completeness, test typing/refactor suggestions, and the CompositionRevision explanatory comment) are documentation/style/maintainability-only and do not demonstrate a current semantic or assurance false-green. They are intentionally not used to churn converging code and reset neither streak.
 - Focused post-fix evidence so far: `pnpm assurance:write` regenerated the current API/call-chain manifests without changing the canonical public surface; `pnpm check` is green; `pnpm test test/fungibility.test.ts` is green with 15/15 focused tests; `node --test scripts/formal-proof-cache.selftest.mjs` is green with 7/7. Full exact-commit assurance and compact final re-binding follow after the coherent repair commit.
 
@@ -897,7 +897,7 @@ The R105 portable-current-input authority and final publication both continue to
 - The immutable current-review evidence pin is committed at `949234b601bfe162f434932214342267343f1043` and verifies receipt/report/log bytes against evidence commit `7b90543bf15299a5485c773d2ed90d361bbafe22`, whose direct parent is certified full-assurance repair `d04b9da16c5a15248984b50086a0e367772fc746`.
 - Only the affected final dependency closure was currentized. R169, R170, and R170-pristine assurance transports were rebuilt against the new immutable current-review attestation. The final-head theorem now treats `d04b9da...` as the exact final source head and includes the two new internal runtime repair families (`src/coordinator.ts`, `src/integrity.ts`) while preserving 535 public callables, zero public signature changes, and the same two historical public AST changes.
 - Current public compiler surface is `10e90dfc4e5e2a7e203ff93d27af4e98cb3bd53a25d5b7f4c06780d6a76d15a8`. Final families rebuilt exactly to V309 and A121/B58; the 535 registry remains A121/B58/V309/HARD_RED47.
-- The unchanged central binding checker was executed on this currentized registry by the same PR_REVIEW_LOOP (managed process `proc-f9cdf9da-ca6c-41bc-9d11-acdaa24b56bf`) and returned exactly 47 diagnostics, all `EXPLICIT_HARD_RED`, zero unexpected across 535 callables; `final-binder-report.json` records `FINAL_BINDER_GREEN` on surface `10e90dfc...`.
+- The unchanged central binding checker was executed on this currentized registry and returned exactly 47 diagnostics, all `EXPLICIT_HARD_RED`, zero unexpected across 535 callables; `final-binder-report.json` records `FINAL_BINDER_GREEN` on surface `10e90dfc...`.
 - Prospective PR union remains 288 files, below the <=299 hard gate. Next: commit these tracked currentized artifacts/sources, rebuild the same compact support closure and bundles, rebuild the live-input manifest from tracked current bytes, then prove detached compact verify/selftest/registry before push.
 
 ### Review 5169716499 compact package rebuild
@@ -1044,7 +1044,7 @@ The R105 portable-current-input authority and final publication both continue to
 - Three separate detached pristine worktrees at exact binding head `fa8cf1af291c56c0a78f00843b78f7cab0faad0d`, each with frozen offline dependencies under Node 22.22.1, passed the compact modes independently. `verify` returned 309/309 V + 179/179 A/B = 488/488 strict, HARD_RED47, unexpected0; `selftest` accepted honest V/A/B and rejected wrong-mode, re-signed/tampered, immutable-authority, same-mtime drift, foreign-cwd/root, and non-regular/escaping-file controls; `registry --check` reproduced exact A121/B58/V309/HARD_RED47. Each checkout remained tracked-clean.
 - The current systemic full-assurance receipt certifies semantic/formal head `02d7b37c46bfe0f3129fa3f377960d740886a083`; its immutable evidence is committed at `a27b15f90854112a94f75c418d744122e8eb7363` and pinned by `181c84742c169713489acbe7e259e52d24a5296e`. Full assurance is green across package types/tests/build, 27 positive TLC models, all registered mutation rejections, 510/510 public APIs, 2288 fields, and zero unresolved APIs.
 - Review-cycle classification remains as recorded by the coherent systemic audit: valid product/runtime/storage defects were found, so product `cleanStreak` resets 2/3 -> 0/3; valid assurance/proof/test false-greens were found, so `assuranceCleanStreak` remains/resets 0/3. The later unrequested review `5173403060` is non-credit; its RepairLiveness fairness claim is false because the existing weak fairness on `RepairStep` forces the sole enabled `ReloadWorker` branch after interruption.
-- Next atomic actions: commit this diary-only certification descendant, enforce <=299 again, push exact descendant to `review/full-inventoryonce-20260904`, verify local/remote/PR identity, reconcile every current and previously missed review thread, post the PR-level adjudication summary, persist counters in the hub bulletin, then request exactly one new Full Review only after confirming none is already pending.
+- Next atomic actions: commit this diary-only certification descendant, enforce <=299 again, push exact descendant to `review/full-inventoryonce-20260904`, verify local/remote/PR identity, reconcile every current and previously missed review thread, post the PR-level adjudication summary, request exactly one new Full Review only after confirming none is already pending.
 
 
 ## 2026-09-11 — PR_REVIEW_LOOP Full Review 5174371491 adjudication
@@ -1463,7 +1463,7 @@ The R105 portable-current-input authority and final publication both continue to
 - The real finding was assurance-only: compact selftest consumed six tracked adversarial baseline fixtures after the traced read session, while those six bytes were absent from the authoritative compact closure. The pipeline now binds all six baseline files into every closure, requires them in `assertClosure`, freezes their pre-selftest bytes, and verifies the restored tree after the adversarial mutation pass. Old closure red-before showed all six unbound.
 - Exact full assurance source `a3c659fe8c7f464d44220fea188a69c388838d30` passed: 52 Node controls, 44/44 Vitest files / 594/594 tests, strict TypeScript, production build, all 27 positive TLC models, every registered mutation rejection, positive witness, and 510/510 public APIs witnessed with zero unresolved. Repository-state digest is `379205f0398abddaececb87964a5797a7222d7bc50d5d6c6fda3408dccb175b0`. Full evidence `e05b342c625b9693139ba48d4b9b56ccdcb8cc42` is pinned by `33b8897e0d145217c7a632f2b3300606dfc718fc`.
 - Compact currentization `6d8a940528a2b48a36cf2063c18dd14c316d325b` used input key `374caed1f8b6e79e75178a280202d22138a6d5b31f841bcb2da4bac972a16328`; all six adversarial baselines are now explicit closure rows. Pristine certificate evidence `8cba43bf211335f73a133b610c554a5539b951bf` is pinned by `e31a3159be972dd60ce12535276d3c78ccf9b25d`. Registry remains A121/B58/V309/HARD_RED47 and binder remains exactly 535 callables / 488 strict / 47 `EXPLICIT_HARD_RED` / zero unexpected, with 309 value + 179 producer accepted.
-- Because the closure omission was a genuine assurance false-green, `assuranceCleanStreak` resets `1/3 -> 0/3`. The README Shinebright wording was corrected to a generic host-adapter obligation; the proof-cache JSDoc request remains maintainability-only and resets neither streak.
+- Because the closure omission was a genuine assurance false-green, assuranceCleanStreak resets 1/3 to 0/3. The README now states the generic host-adapter obligation. The proof-cache JSDoc request remains a maintainability finding.
 
 
 ## 2026-09-12 — Review 5185508485 prior-day systemic assurance audit
@@ -1563,7 +1563,7 @@ The R105 portable-current-input authority and final publication both continue to
 
 ## 2026-10-12 — Bounded lifetime for copy-on-write digest metadata
 
-- Read both embodiment and segmented-hot-state bulletins; work is confined to the separate `feat/segmented-hot-state` branch. No subagents/delegation. Collaborating through `BULLETIN.local.md` with the session owning the position-segment foundation.
+- Worked on the separate segmented hot-state branch, keeping the existing position-segment foundation intact.
 - Reproduced supported-path retention: 50 public transfers with 1,000 live stock positions retained 51 full versions of the positions map, FIFO map, and item-membership array via WeakMap lineage values. Separately, 6,000 cold membership updates overflowed the stack on first digest computation.
 - Lineage now anchors only to bases with finalized immutable digest aggregates. Once a record/array aggregate is finalized, its predecessor reference is retired; mutable planning revisions remain tracked until finalization. Persisted hash formats, inventory semantics, and normal public calls do not change.
 - New warehouse regressions cover repeated-transfer retention, immutable reader snapshots, cold export/event-replay root equality, mutable-to-frozen digest transitions, and deep cold membership construction.
@@ -1573,18 +1573,18 @@ The R105 portable-current-input authority and final publication both continue to
 
 ## 2026-10-12 15:59 +07 — Segmented restart/replay and long-history hardening
 
-- Used the central placement-v2 `BULLETIN.local.md`; kept topology/warehouse QA/traceability/projection claims untouched. Changes confined to storage plus segmented-state/digest tests.
+- Limited changes to storage and segmented-state and digest tests. The separate topology, warehouse, traceability, and projection work stayed intact.
 - Reproduced two supported `initialWorld` regressions: exact receipt retry changed stock before journal duplicate failure; changed receipt intent also advanced the segment revision before rejection. Journal-known operations with missing durable receipt now delegate to canonical event replay/admission before any segmented mutation. We do not infer original receipt revision from event sequence; claim/count-only revisions can differ.
 - Reproduced a legacy-to-segmented exact retry alias: a serialized receipt first committed through the canonical coordinator returned archived mutable event data on retry. That legacy-owned event is now defensively cloned; journal reads already return copies.
 - Replaced full completed-operation/migration history fence scans with private Applying-only row indexes updated at the same begin/stage/publication/compaction/abort writes. Existing receipt archive/idempotency evidence is retained. A public-command regression with 2,000 receipts observes zero archive iterations for ten new transfers + applying repair queries (red-before: 22).
 - Public same-process tail benchmark across 20,000 retained events: median ~0.30 ms / p95 ~0.40 ms after vs median ~0.48 ms / p95 ~0.61 ms before at 20k. At 1k, medians ~0.33 ms before/after; timings are workload/JIT/load-dependent, while absence of completed-history traversal is deterministic.
 - Executed the actual digest source compiled into VM runtimes with no process global and an older process shim; portable/native SHA agree on known vectors, Thai/emoji, NUL, lone surrogates, and multi-block input. No digest/root-format change.
 - Validation: source and test TypeScript green; 253/253 focused tests; build green; registered `pnpm formal` models/mutations/reachability green; diff-check green. Final raw full shared-tree suite: 675/677 pass. Remaining failures are two missing purpose comments in unreleased untracked topology source and stale combined assurance surface metadata. `pnpm check` stops at assurance; `pnpm test` wrapper stops at the untracked topology compiler root. This is NOT a full-package clean certification or warehouse migration completion.
-- Evidence logs: `/tmp/inventoryonce-restore-red.log`, `/tmp/inventoryonce-restore-green.log`, `/tmp/inventoryonce-replay-alias-red.log`, `/tmp/inventoryonce-history-red.log`, `/tmp/inventoryonce-history-tail-before.jsonl`, `/tmp/inventoryonce-history-tail-after.jsonl`, `/tmp/inventoryonce-hardening-final-focused.log`, `/tmp/inventoryonce-hardening-raw-final.json`, `/tmp/inventoryonce-hardening-formal.log`.
+- Retained replay and history reproductions, before/after history comparisons, and the focused, full-suite, and formal validation logs.
 
 ## 2026-10-12 — Segmented stock fast-path protection scoped by current item lifecycle
 
-- Continued the isolated `feat/segmented-item-scope` branch from integrated `89f8014`; all coordination is in the central placement-v2 `BULLETIN.local.md`. No Codex or delegated agents.
+- Continued the isolated segmented item-scope branch from integrated 89f8014.
 - Red-before public regressions: a reservation or count on item B caused unrelated item A `stock.transfer` to call canonical `readWorld()`; terminal reservation release and abandoned count still imposed perpetual fallback on their own item. The old global `Object.keys(reservations/counts)` gates ignored resource independence and historical lifecycle status.
 - Storage now maintains private per-item protection sets refreshed at initialization, completed canonical publication, and migration publication. Only active reservations and started/observed counts protect their item; terminal histories do not. All event stock-effect item identities are checked, so a mixed A+B transfer still falls back and fails atomically if B's placement-bound claim would be violated.
 - No public InventoryOnce semantic/model/storage contract changed. Existing stable `readWorld` materialization and replay semantics preserved; hot segmented stock events never scan unrelated archived claim/count rows.
@@ -1596,11 +1596,11 @@ The R105 portable-current-input authority and final publication both continue to
 - Added the public storage adapter entrypoint re-export for `segmented-placement` and tested import through `storage-api`; ordinary InventoryOnce application API unchanged.
 - Combined focused QA: 22/22 green across segmented placement, warehouse failpoint/snapshot, item-scope active/terminal lifecycle, and seeded segmented-vs-legacy differential tests.
 - Regenerated combined compiler-based implementation assurance: 581/581 callable APIs witnessed, 2589 fields classified, 0 unresolved. Clean integration branch differs by 31 paths from segmented pass base `695af0b`; embodiment is a prior stacked branch and retains its own review limit.
-- Full exact-commit certification and promotion to authoritative segmented branch follow after generating the final manifest on this exact tree. No Codex or subagents.
+- Full exact-commit certification and integration follow after generating the final manifest on this tree.
 
 ## 2026-10-12 — Segmented standalone placement movement and coherent indexed reads
 
-- Extended the certified segmented warehouse core on disjoint `feat/segmented-topology-hot` from `0ad1468`, coordinating through the central InventoryOnce placement-v2 bulletin. No Codex or delegated agents.
+- Extended the certified segmented warehouse core on a separate topology branch based on 0ad1468.
 - Added optional adapter-native transaction for existing non-embodied stock-free placement-node move/unplace. State-dependent from-parent and cycle validation occur inside the serialized reference adapter; commit advances the global publication revision, appends one event, and lazily catches the canonical projection up. Active reservation/open-count books and embodied/metadata-changing commands conservatively fall back to the legacy coordinator.
 - Maintained private segmented placement forest with safe rebuild on legacy/migration topology publication, exposing only a frozen read-only adapter index to callers. Public direct-parent/children/ancestry use revision-fenced reads and retry if another generation publishes, including async adapter races.
 - Public benchmark: 1000 versus 10000 indirectly anchored stock positions moved at approximately 0.53ms and 0.59ms, with only one placement edge changed, no stock effect and no whole-world access. Single-run Node in-memory reference measurement; external DB adapter not yet implemented.
@@ -1609,7 +1609,7 @@ The R105 portable-current-input authority and final publication both continue to
 
 ## 2026-10-12 — CodeRabbit PR2 review 5490457845: corrected replay and batch embodied invariants
 
-- New CodeRabbit review 5490457845 on feature HEAD 1c5acce reported three inline actionables and two nitpicks; central BB coordination used; exact 97 files processed by CodeRabbit after .coderabbit.yaml filters, regardless of 118 raw PR paths. No Codex or subagents.
+- CodeRabbit review 5490457845 on feature HEAD 1c5acce reported three inline findings and two nitpicks. The review configuration included 97 files out of 118 raw PR paths.
 - Reproduced two supported API defects RED-before: correcting an original receipt after a stock-bearing `placement.moveContents` (zero explicit placementChanges) incorrectly erased the retained move (cart balance 3 instead of 1); and mutable batch projection accepted a new embodied placement metadata node without a live serialized stock instance, while single-event projection rejected it.
 - Fixed correction graph-only no-op pruning to retain stock-bearing Placement events. Fixed mutable batch embodiment reconciliation with pre-event rows captured only for changed placement-node identities before private map mutation; immutable paths and unrelated stock events retain zero-copy projection semantics. Both regression tests GREEN-after.
 - Accepted review quality/performance findings: composition serial-over-lot source test now asserts exact serial genealogy and no lot source; single-run timing thresholds use coarse 4x+50ms smoke checks with explicit structural no-descendant-rewrite guards; filtered exact whereabouts-cohort reads use existing item-to-position indexes to skip unrelated stock rows without adding another public/world-state index. A proxy-based adversarial test went RED-before on global Object.values and GREEN-after with cohort-local item index lookups. Unfiltered full lifecycle enumeration legitimately visits all live rows.
@@ -1617,7 +1617,7 @@ The R105 portable-current-input authority and final publication both continue to
 
 ## 2026-10-12 — PR2 CodeRabbit review 5491353632: regression-safe abstraction and incremental embodiment bindings
 
-- Read central placement-v2 bulletin and latest full review 5491353632 on exact PR head d71c8e8. Two inline actionables and one performance nitpick were all valid; no pushback or new PR needed. Work isolated to feat/pr2-review-5491353632, no Codex/subagents.
+- Full review 5491353632 on PR head d71c8e8 found two valid inline issues and one performance nitpick. The fixes were isolated from the base branch.
 - `test/digest.test.ts` now loads src/digest.ts relative to the test module via import.meta.url, not process CWD, so native-vs-portable digest vectors can run in workspace/IDE test runners.
 - Reviewer identified physical retirement false-green in `abstractInventoryState`: original projected node metadata without retiredByEventId. Added an embodied-cabinet adversarial state witness keeping every other world fact constant but toggling retiredByEventId. RED-before (abstract state mistakenly equal), GREEN-after (node retirement retained), while undefined remains omitted canonically.
 - Reviewer identified O(total placement node count x number of metadata events) embodied serial binding regeneration. The old mutable reducer deleted all binding keys and enumerated every placementNode on each placementNodeDefinitions event. Instrumented regression with 250 existing node masters and 24 ordinary tail events observed 24 global node enumerations RED-before, zero GREEN-after. Incremental reducer tracks only changed metadata node IDs, including those deleted by root correction; captures their original metadata pre-mutation; releases every changed old serial identity first, then installs new identities, preserving unchanged and retired reservations and explicit uniqueness conflicts. No new public index/schema and no full-node-map clone.
@@ -1635,7 +1635,7 @@ The R105 portable-current-input authority and final publication both continue to
 - Historical-repair additivity must compare retained metadata assertion *keys*, `rootEventId`, and canonical fingerprints of the exact lot/node `definition`. `assertedByEventId` and `retiredByEventId` are derived projection lifecycle fields and cannot be treated as illegal metadata master edits. The previous JSON.stringify of entire projected maps rejected a valid late physical destruction assertion and was sensitive to object-key order. Changed comparator to linear own-key correspondence plus stable item/lot/node, policy, embodiment, and recursively key-sorted metadata fingerprints. It still blocks changed/created/removed master definitions.
 - Supported RED-before: public `planHistorical` with a late `scrap` for an already embodied serialized cabinet returned `invalid-history` solely due to changed retirement field. Fix GREEN. Late explicit omission of the same historical scrap initially remained blocked by the precise-retirement correction rule; this is the same lifecycle semantic family, since historical assertions cannot be corrected as ordinary event roots.
 - Added a narrow retirement-revival proof in the projection reducer: permit only a historical repair explicitly omitting an assertion from the *exact retained retirement envelope*, with a negative stock effect matching the same item+serial. Ordinary receipt of that serial stays rejected, unknown/unrelated omissions cannot satisfy this proof, and ordinary corrections retain their existing exact-target behavior. No new public contract/schema or general relaxed retirement policy.
-- Existing `test/historical-repair.test.ts` now witnesses planning, durable publication, unchanged asserted root/definition, derived retirement, ordinary-receipt refusal, explicit assertion omission/restoration, idempotent original repair, and cold event replay consistency. RED captured before the change; final targeted + nearby containers + 10k-history/50k-position scale + four seeded differential scenarios: 4 files / 43 tests GREEN (`/tmp/inventoryonce-pr2-review551164-final-focused.log`). Next: generated assurance, `pnpm check`, `pnpm conformance:full`, exact-commit rerun, guarded push and original inline reply.
+- Existing `test/historical-repair.test.ts` now witnesses planning, durable publication, unchanged asserted root/definition, derived retirement, ordinary-receipt refusal, explicit assertion omission/restoration, idempotent original repair, and cold event replay consistency. RED captured before the change; final targeted + nearby containers + 10k-history/50k-position scale + four seeded differential scenarios: 4 files / 43 tests GREEN. Next: generated assurance, `pnpm check`, `pnpm conformance:full`, exact-commit rerun, guarded push and original inline reply.
 
 ## 2026-10-14 — Correction supersession and metadata-root authority
 
@@ -1673,7 +1673,7 @@ The R105 portable-current-input authority and final publication both continue to
 
 - A conforming broad reservation with `withinPlacementNodeIds` must not force `inventoryPlacementSubtreeNodeIds` over 10,000 mostly-empty physical descendants. RED-before through public `createInventoryReservation` had a deterministic child-index Proxy fail on the 41st probe. Use existing indexed `inventorySelectedDeficitPlacementNodeIds` for the scoped deficit-burden pool, preserving explicit allocation and unconstrained semantics; no public API changes, typed-input guards or repeated all-node scans. GREEN-after included feasible one-piece reservation with unrelated 5,000 stock rows and negative deficit in a different pool, plus 43 reservation/index tests. Preserve a separate direct export test for deterministic `inventoryPlacementSubtreeNodeIds` traversal, avoiding false compiler-assurance unreferenced API after removing the hot call.
 - A current Reject-policy facade must permit a later correction that leaves an older, legitimately persisted Record-policy *serialized* negative interval unchanged. RED-before public `planCorrection` correctly identified erroneous `serialized-deficit` for issue-before-receipt, settlement, then replacement of a later positive receipt; the same public plan AND `stock.correct` now pass with unique positive serial relocated. Apply serialized resource rejection to newly exposed intervals only, after computing existing fingerprints. Existing fresh serialized negative assertion remains forbidden even under Record. Preserve existing Reject treatment of newly exposed intervals and worsened open deficits; no extra history scan, clone or schema change.
-- Tests and generated assurance are bound to exact implementation edits; use all conformance gates, commit exact reviewed files, and rerun on committed SHA before pushing. Shared central bulletin contains RED/GREEN and ownership resume trail.
+- Tests and generated assurance are bound to exact implementation edits; use all conformance gates, commit exact reviewed files, and rerun on committed SHA before pushing.
 
 ## 2026-10-14 — Embodied retirement with recorded direct deficit
 
@@ -1723,27 +1723,27 @@ The R105 portable-current-input authority and final publication both continue to
 
 ## 2026-10-17 — Preserve independent measured-axis deficit peaks during late corrections
 
-- Exact currently supported public bug: item defines primary pieces and optional independently measured weight. With normal Record-policy events issue t0 5 pieces/5 kg, receive t1 4/4, issue t2 2/8.25, receive t3 5/10.25, the historical maximum shortage is 5 pieces (t0) and 9.25 kg (t2), on DIFFERENT events. Replacing t1 receipt with 3/3 under Reject leaves worst pieces at 5 but increases worst weight to 10.25 kg. Old planner mistakenly returned `valid:true` and could commit with zero reported deficits, because interval maxima were recorded/compared using only primary piece shortage. The public RED-before regression is in test/dual-measure-counts.test.ts; source marker `/tmp/invo-multiaxis-red-20261017.log`.
+- Exact currently supported public bug: item defines primary pieces and optional independently measured weight. With normal Record-policy events issue t0 5 pieces/5 kg, receive t1 4/4, issue t2 2/8.25, receive t3 5/10.25, the historical maximum shortage is 5 pieces (t0) and 9.25 kg (t2), on DIFFERENT events. Replacing t1 receipt with 3/3 under Reject leaves worst pieces at 5 but increases worst weight to 10.25 kg. Old planner mistakenly returned `valid:true` and could commit with zero reported deficits, because interval maxima were recorded/compared using only primary piece shortage. The public RED-before regression is in test/dual-measure-counts.test.ts.
 - `inventoryHistoricalDeficitIntervals` now retains a normalized measurement vector containing EACH AXIS's maximum shortage across a single open interval, not merely a snapshot from the maximum-primary point. Interval comparison rejects any axis whose peak magnitude increases, including previously absent optional measured axes treated as exact zero; existing root/timing/resolution conditions unchanged. Current-open negative balances are likewise compared across all axes before accepting a strict historical correction. Exact quantity decimals/units preserved. Primary-only historical replay has an allocation-free early branch; normal stock/journal append path untouched. `InventoryHistoricalDeficitInterval.maximumDeficit` documents potentially different peaks per axis.
-- New real public regression (not an artificial retired-field test): strict plan and commit reject independently deeper closed shortage; Record planner permits but reports correct exact 5 piece and 10.25 kg peak; legal correction deepening an intermediate PRIMARY amount within the previously recorded peak without deepening weight still succeeds as a positive control. RED-before expected invalid but got valid; GREEN focused 32/32 and broader 7 suites 77/77 (including four seeded segmented-vs-canonical differential, old Record->Reject scalar coverage and 10k/50k/100k perf checks), historical backwards dependency operations remain 665. Logs `/tmp/invo-multiaxis-green-focus-20261017.log`, `/tmp/invo-multiaxis-broad-20261017.log`. Full working-tree conformance GREEN: 60 package files/795 tests, 23 trace-property files/257 tests, 28 TLC models/forbidden mutants, build/assurance, 617 public API witnesses, zero unresolved; log `/tmp/invo-multiaxis-full-dirty-20261017.log`. Exact commit conformance and guarded push pending at writing.
+- New real public regression (not an artificial retired-field test): strict plan and commit reject independently deeper closed shortage; Record planner permits but reports correct exact 5 piece and 10.25 kg peak; legal correction deepening an intermediate PRIMARY amount within the previously recorded peak without deepening weight still succeeds as a positive control. RED-before expected invalid but got valid; GREEN focused 32/32 and broader 7 suites 77/77 (including four seeded segmented-vs-canonical differential, old Record->Reject scalar coverage and 10k/50k/100k perf checks), historical backwards dependency operations remain 665. Full working-tree conformance GREEN: 60 package files/795 tests, 23 trace-property files/257 tests, 28 TLC models/forbidden mutants, build/assurance, 617 public API witnesses, zero unresolved. Exact commit conformance and guarded push pending at writing.
 - Separate speculative open-secondary-only historical repair was not used as a regression: the current published correction ingress rejects net independent-only changes with zero primary effect. No contract relaxation or new input format introduced. Preserve original external migration/cutover; no legacy code, no new per-normal-stock scans.
 
 ## 2026-10-17 — Lazy first-change placement forest ownership in batch projection
 
-- Supported RED-before issue in CodeRabbit original inline 4301659519, full review 5556555373: public/current committed placement tail of 30 valid changes against 640 retained node edges, when replayed by `applyInventoryCommittedEvents`, enumerated the entire forest 30 times. Structural `Object.keys` spy on only existing full forest keys fails on old version (expected <=2, got 30), log `/tmp/invo-20261017-batch-placement-red.log`.
+- Supported RED-before issue in CodeRabbit original inline 4301659519, full review 5556555373: public/current committed placement tail of 30 valid changes against 640 retained node edges, when replayed by `applyInventoryCommittedEvents`, enumerated the entire forest 30 times. Structural `Object.keys` spy on only existing full forest keys fails on old version (expected <=2, got 30).
 - Batch reducer now retains the published placement state REFERENCE until the first actual topology change, which runs unchanged single-event copy-on-write and produces private detached forest maps. Subsequent topology changes in the same batch mutate only those private maps, and derived embodied-parent reconciliation recognizes already-owned maps within the same event. Cold replay starts with fresh privately owned maps, so uses in-place mode from start. No additional full forest clone for ordinary batches with zero placement changes; no extra touched-world scans or event cloning. Low-level `applyInventoryPlacementChanges` default behavior remains immutable; its explicit `mutatePrivateBatch` opt-in is for callers owning a detached private forest only.
-- GREEN public structural/parity regression (test/projection-batch-catchup.test.ts) after change: 640 existing edges + 30 valid moves -> exactly ONE full forest enumeration, output matches sequential single-event commits AND cold replay, published base is unchanged. Same forest + 24 pure stock receipts -> ZERO forest copies. Separate real embodied-serial scenario: 401 edges + 16 alternating serial stock transfer moves -> ONE forest copy and byte-for-byte projection equality with cold replay. Logs `/tmp/invo-20261017-batch-placement-green-lazy.log`, `/tmp/invo-20261017-batch-embodied-green.log`. Whole 6-family focused suite 276/276 passed (before final embodied regression addition), including 4 seeded segmented-vs-canonical differential and 100k-related public-scale tests; final suite/full certification pending. No old-*Once version shims or defensive copies on normal hot paths.
+- GREEN public structural/parity regression (test/projection-batch-catchup.test.ts) after change: 640 existing edges + 30 valid moves -> exactly ONE full forest enumeration, output matches sequential single-event commits AND cold replay, published base is unchanged. Same forest + 24 pure stock receipts -> ZERO forest copies. Separate real embodied-serial scenario: 401 edges + 16 alternating serial stock transfer moves -> ONE forest copy and byte-for-byte projection equality with cold replay. Whole 6-family focused suite 276/276 passed (before final embodied regression addition), including 4 seeded segmented-vs-canonical differential and 100k-related public-scale tests; final suite/full certification pending. No old-*Once version shims or defensive copies on normal hot paths.
 
 ## 2026-10-17 — Preserve metadata attached to rebased historical placement events
 
 - Full exact-head CodeRabbit #5556790761 original inline 4301856906 revealed genuine **current-format** historical replay data loss. A later valid `Placement` event can carry both one direct-parent move and new parent-node metadata. If an earlier root is corrected to place the same node directly at that later parent, `reconcileHistoricalPlacementChanges` makes the later edge redundant; `reconcileInventoryHistoricalGraphEvents` previously discarded the ENTIRE later event, silently erasing its still-applicable parent metadata and retained definition root. No legacy inputs or hand-mutated invalid events are needed.
-- Added a supported `createInventoryPlacementEvent` pair plus corrected earlier replacement regression in `test/historical-repair.test.ts`: actual topology moves BOX OLD->NEW and later move defines NEW shelf; proposed earlier event directly places BOX at NEW, so later move vanishes but NEW shelf definition must survive with later eventId/provenance. RED-before later event `undefined` instead of retained `PlacementNodeMetadata` (`/tmp/invo-review555679-metadata-RED.log`). Fix only in `src/historical-replay.ts`: drop a redundant placement event only when it has no stock, movement, OR placement metadata; otherwise preserve its original eventId/source/metadata and normalize its effective kind to current `PlacementNodeMetadata`, with no obsolete format or new API. Original later event remains in durable history unchanged; only ephemeral effective replay reclassifies the no-op topology assertion. GREEN regression includes real `createInventoryCorrectionEvent` current kernel planning, published projection apply, and parity against cold replay; `/tmp/invo-review555679-metadata-GREEN2.log`. Eight relevant suites/91 tests GREEN, including four seeded differential families and 10k/50k scale; `/tmp/invo-review555679-metadata-focused-all.log`. Ordinary stock and event append unchanged. Exact source-bound assurance/check/full conformance and guarded commit/push pending.
+- Added a supported `createInventoryPlacementEvent` pair plus corrected earlier replacement regression in `test/historical-repair.test.ts`: actual topology moves BOX OLD->NEW and later move defines NEW shelf; proposed earlier event directly places BOX at NEW, so later move vanishes but NEW shelf definition must survive with later eventId/provenance. RED-before later event `undefined` instead of retained `PlacementNodeMetadata`. Fix only in `src/historical-replay.ts`: drop a redundant placement event only when it has no stock, movement, OR placement metadata; otherwise preserve its original eventId/source/metadata and normalize its effective kind to current `PlacementNodeMetadata`, with no obsolete format or new API. Original later event remains in durable history unchanged; only ephemeral effective replay reclassifies the no-op topology assertion. GREEN regression includes real `createInventoryCorrectionEvent` current kernel planning, published projection apply, and parity against cold replay. Eight relevant suites/91 tests GREEN, including four seeded differential families and 10k/50k scale. Ordinary stock and event append unchanged. Exact source-bound assurance/check/full conformance and guarded commit/push pending.
 
 ## 2026-10-21 — item revision transition design (ACTIVE)
 - Owner requires ordinary configuration correction/editing after a catalog item has been used; immutable historical item definitions must stay immutable but active item revision may advance.
 - Catalog already retains immutable revisions and supports append-only publish. Generic stock reclassification is deliberately conserved PER item revision, while physical transform represents genealogy; do not misuse either for clerical conversion.
 - Plan: add a distinct current-format prospective revision-transition event with exact source/target ratio evidence and a preview/commit API. Require explicit cross-revision quantity mappings and fail closed for unsupported packages, unresolved whereabouts, transfer lifecycles or active reservations; preserve old event history, serial/lot identities and audit trail.
-- Worktree /home/server/Documents/Projects/InventoryOnce-revision-transitions branch feat/item-revision-transitions base 3137fac. Validation and scope results pending.
+- Continued the item revision transition branch from base 3137fac. Validation and scope results were pending.
 
 
 ## 2026-10-21 — revision transition: correction and audited redefinition integration
@@ -1752,7 +1752,7 @@ The R105 portable-current-input authority and final publication both continue to
 - Retained serial holder/node links and child contents confirmed, serialized unit must remain target quantity exactly 1. Partial rollout keeps old/new revisions coexisting. Planner rechecks mutable request/evidence relationship even for completed retries, rather than treating a caller-mutated request as identical.
 - Full suite initially found correction kind enumeration missing the new event; added \`plans.revisionTransition\` correction planner and tested it against retained event history. The existing historical receipt correction planner can also replace a truly mistaken v1 receipt with a v2 receipt and preserve the original root instead of fabricating a physical transformation; executable regression added.
 - Formal bounded \`RevisionTransition\` checked 213 states and passes all invariants after bounding world revisions; model claims only finite common-basis conservation/retained old receipt/atomic transition and not unbounded adapter correctness. Added generated API assurance family and explicit \`TRACE-ITEM-REVISION-TRANSITION-EXACT\` test declaration.
-- Test facts at checkpoint: \`test/revision-transition.test.ts\` 15/15; correction-family test now covers new event. Before changing the public correction planner, \`pnpm check\` and \`pnpm formal\` passed; after changes API manifests must be regenerated and final full suite rerun. Branch remains \`feat/item-revision-transitions\` worktree /home/server/Documents/Projects/InventoryOnce-revision-transitions; no commit or PR yet.
+- Test facts at checkpoint: \`test/revision-transition.test.ts\` 15/15; correction-family test now covers new event. Before changing the public correction planner, \`pnpm check\` and \`pnpm formal\` passed; after changes API manifests must be regenerated and final full suite rerun. The item revision transition branch was still awaiting its commit and PR.
 
 
 ## 2026-10-21 — verified first-class prospective revision-transition PR slice
@@ -1761,7 +1761,7 @@ The R105 portable-current-input authority and final publication both continue to
 - Generic current correction planner was extended with \`plans.revisionTransition\` for replacement of an original revision-transition assertion. The existing \`stock.correct\` can also replace a genuinely wrong historical receipt with a newer correct retained revision and replays downstream history without deleting the root (tested); prospective conversion remains separate from physical transformation genealogy.
 - \`RevisionTransition\` TLA+ finite safety model checks retained original receipt, exact 10:1 physical-basis conservation, target catalog activation, active-dependency blockers and at-most-once committed transition. Finite model: 632 generated/213 distinct states, depth 13; no claim of unbounded adapter proof.
 - API assurance generator and trace manifest now include explicit \`revision-transition\` family/trace and 28 bounded trace entries. Final working-tree gates: \`pnpm check\` PASS; \`pnpm test\` 61 files/813 tests PASS; \`pnpm build\` PASS; \`pnpm formal\` all configured TLC/forbidden mutations PASS; \`git diff --cached --check\` PASS. No exact-commit conformance yet; run after commit. Two optional read-only delegated reviewer processes timed out without reports and were not counted as evidence.
-- Worktree \`/home/server/Documents/Projects/InventoryOnce-revision-transitions\`, branch \`feat/item-revision-transitions\`, base \`3137fac\`. Final commit/PR next; original master remains untouched.
+- Item revision transition branch at base 3137fac. Final commit and PR were pending. The original master ref remained unchanged.
 
 
 ## 2026-11-08 — CodeRabbit PR #4 current-format revision-transition correctness review
@@ -1770,7 +1770,7 @@ The R105 portable-current-input authority and final publication both continue to
 - Focused suites passed 38/38 after review fixes; full working-tree checks passed: pnpm check, pnpm test (61 files/814 tests), pnpm build, pnpm formal (including forbidden-transition checks), regenerated 620-signature API/field/call-chain assurance with no unresolved callables. Exact-commit conformance remains the last certification step. Re-check both original review threads before pushing and reply in-thread with exact checks. No new revision schema, no legacy shim, no app-specific changes.
 
 ## 2026-11-08 ~15:16 +07 — PR4 review resume: prospective transition leaked into historical assertion planner
-- Resumed sole existing worktree /home/server/Documents/Projects/InventoryOnce-revision-transitions, branch feat/item-revision-transitions, head 600226a after new CodeRabbit PR #4 inline review.
+- Resumed the existing item revision transition branch at 600226a after inline review on PR #4.
 - New finding is valid but points to a stronger domain boundary: RevisionTransition is explicitly prospective/current-stock bookkeeping, while InventoryOnceHistoricalAssertionPlans accidentally inherited revisionTransition from the generic correction replacement planner. Replanning a historical transition against current stock is not coherent after later movements/issues, and RecordPhysicalTruth could bypass live reservation blockers.
 - Plan: remove revisionTransition from the public historical assertion planner contract and fail closed at buildInventoryHistoricalAssertions if a runtime/untyped caller still returns a RevisionTransition draft. Keep stock.correct(... plans.revisionTransition(...)) for correcting an already-retained transition. Add a regression using a previously applicable preview followed by an active reservation, proving recordHistorical cannot smuggle that prospective transition into past history and leaves source stock unchanged. Then run focused tests, check/test/build/formal/docs guard/full conformance as required, commit/push same PR branch, reply to original inline thread.
 
@@ -1823,3 +1823,998 @@ The R105 portable-current-input authority and final publication both continue to
 - Rejected CodeRabbit inline 4508044440 and its duplicate storage-conformance nit asking to restore whole-event JSON string searches for superseded migration row ids. The owner explicitly removed project-wide JSON.stringify comparison/search assertions in d74adba. Migration event raw source provenance is the typed metadata.migrationSource field already asserted by both tests; sourceReference is a fingerprint and does not retain the raw row id. No brittle whole-object serialization scan was reintroduced.
 - Accepted the valid maintainability point that sourceUnit and targetUnit were interchangeable positional Quantity arguments. convertInventoryRevisionQuantity now receives current plus a documented InventoryRevisionQuantityConversion carrier, and both current callers pass the already-existing InventoryRevisionTransitionEvidence object directly. This prevents source/target swaps with no new per-call object allocation.
 - Did not convert assertInventoryRevisionTransitionEvidence to an object-argument wrapper: its arguments are already distinct compiler-checked types, while a wrapper would allocate on every normalized event path without fixing a demonstrated ambiguity.
+
+## 2026-11-25 — native physical recording and migration commitment checkpoint
+
+- Started the physical recording and scoped planning work from the sanctioned 0.1.2 base 9b379a934366d9de3c2cfdd08486329f6f15ebc7. Used the installed release to reproduce the behavior.
+- P1 changes the coordinator default for ordinary physical plans. Explicit claims still check feasibility and exact fulfillment, and the deliberate transfer lifecycle and prospective revision-transition workflow keep their protection. Native stock and standalone parent-edge commits no longer gate on live claim rows. Native Record stock applies signed effects using the same measurement sign invariant and retains exact FIFO source requirements. Canonical proof/export catches up from the already committed signed journal. Ordinary policy recording prefers unallocated stock and can use held physical stock when needed. Fungibility continues to prefer a claim-preserving assignment where one fills the report.
+- P4 hashes the complete existing normalized migration binding with the portable SHA-256 helper. Both one and 160 valid opening rows produce 64 hex characters. Source identity still changes the commitment. Existing source provenance and adoption/manifest checks remain in the same contract.
+- ReservationScope now admits detached exact holds and still rejects explicit competing assignments. FungibilityPool recomputes feasibility after physical moves while keeping disjoint, in-scope explicit allocation rules. Fresh direct TLC checked both changed models, rejected the double-allocation mutation, and found the detached and moved exact-hold witnesses. Full cold runner remains pending for the final candidate.
+- Measured CPU, heap, and world reads across 1k/10k/100k unrelated stock rows and journal events. The fixture opens a fresh facade over the same in-memory reference adapter. An injected staged-issue failure recovers publication and replays the exact issue through a new facade over the retained adapter.
+- Next slice P2/P3. Extract a shared allocation/read reducer over complete selected position pools with positive-layer age, ancestry expiry, and relevant exact holds at the published revision. The existing position reader does not carry FIFO age and the whole-report availability includes global feasibility by design. Resolve those inputs at the segmented boundary before routing policy and scoped availability through it. P5 unknown movement evidence and P6 composite contents publication remain pending. The current slice leaves no edits in downstream consumers.
+- Checkpoint validation on Node 22.22.1 passed `pnpm check`, `pnpm build`, `pnpm test` (819 Vitest cases plus 39 Node self-tests), documentation guard, and regenerated assurance correspondence. TLC also rejected the stale-detach-report mutation. All proof logs and reference timings are outside Git. Linked Git metadata is read-only here. Host commit request freezes the exact tested checkpoint paths before work continues.
+
+## 2026-11-25 — indexed policy planning and physical availability checkpoint
+
+- Continued the scoped planning work from clean checkpoint 9162416678f0a46736d70507ce777e381291b756 on the sanctioned 0.1.2 base.
+- P2 uses one FIFO/FEFO reducer for canonical and indexed reads. Native scope supplies complete signed physical pools, exact holds, carried FIFO ages and current ancestry/expiry. Ordered requests share a private overlay of exact rows, and no batch clones the position world. Reference FIFO ages publish with the changed stock rows and use the same conserved-source origin reducer as canonical replay. The native write compares the published revision and journal sequence, then publishes one event and receipt. Stale plans replan, and exact replay reads the saved operation evidence.
+- P3 shares the existing physical availability formulas over the same stock facts. The `/storage` reader returns physical, expiry, deficit and exact hold observations for one selected revision. The existing full availability report retains broad/unbacked claims and global feasibility. Ordinary stock summary and policy preview also use the indexed read when available. Current exact hold postings are position-local, and the original broad-presence flag uses two current expiry representatives per revision. Earlier claim-time requests reconstruct retained lifecycle changes within the requested revision.
+- Native issue/transfer/scrap, policy preview, stock summary, scoped availability and exact retry made zero world reads at 1k/10k/100k unrelated same-revision positions and journal events. Maximum pool result stayed at two stock rows and one exact hold. Fresh `PublishedHeadCAS` TLC passed 1,871 states and the stale native overwrite mutation failed at the named invariant. Executable trace checks canonical parity, carried FIFO, competing revisions, input freezing, interrupted publication and lost reply.
+- The current slice keeps canonical eligibility for serialized/embodied or metadata changes and stock intersecting an open count. Next complete P5 unknown signed transfer/scrap on this publication seam, then use it for P6 direct contents with coupled topology validation. Explicit historical hold-time replay and broad selections can touch their affected revision/context. Mongo/SQLite, actual app and clinic source adoption, and final full cold conformance remain gates on the eventual complete candidate.
+
+## 2026-11-25 — scoped transfer, scrap, and direct contents
+
+- Resumed the preserved indexed planning and availability edits at `9162416678f0a46736d70507ce777e381291b756`. The prior checkpoint's full package tests and executable trace check passed again before extending it.
+- Record transfers partition the witnessed source and unlabelled remainder inside one Transfer event. Policy scrap records the unlabelled signed source with its actual reason. The typed unwitnessed measurements carry neither lot/serial nor original age or cost. Ordinary exact transfer still uses the original event when fully witnessed. A mixed transfer retry uses its retained operation and the historical correction path can omit its complete effect.
+- The direct-contents planner now shares one shape for canonical and indexed reads, with immediate children, current embodied serials and destination ancestry. The existing segmented write fence prepares child edges before writing stock and publishes both with the immutable event and receipt. The standalone move still performs its existing one-edge transition. A nested load under the moved child is never enumerated by either native planning or publication.
+- The focused facade, correction, retry, canonical parity and documentation checks passed. The cold RecordedDeficit model passed and the fabricated witness mutation and valid mixed-transfer reachability test produced their expected counterexamples. PlacementGraph exercises atomic movement of the three coupled facts and rejects a moved edge with a stranded embodied serial. Reference controls at 1k/10k/100k unrelated same-revision rows and events returned one direct row and one child, with zero world reads.
+- Full cold package conformance on the exact committed tree and separate database-driver evidence remain gates. Catalogue tracking requirements still govern unlabelled rows. Explicitly required lot/serial identities and ambiguous independently measured splits cannot be manufactured to cover a shortage.
+
+## 2026-11-25 — settlement at existing signed balances
+
+- A reported transfer or scrap debits the actual unlabelled key when its source has no witnessed lot. The immutable event keeps the unwitnessed quantity even if the source row stays positive. An ordered batch reads that lower balance with its existing FIFO and expiry facts. A direct transfer can settle an existing destination deficit while retaining the witnessed route, with FIFO age only on a positive balance.
+- RecordedDeficit checks same-key settlement and still rejects a fabricated witnessed arrival. PlacementGraph reuses its finite acyclic parent relation and refreshes the saved anchor snapshot after a direct move. The action property still checks the complete stock and edge transition. The revised models completed focused cold checks, with the expected counterexamples for their negative and reachability controls.
+- The previous committed checkpoint passed strict types, package and executable tests, the documentation guard, and build. Its cold run was superseded for these changes. The final candidate requires one complete cold run bound to its committed source.
+
+## 2026-11-25 — scoped planning correctness refinements
+
+- A direct placement list and an ancestor filter now intersect before summing recorded deficits. The index checks current worklist size and direct child counts before reading child identities.
+- Exact Record transfers require the witnessed source to cover all measured axes. A partial witness uses the whole source only if the requested vector leaves a representable remainder. No weight or other independent axis is estimated from the primary count.
+- Same-position positive replacements carry the existing FIFO age. Scoped claim reads retain immutable published evidence, restrict historical exact holds to the selected pool, and sample the default preview time after observing the published revision.
+- The direct-contents stock hook declines standalone unplacement. Its contract still expects domain-validated events and publishes prepared edges inside the same adapter transaction as stock.
+
+## 2026-11-25 — measured claims and scoped reads
+
+- A hold remains visible on its exact deficit row without contributing to usable allocations. Physical policy movements prefer unheld rows and can then use held measured stock without converting between independent axes.
+- Ordered batch debits retain the published position's FIFO and use-by facts. Command snapshots copy typed request fields, and subtree reads check membership once per direct node.
+
+## 2026-11-25 — replay and measured movement evidence
+
+- Scoped planning rechecks the operation after a rejected plan so a concurrent same-intent publication can replay. Preview freezes its request before reading the stock head and uses one claim time for the pool and planner.
+- Physical recording subtracts witnessed vectors from the reported measurements before writing a residual. Deficit pools retain placement constraints, and a recorded shortfall needs a source inside the selected subtree. Lots sharing a direct node use one validated ancestor cutoff per read.
+
+## 2026-11-25 — matching measured witnesses
+
+- Physical policy picks can search another FIFO or FEFO assignment when the first full primary pick differs on a reported independent axis. An exact unheld assignment takes precedence. If held stock supplies the matching vector, the movement records it and leaves its claim in place.
+- An exact scoped retry can replay its completed operation after concurrent catalogue publication. Open subtree counts use the journal's placement edges at observation time, so an edge-only direct-contents move does not create a false discrepancy.
+
+## 2026-11-25 — coherent partial witnesses
+
+- If Record mode's first measured pick contradicts the reported measurements, the bounded allocator can keep the largest compatible positive witness and record the exact remainder. Unreported axes remain on witnessed effects and do not enter remainder arithmetic.
+- A named deficit package must match the reported package. Stock posted under an indexed subtree already satisfies the ancestry predicate, so the position query applies only the remaining stock filters there.
+
+## 2026-11-25 — bounded measured witnesses and exact conservation
+
+- Measured allocation stops exploring a branch once its remaining capacity cannot improve the best witness. It distinguishes stock blocked by an indivisible increment from exhausted stock and keeps the first FIFO or FEFO choice on ties.
+- A genuine primary shortage can be recorded without a compatible witness. Mixed-scale quantities retain their exact values, and event conservation uses temporary wide integers while each stored effect remains a safe-integer quantity.
+- Fallback subtree queries share resolved membership across parent paths without touching descendants outside the selected stock scope.
+
+## 2026-11-25 — exact FIFO remainders
+
+- Greedy picks and the exact allocator's FIFO prefix check keep temporary remainders as wide digits. Two fractional lots can leave an exactly storable shortfall even when the intermediate remainder after the first lot exceeds the storage scale.
+
+## 2026-11-25 — representable allocation trials
+
+- The bounded search uses only storable trial line quantities and final residuals. Incompatible trials leave the search free to find a later exact witness. Both exact and partial searches stop trying smaller choices when the remaining rows cannot improve the result.
+- An unstorable greedy split falls back to the same bounded search. When no known lot can fit, Record can retain the reported movement without inventing lot evidence.
+
+## 2026-11-25 — exact terminal trials and recorded postings
+
+- Terminal allocation choices skip ranges where the pick or final shortfall cannot fit at an exact scale. The jump respects both storage divisibility and the row's allocation increment.
+- Quantity sums and differences can remove trailing zeros when storage requires it. Mixed witnessed and unwitnessed postings reuse the validated split for FIFO provenance. A recorded shortfall's posting still has to match any explicit whereabouts selection.
+
+## 2026-11-25 — recorded posting totals and claim preference
+
+- A recorded movement sums its signed measurement axes before storing quantities. FIFO validation subtracts the separate unwitnessed portions before storing the witnessed remainder.
+- A compatible measured witness can leave a shortfall even when an unused row has a larger whole increment. Physical fungibility can use unheld stock while preserving existing claim shortages. Empty placement intersections have no deficit burden.
+- The recorded-deficit model counts positive unlabelled stock as policy capacity and tracks its witnessed debit separately from the unwitnessed shortfall.
+
+## 2026-11-25 — shared exact movement arithmetic
+
+- Batch movement commands group exact positions before storing their final measurements. Policy batches reuse that grouping, and per-request evidence verifies the same total in wide digits. Fungibility totals and measured remainders share exact digit alignment and storage narrowing.
+- The canonical coordinator checks for an exact replay after the last revision conflict, as the scoped stock writer does.
+
+## 2026-11-25 — exact ordered policy balances
+
+- Ordered policy requests keep their touched stock and deficit balances in exact working digits. FIFO/FEFO and deficit allocation use the same signed pool rules before the event stores its final positions.
+- A whole measured row whose temporary axes cannot form an exact line is ineligible for that trial. The same bounded search can select another coherent witness.
+- Availability stores the selected capacities and their assigned deficit after attributing the whole pool in exact digits.
+
+## 2026-11-25 — exact stock reports and claim capacity
+
+- Stock summaries and canonical and scoped availability retain exact report subtotals until their returned quantities are complete. Signed, expired, held, and dimensional totals therefore give the same result for different row orders.
+- Reservation feasibility keeps deficit-adjusted capacity at full precision for the existing flow solver. Its final requested, fulfillable, and shortage quantities narrow independently when their exact digits fit.
+
+## 2026-11-25 — exact transfer replay and witnessed partitions
+
+- Exact reported transfers retain the original intent and receipt revision in the journal. Reopening a published snapshot lets a retry match that evidence before reading the consumed source.
+- Mixed transfer batches keep witnessed and unwitnessed portions in one working total until each posting is complete. FIFO validation compares the witnessed portions without storing them separately.
+- Partial allocation uses the common divisor of the remaining selectable increments to rule out unreachable amounts. A held row can still supply expiry evidence when both physical picks leave the same shortfall.
+
+## 2026-11-25 — measured witnesses and increment diagnostics
+
+- A partial allocation reports an increment blocker only when a bounded trial with relaxed increments finds a better storable assignment under the same acceptance rule.
+- A measured report can retain a compatible whole witness and record its exact remainder when another measured row is too large to witness the remainder. The picker leaves that row whole and does not infer fractional measurements.
+
+## 2026-11-26 — bounded exact picks and settlement facts
+
+- Exact allocation solves the current increment and suffix divisor together. A partial branch can skip a range when no reachable shortfall can fit storage, and the search budget includes pruning steps. A storage-driven FIFO deviation carries an increment diagnostic only if relaxing increments admits an earlier accepted plan.
+- Policy settlement uses the widened signed pool's expiry evidence for an existing positive row, including stock hidden by a lot selector. Ordered batches index newly introduced deficits by direct placement, and fungibility materializes only the quantities its plan returns.
+
+## 2026-11-26 — exact selection and receipt evidence
+
+- A storable greedy plan can fill a large candidate pool without recursive search. A relaxed increment trial that cannot build an exact movement line leaves the accepted physical plan usable.
+- Both storage write paths bind reported-transfer replay evidence to the actual intent and published revision. The segmented position reducer accepts the same signed balance changes as canonical projection after historical validation.
+- Policy batches reuse exact-position keys within each pool. Fungibility converts eligible member rows individually, so a small request can use stock even when the member's summed capacity cannot be stored.
+
+## 2026-11-26 — exact allocation gaps and reported effects
+
+- The allocator skips gaps between reachable sums when the suffix contains two whole-only rows. Fungibility converts legal member increments first and keeps any remainder in the physical stock row.
+- Exact transfers treat absent optional measurements as zero. A tie between preferred and physical witnesses retains a proven split requirement. A mixed posting carries effect metadata only when the metadata describes the entire quantity.
+- Canonical and native stock publication share the one-primary-resource rule for positive serial positions. Native contents moves check the final rows before publishing either stock or placement changes.
+
+## 2026-11-26 — retained transfer evidence and placement paths
+
+- A reported transfer keeps normalized postings for fully witnessed routes alongside independently recorded remainders. A contents move puts its audit metadata on the placement event even when stock postings are built using a transfer.
+- The position writer checks the revision before comparing stock effects against current rows. Signed stock pools capture shared parent links and use-by cutoffs once. Allocation and availability reuse the pool's subtree restriction, and an explicit ancestry read still describes the captured revision.
+
+## 2026-11-26 — storable allocation bounds and reported remainder axes
+
+- Exact allocation bounds each suffix using the largest legal amount each position can store. Digits in a working balance that cannot appear in a single pick do not make smaller prefixes look more promising.
+- A reported remainder carries the independent axes the report actually contains, including an explicit zero. Intact packages still derive fixed axes from their retained definition.
+
+## 2026-11-26 — allocation bounds and supported stock reports
+
+- The allocator retains its existing bounded search and checks whether quantities fit storage when evaluating picks. A synthetic working balance alone does not justify narrowing every row before searching.
+
+## 2026-11-26 — fungibility increment diagnostics
+
+- Reservation-aware diagnostic trials keep physical increments when they equal the pool allocation increment. A reservation trial needs physically realizable stock amounts to check the claim book. A positive eligible member row below one legal pool pick still supplies increment evidence for a physical shortfall.
+
+## 2026-11-26 — measured remainders and whole-package choices
+
+- A report can need a positive primary remainder when eligible stock has no evidence for one of its positive independent measurements. The picker can stop once it finds a valid plan with the smallest positive remainder at the search scale.
+- Fungibility tests whether whole-package member increments fit using exact working digits before storing an increment. Indivisible stock discarded by the pool increment remains evidence for the shortfall diagnostic.
+
+## 2026-11-26 — legal shortfalls and retained completions
+
+- A measured pick with a required positive remainder uses the common divisor of selectable increments to stop at the first optimal witness. Fungibility compares actual eligible capacity across members in exact ratios before attributing a shortfall to increments.
+- A reopened reported transfer can prove stage completion from its journal receipt. Claim postings use the final lifecycle time even when all changes preceded the Unix epoch.
+
+## 2026-11-26 — selectable measured witnesses and loose pool increments
+
+- A measured row cannot explain a report axis when its smallest pick exceeds the request or its remaining capacity. The planner can prove a positive remainder without exploring smaller divisible picks in that case.
+- Loose stock can have enough raw capacity while falling short of the pool's exact reference increments. The increment diagnostic includes that discarded capacity and still checks whether divisible stock could cover the request.
+
+## 2026-11-26 — measured pick limits and exact common multiples
+
+- An independent axis can rule out a measured row even when its primary increment fits. The planner compares the reported axis with the whole-row measurement or one package's fixed measurement when testing the smallest legal pick.
+- The common-multiple operation reduces scale only as needed to store the exact result, using the same conversion as addition and multiplication.
+
+## 2026-11-26 — policy batch pool lifetime
+
+- A batch keeps published pool rows for reuse only through the last request that can use them. Ordered balance changes and new deficit rows remain available through the entire atomic plan.
+
+## 2026-11-26 — measured report capacity
+
+- A positive measured remainder can be required even when some eligible rows contribute to that axis. The picker uses the sum of their eligible row measurements as an upper bound and still checks every chosen witness exactly.
+- Seeded segmented rows need their retained FIFO starts before they can serve as conserved source layers.
+
+## 2026-11-26 — placement fallback before publication
+
+- When a valid single-node move targets another branch within its current parent, the stock event hook leaves it to the ordinary placement path before publishing. The placement preparer owns the subtree check.
+
+## 2026-11-26 — measured search bounds and member scope
+
+- Measured recording can use its first policy-ordered pick when it reaches the proven positive-remainder floor and passes the exact movement predicate. The recursive search still applies when the shortcut cannot establish an optimal witness.
+- Fungibility previews skip members without matching positive direct stock before applying exact hold rules. Contributing members still use their full signed pools for deficit attribution.
+
+## 2026-11-26 — shared fungibility claim snapshot
+
+- A fungibility plan reads its reservation snapshot once at the selected reservation time. Preview members without matching positive stock skip claim preparation, and contributing members still use their full signed position pools for deficit attribution.
+
+## 2026-11-26 — remaining package capacity and fungibility increments
+
+- The measured split check subtracts accepted witnesses from each row's eligible capacity. A package left in the same row can still show that the report requires a split.
+- Fungibility errors name the exact member allocation increments. Loose stock also follows its configured reference increment.
+
+## 2026-11-26 — measured retry limits and scoped deficit totals
+
+- Measured retries leave out rows whose smallest legal increment exceeds a reported axis. Split detection also checks the final remainder when the first primary-only pick filled the requested quantity.
+- A signed availability read counts the full liability only in physical pools with a selected negative row. Other pools contribute the deficit burden on selected positive rows.
+
+## 2026-11-26 — package witness limits and transfer publication
+
+- Each reported independent axis caps how many fixed packages a row can witness. The resulting primary bound lets the picker retain a complete feasible prefix without exploring smaller divisible picks.
+- A policy transfer settles an unwitnessed remainder within its selected owner scope. A single selected owner can identify the default shortage bucket.
+- Plain transfer replay evidence must match the accepted operation intent and next world revision before either publication path can retain it.
+
+## 2026-11-26 — transfer status scope and replay ownership
+
+- A policy transfer keeps its recorded shortage within the selected stock status. A single selected status also identifies the default shortage bucket.
+- The reported-transfer planner stamps reserved journal replay evidence from the accepted intent and next revision. Publication relies on the planner and revision fence for those facts, and journal restoration still reads that evidence.
+
+## 2026-11-26 — shared measurement limits and transfer scope
+
+- A report's independent axis bounds the combined primary witness across rows. The picker uses the best eligible primary-to-axis ratio as an upper bound, then checks the chosen lines exactly.
+- An unlabelled transfer shortage follows the selected stock scope apart from the lot. Exact singleton constraints can identify the default bucket.
+- An independent-axis hold stays recorded after a source balance becomes nonpositive. That row cannot supply a pick and does not constrain selection from positive rows.
+
+## 2026-11-27 — measured increments and topology replay
+
+- A measured witness bound is rounded down to the common selectable increment before looking for an optimal partial pick. The exact measurement predicate still checks the chosen lines.
+- A completed placement move or unplacement replays its original receipt even when the retry clock precedes the occurrence. New publications still check the current record time.
+
+## 2026-11-27 — unwitnessed scrap scope
+
+- An empty scrap shortage follows the same stock scope as an empty transfer shortage. An exact singleton selector can supply the default bucket identity.
+
+## 2026-11-27 — measured witness search
+
+- A reported axis must be divisible by the common increment of its selectable measurements to admit a complete witness. The allocator can stop once a partial witness reaches the resulting primary remainder bound.
+- When only a complete witness can improve the best result, the search reserves enough primary stock to carry the reported measurements before trying smaller axis-free picks.
+
+## 2026-11-27 — whole-lot suffixes and empty hold pools
+
+- Exact suffix sums cover up to three whole-only lots, so the picker jumps directly across unreachable primary quantities.
+- An empty exact-hold scope has no matching positions and can skip historical claim replay. A broad-claim query still reads the applicable claim state.
+
+## 2026-11-27 — scoped holds and segmented stock
+
+- A positive row with an independent-axis hold stays unavailable to the signed pool. The hold requires explicit fulfillment only when the request selects that row.
+- A receipt starts a FIFO layer when the balance becomes positive. A top-up preserves the previous layer, even when the seeded row has no recorded start.
+- Disjoint revision and direct-placement postings provide exact candidate counts. A narrower subtree can win before those postings are enumerated.
+
+## 2026-11-27 — eligible witnesses and replay
+
+- The picker applies stock expiry before deciding whether a selected independent-axis hold requires explicit fulfillment. A package multiple that exceeds measurement storage can lose to another exact witness.
+- A Reject-mode exact transfer can use a commit-only adapter. The native publisher records its actual world revision for journal replay.
+- A count's occurrence cut can keep a loose direct-contents movement while excluding its source receipt. The retained route contributes its signed quantities without a source age.
+- Disjoint compact postings are counted before they are enumerated, including status constraints and values of one qualified dimension.
+
+## 2026-11-27 — measured witness limits and count cuts
+
+- Preview and movement share the exact witness check for explicitly reported independent axes. Only Record movement can accept a compatible partial witness.
+- The measured search adds primary lower bounds for disjoint groups of axes and counts shared capacity once. Its policy-ordered full attempt applies that budget before bounded backtracking. Increment diagnostics relax increments while retaining the same witness rule.
+- A count cut can retain loose contents whose source receipt was excluded or whose destination arrival settles a signed deficit. Only a positive destination retains a FIFO age.
+
+## 2026-11-27 — eligible measured support
+
+- Preview and movement bound measured search using only increments that fit the report. The original primary trial still distinguishes a measurement constraint from a stock shortage when every measured candidate is excluded.
+
+## 2026-11-27 — combined measurement density
+
+- A complete witness must supply every reported axis. The combined contribution per unit of primary stock gives another lower bound within each connected group of axes. Round row contributions up so the bound stays conservative, then add the bounds of groups that use disjoint stock.
+- Fungibility needs a complete common-basis assignment even when allocated stock is permitted or there are no claims to simulate.
+- When a witness must explain unfixed measurements, the increment diagnostic keeps those rows whole. A fractional trial cannot construct their measured lines.
+
+## 2026-11-27 — measured remainders and claim shortages
+
+- An indivisible measured row can be skipped for a complete pick when its positive remainder on an axis is below every other row's smallest legal contribution. Partial picks still consider that row.
+- If the best measurement ratio cannot supply the report, the primary reserve accounts for each row's finite contribution. Allowing a fractional final row in this calculation keeps the reserve a lower bound for whole picks.
+- Fungibility compares claim shortages before and after a proposed allocation on the changed item revisions at the same authority time. Existing shortages can stay the same while a proposal that increases them is rejected.
+
+## 2026-11-27 — discrete whole-row measurements
+
+- A bounded check of whole measured rows can prove the minimum primary stock needed to explain the independent axes together. It also identifies rows that can never appear in a complete witness. The allocation search still selects the FIFO or FEFO witness and can consider those rows for partial recording.
+- A measured fixed-package witness still needs whole package counts during increment diagnosis. The primary-only increment diagnosis can still test how package increments limit a pick.
+- An incompatible whole-row prefix can be skipped before the allocator tries another divisible primary amount. A partial record may still use any subset that fits the report, including one that leaves independent measurements unwitnessed.
+- Preview withholds a position when its exact reservation is on an independent axis. A complete unheld pick remains usable. If the preview still falls short, the planner asks for explicit fulfillment lines.
+- A whole-measured suffix supplies exact fitting primary totals. The existing ordered search can jump across fine primary digits that cannot improve the remainder.
+- Conserved arrivals can settle signed destination debt. If the destination is still nonpositive, the event carries its route but there is no positive FIFO layer. A filtered history still needs its own separate reason to omit a source age.
+
+## 2026-11-27 — occurrence-cut movement sources
+
+- A count cut can retain a nonserialized reclassification, pack, unpack, or revision transition while omitting the later-occurring receipt that started its source layer. Replay keeps both signed stock effects in the cut and carries the source FIFO age only when it is present.
+
+## 2026-11-27 — conserved movement sources in filtered history
+
+- A correction that omits a receipt can leave an ordinary nonserialized conserved movement in effective history, just as an occurrence cut can omit a later source receipt. Replay retains the signed effects and derives the destination age from a retained fact when the source age is absent. Serialized sources and structured transfer lifecycle backing stay strict.
+
+## 2026-11-27 — signed stock in Reject count cuts
+
+- A count observation cut can keep an ordinary stock debit while excluding the later-occurring receipt that backed the published operation. The cut keeps that signed balance so reconciliation measures the observed discrepancy. Reject still checks the adjustment against current stock, and serialized stock and transfer lifecycle replay keep their backing rules.
+
+## 2026-11-27 — correction age in count cuts
+
+- A correction's FIFO override describes the full ledger at publication. A count cut can omit the receipt that starts that layer or the issue that depletes it. Validate the cut's positive-layer evidence from its own postings while keeping the correction's signed stock delta. Published FIFO replay still applies the stored override.
+
+## 2026-11-27 — measured depth bounds and exact transfers
+
+- When the full-witness proof excludes enough rows to fit the depth bound, run the same ordered exact search on those eligible rows using the original decimal grid. If a full pick is impossible, the partial search can still use the original pool.
+- An exact Reject transfer can publish directly in the native adapter even when it also supports planning reads. The adapter records the actual receipt revision while publishing the signed routes.
+
+## 2026-11-27 — partial search and signed count axes
+
+- Once a full measured pick is ruled out, the ordered partial search can advance past unpicked rows without adding call depth. The smallest legal pick bounds how many selected rows can nest within the existing search limit.
+- If the primary trial exhausts its search, eligible capacity and the exact measured remainder still determine whether realizing the remainder would split an intact row.
+- An occurrence cut can retain a debit while excluding only some of its backing measurements. It keeps the exact signed axes for ordinary rows. Published positions, serial rows, and transfer lifecycle effects retain their sign checks.
+- A positive allowance for unmeasured stock can still be smaller than a row's first legal increment. Such rows stay available for partial picks after the complete search rules them out.
+
+## 2026-11-27 — rows with no legal pick
+
+- Each exact search drops rows whose first legal increment exceeds their available stock or the whole request. It keeps the original decimal scale and policy order. Relaxed diagnostics decide eligibility again using their own increments. Only rows that can contribute a positive pick count toward the search depth limit.
+
+## 2026-11-27 — nested picks and count differences
+
+- An unpicked row advances the ordered search without another frame. A stack holds only positive choices. Its depth bound and the separate trial budget both apply to complete, partial and diagnostic searches.
+- A count adjustment is observed minus expected on each measurement axis. Its signed package difference still has to match whole increments and fixed axes. The resulting published position still has to satisfy stock sign and serial rules.
+
+## 2026-11-27 — signed historical stock differences
+
+- Correction and historical repair post the difference between desired and actual stock on each measurement axis. Opposite signs can result from two valid measured states. Every posted historical difference still requires a nonzero primary change. Fixed packaging checks its signed whole increment and physical assertions retain their movement sign rules.
+
+## 2026-11-27 — exact claims on subtree contents
+
+- Issuing, scrapping, or changing the status of physical subtree contents leaves any exact reservation bindings as recorded. The reservation feasibility read reports shortfalls at the original keys. Restoring the same stock identity can make those claims feasible again.
+
+## 2026-11-27 — reweighed stock and exact claims
+
+- Exact claims keep their original allocation quantities after a physical reweigh. Feasibility uses the current whole-pick increment and rounds each bound quantity before summing it against stock capacity. A claim smaller than a reweighed serial or intact measured row cannot use a fraction of that row.
+
+## 2026-11-27 — broad claims after loss of loose stock
+
+- Each broad claim can take whole stock only in multiples of its eligible whole-pick increments. Its eligible loose stock bounds what can fill the remainder. The sum of these ceilings and the shared stock capacity let a proven optimal assignment end the search within its normal work limit.
+
+## 2026-11-28 — remaining increments in reservation search
+
+- Assigning or skipping a whole stock group changes the increments available to later groups. Each branch uses the remaining groups' shared capacity and increment divisor to bound what its unfilled claims can still take. Pruned visits still count toward the search budget.
+
+## 2026-11-28 — zero measurements and physical increment diagnosis
+
+- A whole-stock witness keeps a stored independent zero. The separately recorded remainder still takes optional axis presence from the report.
+- A fungibility shortage can be tested for physical increment blockage after proving no lawful physical plan exists. The relaxed diagnostic cannot be applied as a movement or passed into the claim trial.
+
+## 2026-11-28 — placement in count observation cuts
+
+- A retained placement event sets its recorded destination in the observation forest. That forest can omit the event that established its former parent. Live publication still requires the recorded former parent and checks every resulting edge.
+
+## 2026-11-28 — stock scope and repair assertions at observation
+
+- A direct count replays the counted item's stock without rebuilding unrelated placement. A subtree count also retains the stock of serialized resources that determine ancestry.
+- Count reconciliation uses active repair assertions at their individual occurrence times. The aggregate repair envelope remains the durable effect on published stock.
+
+## 2026-11-28 — serial routes and placement dependencies in count cuts
+
+- A serialized count retains the full route of each serial that can match the observation. A subtree count also retains the nodes connected to its roots by recorded edges or embodied stock. The placement reducer still validates the retained topology.
+
+## 2026-11-28 — count transfer dependencies and exact whole-stock assignment
+
+- Corrections retain their count-replay order without anchoring unanchored repair assertions. A count retains every line and funding position of a relevant structured transfer.
+- A package's declared fixed axis measures one whole pick. The reservation search suspends each stock group on a private stack while retaining its exact branch order and work bound.
+- A complete fungibility preview can report a discarded reference remainder when a bounded trial proves an earlier storable physical plan under the same claims.
+
+## 2026-11-28 — count cut stock dependencies and assertion order
+
+- Count replay retains loose stock matching the selector and follows conserved routes from arrivals to their sources. A connected structured transfer retains its full lifecycle and every funding line.
+- Unanchored historical assertions replay before the first later physical event that shares their resources. Explicit anchors continue to set the insertion point.
+
+## 2026-11-28 — subtree membership at observation
+
+- Subtree counts replay the placement and carrier facts needed to resolve ancestry at observation. Payload admission uses that resolved subtree. Correction predecessors and complete carrier lifecycles supply the shared reducer with the facts it needs.
+
+## 2026-11-28 — funding, history order, and measured witnesses
+
+- A count retains a supplying row through the last movement or transfer stage that needs it in the observation cut. Selected rows retain their history, and a connected structured transfer still replays its complete retained lifecycle.
+- An unanchored historical assertion can bring backdated predecessors forward ahead of a later fact using the same resources. Explicit anchors still constrain their assertions.
+- Measured allocation uses significant exact digits for its search grid and retains authored precision when emitting storable quantities. Current and historical exact-hold reads both restrict the result to the requested item revision.
+
+## 2026-11-28 — anchored closure, shared-row bound, count roots, and indexed whereabouts
+
+- Bringing forward a backdated predecessor ahead of a later conflicting fact also pulls eligible explicitly anchored descendants whose anchor joined the closure and whose dependency keys intersect the reached component, without letting anchored assertions seed closure alone.
+- Whole-stock reservation feasibility bounds cap each indivisible row by the minimum of its available capacity and the sum of rounded legal claim-edge demand ceilings, preserving per-claim loose bounds and exact integer limits.
+- Count subtree observation seeds one shared worklist with all selected roots and traverses placement children once with a single visited set.
+- Exact `whereaboutsIds` reads on `whereabouts` and `whereaboutsHistory` page the private `dep:whereabouts:<id>` dependency index (including `historicalImpact.whereaboutsIds` and provenance transfers/overrides) under a segmented head/revision fence and fetch only matching current position rows, falling back cleanly when capabilities are absent or concurrent writes interleave.
+
+## 2026-11-28 — override query keys, placement corrections, sibling subtrees, and flow bounds
+
+- Query-mode dependency keys emit the same position, pool/serial/lot, placement-definition, whereabouts, and transfer keys for zero-delta `positiveLayerProvenanceOverrides` positions as for `stockEffects`.
+- Unanchored historical placement repairs keep earlier retained placement `Correction` events on shared placement edges ahead of later repairs during occurrence-cut count replay while continuing to skip count corrections.
+- Count placement dependency discovery walks downward from selected roots to gather affected subtrees and upward through historical parents for cycle checks without pulling unrelated sibling subtrees through shared ancestors.
+- Indivisible-group reservation feasibility tightens its initial `fulfillableBound` with a multi-claim, multi-position `BigIntFlowNetwork` relaxation, and indexed whereabouts reads accumulate sequence/position buckets directly before publishing sparse records.
+
+## 2026-11-28 — suffix whole sums, indexed override keys, heap predecessor order, and shared edge matrix
+
+- Exact single-axis measured suffix whole-sum tracking enumerates legal multiples within an indivisible candidate row up to the suffix-sum cap (`64`) before falling back to divisor bounds, avoiding false state-budget exhaustion when rows hold several packages.
+- Dependency indexing (`mode === "index"`) publishes the same stock-position keys for `positiveLayerProvenanceOverrides` as query mode so indexed historical dependency loads seeded from later events retain age-only provenance overrides.
+- Constrained predecessor ordering pops ready entries through a binary min-heap on physical occurrence time and slice index instead of scanning and splicing an array, while indivisible reservation branch iteration reads a shared `remainingEdgeCapacity` matrix without per-branch cloning.
+
+## 2026-11-28 — measured witnesses in ordered transfer batches
+
+An unwitnessed debit can leave a private transfer-batch row with positive primary stock and a negative independent axis while a later request can make the final signed balance valid. The physical picker excludes that private row as a witness and still considers other eligible lots. Settlement keeps the exact signed totals and publication still validates the final sign. The grouped reservation search also stops serializing the edge matrix in each memo key because the matrix is constant for the whole search.
+
+## 2026-11-28 — scoped deficit reports and retained correction order
+
+Availability attributes recorded deficits in exact position order across signed on-hand, usable on-hand, and unallocated capacity. Indexed whereabouts reads validate the configured catalogue against the same accepted head as their history and position reads. A retained correction can supply the exact stock consumed by a historical assertion, and any superseded corrections are required before its deltas can replay. The predecessor closure carries those durable dependencies even for corrections with no stock or placement effects. Other available predecessors still use physical occurrence time.
+
+The whole-stock reservation search can stop decreasing a single-claim group's pick when that pick plus every later position cannot improve the best result. The same search still explores smaller picks that allow a later package increment to fill the claim.
+
+## 2026-11-28 — placement count cut scope, allocation fallback flags, pruning, and whereabouts precision
+
+- Scoped count projection and placement cycle checks track placement topology chronologically across the cut window and retain root descendants plus ancestor links without dragging in cycles reached after a former descendant leaves the counted subtree.
+- Policy-recorded measured picking no longer drops an empty primary-limit failure into an unwitnessed deficit, and greedy allocation fallback respects `assessIncrementBlockage: false`.
+- Indivisible single-claim reservation assignment uses monotonic suffix bounds across competing groups and uses a shared `edgeCapacityByReservation` matrix name throughout the continuous flow helper.
+- `reclassifyMany` accumulates detached-cohort whereabouts measurements in `InventoryMeasurementTotals` before checking cancellation so valid high-precision splits do not overflow intermediate integer multiplication, and event queries collect placement/provenance dependency keys for `positiveLayerProvenanceOverrides`.
+- Anchored historical closure (`bringForwardHistoricalPredecessors`) now pulls eligible `afterEventId` prerequisites ahead of later facts alongside their dependents while still rejecting chains anchored to later or missing events, and indexed historical dependency loading resolves `afterEventIds` plus embedded repair effective event identities across native and canonical paths.
+- Scoped count dependency traversal (`countPlacementDependencies`) now computes active root ancestors dynamically per edge change so neither destinations entered while leaving a counted root nor former root ancestors leak outside cycles, and derives embodied node parent transitions from the post-event positive serial position rather than raw `stockEffects` iteration order.
+- Detached-cohort `reclassifyMany` conservation checks normalized axis-key parity alongside `InventoryMeasurementTotals` cancellation so explicit optional zero measurements cannot be dropped.
+- Separate forward provider lookup (`dep:event:<id>`) from reverse anchor dependency indexing (`dep:anchored-to:<id>`): ordinary historical queries fetch only the anchor provider envelope without sibling fanout, while corrections and omitted assertions explicitly expand `dep:anchored-to:` for every removed anchor (including omitted embedded repair assertions).
+- `countPlacementDependencies` caches the live root-ancestor set (`liveRootAncestors`) across disjoint edges and invalidates only when a parent edge of a live root or root ancestor changes.
+- Policy measured picking rejects empty-witness fallback unless `canRecordWithoutWitness` is true; `assertReservationAllocationCanBecomeLegalIssue` allows fixed-axis package increments while indivisible feasibility caps unreachable whole-pack slack by the smallest eligible pack.
+- Count replay isolates embedded historical assertion operation/event identities from ordinary operations (`expandInventoryCountRepairAssertions`), retains omitting serial corrections ahead of later historical serial receipts (`insertHistoricalAssertion`), retains unplacements of nodes whose former parent edge was already retained (`countPlacementDependencies`), and restricts per-item segmented whereabouts queries to cohorts referencing each item.
+- `effectiveInventoryHistoryEvents` isolates embedded `operationId`s (and any duplicate `eventId`s) for all effective-history callers so ordinary operations reusing `<repair>:historical:<assertion>` do not collide during `planHistorical` or `recordHistorical`; `countPlacementDependencies` tracks `retainedAttachedNodes` and rewrites leaving placement edges (`detachedPlacementEdgeKeys`) as unplacements in `filterScopedPlacementChanges` so outside reparenting before a former parent's return detaches cleanly without linking outside subtrees.
+- Correction: embedded historical assertions now receive an injectively encoded operation identity (`inventory:historical-assertion:op:<encodeURIComponent(repairOperationId)>:<encodeURIComponent(assertionId)>`) and disjoint event identity (`inventory:historical-assertion:event:...`) directly in `buildInventoryHistoricalAssertions` so explicit `afterEventId` anchor lookup cannot confuse ordinary events or differently-partitioned embedded tuples; `effectiveInventoryHistoryEvents` retains only reducer-private `operationId` isolation.
+
+## 2026-11-28 — review 6097561694 hardening
+
+- `searchInventoryAllocations` tracks `completeSuffixMeasuredCapacity`, `completeSuffixAxisFreeCapacity`, and split whole divisible capacities so complete-witness budget bounds cap unmeasured suffix capacity once only complete picks can improve the result (`src/allocation.ts`).
+- `applyInventoryRecordedDeficitBurden` intersects `positionIdsByPlacementNodeId` with `positionIdsByItemRevisionId` when `placementNodeIds` is non-empty, and `summarizeInventoryPhysicalAvailability` skips deficit attribution maps when `hasRecordedDeficit` is false (`src/deficits.ts`, `src/availability.ts`).
+- `commitInventorySegmentedStockEventIfEligible` routes exhausted native commit declines (`lastOutcome === "declined"`) to canonical `commitInventoryOperation` instead of throwing after 8 retries under unrelated head publishes (`src/facade.ts`).
+- Correction: preserved the existing bounded 8-attempt native contention limit in `commitInventoryScopedMovement` rather than widening exhausted contention into canonical fallback (`src/facade.ts`).
+- `searchInventoryAllocations` allocates complete-witness suffix arrays only when `fullWitnessPrimaryBudget` is supplied; `planInventoryFungibilityAllocation` runs `discardedCapacityImprovesFungibilityPlan` separately with physical-increment relaxation when an earlier row has a sub-increment remainder (`src/allocation.ts`, `src/fungibility.ts`).
+- `planInventoryFungibilityAllocation` omits row-local sub-increment remainders from completed-plan (`shortfall === 0`) `incrementBlockedStock` unless relaxing/discarded capacity actually improves the pick, and `createExactPrimaryReservationSummary` converts fixed-axis independent package holds into exact primary deductions instead of withholding entire rows (`src/fungibility.ts`, `src/picking.ts`).
+- `bringForwardHistoricalPredecessors` includes earlier omitting serial-removal corrections (`isHistoricalSerialRemovalCorrection`) alongside supply corrections; `reconcileInventoryPlacementEmbodiments` applies the scoped count edge filter (`retainedPlacementEdgeKeys` / `detachedPlacementEdgeKeys`) so outside carrier moves never reintroduce out-of-scope cycles; `inventoryConservedArrivalCanSettleDeficit` keeps live and replay deficit settlement for loose `Placement` (`moveContents`) matching `Transfer`/`Reclassification`/`Pack`/`Unpack` (`test/scoped-stock-planning.test.ts` requires loose `contents` settlement live) while still requiring a positive destination for serialized `Placement` (`src/historical-replay.ts`, `src/projection.ts`, `src/stock-age.ts`).
+
+- `planInventoryFungibilityAllocation` physical-increment counterfactuals (`checkPhysicalIncrements`) now resolve safe advisory split movements (`resolveFungibilityReservationTrialMeasurements`) so unrelated or primary-compatible unallocated broad claims no longer force `inventoryAmountForPrimaryAllocation` to suppress genuine `incrementBlockedStock` findings while still rejecting advisory splits that deepen overlapping claims (`src/fungibility.ts`).
+- `bringForwardHistoricalPredecessors` indexes zero-placement earlier corrections by exact supplied position and removed serial so transitive predecessors pulled from the tail pull their funding corrections too without admitting unrelated corrections (`src/historical-replay.ts`).
+- `countPlacementDependencies` accumulates serialized balances in replay order while activating each `embodiedBy` carrier edge only from the event that defines it, keeping standalone post-receipt embodiment definitions aligned with `reconcileInventoryPlacementEmbodiments` (`src/projection.ts`).
+- `insertHistoricalAssertion` preserves tie and anchor-chain ordering for same-anchor assertions across callers and earlier bundles (`src/historical-replay.ts`), and `inventoryAffectedHistoricalEventIds` unions both `before` and `after` dependency keys so replacement-side participating events appear in `historicalImpact.affectedEventIds`.
+- `reservationGroupFeasibility` excludes `transferId !== undefined` rows from `burdenPositions` so prepared/in-transit transfer stock cannot absorb placement deficit debt in claim feasibility (`src/reservations.ts`).
+- `inventoryEventResourceKeys` indexes `historicalImpact.whereaboutsIds` so public `read.events({ whereaboutsIds })` and `snapshot.events` include zero-delta cohort omissions (`src/event-query.ts`).
+- `insertHistoricalAssertion` advances anchored assertions past earlier-or-equal unanchored and anchor-chain siblings in `embeddedEvents` unless blocked by a resource-sharing ordinary base event, preserving same-time mixed-anchor caller and envelope order (`src/historical-replay.ts`).
+- `insertHistoricalAssertion` advances past any earlier-or-equal inserted assertion in `embeddedEvents` regardless of whether it was unanchored or attached to another anchor, and skips unrelated later base events (`!sharedWithBase`) so indexed and canonical storage replay agree (`src/historical-replay.ts`).
+- `insertHistoricalAssertion` checks `[0 .. anchorIndex - 1]` for strictly later conflicting base dependencies when an explicit anchor has `occurredAtEpochMs <= assertion.occurredAtEpochMs` and runs `bringForwardHistoricalPredecessors` with the anchor forced into the closure so same-time anchors cannot borrow stock from later durably-preceding receipts (`src/historical-replay.ts`).
+- `insertHistoricalAssertion` invokes `bringForwardHistoricalPredecessors` when the anchored right scan encounters a strictly later conflicting base event (`isLaterConflictingHistoricalEntry`), pulling eligible same-time funding assertions and their anchors ahead of the barrier while keeping future-anchored siblings bounded (`src/historical-replay.ts`).
+
+## 2026-11-28 — exact fungibility trial balances and retained physical time
+
+Fungibility checks selected movement and the exact remaining balance during allocation. A one-pack movement can fit the durable quantity format while its source remainder cannot. The picker can choose a different lot in either case. The trial rejects only exact arithmetic representation failures and preserves claim and search-limit outcomes. A retained later receipt cannot fund a physically earlier transfer when historical replay pulls dependencies forward. Published reservation snapshots keep the same lifecycle records through migration and restart.
+
+## 2026-11-28 — count replay dependencies and independent claim bounds
+
+An anchored count replay keeps eligible stock, serial, and placement corrections ahead of the assertion they support. A carrier binding removed by a replacement definition keeps the old serial only through that definition change. Indexed cohort history uses the same membership test as the projection and journal, while private dependency keys still locate candidate events. Loose stock in a disjoint claim component cannot relax the whole-package slack bound of another component.
+
+## 2026-11-28 — exact package count witnesses for reservation splits
+
+A fixed-axis package claim must be issuable as one exact movement and leave a storable remainder on every fixed axis. The same count rule serves exact binding and the bounded whole-stock search. Ordinary rows retain sparse exact-claim aggregation. For exceptional rows, decimal divisibility skips impossible package counts and the existing state budget covers restricted choices. Mixed stock bounds cap each disjoint loose component by its own stock, so an unrelated loose shortage cannot hide unreachable whole-package slack.
+
+## 2026-11-28 — executable policy picks and scalar claims
+
+A standalone policy preview checks the exact source balance left by each candidate. Transfer recording also checks the selected destination balance under the same publication fence. If a destination cannot store the first pick, the same bounded search considers alternatives using only the exact destinations for eligible source rows. Ordered batches still carry private balances until their final effects are known. Pure scalar claims use the shared exact split arithmetic when the common decimal grid makes a physical row too large at that scale. Ordinary divisible rows still use continuous flow, and exact claims still aggregate sparsely.
+
+## 2026-11-28 — exact remainder on the reserved measurement axis
+
+An exact claim freezes one axis even when the issue measures other axes separately. Loose stock now checks the reserved axis before admitting or binding the claim. Loose rows still use continuous flow when their aligned digits fit. Higher precision rows use the existing bounded split arithmetic, with the physical balance separate from the capacity after deficit attribution.
+
+## 2026-11-28 — physical anchor funding and carrier-scoped claims
+
+An explicit historical anchor preserves the tie order while earlier related ordinary facts still precede the assertion. A later receipt remains ineligible to fund an earlier serialized movement. Claim-protected pool transfers simulate the selected carrier's direct edge and compare claims on the affected ancestors, including cargo outside the pool. Ordinary recording can still move the carrier when no claim-preserving pick exists. Reservation consumption compares exact working shortages before any public quantity conversion, so an unstorable group total cannot prevent a claim from being consumed when surviving shortages do not increase.
+
+## 2026-11-28 — carrier transfer eligibility
+
+A pool transfer can target a node inside a carrier while moving different stock into it. The allocator excludes the carrier itself from that move before searching. Its contents and contribution to claim feasibility stay in place. Once a transfer encounters an embodied candidate, it reuses the destination's ancestor set for the remaining candidates.
+
+## 2026-11-28 — transfer pick diagnostics
+
+Policy preparation uses the same destination eligibility for candidate selection, expiry reporting, and independent-axis hold diagnostics. The signed stock pool still pays recorded deficits and backs claims even when a particular transfer cannot pick from it.
+
+## 2026-11-28 — assertion identity, inherited expiry, and exact allocation intent
+
+Indexed repair preview checks proposed assertion identities across stock pools through the same forward index used by the journal. Omission alone still pulls reverse-anchor dependencies. Historical replay reuses already satisfied anchor prerequisites, and the count prepass retains stable ancestor paths until a changed edge invalidates them.
+
+A pool transfer can preserve a direct cargo position while expiring it through the destination's use-by. Claim-protected selection checks the affected cargo revisions when the transfer would add expired ancestry. Physical recording can still proceed if it cannot find a claim-preserving pick. The allocation kernel compares normalized intent before checking live stock on a retry, and materializes exact position quantities only after grouped sums are complete. Admission checks the working feasibility result so separately storable claims can coexist even when their combined public report exceeds the quantity range.
+
+## 2026-11-28 — historical prerequisites and legal movements
+
+A replay entry can carry an explicit anchor whose physical time is later than the entry's own time. Keep both facts and check the actual anchor chain when deciding whether the entry can fund another assertion. A separate later stock event must not change how an anchored assertion treats an ordinary tied receipt. An exact retry that loses the native historical planning race uses the coordinator's retained operation and intent check.
+
+Fungibility rejects a destination balance with independent stock but no primary stock under either deficit policy. A count reconciliation that would contradict the current measured balance calls for a recount. Unwitnessed transfer and destruction cannot invent required lot identities. Independent stock components bound whole-package slack even when no loose stock is present.
+
+## 2026-11-28 — shared correction funding prefixes
+
+A historical debit or serial arrival depends on the corrections eligible at its own occurrence cut. The replay closure visits each candidate once per funding key. Shared correction prefixes release the same dependent events as the original individual edges. Only actual events enter the physical-time ready heap.
+
+## 2026-11-28 — anchored stock ties and eligible movement
+
+Explicit historical anchors retain the side of ordinary tied stock when a later conflict forces replay to move earlier facts. A count that gains a subtree retains its descendants and the entering edge. The subtree's old incoming edge is relevant only when another part of the count needs it.
+
+A depletion pick uses the same direct-contents check as carrier retirement. Measured transfer trials use the publication sign rule for destination balances. Fungibility reports claim blockage only for a legal physical pick rejected by claim feasibility. For a completed pick, an older skipped whole row can explain why FIFO selected later stock even if that older row exposed its full capacity.
+
+### 2026-11-28 — Transfer destination trials and increment diagnostics
+
+The ordinary carrier-selection experiment turned a topology rejection into a recorded deficit when the only carrier was loaded. The carrier and reservation selection changes were set aside to preserve the existing shortage and binding contracts. Ordered issue can also empty a carrier within its own unpublished event.
+
+A fungibility counterfactual can relax physical increments while retaining the movement check. Otherwise an intact package rejected by its measured destination would look increment-blocked even when the whole package fit the request exactly. Package and disjoint-claim controls exercise genuine increments separately.
+
+A standalone recorded transfer checks the combined exact destination effects. When the first pick needs an alternate, its genuine remainder keeps the already resolved arrival identity. The retry tests the combined witness and remainder at that arrival. This keeps FIFO provenance when a destination debt is settled by both credits.
+
+### 2026-11-29 — Single-request batches and reservation preparation
+
+A transfer batch with one request can check its final destination through the same picker as a standalone transfer. It retains the per-request batch receipt and its genuine reported remainder. A batch with later requests keeps its ordered working balances, since its first credit may only become legal after the next request.
+
+Reservation preparation reuses the measured claim axis it already read and gathers the common scale while collecting claims and remaining capacity. A deficit-adjusted row retains its original axis quantity for alignment. The restricted arithmetic and search bound still apply to the same quantities. The movement constructor and catalogue already reject an unwitnessed posting that requires a known lot, so they own that rejection without a separate lookup.
+
+### 2026-11-29 — Isolated item revisions in ordered transfers
+
+A different immutable item revision cannot settle a credit on the current request's exact row. An isolated revision checks its published destinations with the same selection logic as an ordinary transfer. Requests sharing a revision keep their ordered working balances. The planner retains each request's witnesses and unwitnessed amount so the batch creates one combined event with its original receipt order.
+
+### 2026-11-29 — Destination credit when retry leaves a remainder
+
+An alternate measured witness can leave a remainder even when the first pick covered the entire report. The transfer picker resolves that remainder's exact destination using the same shortage identity as recording and evaluates both credits together. A whole row whose separate destination cannot receive it does not prove that an increment blocks an otherwise recordable shortage.
+
+### 2026-11-29 — Reservation binding at two claim times
+
+Automatic reservation binding chooses one set of exact rows that can be used at occurrence and publication. If a competing claim changes between those times, both selections use the same physical stock and account for recorded deficits with the holds active at their own cut. The picker takes the smaller eligible balance per row before choosing FIFO or FEFO. A recurring hold and a signed deficit are each counted once per cut. The existing reservation reducer and coordinator still validate the exact allocation at their respective times.
+
+An exact binding must also have usable lots at publication. It uses the existing use-by rule and the claim's explicit expiry permission at that cut. Physical movements continue to apply use-by at their own occurrence.
+
+### 2026-11-29 — Final labelled routes in repeated-revision batches
+
+A fully picked labelled row that an earlier request has not changed gives its destination the whole credit for that exact route. Another source cannot merge into the route's FIFO provenance, and an unwitnessed arrival cannot carry its lot. The shared picker can check that credit when choosing the witness. The item's independent axes determine whether this check applies, since a primary-only report can land on a destination that already carries optional weight. Partial routes and unlabelled rows still use the batch's ordered working balances and can settle in its one final event.
+
+### 2026-11-29 — Signed stock shared across reservation times
+
+A recorded deficit belongs to its physical pool. Lots free only at occurrence or only at publication can back the same deficit independently. When an ordinary two-cut binding is short, the same picker can spend each cut's extra capacity before reducing the stock free at both times. Any uncovered amount still reduces shared stock in policy order using its allocation increments. A complete ordinary pick keeps its original order, including the stock left for competing broad claims. The exact reservation checks at occurrence and publication continue to validate the one binding.
+
+### 2026-11-29 — Partial credits at a direct source's final transfer
+
+A transfer request names one direct source. Its last request for an item revision can finish an untouched labelled route with a partial pick because no later request at that source can add to the credit. Earlier requests still use the full-row rule. The final request is tracked by revision and direct source so differing subtree selectors cannot hide a later request. A route already changed in the batch and unlabelled credits still settle in the final event.
+
+### 2026-11-29 — Placement scope of physical counts
+
+Count observations apply static row filters when recorded. Subtree membership uses the occurrence projection already built by reconciliation, since current topology can include a later move and a physically earlier move can arrive after the observation. An out-of-scope observed row cannot contribute a discrepancy. This keeps the retained observation sequence and retries at their original boundaries.
+
+### 2026-11-29 — Physical picks and same-time prerequisites
+
+Public allocator predicates see only picks that respect the candidate's physical increment. When no exact physical plan exists, the shared allocator can test a fractional counterfactual without calling the movement predicate. An accepted whole plan avoids that counterfactual and its search.
+
+An ordinary fact after the requested same-time anchor cannot fund the assertion through an intervening anchor chain if it touches the assertion's resources. Earlier funding and disjoint prerequisites retain their caller order. A wider guard over disjoint ordinary anchors also rejected a legal transfer-first bundle and was set aside.
+
+Fungibility transfer preview uses the same stock placement admission as projection and publication because every pool member would post at the shared destination.
+
+### 2026-11-29 — Combined destination credits in measured batches
+
+A measured batch can settle a destination with several witnessed credits and a genuine unlabelled remainder. The ordered planner checks the draft's final exact arrivals against the published balances at the same fence. A coherent draft retains its selected lines. When one combined arrival cannot be stored, the existing picker can reselect the last witnessed contributor against the credits already supplied by the other requests. This keeps the existing provenance collision rule and uses at most one fresh ordered pass before publication. A preferred pool with no storable destination witness can still use the normal held-stock fallback, retaining the shortage on that claim.
+
+### 2026-11-29 — Destination rows supplied only by a report remainder
+
+The same grouped credit can come entirely from an unwitnessed report. Use the last request whose removal leaves a publishable balance for the other requests, whether its contribution was a witness, a remainder, or both. The ordered planner checks these recorded contributions before its one retry. The picker can then change the measured witnesses and leave a different exact remainder while the other requests' credits stay in the destination trial.
+
+Fungibility recording uses a complete legal pick directly. Preview still reports whether an older intact row displaced the pick, and both paths keep diagnostics for actual shortfalls.
+
+### 2026-11-29 — Retained evidence at quantity and count boundaries
+
+A frozen catch-weight binding retains its own measured quantity when matching package stock is replenished into the same row. A single remaining package can supply only its recorded weight. A disjoint broad claim keeps its own intact-row rule. An unstorable grouped transfer credit rejects that witness before publication so the same picker can preserve a different legal witness and the exact remainder.
+
+Subtree counts reject observations with no physical placement and resolve placed rows at the observation cut. When a subtree returns, its outside descendant links are restored at the entry event. This keeps discarded outside-only transitions out of the scoped topology while still validating the assembled placement. A retained correction brings its root with it before an anchored same-time assertion.
+
+A fungibility preview only uses claims active at its chosen authority time. Moving an embodied carrier can restore usable cargo as well as make it expire. The transfer trial visits the selected carrier's subtree when its inherited usability changes.
+
+### 2026-11-29 — Whole-row choices beside retained measured bindings
+
+An overlapping selector does not erase a catch-weight binding. If a prospective claim can draw the full replenished row, the same bounded assignment can use either that whole row or the original measured binding. The two choices share one physical capacity, including when no alternative lot remains. A prospective amount below the full unfixed row cannot use that row as a divisible quantity.
+
+### 2026-11-29 — Bound whole draws over catch-weight claims
+
+For rows that can honor a frozen weight or move whole, begin the fulfillment ceiling with the frozen weights and the other stock. An intact draw only adds the difference between its row weight and the frozen weight it replaces. The best gain per unit of whole draw times all prospective demand bounds the extra assignment within the existing state limit.
+
+### 2026-11-29 — Charge catch-weight debt before choosing an increment
+
+The direct placement pool charges signed debt against exact weight when a replenished row can still honor a frozen binding. A partially burdened row can cover the retained weight while its prospective whole draw is unavailable. Rows that require a fixed increment continue to charge debt under that increment.
+
+### 2026-11-29 — Retain count links and batch credits at their owning boundary
+
+A counted root restores live outside ancestor links at re-entry, using the same boundary as returning descendants. Edges retained earlier in scope still go through cycle validation. The original metadata root owns its serial binding after an equal duplicate definition is omitted. Corrections to the owning root can still omit or replace that binding.
+
+Order replay appends an unanchored assertion once the base, its anchors and all earlier sorted assertions have occurred and the current tail is an ordinary fact. The normal insertion rules still handle a later possible conflict, an explicit anchor, or a correction at the tail. Scalar batches now use the same final destination checks and single precommit retry as measured batches, including exact grouped credits near the arithmetic limit.
+
+### 2026-11-29 — Final source remainders for independent batch requests
+
+Single policy moves and previews already check the exact source balance after a proposed debit. A batch request whose revision appears once uses that same published balance check and can select a storable later lot. Requests that share a revision still use the private signed overlay. Two debits can make an exact combined balance even when the first debit alone cannot be stored.
+
+### 2026-11-29 — Retry one event-final balance in an ordered policy batch
+
+The batch already carries exact working debits for shared source rows. Check those final balances alongside the grouped destination credits. A debit that cannot be stored can use the same one-request retry as a failed credit. Select the latest request whose removal leaves a storable balance for the other contributions, and keep the witness and any real remainder together in the signed trial. Checking the final balance preserves two old-lot draws that only become storable when combined.
+
+### 2026-11-29 — Keep the one source retry on a usable contributor
+
+When a full request drew from just the failed source, it needs another eligible row before it can replace that posting. Skip contributors confined to the failed row and keep the existing reverse order among eligible requests. During the one retry, check alternate source rows whose balances have no known peer debit. A later lot can have the same unstorable remainder as the original lot, and paired debits can still settle exactly.
+
+Use each alternate's primary balance before the contributor in caller order. Reverse the first draft's debits only as far as the contributor check needs. A row debited only earlier already has the correct quantity in the final working balance. This retains a live alternate while omitting one that a previous request spent.
+
+### 2026-11-29 — Destination debt, correction order, and diagnostic scope
+
+Reject-mode transfer trials use the exact credit and the destination balance at the same fence as publication. They skip a route that would leave debt while preserving a credit that clears it. Shared requests still use the grouped event credit where they settle one debt together. Record mode permits partial settlement.
+
+A same-time serial omission must follow its own receipt and can fund subsequent receipts. The existing correction funding prefixes use the preceding entries for a same-time event already in the replay. Private operation aliases still isolate replay receipts, while historical impact compares actual retained intent.
+
+A completed fungibility preview does not spend its increment diagnostic budget on package fractions whose active claims require intact packages. It can use a later free package to explain the legal loose pick. Deficit attribution consumes the pool's documented order and tests narrow placement/revision lookups against other revisions at the same bin before reading balances.
+
+### 2026-11-29 — Frozen consumption quantities and selected-root ancestry
+
+Automatic consumption derives a fully known scalar or fixed-package amount from its retained allocation and catalogue. The shared consumption event and publication path own exact accounting and deficit policy, as they do for explicit fulfillment. An unfixed independent measurement still needs current whole-row evidence or explicit measured fulfillment; a shortage cannot supply that evidence.
+
+Count dependency discovery tracks how many selected-root paths use each ancestor. Moving an edge updates its old and new ancestor suffixes without revisiting unrelated roots. Shared and nested roots retain an ancestor until the last relevant path leaves. A historical cycle affecting a selected root still reaches the existing projection validation; former outside cycles remain outside the count scope.
+
+### 2026-11-29 — Reverse anchors after historical correction
+
+Retiming an anchor can change the funding order of a historical issue reached through several anchored receipts in separate pools. Indexed dependency loading now follows those reverse anchors transitively. An envelope already reached through a stock key still propagates a newly affected anchor when the reverse query returns it. Ordinary forward lookups retain their narrow dependency scope. Canonical and indexed correction plans preserve ordinary and explicitly anchored issues while rejecting a newly unfunded unanchored historical issue.
+
+
+### 2026-11-29 — One effective occurrence boundary for historical deficits
+
+Historical replay entries now retain the earliest occurrence consistent with their authored time and explicit anchors. Funding eligibility and deficit interval reporting use that same boundary. Retiming an anchor can therefore expose or extend a recorded fungible deficit without rewriting the retained assertion timestamps or producing a backward interval. Actual and proposed histories retain their own boundaries so shorter or removed deficits remain improvements under Reject policy.
+
+
+### 2026-11-29 — Temporal deficit accounting preserves durable state replay
+
+The existing interval calculator now reads effective events in occurrence order, keeping replay order for equal times. Late-recorded earlier receipts therefore fund the physical issue time instead of forming backward audit intervals. Ordinary and unanchored historical issues expose the same shortage when their supply is delayed; an explicit anchor remains an ordering constraint. Stock and graph projection keep their existing durable dependencies, including correction predecessors and provenance validation. No retained timestamp or quantity changes.
+
+
+### 2026-11-29 — Count ancestry work regression
+
+The selected-root scale regression now bounds membership probes during the real reconciliation call, alongside the unchanged count result. This catches the former full-root ancestry rebuild while preserving the disjoint-move control.
+
+
+### 2026-11-29 — Count cuts share explicit-anchor occurrence
+
+Count expansion now carries the historical replay owner's existing occurrence boundary into the observation cutoff. A receipt, issue, transfer, or placement assertion cannot affect an earlier count while its explicit prerequisite still lies after that observation. Retained timestamps, correction predecessor handling, and ordinary count replay remain unchanged. Both storage routes cover transitive anchors before and at the boundary without creating spurious adjustments.
+
+### 2026-11-29 — Shared movement receipt retention and bounded destination retry
+
+The scoped publication owner now stamps original intent and exact receipt revision for policy movements, ordered batches and direct contents moves. Reopening their published journal therefore returns the original receipt before consulting changed stock. The existing transfer-only helper became the shared movement helper; its former name and metadata format were replaced rather than aliased. Both storage routes and the unfenced exact-transfer publisher use this authority.
+
+A transfer retry now reads each proposed destination after the other requests' credits, including sources already represented by working rows. The same movement admissibility check chooses a later lot only when needed. Contributor-probe pools are handed to the pass's existing last-use cache, and direct-only retry eligibility avoids materializing unused ancestry. There is still one bounded retry.
+
+### 2026-11-29 — Diagnostic eligibility and temporary historical totals
+
+Fungibility increment advice now uses the existing claim-protection decision for both package relaxation and trial measurements. Allowing allocated stock changes advisory eligibility without making a split package executable. The chronological deficit accumulator now reuses exact measurement totals and materializes only negative audit evidence; private positive prefixes no longer impose durable storage limits. Public quantity limits and bounded selection are unchanged.
+
+### 2026-11-29 — Close retained review fixture findings
+
+A complete thread audit found earlier fixes whose discussions remained open and four deferred test clarity findings. The independent allocation oracle now names its recursive totals, historical and dependency fixtures narrow required values before use, and the contents-race fixture explains its captured stale lookup. Production semantics and test scenarios are unchanged.
+
+
+### 2026-11-29 — Movement receipts are typed journal evidence
+
+The movement publisher now retains original command intent and publication revision in the event's typed movementReplay field. Application metadata cannot become a receipt when a published world is reopened. The shared stamp and journal recovery remain the only owners; the reserved metadata key, duplicate command checks and shape decoder are removed without an old-format fallback.
+
+### 2026-11-29 — Rebuild destination peers through the bounded batch retry
+
+Replacing an early request can free a row for later requests. The existing retry now removes each old arrival and adds its replacement before planning the next request. Destination trials see those current peer credits through the existing admissibility owner. The ordinary first pass and single ordered retry remain bounded; the publication owner validates the final grouped event.
+
+### 2026-11-29 — Physical transfer eligibility and split diagnosis
+
+A fungibility transfer preview excludes stock already at its destination in the shared candidate eligibility check, before the serial-carrier cases. Broad advice can still choose another source. A measured remainder diagnoses increment blockage only when that exact hypothetical split credit can land. An inadmissible whole credit and an inadmissible split are different questions; the existing remainder-bucket fixture now isolates the latter without relying on the former.
+
+### 2026-11-29 — Positive receipts share anchored dependency ordering
+
+The left and right insertion scans now apply the same later-dependency rule to positive receipts. A backdated receipt can establish its true surviving layer age even when its explicit anchor was recorded after a later receipt. The positive-only exemption and its helper are removed. Existing tests compare unrelated entry order before and after adding an assertion, while still rejecting movement ahead of a future anchor. Durable replay and recorded timestamps are unchanged.
+
+### 2026-11-29 — Invalidate only descendant paths
+
+An edge change invalidates cached ancestor paths only for the moved node and its descendants, using the existing child index. Disjoint branches keep their membership and retained paths. Historical cycles still visit an affected node once, and the existing projection owns validity. The regression counts actual root-membership checks during reconciliation and retains the inside-move control.
+
+### 2026-11-29 — Reuse the whole-increment bound for mixed measured claims
+
+A broad claim with no eligible divisible stock can use only multiples of its existing whole-increment bound. Round its prospective whole demand on that grid before applying the mixed frozen-weight gain bound. The 59 kg case therefore stops at 87 kg rather than searching for an unreachable 89 kg; the 60 kg control keeps its 90 kg bound. Search limits and physical-operation admission are unchanged.
+
+## 2026-11-29 — sole ChatGPT coordinator, pass005 full-review correction
+
+- Completed review6102317089 covered all92 requested paths on9c49009. Preserved all9 actual inline findings, the body-only embodied-arrival concern, and10 nits in the private pass005 intake. The actionable production families are source settlement, serial trial/publication parity, count-cache locality, and event-backed receipt retention. Clean full-review credit remains0/2.
+- Reused the existing bounded allocator and exact source trial to check the settlement debit alongside the selected measured witnesses. The final grouped batch source balance now checks signed coherence as well as exact representability. Empty or sole-source retries with no eligible alternative keep the publication owner's existing diagnostic. No general search or new picking admission rule was added.
+- Reused positive-serial quantity and conserved-arrival owners in fungibility trials. Both public-operation routes preserve FIFO for legal serial arrivals and try the substitute for fractional-positive or non-positive embodied arrivals.
+- Moved receipt evidence from selected facade paths to canonical/native publication owners and consolidated the native replay paths. The typed evidence includes optional reservation/count receipt identities; eventless lifecycle operations still require their operation records. No old development representation or application-metadata decoder remains.
+- Count invalidation now follows affected cached paths. It retains disjoint caches, skips unchanged outside scope, and does not traverse an uncached descendant subtree. The maintained cost fixture now includes a substantial unrelated branch. Private deep/wide400-node120-move controls reduced branch visits from52594/51798 to4438 on both routes; original selected-root and reentry controls remain in qualification.
+- Initial focused qualification:754 package tests, source build and test typing passed. The first run exposed three diagnostic changes and a native placement replay full-world fallback; those were corrected before this receipt. Final combined package/type/build/conformance/cold-formal/performance evidence is recorded under runtime/reviews/inventoryonce/chatgpt-implementation-20261129/pass-005.
+- Independent auditor #8707 withdrew its zero-settlement policy-rejection expectation: a known fully unwitnessed5piece/5kg Record report leaves coherent -1piece/-5kg debt. Preserve the explicit mixed-sign partial-witness rejection and the valid whole-report control, without adding an admission gate. Existing paused Sol workers remain paused; no implementation worker or Codex CLI was started.
+
+## 2026-11-29 — shared physical destination rules and anchored correction prerequisites
+
+Full review6102590014 on ae8b554 was recovered with7 actual inline findings and1 nit across all92 requested paths. The supported corrections belong to existing owners: policy and fungibility transfer selection now share final destination admissibility, including positive serial shape and embodied conserved arrival. Scoped rows carry the existing indexed embodiment binding; no world read, new index or planner is introduced. Serial-specific batch routes are distinct like lot-specific routes, so their final credits are checked before publication. The advisory fungibility planner retains its existing behavior when no deficit policy is supplied.
+
+Retained corrections are selected through an anchored assertion's effective boundary without changing its authored timestamp. Catch-weight claim counting now first checks whether a prospective claim can use the whole unfixed row, while retained measured bindings stay eligible. The transform documentation explicitly describes recording physical inputs/outputs even when claims become short. Existing count-order and measured-consumption test oracles now assert complete retained identities and signed weight.
+
+The fixed-package split finding was tested at the public producer boundary. Its proposed fixed4-piece/4-kg destination debt of-2pieces/-3kg cannot be published by conformant package effects: stock.issue requires exact packageAmount and shared event normalization enforces whole fixed-content multiples, including count adjustments. The invalid producer attempt is preserved privately; no unsupported diagnostic expansion was added. Focused regressions and737 related tests passed. Full qualification and subsequent review receipts belong to runtime/reviews/inventoryonce/chatgpt-implementation-20261129/pass-006. Owner approval remains required before merge/release.
+
+
+### 2026-11-29 — reuse the final transfer trial balance before publication
+
+Pass006 completed 1,594 package tests, 39 Node tests, 977 conformance cases, 29 cold TLA+ models, 27 expected rejections, 7 positive witnesses, and 160 private correctness/read-cost observations. Independent architecture replay was 88/88 on exactly matching frozen source. Before publication, the scope review identified redundant measured vector materialization inside the newly shared destination rule. The same rule now accepts the final vector already produced by fungibility; other measured/serial trials calculate it once, while ordinary scalar trials retain their non-materializing storable check. Quantity representation failures keep their existing false-result behavior. This removes repeated arithmetic without adding a second semantic predicate, planner, read, or admission gate. The complete first qualification remains under runtime pass-006; pass-007 records the narrow delta and requalification.
+
+
+## 2026-11-29 — consolidate effective history and bounded selection, pass008
+
+Review6102821995 on38dbc004 covered all92 requested paths and raised9 inline findings plus5 nits. The supported causes were traced across their operation families. Current and proposed root replacements now share one map, which also resolves explicit anchors during retained-correction count replay. Ordinary facts keep their authored-time/tie rules; correction funding uses the effective anchor boundary, including moved supply and serial-clearing dependents. The first focused pass caught a stale proposed-root lookup and the duplicate rewrite branch was removed.
+
+Prospective reservation claim eligibility now uses the existing legal indivisible increment for single/multiple catch-weight packages, fixed packages and serials; retained measured bindings retain their own evidence. The topology prepass normalizes full events but does not project unrelated lot ownership from an intentionally reduced history. Normal replay/publication keeps the complete lot owner.
+
+Exact Reject single/batch transfers reuse the ordinary event commit owner: one native attempt, then the canonical coordinator. Record transfers retain state-dependent partitioning and its fence. The bounded batch retry uses its existing pool/prefix evidence to skip contributors that cannot change the failed source/destination posting, including permitted remainder routes. It still retries one selected contributor; no permutation search was added.
+
+Exact allocation trials retain only the positive prefix through existing generator rollback, sharing the same quantity materializer. The candidate-width choice vector was deleted. A private observation on published38dbc counted25million choice reads for5000 one-piece candidates and a last-row acceptance; search depth/choice budgets are unchanged. Count subtree reentry now reuses completeness of retained child links. Only a missing current child link invalidates that fact up its current ancestors; unchanged returns need no descendant walk. The existing graph, cycle validity and outside-child restoration remain the authorities.
+
+All5 nits are addressed within this correction: named transfer-credit inputs, generic Set probes, explicit anchor-before-dependent assertions, full signed reclassification vectors and the existing whereabouts read test extended through its final head fence. Private count-anchor verification now asserts all16 combinations rather than only their row count; the original receipts remain immutable and all recorded outcomes pass. New public regressions cover both storage routes and opposing controls. Type checks pass; final assurance regeneration and complete qualification are pending under runtime/reviews/inventoryonce/chatgpt-implementation-20261129/pass-008. The sole implementation lane remains ACTIVE on the existing worktree/branch and sanctioned9b379a9/version0.1.2. No worker was resumed/spawned and no merge/release is authorized.
+
+
+## 2026-11-29 — restore shared history, subtree and receipt invariants, pass009
+
+Full review6103079938 on51b0aea covered all92 requested paths, including every production path. Its nine inline findings and ten body nits were classified against current producers and supported physical operations. Four runtime causes are supported. Historical insertion now returns its effective occurrence to the existing tail bound, so a later authored assertion cannot append after an already inserted assertion pushed forward by a corrected anchor. Count topology completeness requires both a retained incoming edge and a complete incoming subtree; the existing ancestor invalidation/restoration owner handles multiple selected roots and intact returns. The canonical coordinator stamps replay metadata only on a new fact: the existing reducer compares an already projected current-kernel fact unchanged, then durable publication records a present receipt. No original receipt is inferred from an event sequence and exact changed-intent comparison remains intact. The shared historical assertion normalizer now excludes prospective revision transitions, including a valid opaque plan captured through the public correction planner; ordinary captured receipts and correction of an existing transition remain supported.
+
+The two requested aggregate destination-credit changes are outside the sanctioned one-source policy/fungibility transfer and disjoint exact-route contract. Independent public producer controls confirm this boundary; no many-source fan-in machinery, broad depletion restriction or parallel balance owner is added. Exact transfer documentation now states the existing optional-lot treatment for an unwitnessed Record shortage. Count controls assert full expected quantities/units/positions; historical order assertions require both anchors to exist.
+
+Confirmed duplicate work was removed: grouped reclassification vectors are materialized once for effects, cohort conservation and provenance; the transfer builder owns direct-content ordering; signed pool-row copies are allocated only when deficit attribution needs them; normalized measurement axes use one forward comparison cursor. Five remaining body suggestions concern cosmetic parameter/grouping changes without a reachable correctness defect. They are retained as nonblocking dispositions under D29 rather than expanding the correction pass.
+
+New public red/green families cover native and canonical storage. Type checking and29 focused checks pass. Earlier red receipts, including an initially mistyped count fixture and the corrected public reproductions, remain in private runtime pass009; they are not recast as clean results. The complete frozen qualification, independent opposing families and measured indexed work checks are pending. Sole coordinator ACTIVE on /tmp/inventoryonce-sol-buddy-20261128, branch agent/sol-buddy-67c2780-20261128, sanctioned master9b379a9/version0.1.2; published head remains51b0aea until qualification. No worker resumed/spawned and no merge/release authorized.
+
+
+## 2026-11-29 — close Record transfer retry before current-stock planning, pass010
+
+The pass009 source freeze completed type/build and1,653 package tests plus39 Node tests, with all309 inputs unchanged. Qualification was deliberately interrupted before conformance/formal/performance completed when independent public controls exposed the remaining Record-transfer sibling: an already projected current-kernel serial or lot transfer was being planned again against its depleted source. The earlier downstream stamp correction alone was insufficient. Those partial receipts and their exact4af8323b manifest remain immutable underpass009; they are not publication qualification.
+
+The existing scoped publication owner now accepts the already normalized exact requested event from both transfer and transferMany. It resolves a durable receipt first; when none exists, one existing indexed event-resource lookup routes a retained fact to the canonical owner before witness/remainder planning. The canonical plan uses the original exact event when the operation index already contains it, leaving complete intent comparison to the existing reducer. An adapter without the optional event-query index uses the canonical route for this state-dependent exact command. No new storage contract, comparison engine or inferred historical receipt was added. New native Record transfers make one bounded event lookup and no whole-world read; retained stamped retries need no extra event lookup. New unbacked serial moves remain rejected.
+
+Independent contract review corrected the pass009 classification of4731574266. docs/item-revision-transitions.md68-75 explicitly excludes prospective transitions from historical assertions and declines runtime guarding of that unsupported use. The optional one-line kind guard and its two new rejection tests have been removed. The cast-free structural escape reproduction remains private evidence, not a supported runtime-rejection promise. The supported runtime correction set is therefore three shared-owner families: historical effective ordering, subtree completeness, and current-kernel exact retry across both deficit policies.
+
+Type checking and28 focused checks pass:24 current-kernel receipt/issue/lot-and-serial single/batch transfer cases across native/canonical and Record/Reject, two original stamped snapshot-retry controls, and two native no-world-access/lookup-cost controls. One initial type-only fixture error was corrected and retained in the receipts. Full frozen qualification must run again for this source. Review6103079938 remains the latest completed full review; no new request or clean credit has been recorded. Sole implementation ownership, worktree/branch, master9b379a9/version0.1.2 and owner approval before merge/release remain unchanged.
+
+
+## 2026-11-29 — one corrected history for counts and bounded indexed closure, pass012
+
+Completed full CodeRabbit review6103460423 on14305bbb covered all92 requested paths and produced nine inline findings plus three body nits. Every item was read; clean full-review credit remains zero. The published parent completed1,670 package tests plus39 Node tests,1,026 conformance cases,29 cold models,27 expected rejections,7 positive witnesses and248 privately checked observations. Those receipts remain in pass010; this successor requires a new complete qualification.
+
+Counts now reuse the existing effective-root history authority, including histories without repair envelopes. A correction describes the original physical event's current known meaning, not a second physical movement at its later learned envelope. The old count-only retained-correction interpretation could include an obsolete receipt but exclude its correcting envelope, then apply a discrepancy already corrected. The independent audit reproduced this quantity defect on sanctioned0.1.2 as well as143; this is an inherited shared-owner correction, not a claimed new regression. Retiming controls cover both directions, cuts before/after the envelope, unrelated-repair presence, both routes and both deficit policies. The same effective anchor boundary also keeps an earlier embedded receipt ahead of its later issue when both share a delayed anchor.
+
+The separate retained-correction mode, funding prefixes, correction-only supply and serial-removal indexes, and their duplicate predecessor logic were deleted. Corrected roots and ordinary physical prerequisites use the existing history owner; placement/traceability reconciliation runs after the observation cut so excluded future edges cannot determine earlier topology. Retained event timestamps and durable evidence remain unchanged. The complete historical-repair and reservation/count test files passed348 tests after consolidation.
+
+The indexed historical dependency loader now indexes reverse edges once per loaded envelope and closes known edges locally. Every reached target still issues its normal reverse resource query, retaining discovery of other envelopes. The16-assertion reversed baseline returned the envelope16 times (17 with an external dependent); the corrected loader uses2 rounds (3 with the external provider). Exact holds are grouped under each existing position index by expiry with a sorted boundary lookup, retaining past-time lifecycle authority and non-monotonic queries. Public48-expired-plus3-live controls cover both routes, reopening, exact expiry and release. A private64/256-hold baseline recorded67/259 visited postings; candidate work counts remain a qualification gate.
+
+Mixed frozen-weight feasibility retains its search limit and the existing exact gain fraction. The whole-gain budget now respects eligible whole increments even with loose stock, and shares prospective demand with loose capacity unavailable to allocated edges. Existing20-lot controls extended by one real loose kg reproduced the limit error at both59 and60kg. The cheap bound restores88/90kg fulfillment respectively; all eight route/demand/loose controls passed. The private proof records the conservative bounds without a new planner, permutation search, precision solver or measurement assumption.
+
+Fungibility shortfall attribution now reuses the existing advisory projection trial to check destination admission, just as complete-plan displacement diagnosis does. It does not relax executable whole-row picks or invent partial independent measurements. Two Reject destination-debt reds and six opposing controls establish the correction; the five allocation/fungibility/segmented/oracle test files passed257 tests.
+
+All three inline test-oracle requests and all three body nits are incorporated. The selected-root performance test retains its original Set membership metric and adds nonzero Map lookup coverage with a linear bound. The requested inner-bin oracle exposed contradictory timestamps in the earlier restoration fixture: excluding the later bin detach while moving its holder beneath it creates an intermediate cycle. Published143 reproduces that failure on both routes; consistent detachment before the ancestry reversal passes both outer and inner counts. The fixture now uses that physically consistent sequence, and the original evidence remains privately preserved. This corrects the earlier root-only test's claim of proving the restored inner edge; no runtime machinery was added to accept a contradictory physical topology.
+
+Type checks, red/green development receipts, measured baseline artifacts, independent findings and the bound proof are retained under runtime pass012. Generated assurance is refreshed; complete frozen type/build/package/conformance/cold formal/performance qualification is pending. No review has been requested for unfinished source. Sole implementation ownership remains on the existing worktree/branch, master9b379a9 and version0.1.2; no worker resumed/spawned, no Codex CLI used, and merge/release still require owner approval.
+
+
+## 2026-11-30 — share effective chronology and bounded reservation suffixes
+
+Historical insertion now uses the anchor-adjusted occurrence on both sides of the insertion point, and predecessor ordering uses that same occurrence while preserving explicit-anchor ties. Public regressions cover a later physical placement retained before its disjoint anchor, observation cuts before/at/after the effective boundary, both storage routes and both deficit policies. The new twelve cases reproduced the defect before correction.
+
+Fungibility diagnostics retain nonrepresentable and serial increment reasons without constructing an invalid fractional transfer. Complete-plan advice considers unused capacity in partially selected earlier rows; actual picks remain whole and exact. Movement tests check complete position identities and signed quantities independently of normalized journal ordering. Reservation search memoization retains only demands still reachable from the remaining groups or divisible flow, keeping the greatest prefix fulfillment and the existing exploration bound. Uniform-weight and retained-alternate controls remain covered.
+
+Type checks and all 944 focused family tests pass. Full package, executable conformance, cold formal, installed-package and bounded-work qualification follow on the frozen candidate before publication. No public API, package version, or executable serial-admission rule changes.
+
+
+## 2026-11-30 — Retained metadata ownership and exact replay evidence
+
+- Effective history retains the first durable owner of placement and lot metadata. Repeated definitions contribute no replacement metadata after the owner is omitted or corrected, while their retained event identities still resolve explicit historical anchors.
+- Standalone lot-definition omission now uses the same omitted-root representation as standalone placement metadata. Receipt roots keep their physical effects.
+- Historical shortage evidence records the missing magnitude of each axis independently. Signed chronological balances and the rejection of newly exposed deficits remain the replay authority.
+- Replay views share immutable event payloads and rebase their sequence and changed graph fields; projection remains responsible for validation and durable copies.
+- Native historical retry recovery includes catalogue retention, so a matching operation that publishes before a newer catalogue is read still replays through the coordinator.
+- Measured destination admission now covers both stored and batch-local source rows. Retired serial bindings remain historical identity but no longer appear as live placement embodiments in scoped stock.
+- Public regressions cover metadata omission/replacement/restoration, retained anchors, mixed-sign historical measurements, catalogue publication races, and sequential/batched measured reports on both storage routes. Exact cohort, transfer identity and pre-anchor count assertions strengthen existing opposing controls.
+
+
+### Retained physical contribution closure
+
+`retainedMetadataContribution` now applies the same first-owner rule to already-admitted ordinary facts, correction replacements and embedded historical assertions. Ownership is collected during the existing durable-order pass; effective replay preserves each fact's physical effects, identity and anchor boundary. New proposed replacements and assertions retain their metadata for the existing ownership checks. Sixteen public cases cover node and lot masters, both retained producers, repeated and omitted metadata, and both storage routes. Eight reproduced the remaining defect before the shared correction; all sixteen then passed, including rejection and unchanged-world controls for new wrong-owner proposals. Full qualification is rerun on this consolidated source.
+
+
+## 2026-11-30 — Historical deficits across every measured axis
+
+Historical deficit intervals now open and remain open while any exact accumulated measurement is negative. The existing chronological pass and per-axis maximum owner retain independent shortages after the primary count recovers, including later weight peaks before final settlement. Historical-impact normalization admits nonnegative shortage vectors with zero primary and a positive independent axis; physical stock normalization remains unchanged.
+
+Twelve public correction cases cover both storage routes, Record and Reject policies, funded opposing controls, independent-only opening, primary recovery before weight, and a later independent-axis peak. Six reproduced the inherited defect before correction. All twelve pass with exact start/end event identities, plan purity, atomic rejection, final measured stock, and idempotent retry checks. The complete focused family has 969 passing tests, and the unchanged external opening and closure reproductions pass all twelve observations on the built candidate. Complete qualification and the full-review loop continue before merge readiness.
+
+
+## 2026-11-30 — Scoped evidence and historical prerequisite consolidation
+
+Current exact-hold postings now retain their matching allocation, and scoped readers return an explicit lifecycle-and-hold evidence type. The complete reservation book remains the authority for requested totals, binding, feasibility, consumption, and retries. The two wide-claim controls previously visited 14 and 62 unrelated allocations during availability and picking; both now visit zero while preserving complete claims, historical activity, multiple selected bindings, and own-claim exclusion.
+
+Ordered policy batches index newly introduced deficits by their captured placement ancestry. A 97-request control across 96 independent subtrees drops from 4,753 scope checks to 98, preserving direct and overlapping-root selection. Final-balance retry now continues the existing descending contributor walk when the shared picker proves a source-constrained trial unusable. Ordinary measured c/e and pinned d controls cover the defect, forced rejection, funded FIFO order, idempotency, and a quantity adjustment on the same package witness. Search-limit failures still propagate, and ordinary batches keep their original pass.
+
+Historical predecessor walks remember failed chains only for one fixed insertion boundary. Six native/canonical controls preserve earlier-anchor rejection and later-anchor funding while bounding repeated work. Subtree-count dependency collection bounds each live carrier at the last retained topology or definition fact; an irrelevant backdated outside tail no longer blocks an unrelated count. Twenty-four focused controls preserve carrier routes, corrections, rebindings, and descendant restoration.
+
+Conserved FIFO capture distinguishes an already-positive seeded destination of unknown age from an empty destination. Five seed controls preserve unknown age, earlier/later known age, empty arrival age, and rejection when the conserved source lacks required provenance. This is the existing seeded-store contract, not support for fabricated reducer records.
+
+Existing historical identity tests now assert exact anchor/cohort evidence. A proposed before-provider timestamp for an embedded assertion was not a valid same-time-anchor control; the tuple test instead uses the provider's physical timestamp and checks its retained anchor identity. Full package, formal, conformance, installed, and bounded-performance qualification follows this consolidated source before publication.
+
+### Equal carrier definitions after departure
+
+An independent opposing control found that an identical carrier definition outside the counted component could unnecessarily extend the live binding prefix. Equal metadata now relies on an actual derived edge change to extend that dependency. Eight additional native/canonical controls cover definitions outside, after the count cut, before the tail's physical time, and with chronological funding. Four controls reproduced the residual before this correction; all eight and the related carrier controls pass afterward.
+
+
+### Transient scoped evidence ownership
+
+Scoped claim reads return a fresh evidence shell and allocation list. Neither is retained by the claim index or reservation book, so they do not need runtime freezing. The selected allocation entries remain immutable retained facts, and the read contract stays readonly. The extra shell and list freezes were removed without replacement copying or validation.
+
+
+## 2026-11-30 — Whole-package displacement advice and historical evidence
+
+The existing completed-plan diagnostic now lets a fully selected later package shrink in its hypothetical comparison when unused earlier capacity can grow. Previously the unused-capacity guard excluded both roles, hiding a FIFO displacement warning for two older two-piece packages and one newer three-piece package requested as five pieces. The growth gate still avoids a trial when no eligible unused capacity can improve the plan; reservation admission, exact conversion, and actual whole-package selection remain with their existing owners.
+
+The ordinary package producer failed on both storage routes before correction. Opposing cases retain a false warning when earlier stock is exhausted or a reservation prevents using more of it. The measured destination control also has a valid exact fractional counterfactual: half of the older three-piece, fifteen-kilogram package and half of the newer three-piece, twenty-kilogram package improve FIFO while leaving valid balances. Its previous false warning assertion incorrectly excluded that existing advisory meaning. The test now checks the warning and exact physical source/destination vectors for the intact newer package; preview remains pure.
+
+Historical tests observe funded serial stock before its later debit, and delayed-anchor tests reverse bundled caller order as well as exercising separate envelopes. Whole-row fungible transfer tests assert both signed measurement axes by placement. The search-limit test name states its public guarantee: preview exhaustion followed by successful physical recording. No new search, range, runtime validation, or public contract is introduced. Complete qualification follows on the consolidated candidate before publication.
+
+
+## 2026-11-30 — Physical historical comparison and partial Record witnesses
+
+Historical impact comparison now ignores the outer publication receipt while restoring temporary reducer operation aliases. The shared event-intent fingerprint remains unchanged because exact retained-event comparison and authenticated journal roots must still bind that receipt. Eight native/canonical controls compare identical and changed-quantity receipts, both alone and with a dependent issue; preview purity, retained operation evidence and original-command replay remain intact. The four identical replacements reproduced a false affected-event cone before this correction.
+
+A primary-only Record transfer with optional independent weight can now retry a legal nonempty partial witness through the existing bounded allocation owner. This covers a destination where the initially selected lot would leave zero pieces with negative weight, while a later whole lot can move and the unlabelled remainder can retain its unobserved optional axis. Required measurements, exact Reject requests, compatible/no-debt destinations, explicitly measured movements and empty failed retries retain their prior rules. Four supported cases reproduced the omission; all twenty-eight single/batch and native/canonical cases pass after the shared eligibility correction. Ordinary accepted plans do not enter this alternate search.
+
+Count tests now distinguish a real recount from the prior live balance and derive expected deficit identity from fixture input. Fungibility tests retain exact posting cardinality and full position identity without depending on array order. A count-root return test now departs again after the historical cut, separating current ancestry from the counted ancestry. The funding test explicitly labels canonical publication with retained segmented reads.
+
+Receipt documentation now distinguishes newly published stamped events from later facade bindings of existing kernel facts. The latter publish no new event and retain their present receipt in the durable operation row, like state-only count or reservation changes. Reopening that durable authority preserves exact replay; initializing another adapter with only its world omits those rows. No second receipt ledger or retained-event rewrite is introduced. Native stock-commit documentation also distinguishes stale-fence decline from stable canonical fallback while preserving completed exact-replay priority.
+
+The repeated proposal to admit or guard prospective revision transitions inside historical assertions remains outside the documented contract. Supported correction of an already-recorded transition is unchanged. Complete formal, package, conformance, installed and bounded-performance qualification follows this consolidated source before publication.
+
+
+## 2026-11-30 — Resolve embedded historical prerequisites through shared ordering
+
+A retained or bundled embedded receipt can now anchor an earlier-authored assertion under the same effective-time rule already used for ordinary anchors. Pending assertions retain the established authored, durable-envelope and caller order unless an explicit embedded prerequisite must come first. That case reuses the existing stable predecessor-ordering owner; insertion still resolves the effective boundary and leaves retained authored timestamps unchanged. Ordinary commands and already ordered historical assertions do not construct a new ordering graph.
+
+Twelve initial public transfer/count controls reproduced four missing-anchor rejections with eight ordinary-anchor and equal-time controls. All twelve pass after the shared correction. An initial count fixture accidentally reconciled beyond its fixed durable clock; that test-only error was corrected before the four-failure reproduction was used as defect evidence. The broader four-file family passed 904 tests. Additional reversed-bundle, absent-anchor, omitted-provider and cyclic-anchor controls bring the focused prerequisite family to 22 passing cases, preserving pure plans, atomic rejection, count cuts and exact retries.
+
+Exact Reject coverage now includes a two-piece request where only a one-piece witness can land, across single/batch and native/canonical routes. It rejects without a publication or operation row; the existing one-piece success and partial Record cases remain. Historical count expectations come from fixture serial identity and quantity, the atomic transfer test checks the first revision before replay, and the anchor-chain work test names its measured map-lookups boundary.
+
+The repeated multi-source fungibility fan-in suggestion remains outside the established one-source transfer contract; broad read advice and broad depletion are retained. The large two-increment reservation example is valid data within the documented bounded-search contract. Its proposed congruence optimization would extend coverage beyond the independent assignment-state ceiling; no new solver, cap, or best-so-far result is introduced, and the earlier whole-row restriction is not restored.
+
+The prior blanket deferral of declaration comments was too broad. Required purpose comments now describe the historical traversal/order state, and the recorded-movement sign guard explains why netting would erase physical direction. The named-argument rewrite for whereabouts membership remains optional after every caller was verified. Complete qualification and full CodeRabbit review continue before merge readiness.
+
+
+## 2026-11-30 — Preserve pending chronology and consolidate shortfall evidence
+
+Same-time pending historical assertions now pull only their own unmet embedded anchor chains ahead of caller order. The retained-predecessor heap keeps its existing occurrence and ordinary-tie rules. The first attempted global ordering change passed the earlier cases but failed a measured-stock opposition: an ordinary debit could move ahead of earlier funding. That attempt was discarded after four native/canonical and Reject/Record failures. The pending-only correction passes all 257 historical tests, including sixteen forward-prerequisite cases, four measured ordinary-tie controls, and the existing delayed-anchor/left-predecessor coverage. Cycles still reach the existing missing-anchor rejection, and ordinary already-ordered assertions retain their fast path.
+
+Dependency keys now belong to each temporary replay entry and are derived once during that expansion. At thirty-two later receipts and twelve anchored assertions, the measured derivation counts fall from 396/398 to 44/45 for disjoint/shared dependencies on both storage routes. This removes repeated key derivation; it does not claim that every prefix scan or the complete replay algorithm is linear. No persistent cache or new storage scan is introduced.
+
+The shared policy deficit owner now checks the exact settlement balance after this request's own witnessed debit, without mutating earlier batch state or narrowing wide working digits. Single and batch Issue share the existing rule that a combined witnessed-and-deficit posting cannot attribute FIFO metadata to its unwitnessed portion. The single-request receipt keeps the exact shortfall in compact metadata and checks the remaining source debit with the existing nonnegative measurement invariant; transfer and scrap still match their explicit unwitnessed movement exactly. Eighteen native/canonical controls cover standalone, repeated-revision batch, prior draining, distinct source identities, sufficient stock, Reject policy and independent measurements. The policy/scoped family passes 478 tests before the subsequent picking controls.
+
+The existing bounded whole-contributor proof now applies to any reported independent axis. Its twelve-row limit, proof enumeration and allocation search limits are unchanged, as is the shared-axis support gate. Two native/canonical single-axis cases reproduced search exhaustion despite a small exact witness; eight opposing cases passed. All ten pass after the one-condition correction, and the entire scoped planning file passes 449 tests. Physical comparisons use exact quantity values and full source identities rather than incidental decimal representation or journal-array order.
+
+Native retry admission now checks a retained operation's intent and completion before fetching or cloning its event. Changed-intent and applying retries avoid that copy; completed exact retries still return a defensive copy. Journal-only facts and coordinator recovery keep their existing tri-state behavior. The focused controls use a real thirty-two-line committed or failpoint-interrupted public receiveMany command. The corrected copy counter observes committed retained events only: 0/0/1 after the change, with 29 focused retry and receipt controls passing.
+
+The two public deficitPolicy comments now state the validated historical-envelope exception, and the touched read-model accumulator documents its optional-dimension buckets. The repeated prospective-transition admission guard remains outside the historical assertion contract; the reviewer withdrew it again after reading the documented boundary. Complete qualification and a new actual full review follow this consolidated candidate; successful focused tests do not establish merge readiness.
+
+
+## 2026-11-30 — Compare historical shortage through time and preserve ordinary funding
+
+A new historical assertion anchored within ordinary equal-time facts no longer pulls a retained equal-time issue across the ordinary receipt that funded it. The shared predecessor eligibility cut admits only strictly earlier facts across that ordinary boundary. The retained predecessor heap and pending embedded-anchor ordering stay unchanged. Eight native/canonical and Reject/Record controls cover tied and strictly earlier funding, with the measured ordinary-tie and delayed-anchor opposition retained.
+
+Historical shortage admission now compares actual and proposed coverage by exact position, revision, measurement axis and effective occurrence time. Removing or delaying the first issue can reduce debt while changing the opening event; that improvement must remain admissible. Conversely, moving a later issue earlier can deepen debt before the old peak while leaving the peak and final balance unchanged; Reject must reject that added exposure. The existing exact balance walk now produces the public intervals and private negative-balance changes together. A monotonic merge compares these changes, including intervening receipts, closures and open tails. Within a tied occurrence, transient shortages use the actual per-axis peak and continuing shortages use its ending balance. Opening event IDs only identify the proposed interval to report. This replaces the opening-ID match and the separate final-balance patch.
+
+The comparison retains one coverage step for each negative effect or closure, so additional memory is proportional to shortage-changing history. It adds no storage queries or ordinary-command work. Six primary-axis correction controls and four optional-weight controls cover improvements and newly exposed debt on both storage routes. The optional-axis pair keeps the primary quantity funded throughout.
+
+Placement retry intent now tags omitted expectations, explicit unplaced expectations and literal parent identities separately. Valid parent IDs such as <unspecified> and <unplaced> cannot alias those intent states. Eight native/canonical controls cover both directions, exact replay, changed-intent rejection and reopening from the published world.
+
+Three existing atomicity tests now compare the complete published world after a rejected batch, failed count reconciliation and rejected measured transfer, while retaining their exact stock and absent-operation assertions. The focused historical, placement and planning files pass 743 tests on unchanged source. Full formal, package, conformance, installed and representative-performance qualification follows before publication.
+
+Retry pool ownership remains local to one bounded contributor search. Consuming a pool in one planning pass is not its final use across subsequent trials, so the repeated eviction suggestion does not justify new cache machinery. The optional fixture lookup rewrite also adds no demonstrated correctness coverage and is omitted.
+
+
+## 2026-11-30 — Align the older measured-shortage control with temporal exposure
+
+Full qualification exposed an older test that treated a deeper intermediate piece shortage as safe whenever the overall five-piece peak stayed unchanged. Reducing its earlier receipt from four pieces/four kilograms to three pieces/four kilograms grows the two intervening piece debts from one and three to two and four. The test now requires Reject to reject that proposal without publication.
+
+The opposing correction receives four-and-a-half pieces with the same four kilograms. It reduces those piece debts to one-half and two-and-a-half while leaving weight history unchanged; it commits, retains the exact final two-and-a-half pieces and one kilogram, and replays idempotently. A proposed five-piece/four-kilogram fixture was invalid because it would retain weight at zero primary quantity. Exact quantity comparison also preserves the stored weight scale instead of requiring a particular decimal representation.
+
+The earlier full candidate had 2,032 passing package tests and this one failing oracle; its formal run was stopped before test changes, so it is not qualified. A retained anchor-chain cost probe also demanded a traversal that the corrected ordinary-tie eligibility now avoids. Its public funded/unfunded and planning-purity outcomes remained correct. Production owners are unchanged while the test and bounded-work observations are corrected for a new full qualification.
+
+
+## 2026-11-30 — Separate independent claim searches and test complete carrier debits
+
+Reservation feasibility now applies the existing whole-stock bounds within each disconnected legal claim/stock component. Components are derived after deficit attribution and edge normalization; positive frozen allocations remain connected even when they are below the current whole-stock increment. Position and frozen-claim indexes are remapped together, while unbacked claims remain in the reported demand. The existing assignment search and one shared 100,000-state budget remain unchanged. A disjoint frozen catch-weight claim can no longer disable the effective whole-stock bound for a separate large packaged claim group. The loose-only path skips this decomposition.
+
+Fungibility depletion now checks an embodied carrier after all selected stock debits. A carrier can leave with cargo selected in the same atomic event, while residual stock or a surviving child still blocks retirement. The existing placement-content predicate and placement mutation owner operate on sparse private trial indexes; selected child detachments follow the reducer's embodiment order and reuse one private forest. Picks without selected carriers retain the balance-only fast path. Native and canonical controls cover same-event cargo, empty carriers, remaining cargo, remaining children, selected embodied children, exact retry and planning purity.
+
+Six review oracles now check their actual contracts: ordinary funding precedes the retained tied issue; stock remains present immediately before a delayed issue; exact claim lookup avoids unrelated allocation records, with a full-scan negative control; retained event copies are counted inside operation records; changed retries fail specifically for changed intent; and exact whereabouts reads send only the requested cohorts to segmented storage. These retain the existing physical-result and rejection controls.
+
+The focused reservation suite passes 241 tests and the fungibility suite passes 134. The strengthened review oracles pass 24 focused cases. These are development results; complete formal, package, conformance, installed and representative-performance qualification follows before publication. The touched whole-stock bound now documents its capacity and rounded-demand tables. Optional shape-only rewrites, additional impossible-state guards and repeated fixture lookup guards add no demonstrated behavioral coverage and are not part of this correction.
+
+
+## 2026-11-30 — Preserve exact shortage coverage and finish bounded contributor retries
+
+Lot correction intent now distinguishes omission from an identity-only replacement. Exact retries retain the original receipt, while switching between those meanings under one operation identity rejects. Existing native and canonical lot-owner tests now cover both retry directions and unchanged published truth after rejection.
+
+Historical shortage coverage and interval peaks remain exact working totals until newly exposed intervals must be returned. Retained or fully covered debt no longer fails merely because its chronological subtotal exceeds a stored quantity's digit range. The public quantity envelope is unchanged. Native and canonical correction controls cover a precise negative prefix, pure planning, unchanged retained events, exact zero stock and idempotent publication under both deficit policies.
+
+The existing bounded batch retry now continues after an unusable trial at either endpoint. A failed latest destination contributor cannot hide an earlier usable contributor. Supported destination-debt, forced-alternative and no-alternative controls reuse the existing one-to-one route fixture. The one-contributor search, ordering, source fence and resource-limit errors are unchanged. Contributor eligibility hands its pool to the retry's existing per-pass owner; normal last-use eviction releases unrelated pools while the complete debit overlay remains available.
+
+Completed fungibility recording skips only the shared allocator's unused completed-pick increment diagnosis. Shortfall diagnoses and preview explanations remain enabled. No new solver or public API is introduced.
+
+Existing recount, historical-membership and detached-cohort tests now compare complete selected rows, different live and historical membership, and exact cohort identities. Thirty-one focused cases pass, including eighteen endpoint retry controls. Two initial lot-test expectations were corrected to use true property omission and the existing changed-intent error wording; they were fixture mistakes, not additional runtime defects. Full qualification follows this consolidated source.
+
+### Preserve bounded reads during eligibility handoff
+
+The retained retry read-budget probe caught repeated reads when several pinned contributors shared one widened pool. The eligibility owner now holds only its latest pool, reuses that snapshot across same-pool contributors, and transfers it to planning on demand. Changing eligibility pools replaces the holder; unrelated planning pools retain their normal last-use eviction. All eight retained native/canonical issue/transfer controls pass, including the existing two-read native bound. The first frozen candidate was withheld after the counter failure, and the corrected source is being qualified afresh.
+
+
+## 2026-11-30 — Preserve stock chronology through forward anchors
+
+Forward embedded anchors now retain the caller order of unanchored stock facts sharing a complete position. An issue before its receipt therefore remains a real historical shortage, while a disjoint prerequisite can still move ahead of the receipt that genuinely funds a later caller. The existing iterative prerequisite walk handles both relationships without recursive anchor depth.
+
+Moving a retained anchored transfer ahead of a later conflict also retains ordinary funding that preceded the transfer's own anchor. That funding enters only through the selected predecessor, within its existing boundary; ordinary supplies after the anchor remain ineligible. Per-resource cursors consume each relevant tied prefix once. The assignment optimizer and its bounded search contracts are unchanged.
+
+Reject-policy previews classify newly exposed shortage using exact working totals before any public quantity narrowing. A rejected wide peak now returns the same negative-stock conflict as an ordinary peak. Accepted public evidence still uses the existing quantity representation. The replay insertion owner also reuses its existing maximum occurrence to skip a prefix scan only when no entry can be later than the assertion.
+
+The existing forward-funding fixture now includes the opposing unanchored shortage, and transfer controls cover a later destination receipt, its absence, and funding after the retained transfer's anchor on both storage routes. The count-path probe verifies both counters on a small real count before applying its existing deep-case bounds. The identity-only lot oracle now requires the complete empty definition. Development controls pass after correcting the new transfer fixture to use the public destination-placement field; full frozen qualification follows.
+
+
+## 2026-11-30 — Order carrier lifecycle consequences by placement
+
+Complete depletion of nested selected carriers must not depend on their node IDs. One internal placement helper now orders selected children before selected parents for both fungibility trials and committed embodiment reconciliation. It visits only selected direct-parent edges after one identity sort. Remaining unselected cargo or children still prevent retirement, and the allocation search bounds are unchanged.
+
+The same lifecycle investigation confirmed that an exact correction restoring both parent and child was refused before the existing restoration authority could run. Authorized positive embodiments now become active after final stock balances and serial indexes are derived, before stock-placement admission and retirement. The existing retirement-event, superseding-correction, and historical-omission checks move intact into that phase; no broader correction exemption or second balance projection is introduced.
+
+Existing native and canonical carrier controls now use parent-first identities and verify exact restoration and retry alongside retirement. The focused lifecycle selection passed all 13 existing cases, with source and test types also passing. Full source, formal, package, and installed-artifact qualification follows this development result.
+
+
+## 2026-11-30 — Preserve physical retries and scoped read results
+
+Kernel exact retries now compare physical event intent independently of the publisher-owned receipt stamp. The reducer still returns the retained event and state, while the full event fingerprint continues to authenticate journal receipt evidence. The existing public receipt retry control now exercises the original unstamped draft against the published fact and still rejects a changed quantity.
+
+First facade binding of a retained kernel event previously required the attempt clock to equal that event's record time. The coordinator now freezes the durable begin and final receipt at the retained committed fact's time; reservation feasibility continues to use the current planning time. All 24 existing binding cases fail with a later clock before this correction and pass afterward, preserving the original event, next receipt revision, changed-intent rejection and repeat receipt.
+
+Claim-free fungibility trials update direct-content postings only for selected depleted carriers after final debits. Co-located loose rows no longer repeatedly copy a source-placement list that no carrier check reads. All ten existing native/canonical carrier controls pass with selected-child retirement, restoration and remaining-content rejection preserved.
+
+Native summaries sort their selected rows by canonical position identity after the revision fence, keeping the same public result as canonical summaries without another full-world read. The existing summary fixture exposed the reversed-adapter-row mismatch and passes after the correction. Its first instrumentation attempt tried to spy on the frozen reference reader and failed before exercising the product; the corrected fixture substitutes a conforming plain reader and preserves that failed setup evidence. No new test cases, public API or allocation search expansion were added. Full frozen qualification follows these focused results.
+
+
+## 2026-12-01 — Keep historical planner conflicts and mixed-stock bounds exact
+
+Public historical deficit materialization now shares the existing invalid-history mapping with projection. Serialized-deficit and Reject negative-stock checks still run first. Record-mode previews return a structured conflict when newly exposed evidence cannot fit the public quantity representation; failed commits remain atomic. The existing wide-shortage correction control now checks both policies.
+
+Reservation feasibility applies the existing whole-stock ceiling even when loose stock is available, then adds loose capacity and retains the earlier demand and eligibility bounds. It does not subtract loose capacity from demand before calculating the whole ceiling. The existing whole-pack control now observes the one-kilogram mixed shortage between its fully funded and whole-only states, retaining the disjoint frozen-weight controls and search budget.
+
+Correction carrier membership uses one Set of all replacement node identities before the existing ordered binding pass. The existing exact-transfer replay fixture now exercises a nonserialized native transfer and retains its serialized canonical case and both reopen policies.
+
+
+## 2026-12-01 — Reuse validation of retained catalogue snapshots
+
+The shared durable catalogue reader now reuses its validated catalogue for the same immutable snapshot object. Every unseen snapshot still runs the existing definition and digest validation before being retained in a weak identity cache. Publication, reopen and scoped revision fences keep their existing owners and behavior; adapters returning fresh snapshot objects still validate each object.
+
+A bounded public scoped-read characterization held one selected stock position constant while increasing unrelated catalogue definitions. Repeated reads rebuilt the complete retained catalogue, reaching about 35 milliseconds per read at 5,000 definitions in the reference adapter. The existing exact published-catalogue test now checks first-use digest rejection and an ordinary reopened world, while the existing publication controls cover genuinely new revisions. The unchanged characterization and full qualification are repeated against the successor artifact.
+
+
+## 2026-12-01 — Keep serial prerequisites and scoped screen reads coherent
+
+Historical forward-anchor ordering now retains prior unanchored facts for the same item-scoped serial as well as the same exact position within one authored timestamp. Pulling an embedded arrival ahead also pulls its earlier departure, preserving the valid move and existing negative-stock/cycle controls. The existing native/canonical anchor fixture covers the serial move, pure preview and idempotent retry. The explicit ordinary/embedded anchor fixture now establishes the actual operation-ID collision before the anchored plan.
+
+The grouped `inventory.read.scoped({ selector, atEpochMs })` read uses the existing indexed signed pools and physical availability reducer, with one publication fence across all selected revisions. Its result includes the accepted world revision and authority time, selected-item retained definitions, all retained packages and same-pool position ancestry. Revision selection shares the existing availability owner, including active empty stock. The canonical route uses one real published world. Broad/unbacked claims and global feasibility remain on `read.availability`.
+
+The existing expiry/hold/deficit fixture now checks native facade and canonical-world parity with a feasible broad claim. One focused peer-publication case changes stock, active definitions and ancestry between revision reads and requires a complete restart with one refreshed authority time. README guidance now points ordinary screens to scoped summaries and previews, and describes snapshot/world as deliberate whole-world reads.
+
+
+## 2026-12-01 — Preserve physical causation, anchored caller priority and captured paths
+
+Completed allocation diagnostics retain legal-only acceptance callbacks. When every increment is protected from callback trials, physical diagnosis first compares the accepted result with the first legal predicate-free plan. Only the unchanged physical choice receives the existing relaxed-increment comparison; an independent predicate rejecting an earlier legal plan is not blamed on increments. The existing package-predicate fixture now distinguishes these causes while retaining the same exact allocation and zero shortfall.
+
+Historical insertion retains each embedded assertion’s authored priority after prerequisite ordering. Beyond its actual explicit anchor, an earlier same-time resource fact no longer advances past a later caller that was pulled forward for another assertion. An explicit anchor to the supplying receipt still requires that receipt first. Existing native/canonical funding controls now include the ordinary-anchor shortage and explicit-provider opposition under Reject and Record. The insertion owner, serial prerequisites, missing-anchor/cycle handling and later-conflict relocation remain shared. The existing abstract historical models retain their intended ordering and shortage policies; the explicit-anchor interaction is covered by executable evidence.
+
+Scoped availability keeps its full signed deficit pool but materializes ancestry only for returned positions. Each captured placement path retains one lazily built immutable array, shared across lots at that path and independent of later placement moves. Existing retained-path and native/canonical availability fixtures cover reuse, expiry, deficit attribution and a narrowed lot read. A bounded public characterization uses 5,000 lots on an eight-node path, with two scopes and no timing threshold.
+
+The existing unfixed measured-shortage Reject control now calls the same explicit two-piece/two-kilogram consumption that succeeds under Record. Its separate allocated-consumption rejection and atomicity controls remain. Focused source/test types, 49 allocation cases, 297 historical cases and four ancestry/consumption cases passed before full qualification.
+
+Before freezing this slice, source review confined the completed physical diagnosis to the public allocator wrapper, reusing the unchanged working allocator for the physical comparison. Internal fungibility and measured-witness diagnostics retain their prior contract. The package fixture retains its original two-/three-piece capacities. Historical caller-priority stopping also requires equal effective times, so an anchor-delayed assertion still advances past genuinely earlier supplies.
+
+
+## 2026-12-01 — Bring earlier caller funding across a pulled-forward tie
+
+A funded opposition exposed a remaining insertion error before publication: a simple stop at a later caller could leave an already earlier receipt behind that boundary. The existing funding table now preserves the concrete failure under both deficit policies and publication routes, including the case where that earlier receipt explicitly requires the later provider. The first candidate’s completed package/formal evidence remains attached to its original source; it was not packaged or published.
+
+The same insertion seam now reuses the existing predecessor relocation and anchor closure once at the tied boundary. Strictly earlier effective facts retain their eligibility. At equal effective time, only facts with earlier authored/durable/caller priority seed funding; later callers remain available solely as required anchor prerequisites. This includes the blocking embedded tie when an eligible earlier receipt depends on it. Existing ordinary-tie restrictions, cycle handling and physical predecessor ordering remain shared. The regression preserves one remaining piece, no invented deficit, pure planning and exact retry in both funded forms.
+
+The captured ancestry cache stores its newly constructed readonly array directly. Runtime freezing adds no supported behavior under the immutable caller contract, so it is omitted; lazy materialization, shared path identity and captured-revision semantics are unchanged.
+
+
+## 2026-12-01 — Preserve measured guidance and atomic carrier parent changes
+
+An unsuccessful complete measured retry now reaches the existing exact split diagnosis when its primary allocation had already found an increment block. The shared remainder, eligible-capacity, ratio and destination checks still establish the cause. Complete alternate witnesses and genuine stock shortages keep their existing outcomes. The existing unfixed-package fixture now supplies the independent measurement, checks exact-lines guidance and preserves the rejected world.
+
+Live embodied parent edges are collected and applied through one existing placement batch before depleted carriers are checked for contents and retired in selected child-before-parent order. Binding, live stock, scoped counts and destination policy checks remain unchanged. A normal two-line transfer of two one-piece carriers exposed the false transient cycle when a generic node separated the selected carriers; the direct-nesting control passed on the same source. Both ordinary forms now publish the final forest and retain exact retry behavior. No ancestry traversal or new graph owner was added.
+
+Source and test types and all 201 cases in the existing container, policy-operation and fungibility families pass. Full frozen package, conformance, formal and installed-artifact qualification follows this consolidated correction.

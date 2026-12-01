@@ -1,4 +1,15 @@
+import { inventoryEventWhereaboutsMembership } from "./whereabouts-membership.js";
+import { candidateSubtreePositionIds } from "./stock-scope.js";
+import {
+  assertInventoryStockAgeOverride,
+  captureConservedPositiveLayerStarts,
+  inventoryConservedArrivalCanSettleDeficit,
+  replayCountScope,
+  replayEffectiveStockAge,
+  type InventoryStockAgeReplay,
+} from "./stock-age.js";
 import { compareInventoryIdentityText } from "./ordering.js";
+import { addExactQuantityDigits, type ExactQuantityDigits } from "./quantity-storage.js";
 import {
   cloneInventorySparseRecord,
   createInventorySparseRecord,
@@ -25,6 +36,7 @@ import {
   zeroInventoryMeasurements,
 } from "./measurements.js";
 import {
+  assertInventoryIdentity,
   inventoryLotIdentity,
   inventorySerialIdentity,
   inventoryStockPositionIdentity,
@@ -36,16 +48,19 @@ import {
 import {
   applyInventoryPlacementChanges,
   emptyInventoryPlacementState,
+  inventoryPlacementNodesChildrenFirst,
   inventoryPlacementParentNodeId,
+  type InventoryPlacementChange,
   type InventoryPlacementState,
 } from "./placement.js";
+import { assertInventoryStockPlacementAcceptsStock, inventoryPlacementHasContents } from "./placement-contents.js";
 import {
   compareQuantity,
   parseQuantity,
-  quantityEq,
   zeroQuantity,
   type Quantity,
 } from "./quantity.js";
+import { assertInventoryActiveSerialQuantity } from "./stock-amount-rules.js";
 import {
   InventoryOptionalIdentityConstraintKind,
   inventoryStockPositionMatchesNormalizedSelector,
@@ -370,6 +385,34 @@ function cloneInventoryProjectionForEventBatch(
   };
 }
 
+/** Prepared stock and placement selection used only by a private count cut. */
+interface InventoryCountProjectionScope {
+  /** The topology prepass excludes unrelated metadata ownership after normalizing the full event. */
+  readonly topologyOnly?: true;
+  /** Historical placement nodes that can affect membership in the counted subtrees. */
+  readonly placementNodeIds: ReadonlySet<string>;
+  /** Placement-changing events that can affect membership or ancestry in the counted subtrees. */
+  readonly placementEventIds?: ReadonlySet<string>;
+  /** Exact (eventId, nodeId) edges authorized in the counted placement subgraph. */
+  readonly retainedPlacementEdgeKeys?: ReadonlySet<string>;
+  /** Event/node pairs that leave the tracked subgraph and must replay as unplacements. */
+  readonly detachedPlacementEdgeKeys?: ReadonlySet<string>;
+  /** Descendant links restored together at the event that brings their parent back into scope. */
+  readonly returningPlacementChanges?: ReadonlyMap<string, ReadonlyMap<string, InventoryPlacementChange>>;
+  /** Stock selected by the count or needed to fund it at this sequence. */
+  readonly includesPosition: (position: InventoryStockPositionKey, recordSequence: number) => boolean;
+  /** Complete structured transfers whose lines can contribute to the observed stock. */
+  readonly transferIds: ReadonlySet<string>;
+}
+
+/** Compare physical retry intent without publisher-owned receipt evidence; journal fingerprints retain it. */
+function inventoryPhysicalEventIntentFingerprint(event: InventoryEventDraft): string {
+  if (event.operationReplay === undefined) return inventoryEventIntentFingerprint(event);
+  // A retry returns the retained event unchanged; the caller need not reconstruct its publication receipt.
+  const { operationReplay: _receiptEvidence, ...physicalIntent } = event;
+  return inventoryEventIntentFingerprint(physicalIntent);
+}
+
 /**
  * Shared reducer. Whole-history replay owns a fresh private projection and may mutate its maps
  * to avoid cloning every growing index once per event; live commits always use copy-on-write.
@@ -378,7 +421,9 @@ function applyInventoryCommittedEventInternal(
   { catalog, state, event, deficitPolicy }: ApplyInventoryCommittedEventInput,
   mutateProjection: boolean,
   projectTraceability: boolean,
-  ownsPlacement = mutateProjection
+  ownsPlacement = mutateProjection,
+  replayStockAge?: InventoryStockAgeReplay,
+  countScope?: InventoryCountProjectionScope
 ): ApplyInventoryCommittedEventResult {
   const normalizedDraft = defineInventoryEvent({ catalog, event });
   const normalizedEvent = commitInventoryEvent(
@@ -396,8 +441,8 @@ function applyInventoryCommittedEventInternal(
       throw new Error("Inventory operation index references a missing event.");
     }
     if (
-      inventoryEventIntentFingerprint(earlier) !==
-      inventoryEventIntentFingerprint(normalizedEvent)
+      inventoryPhysicalEventIntentFingerprint(earlier) !==
+      inventoryPhysicalEventIntentFingerprint(normalizedEvent)
     ) {
       throw new Error("Inventory operationId was retried with changed intent.");
     }
@@ -409,8 +454,8 @@ function applyInventoryCommittedEventInternal(
   );
   if (existingEventWithSameId !== undefined) {
     if (
-      inventoryEventIntentFingerprint(existingEventWithSameId) !==
-      inventoryEventIntentFingerprint(normalizedEvent)
+      inventoryPhysicalEventIntentFingerprint(existingEventWithSameId) !==
+      inventoryPhysicalEventIntentFingerprint(normalizedEvent)
     ) {
       throw new Error("Inventory eventId was reused with changed intent.");
     }
@@ -433,10 +478,23 @@ function applyInventoryCommittedEventInternal(
       `Inventory recordSequence ${normalizedEvent.recordSequence} already exists.`
     );
   }
+  // Normalize the full fact before limiting private replay to the stock the count can depend on.
+  const transferId = normalizedEvent.transferLifecycle?.transferId;
+  const replayTransfer = transferId !== undefined && (countScope === undefined || countScope.transferIds.has(transferId));
+  const stockEvent = countScope === undefined
+    ? normalizedEvent
+    : transferId === undefined
+      ? countScopedStockEvent(normalizedEvent, countScope)
+      : replayTransfer ? normalizedEvent : { ...normalizedEvent, stockEffects: [], positiveLayerProvenanceTransfers: [] };
+  const eventPlacementDefinitions = normalizedEvent.placementNodeDefinitions ?? [];
+  const placementNodeDefinitions = countScope === undefined ? eventPlacementDefinitions : eventPlacementDefinitions.filter(
+    /** Retain definitions for the placement component the observation uses. */
+    ({ nodeId }) => countScope.placementNodeIds.has(nodeId)
+  );
   /** Whether this event can change the correction ownership index. */
   const correctionProjectionChanges = normalizedEvent.correction !== undefined;
   /** Whether stock effects touch a serial historically/currently bound to a node. */
-  const embodiedSerialStockChanges = normalizedEvent.stockEffects.some(
+  const embodiedSerialStockChanges = stockEvent.stockEffects.some(
     /** Detect one serial whose lifetime or placement can change embodied topology. */
     (effect) =>
       effect.position.serialId !== undefined &&
@@ -449,15 +507,15 @@ function applyInventoryCommittedEventInternal(
   const placementNodeProjectionChanges =
     correctionProjectionChanges ||
     embodiedSerialStockChanges ||
-    (normalizedEvent.placementNodeDefinitions?.length ?? 0) > 0;
+    placementNodeDefinitions.length > 0;
   /** Whether lot metadata/root ownership needs a private copy for this event. */
-  const lotProjectionChanges =
-    correctionProjectionChanges ||
-    (normalizedEvent.lotDefinitions?.length ?? 0) > 0;
+  const lotProjectionChanges = countScope?.topologyOnly !== true && (
+    correctionProjectionChanges || (normalizedEvent.lotDefinitions?.length ?? 0) > 0
+  );
   /** Whether any current stock/index/FIFO/serial value can change. */
   const stockProjectionChanges =
-    normalizedEvent.stockEffects.length > 0 ||
-    (normalizedEvent.positiveLayerProvenanceOverrides?.length ?? 0) > 0;
+    stockEvent.stockEffects.length > 0 ||
+    (stockEvent.positiveLayerProvenanceOverrides?.length ?? 0) > 0;
   const correctionEventIdByCorrectedEventId: Record<string, string> =
     mutateProjection
       ? (state.correctionEventIdByCorrectedEventId as Record<string, string>)
@@ -566,7 +624,7 @@ function applyInventoryCommittedEventInternal(
     normalizedEvent
   );
   const replacementPlacementNodeIds = new Set<string>();
-  for (const definition of normalizedEvent.placementNodeDefinitions ?? []) {
+  for (const definition of placementNodeDefinitions) {
     replacementPlacementNodeIds.add(definition.nodeId);
   }
   /** Only nodes redefined or removed by this event can change serial binding identities. */
@@ -598,7 +656,7 @@ function applyInventoryCommittedEventInternal(
       }
     }
   }
-  for (const definition of normalizedEvent.placementNodeDefinitions ?? []) {
+  for (const definition of placementNodeDefinitions) {
     const nodeId = definition.nodeId;
     rememberPreviousPlacementNode(nodeId);
     const rootEventId =
@@ -749,52 +807,92 @@ function applyInventoryCommittedEventInternal(
     : lotProjectionChanges
       ? cloneInventorySparseRecord(state.lotRootEventIdByIdentity)
       : (state.lotRootEventIdByIdentity as Record<string, string>);
-  const correctedRootEventId = normalizedEvent.correction?.correctsEventId;
-  const replacementLotIdentities = new Set<string>();
-  for (const definition of normalizedEvent.lotDefinitions ?? []) {
-    replacementLotIdentities.add(
-      inventoryLotIdentity(definition.itemId, definition.lotId)
-    );
-  }
-  if (correctedRootEventId !== undefined) {
-    const previouslyOwnedLotIdentities = new Set<string>();
-    for (const sourceEvent of correctedMetadataSources) {
-      for (const definition of sourceEvent.lotDefinitions ?? []) {
-        previouslyOwnedLotIdentities.add(
-          inventoryLotIdentity(definition.itemId, definition.lotId)
-        );
+  // The topology prepass has no complete lot-owner history; main replay projects lot truth.
+  if (countScope?.topologyOnly !== true) {
+    const correctedRootEventId = normalizedEvent.correction?.correctsEventId;
+    const replacementLotIdentities = new Set<string>();
+    for (const definition of normalizedEvent.lotDefinitions ?? []) {
+      replacementLotIdentities.add(
+        inventoryLotIdentity(definition.itemId, definition.lotId)
+      );
+    }
+    if (correctedRootEventId !== undefined) {
+      const previouslyOwnedLotIdentities = new Set<string>();
+      for (const sourceEvent of correctedMetadataSources) {
+        for (const definition of sourceEvent.lotDefinitions ?? []) {
+          previouslyOwnedLotIdentities.add(
+            inventoryLotIdentity(definition.itemId, definition.lotId)
+          );
+        }
+      }
+      for (const identity of previouslyOwnedLotIdentities) {
+        const projected = inventorySparseRecordValue(lots, identity);
+        if (
+          projected?.rootEventId === correctedRootEventId &&
+          !replacementLotIdentities.has(identity)
+        ) {
+          deleteInventorySparseRecordValue(lots, identity);
+          recordIndexedIdentityMutation(
+            lotIndexMutations,
+            projected.definition.itemId,
+            identity,
+            false
+          );
+        }
       }
     }
-    for (const identity of previouslyOwnedLotIdentities) {
-      const projected = inventorySparseRecordValue(lots, identity);
-      if (
-        projected?.rootEventId === correctedRootEventId &&
-        !replacementLotIdentities.has(identity)
-      ) {
-        deleteInventorySparseRecordValue(lots, identity);
+    for (const definition of normalizedEvent.lotDefinitions ?? []) {
+      const identity = inventoryLotIdentity(definition.itemId, definition.lotId);
+      const rootEventId = correctedRootEventId ?? normalizedEvent.eventId;
+      const existingRootEventId = lotRootEventIdByIdentity[identity];
+      const current = lots[identity];
+      if (existingRootEventId === undefined) {
+        setInventorySparseRecordValue(
+          lotRootEventIdByIdentity,
+          identity,
+          rootEventId
+        );
+        setInventorySparseRecordValue(lots, identity, {
+          definition,
+          rootEventId,
+          assertedByEventId: normalizedEvent.eventId,
+        });
         recordIndexedIdentityMutation(
           lotIndexMutations,
-          projected.definition.itemId,
+          definition.itemId,
           identity,
-          false
+          true
         );
+        continue;
       }
-    }
-  }
-  for (const definition of normalizedEvent.lotDefinitions ?? []) {
-    const identity = inventoryLotIdentity(definition.itemId, definition.lotId);
-    const rootEventId = correctedRootEventId ?? normalizedEvent.eventId;
-    const existingRootEventId = lotRootEventIdByIdentity[identity];
-    const current = lots[identity];
-    if (existingRootEventId === undefined) {
-      setInventorySparseRecordValue(
-        lotRootEventIdByIdentity,
-        identity,
-        rootEventId
-      );
+      const sameDefinition =
+        current !== undefined &&
+        inventoryLotDefinitionFingerprint(current.definition) ===
+          inventoryLotDefinitionFingerprint(definition);
+      if (correctedRootEventId === undefined) {
+        if (current === undefined) {
+          throw new Error(
+            `Inventory lot ${identity} was removed by correction; correct its retained root to restore it.`
+          );
+        }
+        if (!sameDefinition) {
+          throw new Error(
+            `Inventory lot ${identity} already has different metadata; correct retained root '${existingRootEventId}'.`
+          );
+        }
+        continue;
+      }
+      if (existingRootEventId !== correctedRootEventId) {
+        if (!sameDefinition) {
+          throw new Error(
+            `Inventory lot ${identity} belongs to retained root '${existingRootEventId}', not '${correctedRootEventId}'.`
+          );
+        }
+        continue;
+      }
       setInventorySparseRecordValue(lots, identity, {
         definition,
-        rootEventId,
+        rootEventId: existingRootEventId,
         assertedByEventId: normalizedEvent.eventId,
       });
       recordIndexedIdentityMutation(
@@ -803,53 +901,14 @@ function applyInventoryCommittedEventInternal(
         identity,
         true
       );
-      continue;
     }
-    const sameDefinition =
-      current !== undefined &&
-      inventoryLotDefinitionFingerprint(current.definition) ===
-        inventoryLotDefinitionFingerprint(definition);
-    if (correctedRootEventId === undefined) {
-      if (current === undefined) {
-        throw new Error(
-          `Inventory lot ${identity} was removed by correction; correct its retained root to restore it.`
-        );
-      }
-      if (!sameDefinition) {
-        throw new Error(
-          `Inventory lot ${identity} already has different metadata; correct retained root '${existingRootEventId}'.`
-        );
-      }
-      continue;
-    }
-    if (existingRootEventId !== correctedRootEventId) {
-      if (!sameDefinition) {
-        throw new Error(
-          `Inventory lot ${identity} belongs to retained root '${existingRootEventId}', not '${correctedRootEventId}'.`
-        );
-      }
-      continue;
-    }
-    setInventorySparseRecordValue(lots, identity, {
-      definition,
-      rootEventId: existingRootEventId,
-      assertedByEventId: normalizedEvent.eventId,
-    });
-    recordIndexedIdentityMutation(
-      lotIndexMutations,
-      definition.itemId,
-      identity,
-      true
-    );
+    applyIndexedIdentityMutations(lotIdentitiesByItemId, lotIndexMutations);
   }
-  applyIndexedIdentityMutations(lotIdentitiesByItemId, lotIndexMutations);
 
   /** Structured transfer truth is rebuilt from the same immutable event before publication. */
-  const transfers = applyInventoryTransferLifecycleEvent(
-    state.transfers,
-    state.positions,
-    normalizedEvent
-  );
+  const transfers = replayTransfer
+    ? applyInventoryTransferLifecycleEvent(state.transfers, state.positions, normalizedEvent)
+    : state.transfers;
 
   /** Copy used while deriving the next all-or-nothing stock projection. */
   const positions: Record<string, InventoryStockPosition> = mutateProjection
@@ -923,14 +982,23 @@ function applyInventoryCommittedEventInternal(
   const touchedPositionIdsBySerialIdentity = new Map<string, Set<string>>();
   /** Conserved moves carry the oldest current source/destination layer into the destination. */
   const conservedPositiveLayerStartByDestinationId =
-    captureConservedPositiveLayerStarts(state, normalizedEvent);
-  for (const effect of normalizedEvent.stockEffects) {
+    captureConservedPositiveLayerStarts({
+      event: stockEvent,
+      /** Read a FIFO start from the published state before applying any effect. */
+      positiveLayerStart: (positionId) => state.positiveLayerStartedAtEpochMsByPositionId[positionId],
+      /** Unknown age on an existing positive row cannot become known through a conserved top-up. */
+      positionIsPositive: (positionId) => (state.positions[positionId]?.measurements.primary.quantity.amountMinor ?? 0) > 0,
+      ...(replayStockAge === undefined ? {} : { replay: replayStockAge }),
+    });
+  for (const effect of stockEvent.stockEffects) {
+    /** Embodied serial stock must still have a positive instance after a move. */
+    let embodiedNodeId: string | undefined;
     if (effect.position.serialId !== undefined) {
       const serialIdentity = inventorySerialIdentity(
         effect.position.itemId,
         effect.position.serialId
       );
-      const embodiedNodeId = inventorySparseRecordValue(
+      embodiedNodeId = inventorySparseRecordValue(
         placementNodeIdByEmbodiedSerialIdentity,
         serialIdentity
       );
@@ -938,44 +1006,33 @@ function applyInventoryCommittedEventInternal(
         touchedEmbodiedNodeIds.add(embodiedNodeId);
       }
     }
-    const placementNode =
-      effect.position.placementNodeId === undefined
-        ? undefined
-        : inventorySparseRecordValue(
-            placementNodes,
-            effect.position.placementNodeId
-          );
-    if (placementNode?.retiredByEventId !== undefined) {
-      throw new Error(
-        `Retired placement node '${effect.position.placementNodeId}' cannot receive stock.`
-      );
-    }
-    if (placementNode?.definition.acceptsPlacement === false) {
-      throw new Error(
-        `Placement node '${effect.position.placementNodeId}' does not accept stock.`
-      );
-    }
     const identity = inventoryStockPositionIdentity(effect.position);
     const earlier = positions[identity];
     const current =
       earlier?.measurements ??
       zeroInventoryMeasurements(effect.measurementsDelta);
     const next = addInventoryMeasurements(current, effect.measurementsDelta);
-    assertInventoryMeasurementsFollowPrimarySign(
-      next,
-      `Stock position ${identity}`
-    );
-    // Historical planners reject newly exposed shortages; a verified correction
-    // may leave a previously recorded deficit open while improving it.
-    if (
-      deficitPolicy === InventoryDeficitPolicy.Reject &&
-      normalizedEvent.kind !== InventoryEventKind.Correction &&
-      normalizedEvent.kind !== InventoryEventKind.HistoricalRepair
-    ) {
-      nonNegativeInventoryMeasurements(next, `Stock position ${identity}`);
+    // A count cut can omit receipts that backed primary and independent axes at publication.
+    // Keep the exact signed axes in the private cut while preserving serial and transfer-lifecycle checks.
+    if (replayStockAge !== "occurrence-cut" || effect.position.serialId !== undefined ||
+        normalizedEvent.transferLifecycle !== undefined) {
+      assertInventoryMeasurementsFollowPrimarySign(next, normalizedEvent.kind === InventoryEventKind.CountAdjustment
+        ? `Count reconciliation requires a recount for stock position ${identity}: the resulting balance`
+        : `Stock position ${identity}`);
+      // A verified correction may improve a previously recorded deficit without closing it.
+      if (deficitPolicy === InventoryDeficitPolicy.Reject && normalizedEvent.kind !== InventoryEventKind.Correction &&
+          normalizedEvent.kind !== InventoryEventKind.HistoricalRepair) {
+        nonNegativeInventoryMeasurements(next, `Stock position ${identity}`);
+      }
     }
     const wasPositive = quantityIsPositive(current.primary.quantity);
     const isPositive = quantityIsPositive(next.primary.quantity);
+    if (!isPositive && conservedPositiveLayerStartByDestinationId.has(identity) &&
+      !inventoryConservedArrivalCanSettleDeficit(normalizedEvent, effect.position.serialId, embodiedNodeId !== undefined)) {
+      throw new Error(
+        `Conserved FIFO provenance destination ${identity} is not positive after its event.`
+      );
+    }
     if (inventoryMeasurementsAreZero(next)) {
       deleteInventorySparseRecordValue(positions, identity);
       if (effect.position.whereaboutsId !== undefined) {
@@ -1083,9 +1140,9 @@ function applyInventoryCommittedEventInternal(
       position === undefined ||
       !quantityIsPositive(position.measurements.primary.quantity)
     ) {
-      throw new Error(
-        `Conserved FIFO provenance destination ${identity} is not positive after its event.`
-      );
+      // The event still witnessed this conserved route. All incoming stock
+      // paid down the signed balance, leaving no current layer to age.
+      continue;
     }
     setInventorySparseRecordValue(
       positiveLayerStartedAtEpochMsByPositionId,
@@ -1093,37 +1150,31 @@ function applyInventoryCommittedEventInternal(
       startedAtEpochMs
     );
   }
-  for (const override of normalizedEvent.positiveLayerProvenanceOverrides ??
+  for (const override of stockEvent.positiveLayerProvenanceOverrides ??
     []) {
     const identity = inventoryStockPositionIdentity(override.position);
     const position = positions[identity];
-    if (override.startedAtEpochMs === undefined) {
-      if (
-        position !== undefined &&
-        quantityIsPositive(position.measurements.primary.quantity)
-      ) {
-        throw new Error(
-          `Correction cannot remove positive-layer provenance from positive position ${identity}.`
-        );
-      }
+    // Counts need signed balances from included postings. A full-ledger
+    // correction age can refer to a layer outside that observation cut.
+    const startedAtEpochMs = replayStockAge === "occurrence-cut"
+      ? inventorySparseRecordValue(positiveLayerStartedAtEpochMsByPositionId, identity)
+      : override.startedAtEpochMs;
+    assertInventoryStockAgeOverride(
+      startedAtEpochMs,
+      position !== undefined && quantityIsPositive(position.measurements.primary.quantity),
+      identity
+    );
+    if (startedAtEpochMs === undefined) {
       deleteInventorySparseRecordValue(
         positiveLayerStartedAtEpochMsByPositionId,
         identity
       );
       continue;
     }
-    if (
-      position === undefined ||
-      !quantityIsPositive(position.measurements.primary.quantity)
-    ) {
-      throw new Error(
-        `Correction cannot assign positive-layer provenance to non-positive position ${identity}.`
-      );
-    }
     setInventorySparseRecordValue(
       positiveLayerStartedAtEpochMsByPositionId,
       identity,
-      override.startedAtEpochMs
+      startedAtEpochMs
     );
   }
   refreshTouchedSerialIndexes({
@@ -1131,7 +1182,25 @@ function applyInventoryCommittedEventInternal(
     touchedPositionIdsBySerialIdentity,
     positivePositionIdBySerialIdentity,
   });
-  for (const change of normalizedEvent.placementChanges ?? []) {
+  restoreAuthorizedInventoryPlacementEmbodiments({
+    placementNodes,
+    positivePositionIdBySerialIdentity,
+    touchedEmbodiedNodeIds,
+    event: normalizedEvent,
+    retainedEvents: state.events,
+  });
+  // Restored parents are active here; carriers depleted by this event have not
+  // retired yet, so their selected child debits still use the original admission.
+  for (const effect of stockEvent.stockEffects) {
+    if (effect.position.placementNodeId !== undefined) {
+      assertInventoryStockPlacementAcceptsStock(placementNodes, effect.position.placementNodeId);
+    }
+  }
+  const eventPlacementChanges = normalizedEvent.placementChanges ?? [];
+  const placementChanges = countScope === undefined
+    ? eventPlacementChanges
+    : filterScopedPlacementChanges(normalizedEvent.eventId, eventPlacementChanges, countScope);
+  for (const change of placementChanges) {
     const projected = inventorySparseRecordValue(placementNodes, change.nodeId);
     if (
       projected?.retiredByEventId === undefined &&
@@ -1145,19 +1214,19 @@ function applyInventoryCommittedEventInternal(
       throw new Error(`Retired placement node '${change.nodeId}' cannot move.`);
     }
   }
+  /** Resolve destination policy from the event-final projected node metadata. */
+  const acceptsPlacement = (nodeId: string): boolean => {
+    const projected = inventorySparseRecordValue(placementNodes, nodeId);
+    return projected?.retiredByEventId === undefined && projected?.definition.acceptsPlacement !== false;
+  };
   let placement = applyInventoryPlacementChanges({
     state: state.placement,
     eventId: normalizedEvent.eventId,
-    changes: normalizedEvent.placementChanges ?? [],
+    changes: replayStockAge === "occurrence-cut"
+      ? placementChangesForOccurrenceCut(state.placement, placementChanges)
+      : placementChanges,
     mutatePrivateBatch: ownsPlacement,
-    /** Resolve destination policy from the event-final projected node metadata. */
-    acceptsPlacement: (nodeId) => {
-      const projected = inventorySparseRecordValue(placementNodes, nodeId);
-      return (
-        projected?.retiredByEventId === undefined &&
-        projected?.definition.acceptsPlacement !== false
-      );
-    },
+    acceptsPlacement,
   });
   placement = reconcileInventoryPlacementEmbodiments({
     previousPlacementNodes: state.placementNodes,
@@ -1173,23 +1242,18 @@ function applyInventoryCommittedEventInternal(
     placement,
     mutatePrivateBatch: ownsPlacement || placement !== state.placement,
     eventId: normalizedEvent.eventId,
-    ...(normalizedEvent.correction === undefined
-      ? {}
-      : {
-          correctsEventId: normalizedEvent.correction.correctsEventId,
-          ...(normalizedEvent.correction.supersedesCorrectionEventId === undefined
-            ? {}
-            : {
-                supersedesCorrectionEventId:
-                  normalizedEvent.correction.supersedesCorrectionEventId,
-              }),
-        }),
-    ...(normalizedEvent.historicalRepair === undefined
-      ? {}
-      : { omittedHistoricalAssertionIds: normalizedEvent.historicalRepair.omittedAssertionIds }),
-    retainedEvents: state.events,
+    ...(countScope === undefined ? {} : { countScope }),
   });
-  for (const definition of normalizedEvent.placementNodeDefinitions ?? []) {
+  const returning = countScope?.returningPlacementChanges?.get(normalizedEvent.eventId);
+  if (returning !== undefined && returning.size > 0) {
+    // Restore the active links as one batch so discarded outside transitions cannot create a transient cycle.
+    placement = applyInventoryPlacementChanges({
+      state: placement, eventId: normalizedEvent.eventId,
+      changes: placementChangesForOccurrenceCut(placement, [...returning.values()]),
+      mutatePrivateBatch: ownsPlacement || placement !== state.placement, acceptsPlacement,
+    });
+  }
+  for (const definition of placementNodeDefinitions) {
     if (definition.acceptsPlacement !== false) continue;
     const directPositions =
       inventorySparseRecordValue(
@@ -1305,7 +1369,7 @@ interface ReconcileInventoryPlacementEmbodimentsInput {
     string,
     InventoryProjectedPlacementNodeDefinition | undefined
   >;
-  /** Mutable next node projection, including any metadata assertions from this event. */
+  /** Private event-final node projection with authorized restorations already active. */
   readonly placementNodes: Record<
     string,
     InventoryProjectedPlacementNodeDefinition
@@ -1330,14 +1394,8 @@ interface ReconcileInventoryPlacementEmbodimentsInput {
   readonly mutatePrivateBatch: boolean;
   /** Event responsible for any derived parent synchronization or retirement. */
   readonly eventId: string;
-  /** Exact retired event being append-only corrected, when this is a correction. */
-  readonly correctsEventId?: string;
-  /** Prior correction replaced by this correction of the same retained root. */
-  readonly supersedesCorrectionEventId?: string;
-  /** Exact historical assertions explicitly omitted by this repair, if any. */
-  readonly omittedHistoricalAssertionIds?: readonly string[];
-  /** Previously published events used to authenticate a retrospective omission. */
-  readonly retainedEvents: Readonly<Record<string, InventoryCommittedEvent>>;
+  /** Count topology scope when replaying embodied carrier edges inside a scoped count cut. */
+  readonly countScope?: InventoryCountProjectionScope;
 }
 
 /** Allow revival only when the exact retained repair's serialized retirement is omitted. */
@@ -1380,7 +1438,70 @@ function historicalRepairOmitsEmbodiedRetirement({
   return false;
 }
 
-/** Keep embodied node parent/lifetime derived from its one live serial resource. */
+/** Inputs for activating event-final embodiments through their exact retirement authority. */
+interface RestoreAuthorizedInventoryPlacementEmbodimentsInput {
+  /** Private next node projection, including this event's metadata assertions. */
+  readonly placementNodes: Record<string, InventoryProjectedPlacementNodeDefinition>;
+  /** Validated positive serial positions after every stock effect in this event. */
+  readonly positivePositionIdBySerialIdentity: Readonly<Record<string, string>>;
+  /** Only definitions and embodied serials changed by this event. */
+  readonly touchedEmbodiedNodeIds: ReadonlySet<string>;
+  /** Current committed event carrying exact correction or historical omission authority. */
+  readonly event: InventoryCommittedEvent;
+  /** Retained events used to authenticate an omitted historical retirement. */
+  readonly retainedEvents: Readonly<Record<string, InventoryCommittedEvent>>;
+}
+
+/** Activate authorized live embodiments before stock or child placement checks use their parents. */
+function restoreAuthorizedInventoryPlacementEmbodiments({
+  placementNodes,
+  positivePositionIdBySerialIdentity,
+  touchedEmbodiedNodeIds,
+  event,
+  retainedEvents,
+}: RestoreAuthorizedInventoryPlacementEmbodimentsInput): void {
+  for (const nodeId of touchedEmbodiedNodeIds) {
+    let projected = inventorySparseRecordValue(placementNodes, nodeId);
+    const embodiment = projected?.definition.embodiedBy;
+    if (projected === undefined || projected.retiredByEventId === undefined ||
+        embodiment === undefined) continue;
+    const serialIdentity = inventorySerialIdentity(
+      embodiment.itemId,
+      embodiment.serialId
+    );
+    const positivePositionId = inventorySparseRecordValue(
+      positivePositionIdBySerialIdentity,
+      serialIdentity
+    );
+    if (positivePositionId === undefined) continue;
+    if (
+      event.correction?.correctsEventId !== projected.retiredByEventId &&
+      event.correction?.supersedesCorrectionEventId !== projected.retiredByEventId &&
+      !historicalRepairOmitsEmbodiedRetirement({
+        omittedAssertionIds: event.historicalRepair?.omittedAssertionIds,
+        retainedEvents,
+        retirementEventId: projected.retiredByEventId,
+        itemId: embodiment.itemId,
+        serialId: embodiment.serialId,
+      })
+    ) {
+      throw new Error(
+        `Retired embodied serial ${serialIdentity} cannot become current stock again without correcting its retirement event.`
+      );
+    }
+    const {
+      retiredByEventId: _retiredByEventId,
+      ...restoredProjection
+    } = projected;
+    projected = {
+      ...restoredProjection,
+      assertedByEventId: event.eventId,
+    };
+    setInventorySparseRecordValue(placementNodes, nodeId, projected);
+  }
+}
+
+/** Apply live embodied parent edges together, then retire depleted carriers in child-first order. */
 function reconcileInventoryPlacementEmbodiments({
   previousPlacementNodes,
   previousPlacementNodeById,
@@ -1393,19 +1514,23 @@ function reconcileInventoryPlacementEmbodiments({
   placement,
   mutatePrivateBatch,
   eventId,
-  correctsEventId,
-  supersedesCorrectionEventId,
-  omittedHistoricalAssertionIds,
-  retainedEvents,
+  countScope,
 }: ReconcileInventoryPlacementEmbodimentsInput): InventoryPlacementState {
   let nextPlacement = placement;
-  // An initial copy-on-write transition creates the private batch forest;
-  // additional embodied-node moves within the same event can reuse it.
+  // The live-parent batch or first retirement creates the private forest;
+  // subsequent retirements within this event reuse that owned state.
   let ownsPlacement = mutatePrivateBatch;
-  const nodeIds = [...touchedEmbodiedNodeIds];
-  nodeIds.sort(compareInventoryIdentityText);
+  /** Selected depleted children must leave before their parents are checked for remaining contents. */
+  const nodeIds = inventoryPlacementNodesChildrenFirst({
+    state: placement,
+    nodeIds: [...touchedEmbodiedNodeIds],
+  });
+  /** All live derived edges share one final-forest validation. */
+  const liveParentChanges: InventoryPlacementChange[] = [];
+  /** Depleted carriers retain the selected child-before-parent order. */
+  const retiringNodes = new Map<string, InventoryProjectedPlacementNodeDefinition>();
   for (const nodeId of nodeIds) {
-    let projected = inventorySparseRecordValue(placementNodes, nodeId);
+    const projected = inventorySparseRecordValue(placementNodes, nodeId);
     const embodiment = projected?.definition.embodiedBy;
     if (projected === undefined || embodiment === undefined) continue;
     const serialIdentity = inventorySerialIdentity(
@@ -1425,80 +1550,10 @@ function reconcileInventoryPlacementEmbodiments({
       positivePositionIdBySerialIdentity,
       serialIdentity
     );
-    if (projected.retiredByEventId !== undefined) {
-      if (positivePositionId === undefined) continue;
-      if (
-        correctsEventId !== projected.retiredByEventId &&
-        supersedesCorrectionEventId !== projected.retiredByEventId &&
-        !historicalRepairOmitsEmbodiedRetirement({
-          omittedAssertionIds: omittedHistoricalAssertionIds,
-          retainedEvents,
-          retirementEventId: projected.retiredByEventId,
-          itemId: embodiment.itemId,
-          serialId: embodiment.serialId,
-        })
-      ) {
-        throw new Error(
-          `Retired embodied serial ${serialIdentity} cannot become current stock again without correcting its retirement event.`
-        );
-      }
-      const {
-        retiredByEventId: _retiredByEventId,
-        ...restoredProjection
-      } = projected;
-      projected = {
-        ...restoredProjection,
-        assertedByEventId: eventId,
-      };
-      setInventorySparseRecordValue(placementNodes, nodeId, projected);
-    }
+    // Authorized restorations were activated before stock and placement admission.
+    if (projected.retiredByEventId !== undefined) continue;
     if (positivePositionId === undefined) {
-      const previous =
-        previousPlacementNodeById?.has(nodeId) === true
-          ? previousPlacementNodeById.get(nodeId)
-          : inventorySparseRecordValue(previousPlacementNodes, nodeId);
-      if (
-        previous === undefined ||
-        previous.definition.embodiedBy === undefined ||
-        previous.retiredByEventId !== undefined
-      ) {
-        throw new Error(
-          `Placement node '${nodeId}' cannot be embodied without one live serialized resource.`
-        );
-      }
-      const directPositionIds =
-        inventorySparseRecordValue(positionIdsByPlacementNodeId, nodeId) ?? [];
-      // Recorded negative positions are contents too; the index holds every live row.
-      const childNodeIds =
-        inventorySparseRecordValue(
-          nextPlacement.childNodeIdsByParentNodeId,
-          nodeId
-        ) ?? [];
-      if (directPositionIds.length > 0 || childNodeIds.length > 0) {
-        throw new Error(
-          `Embodied placement node '${nodeId}' must be empty before its unique resource can leave or become generic.`
-        );
-      }
-      const currentParentNodeId = inventoryPlacementParentNodeId(
-        nextPlacement,
-        nodeId
-      );
-      if (currentParentNodeId !== undefined) {
-        nextPlacement = applyInventoryPlacementChanges({
-          state: nextPlacement,
-          eventId,
-          changes: [{ nodeId, fromParentNodeId: currentParentNodeId }],
-          mutatePrivateBatch: ownsPlacement,
-          acceptsPlacement:
-            /** Removing an edge while retiring a node never adds a new parent. */
-            () => true,
-        });
-        ownsPlacement = true;
-      }
-      setInventorySparseRecordValue(placementNodes, nodeId, {
-        ...projected,
-        retiredByEventId: eventId,
-      });
+      retiringNodes.set(nodeId, projected);
       continue;
     }
     const position = inventorySparseRecordValue(positions, positivePositionId);
@@ -1507,7 +1562,27 @@ function reconcileInventoryPlacementEmbodiments({
         `Embodied serial index ${serialIdentity} references missing stock.`
       );
     }
-    const desiredParentNodeId = position.key.placementNodeId;
+    const currentParentNodeId = inventoryPlacementParentNodeId(
+      nextPlacement,
+      nodeId
+    );
+    const rawChange: InventoryPlacementChange = {
+      nodeId,
+      ...(currentParentNodeId === undefined
+        ? {}
+        : { fromParentNodeId: currentParentNodeId }),
+      ...(position.key.placementNodeId === undefined
+        ? {}
+        : { toParentNodeId: position.key.placementNodeId }),
+    };
+    const scopedChanges = countScope === undefined
+      ? [rawChange]
+      : filterScopedPlacementChanges(eventId, [rawChange], countScope);
+    const scopedChange = scopedChanges[0];
+    if (scopedChange === undefined || scopedChange.fromParentNodeId === scopedChange.toParentNodeId) {
+      continue;
+    }
+    const desiredParentNodeId = scopedChange.toParentNodeId;
     if (desiredParentNodeId !== undefined) {
       const desiredParent = inventorySparseRecordValue(
         placementNodes,
@@ -1519,25 +1594,13 @@ function reconcileInventoryPlacementEmbodiments({
         );
       }
     }
-    const currentParentNodeId = inventoryPlacementParentNodeId(
-      nextPlacement,
-      nodeId
-    );
-    if (currentParentNodeId === desiredParentNodeId) continue;
+    liveParentChanges.push(scopedChange);
+  }
+  if (liveParentChanges.length > 0) {
     nextPlacement = applyInventoryPlacementChanges({
       state: nextPlacement,
       eventId,
-      changes: [
-        {
-          nodeId,
-          ...(currentParentNodeId === undefined
-            ? {}
-            : { fromParentNodeId: currentParentNodeId }),
-          ...(desiredParentNodeId === undefined
-            ? {}
-            : { toParentNodeId: desiredParentNodeId }),
-        },
-      ],
+      changes: liveParentChanges,
       mutatePrivateBatch: ownsPlacement,
       acceptsPlacement:
         /** Resolve one derived embodied parent against current active node policy. */
@@ -1553,6 +1616,55 @@ function reconcileInventoryPlacementEmbodiments({
       },
     });
     ownsPlacement = true;
+  }
+  for (const [nodeId, projected] of retiringNodes) {
+    const previous =
+      previousPlacementNodeById?.has(nodeId) === true
+        ? previousPlacementNodeById.get(nodeId)
+        : inventorySparseRecordValue(previousPlacementNodes, nodeId);
+    if (
+      previous === undefined ||
+      previous.definition.embodiedBy === undefined ||
+      previous.retiredByEventId !== undefined
+    ) {
+      throw new Error(
+        `Placement node '${nodeId}' cannot be embodied without one live serialized resource.`
+      );
+    }
+    if (inventoryPlacementHasContents(nextPlacement, positionIdsByPlacementNodeId, nodeId)) {
+      throw new Error(
+        `Embodied placement node '${nodeId}' must be empty before its unique resource can leave or become generic.`
+      );
+    }
+    const currentParentNodeId = inventoryPlacementParentNodeId(
+      nextPlacement,
+      nodeId
+    );
+    if (currentParentNodeId !== undefined) {
+      const retireChange: InventoryPlacementChange = {
+        nodeId,
+        fromParentNodeId: currentParentNodeId,
+      };
+      const scopedRetire = countScope === undefined
+        ? [retireChange]
+        : filterScopedPlacementChanges(eventId, [retireChange], countScope);
+      if (scopedRetire.length > 0) {
+        nextPlacement = applyInventoryPlacementChanges({
+          state: nextPlacement,
+          eventId,
+          changes: scopedRetire,
+          mutatePrivateBatch: ownsPlacement,
+          acceptsPlacement:
+            /** Removing an edge while retiring a node never adds a new parent. */
+            () => true,
+        });
+        ownsPlacement = true;
+      }
+    }
+    setInventorySparseRecordValue(placementNodes, nodeId, {
+      ...projected,
+      retiredByEventId: eventId,
+    });
   }
   return nextPlacement;
 }
@@ -1580,61 +1692,16 @@ function inventoryCorrectionMetadataSources(
   return [root, superseded];
 }
 
-/** Return every whereabouts lifecycle identity retained by one event or its corrected root. */
+/** Resolve the exact retained root for cohort membership before applying a correction. */
 function inventoryWhereaboutsIdsTouchedByProjectionEvent(
   state: InventoryProjectionState,
   event: InventoryCommittedEvent
 ): readonly string[] {
-  const result = new Set<string>();
-  addDirectInventoryWhereaboutsIds(result, event);
-  for (const whereaboutsId of event.historicalImpact?.whereaboutsIds ?? []) {
-    result.add(whereaboutsId);
-  }
-  for (const assertion of event.historicalRepair?.assertions ?? []) {
-    addDirectInventoryWhereaboutsIds(result, assertion.event);
-  }
-  if (event.correction !== undefined) {
-    const corrected = inventorySparseRecordValue(
-      state.events,
-      event.correction.correctsEventId
-    );
-    if (corrected === undefined) {
-      throw new Error(
-        "Whereabouts correction references missing event '" +
-          event.correction.correctsEventId +
-          "'."
-      );
-    }
-    addDirectInventoryWhereaboutsIds(result, corrected);
-  }
-  const ordered = [...result];
-  ordered.sort(compareInventoryIdentityText);
-  return ordered;
-}
-
-/** Add direct whereabouts identities retained in one event's stock/provenance evidence. */
-function addDirectInventoryWhereaboutsIds(
-  result: Set<string>,
-  event: InventoryEventDraft
-): void {
-  for (const effect of event.stockEffects) {
-    if (effect.position.whereaboutsId !== undefined) {
-      result.add(effect.position.whereaboutsId);
-    }
-  }
-  for (const transfer of event.positiveLayerProvenanceTransfers ?? []) {
-    if (transfer.from.whereaboutsId !== undefined) {
-      result.add(transfer.from.whereaboutsId);
-    }
-    if (transfer.to.whereaboutsId !== undefined) {
-      result.add(transfer.to.whereaboutsId);
-    }
-  }
-  for (const override of event.positiveLayerProvenanceOverrides ?? []) {
-    if (override.position.whereaboutsId !== undefined) {
-      result.add(override.position.whereaboutsId);
-    }
-  }
+  const rootId = event.correction?.correctsEventId;
+  if (rootId === undefined) return inventoryEventWhereaboutsMembership(event);
+  const root = inventorySparseRecordValue(state.events, rootId);
+  if (root === undefined) throw new Error("Whereabouts correction references missing event '" + rootId + "'.");
+  return inventoryEventWhereaboutsMembership(event, root);
 }
 
 /** Stable current placement-node comparison including policy, identifiers, and metadata. */
@@ -1667,13 +1734,737 @@ function inventoryLotDefinitionFingerprint(
   ]);
 }
 
+/** Apply a retained destination relative to the topology reconstructed at observation. */
+function placementChangesForOccurrenceCut(
+  state: InventoryPlacementState,
+  changes: readonly InventoryPlacementChange[]
+): readonly InventoryPlacementChange[] {
+  if (changes.length === 0) return changes;
+  const replayChanges: InventoryPlacementChange[] = [];
+  for (const { nodeId, toParentNodeId } of changes) {
+    // The earlier parent recorded at publication can come from an omitted event.
+    const fromParentNodeId = inventoryPlacementParentNodeId(state, nodeId);
+    if (fromParentNodeId === toParentNodeId) continue;
+    replayChanges.push({
+      nodeId,
+      ...(fromParentNodeId === undefined ? {} : { fromParentNodeId }),
+      ...(toParentNodeId === undefined ? {} : { toParentNodeId }),
+    });
+  }
+  return replayChanges;
+}
+
+/** Keep only stock effects and corresponding age evidence used by a count cut. */
+function countScopedStockEvent(
+  event: InventoryCommittedEvent,
+  { includesPosition }: InventoryCountProjectionScope
+): InventoryCommittedEvent {
+  const { positiveLayerProvenanceTransfers, positiveLayerProvenanceOverrides, recordSequence } = event;
+  return {
+    ...event,
+    stockEffects: event.stockEffects.filter(
+      /** Limit stock effects to the item's balances and any needed embodiment stock. */
+      ({ position }) => includesPosition(position, recordSequence)
+    ),
+    ...(positiveLayerProvenanceTransfers === undefined ? {} : {
+      positiveLayerProvenanceTransfers: positiveLayerProvenanceTransfers.filter(
+        /** A retained arrival needs its source layer, while an isolated debit does not need its destination. */
+        ({ to }) => includesPosition(to, recordSequence)
+      ),
+    }),
+    ...(positiveLayerProvenanceOverrides === undefined ? {} : {
+      positiveLayerProvenanceOverrides: positiveLayerProvenanceOverrides.filter(
+        /** Apply FIFO overrides only to positions retained in the cut. */
+        ({ position }) => includesPosition(position, recordSequence)
+      ),
+    }),
+  };
+}
+
+/** Build the canonical key identifying an (eventId, nodeId) transition inside a scoped placement cut. */
+function placementScopedEdgeKey(eventId: string, nodeId: string): string {
+  return JSON.stringify([eventId, nodeId]);
+}
+
+/** Filter and rewrite leaving placement changes inside a count cut so former subtrees detach cleanly. */
+function filterScopedPlacementChanges(
+  eventId: string,
+  changes: readonly InventoryPlacementChange[],
+  countScope: InventoryCountProjectionScope
+): readonly InventoryPlacementChange[] {
+  const retainedEdges = countScope.retainedPlacementEdgeKeys;
+  const detachedKeys = countScope.detachedPlacementEdgeKeys;
+  const checkDetached = detachedKeys !== undefined && detachedKeys.size > 0;
+  const result: InventoryPlacementChange[] = [];
+  for (const change of changes) {
+    if (!countScope.placementNodeIds.has(change.nodeId)) continue;
+    if (countScope.placementEventIds !== undefined && !countScope.placementEventIds.has(eventId)) {
+      continue;
+    }
+    const edgeKey = retainedEdges !== undefined || checkDetached
+      ? placementScopedEdgeKey(eventId, change.nodeId)
+      : undefined;
+    if (retainedEdges !== undefined && !retainedEdges.has(edgeKey!)) continue;
+    if (checkDetached && detachedKeys.has(edgeKey!)) {
+      const { toParentNodeId: _outsideParent, ...detached } = change;
+      result.push(detached);
+      continue;
+    }
+    result.push(change);
+  }
+  return result;
+}
+
+/** Retain entire routes for serials that can affect the selected positions or their ancestry. */
+function prepareCountProjectionScope(
+  input: ProjectInventoryEventsInput & {
+    /** Internal selector dependency passed only by count reconciliation. */
+    readonly [replayCountScope]?: InventoryStockSelector;
+  },
+  events: readonly InventoryCommittedEvent[]
+): InventoryCountProjectionScope | undefined {
+  const selector = input[replayCountScope];
+  if (selector === undefined) return undefined;
+  const { withinPlacementNodeIds, ...directSelector } = selector;
+  const placement = withinPlacementNodeIds === undefined
+    ? undefined : countPlacementDependencies(events, withinPlacementNodeIds);
+  /** Exact subtree membership after the retained topology and carrier history have replayed. */
+  const observedNodes = placement === undefined ? undefined : countObservedPlacementNodes(input, events, placement);
+  /** Match the direct stock filters and placement membership at observation. */
+  const matchesObservedPosition = (position: InventoryStockPositionKey): boolean =>
+    inventoryStockPositionMatchesNormalizedSelector(position, directSelector) &&
+    (observedNodes === undefined || (position.placementNodeId !== undefined && observedNodes.has(position.placementNodeId)));
+  const serials = new Set<string>();
+  for (const event of events) {
+    for (const { position } of event.stockEffects) {
+      if (position.serialId === undefined || !matchesObservedPosition(position)) continue;
+      serials.add(inventorySerialIdentity(position.itemId, position.serialId));
+    }
+  }
+  /** Preserve all positions of each selected serial so incoming and outgoing stock remain paired. */
+  const includesObservedPosition = (position: InventoryStockPositionKey, sequence: number): boolean => {
+    if (position.serialId === undefined) return matchesObservedPosition(position);
+    const identity = inventorySerialIdentity(position.itemId, position.serialId);
+    return serials.has(identity) || sequence <= (placement?.embodiedSerialThrough.get(identity) ?? 0);
+  };
+  return {
+    placementNodeIds: placement?.nodeIds ?? new Set(),
+    ...(placement === undefined
+      ? {}
+      : {
+          placementEventIds: placement.placementEventIds,
+          retainedPlacementEdgeKeys: placement.retainedPlacementEdgeKeys,
+          detachedPlacementEdgeKeys: placement.detachedPlacementEdgeKeys,
+          returningPlacementChanges: placement.returningPlacementChanges,
+        }),
+    ...countStockDependencies(events, includesObservedPosition),
+  };
+}
+
+/** Derive subtree membership through the shared reducer using its placement and carrier inputs. */
+function countObservedPlacementNodes(
+  { catalog, deficitPolicy }: ProjectInventoryEventsInput,
+  events: readonly InventoryCommittedEvent[],
+  placement: InventoryCountPlacementDependencies
+): ReadonlySet<string> {
+  /** A carrier's stock position supplies the parent of its embodied node. */
+  const includesCarrier = (position: InventoryStockPositionKey, sequence: number): boolean =>
+    position.serialId !== undefined &&
+    sequence <= (placement.embodiedSerialThrough.get(inventorySerialIdentity(position.itemId, position.serialId)) ?? 0);
+  /** A standalone topology needs only placement and correction facts. */
+  const hasCarriers = placement.embodiedSerialThrough.size !== 0;
+  const scope: InventoryCountProjectionScope = {
+    placementNodeIds: placement.nodeIds,
+    placementEventIds: placement.placementEventIds,
+    retainedPlacementEdgeKeys: placement.retainedPlacementEdgeKeys,
+    detachedPlacementEdgeKeys: placement.detachedPlacementEdgeKeys,
+    returningPlacementChanges: placement.returningPlacementChanges,
+    ...(hasCarriers ? countStockDependencies(events, includesCarrier) :
+      { transferIds: new Set<string>(), includesPosition: includesCarrier }),
+  };
+  const retained = countPlacementReplayEvents(events, scope, hasCarriers);
+  const replayScope: InventoryCountProjectionScope = {
+    ...scope,
+    topologyOnly: true,
+    /** Funding bounds use the original cut sequence, even after the prepass compacts it. */
+    includesPosition: (position, sequence) => scope.includesPosition(position, retained[sequence - 1]!.recordSequence),
+  };
+  let state = emptyInventoryProjectionState();
+  for (const [index, fact] of retained.entries()) {
+    // The retained facts form a contiguous private reducer input.
+    const event = { ...fact, recordSequence: index + 1 };
+    state = applyInventoryCommittedEventInternal(
+      { catalog, state, event, deficitPolicy }, true, false, true, "occurrence-cut", replayScope
+    ).state;
+  }
+  /** Seed one worklist with all roots and traverse children once with a shared observed set. */
+  const observed = new Set<string>();
+  const pending: string[] = [];
+  for (const root of placement.roots) {
+    assertInventoryIdentity(root, "placement rootNodeId");
+    if (observed.has(root)) continue;
+    observed.add(root);
+    pending.push(root);
+  }
+  while (pending.length > 0) {
+    const current = pending.pop();
+    if (current === undefined) break;
+    const children =
+      inventorySparseRecordValue(
+        state.placement.childNodeIdsByParentNodeId,
+        current
+      ) ?? [];
+    for (const child of children) {
+      if (child === undefined || observed.has(child)) continue;
+      observed.add(child);
+      pending.push(child);
+    }
+  }
+  return observed;
+}
+
+/** Select the placement and carrier facts with the correction evidence they need. */
+function countPlacementReplayEvents(
+  events: readonly InventoryCommittedEvent[],
+  { placementNodeIds, placementEventIds, transferIds, includesPosition }: InventoryCountProjectionScope,
+  hasCarriers: boolean,
+): readonly InventoryCommittedEvent[] {
+  /** Selected placement, carrier and correction event identities. */
+  const retainedIds = new Set<string>();
+  for (const event of events) {
+    const correction = event.correction;
+    // A correction can remove a definition without carrying any replacement placement fields.
+    const correctsRetainedPlacement = correction !== undefined && (retainedIds.has(correction.correctsEventId) ||
+      (correction.supersedesCorrectionEventId !== undefined && retainedIds.has(correction.supersedesCorrectionEventId)));
+    const transferId = event.transferLifecycle?.transferId;
+    if (correctsRetainedPlacement || (transferId !== undefined && transferIds.has(transferId)) ||
+        (placementEventIds !== undefined && placementEventIds.has(event.eventId)) ||
+        (placementEventIds === undefined && event.placementChanges?.some(
+          /** Keep changes to the historical topology component. */
+          ({ nodeId }) => placementNodeIds.has(nodeId)
+        )) ||
+        event.placementNodeDefinitions?.some(
+          /** Keep definitions used by placement and embodiment checks. */
+          ({ nodeId }) => placementNodeIds.has(nodeId)
+        ) ||
+        (hasCarriers && event.stockEffects.some(
+          /** Keep stock effects supplying a carrier or its structured movement. */
+          ({ position }) => includesPosition(position, event.recordSequence)
+        ))) {
+      retainedIds.add(event.eventId);
+    }
+  }
+  const retained: InventoryCommittedEvent[] = [];
+  // A correction's root and predecessor occur earlier in the retained cut.
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]!;
+    if (!retainedIds.has(event.eventId)) continue;
+    retained.push(event);
+    const correction = event.correction;
+    if (correction === undefined) continue;
+    retainedIds.add(correction.correctsEventId);
+    if (correction.supersedesCorrectionEventId !== undefined) retainedIds.add(correction.supersedesCorrectionEventId);
+  }
+  return retained.reverse();
+}
+
+/** Follow exact rows through transfer stages and follow serialized rows along their entire route. */
+function countTransferPositionIdentity(position: InventoryStockPositionKey): string {
+  return position.serialId === undefined
+    ? inventoryStockPositionIdentity(position)
+    : inventorySerialIdentity(position.itemId, position.serialId);
+}
+
+/** One recorded route that can supply a counted position. */
+type InventoryCountStockRoute =
+  | {
+    /** Sequence at which the destination needs the source balance. */
+    readonly sequence: number;
+    /** Ordinary movement's source position or serial. */
+    readonly source: string;
+  }
+  | {
+    /** Sequence at which the structured lifecycle touches a needed position. */
+    readonly sequence: number;
+    /** Structured lifecycle to replay as a complete unit. */
+    readonly transferId: string;
+  };
+
+/** Keep supplying rows through the use that needs them and preserve complete structured transfers. */
+function countStockDependencies(
+  events: readonly InventoryCommittedEvent[],
+  matchesPosition: InventoryCountProjectionScope["includesPosition"]
+): Pick<InventoryCountProjectionScope, "transferIds" | "includesPosition"> {
+  const transferIds = new Set<string>();
+  if (!events.some(
+    /** A count without stock routes has no additional funding dependencies. */
+    (event) => event.transferLifecycle !== undefined || (event.positiveLayerProvenanceTransfers?.length ?? 0) > 0
+  )) return { transferIds, includesPosition: matchesPosition };
+  /** Last stage that needs each stock row in a structured lifecycle. */
+  const positionsByTransfer = new Map<string, Map<string, number>>();
+  /** Incoming dependencies per row, in increasing cut sequence. */
+  const routesByDestination = new Map<string, InventoryCountStockRoute[]>();
+  /** Latest sequence at which a needed stock row still contributes. */
+  const neededThrough = new Map<string, number>();
+  /** Visit a row again only when a longer required prefix exposes another route. */
+  const pending = new Set<string>();
+  /** Extend the part of a row's history that can contribute to the count. */
+  function need(identity: string, through: number): void {
+    if (through <= (neededThrough.get(identity) ?? 0)) return;
+    neededThrough.set(identity, through);
+    pending.add(identity);
+  }
+  /** Record each incoming dependency once where it can be traversed in sequence. */
+  function addRoute(destination: string, route: InventoryCountStockRoute): void {
+    const routes = routesByDestination.get(destination);
+    if (routes === undefined) routesByDestination.set(destination, [route]);
+    else routes.push(route);
+  }
+  for (const event of events) {
+    const sequence = event.recordSequence;
+    const transferId = event.transferLifecycle?.transferId;
+    if (transferId === undefined) {
+      for (const { from, to } of event.positiveLayerProvenanceTransfers ?? []) {
+        addRoute(countTransferPositionIdentity(to), { sequence, source: countTransferPositionIdentity(from) });
+      }
+    }
+    for (const { position } of event.stockEffects) {
+      const identity = countTransferPositionIdentity(position);
+      if (matchesPosition(position, sequence)) need(identity, sequence);
+      if (transferId !== undefined) {
+        const positions = positionsByTransfer.get(transferId) ?? new Map<string, number>();
+        positions.set(identity, sequence);
+        positionsByTransfer.set(transferId, positions);
+        addRoute(identity, { sequence, transferId });
+      }
+    }
+  }
+  /** Each incoming route is examined at most once below its row's advancing bound. */
+  const nextRouteByPosition = new Map<string, number>();
+  for (const identity of pending) {
+    pending.delete(identity);
+    const routes = routesByDestination.get(identity);
+    if (routes === undefined) continue;
+    let index = nextRouteByPosition.get(identity) ?? 0;
+    const through = neededThrough.get(identity)!;
+    for (; index < routes.length; index += 1) {
+      const route = routes[index]!;
+      if (route.sequence > through) break;
+      if ("source" in route) {
+        need(route.source, route.sequence);
+      } else if (!transferIds.has(route.transferId)) {
+        // Keep the whole lifecycle and fund each line through its last retained stock effect.
+        transferIds.add(route.transferId);
+        for (const [position, lastStage] of positionsByTransfer.get(route.transferId) ?? []) need(position, lastStage);
+      }
+    }
+    nextRouteByPosition.set(identity, index);
+  }
+  return {
+    transferIds,
+    /** Retain the counted row or the prefix required by a downstream movement. */
+    includesPosition: (position, sequence) => matchesPosition(position, sequence) ||
+      (neededThrough.size !== 0 && sequence <= (neededThrough.get(countTransferPositionIdentity(position)) ?? 0)),
+  };
+}
+
+/** Nodes and embodied stock needed to evaluate the ancestry of a count. */
+interface InventoryCountPlacementDependencies {
+  /** Subtree roots named by the count selector. */
+  readonly roots: readonly string[];
+  /** Nodes connected to a selected root by time-relevant retained placement evidence. */
+  readonly nodeIds: ReadonlySet<string>;
+  /** Placement-changing events that affect membership or ancestry in the counted subtrees. */
+  readonly placementEventIds: ReadonlySet<string>;
+  /** Exact (eventId, nodeId) transitions authorized inside the counted placement subgraph. */
+  readonly retainedPlacementEdgeKeys: ReadonlySet<string>;
+  /** Event/node pairs leaving the tracked subgraph that must replay as unplacements. */
+  readonly detachedPlacementEdgeKeys: ReadonlySet<string>;
+  /** Descendant links restored together when their parent enters the counted subgraph. */
+  readonly returningPlacementChanges: ReadonlyMap<string, ReadonlyMap<string, InventoryPlacementChange>>;
+  /** Last cut sequence needing each serial for a retained definition or movement. */
+  readonly embodiedSerialThrough: ReadonlyMap<string, number>;
+}
+
+/** Working primary balance and current placement of one embodied serial position. */
+interface InventoryEmbodiedPositionBalance {
+  /** Direct parent placement node, or undefined when in-transit, detached, or missing. */
+  readonly placementNodeId: string | undefined;
+  /** Exact working primary digits across applied stock effects. */
+  readonly primary: ExactQuantityDigits;
+}
+
+/** Find possible dependencies in cut order so former descendants and former ancestors cannot pull outside cycles. */
+function countPlacementDependencies(
+  events: readonly InventoryCommittedEvent[],
+  roots: readonly string[]
+): InventoryCountPlacementDependencies {
+  /** Serials that become embodied by some placement node at some point in the cut. */
+  const futureEmbodiedSerials = new Set<string>();
+  for (const event of events) {
+    for (const { embodiedBy } of event.placementNodeDefinitions ?? []) {
+      if (embodiedBy === undefined) continue;
+      futureEmbodiedSerials.add(inventorySerialIdentity(embodiedBy.itemId, embodiedBy.serialId));
+    }
+  }
+  /** Active embodied node identities keyed by serial only after their definition event replays. */
+  const nodesBySerial = new Map<string, Set<string>>();
+  /** Current serial binding per node identity so updates never leak stale carrier bindings. */
+  const serialByNodeId = new Map<string, string>();
+  /** Last retained topology or definition fact needing each current carrier binding. */
+  const bindingRequiredThroughByNode = new Map<string, number>();
+  /** Earlier carrier bindings needed only through the correction that removes them. */
+  const releasedBindingsByNode = new Map<string, Map<string, number>>();
+  /** The first defining root remains the owner even when a correction omits the node. */
+  const definitionRootByNodeId = new Map<string, string>();
+  /** Nodes an owning metadata event bound to a serial, for later omission corrections. */
+  const embodiedNodesByEventId = new Map<string, readonly string[]>();
+  /** Counted roots remain fixed while membership changes at successive history cuts. */
+  const rootsSet = new Set(roots);
+  /** Nodes needed at any retained cut, including nodes no longer under a root. */
+  const nodeIds = new Set(roots);
+  /** Events containing at least one placement transition needed by the scoped replay. */
+  const placementEventIds = new Set<string>();
+  /** Event/node pairs whose placement transitions must survive the history projection. */
+  const retainedPlacementEdgeKeys = new Set<string>();
+  /** Retained departures represented as detachments without importing outside subtrees. */
+  const detachedPlacementEdgeKeys = new Set<string>();
+  /** Entry facts restore outside descendant and ancestor links at that exact cut. */
+  const returningPlacementChanges = new Map<string, Map<string, InventoryPlacementChange>>();
+  /** Nodes currently attached to a retained parent inside the scoped subgraph. */
+  const retainedAttachedNodes = new Set<string>();
+  /** Subtrees whose current child links are all already represented in the retained graph. */
+  const retainedDescendantSubtrees = new Set<string>();
+  /** Lightweight parent pointers in cut order so moves out of roots stop pulling later outside moves. */
+  const parentByNode = new Map<string, string>();
+  /** Child links at the current cut, used to invalidate only the moved subtree's cached paths. */
+  const childrenByParent = new Map<string, Set<string>>();
+  /** Root membership of previously examined parent chains. */
+  const rootMembershipByNode = new Map<string, boolean>();
+  /** Active paths already retained all the way to an ancestor without a parent. */
+  const retainedAncestorPaths = new Set<string>();
+  /** Per-serial position primary balances so embodied moves derive from the whole-event ending position. */
+  const serialBalances = new Map<string, Map<string, InventoryEmbodiedPositionBalance>>();
+
+  /** True when a node currently resides inside any counted root subtree. */
+  function isUnderRoot(nodeId: string): boolean {
+    const seen = new Set<string>();
+    let current: string | undefined = nodeId;
+    let underRoot = false;
+    while (current !== undefined && !seen.has(current)) {
+      if (rootsSet.has(current)) {
+        underRoot = true;
+        break;
+      }
+      const cached = rootMembershipByNode.get(current);
+      if (cached !== undefined) {
+        underRoot = cached;
+        break;
+      }
+      seen.add(current);
+      current = parentByNode.get(current);
+    }
+    for (const node of seen) rootMembershipByNode.set(node, underRoot);
+    return underRoot;
+  }
+
+  /** Number of selected roots whose current upward paths include each node. */
+  const liveRootUses = new Map<string, number>();
+  for (const root of rootsSet) liveRootUses.set(root, 1);
+
+  /** List each ancestor once, or report when the suffix loops through the moving node. */
+  function rootAncestorSuffix(parentId: string | undefined, movedNodeId?: string): Set<string> | undefined {
+    const suffix = new Set<string>();
+    for (let nodeId = parentId; nodeId !== undefined && !suffix.has(nodeId); nodeId = parentByNode.get(nodeId)) {
+      if (nodeId === movedNodeId) return undefined;
+      suffix.add(nodeId);
+    }
+    return suffix;
+  }
+
+  /** Adjust just the shared suffixes of the selected roots that follow this edge. */
+  function updateLiveRootUses(
+    nodeId: string, previousParent: string | undefined, nextParent: string | undefined, uses: number,
+  ): void {
+    const previous = rootAncestorSuffix(previousParent, nodeId);
+    const next = rootAncestorSuffix(nextParent, nodeId);
+    if (previous === undefined || next === undefined) {
+      // A relevant cyclic path can enter from several points during historical replay.
+      // Recount those paths exactly and leave retained-edge cycle validation to the projector.
+      liveRootUses.clear();
+      for (const root of rootsSet) {
+        for (const ancestor of rootAncestorSuffix(root)!) {
+          liveRootUses.set(ancestor, (liveRootUses.get(ancestor) ?? 0) + 1);
+        }
+      }
+      return;
+    }
+    for (const ancestor of previous) {
+      if (next.has(ancestor)) continue;
+      const remaining = liveRootUses.get(ancestor)! - uses;
+      if (remaining === 0) liveRootUses.delete(ancestor);
+      else liveRootUses.set(ancestor, remaining);
+    }
+    for (const ancestor of next) {
+      if (!previous.has(ancestor)) liveRootUses.set(ancestor, (liveRootUses.get(ancestor) ?? 0) + uses);
+    }
+  }
+
+  /** Bound carrier replay to the fact that actually needs its placement. */
+  function needCurrentBinding(nodeId: string, sequence: number): void {
+    if (serialByNodeId.has(nodeId)) bindingRequiredThroughByNode.set(nodeId, sequence);
+  }
+
+  /** Bring an outside link into the retained graph at the event that needs it. */
+  function restorePlacementLink(eventId: string, nodeId: string, parentId: string, sequence: number): void {
+    needCurrentBinding(nodeId, sequence);
+    if (retainedAttachedNodes.has(nodeId)) return;
+    let returning = returningPlacementChanges.get(eventId);
+    if (returning === undefined) returningPlacementChanges.set(eventId, returning = new Map());
+    returning.set(nodeId, { nodeId, toParentNodeId: parentId });
+    retainedAttachedNodes.add(nodeId);
+  }
+
+  /** Restore missing outside child links at entry, reusing subtrees whose internal links remain retained. */
+  function retainDescendants(eventId: string, startNodeId: string, sequence: number): void {
+    const pending = [startNodeId];
+    const seen = new Set<string>([startNodeId]);
+    for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
+      nodeIds.add(current);
+      needCurrentBinding(current, sequence);
+      if (retainedDescendantSubtrees.has(current)) continue;
+      retainedDescendantSubtrees.add(current);
+      for (const childId of childrenByParent.get(current) ?? []) {
+        if (seen.has(childId)) continue;
+        restorePlacementLink(eventId, childId, current, sequence);
+        seen.add(childId);
+        pending.push(childId);
+      }
+    }
+  }
+
+  /** Restore the active upward chain without replaying transitions that happened outside the scope. */
+  function retainAncestors(eventId: string, startNodeId: string, sequence: number): void {
+    let current: string | undefined = startNodeId;
+    while (current !== undefined && !retainedAncestorPaths.has(current)) {
+      retainedAncestorPaths.add(current);
+      nodeIds.add(current);
+      needCurrentBinding(current, sequence);
+      const parent = parentByNode.get(current);
+      if (parent !== undefined) restorePlacementLink(eventId, current, parent, sequence);
+      current = parent;
+    }
+  }
+
+  /** Process one topological edge change (explicit or embodied serial stock move) in cut order. */
+  function applyEdge(eventId: string, nodeId: string, toParentNodeId: string | undefined, sequence: number): void {
+    const wasUnderRoot = isUnderRoot(nodeId);
+    const toUnderRoot = toParentNodeId !== undefined && isUnderRoot(toParentNodeId);
+    const rootUses = liveRootUses.get(nodeId);
+    const touchesAncestor = rootUses !== undefined;
+    if (wasUnderRoot || toUnderRoot || touchesAncestor || retainedAttachedNodes.has(nodeId)) {
+      const edgeKey = placementScopedEdgeKey(eventId, nodeId);
+      placementEventIds.add(eventId);
+      retainedPlacementEdgeKeys.add(edgeKey);
+      nodeIds.add(nodeId);
+      needCurrentBinding(nodeId, sequence);
+      // A direct change later in the event supersedes a link pulled by an earlier entry in that event.
+      returningPlacementChanges.get(eventId)?.delete(nodeId);
+      if (!wasUnderRoot && toUnderRoot) retainDescendants(eventId, nodeId, sequence);
+      if (toParentNodeId !== undefined && (toUnderRoot || touchesAncestor)) {
+        retainAncestors(eventId, toParentNodeId, sequence);
+        retainedAttachedNodes.add(nodeId);
+      } else {
+        // Leaving a retained parent for outside/unplaced detaches in the scoped graph without linking outside subtrees.
+        if (toParentNodeId !== undefined) {
+          detachedPlacementEdgeKeys.add(edgeKey);
+        }
+        retainedAttachedNodes.delete(nodeId);
+      }
+    }
+    const previousParent = parentByNode.get(nodeId);
+    const membershipChanged = wasUnderRoot !== (rootsSet.has(nodeId) || toUnderRoot);
+    // A cached ancestor path includes its parents; an uncached branch has no dependants to invalidate.
+    // Membership stays valid for moves within the same scope, including wholly outside subtrees.
+    if (previousParent !== toParentNodeId && (membershipChanged || retainedAncestorPaths.has(nodeId))) {
+      const pending = [nodeId];
+      /** Stop cycles in historical cuts while retaining every disjoint cached path. */
+      const invalidated = new Set<string>();
+      for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
+        if (invalidated.has(current)) continue;
+        invalidated.add(current);
+        const pathChanged = retainedAncestorPaths.delete(current);
+        const membershipInvalidated = membershipChanged && rootMembershipByNode.delete(current);
+        if (!pathChanged && !membershipInvalidated) continue;
+        for (const child of childrenByParent.get(current) ?? []) pending.push(child);
+      }
+    }
+    if (previousParent !== undefined) {
+      childrenByParent.get(previousParent)?.delete(nodeId);
+    }
+    if (toParentNodeId === undefined) {
+      parentByNode.delete(nodeId);
+    } else {
+      parentByNode.set(nodeId, toParentNodeId);
+      const children = childrenByParent.get(toParentNodeId) ?? new Set<string>();
+      children.add(nodeId);
+      childrenByParent.set(toParentNodeId, children);
+    }
+    // A complete parent needs both the incoming child edge and all of that child's internal links.
+    // An intact returning subtree retains both; stop once an ancestor is already incomplete.
+    if (toParentNodeId !== undefined &&
+        (!retainedAttachedNodes.has(nodeId) || !retainedDescendantSubtrees.has(nodeId))) {
+      let ancestor: string | undefined = toParentNodeId;
+      while (ancestor !== undefined && retainedDescendantSubtrees.delete(ancestor)) {
+        ancestor = parentByNode.get(ancestor);
+      }
+    }
+    if (rootUses !== undefined && previousParent !== toParentNodeId) {
+      updateLiveRootUses(nodeId, previousParent, toParentNodeId, rootUses);
+    }
+  }
+
+  /** Resolve the post-event live parent placement from the one positive position of an embodied serial. */
+  function desiredEmbodiedParent(serialId: string): string | undefined {
+    const positions = serialBalances.get(serialId);
+    if (positions === undefined) return undefined;
+    for (const entry of positions.values()) {
+      if (entry.primary.minor > 0n) return entry.placementNodeId;
+    }
+    return undefined;
+  }
+
+  /** End one carrier binding and preserve the prefix that validates the previous definition. */
+  function releaseBinding(nodeId: string, serialId: string, through: number): void {
+    nodesBySerial.get(serialId)?.delete(nodeId);
+    serialByNodeId.delete(nodeId);
+    bindingRequiredThroughByNode.delete(nodeId);
+    const previous = releasedBindingsByNode.get(nodeId);
+    if (previous === undefined) releasedBindingsByNode.set(nodeId, new Map([[serialId, through]]));
+    else previous.set(serialId, through);
+  }
+
+  for (const event of events) {
+    for (const { nodeId, toParentNodeId } of event.placementChanges ?? []) {
+      applyEdge(event.eventId, nodeId, toParentNodeId, event.recordSequence);
+    }
+    if (futureEmbodiedSerials.size > 0) {
+      const touchedSerials = new Set<string>();
+      const definitions = event.placementNodeDefinitions ?? [];
+      const correction = event.correction;
+      if (correction !== undefined) {
+        /** Every explicit replacement keeps its binding until the ordered definition pass. */
+        const replacementNodeIds = new Set<string>();
+        for (const { nodeId } of definitions) replacementNodeIds.add(nodeId);
+        const prior = correction.supersedesCorrectionEventId ?? correction.correctsEventId;
+        for (const nodeId of embodiedNodesByEventId.get(prior) ?? []) {
+          const previousSerial = serialByNodeId.get(nodeId);
+          // Explicit replacements update their binding in the ordered pass below.
+          if (previousSerial === undefined || replacementNodeIds.has(nodeId)) continue;
+          releaseBinding(nodeId, previousSerial, event.recordSequence);
+        }
+      }
+      /** Only definitions that bind a serial can need an implicit release later. */
+      const embodiedNodeIds: string[] = [];
+      for (const definition of definitions) {
+        const previousSerial = serialByNodeId.get(definition.nodeId);
+        const owningRoot = definitionRootByNodeId.get(definition.nodeId);
+        const assertedRoot = correction?.correctsEventId ?? event.eventId;
+        if (owningRoot === undefined) {
+          definitionRootByNodeId.set(definition.nodeId, assertedRoot);
+        } else if (owningRoot !== assertedRoot) {
+          // An equal definition from another root can reconcile the active binding but cannot replace it.
+          // Equal metadata has no new placement requirement; an actual derived edge below still extends its prefix.
+          if (previousSerial !== undefined) touchedSerials.add(previousSerial);
+          continue;
+        }
+        if (definition.embodiedBy === undefined) {
+          // Generic definitions leave subsequent serial movements independent of this node.
+          if (previousSerial !== undefined) {
+            releaseBinding(definition.nodeId, previousSerial, event.recordSequence);
+          }
+          continue;
+        }
+        const serialId = inventorySerialIdentity(
+          definition.embodiedBy.itemId,
+          definition.embodiedBy.serialId
+        );
+        if (previousSerial !== undefined && previousSerial !== serialId) {
+          releaseBinding(definition.nodeId, previousSerial, event.recordSequence);
+        }
+        serialByNodeId.set(definition.nodeId, serialId);
+        bindingRequiredThroughByNode.set(definition.nodeId, event.recordSequence);
+        embodiedNodeIds.push(definition.nodeId);
+        const nodes = nodesBySerial.get(serialId) ?? new Set<string>();
+        nodes.add(definition.nodeId);
+        nodesBySerial.set(serialId, nodes);
+        touchedSerials.add(serialId);
+      }
+      if (embodiedNodeIds.length > 0) embodiedNodesByEventId.set(event.eventId, embodiedNodeIds);
+      for (const { position, measurementsDelta } of event.stockEffects) {
+        if (position.serialId === undefined) continue;
+        const serialId = inventorySerialIdentity(position.itemId, position.serialId);
+        if (!futureEmbodiedSerials.has(serialId)) continue;
+        // Derive carrier edges only after the embodiment definition has taken effect.
+        if (nodesBySerial.has(serialId)) touchedSerials.add(serialId);
+        let positions = serialBalances.get(serialId);
+        if (positions === undefined) {
+          positions = new Map<string, InventoryEmbodiedPositionBalance>();
+          serialBalances.set(serialId, positions);
+        }
+        const posId = inventoryStockPositionIdentity(position);
+        const existing = positions.get(posId);
+        const delta = measurementsDelta.primary.quantity;
+        if (existing === undefined) {
+          const minor = BigInt(delta.amountMinor);
+          if (minor !== 0n) {
+            positions.set(posId, {
+              placementNodeId: position.placementNodeId,
+              primary: { minor, decimals: delta.decimals },
+            });
+          }
+        } else {
+          addExactQuantityDigits(existing.primary, BigInt(delta.amountMinor), delta.decimals);
+          if (existing.primary.minor === 0n) positions.delete(posId);
+        }
+      }
+      for (const serialId of touchedSerials) {
+        const desiredParent = desiredEmbodiedParent(serialId);
+        for (const nodeId of nodesBySerial.get(serialId) ?? []) {
+          if (parentByNode.get(nodeId) !== desiredParent) {
+            applyEdge(event.eventId, nodeId, desiredParent, event.recordSequence);
+          }
+        }
+      }
+    }
+  }
+  const embodiedSerialThrough = new Map<string, number>();
+  for (const nodeId of nodeIds) {
+    for (const [identity, sequence] of releasedBindingsByNode.get(nodeId) ?? []) {
+      if (sequence > (embodiedSerialThrough.get(identity) ?? 0)) embodiedSerialThrough.set(identity, sequence);
+    }
+    const current = serialByNodeId.get(nodeId);
+    if (current !== undefined) {
+      const through = bindingRequiredThroughByNode.get(nodeId)!;
+      if (through > (embodiedSerialThrough.get(current) ?? 0)) embodiedSerialThrough.set(current, through);
+    }
+  }
+  return {
+    roots,
+    nodeIds,
+    placementEventIds,
+    retainedPlacementEdgeKeys,
+    detachedPlacementEdgeKeys,
+    returningPlacementChanges,
+    embodiedSerialThrough,
+  };
+}
+
 /** Replay committed history through the same reducer used for live commits. */
-export function projectInventoryEvents({
-  catalog,
-  events,
-  deficitPolicy,
-  throughRecordSequence,
-}: ProjectInventoryEventsInput): InventoryProjectionState {
+export function projectInventoryEvents(input: ProjectInventoryEventsInput): InventoryProjectionState {
+  const { catalog, events, deficitPolicy, throughRecordSequence } = input;
+  const stockAge = replayEffectiveStockAge in input ? input[replayEffectiveStockAge] : undefined;
+  const replayStockAge = stockAge === "effective-history" || stockAge === "occurrence-cut" ? stockAge : undefined;
   if (
     throughRecordSequence !== undefined &&
     (!Number.isSafeInteger(throughRecordSequence) || throughRecordSequence < 0)
@@ -1681,6 +2472,7 @@ export function projectInventoryEvents({
     throw new Error("throughRecordSequence must be a non-negative safe integer.");
   }
   const ordered = inventoryEventsInRecordSequence(events);
+  const countScope = prepareCountProjectionScope(input, ordered);
   let state = emptyInventoryProjectionState();
   /** Number of ordered events actually replayed into this requested historical cut. */
   let appliedEventCount = 0;
@@ -1693,10 +2485,15 @@ export function projectInventoryEvents({
     state = applyInventoryCommittedEventInternal(
       { catalog, state, event, deficitPolicy },
       true,
-      false
+      false,
+      true,
+      replayStockAge,
+      countScope
     ).state;
     appliedEventCount += 1;
   }
+  // The count only needs stock and, for subtree selectors, the placement forest.
+  if (countScope !== undefined) return state;
   /** Reuse the exact replayed prefix so post-cut graph changes can never leak into the historical state. */
   const traceabilityEvents =
     throughRecordSequence === undefined
@@ -1828,7 +2625,18 @@ function candidatePositionIds(
   // full selector matcher still verifies each position's current ancestry.
   if (selector.withinPlacementNodeIds !== undefined) {
     const subtreeCandidates = candidateSubtreePositionIds(
-      state,
+      {
+        /** Read exact position postings for one anchored node. */
+        positionIds: (nodeId) => {
+          const ids = inventorySparseRecordValue(state.positionIdsByPlacementNodeId, nodeId) ?? [];
+          return { size: ids.length, ids };
+        },
+        /** Read immediate child postings without copying the published array. */
+        childNodeIds: (nodeId) => {
+          const ids = inventorySparseRecordValue(state.placement.childNodeIdsByParentNodeId, nodeId) ?? [];
+          return { size: ids.length, ids };
+        },
+      },
       selector.withinPlacementNodeIds,
       itemCandidateCount
     );
@@ -1849,121 +2657,6 @@ function candidatePositionIds(
   // A position has exactly one item revision; no deduplication is necessary.
   candidates.sort(compareInventoryIdentityText);
   return candidates;
-}
-
-/** One enter/leave visit in the bounded physical placement traversal. */
-interface InventorySubtreeCandidateVisit {
-  /** Exact placement node being inspected. */
-  readonly nodeId: string;
-  /** Whether this visit finishes a node after its descendants. */
-  readonly exiting: boolean;
-}
-
-/**
- * Enumerate selective subtree stock without traversing an arbitrarily large
- * mostly empty topology. Once the graph/index search would cost as much as
- * the item/revision candidates, return undefined to use that existing index.
- */
-function candidateSubtreePositionIds(
-  state: InventoryProjectionState,
-  rootNodeIds: readonly string[],
-  itemCandidateCount: number
-): readonly string[] | undefined {
-  // With small item scopes, filtering a few rows is cheaper than graph work.
-  if (itemCandidateCount < 128) return undefined;
-  const visitedNodes = new Set<string>();
-  const ancestors = new Set<string>();
-  const candidates: string[] = [];
-  for (const rootNodeId of rootNodeIds) {
-    const pending: InventorySubtreeCandidateVisit[] = [
-      { nodeId: rootNodeId, exiting: false },
-    ];
-    while (pending.length > 0) {
-      const visit = pending.pop();
-      if (visit === undefined) break;
-      const nodeId = visit.nodeId;
-      if (visit.exiting) {
-        ancestors.delete(nodeId);
-        visitedNodes.add(nodeId);
-        continue;
-      }
-      if (ancestors.has(nodeId)) {
-        throw new Error("Placement graph contains a cycle at '" + nodeId + "'.");
-      }
-      // Several selected roots can overlap. A direct-stock identity must be
-      // considered exactly once, regardless of the number of matching roots.
-      if (visitedNodes.has(nodeId)) continue;
-      if (visitedNodes.size + ancestors.size + 1 >= itemCandidateCount) {
-        return undefined;
-      }
-      ancestors.add(nodeId);
-      const directPositions = inventorySparseRecordValue(
-        state.positionIdsByPlacementNodeId,
-        nodeId
-      ) ?? [];
-      for (const positionId of directPositions) candidates.push(positionId);
-      if (candidates.length >= itemCandidateCount) return undefined;
-      const children =
-        inventorySparseRecordValue(
-          state.placement.childNodeIdsByParentNodeId,
-          nodeId
-        ) ?? [];
-      // Do not allocate/traverse 100k sibling nodes to answer a 5k-row item
-      // query. This conservative bound affects only the chosen index path.
-      if (
-        children.length + visitedNodes.size + ancestors.size >=
-        itemCandidateCount
-      ) {
-        return undefined;
-      }
-      pending.push({ nodeId, exiting: true });
-      for (let index = children.length - 1; index >= 0; index -= 1) {
-        const child = children[index];
-        if (child !== undefined) {
-          pending.push({ nodeId: child, exiting: false });
-        }
-      }
-    }
-  }
-  candidates.sort(compareInventoryIdentityText);
-  return candidates;
-}
-
-/** Capture FIFO age before a conserved movement changes source/destination positions. */
-function captureConservedPositiveLayerStarts(
-  state: InventoryProjectionState,
-  event: InventoryCommittedEvent
-): ReadonlyMap<string, number> {
-  const result = new Map<string, number>();
-  for (const transfer of event.positiveLayerProvenanceTransfers ?? []) {
-    const sourceId = inventoryStockPositionIdentity(transfer.from);
-    const destinationId = inventoryStockPositionIdentity(transfer.to);
-    const source = state.positions[sourceId];
-    if (
-      source === undefined ||
-      !quantityIsPositive(source.measurements.primary.quantity)
-    ) {
-      throw new Error(
-        `Conserved FIFO provenance source ${sourceId} is not currently positive.`
-      );
-    }
-    const sourceStartedAtEpochMs = state.positiveLayerStartedAtEpochMsByPositionId[sourceId];
-    if (sourceStartedAtEpochMs === undefined) {
-      throw new Error(
-        `Conserved FIFO provenance source ${sourceId} has no projected layer start.`
-      );
-    }
-    const destinationStartedAtEpochMs =
-      state.positiveLayerStartedAtEpochMsByPositionId[destinationId];
-    result.set(
-      destinationId,
-      destinationStartedAtEpochMs === undefined ||
-        sourceStartedAtEpochMs < destinationStartedAtEpochMs
-        ? sourceStartedAtEpochMs
-        : destinationStartedAtEpochMs
-    );
-  }
-  return result;
 }
 
 /** Record one exact final identity membership for a touched grouping row. */
@@ -2054,11 +2747,7 @@ function refreshTouchedSerialIndexes({
       if (position === undefined) continue;
       const primary = position.measurements.primary.quantity;
       if (!quantityIsPositive(primary)) continue;
-      if (!quantityEq(primary, parseQuantity("1", primary.unit))) {
-        throw new Error(
-          `Active serial ${serialIdentity} must represent exactly one primary resource.`
-        );
-      }
+      assertInventoryActiveSerialQuantity(serialIdentity, primary);
       if (
         positivePositionId !== undefined &&
         positivePositionId !== positionId

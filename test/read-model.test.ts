@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   findInventoryEventByOperationId,
   InventoryDeficitPolicy,
@@ -6,6 +6,8 @@ import {
   packageAmount,
   stockAmount,
 } from "../src/index.js";
+import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
+import { summarizeInventoryStock } from "../src/kernel.js";
 import {
   createTabletCatalog,
   createTestInventory,
@@ -40,7 +42,8 @@ describe("generic InventoryOnce read model", () => {
 
   it("keeps old/new package revisions and item revisions separate while aggregating common UI dimensions", async () => {
     const catalog = createTabletCatalog();
-    const inventory = createTestInventory(undefined, catalog);
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(backing, catalog);
 
     await inventory.stock.receive({
       operationId: "receive-old-boxes",
@@ -114,6 +117,30 @@ describe("generic InventoryOnce read model", () => {
         primaryMinor(bucket.measurements),
       ])
     ).toEqual([["store", 27]]);
+    /** A native index may return the same selected rows in a different physical order. */
+    const selector = inventoryStockSelector("item-a", { placementNodeIds: ["store"] });
+    const world = await backing.readWorld();
+    const canonical = summarizeInventoryStock({ catalog, projection: world.projection, selector });
+    const segment = await backing.readPositionSegment();
+    const rows = await segment.queryPositions(selector);
+    if (rows === undefined || rows.length !== 3) throw new Error("Expected all three summary positions.");
+    const reversedRows = [...rows].reverse();
+    const query = vi.fn(segment.queryPositions).mockReturnValue(reversedRows);
+    const readSegment = vi.spyOn(backing, "readPositionSegment").mockReturnValue({
+      ...segment,
+      /** Preserve every published reader capability while changing only valid selected-row order. */
+      queryPositions: query,
+    });
+    const readWorld = vi.spyOn(backing, "readWorld").mockRejectedValue(new Error("Unexpected whole-world summary read."));
+    try {
+      expect(await inventory.read.summary(selector)).toEqual(canonical);
+      expect(query).toHaveBeenCalledTimes(1);
+      expect(readWorld).not.toHaveBeenCalled();
+      expect(reversedRows).toEqual([...rows].reverse());
+    } finally {
+      readSegment.mockRestore();
+      readWorld.mockRestore();
+    }
   });
 
   it("reports signed net, positive physical stock, and deficit separately", async () => {

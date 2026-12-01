@@ -7,6 +7,7 @@ import {
   publishInventoryCatalogIfChanged,
   readPublishedInventoryCatalog,
 } from "../src/index.js";
+import { inventoryCatalogFromSnapshot } from "../src/catalog.js";
 import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
 import { createTabletCatalog, time0, time1 } from "./test-fixtures.js";
 
@@ -23,6 +24,16 @@ describe("append-only native catalogue publication", () => {
     const read = await readPublishedInventoryCatalog(storage);
     expect(read.world.revision).toBe(1);
     expect(read.catalog.digest).toBe(catalog.digest);
+    expect(() => inventoryCatalogFromSnapshot({
+      ...read.world.catalog, digest: "mismatched-durable-digest",
+    })).toThrow("Durable inventory catalogue snapshot digest does not match its definitions.");
+
+    const reopened = await readPublishedInventoryCatalog(
+      createInMemoryInventoryDurableStorage({ initialWorld: structuredClone(read.world) })
+    );
+    expect(reopened.world.revision).toBe(read.world.revision);
+    expect(reopened.catalog.digest).toBe(catalog.digest);
+    expect(reopened.catalog.activeItem("item-a").revisionId).toBe("item-a-v2");
   });
 
   it("publishes one complete catalogue, then returns an unchanged-world no-op", async () => {

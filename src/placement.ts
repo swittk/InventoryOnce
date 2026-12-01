@@ -218,6 +218,59 @@ export function inventoryPlacementParentNodeId(
   return inventorySparseRecordValue(state.relationByNodeId, nodeId)?.parentNodeId;
 }
 
+/** Inputs for ordering selected embodied nodes without visiting unrelated placement rows. */
+export interface InventoryPlacementNodesChildrenFirstInput {
+  /** Validated current placement forest used only for selected direct-parent lookups. */
+  readonly state: InventoryPlacementState;
+  /** Already selected node identities; this function never changes the caller's list. */
+  readonly nodeIds: readonly PlacementNodeId[];
+}
+
+/** Order selected children before parents, preserving identity order between selected components. */
+export function inventoryPlacementNodesChildrenFirst({
+  state,
+  nodeIds,
+}: InventoryPlacementNodesChildrenFirstInput): readonly PlacementNodeId[] {
+  if (nodeIds.length < 2) return nodeIds;
+  /** Membership limits every ordering edge to the selected component. */
+  const selectedNodeIds = new Set(nodeIds);
+  /** Ascending roots and siblings make the selected traversal deterministic. */
+  const sortedNodeIds = [...selectedNodeIds].sort(compareInventoryIdentityText);
+  /** Selected children grouped only under a selected current direct parent. */
+  const childrenBySelectedParent = new Map<PlacementNodeId, PlacementNodeId[]>();
+  /** Selected roots become a private LIFO work list for the iterative traversal. */
+  const pendingNodeIds: PlacementNodeId[] = [];
+  for (const nodeId of sortedNodeIds) {
+    const parentNodeId = inventorySparseRecordValue(
+      state.relationByNodeId,
+      nodeId
+    )?.parentNodeId;
+    if (parentNodeId === undefined || !selectedNodeIds.has(parentNodeId)) {
+      pendingNodeIds.push(nodeId);
+      continue;
+    }
+    const children = childrenBySelectedParent.get(parentNodeId);
+    if (children === undefined) {
+      childrenBySelectedParent.set(parentNodeId, [nodeId]);
+    } else {
+      children.push(nodeId);
+    }
+  }
+  /** Reverse preorder visits parents first and reverses independent identity order. */
+  const parentsBeforeChildren: PlacementNodeId[] = [];
+  while (pendingNodeIds.length > 0) {
+    const nodeId = pendingNodeIds.pop();
+    if (nodeId === undefined) break;
+    parentsBeforeChildren.push(nodeId);
+    for (const childNodeId of childrenBySelectedParent.get(nodeId) ?? []) {
+      pendingNodeIds.push(childNodeId);
+    }
+  }
+  // LIFO visited ascending roots and siblings in reverse. Reversing that private
+  // sequence puts children first and restores ascending independent components.
+  return parentsBeforeChildren.reverse();
+}
+
 /** Return whether a node is equal to or descends from one candidate ancestor. */
 export function inventoryPlacementNodeIsWithin(
   state: InventoryPlacementState,

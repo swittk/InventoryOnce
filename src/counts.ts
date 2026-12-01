@@ -16,6 +16,7 @@ import {
   inventoryMetadataFingerprint,
 } from "./canonical.js";
 import { inventoryEventIdForOperation } from "./commands.js";
+import { expandInventoryCountHistory, reconcileInventoryHistoricalGraphEvents } from "./historical-replay.js";
 import {
   InventoryEventKind,
   assertInventoryEpochMilliseconds,
@@ -51,6 +52,7 @@ import {
   normalizeInventoryStockSelector,
   type InventoryStockSelector,
 } from "./selectors.js";
+import { replayCountScope, replayEffectiveStockAge } from "./stock-age.js";
 
 /** Durable lifecycle of one physical/cycle count. */
 export enum InventoryCountStatus {
@@ -270,7 +272,7 @@ export interface ObserveInventoryCountInput {
   readonly observations: readonly InventoryCountObservationLine[];
 }
 
-/** Record one complete count observation without yet changing inventory truth. */
+/** Record exact count rows for reconciliation against the physical observation cut. */
 export function observeInventoryCount(
   input: ObserveInventoryCountInput
 ): InventoryCountBookResult {
@@ -280,8 +282,7 @@ export function observeInventoryCount(
   const observations = normalizeCountObservations(
     input.catalog,
     count,
-    input.observations,
-    input.projection.placement
+    input.observations
   );
   const normalizedInput: ObserveInventoryCountInput = {
     ...input,
@@ -400,7 +401,8 @@ export function createInventoryCountReconciliationPlan(
     input.catalog,
     input.events,
     input.deficitPolicy,
-    count.observedAtEpochMs
+    count.observedAtEpochMs,
+    count.selector
   );
   const expectedPositions = findInventoryPositions(
     expectedProjection,
@@ -415,6 +417,10 @@ export function createInventoryCountReconciliationPlan(
   }
   const observedByPosition = new Map<string, InventoryCountObservationLine>();
   for (const observation of count.observations) {
+    // Placement can change after the count, and a movement can be durably recorded later.
+    if (count.selector.withinPlacementNodeIds !== undefined) {
+      assertPositionInsideSelector(observation.position, count.selector, expectedProjection.placement);
+    }
     observedByPosition.set(
       inventoryStockPositionIdentity(observation.position),
       observation
@@ -493,49 +499,35 @@ export function createInventoryCountReconciliationPlan(
   };
 }
 
-/** Replay every fact that physically occurred by the observation, including late durable rows. */
+/** Replay facts whose physical time and explicit prerequisites fall within the observation cut. */
 function projectInventoryEventsAtOrBefore(
   catalog: InventoryCatalog,
   events: readonly InventoryCommittedEvent[],
   deficitPolicy: InventoryDeficitPolicy,
-  observedAtEpochMs: number
+  observedAtEpochMs: number,
+  selector: InventoryStockSelector
 ): InventoryProjectionState {
-  const ordered = inventoryEventsInRecordSequence(events);
-  // Retain every ordered event by identity so required correction predecessors can be recovered.
-  const eventById = new Map<string, InventoryCommittedEvent>();
-  // Track events participating in the observed-at replay, including predecessor evidence added below.
-  const includedEventIds = new Set<string>();
-  for (const event of ordered) {
-    eventById.set(event.eventId, event);
-    if (event.occurredAtEpochMs <= observedAtEpochMs) includedEventIds.add(event.eventId);
-  }
-  for (const event of ordered) {
-    if (!includedEventIds.has(event.eventId)) continue;
-    let predecessorId = event.correction?.supersedesCorrectionEventId;
-    while (predecessorId !== undefined && !includedEventIds.has(predecessorId)) {
-      const predecessor = eventById.get(predecessorId);
-      if (predecessor === undefined) {
-        throw new Error(
-          `Occurrence-time correction chain references missing predecessor '${predecessorId}'.`
-        );
-      }
-      includedEventIds.add(predecessorId);
-      predecessorId = predecessor.correction?.supersedesCorrectionEventId;
-    }
-  }
-  const occurrenceCut: InventoryCommittedEvent[] = [];
-  let cutSequence = 1;
-  for (const event of ordered) {
-    if (!includedEventIds.has(event.eventId)) continue;
-    // Historical replay needs contiguous local sequence numbers after later-occurring rows are removed.
-    occurrenceCut.push({ ...event, recordSequence: cutSequence });
-    cutSequence += 1;
-  }
-  return projectInventoryEvents({
+  /** Reuse the replay owner's explicit-anchor boundaries without rewriting retained timestamps. */
+  const occurrenceByEventId = new Map<string, number>();
+  const ordered = expandInventoryCountHistory(inventoryEventsInRecordSequence(events), occurrenceByEventId);
+  const occurrenceCut = ordered.filter(
+    /** Corrected roots and their dependents share the same effective physical boundary. */
+    (event) => (occurrenceByEventId.get(event.eventId) ?? event.occurredAtEpochMs) <= observedAtEpochMs
+  );
+  // The cut can retain a movement while excluding the receipt that gave its source a FIFO age.
+  const replay = {
+    /** Frozen item schemas for the retained count facts. */
     catalog,
-    events: occurrenceCut,
+    /** Rebase included graph facts without letting future edges set earlier parents. */
+    events: reconcileInventoryHistoricalGraphEvents(occurrenceCut),
+    /** Apply the caller's policy to signed historical rows. */
     deficitPolicy,
-  });
+    /** Select private occurrence-cut replay for stock age. */
+    [replayEffectiveStockAge]: "occurrence-cut",
+    /** Limit replay dependencies to this count's stock scope. */
+    [replayCountScope]: selector,
+  };
+  return projectInventoryEvents(replay);
 }
 
 /** Inputs for atomically marking one reconciliation plan completed. */
@@ -658,21 +650,20 @@ export function abandonInventoryCount(
   return { book, count: value, replayed: false };
 }
 
-/** Validate, deduplicate, and sort complete observation rows. */
+/** Validate static row scope and measurements, deduplicate, and sort complete observations. */
 function normalizeCountObservations(
   catalog: InventoryCatalog,
   count: InventoryCount,
-  observations: readonly InventoryCountObservationLine[],
-  placement: InventoryProjectionState["placement"]
+  observations: readonly InventoryCountObservationLine[]
 ): readonly InventoryCountObservationLine[] {
+  /** Subtree membership is checked at reconciliation using the same cut as the expected stock. */
+  const { withinPlacementNodeIds: _within, ...directSelector } = count.selector;
   const normalized: InventoryCountObservationLine[] = [];
   const seenPositions = new Set<string>();
   for (const observation of observations) {
-    assertPositionInsideSelector(
-      observation.position,
-      count.selector,
-      placement
-    );
+    // A key without a direct placement cannot belong to any subtree at any cut.
+    assertPositionInsideSelector(observation.position,
+      observation.position.placementNodeId === undefined ? count.selector : directSelector);
     const item = catalog.itemRevision(observation.position.itemRevisionId);
     if (item.revisionId !== count.itemRevisionId) {
       throw new Error(

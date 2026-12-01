@@ -11,7 +11,10 @@ import {
   InventoryTrackingRequirement,
   defineInventoryCatalog,
   defineInventoryItem,
+  defineInventoryPackaging,
+  inventoryMeasurementVector,
   measuredStockAmount,
+  packageAmount,
   parseQuantity,
   stockAmount,
   unitCode,
@@ -29,6 +32,7 @@ import {
   type InMemoryInventoryDurableStorage,
 } from "../src/storage-api.js";
 import {
+  canonicalForwardingStorage,
   createTabletCatalog,
   createTestInventory,
   loosePosition,
@@ -169,6 +173,97 @@ function createWeightReservationCatalog(): InventoryCatalog {
 }
 
 describe("reservation consumption through an existing shortage", () => {
+  it.each([false, true])("records exact known frozen amounts when allocated stock is short (canonical=%s)", async (canonical) => {
+    const item = defineInventoryItem({
+      ...createWeightReservationCatalog().activeItem("weight-item"),
+      reservationAxisId: "pieces",
+    });
+    const packaging = defineInventoryPackaging({
+      revisionId: "fixed-measured-box", itemId: item.itemId, itemRevisionId: item.revisionId, packageUnit: unitCode("box"),
+      fixedContents: inventoryMeasurementVector(
+        { axisId: "pieces", quantity: parseQuantity("5", "piece") },
+        [{ axisId: "weight", quantity: parseQuantity("1.25", "kg") }],
+      ),
+    }, item);
+    const measuredCatalog = defineInventoryCatalog({
+      itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId }, packagingRevisions: [packaging],
+    });
+    for (const [shape, remaining] of [["scalar", -1], ["scalar", 0], ["scalar", 1], ["scalar", 2],
+      ["fixed", -1], ["fixed", 0], ["fixed", 1], ["fixed", 2], ["unfixed", 1]] as const) {
+      const backing = createInMemoryInventoryDurableStorage();
+      const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+      const catalog = shape === "scalar" ? createTabletCatalog() : measuredCatalog;
+      const inventory = createTestInventory(storage, catalog, undefined, InventoryDeficitPolicy.Record);
+      const sourceNodeId = "source";
+      const source = shape === "scalar"
+        ? { ...loosePosition(sourceNodeId), itemRevisionId: "item-a-v2" }
+        : { itemId: item.itemId, itemRevisionId: item.revisionId, placementNodeId: sourceNodeId,
+          ...(shape === "fixed" ? { packagingRevisionId: packaging.revisionId } : {}) };
+      /** Build the reported amount using the scenario's physical unit. */
+      const amount = (count: number) => {
+        if (shape === "fixed") return packageAmount(count, packaging.revisionId);
+        if (shape === "scalar") return stockAmount(String(count), "piece");
+        return measuredStockAmount(String(count), "piece", [{ axisId: "weight", value: String(count), unit: "kg" }]);
+      };
+      const pieces = shape === "fixed" ? 5 : 1;
+      await inventory.stock.receive({ operationId: "receive", occurredAtEpochMs: time0, to: source, amount: amount(3) });
+      const reservationId = "frozen";
+      const requested = parseQuantity(String(2 * pieces), "piece");
+      await inventory.reservations.reserve({
+        reservationId, operationId: "reserve", itemRevisionId: source.itemRevisionId,
+        selector: { itemId: source.itemId, placementNodeIds: [sourceNodeId] }, requested, createdAtEpochMs: time1,
+      });
+      await inventory.reservations.allocate({
+        reservationId, operationId: "allocate", occurredAtEpochMs: time1,
+        allocations: [{ position: source, quantity: requested }],
+      });
+      await inventory.stock.issue({
+        operationId: "prior-issue", occurredAtEpochMs: time2, from: source, amount: amount(3 - remaining),
+      });
+      const before = (await inventory.read.world()).revision;
+      const command = { reservationId, operationId: "consume", occurredAtEpochMs: time2 + 1 };
+      if (remaining < 2) {
+        const strict = createTestInventory(storage, catalog);
+        const rejected = shape === "unfixed"
+          ? strict.reservations.consume({ ...command, fulfillment: [{ from: source, amount: amount(2) }] })
+          : strict.reservations.consumeAllocated(command);
+        await expect(rejected).rejects.toThrow();
+        expect(await backing.readOperation(command.operationId)).toBeUndefined();
+        expect((await strict.read.world()).revision).toBe(before);
+      }
+      if (shape === "unfixed") {
+        await expect(inventory.reservations.consumeAllocated(command)).rejects.toThrow("exceeds current stock");
+        expect(await backing.readOperation(command.operationId)).toBeUndefined();
+        expect((await inventory.read.world()).revision).toBe(before);
+      }
+      /** Use explicit measurement only for the row whose shortage has an unfixed axis. */
+      const consume = () => shape === "unfixed"
+        ? inventory.reservations.consume({ ...command, fulfillment: [{ from: source, amount: amount(2) }] })
+        : inventory.reservations.consumeAllocated(command);
+      const consumed = await consume();
+      expect(consumed.reservation.status).toBe(InventoryReservationStatus.Consumed);
+      expect(consumed.event?.stockEffects).toHaveLength(1);
+      expect(consumed.event?.stockEffects[0]?.position).toEqual(source);
+      const delta = consumed.event?.stockEffects[0]?.measurementsDelta;
+      expect(delta?.primary.quantity).toEqual(parseQuantity(String(-2 * pieces), "piece"));
+      if (shape !== "scalar") {
+        expect(delta?.independent[0]?.quantity).toEqual(parseQuantity(shape === "fixed" ? "-2.50" : "-2", "kg"));
+      }
+      const [signed] = await inventory.read.positions({ itemId: source.itemId, placementNodeIds: [sourceNodeId] });
+      if (remaining === 2) expect(signed).toBeUndefined();
+      else {
+        expect(signed?.measurements.primary.quantity).toEqual(parseQuantity(String((remaining - 2) * pieces), "piece"));
+        if (shape !== "scalar") {
+          expect(signed?.measurements.independent[0]?.quantity).toEqual(parseQuantity(
+            shape === "fixed" ? ((remaining - 2) * 1.25).toFixed(2) : String(remaining - 2), "kg"
+          ));
+        }
+      }
+      expect(await consume()).toEqual({ ...consumed, replayed: true });
+      expect((await inventory.read.world()).revision).toBe(before + 1);
+    }
+  });
+
   it("uses only one feasibility calculation for an ordinary feasible consume", async () => {
     const inventory = createTestInventory();
     await inventory.stock.receive({
@@ -185,15 +280,21 @@ describe("reservation consumption through an existing shortage", () => {
       allocations: [{ position: { ...loosePosition("u1"), itemRevisionId: "item-a-v2" },
         quantity: parseQuantity("1", "piece") }],
     });
-    // Count the real imported inspector, not a fake return or a wall-clock threshold.
-    const inspector = vi.spyOn(reservationSemantics, "inspectInventoryReservationFeasibility");
+    // Count the exact solver calls without substituting a fake result.
+    const inspector = vi.spyOn(reservationSemantics, "inspectWorkingInventoryReservationFeasibility");
+    const publicInspector = vi.spyOn(reservationSemantics, "inspectInventoryReservationFeasibility");
+    const assertion = vi.spyOn(reservationSemantics, "assertInventoryReservationsFeasible");
     try {
       await inventory.reservations.consumeAllocated({
         reservationId: "c1", operationId: "consume-feasible:consume", occurredAtEpochMs: time2,
       });
       expect(inspector).toHaveBeenCalledTimes(1);
+      expect(publicInspector).not.toHaveBeenCalled();
+      expect(assertion).not.toHaveBeenCalled();
     } finally {
       inspector.mockRestore();
+      publicInspector.mockRestore();
+      assertion.mockRestore();
     }
   });
 

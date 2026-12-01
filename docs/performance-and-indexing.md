@@ -83,4 +83,29 @@ A full unfiltered warehouse audit, export, or canonical rebuild is allowed to be
 
 ## Same-time historical assertions
 
-Historical replay orders assertions by physical occurrence time, then durable repair-envelope order, then caller order inside one atomic bundle. This preserves append-only evidence order and lets a same-time `markMissing` followed by `place(outputOf(...))` remain deterministic without sorting user intent by arbitrary assertion identity. Explicit `afterEventId` remains the fail-closed escape hatch when one retained event must be the exact ordering anchor.
+Historical replay gives priority to physical occurrence time, then durable repair-envelope order, then caller order inside one atomic bundle, subject to explicit anchor prerequisites. This preserves append-only evidence order and lets a same-time `markMissing` followed by `place(outputOf(...))` remain deterministic without sorting user intent by arbitrary assertion identity. Explicit `afterEventId` remains the fail-closed escape hatch when one retained event must be the exact ordering anchor. Its prerequisite walk retains same-position precedence between unanchored stock facts instead of choosing an order that hides a shortage. The existing maximum merged occurrence skips a left-prefix conflict scan only when every merged fact already occurred; mixed and backdated histories retain the full required scan.
+
+
+## Scoped stock and claim evidence
+
+An indexed stock pool carries exact positions and `InventoryScopedReservationEvidence`. Exact-hold evidence contains only allocations matched through the selected position postings. Its allocation list is not the reservation's complete binding and must not be used to compare against the requested claim total. Complete reservation lookup, feasibility, consumption, revision, and retry authority remain in the reservation book. Canonical readers may supply complete retained rows through the same narrower read contract. An empty allocation list means a genuine broad claim; an exact claim with no matching positions is omitted.
+
+Current exact-hold reads visit selected positions and their matching, unexpired allocation postings. Historical claim reads retain their revision-local lifecycle reconstruction. Multiple selected bindings of one claim are accumulated once, and unrelated bindings are not repeatedly filtered by availability or picking.
+
+Ordered batches index newly reported deficits by direct placement and the already captured ancestry of that placement. Subtree requests therefore inspect their own prior deficits. If final measured balances require a retry, the existing picker tries one contributing request at a time, latest first. An unusable source- or destination-balance trial advances to the next contributor without repeating the contributor scan or changing the ordinary first pass. Eligibility retains only its latest pool, reusing it while checking earlier contributors in that same pool. That snapshot passes to the retry's per-pass cache when planning needs it. Other pool snapshots are released after their final request, while the debit overlay remains for the complete pass. This does not introduce a complete multi-request assignment search; typed resource-limit errors remain failures.
+
+## Scoped historical prerequisites
+
+A predecessor walk remembers blocked anchor chains only within its fixed insertion boundary and eligibility map. Missing or cyclic prerequisites cannot become eligible during that walk; a later insertion starts with fresh evidence. Ordinary tie boundaries and eligible funding remain unchanged.
+
+A subtree count retains a live carrier's stock history through the definition or topology fact that needs it. Departure from the counted component does not make every later outside movement a count dependency. Restored ancestors and descendants carry the prefix required at their return, and related serial provenance remains strict.
+
+## Selected carrier retirement and restoration
+
+When one event empties selected nested carriers, the planner and reducer process selected children before their selected parents. This ordering depends on the current placement edges, not the spelling of node IDs. For k selected nodes, it sorts those identities once and visits only their selected direct-parent edges; ordering uses O(k log k) time and O(k) space. It does not read unrelated placement rows or broaden the bounded allocation search. Existing contents checks still reject retirement when unselected stock or children remain. A claim-free trial refreshes direct-stock postings only for its selected depleted carriers, once after all debits. It does not repeatedly copy a shared source-placement posting for each consumed loose row. Claim-protected trials retain their existing scoped claim indexes.
+
+An exact authorized correction can restore a retired parent and its embodied child together. The reducer first derives final stock balances and serial indexes, activates only authorized positive embodiments, then applies stock-placement admission before any new retirements. The existing exact retirement, superseding correction, and authenticated historical omission rules remain the restoration authority. A parent without a final positive embodiment stays retired and cannot receive child stock.
+
+## Seeded FIFO evidence
+
+The segmented position-store seed may retain positive stock with unknown age. A receipt or conserved arrival that tops up that stock cannot infer its earlier origin. Conserved sources still require known age; an empty destination receives the source age, and a destination with a known age retains the older source or destination start.

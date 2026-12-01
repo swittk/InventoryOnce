@@ -87,10 +87,14 @@ Every assertion has a stable `assertionId`. A later repair may remove an earlier
 
 - `occurredAtEpochMs` is the physical/effective time of the embedded assertion.
 - The repair envelope's `recordedAtEpochMs` and `recordSequence` remain when the system learned and durably stored the evidence.
-- Earlier physical time replays first.
-- When several assertions share one physical time, earlier durable repair envelopes replay first and assertions inside one atomic bundle retain caller order.
-- `afterEventId` may anchor an assertion after one exact retained/effective event when same-time ordering must be explicit.
+- Earlier physical time replays first, subject to explicit anchor prerequisites.
+- When several assertions share one physical time, durable repair-envelope order and caller order inside one atomic bundle establish priority. A forward explicit anchor may pull disjoint prerequisites ahead; unanchored stock facts sharing one position keep their relative order, including a real issue-before-receipt shortage.
+- `afterEventId` anchors an assertion after one exact retained/effective event, including an embedded assertion. If that anchor occurs later, the dependent waits until the anchor's effective time while retaining its authored timestamp.
+- Moving a retained anchored fact ahead of a later resource conflict preserves ordinary funding that preceded its own anchor. After that required boundary, same-time facts sharing its resources keep their durable/caller priority even if an unrelated forward prerequisite temporarily moved a later receipt ahead. Eligible earlier funding moves ahead of that boundary with its own required anchors; later tied supplies cannot become funding merely because another assertion pulled them forward. An explicit anchor to that receipt still requires the receipt first.
 - A missing anchor rejects; InventoryOnce never invents causality.
+- Occurrence-time counts use the latest corrected meaning of each physical event, including histories without repair envelopes. A later correction changes what happened at the replacement's physical time; its envelope is not a second physical movement.
+- Counts include an assertion only after its timestamp and its explicit anchor prerequisites, resolved through that same corrected history. A delayed anchor preserves receipt-before-issue order among assertions sharing it. Retained timestamps remain unchanged.
+- Placement and traceability source edges are rebased after the observation cut, so excluded future graph changes cannot determine earlier topology.
 
 ## What replay does and does not reinterpret
 
@@ -116,7 +120,9 @@ A failed plan changes no current truth. The caller can add another assertion/cor
 | Current physical quantity is now known even if old history remains unexplained | existing count observe/reconcile or `replaceAbsolute` |
 | Earlier event assertion was wrong | existing `stock.correct`, optionally planned first |
 
-A historical deficit interval can begin and later be covered. It remains typed audit evidence on the correction/repair impact while current availability reports the current covered state. Deficit is non-physical and non-allocatable; it is not converted to missing inventory.
+Historical deficit intervals use effective occurrence order; equal-time facts retain the established replay order. Earlier receipts can fund an issue even when recorded later. A historical deficit interval can begin and later be covered. It remains typed audit evidence on the correction/repair impact while current availability reports the current covered state. Deficit is non-physical and non-allocatable; it is not converted to missing inventory. When a correction moves an explicit anchor later, interval boundaries use the same anchor-constrained occurrence as replay funding. Retained assertions keep their authored timestamps. An interval stays open while any measured axis is negative, even when the primary count has recovered. Its maximum deficit records the largest shortage on each axis independently; axes that never lacked stock remain zero. For example, a temporary balance of one piece and minus four kilograms records a maximum deficit of zero pieces and four kilograms.
+
+A correction or insertion reports newly exposed shortage by comparing each exact position and measurement axis throughout effective physical time. Changing which issue opens an interval does not make an equal or smaller shortage new. A deeper shortage at an intermediate time is new exposure even if the overall maximum and final balance are unchanged. At one shared occurrence time, transient exposure is bounded by the retained per-axis peak, and debt continuing beyond that time must also fit the retained ending balance. Opening and closing event identities remain evidence in the returned interval, not substitutes for this physical comparison. A Reject policy can therefore admit a correction that only reduces existing historical debt while still rejecting newly exposed debt. Retained coverage and intermediate peaks use exact private working digits, so they can exceed the stored quantity range while being compared. Only newly exposed intervals returned to the caller are materialized as public quantities and must fit the existing storage range.
 
 ## Metadata boundary in v1
 
