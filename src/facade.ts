@@ -8044,142 +8044,185 @@ async function commitInventoryPlacementTopologyChange(
     }
     if (attempt === 8) throw new Error(`Inventory operation '${input.operationId}' could not freeze a current placement revision.`);
   }
-  /** Metadata-bearing and embodied topology changes keep their existing complete-world owner. */
-  const result = await commitInventoryOperation({
-    /** Resolve definitions from this attempt's accepted publication. */
-    catalog: (world) => inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
-    storage: internals.storage,
+  /** Authored embodiment metadata needs only its exact active item definition. */
+  const catalogKeys: InventoryCatalogKey[] = [];
+  for (const definition of [input.node, destinationMetadata]) {
+    if (definition?.embodiedBy !== undefined) {
+      catalogKeys.push({ kind: InventoryCatalogRecordKind.ActiveItem, id: definition.embodiedBy.itemId });
+    }
+  }
+  const scopedStorage = inventoryStorageSupportsSegmentedStockPlanning(storage) &&
+    inventoryStorageSupportsSegmentedMetadata(storage) ? storage : undefined;
+  return commitInventoryScopedMovement({
+    internals,
     operationId: input.operationId,
     intentFingerprint,
-    clock: internals.clock,
-    deficitPolicy: internals.deficitPolicy,
-    /** Resolve the exact current parent inside the same fenced published world. */
-    plan: ({ world, recordedAtEpochMs }) => {
-      const catalog = inventoryCatalogForPublishedWorld(world, internals.configuredCatalog);
-      assertInventoryLifecycleTimeWasRecorded(
-        input.occurredAtEpochMs,
-        recordedAtEpochMs,
-        "placement topology change"
-      );
-      const fromParentNodeId = inventoryPlacementParentNodeId(
-        world.projection.placement,
-        input.nodeId
-      );
-      if (input.expectedParent !== undefined) {
-        const expectedParentNodeId =
-          input.expectedParent === null ? undefined : input.expectedParent;
-        if (fromParentNodeId !== expectedParentNodeId) {
-          throw new Error(
-            `Placement node '${input.nodeId}' expected parent '${
-              expectedParentNodeId ?? "<unplaced>"
-            }', not '${fromParentNodeId ?? "<unplaced>"}'.`
-          );
+    catalogKeys,
+    ...(scopedStorage === undefined ? {} : {
+      /** Resolve the exact node, parent and serialized resource inside the captured publication fence. */
+      planScoped: async (context: InventoryScopedCatalogContext, recordedAtEpochMs: number) => {
+        const [placement, positions, projected] = await Promise.all([
+          scopedStorage.readPlacementSegment(),
+          scopedStorage.readPositionSegment(),
+          scopedStorage.readSegmentedPlacementNode(input.nodeId),
+        ]);
+        const fromParentNodeId = await placement.parentNodeId(input.nodeId);
+        const embodiment = projected?.definition.embodiedBy;
+        const embodiedPosition = embodiment === undefined || projected?.retiredByEventId !== undefined
+          ? undefined
+          : await positions.positivePositionBySerial(embodiment.itemId, embodiment.serialId);
+        /** Extend this same lookup with the selected resource's immutable stock definitions. */
+        const selectedKeys = embodiedPosition === undefined ? [] : [...inventoryCatalogKeysForStockLines([
+          { position: embodiedPosition.key, itemRevisionId: embodiedPosition.key.itemRevisionId },
+        ])];
+        if (input.node !== undefined && embodiment !== undefined) {
+          selectedKeys.push({ kind: InventoryCatalogRecordKind.ActiveItem, id: embodiment.itemId });
         }
-      }
-      if (fromParentNodeId === toParentNodeId) {
-        throw new Error(
-          toParentNodeId === undefined
-            ? `Placement node '${input.nodeId}' is already unplaced.`
-            : `Placement node '${input.nodeId}' is already directly in '${toParentNodeId}'.`
-        );
-      }
-      const embodiedPosition = inventoryEmbodiedPlacementNodePosition(
-        world,
-        input.nodeId
-      );
-      if (embodiedPosition !== undefined) {
-        const source = placementContentsSourceLine(
-          catalog,
-          embodiedPosition
-        );
-        const header = inventoryCommandHeaderFromPlacementInput(input);
-        const stockEvent =
-          toParentNodeId === undefined
-            ? createInventoryDetachEvent({
-                catalog,
-                ...header,
-                from: source.from,
-                amount: source.amount,
-                itemRevisionId: source.itemRevisionId,
-              })
-            : embodiedPosition.key.placementNodeId === undefined
-              ? createInventoryPlaceEvent({
-                  catalog,
-                  ...header,
-                  from: source.from,
-                  into: toParentNodeId,
-                  amount: source.amount,
-                  itemRevisionId: source.itemRevisionId,
-                })
-              : createInventoryTransferEvent({
-                  catalog,
-                  ...header,
-                  from: source.from,
-                  toPlacementNodeId: toParentNodeId,
-                  amount: source.amount,
-                  itemRevisionId: source.itemRevisionId,
-                });
-        const placementNodeDefinitions: InventoryPlacementNodeDefinition[] = [
-          ...(stockEvent.placementNodeDefinitions ?? []),
-        ];
-        if (input.node !== undefined) {
-          const projected = inventorySparseRecordValue(
-            world.projection.placementNodes,
-            input.nodeId
-          );
-          const embodiedBy = projected?.definition.embodiedBy;
-          if (embodiedBy === undefined) {
-            throw new Error(
-              "Embodied placement move lost its projected embodiment definition."
-            );
-          }
-          if (
-            input.node.embodiedBy !== undefined &&
-            (input.node.embodiedBy.itemId !== embodiedBy.itemId ||
-              input.node.embodiedBy.serialId !== embodiedBy.serialId)
-          ) {
-            throw new Error(
-              "Placement move cannot change the node's embodied resource."
-            );
-          }
-          placementNodeDefinitions.push({
-            nodeId: input.nodeId,
-            ...input.node,
-            embodiedBy,
-          });
-        }
-        if (destinationMetadata !== undefined && toParentNodeId !== undefined) {
-          placementNodeDefinitions.push({
-            nodeId: toParentNodeId,
-            ...destinationMetadata,
-          });
-        }
-        return {
-          event:
-            placementNodeDefinitions.length === 0
-              ? stockEvent
-              : defineInventoryEvent({
-                  catalog,
-                  event: { ...stockEvent, placementNodeDefinitions },
-                }),
-        };
-      }
-      return {
-        event: createInventoryPlacementEvent({
-          catalog,
-          ...inventoryCommandHeaderFromPlacementInput(input),
-          nodeId: input.nodeId,
-          ...(fromParentNodeId === undefined ? {} : { fromParentNodeId }),
-          ...(toParentNodeId === undefined ? {} : { toParentNodeId }),
-          ...(input.node === undefined ? {} : { node: input.node }),
-          ...(destinationMetadata === undefined
-            ? {}
-            : { parent: destinationMetadata }),
-        }),
-      };
-    },
+        const catalog = await context.catalogForKeys(selectedKeys);
+        return planInventoryPlacementTopologyChange({
+          input, toParentNodeId, fromParentNodeId, projected, embodiedPosition, recordedAtEpochMs, catalog,
+        });
+      },
+    }),
+    /** Canonical storage supplies the same builder with exact facts from its accepted world. */
+    planCanonical: (world, recordedAtEpochMs, catalog) => planInventoryPlacementTopologyChange({
+      input, toParentNodeId, recordedAtEpochMs, catalog,
+      fromParentNodeId: inventoryPlacementParentNodeId(world.projection.placement, input.nodeId),
+      projected: inventorySparseRecordValue(world.projection.placementNodes, input.nodeId),
+      embodiedPosition: inventoryEmbodiedPlacementNodePosition(world, input.nodeId),
+    }),
   });
-  return createInventoryOnceEventResult(result);
+}
+
+/** Exact selected facts and authored intent for one direct-parent movement. */
+interface PlanInventoryPlacementTopologyChangeInput {
+  /** Public movement or unplacement command whose intent is already frozen. */
+  readonly input: InventoryOnceMovePlacementInput | InventoryOnceUnplaceInput;
+  /** Selected destination, or omission for unplacement. */
+  readonly toParentNodeId: string | undefined;
+  /** Current parent at the accepted publication revision. */
+  readonly fromParentNodeId: string | undefined;
+  /** Current metadata and retained lifetime for this exact node. */
+  readonly projected: InventoryProjectedPlacementNodeDefinition | undefined;
+  /** One positive row owning a live embodiment, when the node has one. */
+  readonly embodiedPosition: InventoryStockPosition | undefined;
+  /** Trusted recording time for lifecycle validation. */
+  readonly recordedAtEpochMs: number;
+  /** Exact definitions for the selected stock and authored metadata. */
+  readonly catalog: InventoryCatalogLookup;
+}
+
+/** Build the same physical or generic parent-change event from canonical and indexed facts. */
+function planInventoryPlacementTopologyChange({
+  input, toParentNodeId, fromParentNodeId, projected, embodiedPosition, recordedAtEpochMs, catalog,
+}: PlanInventoryPlacementTopologyChangeInput): InventoryEventDraft {
+  assertInventoryLifecycleTimeWasRecorded(
+    input.occurredAtEpochMs,
+    recordedAtEpochMs,
+    "placement topology change"
+  );
+  if (input.expectedParent !== undefined) {
+    const expectedParentNodeId =
+      input.expectedParent === null ? undefined : input.expectedParent;
+    if (fromParentNodeId !== expectedParentNodeId) {
+      throw new Error(
+        `Placement node '${input.nodeId}' expected parent '${
+          expectedParentNodeId ?? "<unplaced>"
+        }', not '${fromParentNodeId ?? "<unplaced>"}'.`
+      );
+    }
+  }
+  if (fromParentNodeId === toParentNodeId) {
+    throw new Error(
+      toParentNodeId === undefined
+        ? `Placement node '${input.nodeId}' is already unplaced.`
+        : `Placement node '${input.nodeId}' is already directly in '${toParentNodeId}'.`
+    );
+  }
+  if (projected?.definition.embodiedBy !== undefined && projected.retiredByEventId === undefined &&
+      embodiedPosition === undefined) {
+    throw new Error(
+      `Embodied placement node '${input.nodeId}' has no live serialized stock instance.`
+    );
+  }
+  const destinationMetadata = "destination" in input ? input.destination : undefined;
+  if (embodiedPosition !== undefined) {
+    const source = placementContentsSourceLine(catalog, embodiedPosition);
+    const header = inventoryCommandHeaderFromPlacementInput(input);
+    const stockEvent =
+      toParentNodeId === undefined
+        ? createInventoryDetachEvent({
+            catalog,
+            ...header,
+            from: source.from,
+            amount: source.amount,
+            itemRevisionId: source.itemRevisionId,
+          })
+        : embodiedPosition.key.placementNodeId === undefined
+          ? createInventoryPlaceEvent({
+              catalog,
+              ...header,
+              from: source.from,
+              into: toParentNodeId,
+              amount: source.amount,
+              itemRevisionId: source.itemRevisionId,
+            })
+          : createInventoryTransferEvent({
+              catalog,
+              ...header,
+              from: source.from,
+              toPlacementNodeId: toParentNodeId,
+              amount: source.amount,
+              itemRevisionId: source.itemRevisionId,
+            });
+    /** Stock movement and any authored metadata remain one indivisible event. */
+    const placementNodeDefinitions: InventoryPlacementNodeDefinition[] = [
+      ...(stockEvent.placementNodeDefinitions ?? []),
+    ];
+    if (input.node !== undefined) {
+      const embodiedBy = projected?.definition.embodiedBy;
+      if (embodiedBy === undefined) {
+        throw new Error(
+          "Embodied placement move lost its projected embodiment definition."
+        );
+      }
+      if (
+        input.node.embodiedBy !== undefined &&
+        (input.node.embodiedBy.itemId !== embodiedBy.itemId ||
+          input.node.embodiedBy.serialId !== embodiedBy.serialId)
+      ) {
+        throw new Error(
+          "Placement move cannot change the node's embodied resource."
+        );
+      }
+      placementNodeDefinitions.push({
+        nodeId: input.nodeId,
+        ...input.node,
+        embodiedBy,
+      });
+    }
+    if (destinationMetadata !== undefined && toParentNodeId !== undefined) {
+      placementNodeDefinitions.push({
+        nodeId: toParentNodeId,
+        ...destinationMetadata,
+      });
+    }
+    return placementNodeDefinitions.length === 0
+      ? stockEvent
+      : defineInventoryEvent({
+          catalog,
+          event: { ...stockEvent, placementNodeDefinitions },
+        });
+  }
+  return createInventoryPlacementEvent({
+    catalog,
+    ...inventoryCommandHeaderFromPlacementInput(input),
+    nodeId: input.nodeId,
+    ...(fromParentNodeId === undefined ? {} : { fromParentNodeId }),
+    ...(toParentNodeId === undefined ? {} : { toParentNodeId }),
+    ...(input.node === undefined ? {} : { node: input.node }),
+    ...(destinationMetadata === undefined ? {} : { parent: destinationMetadata }),
+  });
 }
 
 /** Empty one node into another as one stock-plus-topology fact. */

@@ -4,6 +4,8 @@ import {
   InventoryDeficitPolicy,
   InventoryEventKind,
   InventoryTransferStatus,
+  InventoryStockWhereaboutsState,
+  createInventoryOnce,
   defineScalarInventoryItem,
   extendInventoryCatalog,
   stockAmount,
@@ -11,7 +13,7 @@ import {
 import { inventorySerialIdentity, inventoryEventIntentFingerprint, createInventoryPlacementNodeMetadataEvent, createInventoryTransferPrepareEvent, createInventoryTransferDispatchEvent, createInventoryTransferReceiveEvent, createInventoryTransferReleaseEvent } from "../src/kernel.js";
 import type { InventoryEventDraft } from "../src/events.js";
 import { createInMemoryInventoryDurableStorage, type InMemoryInventoryDurableStorage, InventoryStorageWriteStage, repairInventoryDurableOperations } from "../src/storage-api.js";
-import { createTabletCatalog, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
+import { canonicalForwardingStorage, clockAt, createTabletCatalog, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 describe("indexed embodied resource lifecycle", () => {
   it("declares, moves and retires empty carriers without losing their retained metadata or reserved binding", async () => {
@@ -33,7 +35,9 @@ describe("indexed embodied resource lifecycle", () => {
     const definitionEventByNode = new Map<string, string>();
     /** Each terminal stock event retires its corresponding empty node. */
     const retirementEventByNode = new Map<string, string>();
-    const worldRead = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Embodiment lifecycle requested the whole world."));
+    const worldRead = vi.spyOn(storage, "readWorld").mockImplementation(async () => {
+      throw new Error("Embodiment lifecycle requested the whole world.");
+    });
     try {
       for (const { serialId, nodeId, disposition } of carriers) {
         const metadata = { assetTag: serialId };
@@ -90,6 +94,120 @@ describe("indexed embodied resource lifecycle", () => {
       expect(world.projection.positivePositionIdBySerialIdentity[identity]).toBeUndefined();
       expect(world.projection.placement.relationByNodeId[nodeId]).toBeUndefined();
     }
+  });
+
+  it.each([false, true])("shares metadata-bearing placement, unplacement and replay semantics (canonical=%s)", async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+    const setup = createTestInventory(storage);
+    await setup.stock.receive({
+      operationId: "selected-carrier-receive", occurredAtEpochMs: time0,
+      to: loosePosition("store", { serialId: "SELECTED-CARRIER" }), amount: stockAmount("1", "piece"),
+    });
+    const defined = await setup.placement.define({
+      operationId: "selected-carrier-define", occurredAtEpochMs: time0, nodeId: "SELECTED-NODE",
+      placementNode: { category: "cart", acceptsPlacement: true, metadata: { assetTag: "original" },
+        embodiedBy: { itemId: "item-a", serialId: "SELECTED-CARRIER" } },
+    });
+    await setup.stock.receive({
+      operationId: "selected-cargo-receive", occurredAtEpochMs: time0,
+      to: loosePosition("SELECTED-NODE"), amount: stockAmount("2", "piece"),
+    });
+    /** Ordinary callers can reopen from published keyed definitions without a configured catalogue. */
+    const inventory = createInventoryOnce({ storage, clock: clockAt(time3) });
+    const worldRead = canonical ? undefined : vi.spyOn(backing, "readWorld").mockImplementation(async () => {
+      throw new Error("Selected placement requested the whole world.");
+    });
+    const metadataList = canonical ? undefined : vi.spyOn(backing, "listSegmentedPlacementNodes").mockImplementation(() => {
+      throw new Error("Selected placement requested unrelated node metadata.");
+    });
+    const placementReader = backing.readPlacementSegment();
+    const childRead = vi.fn(() => {
+      throw new Error("Live carrier movement enumerated its cargo or siblings.");
+    });
+    const placementRead = canonical ? undefined : vi.spyOn(backing, "readPlacementSegment").mockReturnValue({
+      ...placementReader, childNodeIds: childRead,
+    });
+    try {
+      const command = {
+        operationId: "selected-carrier-move", occurredAtEpochMs: time1,
+        nodeId: "SELECTED-NODE", into: "room", expectedParent: "store",
+        node: { category: "cart", acceptsPlacement: true, metadata: { assetTag: "original" } },
+        destination: { category: "room", acceptsPlacement: true, metadata: { label: "Destination" } },
+      };
+      const moved = await inventory.placement.move(command);
+      expect(moved.event.kind).toBe(InventoryEventKind.Transfer);
+      expect(await inventory.read.placementNode("SELECTED-NODE")).toMatchObject({
+        definition: { metadata: { assetTag: "original" }, embodiedBy: { itemId: "item-a", serialId: "SELECTED-CARRIER" } },
+        rootEventId: defined.event.eventId, assertedByEventId: defined.event.eventId,
+      });
+      expect(await inventory.read.placementNode("room")).toMatchObject({
+        definition: { category: "room", metadata: { label: "Destination" } },
+        rootEventId: moved.event.eventId,
+      });
+      const publishedHead = await backing.readSegmentedStockHead();
+      expect(await inventory.placement.move(command)).toEqual({ ...moved, replayed: true });
+      await expect(inventory.placement.move({
+        ...command, node: { ...command.node, metadata: { assetTag: "changed retry" } },
+      })).rejects.toThrow("changed intent");
+      expect(await backing.readSegmentedStockHead()).toEqual(publishedHead);
+      await expect(inventory.placement.move({
+        ...command, operationId: "selected-carrier-redefine", expectedParent: "room", into: "other",
+        node: { ...command.node, metadata: { assetTag: "different assertion" } },
+      })).rejects.toThrow("already has different metadata");
+      expect(await backing.readSegmentedStockHead()).toEqual(publishedHead);
+
+      const unplaced = await inventory.placement.unplace({
+        operationId: "selected-carrier-unplace", occurredAtEpochMs: time2,
+        nodeId: "SELECTED-NODE", expectedParent: "room",
+        node: { category: "cart", acceptsPlacement: true, metadata: { assetTag: "original" } },
+      });
+      expect(unplaced.event.kind).toBe(InventoryEventKind.Reclassification);
+      expect(await inventory.read.placementAncestry("SELECTED-NODE")).toEqual(["SELECTED-NODE"]);
+      expect(await backing.readPositionSegment().positivePositionBySerial("item-a", "SELECTED-CARRIER")).toMatchObject({
+        key: { whereaboutsState: InventoryStockWhereaboutsState.Detached, lastPlacementNodeId: "room", detachedAtEpochMs: time2 },
+      });
+      await inventory.placement.move({
+        operationId: "selected-carrier-replace", occurredAtEpochMs: time3,
+        nodeId: "SELECTED-NODE", into: "rack", expectedParent: null,
+        node: { category: "cart", acceptsPlacement: true, metadata: { assetTag: "original" } },
+      });
+      expect(await inventory.read.placementAncestry("SELECTED-NODE")).toEqual(["SELECTED-NODE", "rack"]);
+      expect(await backing.readPositionSegment().positivePositionBySerial("item-a", "SELECTED-CARRIER")).toMatchObject({
+        key: { placementNodeId: "rack" },
+      });
+      const standalone = await inventory.placement.move({
+        operationId: "selected-generic-move", occurredAtEpochMs: time3,
+        nodeId: "SHELF", into: "room", expectedParent: null,
+        node: { category: "shelf", acceptsPlacement: true, metadata: { label: "Shelf" } },
+        destination: { category: "room", acceptsPlacement: true, metadata: { label: "Destination" } },
+      });
+      expect(standalone.event.kind).toBe(InventoryEventKind.Placement);
+      expect(await inventory.read.placementAncestry("SHELF")).toEqual(["SHELF", "room"]);
+      expect(await inventory.read.placementNode("SHELF")).toMatchObject({
+        definition: { metadata: { label: "Shelf" } }, rootEventId: standalone.event.eventId,
+      });
+      expect(await inventory.read.placementNode("room")).toMatchObject({
+        definition: { metadata: { label: "Destination" } }, rootEventId: moved.event.eventId,
+      });
+      if (!canonical) {
+        expect(worldRead).not.toHaveBeenCalled();
+        expect(metadataList).not.toHaveBeenCalled();
+        expect(childRead).not.toHaveBeenCalled();
+      }
+    } finally {
+      worldRead?.mockRestore();
+      metadataList?.mockRestore();
+      placementRead?.mockRestore();
+    }
+    const world = await backing.readWorld();
+    expect(world.projection.placementNodes["SELECTED-NODE"]).toMatchObject({
+      definition: { metadata: { assetTag: "original" }, embodiedBy: { itemId: "item-a", serialId: "SELECTED-CARRIER" } },
+      rootEventId: defined.event.eventId,
+    });
+    expect(Object.values(world.projection.positions).filter((position) =>
+      position.key.serialId === undefined && position.measurements.primary.quantity.amountMinor > 0
+    )).toMatchObject([{ key: { placementNodeId: "SELECTED-NODE" }, measurements: { primary: { quantity: { amountMinor: 2 } } } }]);
   });
 
   it("rejects occupied count depletion atomically, then retires the empty carriers with one completed count", async () => {
