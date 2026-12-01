@@ -4449,6 +4449,8 @@ interface InventoryScopedMovementInput {
   readonly validateCanonical?: (world: InventoryWorldState, event: InventoryEventDraft) => void;
   /** Plan state-dependent native work using the same captured catalogue dependency closure. */
   readonly planScoped?: (context: InventoryScopedCatalogContext, recordedAtEpochMs: number) => Promise<InventoryEventDraft>;
+  /** Canonical policy whose affected-claim contract is also enforced by the native planner. */
+  readonly reservationProtection?: InventoryReservationProtection;
 }
 
 /** Share publication while keeping canonical-world and selected-stock planners explicit. */
@@ -4469,7 +4471,7 @@ type CommitInventoryScopedMovementInput = InventoryScopedMovementInput & (
 
 /** Commit a scoped event through the existing segmented fence or canonical coordinator. */
 async function commitInventoryScopedMovement({
-  internals, operationId, intentFingerprint, requestedEvent, buildRequestedEvent, exactEvent, catalogKeys = [], validateCanonical, plan, planScoped, planCanonical,
+  internals, operationId, intentFingerprint, requestedEvent, buildRequestedEvent, exactEvent, catalogKeys = [], validateCanonical, plan, planScoped, planCanonical, reservationProtection,
 }: CommitInventoryScopedMovementInput): Promise<InventoryOnceEventResult> {
   const { storage, clock, deficitPolicy } = internals;
   /** Exact state-dependent commands retain their current-kernel event identity before planning. */
@@ -4568,7 +4570,7 @@ async function commitInventoryScopedMovement({
       else if (planCanonical !== undefined) event = await planCanonical(world, recordedAtEpochMs, catalog);
       else event = await plan(canonicalPolicyStockSource(world, recordedAtEpochMs, catalog), recordedAtEpochMs, catalog);
       validateCanonical?.(world, event);
-      return { event };
+      return { event, ...(reservationProtection === undefined ? {} : { reservationProtection }) };
     },
   }));
 }

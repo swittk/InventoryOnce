@@ -409,6 +409,15 @@ function createDurableOperationPlan({
           (line) => line.sourcePosition),
       });
       assertInventoryReservationsFeasible({ catalog, projection, book: competition, atEpochMs: recordedAtEpochMs });
+    } else if (reservationDelta === undefined && committedEvent?.kind === InventoryEventKind.RevisionTransition) {
+      // A reviewed form rewrite retains full protection for its source and target component.
+      const competition = inventoryReservationCompetitionBookForPositions({
+        catalog, projection: world.projection, book: world.reservations, atEpochMs: recordedAtEpochMs,
+        positions: committedEvent.stockEffects.map(
+          /** Capture both sides before the rewrite changes their exact form capacity. */
+          (effect) => effect.position),
+      });
+      assertInventoryReservationsFeasible({ catalog, projection, book: competition, atEpochMs: recordedAtEpochMs });
     } else if (reservationDelta === undefined || committedEvent !== undefined) {
       assertInventoryReservationsFeasible({ catalog, projection, book: reservations, atEpochMs: recordedAtEpochMs });
     } else {
