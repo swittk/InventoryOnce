@@ -1,3 +1,4 @@
+import { inventoryEventWhereaboutsItemMembership } from "./whereabouts-membership.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import {
   InventoryEventKind,
@@ -11,6 +12,16 @@ import {
 } from "./model.js";
 import type { InventoryProjectionState } from "./projection.js";
 import { inventorySparseRecordValue } from "./sparse-record.js";
+
+/** Actual current-position indexes needed by the shared unresolved stock filters. */
+export type InventoryWhereaboutsPositionReadState = Pick<InventoryProjectionState,
+  "positions" | "positionIdsByWhereaboutsId" | "positionIdsByItemId"
+>;
+
+/** Actual event and position indexes needed to interpret complete selected whereabouts cohorts. */
+export type InventoryWhereaboutsReadState = InventoryWhereaboutsPositionReadState & Pick<InventoryProjectionState,
+  "events" | "eventIdsBySequence" | "eventSequencesByWhereaboutsId"
+>;
 
 /** Physical/lifecycle meaning one retained event has for a whereabouts cohort. */
 export enum InventoryWhereaboutsAction {
@@ -72,7 +83,7 @@ export interface InventoryWhereaboutsHistoryQuery {
 
 /** Build indexed whereabouts lifecycles from retained cohort event sequences plus current stock. */
 export function inventoryWhereaboutsLifecycles(
-  projection: InventoryProjectionState,
+  projection: InventoryWhereaboutsReadState,
   onlyWhereaboutsIds?: ReadonlySet<string>
 ): readonly InventoryWhereaboutsLifecycle[] {
   /** Cohort ids selected directly from the rebuildable projection index. */
@@ -198,7 +209,7 @@ export function inventoryWhereaboutsLifecycles(
 
 /** Filter complete lifecycle history without rescanning application-owned storage. */
 export function findInventoryWhereaboutsHistory(
-  projection: InventoryProjectionState,
+  projection: InventoryWhereaboutsReadState,
   query: InventoryWhereaboutsHistoryQuery = {}
 ): readonly InventoryWhereaboutsLifecycle[] {
   const whereaboutsIds = normalizeOptionalWhereaboutsFilter(
@@ -272,51 +283,13 @@ export function findInventoryWhereaboutsHistory(
 
 /** Return every item identity directly touched by one whereabouts event/correction root. */
 function inventoryItemIdsTouchedByWhereaboutsEvent(
-  projection: InventoryProjectionState,
+  projection: InventoryWhereaboutsReadState,
   event: InventoryCommittedEvent,
   whereaboutsId: string
 ): ReadonlySet<string> {
-  const result = new Set<string>();
-  addDirectInventoryItemIds(result, event, whereaboutsId);
-  for (const assertion of event.historicalRepair?.assertions ?? []) {
-    addDirectInventoryItemIds(result, assertion.event, whereaboutsId);
-  }
-  if (event.correction !== undefined) {
-    const corrected = inventorySparseRecordValue(
-      projection.events,
-      event.correction.correctsEventId
-    );
-    if (corrected !== undefined) {
-      addDirectInventoryItemIds(result, corrected, whereaboutsId);
-    }
-  }
-  return result;
-}
-
-/** Add item identities from stock/provenance evidence belonging to one exact cohort. */
-function addDirectInventoryItemIds(
-  result: Set<string>,
-  event: InventoryEventDraft,
-  whereaboutsId: string
-): void {
-  for (const effect of event.stockEffects) {
-    if (effect.position.whereaboutsId === whereaboutsId) {
-      result.add(effect.position.itemId);
-    }
-  }
-  for (const transfer of event.positiveLayerProvenanceTransfers ?? []) {
-    if (transfer.from.whereaboutsId === whereaboutsId) {
-      result.add(transfer.from.itemId);
-    }
-    if (transfer.to.whereaboutsId === whereaboutsId) {
-      result.add(transfer.to.itemId);
-    }
-  }
-  for (const override of event.positiveLayerProvenanceOverrides ?? []) {
-    if (override.position.whereaboutsId === whereaboutsId) {
-      result.add(override.position.itemId);
-    }
-  }
+  const rootId = event.correction?.correctsEventId;
+  const root = rootId === undefined ? undefined : inventorySparseRecordValue(projection.events, rootId);
+  return inventoryEventWhereaboutsItemMembership(event, root).get(whereaboutsId) ?? new Set<string>();
 }
 
 /** Whether an assertion directly references this exact whereabouts cohort. */

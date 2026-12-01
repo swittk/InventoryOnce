@@ -1,3 +1,4 @@
+import { inventoryEventWhereaboutsItemMembership } from "./whereabouts-membership.js";
 import { inventoryIntentFingerprint } from "./canonical.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import {
@@ -463,11 +464,20 @@ export function inventoryEventQueryResourceKeyGroups(
   return groups;
 }
 
+/** Generic journal posting for retained whereabouts evidence belonging to one item. */
+export function inventoryWhereaboutsItemEventKey(itemId: string): string {
+  return "whereabouts-item:" + itemId;
+}
+
 /** Exact stable resource keys touched by an event or embedded historical assertions. */
 export function inventoryEventResourceKeys(
   event: InventoryEventDraft
 ): readonly string[] {
   const keys = new Set<string>(["event:" + event.eventId]);
+  // Cohort discovery excludes ordinary item stock history and unrelated cohorts in a wide event.
+  for (const itemIds of inventoryEventWhereaboutsItemMembership(event).values()) {
+    for (const itemId of itemIds) keys.add(inventoryWhereaboutsItemEventKey(itemId));
+  }
   for (const assertion of event.historicalRepair?.assertions ?? []) {
     keys.add(inventoryAssertionEventKey(assertion.assertionId));
   }

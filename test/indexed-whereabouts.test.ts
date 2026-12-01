@@ -1,0 +1,212 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  createInventoryOnce,
+  defineInventoryCatalog,
+  defineScalarInventoryItem,
+  InventoryStockWhereaboutsState,
+  InventoryWhereaboutsAction,
+  stockAmount,
+  type InventoryOnceEventResult,
+} from "../src/index.js";
+import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
+import type { InventorySegmentedPositionStorageCapability } from "../src/segmented-state.js";
+import { clockAt, time0, time1, time2, time3 } from "./test-fixtures.js";
+
+afterEach(() => vi.restoreAllMocks());
+
+/** Resolve the kernel-owned cohort position emitted by a physical detach or missing assertion. */
+function whereaboutsPosition(event: Pick<InventoryOnceEventResult["event"], "stockEffects">) {
+  const position = event.stockEffects.find((effect) => effect.position.whereaboutsId !== undefined)?.position;
+  if (position?.whereaboutsId === undefined) throw new Error("Fixture did not create an unresolved cohort.");
+  return position;
+}
+
+/** Retain live, resolved, corrected and omitted cohorts alongside unrelated same-item stock history. */
+async function whereaboutsFixture() {
+  const items = ["item-a", "item-b"].map((itemId) => defineScalarInventoryItem({
+    itemId, revisionId: itemId + "-v1", axisId: "pieces", unit: "piece",
+  }));
+  const catalog = defineInventoryCatalog({
+    itemRevisions: items,
+    activeItemRevisionIds: { "item-a": "item-a-v1", "item-b": "item-b-v1" },
+  });
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({ catalog, storage, clock: clockAt(time3) });
+  const a = { itemId: "item-a", placementNodeId: "shelf" };
+  const b = { itemId: "item-b", placementNodeId: "shelf" };
+  await inventory.stock.receiveMany({
+    operationId: "seed", occurredAtEpochMs: time0,
+    lines: [{ to: a, amount: stockAmount("12", "piece") }, { to: b, amount: stockAmount("8", "piece") }],
+  });
+  const resolvedA = whereaboutsPosition((await inventory.stock.detach({
+    operationId: "resolved-a", occurredAtEpochMs: time1, from: a, amount: stockAmount("2", "piece"),
+  })).event);
+  const resolvedB = whereaboutsPosition((await inventory.stock.detach({
+    operationId: "resolved-b", occurredAtEpochMs: time1, from: b, amount: stockAmount("2", "piece"),
+  })).event);
+  await inventory.stock.issueMany({
+    operationId: "resolve-wide", occurredAtEpochMs: time2,
+    lines: [{ from: resolvedA, amount: stockAmount("2", "piece") }, { from: resolvedB, amount: stockAmount("2", "piece") }],
+  });
+  const currentA = whereaboutsPosition((await inventory.stock.detach({
+    operationId: "current-a", occurredAtEpochMs: time1, from: a, amount: stockAmount("3", "piece"),
+  })).event);
+  await inventory.stock.markMissing({
+    operationId: "missing-a", occurredAtEpochMs: time2, from: currentA, amount: stockAmount("1", "piece"),
+  });
+  await inventory.stock.detach({
+    operationId: "unmatched-a", occurredAtEpochMs: time1, from: a, amount: stockAmount("1", "piece"),
+  });
+  const corrected = await inventory.stock.detach({
+    operationId: "corrected-a", occurredAtEpochMs: time1, from: a, amount: stockAmount("1", "piece"),
+  });
+  const correctedA = whereaboutsPosition(corrected.event);
+  await inventory.stock.correct({
+    operationId: "correct-to-issue", occurredAtEpochMs: time2, correctsEventId: corrected.event.eventId,
+    reason: "The unit was issued.",
+    replaceWith: (plans) => plans.issue({ occurredAtEpochMs: time1, from: a, amount: stockAmount("1", "piece") }),
+  });
+  const historical = await inventory.stock.recordHistorical({
+    operationId: "history-add", occurredAtEpochMs: time2, reason: "Retain a missing and recovery pair.",
+    assertions: [
+      { assertionId: "historical-missing", assert: (plans) => plans.markMissing({
+        occurredAtEpochMs: time0 + 1, from: a, amount: stockAmount("1", "piece"),
+      }) },
+      { assertionId: "historical-place", assert: (plans) => plans.place({
+        occurredAtEpochMs: time0 + 2, from: plans.outputOf("historical-missing"), into: "shelf", amount: stockAmount("1", "piece"),
+      }) },
+    ],
+  });
+  const assertion = historical.event.historicalRepair?.assertions[0];
+  if (assertion === undefined) throw new Error("Fixture lost its historical assertion.");
+  const omittedA = whereaboutsPosition(assertion.event);
+  await inventory.stock.recordHistorical({
+    operationId: "history-omit", occurredAtEpochMs: time3, reason: "Omit the superseded pair.",
+    omittedAssertionIds: ["historical-missing", "historical-place"], assertions: [],
+  });
+  await inventory.stock.receiveMany({
+    operationId: "noise-same-item", occurredAtEpochMs: time3,
+    lines: Array.from({ length: 64 }, (_, index) => ({
+      to: { itemId: "item-a", placementNodeId: "other-" + index }, amount: stockAmount("1", "piece"),
+    })),
+  });
+  return {
+    storage, inventory, currentA, resolvedA, resolvedB, correctedA, omittedA,
+    cold: createInventoryOnce({ storage, clock: clockAt(time3) }),
+  };
+}
+
+describe("indexed item whereabouts reads", () => {
+  it("reads current item/state/time cohorts without catalogue, claim, whole-world or all-item history reads", async () => {
+    const { storage, inventory, cold, currentA } = await whereaboutsFixture();
+    const input = {
+      itemIds: ["item-a"], states: [InventoryStockWhereaboutsState.Missing],
+      lastPlacementNodeIds: ["shelf"], missingBeforeEpochMs: time2,
+    };
+    const expected = (await inventory.read.snapshot()).whereabouts(input);
+    const reader = storage.readPositionSegment();
+    const queryPositions = vi.fn(reader.queryPositions.bind(reader));
+    const capability: InventorySegmentedPositionStorageCapability = storage;
+    vi.spyOn(capability, "readPositionSegment").mockReturnValue({ ...reader, queryPositions });
+    const query = storage.queryInventoryEventsByResourceKeys.bind(storage);
+    vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation((request) => {
+      expect(request.resourceKeys).toEqual(["dep:whereabouts:" + currentA.whereaboutsId]);
+      return query(request);
+    });
+    vi.spyOn(storage, "queryInventoryEvents").mockImplementation(() => { throw new Error("Unexpected general event query"); });
+    vi.spyOn(storage, "readInventoryCatalogRecords").mockImplementation(() => { throw new Error("Whereabouts does not need catalogue reads"); });
+    vi.spyOn(storage, "readSegmentedStockPool").mockImplementation(() => { throw new Error("Whereabouts does not need claims"); });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Unexpected whole-world read"));
+    expect(await cold.read.whereabouts(input)).toEqual(expected);
+    expect(queryPositions).toHaveBeenCalledWith({
+      itemId: "item-a", whereaboutsStates: [InventoryStockWhereaboutsState.Detached, InventoryStockWhereaboutsState.Missing],
+    });
+    expect(world).not.toHaveBeenCalled();
+  });
+
+  it("discovers only selected item cohorts through corrections and omitted history without scanning item stock history", async () => {
+    const { storage, inventory, cold, resolvedA, resolvedB, correctedA, omittedA } = await whereaboutsFixture();
+    const snapshot = await inventory.read.snapshot();
+    const input = { itemIds: ["item-a"], resolved: true };
+    const expected = snapshot.whereaboutsHistory(input);
+    expect(expected.map((cohort) => cohort.whereaboutsId)).toEqual(expect.arrayContaining([
+      resolvedA.whereaboutsId, correctedA.whereaboutsId, omittedA.whereaboutsId,
+    ]));
+    const query = storage.queryInventoryEventsByResourceKeys.bind(storage);
+    const resources = vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(async (request) => {
+      for (const key of request.resourceKeys) {
+        expect(key === "whereabouts-item:item-a" || key.startsWith("dep:whereabouts:")).toBe(true);
+        expect(key).not.toBe("dep:whereabouts:" + resolvedB.whereaboutsId);
+      }
+      const page = await query(request);
+      for (const event of page.events) expect(event.operationId).not.toBe("noise-same-item");
+      return page;
+    });
+    vi.spyOn(storage, "queryInventoryEvents").mockImplementation(() => { throw new Error("Unexpected general event query"); });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Unexpected whole-world read"));
+    expect(await cold.read.whereaboutsHistory(input)).toEqual(expected);
+    for (const action of [InventoryWhereaboutsAction.Corrected, InventoryWhereaboutsAction.HistoricallyRepaired]) {
+      const filtered = { itemIds: ["item-a"], actions: [action] };
+      expect(await cold.read.whereaboutsHistory(filtered)).toEqual(snapshot.whereaboutsHistory(filtered));
+    }
+    expect(resources.mock.calls.some(([request]) => request.resourceKeys.includes("whereabouts-item:item-a"))).toBe(true);
+    expect(world).not.toHaveBeenCalled();
+  });
+
+  it("restarts item cohort discovery when publication crosses the current-position read", async () => {
+    const { storage, inventory, cold, currentA } = await whereaboutsFixture();
+    const reader = storage.readPositionSegment();
+    const capability: InventorySegmentedPositionStorageCapability = storage;
+    let injected = false;
+    let discoveries = 0;
+    vi.spyOn(capability, "readPositionSegment").mockReturnValue({
+      ...reader,
+      /** Return the selected rows from before a real recovery publication. */
+      queryPositions: async (selector) => {
+        const rows = await reader.queryPositions(selector);
+        if (selector.itemId === "item-a" && selector.whereaboutsIds === undefined) {
+          discoveries += 1;
+          if (!injected) {
+            injected = true;
+            await inventory.stock.place({
+              operationId: "concurrent-place", occurredAtEpochMs: time3,
+              from: currentA, into: "shelf", amount: stockAmount("1", "piece"),
+            });
+          }
+        }
+        return rows;
+      },
+    });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Unexpected whole-world read"));
+    const input = { itemIds: ["item-a"] };
+    const actual = await cold.read.whereabouts(input);
+    expect(discoveries).toBe(2);
+    expect(actual[0]?.history.some(({ event }) => event.operationId === "concurrent-place")).toBe(true);
+    expect(world).not.toHaveBeenCalled();
+    world.mockRestore();
+    expect(actual).toEqual((await inventory.read.snapshot()).whereabouts(input));
+  });
+
+  it.each(["item", "exact"] as const)("rejects exhausted %s cohort capture without a late world fallback", async (selection) => {
+    const { storage, inventory, cold, currentA } = await whereaboutsFixture();
+    const trigger = selection === "item" ? "whereabouts-item:item-a" : "dep:whereabouts:" + currentA.whereaboutsId;
+    const query = storage.queryInventoryEventsByResourceKeys.bind(storage);
+    let publications = 0;
+    vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(async (request) => {
+      const page = await query(request);
+      if (request.resourceKeys.includes(trigger)) {
+        publications += 1;
+        await inventory.stock.receive({
+          operationId: "contention-" + publications, occurredAtEpochMs: time3,
+          to: { itemId: "item-b", placementNodeId: "contention" }, amount: stockAmount("1", "piece"),
+        });
+      }
+      return page;
+    });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Unexpected whole-world read"));
+    const input = selection === "item" ? { itemIds: ["item-a"] } : { whereaboutsIds: [currentA.whereaboutsId!] };
+    await expect(cold.read.whereaboutsHistory(input)).rejects.toThrow("could not capture one published revision after 3 attempts");
+    expect(publications).toBe(3);
+    expect(world).not.toHaveBeenCalled();
+  });
+});
