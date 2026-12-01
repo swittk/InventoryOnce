@@ -161,6 +161,28 @@ def root_family(name,decl):
 
 # Map one storage export to durable-protocol or storage-integrity assurance.
 def storage_export_family(name):
+ # Native publication applies the same retained transfer lifecycle reducer.
+ if name == 'applyInventoryTransferLifecycleEvent': return 'transfer-lifecycle'
+ # Current lifecycle membership is the shared revision-transition blocker policy.
+ if name in {
+  'inventoryReservationRevisionDependencyKeys',
+  'inventoryCountRevisionDependencyKeys',
+  'inventoryTransferRevisionDependencyKeys',
+ }: return 'revision-transition'
+ # Generic postings and scoped cohort discovery share retained-history semantics.
+ if name in {'inventoryEventResourceKeys','inventoryWhereaboutsItemEventKey'}: return 'read-history'
+ # Query candidates, exact evidence, and consumption guards retain the claim owner's rules.
+ if name in {
+  'inventoryReservationIndexKeys',
+  'inventoryReservationIndexClauses',
+  'inventoryReservationMatchesQuery',
+  'inventoryReservationExactEvidencePostings',
+  'inventoryReservationExactEvidenceForPool',
+  'assertReservationConsumptionMatchesIssue',
+  'inventoryReservationConsumptionDoesNotIncreaseShortage',
+ }: return 'reservation'
+ # Selected metadata and embodied lifetimes use the canonical placement owner.
+ if name == 'planInventorySegmentedEmbodiment': return 'placement-command'
  # Admission validates retained meanings before its changed rows enter a publication plan.
  if name == 'prepareInventoryCatalogDelta': return 'catalog-definition'
  if name in {'prepareInventoryCatalogLookup','prepareInventoryScopedCatalog'}: return 'read-current'
@@ -197,6 +219,8 @@ def storage_export_family(name):
   'inventoryStorageSupportsSegmentedPlacement',
   'inventoryStorageSupportsEventQuery',
   'inventoryStorageSupportsSegmentedCounts',
+  'inventoryStorageSupportsSegmentedReservations',
+  'inventoryStorageSupportsSegmentedMetadata',
   'inventoryStorageSupportsSegmentedCatalog',
   'inventoryStorageSupportsKeyedCatalog',
   'inventoryStorageSupportsSegmentedComposition',
@@ -218,6 +242,8 @@ def migration_family(name):
 # Map one expert-kernel export to the formal family matching its source semantics.
 def kernel_family(name,decl):
  low=name.lower()
+ # Direct/subtree candidate selection is a read, even though its owner is the projection module.
+ if name == 'candidatePlacementPositionIds': return 'read-current'
  if name in {'findInventoryEventByOperationId','listInventoryPackagingRevisions','summarizeInventoryStock','summarizeInventoryAvailability'}: return 'read-current'
  if name in {'allocateInventory','compareInventoryAllocationCandidates','inventoryAmountForPrimaryAllocation','planInventoryAllocation'}: return 'allocation-helper'
  if name.startswith('createInventoryTransfer') and name.endswith('Event'): return 'transfer-lifecycle'
