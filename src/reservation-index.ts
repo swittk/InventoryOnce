@@ -179,12 +179,12 @@ export class InMemoryInventoryReservationIndex {
     });
   }
 
-  /** Query only candidate intervals containing the requested lifecycle time. */
   /** Exact latest operation retained even when its active interval has ended. */
   currentOperation(reservationId: string): InventoryReservationOperation | undefined {
     return this.current.get(reservationId);
   }
 
+  /** Query only candidate intervals containing the requested lifecycle time. */
   query(input: QueryInventorySegmentedReservationsInput): InventorySegmentedReservationQueryResult {
     const candidates = new Map<string, InventoryReservationInterval>();
     for (const clause of inventoryReservationIndexClauses(input)) {

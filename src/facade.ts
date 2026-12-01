@@ -2268,6 +2268,7 @@ async function commitInventoryEventDraft(
     if (segmented !== undefined) return segmented;
   }
   const result = await commitInventoryOperation({
+    /** Resolve definitions from this attempt's accepted publication. */
     catalog: (world) => inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
     storage: internals.storage,
     operationId: event.operationId,
@@ -2703,6 +2704,7 @@ class InventoryOnceCompositionsImplementation
     const indexed = await commitInventoryIndexedCompositionOpen(this.owner, input, intentFingerprint);
     if (indexed !== undefined) return indexed;
     const result = await commitInventoryOperation({
+      /** Resolve definitions from this attempt's accepted publication. */
       catalog: (world) => inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
       storage: internals.storage,
       operationId: input.operationId,
@@ -3442,6 +3444,7 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
       lines: input.plan.lines,
     });
     const result = await commitInventoryOperation({
+      /** Resolve definitions from this attempt's accepted publication. */
       catalog: (world) => inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
       storage: internals.storage,
       operationId: input.operationId,
@@ -4491,7 +4494,7 @@ function segmentedPolicyStockSource(
 }
 
 /** A physical command's frozen input and its shared scoped event planner. */
-interface CommitInventoryScopedMovementInput {
+interface InventoryScopedMovementInput {
   /** Configuration of the application façade running this command. */
   readonly internals: InventoryOnceInternals;
   /** Stable operation id. */
@@ -4508,13 +4511,29 @@ interface CommitInventoryScopedMovementInput {
   readonly catalogKeys?: readonly InventoryCatalogKey[];
   /** Additional canonical invariant owned by the complete-world reducer. */
   readonly validateCanonical?: (world: InventoryWorldState, event: InventoryEventDraft) => void;
-  /** Plan one event from the signed view and scoped definitions at this publication fence. */
-  plan(source: InventoryPolicyStockSource, recordedAtEpochMs: number, catalog: InventoryCatalogLookup): Promise<InventoryEventDraft>;
+  /** Plan state-dependent native work using the same captured catalogue dependency closure. */
+  readonly planScoped?: (context: InventoryScopedCatalogContext, recordedAtEpochMs: number) => Promise<InventoryEventDraft>;
 }
+
+/** Share publication while keeping canonical-world and selected-stock planners explicit. */
+type CommitInventoryScopedMovementInput = InventoryScopedMovementInput & (
+  | {
+      /** Plan one event from the signed view and selected definitions. */
+      readonly plan: (source: InventoryPolicyStockSource, recordedAtEpochMs: number, catalog: InventoryCatalogLookup) => Promise<InventoryEventDraft>;
+      /** This planner already receives canonical stock through the shared stock source. */
+      readonly planCanonical?: never;
+    }
+  | {
+      /** Canonical adapters supply their actual accepted world to the shared event builder. */
+      readonly planCanonical: (world: InventoryWorldState, recordedAtEpochMs: number, catalog: InventoryCatalogLookup) => InventoryEventDraft | Promise<InventoryEventDraft>;
+      /** Exact metadata planners use their native captured context instead of a stock-source callback. */
+      readonly plan?: never;
+    }
+);
 
 /** Commit a scoped event through the existing segmented fence or canonical coordinator. */
 async function commitInventoryScopedMovement({
-  internals, operationId, intentFingerprint, requestedEvent, buildRequestedEvent, exactEvent, catalogKeys = [], validateCanonical, plan,
+  internals, operationId, intentFingerprint, requestedEvent, buildRequestedEvent, exactEvent, catalogKeys = [], validateCanonical, plan, planScoped, planCanonical,
 }: CommitInventoryScopedMovementInput): Promise<InventoryOnceEventResult> {
   const { storage, clock, deficitPolicy } = internals;
   /** Exact state-dependent commands retain their current-kernel event identity before planning. */
@@ -4555,8 +4574,9 @@ async function commitInventoryScopedMovement({
       try {
         let event: InventoryEventDraft;
         if (exactEvent !== undefined) event = exactEvent(context.catalog);
+        else if (planScoped !== undefined) event = await planScoped(context, recordedAtEpochMs);
         else {
-          if (planningStorage === undefined) break;
+          if (planningStorage === undefined || plan === undefined) break;
           const source = segmentedPolicyStockSource(planningStorage, recordedAtEpochMs, context);
           event = await plan(source, recordedAtEpochMs, context.catalog);
         }
@@ -4599,6 +4619,7 @@ async function commitInventoryScopedMovement({
   if (replay !== undefined && replay !== null) return replay;
   /** Unsupported topology/history and canonical adapters use one real complete catalogue. */
   return createInventoryOnceEventResult(await commitInventoryOperation({
+    /** Resolve definitions from this attempt's accepted publication. */
     catalog: (world) => inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
     storage, operationId, intentFingerprint, clock, deficitPolicy,
     /** Compare an existing exact fact before planning new effects from current stock. */
@@ -4608,6 +4629,7 @@ async function commitInventoryScopedMovement({
       let event: InventoryEventDraft;
       if (retainedFact && requestedEvent !== undefined) event = requestedEvent;
       else if (retainedFact && buildRequestedEvent !== undefined) event = buildRequestedEvent(catalog);
+      else if (planCanonical !== undefined) event = await planCanonical(world, recordedAtEpochMs, catalog);
       else event = await plan(canonicalPolicyStockSource(world, recordedAtEpochMs, catalog), recordedAtEpochMs, catalog);
       validateCanonical?.(world, event);
       return { event };
@@ -7834,14 +7856,17 @@ class InventoryOncePlacementImplementation
   async define(
     input: InventoryOnceDefinePlacementNodeInput
   ): Promise<InventoryOnceEventResult> {
-    const catalog = await readInventoryCatalogForFacade(requireInventoryOnceInternals(this.owner), input.placementNode.embodiedBy === undefined ? [] : [{ kind: InventoryCatalogRecordKind.ActiveItem, id: input.placementNode.embodiedBy.itemId }]);
-    return commitInventoryEventDraft(
-      this.owner,
-      createInventoryPlacementNodeMetadataEvent({
-        ...input,
-        catalog,
-      })
-    );
+    const node = input.placementNode;
+    return commitInventoryPhysicalCommand({
+      owner: this.owner, kind: "placement-node-definition", header: input, lines: [],
+      extraIntent: [input.nodeId, node.category ?? null, node.acceptsPlacement ?? null,
+        node.embodiedBy?.itemId ?? null, node.embodiedBy?.serialId ?? null,
+        inventoryMetadataFingerprint(node.identifiers), node.openedAtEpochMs ?? null,
+        node.useByEpochMs ?? null, inventoryMetadataFingerprint(node.metadata)],
+      catalogKeys: node.embodiedBy === undefined ? [] : [{ kind: InventoryCatalogRecordKind.ActiveItem, id: node.embodiedBy.itemId }],
+      /** Metadata publication retains the existing definition and lifetime semantic owner. */
+      buildEvent: (catalog) => createInventoryPlacementNodeMetadataEvent({ ...input, catalog }),
+    });
   }
 
   /** Correct/omit/restore current placement-node metadata while retaining its root event. */
@@ -8040,6 +8065,7 @@ async function commitInventoryPlacementTopologyChange(
   }
   /** Metadata-bearing and embodied topology changes keep their existing complete-world owner. */
   const result = await commitInventoryOperation({
+    /** Resolve definitions from this attempt's accepted publication. */
     catalog: (world) => inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
     storage: internals.storage,
     operationId: input.operationId,

@@ -2848,3 +2848,10 @@ Supported regressions reproduced catalogue-authority, replay, repeated lookup an
 Transfer preparation now uses the complete reservation competition component selected from its physical source rows before the event. The shared capacity graph handles logical claim changes and physical seeds; unrelated shortages remain reportable without vetoing a disjoint preparation. Preparation still requires full post-event feasibility and cannot borrow consumption's non-worsening exception. The indexed dependency reader also accepts prospective ancestry so carrier moves retain claims newly affected at their destination.
 
 Source types and 44 transfer/reservation cases pass, including canonical and reference preparation controls for unrelated shortage and depletion of the last claimed source. Native transfer publication and full integrated qualification remain in progress.
+
+
+## 2026-12-01 — Publish selected lifetime and transfer facts
+
+Native stock, count and reservation publication now retains compact selected placement definitions, original metadata owners, serial bindings and final parent changes through the existing repair plan. The canonical and native routes share explicit-placement and lifetime owners. Transfer lifecycle rows are frozen from the same pre-event physical evidence and publish atomically with stock. Final-forest placement preparation preserves valid simultaneous changes without transient cycles.
+
+Metadata declarations freeze authored intent before catalogue reads. Shared movement publication accepts a captured native context or its actual canonical world, keeping state-dependent planning under one revision fence. Source types pass; six native publication/repair cases pass and the remaining public carrier fixture still identifies incomplete facade routing.

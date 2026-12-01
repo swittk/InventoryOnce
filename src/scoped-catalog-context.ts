@@ -61,6 +61,7 @@ export async function prepareInventoryScopedCatalog(input: PrepareInventoryScope
     const catalog = world.revision === 0 && input.configuredCatalog !== undefined ? input.configuredCatalog : inventoryCatalogFromSnapshot(world.catalog);
     return {
       catalog,
+      /** Keep canonical lookup requests on this captured complete catalogue. */
       catalogForKeys: async () => catalog,
       head: { worldRevision: world.revision, recordSequence: world.projection.lastRecordSequence, catalogRoot: world.catalogCommitment },
       ...(world.revision === 0 ? { initialCatalog: inventoryCatalogSnapshot(catalog) } : {}),
@@ -73,7 +74,13 @@ export async function prepareInventoryScopedCatalog(input: PrepareInventoryScope
         const after = await storage.readSegmentedStockHead();
         if (after.worldRevision !== head.worldRevision || after.catalogRoot !== head.catalogRoot) continue;
         const catalog = input.configuredCatalog;
-        return { catalog, catalogForKeys: async () => catalog, head, initialCatalog: inventoryCatalogSnapshot(catalog) };
+        return {
+          catalog,
+          /** Reuse the configured catalogue throughout this captured genesis attempt. */
+          catalogForKeys: async () => catalog,
+          head,
+          initialCatalog: inventoryCatalogSnapshot(catalog),
+        };
       }
       const prepared = await prepareInventoryExtensibleCatalogLookup({
         reader: storage, catalogRoot: head.catalogRoot, keys: input.keys,

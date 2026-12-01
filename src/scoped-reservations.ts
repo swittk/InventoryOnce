@@ -168,7 +168,9 @@ export async function commitInventoryReservationOperation(input: CommitInventory
               : { ...retainedRow, position });
           }
           const indexedAfter = createInventoryReservationStockContext({ rows: nextRows,
+            /** Reuse the captured paths for this balance-only consumption trial. */
             ancestry: (nodeId) => typeof stock.placement === "function" ? stock.placement(nodeId) : [],
+            /** The trial retains the captured expiry predicate below instead of deriving another cutoff. */
             effectiveUseByEpochMs: () => undefined });
           afterStock = { ...indexedAfter, isExpiredAt: stock.isExpiredAt };
           consumedWithoutMoreShortage = inventoryReservationConsumptionDoesNotIncreaseShortage({
@@ -212,6 +214,7 @@ export async function commitInventoryReservationOperation(input: CommitInventory
   const catalogForWorld = (world: InventoryWorldState): InventoryCatalog => world.revision === 0 && input.catalog !== undefined ? input.catalog : inventoryCatalogFromSnapshot(world.catalog);
   const result = await commitInventoryOperation({
     catalog: catalogForWorld, storage, operationId, intentFingerprint, clock: input.clock, deficitPolicy: input.deficitPolicy,
+    /** Plan against this attempt's accepted world and record time. */
     plan: ({ world, recordedAtEpochMs }) => canonicalReservationPlan(input, world, recordedAtEpochMs, catalogForWorld(world)),
   });
   const reservation = inventorySparseRecordValue(result.world.reservations.reservations, reservationId);
@@ -220,9 +223,13 @@ export async function commitInventoryReservationOperation(input: CommitInventory
 }
 
 /** Resolve one canonical logical result while retaining the outer claim identity. */
-async function canonicalReservationPlan(input: CommitInventoryReservationOperationInput, world: InventoryWorldState, recordedAtEpochMs: number, catalog: InventoryCatalog): Promise<InventoryReservationOperationPlan & { readonly reservationId: string }> {
+async function canonicalReservationPlan(input: CommitInventoryReservationOperationInput, world: InventoryWorldState, recordedAtEpochMs: number, catalog: InventoryCatalog): Promise<InventoryReservationOperationPlan & {
+  /** Outer claim identity retained with this operation result. */
+  readonly reservationId: string;
+}> {
   const logical = await input.plan({ catalog, stock: inventoryReservationStockContext(world.projection), book: world.reservations,
     recordedAtEpochMs, lifecycleSequence: world.revision + 1,
+    /** Resolve binding with the same accepted complete world. */
     binding: (request) => planInventoryReservationBinding({ ...request, catalog, world }),
   });
   return { ...logical, reservationId: input.reservationId };
@@ -328,7 +335,7 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
     for (const nodeId of path) {
       let pending = nodeUseBy.get(nodeId);
       if (pending === undefined) {
-        pending = Promise.resolve(storage.readSegmentedPlacementNode(nodeId)).then((node) => node?.definition.useByEpochMs);
+        pending = Promise.resolve(storage.readSegmentedPlacementNode(nodeId)).then(/** Retain this captured node's own cutoff. */ (node) => node?.definition.useByEpochMs);
         nodeUseBy.set(nodeId, pending);
       }
       const value = await pending;
@@ -339,7 +346,7 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
       const lotIdentity = JSON.stringify([position.itemId, position.lotId]);
       let pending = lotExpiry.get(lotIdentity);
       if (pending === undefined) {
-        pending = Promise.resolve(storage.readSegmentedLotDefinition({ itemId: position.itemId, lotId: position.lotId })).then((lot) => lot?.definition.expiresAtEpochMs);
+        pending = Promise.resolve(storage.readSegmentedLotDefinition({ itemId: position.itemId, lotId: position.lotId })).then(/** Retain the captured lot-only expiry. */ (lot) => lot?.definition.expiresAtEpochMs);
         lotExpiry.set(lotIdentity, pending);
       }
       lotExpires = await pending;
@@ -444,7 +451,9 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
   await input.context.catalogForKeys([...catalogKeys.values()]);
   const selectedRows = [...rows.values()];
   const stock = createInventoryReservationStockContext({ rows: selectedRows,
+    /** Read the accepted direct-to-root path for this selected row. */
     ancestry: (nodeId) => paths.get(nodeId) ?? [],
+    /** Read the cutoff captured for this exact position. */
     effectiveUseByEpochMs: (position) => expiry.get(inventoryStockPositionIdentity(position)),
   });
   return { book, rows: selectedRows, stock };
@@ -514,7 +523,7 @@ export async function readInventoryScopedGlobalAvailability(input: ReadInventory
         if (!sameReservationHead(context.head, await storage.readSegmentedStockHead())) continue;
         const activeReservations = active.operations.map(/** The interval index already selected the latest eligible active row at this cut. */ (operation) => operation.reservationAfter);
         return { selector, atEpochMs,
-          revisions: revisionIds.map((revisionId) => {
+          revisions: revisionIds.map(/** Build this revision's availability from its captured signed pool. */ (revisionId) => {
             const poolSelector = inventoryRecordedDeficitPoolSelector(selector, revisionId);
             const signedRows: InventoryScopedStockPosition[] = [];
             const positions = [];
