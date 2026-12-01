@@ -1,9 +1,11 @@
+import { projectInventoryEvents } from "../src/projection.js";
 import { describe, expect, it } from "vitest";
 import {
   InventoryAllocationMethod,
   InventoryAuthorityMode,
   InventoryCompatibilityProjectionStatus,
   InventoryEventKind,
+  InventoryDeficitPolicy,
   InventoryTraceabilityNodeKind,
   createInventoryAuthorityControl,
   everythingInInventoryStockSelector,
@@ -17,6 +19,18 @@ import {
 } from "../src/index.js";
 import {
   abandonInventoryCount,
+  commitInventoryEvent,
+  createInventoryReceiptEvent,
+  createInventoryPackEvent,
+  createInventoryUnpackEvent,
+  createInventoryIndividualizeEvent,
+  createInventoryDeindividualizeEvent,
+  createInventoryReclassificationEvent,
+  createInventoryReclassificationManyEvent,
+  createInventoryDetachEvent,
+  createInventoryPlaceEvent,
+  createInventoryMarkMissingEvent,
+  createInventoryScrapEvent,
   allocateInventoryReservation,
   completeInventoryCount,
   createInventoryCompositionOpenEvent,
@@ -37,6 +51,7 @@ import { inventoryMigrationProblem } from "../src/migrations-api.js";
 import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
 import {
   createTestInventory,
+  createTabletCatalog,
   loosePosition,
   TestInventoryAuthorityStore,
   time0,
@@ -263,6 +278,38 @@ describe("remaining public implementation surfaces", () => {
     expect(
       await inventory.read.reservation("missing-reservation")
     ).toBeUndefined();
+  });
+
+  it("rebuilds typed package, serial and whereabouts facts from the public pure builders", () => {
+    const catalog = createTabletCatalog();
+    const source = loosePosition("store");
+    const amount = stockAmount("1", "piece");
+    const common = { catalog, occurredAtEpochMs: time1 };
+    const events = [
+      createInventoryReceiptEvent({ ...common, operationId: "pure-receive", to: source, amount: stockAmount("48", "piece") }),
+      createInventoryPackEvent({ ...common, operationId: "pure-pack", from: source, packagingRevisionId: "item-a-box-24-v1", packageCount: 1 }),
+      createInventoryUnpackEvent({ ...common, operationId: "pure-unpack", from: { ...source, packagingRevisionId: "item-a-box-24-v1" }, packageCount: 1 }),
+      createInventoryIndividualizeEvent({ ...common, operationId: "pure-individualize", from: source, serialId: "one", amount }),
+      createInventoryDeindividualizeEvent({ ...common, operationId: "pure-deindividualize", from: { ...source, serialId: "one" }, amount }),
+      createInventoryReclassificationEvent({ ...common, operationId: "pure-own", from: source, to: { ...source, ownerId: "owner" }, amount }),
+      createInventoryReclassificationManyEvent({ ...common, operationId: "pure-unown",
+        consume: [{ from: { ...source, ownerId: "owner" }, amount }], produce: [{ to: source, amount }] }),
+    ];
+    const detached = createInventoryDetachEvent({ ...common, operationId: "pure-detach", from: source, amount: stockAmount("2", "piece") });
+    const detachedPosition = detached.stockEffects.find((effect) => effect.measurementsDelta.primary.quantity.amountMinor > 0)?.position;
+    if (detachedPosition === undefined) throw new Error("Missing detached stock position.");
+    events.push(detached, createInventoryPlaceEvent({ ...common, operationId: "pure-place", from: detachedPosition, into: "room", amount: stockAmount("2", "piece") }));
+    const missing = createInventoryMarkMissingEvent({ ...common, operationId: "pure-missing", from: loosePosition("room"), amount });
+    const missingPosition = missing.stockEffects.find((effect) => effect.measurementsDelta.primary.quantity.amountMinor > 0)?.position;
+    if (missingPosition === undefined) throw new Error("Missing unresolved stock position.");
+    events.push(missing, createInventoryScrapEvent({ ...common, operationId: "pure-scrap", from: missingPosition, amount, reason: "Confirmed destruction" }));
+    const projection = projectInventoryEvents({ catalog, deficitPolicy: InventoryDeficitPolicy.Reject, events: events.map((event, index) => commitInventoryEvent(event, time2, index + 1)) });
+    const balances: Array<readonly [string | undefined, number]> = [];
+    for (const position of Object.values(projection.positions)) {
+      if (position.measurements.primary.quantity.amountMinor !== 0) balances.push([position.key.placementNodeId, position.measurements.primary.quantity.amountMinor]);
+    }
+    expect(balances.sort()).toEqual([["room", 1], ["store", 46]]);
+    expect(projection.lastRecordSequence).toBe(events.length);
   });
 
   it("rejects empty physical batch declarations without publishing a fact", async () => {

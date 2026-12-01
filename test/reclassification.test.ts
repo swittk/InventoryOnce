@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   InventoryEventKind,
   InventoryReservationFeasibilityStatus,
@@ -38,6 +38,30 @@ async function storePositions(
 }
 
 describe("atomic conserved split/merge/reclassification", () => {
+  it("clears optional ownership dimensions while preserving exact physical stock", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    const from = loosePosition("store", { lotId: "retained-lot", ownerId: "owner", custodianId: "custodian",
+      dispositionAuthorityId: "authority", qualifiedDimensions: [{ dimensionId: "grade", valueId: "A" }] });
+    const amount = stockAmount("5", "piece");
+    await inventory.stock.receive({ operationId: "clear-seed", occurredAtEpochMs: time0, to: from, amount });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Reclassification read the whole world."));
+    await inventory.stock.clearOwner({ operationId: "clear-owner", occurredAtEpochMs: time1, from, amount });
+    const { ownerId, ...withoutOwner } = from;
+    await inventory.stock.clearCustodian({ operationId: "clear-custodian", occurredAtEpochMs: time1, from: withoutOwner, amount });
+    const { custodianId, ...withoutCustodian } = withoutOwner;
+    await inventory.stock.clearDispositionAuthority({ operationId: "clear-authority", occurredAtEpochMs: time1, from: withoutCustodian, amount });
+    const { dispositionAuthorityId, ...withoutAuthority } = withoutCustodian;
+    const command = { operationId: "clear-grade", occurredAtEpochMs: time1, from: withoutAuthority, amount, dimensionId: "grade" };
+    const cleared = await inventory.stock.clearQualifiedDimension(command);
+    expect(await inventory.stock.clearQualifiedDimension(command)).toEqual({ ...cleared, replayed: true });
+    const rows = await storePositions(inventory);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.key).toEqual({ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "store", lotId: "retained-lot" });
+    expect(rows[0]?.measurements.primary.quantity).toEqual(parseQuantity("5", "piece"));
+    expect(world).not.toHaveBeenCalled();
+  });
+
   it("conserves multiple individually storable postings above the running storage range", async () => {
     const inventory = createTestInventory();
     const amount = stockAmount(String(Number.MAX_SAFE_INTEGER), "piece");

@@ -2,7 +2,7 @@ import type { InventoryPackagingDefinitionRevision } from "./catalog.js";
 import { InventoryApplyingOperationConflictError, InventoryWorldRevisionConflictError } from "./storage.js";
 import { prepareInventoryCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
 import { prepareInventoryScopedCatalog, inventoryStorageSupportsKeyedCatalog, inventoryCatalogKeysForStockLines, inventoryCatalogKeysForEvent, inventoryCatalogKeysForSelector, type InventoryScopedCatalogContext, type InventoryCatalogStockLine } from "./scoped-catalog-context.js";
-import { InventoryCatalogRecordKind, InventoryCatalogQueryIndex, InventoryCatalogRevisionConflictError, type InventoryCatalogKey, type QueryInventoryCatalogRecordsInput } from "./keyed-catalog-contract.js";
+import { InventoryCatalogRecordKind, InventoryCatalogQueryIndex, InventoryCatalogRevisionConflictError, type InventoryCatalogKey, type InventoryCatalogExtension, type QueryInventoryCatalogRecordsInput } from "./keyed-catalog-contract.js";
 import { prepareInventoryCompositionOpen, inventoryStorageSupportsSegmentedComposition, type InventoryCompositionOpenPreview } from "./scoped-compositions.js";
 export type { InventoryCompositionOpenPreview } from "./scoped-compositions.js";
 import { commitInventoryCatalogOperation, inventoryStorageSupportsSegmentedCatalog, type InventoryCatalogPublicationResult } from "./scoped-catalog.js";
@@ -42,7 +42,6 @@ import {
   inventoryCatalogFromSnapshot,
   inventoryCatalogSnapshot,
   extendInventoryCatalog,
-  type ExtendInventoryCatalogInput,
   type InventoryCatalog,
   type InventoryItemDefinitionRevision,
   type InventoryCollectionDefinitionRevision,
@@ -462,7 +461,7 @@ export function publishInventoryCatalogIfChanged({
 }
 
 /** Append-only catalogue changes without the current catalogue repeated by callers. */
-export type InventoryCatalogExtension = Omit<ExtendInventoryCatalogInput, "catalog">;
+export type { InventoryCatalogExtension } from "./keyed-catalog-contract.js";
 
 /** Inputs for rebasing one append-only catalogue extension onto current durable truth. */
 export interface PublishInventoryCatalogExtensionInput

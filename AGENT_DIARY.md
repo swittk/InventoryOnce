@@ -2827,3 +2827,8 @@ Added indexed exact-count planning and new-lot receipt publication through the e
 Normal callers can extend and inspect definitions through the grouped facade without preloading a complete catalogue. Routine stock, composition, transformation, serialized-resource and cart paths retain their existing semantic reducers, exact retry intent and atomic visibility. Full catalogue materialization remains explicit for bootstrap, administration, historical and unsupported canonical operations. Tests cover retained definitions, replay before mutable reads, catalogue contention, publication interruption and canonical equivalence.
 
 The lightweight availability reader now retries a catalogue-root conflict during exact definition reads, matching the grouped reader's existing bounded retry behavior. A public read regression publishes an unrelated definition between the opening head and exact-key read and verifies recovery without complete-world materialization.
+
+
+## 2026-12-01 — Coherent keyed catalogue assurance
+
+Application and storage catalogue extensions now share one declaration type. Assurance maps keyed admission, selected definition reads and publication commitments to their existing semantic models. Typed positive workflow tests cover pure package/serial/whereabouts event reconstruction and optional ownership-dimension clearing with exact conservation and replay. Source/test typing, the full test suite, build, executable conformance and formal model/control checks pass; database adapter qualification remains separate.
