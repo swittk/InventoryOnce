@@ -559,17 +559,20 @@ function orderPendingHistoricalAssertions(
   }
   if (!needsAnchorOrdering) return pending;
   // A forward prerequisite may move across disjoint callers, but cannot reverse
-  // unanchored facts at the same stock position and erase their real shortage.
+  // unanchored stock facts sharing a position or one item-scoped serial.
   /** Previous unanchored stock fact at each position within the current physical-time group. */
   const previousUnanchoredByPosition = new Map<string, number>();
-  /** Same-position caller predecessors that must accompany an unanchored forward prerequisite. */
+  /** Serial movements retain caller order across different positions and item revisions. */
+  const previousUnanchoredBySerial = new Map<string, number>();
+  /** Stock-resource predecessors that must accompany an unanchored forward prerequisite. */
   const unanchoredPredecessorsByIndex = new Map<number, readonly number[]>();
-  /** Position precedence is local to equal authored timestamps. */
+  /** Resource precedence is local to equal authored timestamps. */
   let previousOccurredAt: number | undefined;
   for (let index = 0; index < pending.length; index += 1) {
     const { assertion } = pending[index]!;
     if (assertion.event.occurredAtEpochMs !== previousOccurredAt) {
       previousUnanchoredByPosition.clear();
+      previousUnanchoredBySerial.clear();
       previousOccurredAt = assertion.event.occurredAtEpochMs;
     }
     if (assertion.afterEventId !== undefined) continue;
@@ -580,6 +583,12 @@ function orderPendingHistoricalAssertions(
       // Multiple legs of one atomic fact never create a self-prerequisite.
       if (previous !== undefined && previous !== index) predecessors.add(previous);
       previousUnanchoredByPosition.set(positionId, index);
+      if (effect.position.serialId !== undefined) {
+        const serialIdentity = inventorySerialIdentity(effect.position.itemId, effect.position.serialId);
+        const previousSerial = previousUnanchoredBySerial.get(serialIdentity);
+        if (previousSerial !== undefined && previousSerial !== index) predecessors.add(previousSerial);
+        previousUnanchoredBySerial.set(serialIdentity, index);
+      }
     }
     if (predecessors.size !== 0) unanchoredPredecessorsByIndex.set(index, [...predecessors].sort(
       /** Visit independent prerequisites in their established caller order. */
@@ -588,7 +597,7 @@ function orderPendingHistoricalAssertions(
   }
   /** Zero is unseen, one is on the current prerequisite path, and two is already ordered. */
   const stateByIndex = new Uint8Array(pending.length);
-  /** Pull only a caller's unmet explicit and same-position prerequisites ahead of it. */
+  /** Pull only a caller's unmet explicit and stock-resource prerequisites ahead of it. */
   const ordered: InventoryPendingHistoricalAssertion[] = [];
   for (let index = 0; index < pending.length; index += 1) {
     if (stateByIndex[index] === 2) continue;

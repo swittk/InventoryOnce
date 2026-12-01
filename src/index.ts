@@ -39,8 +39,16 @@ export {
   type InventoryAvailabilityRevisionSummary,
   type InventoryAvailabilitySummary,
   type InventoryPositionAvailability,
+  type InventoryPhysicalAvailabilityRevisionSummary,
   type SummarizeInventoryAvailabilityInput,
 } from "./availability.js";
+/** One coherent scoped physical read exposed through the grouped authority facade. */
+export type {
+  InventoryOnceScopedReadInput,
+  InventoryOnceScopedReadResult,
+  InventoryScopedAvailabilityRevisionSummary,
+  InventoryScopedPositionAvailability,
+} from "./scoped-availability.js";
 /** Native revision-safe FIFO/FEFO planning values and pure preview helper. */
 export {
   inventoryAmountForPrimaryAllocation,

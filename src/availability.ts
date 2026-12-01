@@ -166,10 +166,10 @@ export function summarizeInventoryAvailability({
       activeReservations.push(reservation);
     }
   }
-  const revisionIds = selectedRevisionIds(
+  const revisionIds = inventoryAvailabilityRevisionIds(
     catalog,
     selector,
-    positionsByRevision
+    positionsByRevision.keys()
   );
   const revisions: InventoryAvailabilityRevisionSummary[] = [];
   for (const revisionId of revisionIds) {
@@ -217,10 +217,10 @@ function selectedPositionsByRevision(
 }
 
 /** Return requested/physical revisions in deterministic order, retaining active zero stock. */
-function selectedRevisionIds(
+export function inventoryAvailabilityRevisionIds(
   catalog: InventoryCatalog,
   selector: InventoryStockSelector,
-  positionsByRevision: ReadonlyMap<ItemRevisionId, InventoryStockPosition[]>
+  physicalRevisionIds: Iterable<ItemRevisionId>
 ): readonly ItemRevisionId[] {
   const revisionIds = new Set<ItemRevisionId>();
   for (const revisionId of selector.itemRevisionIds ?? []) {
@@ -232,7 +232,7 @@ function selectedRevisionIds(
     }
     revisionIds.add(revisionId);
   }
-  for (const revisionId of positionsByRevision.keys())
+  for (const revisionId of physicalRevisionIds)
     revisionIds.add(revisionId);
   if (selector.itemRevisionIds === undefined) {
     revisionIds.add(catalog.activeItem(selector.itemId).revisionId);

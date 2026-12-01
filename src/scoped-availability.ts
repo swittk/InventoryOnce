@@ -1,10 +1,18 @@
-import { summarizeInventoryPhysicalAvailability } from "./availability.js";
-import type { InventoryPhysicalAvailabilityRevisionSummary } from "./availability.js";
-import { inventoryCatalogFromSnapshot, type InventoryCatalog } from "./catalog.js";
+import { inventoryAvailabilityRevisionIds, summarizeInventoryPhysicalAvailability } from "./availability.js";
+import type { InventoryPhysicalAvailabilityRevisionSummary, InventoryPositionAvailability } from "./availability.js";
+import { inventoryCatalogFromSnapshot, type InventoryCatalog, type InventoryItemDefinitionRevision, type InventoryPackagingDefinitionRevision } from "./catalog.js";
 import { inventoryRecordedDeficitPoolSelector } from "./deficits.js";
 import { assertInventoryEpochMilliseconds } from "./events.js";
 import { normalizeInventoryStockSelector, type InventoryStockSelector } from "./selectors.js";
-import type { InventorySegmentedStockPlanningCapability } from "./storage.js";
+import { inventoryStorageSupportsSegmentedStockPlanning, type InventoryDurableStorage, type InventorySegmentedStockPlanningCapability } from "./storage.js";
+import type { InventoryClock } from "./coordinator.js";
+import { inventoryStockPositionIdentity } from "./model.js";
+import { compareInventoryIdentityText } from "./ordering.js";
+import { findInventoryPositions } from "./projection.js";
+import { inventoryStockPoolRowsFromProjection } from "./picking.js";
+import { listInventoryPackagingRevisions } from "./read-model.js";
+import { inventoryReservationsAt } from "./reservations.js";
+import type { InventoryScopedStockPool } from "./stock-scope.js";
 
 /** Input to a physical availability read over one revision and its affected pools. */
 export interface ReadInventoryScopedStockAvailabilityInput {
@@ -48,4 +56,163 @@ export async function readInventoryScopedStockAvailability({
     return summarizeInventoryPhysicalAvailability({ catalog, selector, item, pool, atEpochMs });
   }
   throw new Error("Inventory availability could not read a current stock revision.");
+}
+
+/** Application selection for one coherent physical availability read. */
+export interface InventoryOnceScopedReadInput {
+  /** Physical selection, optionally restricted to exact retained item revisions. */
+  readonly selector: InventoryStockSelector;
+  /** Authority time for expiry and exact holds; omission samples the authority clock after reading the head. */
+  readonly atEpochMs?: number;
+}
+
+/** Physical availability and the same published direct-to-root placement path. */
+export interface InventoryScopedPositionAvailability extends InventoryPositionAvailability {
+  /** Current direct placement followed by its ancestors, empty for unresolved stock. */
+  readonly ancestry: readonly string[];
+}
+
+/** One exact revision's physical availability with coherent position ancestry. */
+export interface InventoryScopedAvailabilityRevisionSummary extends InventoryPhysicalAvailabilityRevisionSummary {
+  /** Selected signed positions and their exact holds, expiry and placement paths. */
+  readonly positions: readonly InventoryScopedPositionAvailability[];
+}
+
+/** Scoped physical facts and retained definitions from one published world at one authority time. */
+export interface InventoryOnceScopedReadResult {
+  /** Exact published revision backing every quantity, definition and placement path. */
+  readonly worldRevision: number;
+  /** Normalized physical selection used by this read. */
+  readonly selector: InventoryStockSelector;
+  /** One authority time used for expiry and exact-hold lifecycle throughout the result. */
+  readonly atEpochMs: number;
+  /** Published active revision of the selected stable item, even when its stock is empty. */
+  readonly activeItemRevisionId: string;
+  /** All retained definitions for the selected item, ordered by revision identity for local unit resolution. */
+  readonly itemRevisions: readonly InventoryItemDefinitionRevision[];
+  /** All retained package definitions for the selected item, including currently unused revisions. */
+  readonly packagingRevisions: readonly InventoryPackagingDefinitionRevision[];
+  /** Requested revisions, or selected signed-position revisions plus the active revision when unrestricted. */
+  readonly revisions: readonly InventoryScopedAvailabilityRevisionSummary[];
+}
+
+/** Existing authority dependencies hidden behind the grouped scoped read. */
+interface ReadInventoryScopedAvailabilityInput extends InventoryOnceScopedReadInput {
+  /** Durable adapter, with indexed physical pools when supported. */
+  readonly storage: InventoryDurableStorage;
+  /** Configured catalogue used as truth only at genesis before durable publication. */
+  readonly catalog: InventoryCatalog;
+  /** Authority clock sampled after the opening publication read. */
+  readonly clock: InventoryClock;
+}
+
+/** Read all selected revision pools and their context under one publication fence. */
+export async function readInventoryScopedAvailability(
+  input: ReadInventoryScopedAvailabilityInput,
+): Promise<InventoryOnceScopedReadResult> {
+  const { storage, catalog: configuredCatalog, clock, atEpochMs: requestedAt } = input;
+  const selector = normalizeInventoryStockSelector(input.selector);
+  if (inventoryStorageSupportsSegmentedStockPlanning(storage)) {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const head = await storage.readSegmentedStockHead();
+      const atEpochMs = requestedAt ?? clock.nowEpochMs();
+      assertInventoryEpochMilliseconds(atEpochMs, "inventory availability authority time");
+      const catalog = head.worldRevision === 0 ? configuredCatalog : inventoryCatalogFromSnapshot(head.catalog);
+      try {
+        const selectedPositions = selector.itemRevisionIds === undefined
+          ? await (await storage.readPositionSegment()).queryPositions(selector)
+          : [];
+        if (selectedPositions === undefined) return readCanonicalScopedAvailability({ ...input, selector });
+        const revisionIds = inventoryAvailabilityRevisionIds(catalog, selector, selectedPositions.map(
+          /** Discover only revisions with selected signed physical positions. */
+          (position) => position.key.itemRevisionId,
+        ));
+        const pools = new Map<string, InventoryScopedStockPool>();
+        for (const revisionId of revisionIds) {
+          pools.set(revisionId, await storage.readSegmentedStockPool({
+            selector: inventoryRecordedDeficitPoolSelector(selector, revisionId),
+            itemRevisionId: revisionId,
+            reservationAtEpochMs: atEpochMs,
+            exactHoldsOnly: true,
+          }));
+        }
+        if ((await storage.readSegmentedStockHead()).worldRevision !== head.worldRevision) continue;
+        return summarizeScopedAvailability({ catalog, selector, atEpochMs, worldRevision: head.worldRevision, pools });
+      } catch (error) {
+        // A peer publication can invalidate a revision lookup before the closing fence.
+        if ((await storage.readSegmentedStockHead()).worldRevision !== head.worldRevision) continue;
+        throw error;
+      }
+    }
+    throw new Error("Inventory scoped availability could not read a current stock revision.");
+  }
+  return readCanonicalScopedAvailability({ ...input, selector });
+}
+
+/** Use one real canonical world when indexed physical pools are unavailable. */
+async function readCanonicalScopedAvailability({
+  storage, catalog: configuredCatalog, clock, selector, atEpochMs: requestedAt,
+}: ReadInventoryScopedAvailabilityInput): Promise<InventoryOnceScopedReadResult> {
+  const world = await storage.readWorld();
+  const atEpochMs = requestedAt ?? clock.nowEpochMs();
+  assertInventoryEpochMilliseconds(atEpochMs, "inventory availability authority time");
+  const catalog = world.revision === 0 ? configuredCatalog : inventoryCatalogFromSnapshot(world.catalog);
+  const revisionIds = inventoryAvailabilityRevisionIds(catalog, selector, findInventoryPositions(world.projection, selector).map(
+    /** Discover only revisions with selected signed physical positions. */
+    (position) => position.key.itemRevisionId,
+  ));
+  const reservations = inventoryReservationsAt(world.reservations, atEpochMs);
+  const pools = new Map<string, InventoryScopedStockPool>();
+  for (const revisionId of revisionIds) {
+    pools.set(revisionId, {
+      positions: inventoryStockPoolRowsFromProjection(world.projection, inventoryRecordedDeficitPoolSelector(selector, revisionId)),
+      reservations,
+    });
+  }
+  return summarizeScopedAvailability({ catalog, selector, atEpochMs, worldRevision: world.revision, pools });
+}
+
+/** Complete physical pools and retained definitions accepted by the same publication fence. */
+interface SummarizeScopedAvailabilityInput {
+  /** Catalogue from the accepted published head or canonical world. */
+  readonly catalog: InventoryCatalog;
+  /** Normalized physical selection. */
+  readonly selector: InventoryStockSelector;
+  /** One authority time shared by every revision. */
+  readonly atEpochMs: number;
+  /** Accepted published world revision. */
+  readonly worldRevision: number;
+  /** Complete signed pools in deterministic item-revision order. */
+  readonly pools: ReadonlyMap<string, InventoryScopedStockPool>;
+}
+
+/** Attach coherent definitions and ancestry to the existing physical availability reduction. */
+function summarizeScopedAvailability({
+  catalog, selector, atEpochMs, worldRevision, pools,
+}: SummarizeScopedAvailabilityInput): InventoryOnceScopedReadResult {
+  const revisions: InventoryScopedAvailabilityRevisionSummary[] = [];
+  for (const [revisionId, pool] of pools) {
+    const summary = summarizeInventoryPhysicalAvailability({ catalog, selector, atEpochMs, item: catalog.itemRevision(revisionId), pool });
+    const ancestryByPositionId = new Map<string, readonly string[]>();
+    for (const row of pool.positions) ancestryByPositionId.set(inventoryStockPositionIdentity(row.position.key), row.ancestry);
+    revisions.push({
+      ...summary,
+      positions: summary.positions.map(
+        /** The reducer selects positions from this exact pool, whose ancestry shares its publication fence. */
+        (position) => ({ ...position, ancestry: ancestryByPositionId.get(inventoryStockPositionIdentity(position.position.key))! }),
+      ),
+    });
+  }
+  return {
+    worldRevision,
+    selector,
+    atEpochMs,
+    activeItemRevisionId: catalog.activeItem(selector.itemId).revisionId,
+    itemRevisions: [...catalog.itemRevisionsForItem(selector.itemId)].sort(
+      /** Keep retained definitions stable independently of catalogue insertion order. */
+      (left, right) => compareInventoryIdentityText(left.revisionId, right.revisionId),
+    ),
+    packagingRevisions: listInventoryPackagingRevisions({ catalog, itemId: selector.itemId }),
+    revisions,
+  };
 }

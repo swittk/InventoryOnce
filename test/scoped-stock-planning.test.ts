@@ -5728,6 +5728,13 @@ describe("indexed stock planning and availability", () => {
     const tree = inventoryStockSelector("item-a", {
       itemRevisionIds: ["item-a-v2"], withinPlacementNodeIds: ["store"],
     });
+    await inventory.reservations.reserve({
+      operationId: "reserve-broad-scoped", reservationId: "broad-scoped", itemRevisionId: "item-a-v2",
+      selector, requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+    });
+    const beforeRead = await storage.readWorld();
+    const canonical = createTestInventory(canonicalForwardingStorage(storage), catalog, clockAt(time3), InventoryDeficitPolicy.Record);
+    const canonicalScoped = await canonical.read.scoped({ selector: tree, atEpochMs: time2 });
     const full = (await inventory.read.availability(tree, time2)).revisions[0];
     if (full === undefined) throw new Error("Expected canonical availability revision.");
     const { broadRequested, broadReservationIds, unbackedExactlyAllocated, unbackedReservationIds, ...physical } = full;
@@ -5736,11 +5743,97 @@ describe("indexed stock planning and availability", () => {
       storage, catalog, selector: tree, itemRevisionId: "item-a-v2", atEpochMs: time2,
     });
     expect(scoped).toEqual(physical);
+    const facade = await inventory.read.scoped({ selector: tree, atEpochMs: time2 });
+    expect(facade).toEqual(canonicalScoped);
+    expect(facade.worldRevision).toBe(beforeRead.revision);
+    expect(facade.atEpochMs).toBe(time2);
+    expect(facade.activeItemRevisionId).toBe("item-a-v2");
+    expect(facade.itemRevisions.map((item) => item.revisionId)).toEqual(["item-a-v1", "item-a-v2"]);
+    expect(facade.packagingRevisions.map((packaging) => packaging.revisionId)).toEqual(["item-a-box-20-v1", "item-a-box-24-v1"]);
+    expect(facade.revisions[0]?.positions.find((row) => row.position.key.placementNodeId === "cart-child")?.ancestry)
+      .toEqual(["cart-child", "cart", "store"]);
+    expect(facade.revisions[0]?.unallocatedUsablePhysical).toEqual(scoped.unallocatedUsablePhysical);
+    expect(full.broadRequested).toEqual(parseQuantity("1", "piece"));
+    expect(facade.revisions[0]).not.toHaveProperty("broadRequested");
+    expect(facade).not.toHaveProperty("reservationFeasibility");
     expect(scoped.physicalOnHand.primary.quantity.amountMinor).toBe(7);
     expect(scoped.expiredOnHand.primary.quantity.amountMinor).toBe(3);
     expect(scoped.exactlyAllocatedUsable.amountMinor).toBe(2);
     expect(scoped.unallocatedUsablePhysical.amountMinor).toBe(1);
     expect(scoped.deficit.primary.quantity.amountMinor).toBe(1);
+    expect(readWorld).not.toHaveBeenCalled();
+  });
+
+
+  it("restarts the complete scoped read when a peer publishes stock and retained definitions between revisions", async () => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const storage: InventoryDurableStorage & InventorySegmentedStockPlanningCapability = backing;
+    const baseCatalog = createTabletCatalog();
+    let authorityTime = time1;
+    const inventory = createTestInventory(storage, baseCatalog, {
+      /** Sample the clock after the publication head on each attempt. */
+      nowEpochMs: () => authorityTime,
+    });
+    await inventory.stock.receive({
+      operationId: "scoped-old-revision", occurredAtEpochMs: time0,
+      to: loosePosition("scoped-bin"), itemRevisionId: "item-a-v1", amount: stockAmount("1", "piece"),
+    });
+    const itemV3 = defineScalarInventoryItem({ itemId: "item-a", revisionId: "item-a-v3", unit: "mL", axisId: "volume" });
+    const unusedPackage = defineScalarInventoryPackaging({
+      revisionId: "item-a-vial-5-v1", item: itemV3, packageUnit: "vial", contains: "5",
+    });
+    const extendedCatalog = extendInventoryCatalog({
+      catalog: baseCatalog, itemRevisions: [itemV3], activeItemRevisionIds: { "item-a": itemV3.revisionId },
+      packagingRevisions: [unusedPackage],
+    });
+    const peer = createTestInventory(backing, extendedCatalog, clockAt(time3));
+    const selection = inventoryStockSelector("item-a", { placementNodeIds: ["scoped-bin"] });
+    const before = await inventory.read.scoped({ selector: selection, atEpochMs: time1 });
+    expect(before.revisions.map((revision) => revision.itemRevisionId)).toEqual(["item-a-v1", "item-a-v2"]);
+    expect(before.revisions[1]?.positions).toEqual([]);
+    expect(before.itemRevisions.map((item) => item.revisionId)).toEqual(["item-a-v1", "item-a-v2"]);
+    const readHead = backing.readSegmentedStockHead.bind(backing);
+    vi.spyOn(storage, "readSegmentedStockHead").mockImplementationOnce(() => {
+      const head = readHead();
+      authorityTime = time2;
+      return head;
+    });
+    const readPool = backing.readSegmentedStockPool.bind(backing);
+    let peerPublished = false;
+    vi.spyOn(storage, "readSegmentedStockPool").mockImplementation(async (input) => {
+      const pool = readPool(input);
+      if (!peerPublished) {
+        peerPublished = true;
+        await peer.catalog.publish({ operationId: "scoped-publish-v3", occurredAtEpochMs: time2 });
+        await peer.stock.receive({
+          operationId: "scoped-peer-old", occurredAtEpochMs: time2,
+          to: loosePosition("scoped-bin"), itemRevisionId: "item-a-v1", amount: stockAmount("2", "piece"),
+        });
+        await peer.stock.receive({
+          operationId: "scoped-peer-new", occurredAtEpochMs: time2,
+          to: loosePosition("scoped-bin"), itemRevisionId: "item-a-v3", amount: stockAmount("4", "mL"),
+        });
+        await peer.placement.move({ operationId: "scoped-peer-parent", occurredAtEpochMs: time2, nodeId: "scoped-bin", into: "scoped-root" });
+        authorityTime = time3;
+      }
+      return pool;
+    });
+    const scoped = await inventory.read.scoped({ selector: selection });
+    expect(peerPublished).toBe(true);
+    expect(scoped.worldRevision).toBe(readHead().worldRevision);
+    expect(scoped.atEpochMs).toBe(time3);
+    expect(scoped.activeItemRevisionId).toBe("item-a-v3");
+    expect(scoped.itemRevisions.map((item) => item.revisionId)).toEqual(["item-a-v1", "item-a-v2", "item-a-v3"]);
+    expect(scoped.packagingRevisions).toContainEqual(unusedPackage);
+    expect(scoped.revisions.map((revision) => [revision.itemRevisionId, revision.physicalOnHand.primary.quantity.amountMinor]))
+      .toEqual([["item-a-v1", 3], ["item-a-v3", 4]]);
+    expect(scoped.revisions.every((revision) => revision.positions.every((row) => row.ancestry.join("/") === "scoped-bin/scoped-root"))).toBe(true);
+    const world = await backing.readWorld();
+    const canonical = createTestInventory(canonicalForwardingStorage(backing), baseCatalog, clockAt(time3));
+    expect(await canonical.read.scoped({ selector: selection })).toEqual(scoped);
+    expect(await backing.readWorld()).toEqual(world);
+    const readWorld = vi.spyOn(backing, "readWorld").mockRejectedValue(new Error("whole world"));
+    expect(await inventory.read.scoped({ selector: selection })).toEqual(scoped);
     expect(readWorld).not.toHaveBeenCalled();
   });
 

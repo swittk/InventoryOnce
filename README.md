@@ -198,7 +198,7 @@ The façade groups are:
 - `reservations`: reserve, refine, allocate, release, expire, and consume.
 - `counts`: replace one exact absolute bucket or use the longer start/observe/reconcile/abandon lifecycle.
 - `traceability`: associate and disassociate; transformation genealogy comes from `stock.transform`.
-- `read`: coherent snapshots, positions, whereabouts/history, summaries, availability, allocation previews, placement topology, catalogue revisions, events, reservations, counts, and feasibility.
+- `read`: scoped physical availability, summaries, allocation previews, positions, whereabouts/history, placement topology, catalogue revisions, events, reservations, counts, global availability/feasibility, and coherent whole-world snapshots.
 
 The same `operationId` always freezes the same complete intent. An exact retry returns the earlier result. A changed retry fails before planning or writing.
 
@@ -434,10 +434,30 @@ Indexed adapters can serve ordinary FIFO/FEFO planning and stock summaries from 
 pools at one published revision. A batch plans its requests in order and commits one event and one
 receipt. Current exact holds, lot expiry, ancestor use-by and FIFO origins stay with the affected
 positions. Repeating an operation returns its frozen allocation evidence, even after the chosen stock
-has moved. The `/storage` helper `readInventoryScopedStockAvailability` exposes exact physical,
-expired, deficit and held capacity for a selected item revision. The scale measurements for scoped
-availability cover that helper. The public `inventory.read.availability` report reads the full published
-world so it can include broad and unbacked claims and global feasibility.
+has moved. For ordinary item screens, use `inventory.read.summary(selector)` for physical breakdowns,
+`inventory.read.planAllocation(input)` for FIFO/FEFO previews, and `inventory.read.scoped(input)`
+for physical availability and exact holds. Indexed adapters serve these reads through their existing
+position and pool indexes; adapters without that capability use the canonical published world.
+
+```ts
+const scoped = await inventory.read.scoped({ selector, atEpochMs: at });
+const { worldRevision, revisions, itemRevisions, packagingRevisions } = scoped;
+```
+
+The scoped result binds every quantity, retained definition and position ancestry to one `worldRevision`
+and one `atEpochMs`. It reports physical, expired, deficit and exactly held stock through the existing
+physical reducer. Explicit revision filters retain requested empty revisions; an unrestricted item read
+includes revisions with selected signed positions and the published active revision even when empty.
+All retained item and package definitions for that item are included, so unit/package selection can use
+the returned context. Each position includes its direct-to-root `ancestry`. Omit `atEpochMs` to sample
+the authority clock after the opening publication read. This time evaluates expiry and claim activity;
+it does not rewind physical stock.
+
+The `/storage` helper `readInventoryScopedStockAvailability` remains the one-revision adapter-facing
+reader over the same pool and reducer. Existing scoped scale measurements cover that helper.
+`inventory.read.availability(selector, at)` reads the full published world and reports broad and
+unbacked claims plus global reservation feasibility. Use that report when those claim semantics are
+needed; scoped physical availability does not claim that all reservations can be fulfilled.
 
 
 Correctness does not require hot reads to replay or scan the complete journal. The projection rebuilds
@@ -456,8 +476,9 @@ second mutable authority.
 
 Sorting and flow/search work still scales with the selected candidate/claim set. Exact reservation and
 fungibility search retain deterministic safety ceilings and fail closed on adversarially large constrained
-assignments rather than hiding an unbounded operation behind a convenient API. Application adapters can freeze one public read snapshot and derive every physical view from the same
-published world without reaching through kernel reducers or projection indexes:
+assignments rather than hiding an unbounded operation behind a convenient API. For deliberate full-world
+audits, exports, or several whole-world views at one revision, use `inventory.read.snapshot()`. It
+materializes one complete published world and exposes coherent synchronous reads:
 
 ```ts
 const snapshot = await inventory.read.snapshot();
@@ -471,9 +492,9 @@ const ancestry = snapshot.placementAncestry("carrier-a");
 
 The snapshot also exposes collection/fungibility summaries, composition revisions, allocation previews,
 events, reservations, counts, and reservation feasibility. Every method is synchronous after the one
-published-world read and reports the same `worldRevision`. Application code may then decorate those native
-facts with names, pricing policy, organization scope, permissions, or transport DTOs without repeating
-inventory arithmetic or issuing N+1 inventory reads.
+published-world read and reports the same `worldRevision`. Use `inventory.read.world()` when the complete
+world value itself is required. Application code can decorate scoped or snapshot facts with names,
+pricing policy, organization scope, permissions, or transport DTOs without repeating inventory arithmetic.
 
 The deterministic projection-index tests exercise a fixed 32-candidate run through positive-layer reset,
 direct-placement transfer, a same-quantity backdated correction, full event rebuild, and FIFO planning with the

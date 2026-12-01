@@ -3593,6 +3593,51 @@ describe("late historical repair", () => {
       expect(await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["anchor-bin-a"] })).toEqual([]);
       const remainingB = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["anchor-bin-b"] });
       expect(remainingB[0]?.measurements.primary.quantity).toEqual(parseQuantity("2", "piece"));
+
+      const serialSource = loosePosition("serial-anchor-source", { serialId: "moved-serial" });
+      const serialDestination = loosePosition("serial-anchor-destination", { serialId: "moved-serial" });
+      await inventory.stock.receive({
+        operationId: "serial-anchor-seed", occurredAtEpochMs: time0, to: serialSource, amount: one,
+      });
+      const serialMove = await inventory.stock.recordHistorical({
+        operationId: "serial-anchor-move", occurredAtEpochMs: time3,
+        reason: "The same serial left one position before arriving at another at the same time.",
+        assertions: [
+          { assertionId: "serial-leaves", assert: (plans) => plans.issue({
+            occurredAtEpochMs: time0 + 20, from: serialSource, amount: one,
+          }) },
+          { assertionId: "serial-arrives", assert: (plans) => plans.receive({
+            occurredAtEpochMs: time0 + 20, to: serialDestination, amount: one,
+          }) },
+        ],
+      });
+      const serialArrival = serialMove.event.historicalRepair?.assertions[1]?.event;
+      if (serialArrival === undefined) throw new Error("Expected the retained serial arrival.");
+      const dependent: InventoryOnceHistoricalRepairInput = {
+        operationId: "serial-anchor-dependent", occurredAtEpochMs: time3,
+        reason: "An earlier-authored disjoint fact waits for the serial's complete movement.",
+        assertions: [{ assertionId: "serial-dependent", afterEventId: serialArrival.eventId,
+          assert: (plans) => plans.receive({
+            occurredAtEpochMs: time0 + 10, to: loosePosition("serial-anchor-dependent"), amount: one,
+          }) }],
+      };
+      const beforeDependent = await backing.readWorld();
+      const serialPlan = await inventory.stock.planHistorical(dependent);
+      expect(await backing.readWorld()).toEqual(beforeDependent);
+      expect(serialPlan.valid).toBe(true);
+      if (!serialPlan.valid) throw new Error(serialPlan.conflict.message);
+      expect(serialPlan.impact.deficits).toEqual([]);
+      const serialRecorded = await inventory.stock.recordHistorical(dependent);
+      expect(serialRecorded.event.historicalImpact?.deficits).toEqual([]);
+      const serialRows = await inventory.read.positions({
+        itemId: "item-a", placementNodeIds: ["serial-anchor-source", "serial-anchor-destination"],
+      });
+      expect(serialRows).toHaveLength(1);
+      expect(serialRows[0]?.key).toEqual({ ...serialDestination, itemRevisionId: "item-a-v2" });
+      expect(serialRows[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
+      const afterDependent = await backing.readWorld();
+      expect(await inventory.stock.recordHistorical(dependent)).toEqual({ ...serialRecorded, replayed: true });
+      expect(await backing.readWorld()).toEqual(afterDependent);
     },
   );
 
@@ -4315,7 +4360,7 @@ describe("late historical repair", () => {
   );
 
   it.each([false, true])(
-    "disambiguates explicit afterEventId anchors between ordinary and embedded providers with identical legacy suffixes (canonical=%s)",
+    "disambiguates explicit afterEventId anchors between ordinary and embedded providers with the same operation identity (canonical=%s)",
     async (canonical) => {
       const backing = createInMemoryInventoryDurableStorage();
       const storage = canonical
@@ -4344,7 +4389,7 @@ describe("late historical repair", () => {
       if (embeddedEvent === undefined) throw new Error("Expected the embedded historical receipt.");
       const embeddedEventId = embeddedEvent.eventId;
       const ordinaryA = await inventory.stock.receive({
-        operationId: "repair:historical:receipt",
+        operationId: embeddedEvent.operationId,
         occurredAtEpochMs: time2,
         to: binA,
         amount: stockAmount("1", "piece"),
@@ -4370,13 +4415,13 @@ describe("late historical repair", () => {
       const planned = await inventory.stock.planHistorical(anchoredIssue);
       expect(planned.valid).toBe(true);
       await inventory.stock.recordHistorical(anchoredIssue);
-      const adversarialSameOp = await inventory.stock.receive({
-        operationId: embeddedEvent.operationId,
+      const laterReceipt = await inventory.stock.receive({
+        operationId: "later-embedded-bin-receipt",
         occurredAtEpochMs: time2 + 15,
         to: binB,
         amount: stockAmount("2", "piece"),
       });
-      expect(adversarialSameOp.event.eventId).not.toBe(embeddedEventId);
+      expect(laterReceipt.event.eventId).not.toBe(embeddedEventId);
       const liveB = await inventory.read.positions({
         itemId: "item-a",
         placementNodeIds: ["anchor-embedded-bin"],

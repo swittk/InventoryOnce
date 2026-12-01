@@ -1,3 +1,4 @@
+import { readInventoryScopedAvailability, type InventoryOnceScopedReadInput, type InventoryOnceScopedReadResult } from "./scoped-availability.js";
 import { inventoryEventWhereaboutsMembership } from "./whereabouts-membership.js";
 import { createInventoryRecordedMovement, type InventoryUnwitnessedMovementLine } from "./recorded-movement.js";
 import { historicalWhereaboutsId } from "./stock-age.js";
@@ -2061,6 +2062,8 @@ export interface InventoryOnceReadApi {
   events(input?: InventoryEventQuery): Promise<InventoryEventPage>;
   /** Read one revision-safe physical summary with package/lot/direct-placement/status/party breakdowns. */
   summary(selector: InventoryStockSelector): Promise<InventoryStockSummary>;
+  /** Read scoped physical availability, retained definitions and ancestry at one published revision and authority time. */
+  scoped(input: InventoryOnceScopedReadInput): Promise<InventoryOnceScopedReadResult>;
   /** Read the full published world to report physical availability and global claim feasibility. */
   availability(
     selector: InventoryStockSelector,
@@ -11462,6 +11465,12 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
       projection: world.projection,
       selector,
     });
+  }
+
+  /** Read indexed physical pools and their context under one fence, or one canonical world. */
+  async scoped(input: InventoryOnceScopedReadInput): Promise<InventoryOnceScopedReadResult> {
+    const { storage, catalog, clock } = requireInventoryOnceInternals(this.owner);
+    return readInventoryScopedAvailability({ ...input, storage, catalog, clock });
   }
 
   /** Read truthful availability without collapsing broad claims into one misleading scalar. */
