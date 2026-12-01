@@ -18,7 +18,6 @@ import { inventoryReservationsAt, type InventoryReservationBook } from "./reserv
 import { prepareInventoryScopedCatalog, type InventoryScopedCatalogContext } from "./scoped-catalog-context.js";
 import { readInventoryReservationDependencies, type InventoryReservationPoolScope } from "./scoped-reservations.js";
 import { inventoryStorageSupportsSegmentedMetadata, type InventorySegmentedMetadataStorageCapability } from "./segmented-metadata.js";
-import type { InventorySegmentedResult } from "./segmented-state.js";
 import { inventoryStockSelectorIdentity, type InventoryStockSelector } from "./selectors.js";
 import { createInventorySparseRecord, setInventorySparseRecordValue } from "./sparse-record.js";
 import { inventoryScopedStockMatches, type InventoryScopedStockPosition } from "./stock-scope.js";
@@ -26,21 +25,12 @@ import type { InventoryDurableStorage, InventorySegmentedStockHead } from "./sto
 import { inventoryEffectiveUseByFromAncestry } from "./usability.js";
 
 /** Native readers needed for the complete selected physical and claim dependency component. */
-export interface InventoryScopedFungibilityStorage extends InventoryDurableStorage,
-  InventorySegmentedReservationStorageCapability, InventorySegmentedMetadataStorageCapability {
-  /** Read a retained serial binding, including one whose placement node has retired. */
-  readSegmentedEmbodimentNodeId(input: {
-    /** Stable item qualifying the serial identity. */
-    readonly itemId: string;
-    /** Exact serial whose historical placement ownership is requested. */
-    readonly serialId: string;
-  }): InventorySegmentedResult<string | undefined>;
-}
+export type InventoryScopedFungibilityStorage = InventoryDurableStorage &
+  InventorySegmentedReservationStorageCapability & InventorySegmentedMetadataStorageCapability;
 
 /** Discover native fungibility capture without inspecting any mutable inventory records. */
 export function inventoryStorageSupportsScopedFungibility(storage: InventoryDurableStorage): storage is InventoryScopedFungibilityStorage {
-  return inventoryStorageSupportsSegmentedReservations(storage) && inventoryStorageSupportsSegmentedMetadata(storage) &&
-    typeof Reflect.get(storage, "readSegmentedEmbodimentNodeId") === "function";
+  return inventoryStorageSupportsSegmentedReservations(storage) && inventoryStorageSupportsSegmentedMetadata(storage);
 }
 
 /** Selected fungibility dependencies captured inside an existing publication fence. */

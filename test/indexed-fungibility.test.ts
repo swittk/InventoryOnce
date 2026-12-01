@@ -4,8 +4,6 @@ import {
   createInventoryOnce, defineInventoryCatalog, defineScalarInventoryFungibilityPool,
   defineScalarInventoryItem, parseQuantity, planInventoryFungibilityAllocation, stockAmount,
 } from "../src/index.js";
-import { inventorySerialIdentity } from "../src/model.js";
-import { readInventoryScopedFungibilityPlan } from "../src/scoped-fungibility.js";
 import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
 import { clockAt, time0, time1, time2, time3 } from "./test-fixtures.js";
 
@@ -19,16 +17,6 @@ function definitions() {
   return defineInventoryCatalog({ itemRevisions: [first, second, cargo, unrelated],
     activeItemRevisionIds: { first: first.revisionId, second: second.revisionId, cargo: cargo.revisionId, unrelated: unrelated.revisionId },
     fungibilityRevisions: [pool], activeFungibilityRevisionIds: { pool: pool.revisionId } });
-}
-
-/** Supply one exact retained binding reader from the frozen fixture, independently of native publication. */
-async function retainedBindingReader(storage: ReturnType<typeof createInMemoryInventoryDurableStorage>) {
-  const world = await storage.readWorld();
-  return Object.assign(storage, {
-    /** Read only the selected binding at the captured fixture head. */
-    readSegmentedEmbodimentNodeId: ({ itemId, serialId }: { readonly itemId: string; readonly serialId: string }) =>
-      world.projection.placementNodeIdByEmbodiedSerialIdentity[inventorySerialIdentity(itemId, serialId)],
-  });
 }
 
 describe("scoped fungibility dependency capture", () => {
@@ -50,16 +38,25 @@ describe("scoped fungibility dependency capture", () => {
     const request = { fungibilityRevisionId: "pool-v1", requested: parseQuantity("3", "equivalent"), method: InventoryAllocationMethod.Fifo,
       scope: { placementNodeIds: ["store"] }, atEpochMs: time3 };
     const expected = planInventoryFungibilityAllocation({ catalog, world, ...request });
-    const storage = await retainedBindingReader(backing);
     const readPool = backing.readSegmentedStockPool.bind(backing);
     const poolReads = vi.spyOn(backing, "readSegmentedStockPool").mockImplementation((input) => {
       expect(input.itemRevisionId).not.toBe("unrelated-v1");
       return readPool(input);
     });
     const readWorld = vi.spyOn(backing, "readWorld").mockImplementation(() => { throw new Error("Unexpected world read"); });
-    const result = await readInventoryScopedFungibilityPlan({ storage, ...request });
+    const result = await inventory.fungibility.plan(request);
     expect(result).toEqual(expected);
-    expect(result?.shortfall).toEqual(parseQuantity("0", "equivalent"));
+    expect(result.shortfall).toEqual(parseQuantity("0", "equivalent"));
+    const beforeHead = backing.readSegmentedStockHead();
+    const command = { ...request, operationId: "issue-selected", occurredAtEpochMs: time3 };
+    const issued = await inventory.fungibility.issue(command);
+    expect(issued.event.stockEffects.map(({ position }) => position.itemId)).toEqual(["first", "second"]);
+    expect(issued.event.stockEffects.map(({ measurementsDelta }) => measurementsDelta.primary.quantity))
+      .toEqual([parseQuantity("-2", "piece"), parseQuantity("-1", "piece")]);
+    const committedHead = backing.readSegmentedStockHead();
+    expect(committedHead.worldRevision).toBe(beforeHead.worldRevision + 1);
+    expect(await inventory.fungibility.issue(command)).toEqual({ ...issued, replayed: true });
+    expect(backing.readSegmentedStockHead()).toEqual(committedHead);
     expect(readWorld).not.toHaveBeenCalled();
     expect(poolReads).toHaveBeenCalled();
   });
@@ -83,7 +80,6 @@ describe("scoped fungibility dependency capture", () => {
       reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Transfer, toPlacementNodeId: "destination" } };
     const expected = planInventoryFungibilityAllocation({ catalog, world, ...request });
     expect(expected.lines[0]?.position.itemId).toBe("second");
-    const storage = await retainedBindingReader(backing);
     const placement = backing.readPlacementSegment();
     const readChildren = placement.childNodeIds.bind(placement);
     const children = vi.fn((nodeId: string) => {
@@ -92,8 +88,17 @@ describe("scoped fungibility dependency capture", () => {
     });
     vi.spyOn(backing, "readPlacementSegment").mockReturnValue({ ...placement, childNodeIds: children });
     const readWorld = vi.spyOn(backing, "readWorld").mockImplementation(() => { throw new Error("Unexpected world read"); });
-    const result = await readInventoryScopedFungibilityPlan({ storage, ...request });
+    const result = await inventory.fungibility.plan(request);
     expect(result).toEqual(expected);
+    const command = { ...request, operationId: "move-selected", occurredAtEpochMs: time2, toPlacementNodeId: "destination" };
+    const transferred = await inventory.fungibility.transfer(command);
+    expect(transferred.event.stockEffects.map(({ position, measurementsDelta }) =>
+      [position.itemId, position.placementNodeId, measurementsDelta.primary.quantity]))
+      .toEqual([["second", "destination", parseQuantity("1", "piece")], ["second", "store", parseQuantity("-1", "piece")]]);
+    expect(await backing.readPlacementSegment().ancestry("carrier")).toEqual(["carrier", "store"]);
+    const committedHead = backing.readSegmentedStockHead();
+    expect(await inventory.fungibility.transfer(command)).toEqual({ ...transferred, replayed: true });
+    expect(backing.readSegmentedStockHead()).toEqual(committedHead);
     expect(children).toHaveBeenCalledWith("carrier");
     expect(readWorld).not.toHaveBeenCalled();
   });
@@ -112,9 +117,105 @@ describe("scoped fungibility dependency capture", () => {
       scope: { placementNodeIds: ["store"] }, atEpochMs: time2 };
     const expected = planInventoryFungibilityAllocation({ catalog, world, ...request });
     expect(expected.lines[0]?.position.itemId).toBe("second");
-    const storage = await retainedBindingReader(backing);
     const readWorld = vi.spyOn(backing, "readWorld").mockImplementation(() => { throw new Error("Unexpected world read"); });
-    expect(await readInventoryScopedFungibilityPlan({ storage, ...request })).toEqual(expected);
+    expect(await inventory.fungibility.plan(request)).toEqual(expected);
+    const command = { ...request, operationId: "scrap-selected", occurredAtEpochMs: time2, reason: "Discard eligible stock." };
+    const scrapped = await inventory.fungibility.scrap(command);
+    expect(scrapped.event.stockEffects.map(({ position }) => position.itemId)).toEqual(["second"]);
+    expect(backing.readSegmentedPlacementNode("carrier")?.retiredByEventId).toBeUndefined();
+    expect(backing.readSegmentedEmbodimentNodeId({ itemId: "first", serialId: "carrier" })).toBe("carrier");
+    expect((await backing.readPositionSegment().positionsByPlacement("carrier")).map(({ measurements }) => measurements.primary.quantity))
+      .toEqual([parseQuantity("-1", "piece")]);
+    const committedHead = backing.readSegmentedStockHead();
+    expect(await inventory.fungibility.scrap(command)).toEqual({ ...scrapped, replayed: true });
+    expect(backing.readSegmentedStockHead()).toEqual(committedHead);
+    expect(readWorld).not.toHaveBeenCalled();
+  });
+
+  it("publishes a loaded carrier transfer through real retained bindings without moving signed cargo rows", async () => {
+    const catalog = definitions();
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({ catalog, storage: backing, clock: clockAt(time3), deficitPolicy: InventoryDeficitPolicy.Record });
+    await inventory.stock.receive({ operationId: "receive-carrier", occurredAtEpochMs: time0,
+      to: { itemId: "first", placementNodeId: "store" }, amount: stockAmount("1", "piece") });
+    await inventory.stock.individualize({ operationId: "embody-carrier", occurredAtEpochMs: time0 + 1,
+      from: { itemId: "first", placementNodeId: "store" }, serialId: "carrier",
+      amount: stockAmount("1", "piece"), asPlacementNode: { acceptsPlacement: true } });
+    await inventory.placement.move({ operationId: "attach-shelf", occurredAtEpochMs: time1, nodeId: "shelf", into: "carrier" });
+    await inventory.stock.receive({ operationId: "receive-nested-cargo", occurredAtEpochMs: time1,
+      to: { itemId: "cargo", placementNodeId: "shelf" }, amount: stockAmount("2", "piece") });
+    await inventory.stock.issue({ operationId: "record-direct-cargo-deficit", occurredAtEpochMs: time1,
+      from: { itemId: "cargo", placementNodeId: "carrier" }, amount: stockAmount("1", "piece") });
+    const world = await backing.readWorld();
+    const request = { fungibilityRevisionId: "pool-v1", requested: parseQuantity("1", "equivalent"),
+      method: InventoryAllocationMethod.Fifo, scope: { placementNodeIds: ["store"] }, atEpochMs: time2,
+      reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Transfer, toPlacementNodeId: "destination" } };
+    const expected = planInventoryFungibilityAllocation({ catalog, world, ...request });
+    const cargoBefore = await Promise.all(["carrier", "shelf"].map((nodeId) => backing.readPositionSegment().positionsByPlacement(nodeId)));
+    const placement = backing.readPlacementSegment();
+    const children = vi.fn((nodeId: string) => {
+      if (nodeId === "store" || nodeId === "destination") throw new Error("Unrelated sibling scan");
+      return placement.childNodeIds(nodeId);
+    });
+    vi.spyOn(backing, "readPlacementSegment").mockReturnValue({ ...placement, childNodeIds: children });
+    const bindings = vi.spyOn(backing, "readSegmentedEmbodimentNodeId");
+    const readWorld = vi.spyOn(backing, "readWorld").mockImplementation(() => { throw new Error("Unexpected world read"); });
+    expect(await inventory.fungibility.plan(request)).toEqual(expected);
+    const command = { ...request, operationId: "move-loaded-carrier", occurredAtEpochMs: time2, toPlacementNodeId: "destination" };
+    const transferred = await inventory.fungibility.transfer(command);
+    expect(transferred.event.stockEffects.map(({ position, measurementsDelta }) =>
+      [position.itemId, position.serialId, position.placementNodeId, measurementsDelta.primary.quantity]))
+      .toEqual([["first", "carrier", "destination", parseQuantity("1", "piece")], ["first", "carrier", "store", parseQuantity("-1", "piece")]]);
+    expect(await backing.readPlacementSegment().ancestry("shelf")).toEqual(["shelf", "carrier", "destination"]);
+    expect(await Promise.all(["carrier", "shelf"].map((nodeId) => backing.readPositionSegment().positionsByPlacement(nodeId))))
+      .toEqual(cargoBefore);
+    expect(bindings).toHaveBeenCalledWith({ itemId: "first", serialId: "carrier" });
+    expect(children).toHaveBeenCalledWith("shelf");
+    const committedHead = backing.readSegmentedStockHead();
+    expect(await inventory.fungibility.transfer(command)).toEqual({ ...transferred, replayed: true });
+    expect(backing.readSegmentedStockHead()).toEqual(committedHead);
+    expect(readWorld).not.toHaveBeenCalled();
+  });
+
+  it("retires selected nested carriers child first and retains both serial bindings without a world read", async () => {
+    const catalog = definitions();
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({ catalog, storage: backing, clock: clockAt(time3) });
+    for (const [itemId, nodeId, placementNodeId, occurredAtEpochMs] of [
+      ["first", "A-parent", "store", time0], ["second", "Z-child", "A-parent", time1],
+    ] as const) {
+      await inventory.stock.receive({ operationId: `receive-${nodeId}`, occurredAtEpochMs,
+        to: { itemId, placementNodeId }, amount: stockAmount("1", "piece") });
+      await inventory.stock.individualize({ operationId: `embody-${nodeId}`, occurredAtEpochMs: occurredAtEpochMs + 1,
+        from: { itemId, placementNodeId }, serialId: nodeId, amount: stockAmount("1", "piece"),
+        asPlacementNode: { acceptsPlacement: true } });
+    }
+    const world = await backing.readWorld();
+    const request = { fungibilityRevisionId: "pool-v1", requested: parseQuantity("2", "equivalent"),
+      method: InventoryAllocationMethod.Fifo, scope: { withinPlacementNodeIds: ["store"] }, atEpochMs: time2 };
+    const expected = planInventoryFungibilityAllocation({ catalog, world, ...request });
+    expect(expected.shortfall).toEqual(parseQuantity("0", "equivalent"));
+    const placement = backing.readPlacementSegment();
+    const children = vi.fn((nodeId: string) => {
+      if (nodeId === "store") throw new Error("Unrelated sibling scan");
+      return placement.childNodeIds(nodeId);
+    });
+    vi.spyOn(backing, "readPlacementSegment").mockReturnValue({ ...placement, childNodeIds: children });
+    const readWorld = vi.spyOn(backing, "readWorld").mockImplementation(() => { throw new Error("Unexpected world read"); });
+    expect(await inventory.fungibility.plan(request)).toEqual(expected);
+    const command = { ...request, operationId: "scrap-nested-carriers", occurredAtEpochMs: time2, reason: "Discard both empty carriers." };
+    const scrapped = await inventory.fungibility.scrap(command);
+    expect(scrapped.event.stockEffects).toHaveLength(2);
+    for (const [itemId, nodeId] of [["first", "A-parent"], ["second", "Z-child"]] as const) {
+      expect(backing.readSegmentedPlacementNode(nodeId)?.retiredByEventId).toBe(scrapped.event.eventId);
+      expect(backing.readSegmentedEmbodimentNodeId({ itemId, serialId: nodeId })).toBe(nodeId);
+      expect(await backing.readPlacementSegment().parentNodeId(nodeId)).toBeUndefined();
+    }
+    const committedHead = backing.readSegmentedStockHead();
+    expect(await inventory.fungibility.scrap(command)).toEqual({ ...scrapped, replayed: true });
+    expect(backing.readSegmentedStockHead()).toEqual(committedHead);
+    expect(children).toHaveBeenCalledWith("A-parent");
+    expect(children).toHaveBeenCalledWith("Z-child");
     expect(readWorld).not.toHaveBeenCalled();
   });
 });
