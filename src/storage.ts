@@ -1385,7 +1385,10 @@ export class InMemoryInventoryDurableStorage
       }
     }
     const trial = createInMemoryInventorySegmentedPositionStore({ positions, positiveLayerStarts: starts, revision: baseRevision });
-    trial.applyStockEffects({ expectedRevision: baseRevision, nextRevision, event, deficitPolicy });
+    trial.applyStockEffects({ expectedRevision: baseRevision, nextRevision, event, deficitPolicy,
+      /** Conserved serial arrivals retain the same binding authority as canonical admission. */
+      boundNodeId: (serialIdentity) => inventorySparseRecordValue(this.embodimentNodeIds, serialIdentity),
+    });
     return planInventorySegmentedEmbodiment({
       event,
       reader: {
@@ -1456,6 +1459,8 @@ export class InMemoryInventoryDurableStorage
         this.positionSegment.applyStockEffects({
           expectedRevision: stored.value.baseRevision, nextRevision: plan.receipt.worldRevision,
           event: plan.event, deficitPolicy: plan.deficitPolicy,
+          /** Repair publishes under the same retained binding fence as its validated trial. */
+          boundNodeId: (serialIdentity) => inventorySparseRecordValue(this.embodimentNodeIds, serialIdentity),
         });
         this.eventJournal.append(plan.event);
       }
@@ -2623,6 +2628,8 @@ export class InMemoryInventoryDurableStorage
       nextRevision: baseRevision + 1,
       event,
       deficitPolicy: input.deficitPolicy,
+      /** Legacy direct publication keeps embodied conserved arrivals positive as well. */
+      boundNodeId: (serialIdentity) => inventorySparseRecordValue(this.embodimentNodeIds, serialIdentity),
     });
     // Every edge is prepared before stock can change. Readers see both or neither.
     publishContentsEdges?.();

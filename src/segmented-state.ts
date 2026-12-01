@@ -18,6 +18,7 @@ import {
   inventorySerialIdentity,
   inventoryStockPositionIdentity,
   type InventoryStockPosition,
+  type InventoryStockPositionKey,
 } from "./model.js";
 import {
   InventoryEventKind,
@@ -75,6 +76,8 @@ export interface ApplyInventorySegmentedStockEffectsInput {
   readonly event: InventoryCommittedEvent;
   /** Configured ordinary policy; validated Correction/HistoricalRepair envelopes retain their separate deficit rules even under Reject. */
   readonly deficitPolicy: InventoryDeficitPolicy;
+  /** Exact retained binding lookup when the stock owner is paired with placement metadata. */
+  readonly boundNodeId?: (serialIdentity: string) => string | undefined;
 }
 
 /** Inputs for one adapter-native stock or direct-contents event commit. */
@@ -792,11 +795,14 @@ export class InMemoryInventorySegmentedPositionStore
     this.assertStockWriteRevision(input.expectedRevision, input.nextRevision);
     // Compute the complete changed set before mutating the published index.
     const nextRows = new Map<string, InventoryStockPosition | undefined>();
+    /** Retain the exact affected key even when its final signed balance disappears. */
+    const nextKeys = new Map<string, InventoryStockPositionKey>();
     /** Validated historical revisions may improve an existing deficit without closing it. */
     const requireNonNegative = input.deficitPolicy === InventoryDeficitPolicy.Reject &&
       input.event.kind !== InventoryEventKind.Correction && input.event.kind !== InventoryEventKind.HistoricalRepair;
     for (const effect of input.event.stockEffects) {
       const positionId = inventoryStockPositionIdentity(effect.position);
+      nextKeys.set(positionId, effect.position);
       const earlier =
         nextRows.has(positionId)
           ? nextRows.get(positionId)
@@ -840,9 +846,11 @@ export class InMemoryInventorySegmentedPositionStore
       }
       if (positiveLayerStarts.has(positionId)) {
         if (!positive) {
-          // A zeroed position still has its exact key in the pre-event snapshot.
-          const arrivalSerial = serialId ?? this.positions.get(positionId)?.key.serialId;
-          if (!inventoryConservedArrivalCanSettleDeficit(input.event, arrivalSerial)) {
+          const arrivalKey = nextKeys.get(positionId)!;
+          const arrivalSerial = arrivalKey.serialId;
+          const embodiedNodeId = arrivalSerial === undefined ? undefined :
+            input.boundNodeId?.(inventorySerialIdentity(arrivalKey.itemId, arrivalSerial));
+          if (!inventoryConservedArrivalCanSettleDeficit(input.event, arrivalSerial, embodiedNodeId !== undefined)) {
             throw new Error(`Conserved FIFO provenance destination ${positionId} is not positive after its event.`);
           }
           // No live stock remains to carry an age after the exact debit settles.
