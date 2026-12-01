@@ -133,7 +133,7 @@ function stockPoolRow(
       if (placement?.ancestry !== undefined) return placement.ancestry;
       const ancestry: string[] = [];
       for (let current = placement; current !== undefined; current = current.parent) ancestry.push(current.nodeId);
-      if (placement !== undefined) placement.ancestry = Object.freeze(ancestry);
+      if (placement !== undefined) placement.ancestry = ancestry;
       return ancestry;
     },
     ...(layerStartedAtEpochMs === undefined ? {} : { layerStartedAtEpochMs }),

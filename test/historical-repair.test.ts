@@ -424,7 +424,8 @@ describe("late historical repair", () => {
   it.each([false, true].flatMap((canonical) =>
     [InventoryDeficitPolicy.Reject, InventoryDeficitPolicy.Record].flatMap((deficitPolicy) =>
       ["provider-first", "provider-last", "nested-last", "issue-first", "unanchored-provider-last",
-        "ordinary-anchored-provider-last", "explicit-provider-anchor"].map((order) =>
+        "ordinary-anchored-provider-last", "ordinary-anchored-funded", "ordinary-anchored-funded-through-provider",
+        "explicit-provider-anchor"].map((order) =>
         ({ canonical, deficitPolicy, order })))))(
     "preserves same-time caller funding around forward prerequisites (canonical=$canonical, policy=$deficitPolicy, order=$order)",
     async ({ canonical, deficitPolicy, order }) => {
@@ -434,15 +435,17 @@ describe("late historical repair", () => {
       );
       const position = loosePosition("caller-funded");
       const one = stockAmount("1", "piece");
+      const ordinaryFunded = order === "ordinary-anchored-funded" || order === "ordinary-anchored-funded-through-provider";
       /** These providers supply the issue position after it in caller order. */
       const providerFundsPosition = order === "unanchored-provider-last" ||
-        order === "ordinary-anchored-provider-last" || order === "explicit-provider-anchor";
-      const ordinaryAnchor = order === "ordinary-anchored-provider-last"
+        order === "ordinary-anchored-provider-last" || order === "explicit-provider-anchor" || ordinaryFunded;
+      const ordinaryAnchor = order === "ordinary-anchored-provider-last" || ordinaryFunded
         ? await inventory.stock.receive({ operationId: "ordinary-disjoint-anchor", occurredAtEpochMs: time1,
           to: loosePosition("ordinary-anchor"), amount: one }) : undefined;
       /** Other providers constrain order without supplying the stock position under test. */
       const provider: InventoryOnceHistoricalRepairInput["assertions"][number] = {
         assertionId: "provider",
+        ...(ordinaryFunded && ordinaryAnchor !== undefined ? { afterEventId: ordinaryAnchor.event.eventId } : {}),
         assert: (plans) => plans.receive({ occurredAtEpochMs: time1,
           to: providerFundsPosition ? position : loosePosition("provider"), amount: one }),
       };
@@ -471,18 +474,26 @@ describe("late historical repair", () => {
         ...(issueAnchorId === undefined ? {} : { afterEventId: issueAnchorId }),
         assert: (plans) => plans.issue({ occurredAtEpochMs: time1, from: position, amount: one }),
       };
+      /** Earlier caller funding may require the later provider as its explicit prerequisite. */
+      const fundingReceipt: InventoryOnceHistoricalRepairInput["assertions"][number] = {
+        assertionId: "funding-receipt",
+        ...(order === "ordinary-anchored-funded-through-provider" ? { afterEventId: providerEvent.event.eventId } : {}),
+        assert: (plans) => plans.receive({ occurredAtEpochMs: time1, to: position, amount: one }),
+      };
       const input: InventoryOnceHistoricalRepairInput = {
         operationId: "caller-funding", occurredAtEpochMs: time2,
         reason: "A prerequisite must not let a later caller's issue overtake its receipt.",
         assertions: order === "provider-first" ? [provider, receipt, issue]
           : order === "nested-last"
             ? [receipt, issue, { ...intermediate, afterEventId: providerEvent.event.eventId }, provider]
-          : order === "issue-first" ? [issue, receipt, provider] : [receipt, issue, provider],
+          : order === "issue-first" ? [issue, receipt, provider]
+          : ordinaryFunded ? [receipt, fundingReceipt, issue, provider] : [receipt, issue, provider],
       };
       const before = await backing.readWorld();
       const planned = await inventory.stock.planHistorical(input);
       expect(await backing.readWorld()).toEqual(before);
-      const expectShortage = order === "issue-first" || (providerFundsPosition && order !== "explicit-provider-anchor");
+      const expectShortage = order === "issue-first" ||
+        (providerFundsPosition && order !== "explicit-provider-anchor" && !ordinaryFunded);
       if (expectShortage && deficitPolicy === InventoryDeficitPolicy.Reject) {
         expect(planned).toMatchObject({ valid: false, conflict: { code: "negative-stock" } });
         await expect(inventory.stock.recordHistorical(input)).rejects.toThrow();
@@ -504,7 +515,14 @@ describe("late historical repair", () => {
       expect(planned.impact.deficits).toEqual(expectedDeficits);
       const recorded = await inventory.stock.recordHistorical(input);
       expect(recorded.event.historicalImpact?.deficits).toEqual(expectedDeficits);
-      expect(await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["caller-funded"] })).toEqual([]);
+      const remaining = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["caller-funded"] });
+      if (ordinaryFunded) {
+        expect(remaining).toHaveLength(1);
+        expect(remaining[0]?.key).toEqual({ ...position, itemRevisionId: "item-a-v2" });
+        expect(remaining[0]?.measurements).toEqual({
+          primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") }, independent: [],
+        });
+      } else expect(remaining).toEqual([]);
       const providerRows = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["provider"] });
       expect(providerRows).toHaveLength(1);
       expect(providerRows[0]?.key).toEqual({ ...loosePosition("provider"), itemRevisionId: "item-a-v2" });

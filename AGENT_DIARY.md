@@ -2800,3 +2800,12 @@ Scoped availability keeps its full signed deficit pool but materializes ancestry
 The existing unfixed measured-shortage Reject control now calls the same explicit two-piece/two-kilogram consumption that succeeds under Record. Its separate allocated-consumption rejection and atomicity controls remain. Focused source/test types, 49 allocation cases, 297 historical cases and four ancestry/consumption cases passed before full qualification.
 
 Before freezing this slice, source review confined the completed physical diagnosis to the public allocator wrapper, reusing the unchanged working allocator for the physical comparison. Internal fungibility and measured-witness diagnostics retain their prior contract. The package fixture retains its original two-/three-piece capacities. Historical caller-priority stopping also requires equal effective times, so an anchor-delayed assertion still advances past genuinely earlier supplies.
+
+
+## 2026-12-01 — Bring earlier caller funding across a pulled-forward tie
+
+A funded opposition exposed a remaining insertion error before publication: a simple stop at a later caller could leave an already earlier receipt behind that boundary. The existing funding table now preserves the concrete failure under both deficit policies and publication routes, including the case where that earlier receipt explicitly requires the later provider. The first candidate’s completed package/formal evidence remains attached to its original source; it was not packaged or published.
+
+The same insertion seam now reuses the existing predecessor relocation and anchor closure once at the tied boundary. Strictly earlier effective facts retain their eligibility. At equal effective time, only facts with earlier authored/durable/caller priority seed funding; later callers remain available solely as required anchor prerequisites. This includes the blocking embedded tie when an eligible earlier receipt depends on it. Existing ordinary-tie restrictions, cycle handling and physical predecessor ordering remain shared. The regression preserves one remaining piece, no invented deficit, pure planning and exact retry in both funded forms.
+
+The captured ancestry cache stores its newly constructed readonly array directly. Runtime freezing adds no supported behavior under the immutable caller contract, so it is omitted; lazy materialization, shared path identity and captured-revision semantics are unchanged.

@@ -760,7 +760,14 @@ function insertHistoricalAssertion({
         if (nextPending !== undefined && nextEntry.event.occurredAtEpochMs === occurredAt &&
             nextEntry.effectiveOccurredAtEpochMs === effectiveOccurredAtEpochMs &&
             comparePendingHistoricalAssertion(pending, nextPending) < 0 &&
-            historicalEntrySharesDependency(nextEntry, dependencies)) break;
+            historicalEntrySharesDependency(nextEntry, dependencies)) {
+          const predecessors = bringForwardHistoricalPredecessors({
+            target, firstLater: scanIndex, occurredAt: effectiveOccurredAtEpochMs, dependencies,
+            anchoredTieAssertions: embeddedEvents, callerBoundary: { pending, pendingByEvent },
+          });
+          if (predecessors > 0) insertionIndex = scanIndex + predecessors - 1;
+          break;
+        }
         insertionIndex = scanIndex;
         continue;
       }
@@ -815,6 +822,14 @@ function insertHistoricalAssertion({
   return effectiveOccurredAtEpochMs;
 }
 
+/** Authored priority to preserve while moving funding across an embedded same-time boundary. */
+interface InventoryHistoricalCallerBoundary {
+  /** Assertion whose earlier funding must remain before it. */
+  readonly pending: InventoryPendingHistoricalAssertion;
+  /** Original priority of every embedded fact, independent of prerequisite insertion order. */
+  readonly pendingByEvent: ReadonlyMap<InventoryEventDraft | InventoryCommittedEvent, InventoryPendingHistoricalAssertion>;
+}
+
 /** Inputs for moving eligible earlier related facts ahead of a later resource conflict. */
 interface BringForwardHistoricalPredecessorsInput {
   /** Mutable replay entry sequence ordered up to the current effective point. */
@@ -831,6 +846,8 @@ interface BringForwardHistoricalPredecessorsInput {
   readonly requiredAnchorEventId?: string;
   /** Original anchor index, before which relevant ordinary ties retain their precedence. */
   readonly ordinaryTieBeforeIndex?: number;
+  /** Restrict equal-time funding seeds to earlier authored priority while retaining required anchors. */
+  readonly callerBoundary?: InventoryHistoricalCallerBoundary;
 }
 
 /** Move earlier related facts and their earlier predecessors ahead of the first later dependency. */
@@ -842,6 +859,7 @@ function bringForwardHistoricalPredecessors({
   anchoredTieAssertions,
   requiredAnchorEventId,
   ordinaryTieBeforeIndex,
+  callerBoundary,
 }: BringForwardHistoricalPredecessorsInput): number {
   /** Events already ordered before the insertion slice satisfy anchor prerequisites immediately. */
   const priorEventIds = new Set<string>();
@@ -867,7 +885,8 @@ function bringForwardHistoricalPredecessors({
     if (!historicalEntryOccurredBy(entry, occurredAt)) continue;
     // Only strictly earlier facts may cross an ordinary tie fixed by the requested anchor.
     if (ordinaryTieBoundary && entry.effectiveOccurredAtEpochMs === occurredAt) continue;
-    if (index === firstLater) continue;
+    // An embedded tie may be required by an earlier caller's own anchor chain.
+    if (index === firstLater && callerBoundary === undefined) continue;
     const keys = historicalEntryDependencyKeys(entry);
     // An ordinary tie after the requested anchor cannot fund the assertion through another fact's anchor chain.
     const ordinaryTieAfterAnchor = anchoredTieAssertions !== undefined &&
@@ -882,6 +901,11 @@ function bringForwardHistoricalPredecessors({
     }
     keysByIndex.set(index, keys);
     eligibleIndexByEventId.set(event.eventId, index);
+    if (callerBoundary !== undefined && !ordinaryTieAfterAnchor && entry.effectiveOccurredAtEpochMs === occurredAt) {
+      const sourcePending = callerBoundary.pendingByEvent.get(event);
+      // Later callers cannot seed funding, but remain available as explicit prerequisites.
+      if (sourcePending === undefined || comparePendingHistoricalAssertion(sourcePending, callerBoundary.pending) >= 0) continue;
+    }
     // Ties after the requested anchor enter only through a selected predecessor's earlier funding.
     const resourceIndexes = ordinaryTieAfterAnchor ? ordinaryTieIndexesByKey : indexesByKey;
     for (const key of keys) {
