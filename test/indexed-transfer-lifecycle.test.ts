@@ -6,6 +6,7 @@ import {
   parseQuantity,
   stockAmount,
 } from "../src/index.js";
+import { inventoryStockPositionMatchesSelector } from "../src/kernel.js";
 import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
 import { createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
@@ -230,5 +231,76 @@ describe("indexed first-class transfer lifecycle", () => {
       materialization.mockRestore();
     }
     expect(await inventory.read.reservationFeasibility()).toEqual(reportBefore);
+  });
+
+  it("keeps disjoint-lot Prepare dependencies inside the local signed pool", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    const selected = loosePosition("P0", { lotId: "lot-a" });
+    await inventory.stock.receiveMany({
+      operationId: "locality-seed", occurredAtEpochMs: time0,
+      lines: [
+        { to: selected, amount: stockAmount("1", "piece") },
+        { to: loosePosition("P0", { lotId: "lot-b" }), amount: stockAmount("1", "piece") },
+        { to: loosePosition("P1", { lotId: "lot-b" }), amount: stockAmount("1", "piece") },
+      ],
+    });
+    const claim = await inventory.reservations.reserve({
+      operationId: "locality-reserve-b", reservationId: "global-lot-b",
+      itemRevisionId: "item-a-v2", selector: inventoryStockSelector("item-a", { lotIds: ["lot-b"] }),
+      requested: parseQuantity("2", "piece"), createdAtEpochMs: time1,
+    });
+    expect(claim.reservation.allocations).toEqual([]);
+    const lotBSelector = inventoryStockSelector("item-a", { lotIds: ["lot-b"] });
+    const claimedStockBefore = await inventory.read.positions(lotBSelector);
+    expect(claimedStockBefore).toHaveLength(2);
+    const remoteRows = claimedStockBefore.filter(row => row.key.placementNodeId === "P1");
+    expect(remoteRows).toHaveLength(1);
+    const placement = await storage.readPlacementSegment();
+    const remoteAncestry = await placement.ancestry("P1");
+    const before = await storage.readSegmentedStockHead();
+    /** Reject attempted remote acquisition; permitted pool reads delegate unchanged. */
+    let remotePoolAttempts = 0;
+    const readPool = storage.readSegmentedStockPool.bind(storage);
+    const pools = vi.spyOn(storage, "readSegmentedStockPool").mockImplementation(input => {
+      /** The matcher sees only actual P1 rows and their captured real ancestry. */
+      const reachesRemote = remoteRows.some(row =>
+        inventoryStockPositionMatchesSelector(row.key, input.selector, () => remoteAncestry));
+      if (reachesRemote) {
+        remotePoolAttempts += 1;
+        throw new Error("Disjoint Prepare requested a remote or revision-global pool: " + JSON.stringify(input.selector));
+      }
+      return readPool(input);
+    });
+    /** Only the ordinary Prepare operation is inside these read traps. */
+    const materialization = vi.spyOn(storage, "readWorld").mockRejectedValue(
+      new Error("Disjoint Prepare requested the whole world.")
+    );
+    try {
+      const prepared = await inventory.transfers.prepare({
+        operationId: "locality-prepare-a", occurredAtEpochMs: time2, transferId: "LOCAL-A-T",
+        transitPlacementNodeId: "TRANSIT", destinationPlacementNodeId: "B",
+        lines: [{ lineId: "selected-a", from: selected, amount: stockAmount("1", "piece") }],
+      });
+      expect(prepared.transfer.status).toBe(InventoryTransferStatus.Prepared);
+      expect(prepared.event.stockEffects).toHaveLength(2);
+      expect(prepared.transfer.lines[0]?.sourcePosition.lotId).toBe("lot-a");
+      expect(remotePoolAttempts).toBe(0);
+      expect(materialization).not.toHaveBeenCalled();
+    } finally {
+      pools.mockRestore();
+      materialization.mockRestore();
+    }
+    const after = await storage.readSegmentedStockHead();
+    expect(after.worldRevision).toBe(before.worldRevision + 1);
+    expect(after.recordSequence).toBe(before.recordSequence + 1);
+    expect(await inventory.read.positions(lotBSelector)).toEqual(claimedStockBefore);
+    expect(await inventory.read.reservation("global-lot-b")).toEqual(claim.reservation);
+    const rows = await inventory.read.positions(inventoryStockSelector("item-a", {
+      placementNodeIds: ["P0"], lotIds: ["lot-a"],
+    }));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.key.transferId).toBe("LOCAL-A-T");
+    expect(rows[0]?.measurements.primary.quantity.amountMinor).toBe(1);
   });
 });

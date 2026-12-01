@@ -265,10 +265,19 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
   const currentClaimIds = new Set<string>();
   /** Each immutable active lifecycle scope contributes dependencies once. */
   const expandedOperations = new Set<string>();
-  /** Complete signed pools waiting for indexed physical reads. */
-  const scopes: InventoryReservationPoolScope[] = [];
-  /** Equivalent declarations share one physical pool read. */
+  /** One narrow competition scope and the complete signed pool backing it. */
+  interface PendingReservationScope extends InventoryReservationPoolScope {
+    /** Stable identity shared by declarations with the same physical backing. */
+    readonly poolIdentity: string;
+    /** Eligible selector to discover, absent when exact positions already seed the frontier. */
+    readonly competitionSelector?: InventoryStockSelector;
+  }
+  /** Distinct competition scopes waiting to inspect their captured backing rows. */
+  const scopes: PendingReservationScope[] = [];
+  /** Repeated declarations need no second competition traversal. */
   const scopeIdentities = new Set<string>();
+  /** Equivalent backing declarations reuse one indexed physical read. */
+  const capturedPools = new Map<string, readonly InventoryScopedStockPosition[]>();
   /** Selected signed stock and policy metadata deduplicated by exact position identity. */
   const rows = new Map<string, InventoryScopedStockPosition>();
   /** Accepted direct-to-root paths, including paths of empty allocated positions. */
@@ -334,17 +343,23 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
     }
     expiry.set(identity, inventoryLotAndPlacementUseBy(lotExpires, placementUseBy));
   }
-  /** Queue the complete signed pools of one broad or allocated claim scope. */
-  async function addScope(selector: InventoryStockSelector, itemRevisionId: string): Promise<void> {
+  /** Retain narrow competition separately from its complete signed backing pool. */
+  async function addScope(selector: InventoryStockSelector, itemRevisionId: string, discoverPositions = true): Promise<void> {
     addCatalogKey({ kind: InventoryCatalogRecordKind.ItemRevision, id: itemRevisionId });
     if (!input.needsStock) return;
     const poolSelector = inventoryRecordedDeficitPoolSelector(selector, itemRevisionId);
-    const identity = inventoryStockSelectorIdentity(poolSelector);
+    const poolIdentity = inventoryStockSelectorIdentity(poolSelector);
+    const competitionSelector = discoverPositions
+      ? normalizeInventoryStockSelector({ ...selector, itemRevisionIds: [itemRevisionId] })
+      : undefined;
+    const identity = JSON.stringify([poolIdentity,
+      competitionSelector === undefined ? null : inventoryStockSelectorIdentity(competitionSelector)]);
     if (scopeIdentities.has(identity)) return;
     scopeIdentities.add(identity);
     for (const nodeId of selector.withinPlacementNodeIds ?? []) await ancestry(nodeId);
     for (const nodeId of selector.placementNodeIds ?? []) await ancestry(nodeId);
-    scopes.push({ selector: poolSelector, itemRevisionId });
+    scopes.push({ selector: poolSelector, itemRevisionId, poolIdentity,
+      ...(competitionSelector === undefined ? {} : { competitionSelector }) });
   }
   /** Exact holds require their full direct signed pool even if their original selector was broad. */
   async function addClaimScope(claim: InventoryReservation): Promise<void> {
@@ -365,7 +380,7 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
             whereabouts: position.whereaboutsId === undefined ? { kind: InventoryOptionalIdentityConstraintKind.Absent } : { kind: InventoryOptionalIdentityConstraintKind.Allowed, valueIds: [position.whereaboutsId] },
             ...(position.whereaboutsState === undefined ? {} : { whereaboutsStates: [position.whereaboutsState] }) }
         : { placementNodeIds: [position.placementNodeId] }),
-    }, position.itemRevisionId);
+    }, position.itemRevisionId, false);
   }
   /** Preserve current terminal rows and operation evidence before historical reconstruction. */
   function retainState(state: InventorySegmentedReservationState): void {
@@ -404,19 +419,34 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
   while (nextScope < scopes.length || frontier.size > 0) {
     while (nextScope < scopes.length) {
       const scope = scopes[nextScope++]!;
-      const pool = await storage.readSegmentedStockPool({ ...scope, reservationAtEpochMs: input.recordedAtEpochMs, physicalOnly: true });
-      for (const row of pool.positions) {
-        const position = row.position;
-        const identity = inventoryStockPositionIdentity(position.key);
-        if (rows.has(identity)) continue;
-        rows.set(identity, row);
-        expiry.set(identity, row.effectiveUseByEpochMs);
-        if (position.key.placementNodeId !== undefined) paths.set(position.key.placementNodeId, row.ancestry);
-        addQuery({ position: position.key, ancestry: row.ancestry });
-        if (position.key.placementNodeId !== undefined && position.key.transferId === undefined && position.measurements.primary.quantity.amountMinor < 0) {
-          addQuery({ position: position.key, ancestry: row.ancestry, deficitPool: true });
+      let poolRows = capturedPools.get(scope.poolIdentity);
+      if (poolRows === undefined) {
+        const pool = await storage.readSegmentedStockPool({ selector: scope.selector, itemRevisionId: scope.itemRevisionId,
+          reservationAtEpochMs: input.recordedAtEpochMs, physicalOnly: true });
+        poolRows = pool.positions;
+        capturedPools.set(scope.poolIdentity, poolRows);
+        for (const row of poolRows) {
+          const position = row.position;
+          const identity = inventoryStockPositionIdentity(position.key);
+          if (rows.has(identity)) continue;
+          rows.set(identity, row);
+          expiry.set(identity, row.effectiveUseByEpochMs);
+          if (position.key.placementNodeId !== undefined) paths.set(position.key.placementNodeId, row.ancestry);
+          // Real negative backing couples claims across otherwise disjoint lots or packages.
+          if (position.key.placementNodeId !== undefined && position.key.transferId === undefined && position.measurements.primary.quantity.amountMinor < 0) {
+            addQuery({ position: position.key, ancestry: row.ancestry, deficitPool: true });
+          }
+          for (const key of inventoryCatalogKeysForStockLines([{ position: position.key, itemRevisionId: position.key.itemRevisionId }])) addCatalogKey(key);
         }
-        for (const key of inventoryCatalogKeysForStockLines([{ position: position.key, itemRevisionId: position.key.itemRevisionId }])) addCatalogKey(key);
+      }
+      if (scope.competitionSelector === undefined) continue;
+      // A newly reached narrow scope must inspect cached rows even when its backing was read earlier.
+      for (const row of poolRows) {
+        const position = row.position;
+        if (position.measurements.primary.quantity.amountMinor > 0 && position.key.placementNodeId !== undefined &&
+            position.key.transferId === undefined && inventoryScopedStockMatches(position.key, scope.competitionSelector, row.ancestry)) {
+          addQuery({ position: position.key, ancestry: row.ancestry });
+        }
       }
     }
     if (frontier.size === 0 || input.activeOperations !== undefined) break;
