@@ -39,7 +39,7 @@ import { InventoryExactAllocationLimitError } from "../src/allocation.js";
 import { applyInventoryRecordedDeficitBurden } from "../src/deficits.js";
 import { createInventoryTransferManyEvent, defineInventoryEvent, planInventoryAllocation } from "../src/kernel.js";
 import { inventoryStockPositionIdentity } from "../src/model.js";
-import { InventoryStockClaimIndex } from "../src/stock-claim-index.js";
+import { InMemoryInventoryReservationIndex } from "../src/reservation-index.js";
 import { projectInventoryEvents } from "../src/projection.js";
 import { InMemoryInventorySegmentedPlacementStore } from "../src/segmented-placement.js";
 import { replayEffectiveStockAge } from "../src/stock-age.js";
@@ -5156,7 +5156,7 @@ describe("indexed stock planning and availability", () => {
 
   it.each([false, true])("replays a Reject-mode exact transfer from the journal under either deficit policy (canonical=%s)", async (canonical) => {
     const storage = createInMemoryInventoryDurableStorage(canonical ? { failpoint: () => undefined } : undefined);
-    const inventory = createTestInventory(storage, undefined, undefined, InventoryDeficitPolicy.Reject);
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage, undefined, undefined, InventoryDeficitPolicy.Reject);
     const from = loosePosition("store", canonical ? { serialId: "reject-replay-serial" } : undefined);
     await inventory.stock.receive({
       operationId: "receive-reject-replay-serial", occurredAtEpochMs: time0,
@@ -6190,8 +6190,13 @@ describe("indexed stock planning and availability", () => {
       })),
     };
     const book = (await storage.readWorld()).reservations;
-    const claimIndex = new InventoryStockClaimIndex({
-      ...book, reservations: { ...book.reservations, [observedClaim.reservationId]: observedClaim },
+    const allocatedOperation = book.operations["wide-allocate"];
+    if (allocatedOperation === undefined) throw new Error("Expected the published allocation lifecycle operation.");
+    const claimIndex = new InMemoryInventoryReservationIndex({
+      ...book, operations: {
+        ...book.operations,
+        [allocatedOperation.operationId]: { ...allocatedOperation, reservationAfter: observedClaim },
+      },
     });
     unrelatedAllocationVisits = 0;
     const indexed = claimIndex.forPool({
@@ -6292,7 +6297,10 @@ describe("indexed stock planning and availability", () => {
     const allocation = current?.allocations[0];
     expect(current?.reservationId).toBe("store");
     expect(allocation).toBeDefined();
-    expect(Object.isFrozen(allocation?.position)).toBe(true);
+    expect(allocation).toEqual({
+      position: { ...loosePosition("store"), itemRevisionId: "item-a-v2" },
+      quantity: parseQuantity("1", "piece"),
+    });
     await inventory.reservations.release({
       operationId: "close-local-hold", reservationId: "store", occurredAtEpochMs: time2,
     });
@@ -6302,7 +6310,12 @@ describe("indexed stock planning and availability", () => {
       reservationId: "store", status: InventoryReservationStatus.Active,
       allocations: [{ position: loosePosition("store"), quantity: parseQuantity("1", "piece") }],
     }]);
-    expect(Object.isFrozen(earlier.reservations[0]?.allocations[0]?.quantity)).toBe(true);
+    // Releasing current authority must preserve the captured and historical claim values.
+    expect(current).toEqual(earlier.reservations[0]);
+    expect(current).toMatchObject({
+      reservationId: "store", status: InventoryReservationStatus.Active,
+      allocations: [{ position: loosePosition("store"), quantity: parseQuantity("1", "piece") }],
+    });
     const emptyRequest = { ...request, selector: inventoryStockSelector("item-a", {
       placementNodeIds: ["empty"], itemRevisionIds: ["item-a-v2"],
     }) };
@@ -6341,7 +6354,7 @@ describe("indexed stock planning and availability", () => {
     expect(storage.readSegmentedStockPool({ ...request, reservationAtEpochMs: time2 }).reservations).toEqual([]);
   });
 
-  it("uses current broad leaders for a pre-epoch claim query after the last change", async () => {
+  it("returns distinct active broad representatives at pre-epoch current and historical cuts", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage, undefined, clockAt(-500));
     await inventory.stock.receive({
@@ -6356,7 +6369,7 @@ describe("indexed stock planning and availability", () => {
     }
     const request = { selector, itemRevisionId: "item-a-v2", exactHoldsOnly: false };
     expect(storage.readSegmentedStockPool({ ...request, reservationAtEpochMs: -500 }).reservations.map(({ reservationId }) => reservationId))
-      .toEqual(["third", "second"]);
+      .toEqual(["first", "second"]);
     expect(storage.readSegmentedStockPool({ ...request, reservationAtEpochMs: -1_500 }).reservations.map(({ reservationId }) => reservationId))
       .toEqual(["first", "second"]);
   });

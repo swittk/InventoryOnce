@@ -2855,3 +2855,13 @@ Source types and 44 transfer/reservation cases pass, including canonical and ref
 Native stock, count and reservation publication now retains compact selected placement definitions, original metadata owners, serial bindings and final parent changes through the existing repair plan. The canonical and native routes share explicit-placement and lifetime owners. Transfer lifecycle rows are frozen from the same pre-event physical evidence and publish atomically with stock. Final-forest placement preparation preserves valid simultaneous changes without transient cycles.
 
 Metadata declarations freeze authored intent before catalogue reads. Shared movement publication accepts a captured native context or its actual canonical world, keeping state-dependent planning under one revision fence. Source types pass; six native publication/repair cases pass and the remaining public carrier fixture still identifies incomplete facade routing.
+
+
+## 2026-12-01 — Share temporal claim evidence with scoped stock pools
+
+Stock-pool reads now share the reservation lifecycle interval index for exact holds and revision-wide broad presence at current and historical cuts. A physical-only request omits unused claims while preserving the captured stock rows. Compact exact payloads live on the existing temporal postings, and the broad diagnostic stops after two distinct active identities. Latest eligible lifecycle selection precedes kind filtering and limits; default full reservation queries retain their existing result contract. The former separate stock-claim history and broad-leader index is removed.
+
+Publication retains the existing readonly lifecycle facts and updates the row and interval postings together. Integrated source and runtime qualification follows the combined native publication changes.
+
+
+The temporal pool intake reuses lifecycle intervals for exact holds and bounded distinct broad representatives, with physical-only reads excluding claim work. Strict source and test typing passed; the affected runtime run passed466 cases and exposed one fixture that used serial failpoint behavior to force canonical execution. That fixture now uses the existing canonical adapter explicitly, preserving its retry and journal assertions as native serial publication is supported. Pool claim assertions compare retained values and historical authority rather than requiring runtime freezing.

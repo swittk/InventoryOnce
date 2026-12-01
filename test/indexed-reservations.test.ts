@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { createInventoryOnce, InventoryAllocationMethod, InventoryDeficitPolicy, InventoryReservationFeasibilityStatus, InventoryReservationStatus, parseQuantity, stockAmount } from "../src/index.js";
-import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
+import { createInMemoryInventoryDurableStorage, InventoryReservationQuerySelection,
+  inventoryReservationExactEvidencePostings, inventoryReservationExactEvidenceForPool } from "../src/storage-api.js";
+import { InMemoryInventoryReservationIndex } from "../src/reservation-index.js";
 import { canonicalForwardingStorage, createTabletCatalog, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 describe("indexed ordinary reservation lifecycle", () => {
@@ -59,4 +61,126 @@ describe("indexed ordinary reservation lifecycle", () => {
     expect(availability.revisions[0]?.physicalOnHand.primary.quantity).toEqual(parseQuantity("2", "piece"));
     expect(availability.reservationFeasibility).toEqual(report);
   });
+  it("reads the same physical cut without resolving discarded claim evidence", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({ catalog: createTabletCatalog(), storage,
+      clock: { nowEpochMs: () => time2 }, deficitPolicy: InventoryDeficitPolicy.Record });
+    await inventory.stock.receive({ operationId: "physical-stock", occurredAtEpochMs: time0,
+      to: loosePosition("a"), amount: stockAmount("10", "piece") });
+    await inventory.reservations.reserve({ operationId: "physical-exact", reservationId: "exact", itemRevisionId: "item-a-v2",
+      selector: { itemId: "item-a" }, requested: parseQuantity("1", "piece"), createdAtEpochMs: time1 });
+    await inventory.reservations.allocateByPolicy({ operationId: "physical-allocate", reservationId: "exact",
+      method: InventoryAllocationMethod.Fifo, occurredAtEpochMs: time1 });
+    await inventory.reservations.reserve({ operationId: "physical-broad", reservationId: "broad", itemRevisionId: "item-a-v2",
+      selector: { itemId: "item-a" }, requested: parseQuantity("1", "piece"), createdAtEpochMs: time1 });
+    const request = { selector: { itemId: "item-a", placementNodeIds: ["a"] }, itemRevisionId: "item-a-v2", reservationAtEpochMs: time1 };
+    const before = storage.readSegmentedStockPool(request);
+    const head = await storage.readSegmentedStockHead();
+    expect(before.reservations.map(({ reservationId }) => reservationId)).toEqual(["broad", "exact"]);
+    const claimRead = vi.spyOn(InMemoryInventoryReservationIndex.prototype, "forPool").mockImplementation(() => {
+      throw new Error("physical-only pool queried claim evidence");
+    });
+    const readPool = vi.spyOn(storage, "readSegmentedStockPool");
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("physical-only pool materialized world"));
+    try {
+      expect(storage.readSegmentedStockPool({ ...request, physicalOnly: true }))
+        .toEqual({ positions: before.positions, reservations: [] });
+      expect(await storage.readSegmentedStockHead()).toEqual(head);
+      readPool.mockClear();
+      await inventory.reservations.reserve({ operationId: "physical-new", reservationId: "new", itemRevisionId: "item-a-v2",
+        selector: { itemId: "item-a" }, requested: parseQuantity("1", "piece"), createdAtEpochMs: time2 });
+      expect(readPool.mock.calls.length).toBeGreaterThan(0);
+      expect(readPool.mock.calls.every(([input]) => input.physicalOnly === true)).toBe(true);
+      expect(claimRead).not.toHaveBeenCalled();
+      expect(world).not.toHaveBeenCalled();
+    } finally {
+      world.mockRestore();
+      readPool.mockRestore();
+      claimRead.mockRestore();
+    }
+  });
+
+  it("selects latest exact holds and two distinct active broad identities at every lifecycle cut", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    let now = time0;
+    const inventory = createInventoryOnce({ catalog: createTabletCatalog(), storage,
+      clock: { nowEpochMs: () => now }, deficitPolicy: InventoryDeficitPolicy.Record });
+    await inventory.stock.receiveMany({ operationId: "temporal-stock", occurredAtEpochMs: time0, lines: [
+      { to: loosePosition("a"), amount: stockAmount("20", "piece") },
+      { to: loosePosition("b"), amount: stockAmount("20", "piece") },
+    ] });
+    await inventory.stock.receive({ operationId: "other-revision-stock", occurredAtEpochMs: time0,
+      to: loosePosition("a"), itemRevisionId: "item-a-v1", amount: stockAmount("20", "piece") });
+    /** Publish real broad claims, with the clock following each occurrence. */
+    const reserve = async (reservationId: string, createdAtEpochMs: number, placementNodeId?: string, expiresAtEpochMs?: number) => {
+      now = createdAtEpochMs;
+      return inventory.reservations.reserve({ operationId: `reserve-${reservationId}`, reservationId, itemRevisionId: "item-a-v2",
+        selector: { itemId: "item-a", ...(placementNodeId === undefined ? {} : { placementNodeIds: [placementNodeId] }) },
+        requested: parseQuantity("1", "piece"), createdAtEpochMs,
+        ...(expiresAtEpochMs === undefined ? {} : { expiresAtEpochMs }) });
+    };
+    now = time1;
+    await inventory.reservations.reserve({ operationId: "reserve-other-revision", reservationId: "other-revision", itemRevisionId: "item-a-v1",
+      selector: { itemId: "item-a", itemRevisionIds: ["item-a-v1"] }, requested: parseQuantity("1", "piece"), createdAtEpochMs: time1 });
+    await reserve("a", time1);
+    await inventory.reservations.refine({ operationId: "refine-a-once", reservationId: "a",
+      selector: { itemId: "item-a", placementNodeIds: ["a", "b"] }, occurredAtEpochMs: time1 });
+    await inventory.reservations.refine({ operationId: "refine-a-twice", reservationId: "a",
+      selector: { itemId: "item-a", placementNodeIds: ["a"] }, occurredAtEpochMs: time1 });
+    await reserve("b", time1);
+    now = time1 + 1;
+    await inventory.reservations.allocateByPolicy({ operationId: "allocate-a", reservationId: "a",
+      method: InventoryAllocationMethod.Fifo, occurredAtEpochMs: now });
+    await inventory.reservations.refine({ operationId: "refine-b", reservationId: "b",
+      selector: { itemId: "item-a", placementNodeIds: ["b"] }, occurredAtEpochMs: now });
+    await reserve("c", time1 + 2, "b", time1 + 4);
+    await reserve("e", time1 + 2, "b");
+    now = time1 + 3;
+    await inventory.reservations.release({ operationId: "release-a", reservationId: "a", occurredAtEpochMs: now });
+    await inventory.reservations.release({ operationId: "release-b", reservationId: "b", occurredAtEpochMs: now });
+    now = time1 + 4;
+    await inventory.reservations.expire({ operationId: "expire-c", reservationId: "c", occurredAtEpochMs: now });
+    await reserve("d", time1 + 5, "b");
+    /** Read the bounded diagnostic after all later lifecycle changes are already published. */
+    const broadAt = (atEpochMs: number) => storage.querySegmentedReservations({
+      selection: InventoryReservationQuerySelection.BroadRepresentatives, itemRevisionId: "item-a-v2", atEpochMs,
+    }).operations;
+    expect(broadAt(time1).map(({ operationId }) => operationId)).toEqual(["refine-a-twice", "reserve-b"]);
+    expect(broadAt(time1 + 1).map(({ reservationId }) => reservationId)).toEqual(["b"]);
+    const representatives = broadAt(time1 + 2);
+    expect(representatives).toHaveLength(2);
+    expect(new Set(representatives.map(({ reservationId }) => reservationId)).size).toBe(2);
+    expect(representatives.every(({ reservationAfter }) => reservationAfter.allocations.length === 0)).toBe(true);
+    expect(representatives.map(({ reservationId }) => reservationId)).toEqual(
+      representatives.map(({ reservationId }) => reservationId).sort());
+    expect(broadAt(time1 + 2)).toEqual(representatives);
+    expect(broadAt(time1 + 3).map(({ reservationId }) => reservationId)).toEqual(["c", "e"]);
+    expect(broadAt(time1 + 4).map(({ reservationId }) => reservationId)).toEqual(["e"]);
+    expect(broadAt(time1 + 5).map(({ reservationId }) => reservationId)).toEqual(["d", "e"]);
+    const position = { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "a" };
+    const exact = storage.querySegmentedReservations({ selection: InventoryReservationQuerySelection.ExactAllocations,
+      positions: [{ position, ancestry: ["a"] }, { position, ancestry: ["a"] }], atEpochMs: time1 + 2 });
+    expect(exact.operations.map(({ operationId }) => operationId)).toEqual(["allocate-a"]);
+    const ordinary = storage.querySegmentedReservations({ itemRevisionId: "item-a-v2", atEpochMs: time1 + 2 });
+    expect(ordinary.operations.map(({ reservationId }) => reservationId)).toEqual(["a", "b", "c", "e"]);
+    expect(storage.querySegmentedReservations({ selection: InventoryReservationQuerySelection.Matching,
+      itemRevisionId: "item-a-v2", atEpochMs: time1 + 2 })).toEqual(ordinary);
+    const matching = storage.querySegmentedReservations({ positions: [{ position, ancestry: ["a"] }], atEpochMs: time1 + 2 });
+    expect(matching.operations.map(({ reservationId }) => reservationId)).toEqual(["a"]);
+    const operation = exact.operations[0]!;
+    const postings = inventoryReservationExactEvidencePostings(operation);
+    expect(postings).toHaveLength(1);
+    const evidence = postings[0]!.evidence;
+    const compact = inventoryReservationExactEvidenceForPool({ evidence: [evidence, evidence], positions: [position],
+      itemRevisionId: "item-a-v2", atEpochMs: time1 + 2 });
+    expect(compact).toHaveLength(1);
+    expect(compact[0]?.allocations).toEqual(operation.reservationAfter.allocations);
+    expect(inventoryReservationExactEvidenceForPool({ evidence: [evidence], positions: [{ ...position, placementNodeId: "b" }],
+      itemRevisionId: "item-a-v2", atEpochMs: time1 + 2 })).toEqual([]);
+    const pool = storage.readSegmentedStockPool({ selector: { itemId: "item-a", placementNodeIds: ["a"] },
+      itemRevisionId: "item-a-v2", reservationAtEpochMs: time1 + 2 });
+    expect(pool.reservations.filter(({ allocations }) => allocations.length > 0)).toEqual(compact);
+    expect(pool.reservations.filter(({ allocations }) => allocations.length === 0)).toHaveLength(2);
+  });
+
 });

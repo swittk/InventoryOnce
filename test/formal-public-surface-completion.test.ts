@@ -32,6 +32,7 @@ import {
   createInventoryMarkMissingEvent,
   createInventoryScrapEvent,
   allocateInventoryReservation,
+  emptyInventoryReservationBook,
   completeInventoryCount,
   createInventoryCompositionOpenEvent,
   createInventoryCorrectionEvent,
@@ -134,11 +135,57 @@ describe("remaining public implementation surfaces", () => {
       })
     );
 
+    // Exercise allocation with real physical stock and a typed retained claim.
+    const allocationCatalog = createTabletCatalog();
+    const allocationReceipt = createInventoryReceiptEvent({
+      catalog: allocationCatalog,
+      operationId: "surface-allocation-stock",
+      occurredAtEpochMs: time0,
+      to: loosePosition("store"),
+      amount: stockAmount("2", "piece"),
+    });
+    const allocationProjection = projectInventoryEvents({
+      catalog: allocationCatalog,
+      deficitPolicy: InventoryDeficitPolicy.Reject,
+      events: [commitInventoryEvent(allocationReceipt, time0, 1)],
+    });
+    const allocationEffect = allocationReceipt.stockEffects[0];
+    if (allocationEffect === undefined) throw new Error("Receipt fixture lost its stock effect.");
+    const allocationReservationId = "surface-allocation-claim";
+    const createdAllocationClaim = createInventoryReservation({
+      catalog: allocationCatalog,
+      projection: allocationProjection,
+      book: emptyInventoryReservationBook(),
+      nowEpochMs: time1,
+      reservation: {
+        operationId: "surface-allocation-reserve",
+        reservationId: allocationReservationId,
+        itemRevisionId: allocationEffect.position.itemRevisionId,
+        selector: { itemId: allocationEffect.position.itemId, placementNodeIds: ["store"] },
+        requested: parseQuantity("1", "piece"),
+        createdAtEpochMs: time1,
+      },
+    });
+    const allocationInput = {
+      catalog: allocationCatalog,
+      projection: allocationProjection,
+      book: createdAllocationClaim.book,
+      operationId: "surface-allocation-bind",
+      reservationId: allocationReservationId,
+      occurredAtEpochMs: time2,
+      allocations: [{ position: allocationEffect.position, quantity: parseQuantity("1", "piece") }],
+    };
+    const allocatedClaim = allocateInventoryReservation(allocationInput);
+    expect(allocatedClaim.replayed).toBe(false);
+    expect(allocatedClaim.reservation.allocations).toEqual(allocationInput.allocations);
+    expect(allocatedClaim.book.operations[allocationInput.operationId]?.reservationId)
+      .toBe(allocationReservationId);
+    expect(createdAllocationClaim.reservation.allocations).toEqual([]);
+    expect(allocateInventoryReservation({ ...allocationInput, book: allocatedClaim.book }))
+      .toEqual({ ...allocatedClaim, replayed: true });
+
     // `as never` deliberately bypasses typed inputs to exercise runtime validators; this applies to the malformed-input blocks below.
     expectMalformedInputRejected(() => abandonInventoryCount({} as never));
-    expectMalformedInputRejected(() =>
-      allocateInventoryReservation({} as never)
-    );
     expectMalformedInputRejected(() => completeInventoryCount({} as never));
     expectMalformedInputRejected(() =>
       createInventoryCompositionOpenEvent({} as never)
@@ -155,7 +202,6 @@ describe("remaining public implementation surfaces", () => {
     expectMalformedInputRejected(() =>
       createInventoryPlacementEvent({} as never)
     );
-    expectMalformedInputRejected(() => createInventoryReservation({} as never));
     expectMalformedInputRejected(() =>
       createInventoryScrapManyEvent({} as never)
     );

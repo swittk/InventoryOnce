@@ -404,7 +404,7 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
   while (nextScope < scopes.length || frontier.size > 0) {
     while (nextScope < scopes.length) {
       const scope = scopes[nextScope++]!;
-      const pool = await storage.readSegmentedStockPool({ ...scope, reservationAtEpochMs: input.recordedAtEpochMs, exactHoldsOnly: true });
+      const pool = await storage.readSegmentedStockPool({ ...scope, reservationAtEpochMs: input.recordedAtEpochMs, physicalOnly: true });
       for (const row of pool.positions) {
         const position = row.position;
         const identity = inventoryStockPositionIdentity(position.key);

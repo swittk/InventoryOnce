@@ -35,17 +35,49 @@ export interface InventoryReservationPositionQuery {
   readonly deficitPool?: boolean;
 }
 
-/** One indexed active-claim query at a lifecycle occurrence cut. */
-export interface QueryInventorySegmentedReservationsInput {
-  /** Requested lifecycle occurrence time, reconstructed by latest eligible lifecycle sequence. */
-  readonly atEpochMs: number;
-  /** Restrict an explicit report to one exact retained item revision. */
-  readonly itemRevisionId?: string;
-  /** Union of selected position dependencies; an empty array selects no claims, omission explicitly selects all active claims. */
-  readonly positions?: readonly InventoryReservationPositionQuery[];
+/** Selected evidence recipe on the existing reservation lifecycle index. */
+export enum InventoryReservationQuerySelection {
+  /** Existing complete active-claim query, optionally restricted by matching positions or revision. */
+  Matching = "matching",
+  /** Exact holds on the supplied position identities, without broad or deficit-pool expansion. */
+  ExactAllocations = "exact-allocations",
+  /** At most two distinct active broad identities in one revision, for excluding one own claim. */
+  BroadRepresentatives = "broad-representatives",
 }
 
-/** Complete selected active-claim result, without unrelated stock or journal materialization. */
+/** Shared occurrence cut and optional revision restriction for claim evidence. */
+interface InventoryReservationQueryCut {
+  /** Requested lifecycle occurrence time, reconstructed by latest eligible lifecycle sequence. */
+  readonly atEpochMs: number;
+  /** Restrict the result to one exact retained item revision when supplied. */
+  readonly itemRevisionId?: string;
+}
+
+/** One indexed active-claim query; omitted selection preserves the complete matching result. */
+export type QueryInventorySegmentedReservationsInput = InventoryReservationQueryCut & (
+  | {
+    /** Complete matching query; this is the default when selection is omitted. */
+    readonly selection?: InventoryReservationQuerySelection.Matching;
+    /** Union of selected dependencies; an empty array selects no claims, omission selects all active claims. */
+    readonly positions?: readonly InventoryReservationPositionQuery[];
+  }
+  | {
+    /** Select only exact allocations on the supplied position identities. */
+    readonly selection: InventoryReservationQuerySelection.ExactAllocations;
+    /** Exact position identities; ancestry and deficitPool do not broaden this evidence recipe. */
+    readonly positions: readonly InventoryReservationPositionQuery[];
+  }
+  | {
+    /** Select any two deterministic distinct active broad identities, not a paginated claim list. */
+    readonly selection: InventoryReservationQuerySelection.BroadRepresentatives;
+    /** Broad presence is revision-wide, regardless of overlap with a selected physical pool. */
+    readonly itemRevisionId: string;
+    /** This diagnostic never narrows broad claims to matching positions. */
+    readonly positions?: never;
+  }
+);
+
+/** Selected active-claim evidence, complete except for the explicitly bounded broad diagnostic. */
 export interface InventorySegmentedReservationQueryResult {
   /** Latest eligible operations in increasing reservation identity order, one per claim. */
   readonly operations: readonly InventoryReservationOperation[];
@@ -95,7 +127,12 @@ export interface InventorySegmentedReservationStorageCapability extends Inventor
    * Read active rows at the requested lifecycle cut through current/history claim indexes.
    * A position query returns only exact holds or broad selectors matching a selected position.
    * Without positions the caller explicitly requests every active claim, optionally by revision.
-   * Historical reconstruction uses the latest eligible lifecycle sequence for each claim.
+   * ExactAllocations returns only claims holding a supplied exact position, without broad selectors.
+   * BroadRepresentatives returns at most two distinct active broad identities for the one revision.
+   * Close each previous interval at the next lifecycle change or expiry before filtering by kind:
+   * [change, next-change/expiry) establishes the latest eligible lifecycle, including equal-time changes.
+   * Only then apply the core residual matcher and count distinct identities toward the broad bound.
+   * Sort returned operations by reservationId; the broad diagnostic is not public pagination.
    * Never load unrelated stock, catalogue definitions or physical journal history.
    */
   querySegmentedReservations(input: QueryInventorySegmentedReservationsInput): InventorySegmentedResult<InventorySegmentedReservationQueryResult>;

@@ -18,7 +18,6 @@ import type { ReadInventorySegmentedLotDefinitionInput } from "./scoped-composit
 import type { CommitInventorySegmentedCatalogOperationInput, InventoryCatalogPublicationResult } from "./scoped-catalog.js";
 import { resumeInventoryDurableOperation } from "./coordinator.js";
 import type { CommitInventoryCountOperationResult, CommitInventorySegmentedCountOperationInput, InventorySegmentedCountState, ReadInventorySegmentedCountStateInput } from "./scoped-counts.js";
-import { InventoryStockClaimIndex } from "./stock-claim-index.js";
 import { stampInventoryOperationReplay } from "./operation-replay.js";
 import { inventoryStockPoolRowReader, type InventoryScopedStockPool, type InventoryScopedStockPosition } from "./stock-scope.js";
 import { assertInventoryStockPlacementAcceptsStock } from "./placement-contents.js";
@@ -631,7 +630,9 @@ export interface ReadInventorySegmentedStockPoolInput {
   readonly selector: InventoryStockSelector;
   /** Exact retained item revision addressed by the pool selector. */
   readonly itemRevisionId: string;
-  /** Set for physical availability, which needs holds only on the returned positions. */
+  /** Return the same captured physical rows with no claim evidence; omitted or false retains claims. */
+  readonly physicalOnly?: boolean;
+  /** Set for physical availability, which needs holds only on the returned positions; ignored for physicalOnly. */
   readonly exactHoldsOnly?: boolean;
   /** Authority time at which claim evidence is resolved. */
   readonly reservationAtEpochMs: number;
@@ -673,7 +674,8 @@ export interface InventorySegmentedStockPlanningCapability
   readSegmentedStockHead(): InventorySegmentedResult<InventorySegmentedStockHead>;
   /**
    * Read signed rows matching the pool selector and their claim, ancestry, age and expiry evidence.
-   * Include all exact holds on these rows and enough broad evidence to exclude one own claim.
+   * Include all exact holds on these rows and enough active broad evidence to exclude one own claim.
+   * physicalOnly suppresses claim reads and returns an empty reservations list at the same stock cut.
    */
   readSegmentedStockPool(input: ReadInventorySegmentedStockPoolInput): InventorySegmentedResult<InventoryScopedStockPool>;
   /** Read exact source rows, direct children and destination ancestry under the same fence. */
@@ -782,8 +784,6 @@ export class InMemoryInventoryDurableStorage
     string,
     InventoryMigrationManifest
   >();
-  /** Current exact claim postings and revision-local lifecycle lookup for policy reads. */
-  private stockClaims: InventoryStockClaimIndex;
   /** Published full claim rows with indexed current/historical occurrence intervals. */
   private reservationIndex: InMemoryInventoryReservationIndex;
   /** Current claim rows addressed directly for lifecycle planning and exact retry results. */
@@ -872,7 +872,6 @@ export class InMemoryInventoryDurableStorage
     this.eventJournal = createInMemoryInventorySegmentedEventJournal({
       events: Object.values(this.world.projection.events),
     });
-    this.stockClaims = new InventoryStockClaimIndex(this.world.reservations);
     this.reservationIndex = new InMemoryInventoryReservationIndex(this.world.reservations);
     this.refreshReservationRows(this.world);
     this.refreshOpenCountScopes(this.world);
@@ -1056,7 +1055,7 @@ export class InMemoryInventoryDurableStorage
     }
     return {
       positions: rows,
-      reservations: this.stockClaims.forPool({
+      reservations: input.physicalOnly ? [] : this.reservationIndex.forPool({
         revisionId: input.itemRevisionId,
         positions,
         atEpochMs: input.reservationAtEpochMs,
@@ -1775,7 +1774,6 @@ export class InMemoryInventoryDurableStorage
         revision: publishedWorld.revision,
       });
       this.placementReader = inventoryReadonlyPlacementReader(this.placementSegment);
-      this.stockClaims = new InventoryStockClaimIndex(publishedWorld.reservations);
       this.reservationIndex = new InMemoryInventoryReservationIndex(publishedWorld.reservations);
       this.refreshReservationRows(publishedWorld);
       this.refreshOpenCountScopes(publishedWorld);
@@ -2831,11 +2829,10 @@ export class InMemoryInventoryDurableStorage
 
   /** Publish touched claim indexes together without enumerating unrelated reservations. */
   private publishReservationIndexDelta(delta: InventoryReservationBookDelta): void {
-    const previous = this.reservationRows.get(delta.reservation.reservationId);
-    this.stockClaims.publish(delta.operation, previous);
-    this.reservationIndex.publish(delta.operation);
-    this.reservationRows.set(delta.reservation.reservationId, delta.reservation);
-    this.reservationOperations.set(delta.operation.operationId, delta.operation);
+    const operation = delta.operation;
+    this.reservationIndex.publish(operation);
+    this.reservationRows.set(operation.reservationId, operation.reservationAfter);
+    this.reservationOperations.set(operation.operationId, operation);
   }
 
   /** Index open counts on initialization and whole-world migration. */

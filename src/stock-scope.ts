@@ -37,12 +37,37 @@ export interface InventoryScopedReservationEvidence extends Pick<InventoryReserv
   readonly allocations: readonly InventoryReservationAllocation[];
 }
 
+/** Retain lifecycle evidence and selected exact holds; an empty exact trim is never a broad claim. */
+export function inventoryScopedReservationEvidence(
+  reservation: InventoryReservation,
+  allocations: readonly InventoryReservationAllocation[],
+): InventoryScopedReservationEvidence | undefined {
+  if (reservation.allocations.length === 0) return reservation;
+  if (allocations.length === 0) return undefined;
+  return {
+    /** Stable claim identity whose lifecycle owns these selected holds. */
+    reservationId: reservation.reservationId,
+    /** Frozen item revision shared by the retained allocations. */
+    itemRevisionId: reservation.itemRevisionId,
+    /** Retained lifecycle status at the requested cut. */
+    status: reservation.status,
+    /** Original claim occurrence time. */
+    createdAtEpochMs: reservation.createdAtEpochMs,
+    /** Latest lifecycle occurrence included in this evidence. */
+    lastChangedAtEpochMs: reservation.lastChangedAtEpochMs,
+    ...(reservation.expiresAtEpochMs === undefined ? {} : { expiresAtEpochMs: reservation.expiresAtEpochMs }),
+    ...(reservation.statusAtEpochMs === undefined ? {} : { statusAtEpochMs: reservation.statusAtEpochMs }),
+    /** Only selected nonempty exact holds, preserving their immutable retained values. */
+    allocations,
+  };
+}
+
 /** Signed stock and claim evidence for one selected revision's physical pools. */
 export interface InventoryScopedStockPool {
   /** Exact rows in deterministic position-identity order. */
   readonly positions: readonly InventoryScopedStockPosition[];
-  /** Exact holds and broad claim evidence. Current indexed reads keep up to two broad representatives
-   * per revision to detect another claim. Check each claim's activity at the requested time. */
+  /** Exact holds and up to two distinct active broad representatives per revision at the requested time.
+   * Physical-only reads return no claim evidence. */
   readonly reservations: readonly InventoryScopedReservationEvidence[];
 }
 
