@@ -517,13 +517,18 @@ export async function readInventoryScopedGlobalAvailability(input: ReadInventory
   const { storage } = input;
   const selector = normalizeInventoryStockSelector(input.selector);
   if (inventoryStorageSupportsSegmentedReservations(storage) && inventoryStorageSupportsSegmentedMetadata(storage)) {
+    /** Only a genuinely unsupported selective query permits canonical acquisition. */
+    let selectiveQueryUnsupported = false;
     for (let attempt = 0; attempt < 8; attempt += 1) {
       const context = await prepareInventoryScopedCatalog({ storage, keys: inventoryCatalogKeysForSelector(selector), ...(input.catalog === undefined ? {} : { configuredCatalog: input.catalog }) });
       const atEpochMs = input.atEpochMs ?? input.clock.nowEpochMs();
       try {
         const selectedPositions = selector.itemRevisionIds === undefined ? await (await storage.readPositionSegment()).queryPositions(selector) : [];
         // An adapter without the requested selective position query uses its real canonical context.
-        if (selectedPositions === undefined) break;
+        if (selectedPositions === undefined) {
+          selectiveQueryUnsupported = true;
+          break;
+        }
         await context.catalogForKeys(inventoryCatalogKeysForStockLines(selectedPositions.map(/** Include retained revisions actually present in the selected physical rows. */ (position) => ({ position: position.key, itemRevisionId: position.key.itemRevisionId }))));
         const revisionIds = inventoryAvailabilityRevisionIds(context.catalog, selector, selectedPositions.map(/** Revisions present in exact current selected stock. */ (position) => position.key.itemRevisionId));
         const active = await storage.querySegmentedReservations({ atEpochMs });
@@ -551,6 +556,9 @@ export async function readInventoryScopedGlobalAvailability(input: ReadInventory
         if (error instanceof InventoryCatalogRevisionConflictError || !sameReservationHead(context.head, await storage.readSegmentedStockHead())) continue;
         throw error;
       }
+    }
+    if (!selectiveQueryUnsupported) {
+      throw new Error("Inventory availability could not read one current publication fence.");
     }
   }
   const world = await storage.readWorld();

@@ -11415,6 +11415,7 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
       storage,
       /** Discover only cohorts passing the same current item/state/time filters used for the final result. */
       currentPositions: (state) => findInventoryWhereaboutsPositions(state, input),
+      ...(input.lastPlacementNodeIds === undefined ? {} : { lastPlacementNodeIds: input.lastPlacementNodeIds }),
       ...(input.whereaboutsIds === undefined ? {} : { whereaboutsIds: input.whereaboutsIds }),
       ...(input.itemIds === undefined ? {} : { itemIds: input.itemIds }),
       /** Keep current item/state/time filters with the existing semantic owner. */

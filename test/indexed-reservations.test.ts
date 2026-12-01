@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { createInventoryOnce, InventoryAllocationMethod, InventoryDeficitPolicy, InventoryReservationFeasibilityStatus, InventoryReservationStatus, parseQuantity, stockAmount } from "../src/index.js";
 import { createInMemoryInventoryDurableStorage, InventoryReservationQuerySelection,
-  inventoryReservationExactEvidencePostings, inventoryReservationExactEvidenceForPool } from "../src/storage-api.js";
+  inventoryReservationExactEvidencePostings, inventoryReservationExactEvidenceForPool,
+  type InventorySegmentedStockPlanningCapability } from "../src/storage-api.js";
 import { InMemoryInventoryReservationIndex } from "../src/reservation-index.js";
 import { canonicalForwardingStorage, createTabletCatalog, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
@@ -36,6 +37,39 @@ describe("indexed ordinary reservation lifecycle", () => {
     const availability = await inventory.read.availability({ itemId: "item-a", placementNodeIds: ["a"] });
     expect(availability.revisions[0]?.physicalOnHand.primary.quantity).toEqual(parseQuantity("3", "piece"));
     expect(availability.reservationFeasibility.status).toBe(InventoryReservationFeasibilityStatus.Feasible);
+  });
+
+  it("reports native availability contention without materializing a world", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({ catalog: createTabletCatalog(), storage,
+      clock: { nowEpochMs: () => time3 }, deficitPolicy: InventoryDeficitPolicy.Record });
+    await inventory.stock.receive({ operationId: "availability-initial", occurredAtEpochMs: time0,
+      to: loosePosition("selected"), amount: stockAmount("10", "piece") });
+    const selector = { itemId: "item-a", itemRevisionIds: ["item-a-v2"], placementNodeIds: ["selected"] };
+    /** The protocol permits asynchronous reads, so each captured pool can race a real publication. */
+    const poolReader: InventorySegmentedStockPlanningCapability = storage;
+    const originalRead = storage.readSegmentedStockPool.bind(storage);
+    let publications = 0;
+    const pool = vi.spyOn(poolReader, "readSegmentedStockPool").mockImplementation(async (input) => {
+      const selected = originalRead(input);
+      publications += 1;
+      await inventory.stock.receive({ operationId: "availability-race-" + publications, occurredAtEpochMs: time1,
+        to: loosePosition("unrelated"), amount: stockAmount("1", "piece") });
+      return selected;
+    });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Availability materialized the whole world."));
+    try {
+      await expect(inventory.read.availability(selector, time2))
+        .rejects.toThrow("Inventory availability could not read one current publication fence.");
+      expect(publications).toBe(8);
+      expect(world).not.toHaveBeenCalled();
+    } finally {
+      pool.mockRestore();
+      world.mockRestore();
+    }
+    const stable = await inventory.read.availability(selector, time2);
+    expect(stable.revisions[0]?.physicalOnHand.primary.quantity).toEqual(parseQuantity("10", "piece"));
+    expect(stable.reservationFeasibility.status).toBe(InventoryReservationFeasibilityStatus.Feasible);
   });
 
   it.each([false, true])("admits a disjoint claim while reporting the existing shortage (canonical=%s)", async (canonical) => {
