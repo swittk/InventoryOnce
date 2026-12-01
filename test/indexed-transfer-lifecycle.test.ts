@@ -1,0 +1,234 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  InventoryEventKind,
+  InventoryTransferStatus,
+  inventoryStockSelector,
+  parseQuantity,
+  stockAmount,
+} from "../src/index.js";
+import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
+import { createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
+
+describe("indexed first-class transfer lifecycle", () => {
+  it("publishes prepare, dispatch and receive with exact partitions and replay", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    const source = loosePosition("A", { ownerId: "clinic", custodianId: "source-custodian" });
+    await inventory.stock.receive({
+      operationId: "native-transfer-seed", occurredAtEpochMs: time0,
+      to: source, amount: stockAmount("10", "piece"),
+    });
+    const before = await storage.readSegmentedStockHead();
+    const prepare = {
+      operationId: "native-transfer-prepare", occurredAtEpochMs: time1, transferId: "NATIVE-T",
+      transitPlacementNodeId: "TRANSIT", destinationPlacementNodeId: "B",
+      destinationCustodianId: "destination-custodian",
+      lines: [{ lineId: "stock", from: source, amount: stockAmount("6", "piece") }],
+    };
+    const receive = {
+      operationId: "native-transfer-receive", occurredAtEpochMs: time3, transferId: "NATIVE-T",
+    };
+    /** Public selected reads remain under the same no-materialization trap as lifecycle mutation. */
+    const at = (placementNodeId: string) =>
+      inventory.read.positions(inventoryStockSelector("item-a", { placementNodeIds: [placementNodeId] }));
+    /** Setup has already established the published catalogue before the native-path assertion. */
+    const materialization = vi.spyOn(storage, "readWorld").mockRejectedValue(
+      new Error("Ordinary transfer lifecycle requested the whole world.")
+    );
+    try {
+      const prepared = await inventory.transfers.prepare(prepare);
+      expect(prepared.transfer.status).toBe(InventoryTransferStatus.Prepared);
+      expect(prepared.event.kind).toBe(InventoryEventKind.Reclassification);
+      expect(prepared.event.transferLifecycle?.action).toBe("prepare");
+      expect(prepared.event.stockEffects).toHaveLength(2);
+      const sourceRows = await at("A");
+      expect(sourceRows).toHaveLength(2);
+      expect(sourceRows.find(row => row.key.transferId === undefined)?.measurements.primary.quantity.amountMinor).toBe(4);
+      expect(sourceRows.find(row => row.key.transferId === "NATIVE-T")).toMatchObject({
+        key: { ownerId: "clinic", custodianId: "source-custodian" },
+        measurements: { primary: { quantity: { amountMinor: 6 } } },
+      });
+      const afterPrepare = await storage.readSegmentedStockHead();
+      expect(afterPrepare.worldRevision).toBe(before.worldRevision + 1);
+      const replayedPrepare = await inventory.transfers.prepare(prepare);
+      expect(replayedPrepare.replayed).toBe(true);
+      expect(replayedPrepare.receipt).toEqual(prepared.receipt);
+      expect(replayedPrepare.event).toEqual(prepared.event);
+      expect(await storage.readSegmentedStockHead()).toEqual(afterPrepare);
+
+      const dispatched = await inventory.transfers.dispatch({
+        operationId: "native-transfer-dispatch", occurredAtEpochMs: time2,
+        transferId: "NATIVE-T", carrierCustodianId: "carrier",
+      });
+      expect(dispatched.transfer.status).toBe(InventoryTransferStatus.InTransit);
+      expect(dispatched.event.kind).toBe(InventoryEventKind.Transfer);
+      expect(dispatched.event.stockEffects).toHaveLength(2);
+      expect(await inventory.transfers.find({ transferId: "NATIVE-T" })).toEqual(dispatched.transfer);
+      const transitRows = await at("TRANSIT");
+      expect(transitRows).toHaveLength(1);
+      expect(transitRows[0]).toMatchObject({
+        key: { transferId: "NATIVE-T", ownerId: "clinic", custodianId: "carrier" },
+        measurements: { primary: { quantity: { amountMinor: 6 } } },
+      });
+      expect((await storage.readSegmentedStockHead()).worldRevision).toBe(before.worldRevision + 2);
+
+      const received = await inventory.transfers.receive(receive);
+      expect(received.transfer.status).toBe(InventoryTransferStatus.Received);
+      expect(received.transfer.lines[0]?.receivedMeasurements.primary.quantity.amountMinor).toBe(6);
+      expect(received.event.transferLifecycle?.action).toBe("receive");
+      expect(received.event.stockEffects).toHaveLength(2);
+      expect(await inventory.transfers.find({ transferId: "NATIVE-T" })).toEqual(received.transfer);
+      expect(await at("TRANSIT")).toEqual([]);
+      const destination = await at("B");
+      expect(destination).toHaveLength(1);
+      expect(destination[0]).toMatchObject({
+        key: { ownerId: "clinic", custodianId: "destination-custodian" },
+        measurements: { primary: { quantity: { amountMinor: 6 } } },
+      });
+      expect(destination[0]?.key.transferId).toBeUndefined();
+      const remaining = await at("A");
+      expect(remaining).toHaveLength(1);
+      expect(remaining[0]?.key.transferId).toBeUndefined();
+      expect(remaining[0]?.measurements.primary.quantity.amountMinor).toBe(4);
+      const afterReceive = await storage.readSegmentedStockHead();
+      expect(afterReceive.worldRevision).toBe(before.worldRevision + 3);
+      expect(afterReceive.recordSequence).toBe(before.recordSequence + 3);
+      const replayed = await inventory.transfers.receive(receive);
+      expect(replayed.replayed).toBe(true);
+      expect(replayed.receipt).toEqual(received.receipt);
+      expect(replayed.event).toEqual(received.event);
+      expect(await storage.readSegmentedStockHead()).toEqual(afterReceive);
+      expect(materialization).not.toHaveBeenCalled();
+    } finally {
+      materialization.mockRestore();
+    }
+    const world = await storage.readWorld();
+    expect(world.projection.transfers["NATIVE-T"]?.status).toBe(InventoryTransferStatus.Received);
+    expect(world.revision).toBe(before.worldRevision + 3);
+  });
+
+  it("releases a prepared partition and rejects later dispatch without partial publication", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    await inventory.stock.receive({
+      operationId: "native-release-seed", occurredAtEpochMs: time0,
+      to: loosePosition("A"), amount: stockAmount("10", "piece"),
+    });
+    const before = await storage.readSegmentedStockHead();
+    const release = {
+      operationId: "native-release", occurredAtEpochMs: time2, transferId: "NATIVE-REL",
+    };
+    /** All lifecycle mutations and selected observations must avoid complete-world reads. */
+    const materialization = vi.spyOn(storage, "readWorld").mockRejectedValue(
+      new Error("Ordinary transfer release requested the whole world.")
+    );
+    try {
+      const prepared = await inventory.transfers.prepare({
+        operationId: "native-release-prepare", occurredAtEpochMs: time1, transferId: "NATIVE-REL",
+        transitPlacementNodeId: "TRANSIT", destinationPlacementNodeId: "B",
+        lines: [{ lineId: "stock", from: loosePosition("A"), amount: stockAmount("6", "piece") }],
+      });
+      expect(prepared.transfer.status).toBe(InventoryTransferStatus.Prepared);
+      const released = await inventory.transfers.release(release);
+      expect(released.transfer.status).toBe(InventoryTransferStatus.Released);
+      expect(released.event.kind).toBe(InventoryEventKind.Reclassification);
+      expect(released.event.transferLifecycle?.action).toBe("release");
+      expect(released.event.stockEffects).toHaveLength(2);
+      expect(released.event.stockEffects.map(effect => effect.position.placementNodeId)).toEqual(["A", "A"]);
+      expect(await inventory.transfers.find({ transferId: "NATIVE-REL" })).toEqual(released.transfer);
+      const selector = inventoryStockSelector("item-a", { placementNodeIds: ["A"] });
+      const sourceRows = await inventory.read.positions(selector);
+      expect(sourceRows).toHaveLength(1);
+      expect(sourceRows[0]?.measurements.primary.quantity.amountMinor).toBe(10);
+      expect(sourceRows[0]?.key.transferId).toBeUndefined();
+      expect(await inventory.read.positions(inventoryStockSelector("item-a", { placementNodeIds: ["TRANSIT", "B"] }))).toEqual([]);
+      const afterRelease = await storage.readSegmentedStockHead();
+      expect(afterRelease.worldRevision).toBe(before.worldRevision + 2);
+      expect(afterRelease.recordSequence).toBe(before.recordSequence + 2);
+      const replayed = await inventory.transfers.release(release);
+      expect(replayed.replayed).toBe(true);
+      expect(replayed.receipt).toEqual(released.receipt);
+      expect(replayed.event).toEqual(released.event);
+      expect(await storage.readSegmentedStockHead()).toEqual(afterRelease);
+      await expect(inventory.transfers.dispatch({
+        operationId: "native-dispatch-released", occurredAtEpochMs: time3, transferId: "NATIVE-REL",
+      })).rejects.toThrow("Only a prepared transfer can be dispatched.");
+      expect(await storage.readSegmentedStockHead()).toEqual(afterRelease);
+      expect(await inventory.transfers.find({ transferId: "NATIVE-REL" })).toEqual(released.transfer);
+      expect(await inventory.read.positions(selector)).toEqual(sourceRows);
+      expect(materialization).not.toHaveBeenCalled();
+    } finally {
+      materialization.mockRestore();
+    }
+    const world = await storage.readWorld();
+    expect(world.projection.transfers["NATIVE-REL"]?.status).toBe(InventoryTransferStatus.Released);
+    expect(world.revision).toBe(before.worldRevision + 2);
+  });
+
+  it("protects only the complete pre-event claim component when preparing native stock", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    const affected = loosePosition("A", { lotId: "affected" });
+    const selected = loosePosition("A", { lotId: "selected" });
+    await inventory.stock.receiveMany({
+      operationId: "native-component-seed", occurredAtEpochMs: time0,
+      lines: [
+        { to: affected, amount: stockAmount("2", "piece") },
+        { to: selected, amount: stockAmount("2", "piece") },
+      ],
+    });
+    await inventory.reservations.reserve({
+      operationId: "native-component-reserve", reservationId: "affected-claim",
+      itemRevisionId: "item-a-v2",
+      selector: inventoryStockSelector("item-a", { placementNodeIds: ["A"], lotIds: ["affected"] }),
+      requested: parseQuantity("2", "piece"), createdAtEpochMs: time1,
+    });
+    await inventory.stock.issue({
+      operationId: "native-component-loss", occurredAtEpochMs: time2,
+      from: affected, amount: stockAmount("1", "piece"),
+    });
+    const reportBefore = await inventory.read.reservationFeasibility();
+    expect(reportBefore.groups[0]?.shortage).toEqual(parseQuantity("1", "piece"));
+    const before = await storage.readSegmentedStockHead();
+    const prepare = {
+      operationId: "native-component-prepare", occurredAtEpochMs: time3,
+      transferId: "DISJOINT-T", transitPlacementNodeId: "TRANSIT", destinationPlacementNodeId: "B",
+      lines: [{ lineId: "selected", from: selected, amount: stockAmount("2", "piece") }],
+    };
+    /** Both accepted and rejected Prepare paths must remain within indexed dependencies. */
+    const materialization = vi.spyOn(storage, "readWorld").mockRejectedValue(
+      new Error("Transfer Prepare protection requested the whole world.")
+    );
+    try {
+      const prepared = await inventory.transfers.prepare(prepare);
+      expect(prepared.transfer.status).toBe(InventoryTransferStatus.Prepared);
+      const accepted = await storage.readSegmentedStockHead();
+      expect(accepted.worldRevision).toBe(before.worldRevision + 1);
+      expect(accepted.recordSequence).toBe(before.recordSequence + 1);
+      const selector = inventoryStockSelector("item-a", { placementNodeIds: ["A"] });
+      const positionsBeforeReject = await inventory.read.positions(selector);
+      expect(positionsBeforeReject.find(row => row.key.transferId === "DISJOINT-T")).toMatchObject({
+        key: { lotId: "selected" },
+        measurements: { primary: { quantity: { amountMinor: 2 } } },
+      });
+      await expect(inventory.transfers.prepare({
+        operationId: "native-component-rejected", occurredAtEpochMs: time3,
+        transferId: "AFFECTED-T", transitPlacementNodeId: "TRANSIT", destinationPlacementNodeId: "B",
+        lines: [{ lineId: "affected", from: affected, amount: stockAmount("1", "piece") }],
+      })).rejects.toThrow("Inventory reservations cannot all be fulfilled simultaneously");
+      expect(await storage.readSegmentedStockHead()).toEqual(accepted);
+      expect(await inventory.read.positions(selector)).toEqual(positionsBeforeReject);
+      expect(await inventory.transfers.find({ transferId: "AFFECTED-T" })).toBeUndefined();
+      expect(await storage.readOperation("native-component-rejected")).toBeUndefined();
+      const replayed = await inventory.transfers.prepare(prepare);
+      expect(replayed.replayed).toBe(true);
+      expect(replayed.receipt).toEqual(prepared.receipt);
+      expect(replayed.event).toEqual(prepared.event);
+      expect(await storage.readSegmentedStockHead()).toEqual(accepted);
+      expect(materialization).not.toHaveBeenCalled();
+    } finally {
+      materialization.mockRestore();
+    }
+    expect(await inventory.read.reservationFeasibility()).toEqual(reportBefore);
+  });
+});
