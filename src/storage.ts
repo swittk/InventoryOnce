@@ -1344,7 +1344,7 @@ export class InMemoryInventoryDurableStorage
     }
     /** Freeze only the changed graph facts returned by the shared traceability owner. */
     let traceability: readonly InventoryScopedTransformationRelationDelta[] | undefined;
-    if (event.kind === InventoryEventKind.Transformation) {
+    if (event.traceabilityChanges.length > 0) {
       try {
         traceability = await assertInventoryScopedTransformationAdmission({
           event,
@@ -2777,7 +2777,7 @@ export class InMemoryInventoryDurableStorage
   ): boolean {
     const event = input.event;
     const lotReceipt = event.kind === InventoryEventKind.Receipt && (event.lotDefinitions?.length ?? 0) > 0;
-    // Lot receipts and transformations retain the shared staged repair plan.
+    // Metadata, package changes and revision transitions retain the shared staged repair plan.
     if (this.failpoint !== undefined && !inventoryStockEventNeedsStagedPublication(event)) return false;
     const compositeContents = event.kind === InventoryEventKind.Placement &&
       input.expectedWorldRevision !== undefined && input.expectedRecordSequence !== undefined &&
@@ -2792,6 +2792,11 @@ export class InMemoryInventoryDurableStorage
       event.kind !== InventoryEventKind.Reclassification &&
       event.kind !== InventoryEventKind.Scrap &&
       event.kind !== InventoryEventKind.Transformation &&
+      event.kind !== InventoryEventKind.Pack &&
+      event.kind !== InventoryEventKind.Unpack &&
+      event.kind !== InventoryEventKind.RevisionTransition &&
+      event.kind !== InventoryEventKind.LotMetadata &&
+      event.kind !== InventoryEventKind.Traceability &&
       event.kind !== InventoryEventKind.PlacementNodeMetadata &&
       event.kind !== InventoryEventKind.Placement &&
       !historicalEnvelope && !compositeContents
@@ -2807,15 +2812,16 @@ export class InMemoryInventoryDurableStorage
       return false;
     }
     if (!historicalEnvelope && !compositeContents && event.kind !== InventoryEventKind.PlacementNodeMetadata &&
+        event.kind !== InventoryEventKind.LotMetadata && event.kind !== InventoryEventKind.Traceability &&
         event.kind !== InventoryEventKind.Placement && event.stockEffects.length === 0) return false;
     // Exceptional historical serialized reconstruction keeps its existing canonical owner.
     if (historicalEnvelope && event.stockEffects.some(
       /** Historical serial lifetimes can depend on occurrence-cut reconstruction. */
       (effect) => effect.position.serialId !== undefined,
     )) return false;
-    if ((event.lotDefinitions?.length ?? 0) !== 0 && !lotReceipt && event.kind !== InventoryEventKind.Transformation) return false;
+    // Historical metadata still requires its explicit reconstruction owner.
+    if (historicalEnvelope && ((event.lotDefinitions?.length ?? 0) !== 0 || event.traceabilityChanges.length !== 0)) return false;
     if (lotReceipt && (event.positiveLayerProvenanceTransfers?.length ?? 0) !== 0) return false;
-    if (event.traceabilityChanges.length !== 0 && event.kind !== InventoryEventKind.Transformation) return false;
     if (
       (event.positiveLayerProvenanceOverrides?.length ?? 0) !== 0
     ) return false;
@@ -3774,12 +3780,14 @@ function assertPositiveSafeInteger(value: number, label: string): void {
 }
 
 
-/** Events carrying metadata, topology, serial or lifecycle facts share the frozen staged publisher. */
+/** Metadata, package, revision, topology, serial and lifecycle changes share the frozen staged publisher. */
 function inventoryStockEventNeedsStagedPublication(event: InventoryEventDraft): boolean {
-  return event.kind === InventoryEventKind.Transformation || event.transferLifecycle !== undefined ||
+  return event.kind === InventoryEventKind.Transformation || event.kind === InventoryEventKind.Pack ||
+    event.kind === InventoryEventKind.Unpack || event.kind === InventoryEventKind.RevisionTransition ||
+    event.transferLifecycle !== undefined ||
     (event.placementNodeDefinitions?.length ?? 0) > 0 || (event.placementChanges?.length ?? 0) > 0 ||
     event.stockEffects.some(
       /** Serial movement can change retained embodiment lifetime and derived topology. */
       (effect) => effect.position.serialId !== undefined) ||
-    (event.kind === InventoryEventKind.Receipt && (event.lotDefinitions?.length ?? 0) > 0);
+    (event.lotDefinitions?.length ?? 0) > 0 || event.traceabilityChanges.length > 0;
 }

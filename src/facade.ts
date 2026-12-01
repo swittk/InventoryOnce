@@ -8658,18 +8658,20 @@ class InventoryOnceLotsImplementation implements InventoryOnceLotsApi {
     this.owner = owner;
   }
 
-  /** Assert one current lot metadata value without changing physical quantity. */
+  /** Publish a lot assertion against the accepted catalogue after checking retained intent. */
   async define(
     input: InventoryOnceDefineLotInput
   ): Promise<InventoryOnceEventResult> {
-    const catalog = await readInventoryCatalogForFacade(requireInventoryOnceInternals(this.owner), [{ kind: InventoryCatalogRecordKind.ActiveItem, id: input.itemId }]);
-    return commitInventoryEventDraft(
-      this.owner,
-      createInventoryLotMetadataEvent({
-        ...input,
-        catalog,
-      })
-    );
+    return commitInventoryPhysicalCommand({
+      owner: this.owner, kind: "lot-metadata", header: input, lines: [],
+      catalogKeys: [{ kind: InventoryCatalogRecordKind.ActiveItem, id: input.itemId }],
+      extraIntent: [
+        input.itemId, input.lotId, input.lot.manufacturedAtEpochMs ?? null,
+        input.lot.expiresAtEpochMs ?? null, inventoryMetadataFingerprint(input.lot.metadata),
+      ],
+      /** Validate the authored lot with the definitions accepted for this publication attempt. */
+      buildEvent: (catalog) => createInventoryLotMetadataEvent({ ...input, catalog }),
+    });
   }
 
   /** Correct current lot metadata while retaining stock effects and the original root event. */
@@ -10849,34 +10851,23 @@ class InventoryOnceTraceabilityImplementation
     );
   }
 
-  /** Commit one explicit relation action through the same event/storage boundary. */
+  /** Publish exact relation intent through the shared native or canonical event owner. */
   private async commitRelation(
     input: InventoryOnceRelationInput,
     action: InventoryTraceabilityRelationAction,
     kind: InventoryTraceabilityRelationKind
   ): Promise<InventoryOnceEventResult> {
-    const { catalog } = requireInventoryOnceInternals(this.owner);
-    return commitInventoryEventDraft(
-      this.owner,
-      createInventoryTraceabilityEvent({
-        catalog,
-        operationId: input.operationId,
-        occurredAtEpochMs: input.occurredAtEpochMs,
-        changes: [{ action, kind, from: input.from, to: input.to }],
-        ...(input.actorId === undefined ? {} : { actorId: input.actorId }),
-        ...(input.sourcePartyId === undefined
-          ? {}
-          : { sourcePartyId: input.sourcePartyId }),
-        ...(input.destinationPartyId === undefined
-          ? {}
-          : { destinationPartyId: input.destinationPartyId }),
-        ...(input.sourceReference === undefined
-          ? {}
-          : { sourceReference: input.sourceReference }),
-        ...(input.reason === undefined ? {} : { reason: input.reason }),
-        ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
-      })
-    );
+    return commitInventoryPhysicalCommand({
+      owner: this.owner, kind: "traceability", header: input, lines: [],
+      extraIntent: [
+        action, kind, inventoryTraceabilityNodeIdentity(input.from),
+        inventoryTraceabilityNodeIdentity(input.to),
+      ],
+      /** Preserve relation normalization without introducing catalogue dependencies for graph endpoints. */
+      buildEvent: (catalog) => createInventoryTraceabilityEvent({
+        ...input, catalog, changes: [{ action, kind, from: input.from, to: input.to }],
+      }),
+    });
   }
 }
 
