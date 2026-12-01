@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createInventoryOnce,
   defineInventoryCatalog,
@@ -43,6 +43,56 @@ function defineRevision(declaration: InventoryScalarCatalogDeclaration): {
 }
 
 describe("native scalar catalogue lifecycle", () => {
+  it("selects and publishes only one retained item family without materializing the world", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({ storage });
+    const unrelated = defineRevision({ itemId: "unrelated", primaryUnit: "piece", packageLevels: [] });
+    await inventory.catalog.extend({ operationId: "publish-unrelated", occurredAtEpochMs: time0,
+      extension: { itemRevisions: [unrelated.item], activeItemRevisionIds: { unrelated: unrelated.item.revisionId } } });
+    const initialHead = storage.readSegmentedStockHead();
+    const readWorld = vi.spyOn(storage, "readWorld").mockImplementation(() => { throw new Error("Unexpected world read"); });
+    const query = storage.queryInventoryCatalogRecords.bind(storage);
+    const selectedQueries = vi.spyOn(storage, "queryInventoryCatalogRecords").mockImplementation((input) => {
+      expect(input.id).toMatch(/^item-a(?::|$)/);
+      return query(input);
+    });
+    const first = await ensureInventoryScalarCatalogRevision({
+      storage, itemId: "item-a", requestedUnit: "box", allowCreate: true,
+      seed: { primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "10" }] },
+      operationId: "scoped-first", occurredAtEpochMs: time0, defineRevision,
+    });
+    expect(first).toMatchObject({ itemRevisionId: "item-a:piece:box-10", published: true, replayed: false });
+    expect(first.catalog.itemRevisionsForItem("item-a").map(({ revisionId }) => revisionId)).toEqual([first.itemRevisionId]);
+    expect(first.catalog.packagingRevisionsForItemRevision(first.itemRevisionId).map(({ packageUnit }) => packageUnit)).toEqual(["box"]);
+    expect(() => first.catalog.activeItem("unrelated")).toThrow("was not prepared");
+    const historical = await ensureInventoryScalarCatalogRevision({
+      storage, itemId: "item-a", requestedUnit: "carton", allowCreate: true,
+      seed: { packageLevels: [{ unit: "carton", primaryQuantity: "24" }] },
+      operationId: "scoped-historical", occurredAtEpochMs: time1, defineRevision,
+    });
+    expect(historical).toMatchObject({ itemRevisionId: "item-a:piece:carton-24", published: true, replayed: false });
+    expect(historical.catalog.activeItem("item-a").revisionId).toBe(first.itemRevisionId);
+    const activated = await ensureInventoryScalarCatalogRevision({
+      storage, itemId: "item-a", requestedUnit: "carton", allowCreate: false, activateRevision: true,
+      seed: { packageLevels: [{ unit: "carton", primaryQuantity: "24" }] },
+      operationId: "scoped-activate", occurredAtEpochMs: time2,
+    });
+    expect(activated).toMatchObject({ itemRevisionId: historical.itemRevisionId, published: true, replayed: false });
+    expect(activated.catalog.activeItem("item-a").revisionId).toBe(historical.itemRevisionId);
+    expect(first.catalog.activeItem("item-a").revisionId).toBe(first.itemRevisionId);
+    const publishedHead = storage.readSegmentedStockHead();
+    expect(publishedHead.worldRevision).toBe(initialHead.worldRevision + 3);
+    const unchanged = await ensureInventoryScalarCatalogRevision({
+      storage, itemId: "item-a", requestedUnit: "carton", allowCreate: false,
+      operationId: "scoped-read-only", occurredAtEpochMs: time2,
+    });
+    expect(unchanged).toMatchObject({ itemRevisionId: historical.itemRevisionId, published: false, replayed: false });
+    expect(storage.readSegmentedStockHead()).toEqual(publishedHead);
+    expect(await storage.readOperation("scoped-read-only")).toBeUndefined();
+    expect(selectedQueries).toHaveBeenCalled();
+    expect(readWorld).not.toHaveBeenCalled();
+  });
+
   it("publishes, reuses, appends historically, and activates an existing revision", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const first = await ensureInventoryScalarCatalogRevision({

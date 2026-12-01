@@ -1,11 +1,9 @@
 import { compareInventoryIdentityText } from "./ordering.js";
-import {
-  extendInventoryCatalog,
-  inventoryCatalogFromSnapshot,
-  type InventoryCatalog,
-  type InventoryItemDefinitionRevision,
-  type InventoryPackagingDefinitionRevision,
+import type {
+  InventoryItemDefinitionRevision,
+  InventoryPackagingDefinitionRevision,
 } from "./catalog.js";
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { createInventoryOnce } from "./facade.js";
 import type { ItemId } from "./model.js";
 import {
@@ -15,8 +13,6 @@ import {
   unitCode,
 } from "./quantity.js";
 import type { InventoryDurableStorage } from "./storage.js";
-import type { InventoryWorldState } from "./world.js";
-import { inventorySparseRecordValue } from "./sparse-record.js";
 
 /** One exact package unit expressed as a quantity of the scalar item's primary unit. */
 export interface InventoryScalarPackageLevel {
@@ -66,7 +62,7 @@ export enum InventoryScalarCatalogPublicationKind {
 
 /** Inputs for selecting, appending, or activating one scalar unit/package revision. */
 export interface EnsureInventoryScalarCatalogRevisionInput {
-  /** Durable published inventory world. */
+  /** Durable published inventory authority. */
   readonly storage: InventoryDurableStorage;
   /** Stable item identity. */
   readonly itemId: ItemId;
@@ -78,7 +74,7 @@ export interface EnsureInventoryScalarCatalogRevisionInput {
   readonly allowCreate: boolean;
   /** Whether this command may move the active revision pointer. */
   readonly activateRevision?: boolean;
-  /** Stable retry identity for any catalogue publication. */
+  /** Identity for a required publication; unchanged selections neither create nor replay an operation. */
   readonly operationId: string;
   /** Canonical physical/publication occurrence time. */
   readonly occurredAtEpochMs: number;
@@ -92,21 +88,22 @@ export interface EnsureInventoryScalarCatalogRevisionInput {
     | ((kind: InventoryScalarCatalogPublicationKind) => string);
 }
 
-/** Published world plus the exact immutable revision interpreting one scalar command. */
+/** Current retained item selection after an optional durable catalogue publication. */
 export interface EnsureInventoryScalarCatalogRevisionResult {
-  /** Latest published world after an optional catalogue event. */
-  readonly world: InventoryWorldState;
-  /** Exact retained catalogue from that world. */
-  readonly catalog: InventoryCatalog;
-  /** Exact item revision selected for the caller. */
+  /** Selected lookup for this item, its retained revisions and their exact packages. */
+  readonly catalog: InventoryCatalogLookup;
+  /** Exact item revision selected from current retained meaning for this call. */
   readonly itemRevisionId: string;
-  /** True when this call advanced catalogue truth. */
+  /** True when this call advanced catalogue truth rather than replaying a publication. */
   readonly published: boolean;
-  /** True when the durable catalogue publication replayed. */
+  /** True only when a required publication replayed; an unchanged selection is a read and returns false. */
   readonly replayed: boolean;
 }
 
-/** Resolve one scalar unit/package declaration through native retained catalogue truth. */
+/** Ensure one scalar declaration against current retained meaning on every call.
+ * An unchanged selection is a read. Required publication delegates exact intent and replay
+ * checks to the shared catalogue owner; this helper does not freeze selection across calls.
+ */
 export async function ensureInventoryScalarCatalogRevision({
   storage,
   itemId,
@@ -119,18 +116,12 @@ export async function ensureInventoryScalarCatalogRevision({
   defineRevision,
   reason,
 }: EnsureInventoryScalarCatalogRevisionInput): Promise<EnsureInventoryScalarCatalogRevisionResult> {
-  const world = await storage.readWorld();
-  const catalog = inventoryCatalogFromSnapshot(world.catalog);
   const normalizedItemId = requireCatalogIdentity(itemId, "itemId");
   const normalizedRequestedUnit = normalizeCatalogUnit(requestedUnit);
-  const activeRevisionId = inventorySparseRecordValue(
-    catalog.activeItemRevisionIds,
-    normalizedItemId
-  );
-  const activeItem =
-    activeRevisionId === undefined
-      ? undefined
-      : catalog.itemRevision(activeRevisionId);
+  const inspection = await createInventoryOnce({ storage }).catalog.inspectItem({ itemId: normalizedItemId });
+  const catalog = inspection.lookup;
+  const activeItem = inspection.activeItem;
+  const activeRevisionId = activeItem?.revisionId;
   const hasSeed =
     seed?.primaryUnit !== undefined || seed?.packageLevels !== undefined;
 
@@ -141,7 +132,7 @@ export async function ensureInventoryScalarCatalogRevision({
       activeItem.revisionId,
       normalizedRequestedUnit
     );
-    return unchangedScalarCatalog(world, catalog, activeItem.revisionId);
+    return unchangedScalarCatalog(catalog, activeItem.revisionId);
   }
   if (
     !hasSeed &&
@@ -204,11 +195,10 @@ export async function ensureInventoryScalarCatalogRevision({
       normalizedRequestedUnit
     );
     if (!activateRevision || selected.revisionId === activeRevisionId) {
-      return unchangedScalarCatalog(world, catalog, selected.revisionId);
+      return unchangedScalarCatalog(catalog, selected.revisionId);
     }
     return publishScalarCatalog({
       storage,
-      catalog,
       itemId: normalizedItemId,
       requestedUnit: normalizedRequestedUnit,
       selectedItemRevisionId: selected.revisionId,
@@ -236,7 +226,6 @@ export async function ensureInventoryScalarCatalogRevision({
   assertScalarDefinitionsMatchDeclaration(definitions, declaration);
   return publishScalarCatalog({
     storage,
-    catalog,
     itemId: normalizedItemId,
     requestedUnit: normalizedRequestedUnit,
     selectedItemRevisionId: definitions.item.revisionId,
@@ -285,8 +274,6 @@ function scalarCatalogPublicationReason(
 interface PublishScalarCatalogInput {
   /** Durable inventory authority storage. */
   readonly storage: InventoryDurableStorage;
-  /** Current exact retained catalogue. */
-  readonly catalog: InventoryCatalog;
   /** Stable item being selected. */
   readonly itemId: ItemId;
   /** Exact command unit that must resolve inside the selected retained revision. */
@@ -307,10 +294,9 @@ interface PublishScalarCatalogInput {
   readonly reason: string;
 }
 
-/** Publish one exact retained catalogue and return its selected scalar revision. */
+/** Publish one exact extension through the shared lifecycle and re-inspect the selected item. */
 async function publishScalarCatalog({
   storage,
-  catalog,
   itemId,
   requestedUnit,
   selectedItemRevisionId,
@@ -321,20 +307,14 @@ async function publishScalarCatalog({
   activeItemRevisionIds = {},
   reason,
 }: PublishScalarCatalogInput): Promise<EnsureInventoryScalarCatalogRevisionResult> {
-  const extended = extendInventoryCatalog({
-    catalog,
-    itemRevisions,
-    packagingRevisions,
-    activeItemRevisionIds,
-  });
-  const inventory = createInventoryOnce({ catalog: extended, storage });
-  const publication = await inventory.catalog.publish({
+  const inventory = createInventoryOnce({ storage });
+  const publication = await inventory.catalog.extend({
     operationId: requireCatalogIdentity(operationId, "operationId"),
     occurredAtEpochMs,
     reason,
+    extension: { itemRevisions, packagingRevisions, activeItemRevisionIds },
   });
-  const publishedWorld = await storage.readWorld();
-  const publishedCatalog = inventoryCatalogFromSnapshot(publishedWorld.catalog);
+  const publishedCatalog = (await inventory.catalog.inspectItem({ itemId })).lookup;
   assertScalarRevisionBelongsToItem(
     publishedCatalog,
     itemId,
@@ -347,22 +327,19 @@ async function publishScalarCatalog({
     requestedUnit
   );
   return {
-    world: publishedWorld,
     catalog: publishedCatalog,
     itemRevisionId: selectedItemRevisionId,
-    published: !publication.replayed,
+    published: publication.published && !publication.replayed,
     replayed: publication.replayed,
   };
 }
 
-/** Return one unchanged published catalogue selection. */
+/** Return a current unchanged selection without consulting or creating a durable operation. */
 function unchangedScalarCatalog(
-  world: InventoryWorldState,
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   itemRevisionId: string
 ): EnsureInventoryScalarCatalogRevisionResult {
   return {
-    world,
     catalog,
     itemRevisionId,
     published: false,
@@ -372,11 +349,11 @@ function unchangedScalarCatalog(
 
 /** Find retained scalar revisions with the same physical primary/package declaration. */
 function matchingScalarPhysicalRevisions(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   declaration: InventoryScalarCatalogDeclaration
 ): readonly InventoryItemDefinitionRevision[] {
   const matching: InventoryItemDefinitionRevision[] = [];
-  for (const revision of catalog.itemRevisions) {
+  for (const revision of catalog.itemRevisionsForItem(declaration.itemId)) {
     if (
       revision.itemId !== declaration.itemId ||
       revision.primaryAxis.unit !== declaration.primaryUnit ||
@@ -460,7 +437,7 @@ function normalizeScalarPackageLevels(
 
 /** Read simple scalar package declarations belonging to one exact item revision. */
 function scalarPackageLevelsForRevision(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   itemId: ItemId,
   itemRevisionId: string
 ): readonly InventoryScalarPackageLevel[] {
@@ -475,7 +452,7 @@ function scalarPackageLevelsForRevision(
     );
   }
   const levels: InventoryScalarPackageLevel[] = [];
-  for (const packaging of catalog.packagingRevisions) {
+  for (const packaging of catalog.packagingRevisionsForItemRevision(itemRevisionId)) {
     if (
       packaging.itemId !== itemId ||
       packaging.itemRevisionId !== itemRevisionId
@@ -542,7 +519,7 @@ function assertScalarRequestedUnitDeclared(
 
 /** Prove a command unit resolves inside one exact retained scalar revision. */
 function assertScalarUnitResolves(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   itemId: ItemId,
   itemRevisionId: string,
   requestedUnit: string
@@ -554,7 +531,7 @@ function assertScalarUnitResolves(
   );
   if (item.primaryAxis.unit === requestedUnit) return;
   let matchingPackages = 0;
-  for (const packaging of catalog.packagingRevisions) {
+  for (const packaging of catalog.packagingRevisionsForItemRevision(itemRevisionId)) {
     if (
       packaging.itemId === itemId &&
       packaging.itemRevisionId === itemRevisionId &&
@@ -572,7 +549,7 @@ function assertScalarUnitResolves(
 
 /** Require a retained revision to belong to the requested stable item. */
 function assertScalarRevisionBelongsToItem(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   itemId: ItemId,
   itemRevisionId: string
 ): InventoryItemDefinitionRevision {
