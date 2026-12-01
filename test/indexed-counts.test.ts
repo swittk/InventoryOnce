@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import * as selectors from "../src/selectors.js";
-import { InventoryCountStatus, parseQuantity, stockAmount } from "../src/index.js";
+import { defineInventoryCatalog, defineScalarInventoryItem, InventoryCountStatus, InventoryTrackingRequirement, parseQuantity, stockAmount } from "../src/index.js";
+import { inventorySerialIdentity, inventoryStockPositionIdentity } from "../src/kernel.js";
 import { createInMemoryInventoryDurableStorage, InMemoryInventoryDurableStorage, InventoryStorageWriteStage, repairInventoryDurableOperations, type PrepareInventorySegmentedCountStartInput, type CommitInventorySegmentedCountOperationInput, type CommitInventoryCountOperationResult } from "../src/storage-api.js";
-import { createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
+import { canonicalForwardingStorage, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 /** One exact physical observation in the retained scalar measurement schema. */
 function observed(quantity: string) {
@@ -10,6 +11,336 @@ function observed(quantity: string) {
 }
 
 describe("indexed physical count lifecycle", () => {
+  it("uses published definitions for canonical count start and absolute surplus", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonicalForwardingStorage(storage));
+    await inventory.stock.receive({ operationId: "configured-receipt", occurredAtEpochMs: time0, to: loosePosition("store"), amount: stockAmount("1", "piece") });
+    /** The facade keeps its original bootstrap catalogue while durable truth gains another item. */
+    const item = defineScalarInventoryItem({ itemId: "count-published", revisionId: "count-published-v1", axisId: "pieces", unit: "piece" });
+    await inventory.catalog.extend({ operationId: "publish-count-item", occurredAtEpochMs: time1, extension: { itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId } } });
+    const start = { operationId: "published-start", countId: "published-start", selector: { itemId: item.itemId }, startedAtEpochMs: time1 };
+    const started = await inventory.counts.start(start);
+    expect(started.count.itemRevisionId).toBe(item.revisionId);
+    expect(await inventory.counts.start(start)).toEqual({ ...started, replayed: true });
+    await inventory.counts.abandon({ operationId: "published-abandon", countId: start.countId, occurredAtEpochMs: time1, reason: "Replace the open count with a complete physical observation." });
+    /** A surplus requires the planner's catalogue too, after the coordinator accepted published truth. */
+    const absolute = {
+      operationId: "published-absolute", countId: "published-absolute", itemRevisionId: item.revisionId,
+      selector: { itemId: item.itemId, placementNodeIds: ["ward"] }, observedMeasurements: observed("2"),
+      positionWhenEmpty: { itemId: item.itemId, itemRevisionId: item.revisionId, placementNodeId: "ward", qualifiedDimensions: [] },
+      occurredAtEpochMs: time2,
+    };
+    const result = await inventory.counts.replaceAbsolute(absolute);
+    expect(result.event?.stockEffects[0]?.position.itemRevisionId).toBe(item.revisionId);
+    expect(result.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("2", "piece"));
+    expect((await inventory.read.positions({ itemId: item.itemId }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("2", "piece"));
+    expect(await inventory.counts.replaceAbsolute(absolute)).toEqual({ ...result, replayed: true });
+  });
+
+  it("reconciles ordinary serials using prior transfers recorded after observation", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    const one = stockAmount("1", "piece");
+    const firstAtStore = { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "store", serialId: "S1" };
+    const secondAtStore = { ...firstAtStore, serialId: "S2" };
+    const firstReceipt = await inventory.stock.receive({
+      operationId: "receive-S1", occurredAtEpochMs: time0, to: loosePosition("origin", { serialId: "S1" }), amount: one,
+    });
+    const secondReceipt = await inventory.stock.receive({
+      operationId: "receive-S2", occurredAtEpochMs: time0, to: loosePosition("origin", { serialId: "S2" }), amount: one,
+    });
+    const unrelated = await inventory.stock.receive({
+      operationId: "receive-unrelated", occurredAtEpochMs: time0, to: loosePosition("store", { serialId: "OTHER" }), amount: one,
+    });
+    const lifecycleWorld = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Serial count lifecycle requested the whole world."));
+    await inventory.counts.start({
+      operationId: "start", countId: "serial-count", startedAtEpochMs: time0 + 1,
+      selector: { itemId: "item-a", placementNodeIds: ["store"], serialIds: ["S1", "S2"] },
+    });
+    await inventory.counts.observe({
+      operationId: "observe", countId: "serial-count", observedAtEpochMs: time1,
+      observations: [{ position: firstAtStore, measurements: observed("1") }],
+    });
+    expect(lifecycleWorld).not.toHaveBeenCalled();
+    lifecycleWorld.mockRestore();
+
+    // Both arrivals happened before the count, but were entered after its observation.
+    for (const serialId of ["S1", "S2"]) {
+      await inventory.stock.transfer({
+        operationId: "late-arrival-" + serialId, occurredAtEpochMs: time0 + 2,
+        from: loosePosition("origin", { serialId }), toPlacementNodeId: "store", amount: one,
+      });
+    }
+    // The observed serial subsequently left; reconciling the earlier count must preserve that move.
+    await inventory.stock.transfer({
+      operationId: "later-departure", occurredAtEpochMs: time2,
+      from: loosePosition("store", { serialId: "S1" }), toPlacementNodeId: "later", amount: one,
+    });
+
+    /** Selected dependency keys actually queried during reconciliation. */
+    const selectedKeys = new Set<string>();
+    /** Retained facts returned by selected resource postings. */
+    const selectedEvents = new Set<string>();
+    const query = storage.queryInventoryEvents.bind(storage);
+    vi.spyOn(storage, "queryInventoryEvents").mockImplementation(async (input) => {
+      const page = await query(input);
+      for (const event of page.events) selectedEvents.add(event.eventId);
+      return page;
+    });
+    const read = storage.queryInventoryEventsByResourceKeys.bind(storage);
+    vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(async (input) => {
+      for (const key of input.resourceKeys) selectedKeys.add(key);
+      const page = await read(input);
+      for (const event of page.events) selectedEvents.add(event.eventId);
+      return page;
+    });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Serial count reconciliation requested the whole world."));
+    const command = { operationId: "reconcile", countId: "serial-count", completedAtEpochMs: time3 };
+    const result = await inventory.counts.reconcile(command);
+    expect(result.count.status).toBe(InventoryCountStatus.Completed);
+    expect(result.event?.stockEffects).toMatchObject([{ position: secondAtStore, measurementsDelta: observed("-1") }]);
+    expect(await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["store"], serialIds: ["S1", "S2"] })).toEqual([]);
+    expect((await inventory.read.positions({ itemId: "item-a", serialIds: ["OTHER"] }))[0]?.measurements).toEqual(observed("1"));
+    expect(await inventory.read.positions({ itemId: "item-a", serialIds: ["S1"] })).toEqual([
+      { key: { ...firstAtStore, placementNodeId: "later" }, measurements: observed("1") },
+    ]);
+    expect(await inventory.read.positions({ itemId: "item-a", serialIds: ["S2"] })).toEqual([]);
+    expect(selectedKeys.has("dep:serial:" + inventorySerialIdentity("item-a", "S1"))).toBe(true);
+    expect(selectedKeys.has("dep:serial:" + inventorySerialIdentity("item-a", "S2"))).toBe(true);
+    expect(selectedEvents.has(firstReceipt.event.eventId)).toBe(true);
+    expect(selectedEvents.has(secondReceipt.event.eventId)).toBe(true);
+    expect(selectedEvents.has(unrelated.event.eventId)).toBe(false);
+    const head = storage.readSegmentedStockHead();
+    expect(await createTestInventory(storage).counts.reconcile(command)).toEqual({ ...result, replayed: true });
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+    expect(world).not.toHaveBeenCalled();
+  });
+
+  it.each(["populated", "empty"] as const)("replaces a %s subtree bucket through selected ancestry", async (scope) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    await inventory.placement.move({ operationId: "place-branch", occurredAtEpochMs: time0, nodeId: "branch", into: "root" });
+    await inventory.placement.move({ operationId: "place-child", occurredAtEpochMs: time0, nodeId: "child", into: "branch" });
+    const position = { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "child" };
+    if (scope === "populated") {
+      await inventory.stock.receive({ operationId: "receive", occurredAtEpochMs: time0, to: position, amount: stockAmount("3", "piece") });
+    }
+    const unrelated = await inventory.stock.receive({
+      operationId: "receive-unrelated", occurredAtEpochMs: time0, to: loosePosition("unrelated"), amount: stockAmount("7", "piece"),
+    });
+    /** Exact history dependencies queried after the subtree has selected its bucket. */
+    const selectedKeys = new Set<string>();
+    /** Facts returned by those selected postings, excluding the disconnected position. */
+    const selectedEvents = new Set<string>();
+    const read = storage.queryInventoryEventsByResourceKeys.bind(storage);
+    vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(async (input) => {
+      for (const key of input.resourceKeys) selectedKeys.add(key);
+      const page = await read(input);
+      for (const event of page.events) selectedEvents.add(event.eventId);
+      return page;
+    });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Subtree absolute count requested the whole world."));
+    const quantity = scope === "populated" ? "2" : "1";
+    const command = {
+      operationId: "count", countId: "subtree-count", occurredAtEpochMs: time1,
+      selector: { itemId: "item-a", withinPlacementNodeIds: ["root"] },
+      positionWhenEmpty: position, observedMeasurements: observed(quantity),
+    };
+    const result = await inventory.counts.replaceAbsolute(command);
+    expect(result.count.status).toBe(InventoryCountStatus.Completed);
+    expect(result.event?.stockEffects).toMatchObject([
+      { position, measurementsDelta: observed(scope === "populated" ? "-1" : "1") },
+    ]);
+    expect(await inventory.read.positions({ itemId: "item-a", withinPlacementNodeIds: ["root"] })).toEqual([
+      { key: position, measurements: observed(quantity) },
+    ]);
+    expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["unrelated"] }))[0]?.measurements).toEqual(observed("7"));
+    expect(selectedKeys.has("dep:position:" + inventoryStockPositionIdentity(position))).toBe(true);
+    expect(selectedEvents.has(unrelated.event.eventId)).toBe(false);
+    const head = storage.readSegmentedStockHead();
+    expect(await createTestInventory(storage).counts.replaceAbsolute(command)).toEqual({ ...result, replayed: true });
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+    expect(world).not.toHaveBeenCalled();
+  });
+
+  it("retains observed cargo membership when its carrier leaves, loses a child and returns", async () => {
+    const carrier = defineScalarInventoryItem({
+      itemId: "carrier", revisionId: "carrier-v1", axisId: "pieces", unit: "piece",
+      tracking: { lot: InventoryTrackingRequirement.Forbidden, serial: InventoryTrackingRequirement.Optional },
+    });
+    const payload = defineScalarInventoryItem({ itemId: "payload", revisionId: "payload-v1", axisId: "pieces", unit: "piece" });
+    const catalog = defineInventoryCatalog({
+      itemRevisions: [carrier, payload], activeItemRevisionIds: { carrier: carrier.revisionId, payload: payload.revisionId },
+    });
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage, catalog);
+    const one = stockAmount("1", "piece");
+    const carrierAtRoot = { itemId: carrier.itemId, placementNodeId: "root" };
+    const carrierReceipt = await inventory.stock.receive({
+      operationId: "receive-carrier", occurredAtEpochMs: time0, to: carrierAtRoot, amount: one,
+    });
+    await inventory.stock.individualize({
+      operationId: "individualize", occurredAtEpochMs: time0, from: carrierAtRoot, amount: one,
+      serialId: "cart", asPlacementNode: { category: "cart", acceptsPlacement: true },
+    });
+    await inventory.placement.move({ operationId: "place-bin", occurredAtEpochMs: time0 + 1, nodeId: "bin", into: "cart" });
+    const position = { itemId: payload.itemId, itemRevisionId: payload.revisionId, placementNodeId: "bin" };
+    const payloadReceipt = await inventory.stock.receive({
+      operationId: "receive-payload", occurredAtEpochMs: time0 + 2, to: position, amount: stockAmount("2", "piece"),
+    });
+    const unrelated = await inventory.stock.receive({
+      operationId: "receive-unrelated", occurredAtEpochMs: time0 + 2,
+      to: { itemId: payload.itemId, placementNodeId: "unrelated" }, amount: stockAmount("7", "piece"),
+    });
+    const selector = { itemId: payload.itemId, withinPlacementNodeIds: ["root"] };
+    const lifecycleWorld = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Cargo count lifecycle requested the whole world."));
+    await inventory.counts.start({ operationId: "start", countId: "cargo-count", selector, startedAtEpochMs: time1 });
+    await inventory.counts.observe({
+      operationId: "observe", countId: "cargo-count", observedAtEpochMs: time1,
+      observations: [{ position, measurements: observed("1") }],
+    });
+    expect(lifecycleWorld).not.toHaveBeenCalled();
+    lifecycleWorld.mockRestore();
+
+    await inventory.stock.transfer({
+      operationId: "leave", occurredAtEpochMs: time1 + 1,
+      from: { ...carrierAtRoot, serialId: "cart" }, toPlacementNodeId: "outside", amount: one,
+    });
+    // The former child stays outside when the now-empty carrier returns.
+    await inventory.placement.unplace({ operationId: "unplace-bin", occurredAtEpochMs: time1 + 2, nodeId: "bin" });
+    await inventory.stock.transfer({
+      operationId: "return", occurredAtEpochMs: time2,
+      from: { ...carrierAtRoot, placementNodeId: "outside", serialId: "cart" }, toPlacementNodeId: "root", amount: one,
+    });
+
+    /** Selected topology and carrier identities used by the occurrence-cut reader. */
+    const selectedKeys = new Set<string>();
+    /** Actual retained facts returned for those dependency keys. */
+    const selectedEvents = new Set<string>();
+    const read = storage.queryInventoryEventsByResourceKeys.bind(storage);
+    vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(async (input) => {
+      for (const key of input.resourceKeys) selectedKeys.add(key);
+      const page = await read(input);
+      for (const event of page.events) selectedEvents.add(event.eventId);
+      return page;
+    });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Cargo count reconciliation requested the whole world."));
+    const command = { operationId: "reconcile", countId: "cargo-count", completedAtEpochMs: time3 };
+    const result = await inventory.counts.reconcile(command);
+    expect(result.count.status).toBe(InventoryCountStatus.Completed);
+    expect(result.event?.stockEffects).toMatchObject([{ position, measurementsDelta: observed("-1") }]);
+    expect(await inventory.read.positions({ itemId: payload.itemId, placementNodeIds: ["bin"] })).toEqual([
+      { key: position, measurements: observed("1") },
+    ]);
+    expect(await inventory.read.positions(selector)).toEqual([]);
+    expect(await inventory.read.placementAncestry("bin")).toEqual(["bin"]);
+    expect(await inventory.read.placementAncestry("cart")).toEqual(["cart", "root"]);
+    expect((await inventory.read.positions({ itemId: carrier.itemId, serialIds: ["cart"] }))[0]?.measurements).toEqual(observed("1"));
+    expect(selectedKeys.has("dep:placement-contents:root")).toBe(true);
+    expect(selectedKeys.has("dep:placement-edge:bin")).toBe(true);
+    expect(selectedKeys.has("dep:serial:" + inventorySerialIdentity(carrier.itemId, "cart"))).toBe(true);
+    expect(selectedEvents.has(carrierReceipt.event.eventId)).toBe(true);
+    expect(selectedEvents.has(payloadReceipt.event.eventId)).toBe(true);
+    expect(selectedEvents.has(unrelated.event.eventId)).toBe(false);
+    const head = storage.readSegmentedStockHead();
+    expect(await createTestInventory(storage, catalog).counts.reconcile(command)).toEqual({ ...result, replayed: true });
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+    expect(world).not.toHaveBeenCalled();
+  });
+
+  it("reconciles an unpacked row through the retained package and loose funding history", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    // Reuse the ordinary immutable-package fixture from catalog-stock.test.ts.
+    const receipt = await inventory.stock.receive({
+      operationId: "package-funding", occurredAtEpochMs: time0,
+      to: loosePosition("origin"), itemRevisionId: "item-a-v1", amount: stockAmount("40", "piece"),
+    });
+    await inventory.stock.pack({
+      operationId: "pack-one", occurredAtEpochMs: time1, from: loosePosition("origin"),
+      packagingRevisionId: "item-a-box-20-v1", packageCount: 1,
+    });
+    await inventory.stock.unpack({
+      operationId: "unpack-to-count", occurredAtEpochMs: time2,
+      from: loosePosition("origin", { packagingRevisionId: "item-a-box-20-v1" }),
+      toPlacementNodeId: "counted", packageCount: 1,
+    });
+    /** Funding facts reached outside the counted destination. */
+    const dependencyEvents = new Set<string>();
+    const query = storage.queryInventoryEventsByResourceKeys.bind(storage);
+    vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(async (input) => {
+      const page = await query(input);
+      for (const event of page.events) dependencyEvents.add(event.eventId);
+      return page;
+    });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Package count requested the whole world."));
+    const command = {
+      operationId: "package-count", countId: "package-count", itemRevisionId: "item-a-v1",
+      selector: { itemId: "item-a", itemRevisionIds: ["item-a-v1"], placementNodeIds: ["counted"] },
+      observedMeasurements: observed("18"), occurredAtEpochMs: time3,
+    };
+    const result = await inventory.counts.replaceAbsolute(command);
+    expect(result.event?.stockEffects).toMatchObject([{
+      itemRevisionId: "item-a-v1", position: { placementNodeId: "counted" }, measurementsDelta: observed("-2"),
+    }]);
+    expect(dependencyEvents.has(receipt.event.eventId)).toBe(true);
+    expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["origin"] }))[0]?.measurements).toEqual(observed("20"));
+    expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["counted"] }))[0]?.measurements).toEqual(observed("18"));
+    expect(await inventory.counts.replaceAbsolute(command)).toEqual({ ...result, replayed: true });
+    expect(world).not.toHaveBeenCalled();
+  });
+
+  it("reconciles the new unit after a public revision transition using its old funding history", async () => {
+    /** Retained source schema from the existing prospective-transition fixture. */
+    const first = defineScalarInventoryItem({ itemId: "box", revisionId: "box-count-v1", axisId: "count", unit: "piece" });
+    /** New schema representing ten physical pieces as one box. */
+    const second = defineScalarInventoryItem({ itemId: "box", revisionId: "box-count-v2", axisId: "count", unit: "box" });
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage, defineInventoryCatalog({
+      itemRevisions: [first], activeItemRevisionIds: { box: first.revisionId },
+    }));
+    const receipt = await inventory.stock.receive({
+      operationId: "transition-funding", occurredAtEpochMs: time0,
+      to: { itemId: "box", placementNodeId: "store" }, amount: stockAmount("20", "piece"),
+    });
+    await inventory.catalog.extend({
+      operationId: "publish-new-unit", occurredAtEpochMs: time1,
+      extension: { itemRevisions: [second], activeItemRevisionIds: { box: second.revisionId } },
+    });
+    const plan = await inventory.stock.planRevisionTransition({
+      itemId: "box", fromRevisionId: first.revisionId, toRevisionId: second.revisionId,
+      conversion: { sourceAmount: "10", targetAmount: "1" },
+    });
+    await inventory.stock.transitionRevision({
+      operationId: "transition-unit", occurredAtEpochMs: time2, plan,
+      reason: "Count the same physical stock in its published unit.",
+    });
+    /** The old-revision receipt must be found even though the selector names only the new revision. */
+    const dependencyEvents = new Set<string>();
+    const query = storage.queryInventoryEventsByResourceKeys.bind(storage);
+    vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(async (input) => {
+      const page = await query(input);
+      for (const event of page.events) dependencyEvents.add(event.eventId);
+      return page;
+    });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Revision count requested the whole world."));
+    const command = {
+      operationId: "new-unit-count", countId: "new-unit-count", itemRevisionId: second.revisionId,
+      selector: { itemId: "box", itemRevisionIds: [second.revisionId], placementNodeIds: ["store"] },
+      observedMeasurements: { primary: { axisId: "count", quantity: parseQuantity("1", "box") }, independent: [] },
+      occurredAtEpochMs: time3,
+    };
+    const result = await inventory.counts.replaceAbsolute(command);
+    expect(result.event?.stockEffects).toMatchObject([{
+      itemRevisionId: second.revisionId, position: { itemRevisionId: second.revisionId, placementNodeId: "store" },
+      measurementsDelta: { primary: { axisId: "count", quantity: parseQuantity("-1", "box") }, independent: [] },
+    }]);
+    expect(dependencyEvents.has(receipt.event.eventId)).toBe(true);
+    expect((await inventory.read.positions({ itemId: "box", itemRevisionIds: [second.revisionId] }))[0]?.measurements).toEqual(command.observedMeasurements);
+    expect(await inventory.counts.replaceAbsolute(command)).toEqual({ ...result, replayed: true });
+    expect(world).not.toHaveBeenCalled();
+  });
+
   it("moves an ordinary cart while an unrelated direct count remains open", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
@@ -193,8 +524,8 @@ describe("indexed physical count lifecycle", () => {
       let returnedRows = 0;
       const read = storage.queryInventoryEventsByResourceKeys.bind(storage);
       vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(async (input) => {
-        expect(input.resourceKeys).toHaveLength(1);
-        expect(input.resourceKeys[0]).toContain("dep:position:");
+        expect(input.resourceKeys).not.toHaveLength(0);
+        for (const key of input.resourceKeys) expect(key).toContain("dep:position:");
         const page = await read(input);
         returnedRows += page.events.length;
         return page;
@@ -225,6 +556,58 @@ describe("indexed physical count lifecycle", () => {
     expect(shorterChainChecks).toBeGreaterThan(0);
     expect(routeChecks[1]).toBeLessThan(shorterChainChecks * 2);
   });
+  it("reads a wide transfer funding frontier with bounded returned stock payload", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    const sourceCount = 12;
+    for (let index = 0; index < sourceCount; index += 1) {
+      await inventory.stock.receive({
+        operationId: "source-" + index, occurredAtEpochMs: time0,
+        to: loosePosition("source-" + index), amount: stockAmount("1", "piece"),
+      });
+    }
+    await inventory.stock.transferMany({
+      operationId: "gather", occurredAtEpochMs: time1,
+      lines: Array.from({ length: sourceCount }, /** The public batch retains disjoint exact source and destination routes. */ (_, index) => ({
+        from: loosePosition("source-" + index), toPlacementNodeId: "branch-" + index, amount: stockAmount("1", "piece"),
+      })),
+    });
+    for (let index = 0; index < sourceCount; index += 1) {
+      await inventory.stock.transfer({
+        operationId: "merge-" + index, occurredAtEpochMs: time1,
+        from: loosePosition("branch-" + index), toPlacementNodeId: "counted", amount: stockAmount("1", "piece"),
+      });
+    }
+    /** Measure real returned payload so duplicate wide facts cannot hide behind a linear row count. */
+    let returnedEffects = 0;
+    const query = storage.queryInventoryEvents.bind(storage);
+    vi.spyOn(storage, "queryInventoryEvents").mockImplementation(async (input) => {
+      const page = await query(input);
+      for (const event of page.events) returnedEffects += event.stockEffects.length;
+      return page;
+    });
+    const read = storage.queryInventoryEventsByResourceKeys.bind(storage);
+    vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(async (input) => {
+      const page = await read(input);
+      for (const event of page.events) returnedEffects += event.stockEffects.length;
+      return page;
+    });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Wide transfer count requested the whole world."));
+    const command = {
+      operationId: "count", countId: "wide-count", itemRevisionId: "item-a-v2", occurredAtEpochMs: time2,
+      selector: { itemId: "item-a", placementNodeIds: ["counted"] }, observedMeasurements: observed(String(sourceCount - 1)),
+    };
+    const result = await inventory.counts.replaceAbsolute(command);
+    expect(result.event?.stockEffects).toMatchObject([{
+      position: { itemRevisionId: "item-a-v2", placementNodeId: "counted" }, measurementsDelta: observed("-1"),
+    }]);
+    expect((await inventory.read.positions(command.selector))[0]?.measurements).toEqual(command.observedMeasurements);
+    expect(await createTestInventory(storage).counts.replaceAbsolute(command)).toEqual({ ...result, replayed: true });
+    // Two planning stages may reread their selected frontier; each source must not return the entire batch separately.
+    expect(returnedEffects).toBeLessThanOrEqual(20 * sourceCount);
+    expect(world).not.toHaveBeenCalled();
+  });
+
   it("keeps ordinary receive, issue, transfer and scrap indexed while a count is open", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);

@@ -7,7 +7,7 @@ import { emptyInventoryCountBook, type InventoryCount, type InventoryCountBook, 
 import { assertInventoryEpochMilliseconds, InventoryEventKind, InventoryTraceabilityRelationAction, InventoryTraceabilityRelationKind, type InventoryCommittedEvent, type InventoryEventDraft } from "./events.js";
 import type { InventoryEventQuery } from "./event-query.js";
 import { createInventoryCountBookDelta, type InventoryCountBookDelta } from "./integrity.js";
-import { inventoryStockPositionIdentity, type InventoryMetadata, type InventoryStockPosition, type InventoryStockPositionKey } from "./model.js";
+import { inventorySerialIdentity, inventoryStockPositionIdentity, type InventoryMetadata, type InventoryStockPosition, type InventoryStockPositionKey } from "./model.js";
 import { inventoryPlacementAncestry } from "./placement.js";
 import type { InventorySegmentedPlacementReader } from "./segmented-placement.js";
 import { findInventoryPositions, type InventoryDeficitPolicy, type InventoryProjectionState } from "./projection.js";
@@ -170,7 +170,7 @@ export interface CommitInventoryCountOperationInput {
   readonly plan: (context: InventoryCountOperationPlanningContext) => InventoryCountOperationPlan | Promise<InventoryCountOperationPlan>;
 }
 
-/** Signal a genuine unsupported historical/topology scope to the canonical count coordinator. */
+/** Signal evidence outside the supported scoped replay closure to the canonical count coordinator. */
 class InventoryCountScopeUnavailableError extends Error {}
 
 /** Signal that indexed evidence belongs to a different publication attempt. */
@@ -324,104 +324,317 @@ export async function commitInventoryCountOperation(input: CommitInventoryCountO
   return { receipt: result.receipt, count, ...(result.event === undefined ? {} : { event: result.event }), replayed: result.replayed };
 }
 
-/** Load only selected direct-stock history and incoming stock-age prerequisites. */
+/** Load ordinary count facts with serial, transfer, provenance and historical placement dependencies. */
 async function readScopedCountEvents(
   storage: InventorySegmentedCountStorageCapability,
   selector: InventoryStockSelector,
   recordSequence: number,
   exactPosition?: InventoryStockPositionKey,
 ): Promise<readonly InventoryCommittedEvent[]> {
-  if (selector.withinPlacementNodeIds !== undefined || exactPosition?.serialId !== undefined) throw new InventoryCountScopeUnavailableError();
-  /** Deduplicate complete retained facts reached through overlapping position indexes. */
+  /** Direct filters remain independent of the topology reconstructed by the count reducer. */
+  const { withinPlacementNodeIds, ...directSelector } = selector;
+  /** Deduplicate complete retained facts reached through overlapping resource indexes. */
   const events = new Map<string, InventoryCommittedEvent>();
-  /** Incoming provenance can need an earlier source prefix even when its source is outside the count. */
-  const sourcePositions = new Map<string, InventoryStockPositionKey>();
-  /** Newly required source prefixes form an append-only queue. */
-  const pendingSourcePositions: InventoryStockPositionKey[] = [];
-  /** Incoming routes retained before their destination becomes part of the required source prefix. */
+  /** Each resource posting list enters the append-only work queue once. */
+  const queuedKeys = new Set<string>();
+  /** Dependencies discovered while reading a page extend this same queue. */
+  const pendingKeys: string[] = [];
+  /** Exact funding rows and complete serial routes needed by a retained arrival. */
+  const requiredStockKeys = new Set<string>();
+  /** Incoming routes can arrive before their destination becomes a required funding row. */
   const waitingSourcesByDestination = new Map<string, InventoryStockPositionKey[]>();
-  /** Exact source postings already loaded. */
-  const queriedPositions = new Set<string>();
-  /** Queue each newly required source once, including sources discovered through already loaded routes. */
-  const enqueueSourcePosition = (position: InventoryStockPositionKey): void => {
-    const identity = inventoryStockPositionIdentity(position);
-    if (sourcePositions.has(identity)) return;
-    sourcePositions.set(identity, position);
-    pendingSourcePositions.push(position);
-  };
-  /** Accept only ordinary additive stock histories; complex historical scopes retain their canonical owner. */
-  const addEvents = (values: readonly InventoryCommittedEvent[]): void => {
-    for (const event of values) {
-      // Overlapping position indexes return the same immutable fact; admit its routes only once.
-      if (events.has(event.eventId)) continue;
-      if (event.stockEffects.length === 0 && event.correction === undefined && event.historicalRepair === undefined) continue;
-      // An edge subset of retained additive genealogy remains acyclic. The count reducer
-      // can replay these ordinary transformation facts without unrelated graph history.
-      const additiveGenealogy = event.kind === InventoryEventKind.Transformation && event.traceabilityChanges.every(
-        /** Invalidation and non-genealogy graph changes still need their canonical retained context. */
-        (change) => change.action === InventoryTraceabilityRelationAction.Add && change.kind === InventoryTraceabilityRelationKind.Genealogy,
-      );
-      if (event.correction !== undefined || event.historicalRepair !== undefined || event.transferLifecycle !== undefined ||
-          (event.traceabilityChanges.length !== 0 && !additiveGenealogy) || (event.placementChanges?.length ?? 0) !== 0 ||
-          (event.positiveLayerProvenanceOverrides?.length ?? 0) !== 0 ||
-          event.stockEffects.some(
-            /** Serial lifetimes retain their canonical historical validation. */
-            (effect) => effect.position.serialId !== undefined) ||
-          (event.kind !== InventoryEventKind.Receipt && event.kind !== InventoryEventKind.Issue &&
-           event.kind !== InventoryEventKind.Transfer && event.kind !== InventoryEventKind.Reclassification &&
-           event.kind !== InventoryEventKind.Scrap && event.kind !== InventoryEventKind.CountAdjustment &&
-           event.kind !== InventoryEventKind.Transformation)) {
-        throw new InventoryCountScopeUnavailableError();
-      }
-      events.set(event.eventId, event);
-      for (const route of event.positiveLayerProvenanceTransfers ?? []) {
-        const destinationId = inventoryStockPositionIdentity(route.to);
-        if (inventoryStockPositionMatchesNormalizedSelector(route.to, selector) || sourcePositions.has(destinationId)) {
-          enqueueSourcePosition(route.from);
-          continue;
-        }
-        // Another route can make this destination relevant after this event has already been read.
-        let waitingSources = waitingSourcesByDestination.get(destinationId);
-        if (waitingSources === undefined) {
-          waitingSources = [];
-          waitingSourcesByDestination.set(destinationId, waitingSources);
-        }
-        waitingSources.push(route.from);
+  /** Potential descendant destinations activate when their node joins the loaded component. */
+  const waitingDestinationKeysByNode = new Map<string, Set<string>>();
+  /** Each destination becomes active once, independently of overlapping event postings. */
+  const activeDestinationKeys = new Set<string>();
+  /** Activation drains earlier routes without revisiting their immutable events. */
+  const pendingDestinationKeys: string[] = [];
+  /** A relevant structured transfer replays all its retained lifecycle stages. */
+  const requiredTransferIds = new Set<string>();
+  /** Retained positions from a lifecycle can become funding dependencies after their events were read. */
+  const positionsByTransfer = new Map<string, Map<string, InventoryStockPositionKey>>();
+  /** Stock-key activation finds earlier lifecycle stages without rescanning their immutable effects. */
+  const waitingTransfersByStockKey = new Map<string, Set<string>>();
+  /** Each newly relevant lifecycle exposes its already retained positions once. */
+  const pendingTransfers: string[] = [];
+  /** Potential descendants need their retained contents, including links changed while outside a root. */
+  const descendantNodeIds = new Set<string>();
+  /** Ancestors need definitions and edges without importing all their sibling subtrees. */
+  const ancestorNodeIds = new Set<string>();
+  /** Definitions can be discovered before their node becomes relevant. */
+  const embodiedSerialsByNode = new Map<string, Set<string>>();
+  /** A carrier entering a tracked parent can reveal its node through an earlier definition. */
+  const embodiedNodesBySerial = new Map<string, Set<string>>();
+  /** Serials seen at tracked parents may carry a node containing the counted item. */
+  const descendantCarrierSerials = new Set<string>();
+  /** Earlier serial positions supply ancestry when a later definition establishes an embodiment. */
+  const serialPositions = new Map<string, Map<string, InventoryStockPositionKey>>();
+
+  /** Queue a resource posting list without repeating earlier reads. */
+  function enqueueKey(key: string): void {
+    if (queuedKeys.has(key)) return;
+    queuedKeys.add(key);
+    pendingKeys.push(key);
+  }
+  /** Serial dependencies follow the whole resource; loose funding remains an exact row. */
+  function stockKey(position: InventoryStockPositionKey): string {
+    return position.serialId === undefined
+      ? "dep:position:" + inventoryStockPositionIdentity(position)
+      : "dep:serial:" + inventorySerialIdentity(position.itemId, position.serialId);
+  }
+  /** Activate a retained destination without recursively following its incoming routes. */
+  function activateDestination(key: string): void {
+    if (activeDestinationKeys.has(key)) return;
+    activeDestinationKeys.add(key);
+    pendingDestinationKeys.push(key);
+  }
+  /** Make incoming provenance discoverable even when its destination was read first. */
+  function enqueueStockKey(key: string): void {
+    if (requiredStockKeys.has(key)) return;
+    requiredStockKeys.add(key);
+    activateDestination(key);
+    enqueueKey(key);
+    const transfers = waitingTransfersByStockKey.get(key);
+    waitingTransfersByStockKey.delete(key);
+    for (const transferId of transfers ?? []) enqueueTransfer(transferId);
+  }
+  /** Retain an exact loose source or every position occupied by one serialized source. */
+  function enqueueStockPosition(position: InventoryStockPositionKey): void {
+    enqueueStockKey(stockKey(position));
+  }
+  /** Read only upward topology for every retained position occupied by a relevant carrier. */
+  function enqueueSerialParents(identity: string): void {
+    for (const position of serialPositions.get(identity)?.values() ?? []) {
+      if (position.placementNodeId !== undefined) enqueueNode(position.placementNodeId, false);
+    }
+  }
+  /** Promote one node to a potential descendant, or retain only its upward validation path. */
+  function enqueueNode(nodeId: string, includeContents: boolean): void {
+    if (includeContents && !descendantNodeIds.has(nodeId)) {
+      descendantNodeIds.add(nodeId);
+      enqueueKey("dep:placement-contents:" + nodeId);
+      const destinations = waitingDestinationKeysByNode.get(nodeId);
+      waitingDestinationKeysByNode.delete(nodeId);
+      for (const key of destinations ?? []) activateDestination(key);
+    }
+    if (!ancestorNodeIds.has(nodeId)) {
+      ancestorNodeIds.add(nodeId);
+      enqueueKey("dep:placement-definition:" + nodeId);
+      enqueueKey("dep:placement-edge:" + nodeId);
+      for (const identity of embodiedSerialsByNode.get(nodeId) ?? []) {
+        enqueueStockKey("dep:serial:" + identity);
       }
     }
-  };
-  /** Read one exact position's retained postings at the expected journal head. */
-  const readPosition = async (position: InventoryStockPositionKey): Promise<void> => {
-    const identity = inventoryStockPositionIdentity(position);
-    if (queriedPositions.has(identity)) return;
-    queriedPositions.add(identity);
-    let afterRecordSequence: number | undefined;
-    do {
-      const page = await storage.queryInventoryEventsByResourceKeys({
-        resourceKeys: ["dep:position:" + identity],
-        ...(afterRecordSequence === undefined ? {} : { afterRecordSequence }), limit: 1_000,
-      });
-      if (page.throughRecordSequence !== recordSequence) throw new InventoryCountScopeChangedError();
-      addEvents(page.events);
-      afterRecordSequence = page.nextAfterRecordSequence;
-    } while (afterRecordSequence !== undefined);
-  };
+  }
+  /** A stock route through a tracked parent may move an embodied descendant without explicit edges. */
+  function enqueueDescendantCarrier(identity: string): void {
+    if (descendantCarrierSerials.has(identity)) return;
+    descendantCarrierSerials.add(identity);
+    enqueueStockKey("dep:serial:" + identity);
+    for (const nodeId of embodiedNodesBySerial.get(identity) ?? []) enqueueNode(nodeId, true);
+  }
+  /** The shared projector later decides exact membership at the physical observation cut. */
+  function matchesPotentialCountPosition(position: InventoryStockPositionKey): boolean {
+    return inventoryStockPositionMatchesNormalizedSelector(position, directSelector) &&
+      (withinPlacementNodeIds === undefined ||
+       (position.placementNodeId !== undefined && descendantNodeIds.has(position.placementNodeId)));
+  }
+  /** Keep a counted row or a row supplying its retained provenance. */
+  function needsPosition(position: InventoryStockPositionKey): boolean {
+    return requiredStockKeys.has(stockKey(position)) || matchesPotentialCountPosition(position);
+  }
+  /** Retain one structured lifecycle as a unit; its stages expose their own funding rows. */
+  function enqueueTransfer(transferId: string): void {
+    if (requiredTransferIds.has(transferId)) return;
+    requiredTransferIds.add(transferId);
+    pendingTransfers.push(transferId);
+    enqueueKey("dep:transfer:" + transferId);
+  }
+  /** Index each newly retained lifecycle stage so a later required row can activate the whole transfer. */
+  function rememberTransfer(event: InventoryCommittedEvent): void {
+    const transferId = event.transferLifecycle?.transferId;
+    if (transferId === undefined) return;
+    let positions = positionsByTransfer.get(transferId);
+    if (positions === undefined) positionsByTransfer.set(transferId, positions = new Map());
+    for (const { position } of event.stockEffects) {
+      const key = stockKey(position);
+      positions.set(key, position);
+      if (requiredTransferIds.has(transferId)) {
+        // New stages discovered after activation contribute any previously unseen funding rows.
+        enqueueStockPosition(position);
+      } else if (needsPosition(position)) {
+        enqueueTransfer(transferId);
+      } else {
+        let transfers = waitingTransfersByStockKey.get(key);
+        if (transfers === undefined) waitingTransfersByStockKey.set(key, transfers = new Set());
+        transfers.add(transferId);
+      }
+    }
+  }
+  /** Cache ordinary embodiment evidence independently of discovery order. */
+  function rememberEmbodiments(event: InventoryCommittedEvent): void {
+    if (withinPlacementNodeIds === undefined) return;
+    for (const definition of event.placementNodeDefinitions ?? []) {
+      const embodiedBy = definition.embodiedBy;
+      if (embodiedBy === undefined) continue;
+      const identity = inventorySerialIdentity(embodiedBy.itemId, embodiedBy.serialId);
+      let serials = embodiedSerialsByNode.get(definition.nodeId);
+      if (serials === undefined) embodiedSerialsByNode.set(definition.nodeId, serials = new Set());
+      serials.add(identity);
+      let nodes = embodiedNodesBySerial.get(identity);
+      if (nodes === undefined) embodiedNodesBySerial.set(identity, nodes = new Set());
+      nodes.add(definition.nodeId);
+      if (ancestorNodeIds.has(definition.nodeId)) {
+        enqueueStockKey("dep:serial:" + identity);
+        enqueueSerialParents(identity);
+      }
+      if (descendantCarrierSerials.has(identity)) enqueueNode(definition.nodeId, true);
+    }
+  }
+  /** Follow topology and carrier references whenever a posting list makes their role relevant. */
+  function discoverPlacement(event: InventoryCommittedEvent): void {
+    if (withinPlacementNodeIds === undefined) return;
+    for (const definition of event.placementNodeDefinitions ?? []) {
+      const embodiedBy = definition.embodiedBy;
+      if (embodiedBy !== undefined && ancestorNodeIds.has(definition.nodeId)) {
+        // The definition may have arrived before this node gained an ancestor or descendant role.
+        enqueueSerialParents(inventorySerialIdentity(embodiedBy.itemId, embodiedBy.serialId));
+      }
+    }
+    for (const change of event.placementChanges ?? []) {
+      if ((change.fromParentNodeId !== undefined && descendantNodeIds.has(change.fromParentNodeId)) ||
+          (change.toParentNodeId !== undefined && descendantNodeIds.has(change.toParentNodeId))) {
+        enqueueNode(change.nodeId, true);
+      }
+      if (ancestorNodeIds.has(change.nodeId)) {
+        if (change.fromParentNodeId !== undefined) enqueueNode(change.fromParentNodeId, false);
+        if (change.toParentNodeId !== undefined) enqueueNode(change.toParentNodeId, false);
+      }
+    }
+    for (const { position } of event.stockEffects) {
+      if (position.serialId === undefined) continue;
+      const identity = inventorySerialIdentity(position.itemId, position.serialId);
+      let positions = serialPositions.get(identity);
+      if (positions === undefined) serialPositions.set(identity, positions = new Map());
+      positions.set(inventoryStockPositionIdentity(position), position);
+      if (position.placementNodeId !== undefined && descendantNodeIds.has(position.placementNodeId)) {
+        enqueueDescendantCarrier(identity);
+      }
+      if (position.placementNodeId === undefined) continue;
+      for (const nodeId of embodiedNodesBySerial.get(identity) ?? []) {
+        if (ancestorNodeIds.has(nodeId)) {
+          enqueueNode(position.placementNodeId, false);
+          break;
+        }
+      }
+    }
+  }
+  /** Index each immutable event's provenance routes once, then activate them by destination identity. */
+  function admitProvenanceRoutes(event: InventoryCommittedEvent): void {
+    for (const route of event.positiveLayerProvenanceTransfers ?? []) {
+      const destinationKey = stockKey(route.to);
+      if (inventoryStockPositionMatchesNormalizedSelector(route.to, directSelector)) {
+        const nodeId = route.to.placementNodeId;
+        if (withinPlacementNodeIds === undefined || (nodeId !== undefined && descendantNodeIds.has(nodeId))) {
+          activateDestination(destinationKey);
+        } else if (nodeId !== undefined) {
+          // A later descendant promotion must discover routes admitted before that topology role existed.
+          let destinations = waitingDestinationKeysByNode.get(nodeId);
+          if (destinations === undefined) waitingDestinationKeysByNode.set(nodeId, destinations = new Set());
+          destinations.add(destinationKey);
+        }
+      }
+      if (activeDestinationKeys.has(destinationKey)) {
+        enqueueStockPosition(route.from);
+      } else {
+        let waiting = waitingSourcesByDestination.get(destinationKey);
+        if (waiting === undefined) waitingSourcesByDestination.set(destinationKey, waiting = []);
+        waiting.push(route.from);
+      }
+    }
+  }
+  /** Admit ordinary facts while leaving correction and historical assertion ownership unchanged. */
+  function addEvents(values: readonly InventoryCommittedEvent[]): void {
+    for (const event of values) {
+      /** Cache immutable evidence once while allowing a later topology role to expose dependencies. */
+      const alreadyRetained = events.has(event.eventId);
+      // Direct selectors never acquire a new topology role. Indexed stock activation owns later funding needs.
+      if (alreadyRetained && withinPlacementNodeIds === undefined) continue;
+      if (!alreadyRetained) {
+        if (event.stockEffects.length === 0 && event.correction === undefined && event.historicalRepair === undefined &&
+            event.transferLifecycle === undefined && (event.placementChanges?.length ?? 0) === 0 &&
+            (event.placementNodeDefinitions?.length ?? 0) === 0) continue;
+        /** An edge subset of ordinary additive genealogy needs no unrelated graph history. */
+        const additiveGenealogy = event.kind === InventoryEventKind.Transformation && event.traceabilityChanges.every(
+          /** Non-genealogy changes retain their existing canonical history requirement. */
+          (change) => change.action === InventoryTraceabilityRelationAction.Add && change.kind === InventoryTraceabilityRelationKind.Genealogy,
+        );
+        if (event.correction !== undefined || event.historicalRepair !== undefined ||
+            (event.traceabilityChanges.length !== 0 && !additiveGenealogy) ||
+            (event.positiveLayerProvenanceOverrides?.length ?? 0) !== 0 ||
+            (event.kind !== InventoryEventKind.Opening && event.kind !== InventoryEventKind.Receipt &&
+             event.kind !== InventoryEventKind.Issue && event.kind !== InventoryEventKind.Transfer &&
+             event.kind !== InventoryEventKind.Reclassification && event.kind !== InventoryEventKind.RevisionTransition &&
+             event.kind !== InventoryEventKind.Pack && event.kind !== InventoryEventKind.Unpack &&
+             event.kind !== InventoryEventKind.Scrap && event.kind !== InventoryEventKind.CountAdjustment &&
+             event.kind !== InventoryEventKind.Transformation && event.kind !== InventoryEventKind.Placement &&
+             event.kind !== InventoryEventKind.PlacementNodeMetadata)) {
+          throw new InventoryCountScopeUnavailableError();
+        }
+        events.set(event.eventId, event);
+        rememberEmbodiments(event);
+      }
+      // A fact first found through an ancestor can later arrive through a descendant's contents.
+      discoverPlacement(event);
+      for (const { position } of event.stockEffects) {
+        if (position.serialId !== undefined && matchesPotentialCountPosition(position)) enqueueStockPosition(position);
+      }
+      if (!alreadyRetained) {
+        rememberTransfer(event);
+        admitProvenanceRoutes(event);
+      } else {
+        const transferId = event.transferLifecycle?.transferId;
+        if (transferId !== undefined && !requiredTransferIds.has(transferId) && event.stockEffects.some(
+          /** A later hierarchy role can make one already retained lifecycle stage relevant. */
+          ({ position }) => needsPosition(position),
+        )) enqueueTransfer(transferId);
+      }
+    }
+  }
+
+  for (const root of withinPlacementNodeIds ?? []) enqueueNode(root, true);
   if (exactPosition !== undefined) {
-    await readPosition(exactPosition);
-  } else {
+    enqueueStockPosition(exactPosition);
+  } else if (withinPlacementNodeIds === undefined) {
+    /** Preserve the existing indexed selector seed for direct count scopes. */
     const placements = selector.placementNodeIds ??
       (selector.placement?.kind === InventoryOptionalIdentityConstraintKind.Allowed ? selector.placement.valueIds : undefined);
+    /** Public lot indexes retain the item-qualified identity. */
     const lots = selector.lotIds ??
       (selector.lot?.kind === InventoryOptionalIdentityConstraintKind.Allowed ? selector.lot.valueIds : undefined);
+    /** Only finite serial identities map to the public serial index; None and Any keep their selector semantics. */
+    const serials = selector.serialIds ??
+      (selector.serial?.kind === InventoryOptionalIdentityConstraintKind.Allowed ? selector.serial.valueIds : undefined);
+    /** Direct history uses all supported finite public resource filters. */
     const query: InventoryEventQuery = {
+      /** Scope the seed to the declared item. */
       itemIds: [selector.itemId],
+      /** Preserve any exact schema restriction from the declared selector. */
       ...(selector.itemRevisionIds === undefined ? {} : { itemRevisionIds: selector.itemRevisionIds }),
+      /** Direct placements are indexable independently of hierarchy membership. */
       ...(placements === undefined ? {} : { placementNodeIds: placements }),
+      /** Serial query identities retain their owning item. */
+      ...(serials === undefined ? {} : { serials: serials.map(
+        /** Qualify each requested serial by its stable item identity. */
+        (serialId) => ({ itemId: selector.itemId, serialId })) }),
+      /** Lot query identities retain their owning item. */
       ...(lots === undefined ? {} : { lots: lots.map(
         /** Qualify each requested lot by its stable item identity. */
         (lotId) => ({ itemId: selector.itemId, lotId })) }),
+      /** Keep the existing page size for resource and public journal reads. */
       limit: 1_000,
     };
+    /** Each public page remains bound to the captured journal head. */
     let cursor: string | undefined;
     do {
       const page = await storage.queryInventoryEvents({ ...query, ...(cursor === undefined ? {} : { cursor }) });
@@ -430,14 +643,48 @@ async function readScopedCountEvents(
       cursor = page.nextCursor;
     } while (cursor !== undefined);
   }
-  // Array iteration includes sources appended by each read without revisiting earlier queue entries.
-  for (const position of pendingSourcePositions) {
-    const identity = inventoryStockPositionIdentity(position);
-    const waitingSources = waitingSourcesByDestination.get(identity);
-    waitingSourcesByDestination.delete(identity);
-    for (const source of waitingSources ?? []) enqueueSourcePosition(source);
-    await readPosition(position);
+  /** Advance each resource and route-activation queue once as new dependencies append to them. */
+  let nextResource = 0;
+  /** Earlier destinations can activate after their event's posting list has finished. */
+  let nextDestination = 0;
+  /** Each activated transfer contributes its already retained row keys once. */
+  let nextTransfer = 0;
+  while (nextResource < pendingKeys.length || nextDestination < pendingDestinationKeys.length || nextTransfer < pendingTransfers.length) {
+    // Close all currently known routes and lifecycle stages before freezing the next resource frontier.
+    while (nextDestination < pendingDestinationKeys.length || nextTransfer < pendingTransfers.length) {
+      while (nextDestination < pendingDestinationKeys.length) {
+        const destinationKey = pendingDestinationKeys[nextDestination]!;
+        nextDestination += 1;
+        const waiting = waitingSourcesByDestination.get(destinationKey);
+        waitingSourcesByDestination.delete(destinationKey);
+        for (const source of waiting ?? []) enqueueStockPosition(source);
+      }
+      while (nextTransfer < pendingTransfers.length) {
+        const transferId = pendingTransfers[nextTransfer]!;
+        nextTransfer += 1;
+        for (const position of positionsByTransfer.get(transferId)?.values() ?? []) enqueueStockPosition(position);
+      }
+    }
+    if (nextResource === pendingKeys.length) continue;
+    /** Freeze this frontier for every page; dependencies found while reading enter the next frontier. */
+    const resourceKeys = pendingKeys.slice(nextResource);
+    nextResource = pendingKeys.length;
+    /** Resource pagination preserves the same captured journal sequence across the complete closure. */
+    let afterRecordSequence: number | undefined;
+    do {
+      const page = await storage.queryInventoryEventsByResourceKeys({
+        /** Union postings return one immutable fact even when a wide operation touches many frontier keys. */
+        resourceKeys,
+        ...(afterRecordSequence === undefined ? {} : { afterRecordSequence }),
+        /** Match the public seed page size. */
+        limit: 1_000,
+      });
+      if (page.throughRecordSequence !== recordSequence) throw new InventoryCountScopeChangedError();
+      addEvents(page.events);
+      afterRecordSequence = page.nextAfterRecordSequence;
+    } while (afterRecordSequence !== undefined);
   }
+  /** Preserve physical timestamps and durable order for the shared occurrence-cut reducer. */
   const ordered = [...events.values()];
   ordered.sort(
     /** Present retained facts to the shared reducer in durable sequence order. */
