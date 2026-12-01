@@ -1,3 +1,5 @@
+import type { InventoryCommittedEvent } from "./events.js";
+import { inventoryPlacementAncestry } from "./placement.js";
 import { inventoryAvailabilityRevisionIds, summarizeInventoryAvailabilityRevisionFromPool, summarizeInventoryAvailability, type InventoryAvailabilitySummary } from "./availability.js";
 import { inventoryScopedStockMatches } from "./stock-scope.js";
 import { inventoryCatalogFromSnapshot, type InventoryCatalog } from "./catalog.js";
@@ -151,28 +153,7 @@ export async function commitInventoryReservationOperation(input: CommitInventory
         if (logical.event !== undefined) {
           const event = commitInventoryEvent(logical.event, recordedAtEpochMs, head.recordSequence + 1);
           assertReservationConsumptionMatchesIssue({ catalog: context.catalog, baseBook: book, reservationDelta: delta, committedEvent: event, operationId });
-          const starts = createInventorySparseRecord<number>();
-          for (const row of rows) if (row.layerStartedAtEpochMs !== undefined) setInventorySparseRecordValue(starts, inventoryStockPositionIdentity(row.position.key), row.layerStartedAtEpochMs);
-          const trial = createInMemoryInventorySegmentedPositionStore({ positions: rows.map(/** Reuse captured exact stock without manufacturing a projection. */ (row) => row.position), positiveLayerStarts: starts, revision: head.worldRevision });
-          trial.applyStockEffects({ expectedRevision: head.worldRevision, nextRevision: head.worldRevision + 1, event, deficitPolicy: input.deficitPolicy });
-          const nextRows: InventoryScopedStockPosition[] = [];
-          const byIdentity = new Map(rows.map(/** Retain exact pre-event metadata where a position already exists. */ (row) => [inventoryStockPositionIdentity(row.position.key), row]));
-          const keys = new Map(rows.map(/** Visit each surviving or changed exact position once. */ (row) => [inventoryStockPositionIdentity(row.position.key), row.position.key]));
-          for (const effect of event.stockEffects) keys.set(inventoryStockPositionIdentity(effect.position), effect.position);
-          for (const [identity, key] of keys) {
-            const position = trial.position(identity);
-            if (position === undefined) continue;
-            const retainedRow = byIdentity.get(identity);
-            nextRows.push(retainedRow === undefined
-              ? { position, ancestry: key.placementNodeId === undefined ? [] : typeof stock.placement === "function" ? stock.placement(key.placementNodeId) : [] }
-              : { ...retainedRow, position });
-          }
-          const indexedAfter = createInventoryReservationStockContext({ rows: nextRows,
-            /** Reuse the captured paths for this balance-only consumption trial. */
-            ancestry: (nodeId) => typeof stock.placement === "function" ? stock.placement(nodeId) : [],
-            /** The trial retains the captured expiry predicate below instead of deriving another cutoff. */
-            effectiveUseByEpochMs: () => undefined });
-          afterStock = { ...indexedAfter, isExpiredAt: stock.isExpiredAt };
+          afterStock = applyInventoryReservationStockEvent({ rows, stock, event, expectedRevision: head.worldRevision, nextRevision: head.worldRevision + 1, deficitPolicy: input.deficitPolicy });
           consumedWithoutMoreShortage = inventoryReservationConsumptionDoesNotIncreaseShortage({
             catalog: context.catalog, baseProjection: stock, baseReservations: book,
             projection: afterStock, reservations: logical.reservationResult.book, recordedAtEpochMs, consumedReservationId: reservationId,
@@ -545,4 +526,50 @@ export async function readInventoryScopedGlobalAvailability(input: ReadInventory
   const world = await storage.readWorld();
   const catalog = world.revision === 0 && input.catalog !== undefined ? input.catalog : inventoryCatalogFromSnapshot(world.catalog);
   return summarizeInventoryAvailability({ catalog, projection: world.projection, reservations: world.reservations, selector, atEpochMs: input.atEpochMs ?? input.clock.nowEpochMs() });
+}
+
+/** A balance-only physical event over a captured reservation competition component. */
+export interface ApplyInventoryReservationStockEventInput {
+  /** Complete signed stock rows in the selected competition pools. */
+  readonly rows: readonly InventoryScopedStockPosition[];
+  /** Accepted ancestry and expiry, captured for every pre-event and credited event identity. */
+  readonly stock: InventoryReservationStockContext;
+  /** Committed physical postings whose metadata and topology remain at the captured cut. */
+  readonly event: InventoryCommittedEvent;
+  /** Shared stock revision of the captured pre-event component. */
+  readonly expectedRevision: number;
+  /** Next shared revision used by the existing exact stock-effect owner. */
+  readonly nextRevision: number;
+  /** Existing signed physical-stock policy. */
+  readonly deficitPolicy: InventoryDeficitPolicy;
+}
+
+/** Apply exact stock effects without losing the pre-event claim component or its captured metadata. */
+export function applyInventoryReservationStockEvent(input: ApplyInventoryReservationStockEventInput): InventoryReservationStockContext {
+  const { rows, stock, event, expectedRevision, nextRevision, deficitPolicy } = input;
+  /** The same accepted ancestry serves both canonical and selected contexts. */
+  const ancestry = (nodeId: string): readonly string[] => typeof stock.placement === "function"
+    ? stock.placement(nodeId) : inventoryPlacementAncestry(stock.placement, nodeId);
+  const starts = createInventorySparseRecord<number>();
+  for (const row of rows) if (row.layerStartedAtEpochMs !== undefined) setInventorySparseRecordValue(starts, inventoryStockPositionIdentity(row.position.key), row.layerStartedAtEpochMs);
+  const trial = createInMemoryInventorySegmentedPositionStore({ positions: rows.map(/** Reuse captured exact stock without manufacturing a projection. */ (row) => row.position), positiveLayerStarts: starts, revision: expectedRevision });
+  trial.applyStockEffects({ expectedRevision: expectedRevision, nextRevision: nextRevision, event, deficitPolicy: deficitPolicy });
+  const nextRows: InventoryScopedStockPosition[] = [];
+  const byIdentity = new Map(rows.map(/** Retain exact pre-event metadata where a position already exists. */ (row) => [inventoryStockPositionIdentity(row.position.key), row]));
+  const keys = new Map(rows.map(/** Visit each surviving or changed exact position once. */ (row) => [inventoryStockPositionIdentity(row.position.key), row.position.key]));
+  for (const effect of event.stockEffects) keys.set(inventoryStockPositionIdentity(effect.position), effect.position);
+  for (const [identity, key] of keys) {
+    const position = trial.position(identity);
+    if (position === undefined) continue;
+    const retainedRow = byIdentity.get(identity);
+    nextRows.push(retainedRow === undefined
+      ? { position, ancestry: key.placementNodeId === undefined ? [] : ancestry(key.placementNodeId) }
+      : { ...retainedRow, position });
+  }
+  const indexedAfter = createInventoryReservationStockContext({ rows: nextRows,
+    /** Reuse the captured paths for this balance-only consumption trial. */
+    ancestry: ancestry,
+    /** The trial retains the captured expiry predicate below instead of deriving another cutoff. */
+    effectiveUseByEpochMs: () => undefined });
+  return { ...indexedAfter, isExpiredAt: stock.isExpiredAt };
 }
