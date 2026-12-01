@@ -419,7 +419,7 @@ export interface InventoryEventDraft {
   readonly traceabilityChanges: readonly InventoryTraceabilityRelationChange[];
   /** Optional first-class physical transfer lifecycle transition represented by this event. */
   readonly transferLifecycle?: InventoryTransferLifecycleChange;
-  /** Required exact retained catalogue digest for a catalogue-publication event. */
+  /** Complete snapshot digest for a full publication, or catalogDelta.catalogRoot for an incremental publication. */
   readonly catalogDigest?: string;
   /** Exact catalogue snapshot published by a catalogue-publication event. */
   readonly catalogSnapshot?: InventoryCatalogSnapshot;

@@ -564,7 +564,7 @@ describe("native selected summary acquisition and read contention", () => {
     expect(world).not.toHaveBeenCalled();
   });
 
-  it.each(["collection", "fungibility", "summary", "positions"] as const)("rejects native %s selector decline without a whole-world fallback", async (kind) => {
+  it.each(["collection", "fungibility", "summary"] as const)("rejects native %s selector decline without a whole-world fallback", async (kind) => {
     const { backing } = await nativeSummaryFixture();
     const world = vi.fn(async () => { throw new Error("A declined native selector requested the whole world."); });
     const reader = new Proxy(backing, {
@@ -581,6 +581,38 @@ describe("native selected summary acquisition and read contention", () => {
     });
     await expect(readNativeSummaryFixture(kind, createInventoryOnce({ storage: reader, clock: clockAt(time2) })))
       .rejects.toThrow("Inventory native position read does not support the requested selector.");
+    expect(world).not.toHaveBeenCalled();
+  });
+
+  it("uses the canonical projection after a coherent native position selector decline", async () => {
+    const { backing, canonical } = await nativeSummaryFixture();
+    const expected = await readNativeSummaryFixture("positions", canonical);
+    expect(expected).toHaveLength(2);
+    const segment = backing.readPositionSegment();
+    /** This direct-only reader supports exact selection and explicitly declines ancestry selection. */
+    const query = vi.fn((selector: Parameters<typeof segment.queryPositions>[0]) =>
+      selector.withinPlacementNodeIds === undefined ? segment.queryPositions(selector) : undefined);
+    const world = vi.fn(backing.readWorld.bind(backing));
+    const storage = {
+      ...canonicalForwardingStorage(backing),
+      /** Retain the base adapter's complete projection for a coherent selector decline. */
+      readWorld: world,
+      /** Expose the optional direct-position capability without placement ancestry. */
+      readPositionSegment: () => ({
+        ...segment,
+        /** Preserve undefined for unsupported ancestry and [] for a supported empty selection. */
+        queryPositions: query,
+      }),
+    };
+    const reader = createInventoryOnce({ storage, clock: clockAt(time2) });
+    expect(await readNativeSummaryFixture("positions", reader)).toEqual(expected);
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(world).toHaveBeenCalledTimes(1);
+
+    world.mockClear();
+    world.mockRejectedValue(new Error("A supported empty position selection requested the whole world."));
+    expect(await reader.read.positions(inventoryStockSelector("native-zero"))).toEqual([]);
+    expect(query).toHaveBeenCalledTimes(2);
     expect(world).not.toHaveBeenCalled();
   });
 

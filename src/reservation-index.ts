@@ -67,38 +67,41 @@ export function inventoryReservationIndexClauses(input: QueryInventorySegmentedR
   if (input.positions === undefined) return [{
     groups: [{ keys: [input.itemRevisionId === undefined ? reservationIndexKey("active") : reservationIndexKey("revision", input.itemRevisionId)] }],
   }];
+  /** Exact and broad alternatives retain the originating position for residual matching. */
   const clauses: InventoryReservationIndexClause[] = [];
   for (const positionQuery of input.positions) {
-  const { position, ancestry, deficitPool } = positionQuery;
-  const revisionId = position.itemRevisionId;
-  const groups: InventoryReservationIndexKeyGroup[] = [];
-  const values: readonly (readonly [string, string | undefined])[] = [
-    ["placement", position.placementNodeId], ["whereabouts", position.whereaboutsId], ["lot", position.lotId],
-    ["serial", position.serialId], ["packaging", position.packagingRevisionId], ["status", position.statusId],
-    ["owner", position.ownerId], ["custodian", position.custodianId], ["authority", position.dispositionAuthorityId],
-  ];
-  for (const [dimension, value] of values) {
-    if (deficitPool && dimension !== "placement" && dimension !== "whereabouts") continue;
-    groups.push({
-    keys: value === undefined
-      ? [reservationIndexKey("broad", revisionId, dimension, "any"), reservationIndexKey("broad", revisionId, dimension, "absent")]
-      : [reservationIndexKey("broad", revisionId, dimension, "any"), reservationIndexKey("broad", revisionId, dimension, "present"), reservationIndexKey("broad", revisionId, dimension, "value", value)],
-  });
-  }
-  groups.push({ keys: [
-    reservationIndexKey("broad", revisionId, "within", "any"),
-    ...ancestry.map(
-      /** Every accepted ancestor can own a broad subtree claim. */
-      (nodeId) => reservationIndexKey("broad", revisionId, "within", "value", nodeId)),
-  ] });
-  groups.push({ keys: [
-    reservationIndexKey("broad", revisionId, "whereabouts-state", "any"),
-    ...(position.whereaboutsState === undefined ? [] : [reservationIndexKey("broad", revisionId, "whereabouts-state", "value", position.whereaboutsState)]),
-  ] });
-  clauses.push(
-    { groups: [{ keys: [deficitPool && position.placementNodeId !== undefined ? reservationIndexKey("exact-pool", revisionId, position.placementNodeId) : reservationIndexKey("exact", inventoryStockPositionIdentity(position))] }], positionQuery },
-    { groups, positionQuery },
-  );
+    const { position, ancestry, deficitPool } = positionQuery;
+    const revisionId = position.itemRevisionId;
+    /** Intersect dimension postings for broad claims competing for this position. */
+    const groups: InventoryReservationIndexKeyGroup[] = [];
+    /** Optional physical identities select wildcard, presence and exact-value postings. */
+    const values: readonly (readonly [string, string | undefined])[] = [
+      ["placement", position.placementNodeId], ["whereabouts", position.whereaboutsId], ["lot", position.lotId],
+      ["serial", position.serialId], ["packaging", position.packagingRevisionId], ["status", position.statusId],
+      ["owner", position.ownerId], ["custodian", position.custodianId], ["authority", position.dispositionAuthorityId],
+    ];
+    for (const [dimension, value] of values) {
+      if (deficitPool && dimension !== "placement" && dimension !== "whereabouts") continue;
+      groups.push({
+        keys: value === undefined
+          ? [reservationIndexKey("broad", revisionId, dimension, "any"), reservationIndexKey("broad", revisionId, dimension, "absent")]
+          : [reservationIndexKey("broad", revisionId, dimension, "any"), reservationIndexKey("broad", revisionId, dimension, "present"), reservationIndexKey("broad", revisionId, dimension, "value", value)],
+      });
+    }
+    groups.push({ keys: [
+      reservationIndexKey("broad", revisionId, "within", "any"),
+      ...ancestry.map(
+        /** Every accepted ancestor can own a broad subtree claim. */
+        (nodeId) => reservationIndexKey("broad", revisionId, "within", "value", nodeId)),
+    ] });
+    groups.push({ keys: [
+      reservationIndexKey("broad", revisionId, "whereabouts-state", "any"),
+      ...(position.whereaboutsState === undefined ? [] : [reservationIndexKey("broad", revisionId, "whereabouts-state", "value", position.whereaboutsState)]),
+    ] });
+    clauses.push(
+      { groups: [{ keys: [deficitPool && position.placementNodeId !== undefined ? reservationIndexKey("exact-pool", revisionId, position.placementNodeId) : reservationIndexKey("exact", inventoryStockPositionIdentity(position))] }], positionQuery },
+      { groups, positionQuery },
+    );
   }
   return clauses;
 }

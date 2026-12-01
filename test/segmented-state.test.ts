@@ -32,7 +32,7 @@ import {
 } from "../src/model.js";
 import { parseQuantity } from "../src/quantity.js";
 import { InventoryDeficitPolicy, projectInventoryEvents } from "../src/projection.js";
-import { inventoryCatalogSnapshot } from "../src/catalog.js";
+import { defineScalarInventoryItem, inventoryCatalogSnapshot } from "../src/catalog.js";
 import { commitInventoryEvent } from "../src/events.js";
 import {
   createInventoryReceiptEvent,
@@ -146,6 +146,92 @@ async function expectSegmentMatchesPublishedWorld(
 }
 
 describe("segmented inventory position store", () => {
+
+  it.each([false, true])("rejects catalogue event-ID collisions before retaining an operation (canonical=%s)", async (canonical) => {
+    const catalog = createTabletCatalog();
+    /** A supported kernel fact may use an explicit event ID independently of its operation ID. */
+    const retained = commitInventoryEvent({
+      ...createInventoryReceiptEvent({
+        catalog, operationId: "kernel-receipt", occurredAtEpochMs: time0,
+        to: loosePosition("store"), amount: stockAmount("1", "piece"),
+      }),
+      eventId: "inventory:event:add-catalog",
+    }, time1, 1);
+    const snapshot = inventoryCatalogSnapshot(catalog);
+    const initialWorld = {
+      ...emptyInventoryWorldState(), revision: 1, catalog: snapshot,
+      catalogCommitment: inventoryCatalogRootFromSnapshot(snapshot),
+      projection: projectInventoryEvents({ catalog, events: [retained], deficitPolicy: InventoryDeficitPolicy.Reject }),
+    };
+    const backing = createInMemoryInventoryDurableStorage({ initialWorld });
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, catalog);
+    const item = defineScalarInventoryItem({ itemId: "added-item", revisionId: "added-item-v1", axisId: "pieces", unit: "piece" });
+    /** One valid append whose generated event ID collides with the retained kernel fact. */
+    const declaration = {
+      operationId: "add-catalog", occurredAtEpochMs: time2,
+      extension: { itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId } },
+    };
+    const before = backing.readSegmentedStockHead();
+    await expect(inventory.catalog.extend(declaration)).rejects.toThrow("eventId");
+    expect(await backing.readOperation(declaration.operationId)).toBeUndefined();
+    expect(await backing.listApplyingOperations({ limit: 10 })).toEqual([]);
+    expect(backing.readSegmentedStockHead()).toEqual(before);
+    expect(await backing.readWorld()).toEqual(initialWorld);
+
+    /** Rejection leaves the shared writer available for a different valid publication. */
+    const validDeclaration = { ...declaration, operationId: "after-collision" };
+    const published = await inventory.catalog.extend(validDeclaration);
+    expect(published.published).toBe(true);
+    expect((await backing.readOperation(validDeclaration.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
+    const accepted = backing.readSegmentedStockHead();
+    expect(await inventory.catalog.extend(validDeclaration)).toEqual({ ...published, replayed: true });
+    expect(backing.readSegmentedStockHead()).toEqual(accepted);
+  });
+
+  it.each([false, true])("rejects eventless catalogue reuse of a kernel operation identity (canonical=%s)", async (canonical) => {
+    const catalog = createTabletCatalog();
+    /** The retained fact has current kernel semantics but no originating durable replay receipt. */
+    const receiptCommand = {
+      catalog, operationId: "kernel-receive", occurredAtEpochMs: time0,
+      to: loosePosition("store"), amount: stockAmount("1", "piece"),
+    };
+    const retained = commitInventoryEvent(createInventoryReceiptEvent(receiptCommand), time1, 1);
+    const snapshot = inventoryCatalogSnapshot(catalog);
+    const initialWorld = {
+      ...emptyInventoryWorldState(), revision: 1, catalog: snapshot,
+      catalogCommitment: inventoryCatalogRootFromSnapshot(snapshot),
+      projection: projectInventoryEvents({ catalog, events: [retained], deficitPolicy: InventoryDeficitPolicy.Reject }),
+    };
+    const backing = createInMemoryInventoryDurableStorage({ initialWorld });
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, catalog);
+    const before = backing.readSegmentedStockHead();
+    await expect(inventory.catalog.extend({
+      operationId: receiptCommand.operationId, occurredAtEpochMs: time2, extension: {},
+    })).rejects.toThrow("changed intent");
+    expect(await backing.readOperation(receiptCommand.operationId)).toBeUndefined();
+    expect(await backing.listApplyingOperations({ limit: 10 })).toEqual([]);
+    expect(backing.readSegmentedStockHead()).toEqual(before);
+    expect(await backing.readWorld()).toEqual(initialWorld);
+
+    const fresh = { operationId: "fresh-noop", occurredAtEpochMs: time2, extension: {} };
+    const noop = await inventory.catalog.extend(fresh);
+    expect(noop).toEqual({
+      receipt: { operationId: fresh.operationId, recordedAtEpochMs: time3, worldRevision: 2 },
+      published: false, replayed: false,
+    });
+    expect((await backing.readOperation(fresh.operationId))?.receipt).toEqual(noop.receipt);
+    const accepted = backing.readSegmentedStockHead();
+    expect(await inventory.catalog.extend(fresh)).toEqual({ ...noop, replayed: true });
+    await expect(inventory.catalog.extend({ ...fresh, metadata: { reason: "changed" } })).rejects.toThrow("changed intent");
+    expect(backing.readSegmentedStockHead()).toEqual(accepted);
+
+    /** The original physical command still binds the retained fact through the existing canonical owner. */
+    const bound = await inventory.stock.receive(receiptCommand);
+    expect(bound.event).toEqual(retained);
+    expect(bound.receipt.eventId).toBe(retained.eventId);
+    expect((await backing.readWorld()).projection).toEqual(initialWorld.projection);
+  });
+
 
   it.each(["correction", "historical repair"])("resumes an unrelated Applying receipt before replanning %s", async (kind) => {
     let interrupted = false;

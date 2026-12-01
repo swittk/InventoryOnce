@@ -9,6 +9,81 @@ import { inventoryStorageSupportsSegmentedReservations, type InventorySegmentedR
 import { canonicalForwardingStorage, createTabletCatalog, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 describe("indexed ordinary reservation lifecycle", () => {
+
+  it("reads exact holds across rebind, equal-time, expiry and release cuts", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    /** Keep actual publication time aligned with each lifecycle occurrence. */
+    let now = time0;
+    const inventory = createInventoryOnce({ catalog: createTabletCatalog(), storage,
+      clock: { nowEpochMs: () => now }, deficitPolicy: InventoryDeficitPolicy.Record });
+    await inventory.stock.receiveMany({ operationId: "rebind-stock", occurredAtEpochMs: time0, lines: [
+      { to: loosePosition("a"), amount: stockAmount("4", "piece") },
+      { to: loosePosition("b"), amount: stockAmount("4", "piece") },
+    ] });
+    /** Both reads must keep exact binding history while ordinary native work stays bounded. */
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Exact rebind queried the complete world."));
+    /** Publish an exact binding through the public lifecycle owner. */
+    const bind = (reservationId: string, placementNodeId: string, operationId: string) =>
+      inventory.reservations.allocate({
+        /** Distinguish each immutable allocation fact, including equal-time replacements. */
+        operationId,
+        /** Existing claim whose binding changes. */
+        reservationId,
+        /** Real allocation occurrence; equal instants still retain publication order. */
+        occurredAtEpochMs: now,
+        /** Bind one piece at the exact selected position. */
+        allocations: [{
+          /** Complete immutable stock identity for this allocation. */
+          position: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId },
+          /** Exact reserved quantity. */
+          quantity: parseQuantity("1", "piece"),
+        }],
+      });
+    /** Compare the direct temporal index and compact physical-pool read for one position. */
+    const expectHolds = (placementNodeId: string, atEpochMs: number, expected: readonly string[]) => {
+      const position = { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId };
+      const exact = storage.querySegmentedReservations({
+        selection: InventoryReservationQuerySelection.ExactAllocations,
+        positions: [{ position, ancestry: [placementNodeId] }], atEpochMs,
+      });
+      expect(exact.operations.map(({ reservationId }) => reservationId).sort()).toEqual(expected);
+      const pool = storage.readSegmentedStockPool({
+        selector: { itemId: "item-a", placementNodeIds: [placementNodeId] },
+        itemRevisionId: "item-a-v2", reservationAtEpochMs: atEpochMs,
+      });
+      expect(pool.reservations.filter(({ allocations }) => allocations.length > 0).map(({ reservationId }) => reservationId).sort()).toEqual(expected);
+    };
+    now = time1;
+    for (const reservationId of ["expires", "releases"]) {
+      await inventory.reservations.reserve({
+        operationId: "reserve-" + reservationId, reservationId, itemRevisionId: "item-a-v2",
+        selector: { itemId: "item-a", placementNodeIds: ["a", "b"] }, requested: parseQuantity("1", "piece"),
+        createdAtEpochMs: now, ...(reservationId === "expires" ? { expiresAtEpochMs: time3 } : {}),
+      });
+      await bind(reservationId, "a", "first-" + reservationId);
+    }
+    now = time2;
+    await bind("expires", "b", "rebind-expires");
+    await bind("releases", "b", "rebind-releases");
+    expectHolds("a", time2 - 1, ["expires", "releases"]);
+    expectHolds("b", time2 - 1, []);
+    expectHolds("a", time2, []);
+    expectHolds("b", time2, ["expires", "releases"]);
+    await bind("releases", "a", "equal-time-rebind");
+    expectHolds("a", time2, ["releases"]);
+    expectHolds("b", time2, ["expires"]);
+    now = time3;
+    expect((await inventory.read.reservation("expires"))?.status).toBe(InventoryReservationStatus.Active);
+    expectHolds("b", time3 - 1, ["expires"]);
+    expectHolds("b", time3, []);
+    await inventory.reservations.release({ operationId: "terminal-release", reservationId: "releases", occurredAtEpochMs: now });
+    expectHolds("a", time3 - 1, ["releases"]);
+    expectHolds("a", time3, []);
+    expectHolds("a", time1, ["expires", "releases"]);
+    expectHolds("b", time1, []);
+    expect(world).not.toHaveBeenCalled();
+  });
+
   it("publishes, consumes and exactly replays without materializing a world", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     let now = time1;
@@ -174,6 +249,9 @@ describe("indexed ordinary reservation lifecycle", () => {
     now = time1 + 3;
     await inventory.reservations.release({ operationId: "release-a", reservationId: "a", occurredAtEpochMs: now });
     await inventory.reservations.release({ operationId: "release-b", reservationId: "b", occurredAtEpochMs: now });
+    expect((await inventory.read.reservation("c"))?.status).toBe(InventoryReservationStatus.Active);
+    expect(storage.querySegmentedReservations({ itemRevisionId: "item-a-v2", atEpochMs: time1 + 3 }).operations.map(({ reservationId }) => reservationId)).toContain("c");
+    expect(storage.querySegmentedReservations({ itemRevisionId: "item-a-v2", atEpochMs: time1 + 4 }).operations.map(({ reservationId }) => reservationId)).not.toContain("c");
     now = time1 + 4;
     await inventory.reservations.expire({ operationId: "expire-c", reservationId: "c", occurredAtEpochMs: now });
     await reserve("d", time1 + 5, "b");

@@ -313,7 +313,7 @@ export interface InventoryRevisionTransitionLine {
 
 /** Commit one stock-definition change without calling a clerical correction a physical transformation. */
 export interface CreateInventoryRevisionTransitionInput extends InventoryCommandHeader {
-  /** Current full item catalogue retaining both old and target definitions. */
+  /** Prepared catalogue lookup retaining both exact source and target item revisions. */
   readonly catalog: InventoryCatalogLookup;
   /** Frozen exact conversion/revision meaning published before this operation. */
   readonly transition: InventoryRevisionTransitionEvidence;

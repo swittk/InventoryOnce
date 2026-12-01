@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   InventoryCollectionMemberKind,
   InventoryCompositionOutputAmountKind,
   InventoryCompositionOutputLotPolicy,
+  createInventoryOnce,
   defineInventoryCatalog,
   defineInventoryComposition,
   defineInventoryTransformation,
@@ -27,6 +28,7 @@ import {
   prepareInventoryCatalogDelta,
 } from "../src/keyed-catalog-admission.js";
 import { prepareInventoryCatalogLookup } from "../src/catalog-lookup.js";
+import { createInMemoryInventoryDurableStorage, prepareInventoryScopedCatalog } from "../src/storage-api.js";
 import {
   InventoryCatalogQueryIndex,
   InventoryCatalogRecordKind,
@@ -896,4 +898,87 @@ it("normalizes and captures a deep parent-first collection without depending on 
   });
   expect(lookup.collectionItemRevisionIds("deep-0")).toEqual(catalog.collectionItemRevisionIds("deep-0"));
   expect(lookup.collectionItemRevisionIds("deep-4999")).toEqual(catalog.collectionItemRevisionIds("deep-4999"));
+});
+
+it.each(["same-key", "new-parent"] as const)("awaits overlapping same-root catalogue dependencies (%s)", async (overlap) => {
+  const item = pieceItem("closure-item", "closure-item-v1");
+  const unrelated = pieceItem("unrelated", "unrelated-v1");
+  const inner = defineScalarInventoryPackaging({
+    revisionId: "closure-inner", item, packageUnit: "box", contains: "2",
+  });
+  const outer = defineScalarInventoryPackaging({
+    revisionId: "closure-outer", item, packageUnit: "case", contains: "6",
+    innerPackage: { packagingRevisionId: inner.revisionId, count: 3 },
+  });
+  const parent = defineScalarInventoryPackaging({
+    revisionId: "closure-parent", item, packageUnit: "pallet", contains: "12",
+    innerPackage: { packagingRevisionId: outer.revisionId, count: 2 },
+  });
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [item, unrelated],
+    activeItemRevisionIds: { [item.itemId]: item.revisionId, [unrelated.itemId]: unrelated.revisionId },
+    packagingRevisions: [inner, outer, parent],
+  });
+  const storage = createInMemoryInventoryDurableStorage();
+  await createInventoryOnce({ storage, catalog }).catalog.publish({
+    operationId: "publish-closure-fixture", occurredAtEpochMs: 0,
+  });
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Dependency extension materialized the world."));
+  const query = vi.spyOn(storage, "queryInventoryCatalogRecords").mockImplementation(() => {
+    throw new Error("Exact dependency extension queried unrelated buckets.");
+  });
+  const context = await prepareInventoryScopedCatalog({ storage, keys: [] });
+  /** Pause the exact inner-package read after the outer package has already been traversed. */
+  let releaseDependency = (): void => {};
+  const dependencyGate = new Promise<void>((resolve) => { releaseDependency = resolve; });
+  let announceDependency = (): void => {};
+  const dependencyEntered = new Promise<void>((resolve) => { announceDependency = resolve; });
+  /** The public reader capability permits async exact reads even though the reference method is synchronous. */
+  const reader: InventoryCatalogKeyedReader = storage;
+  const read = reader.readInventoryCatalogRecords.bind(reader);
+  /** Record every requested exact identity, including repeated requests across overlapping calls. */
+  const readKeys: InventoryCatalogKey[] = [];
+  vi.spyOn(reader, "readInventoryCatalogRecords").mockImplementation(async (input) => {
+    readKeys.push(...input.keys);
+    if (input.keys.some((key) => key.kind === InventoryCatalogRecordKind.PackagingRevision && key.id === inner.revisionId)) {
+      announceDependency();
+      await dependencyGate;
+    }
+    return read(input);
+  });
+  const firstKeys: readonly InventoryCatalogKey[] = [
+    { kind: InventoryCatalogRecordKind.PackagingRevision, id: outer.revisionId },
+    { kind: InventoryCatalogRecordKind.ItemRevision, id: item.revisionId },
+  ];
+  const first = context.catalogForKeys(firstKeys);
+  await dependencyEntered;
+  /** The second consumer either reuses the pending root or reaches it through a newly requested parent. */
+  const second = context.catalogForKeys([
+    { kind: InventoryCatalogRecordKind.PackagingRevision, id: overlap === "same-key" ? outer.revisionId : parent.revisionId },
+    { kind: InventoryCatalogRecordKind.ItemRevision, id: item.revisionId },
+  ]).then(
+    /** Synchronous semantic reads are legal as soon as this call reports that preparation completed. */
+    (prepared) => ({ inner: prepared.packagingRevision(inner.revisionId), item: prepared.itemRevision(item.revisionId) })
+  );
+  let secondSettled = false;
+  void second.then(
+    /** Record whether preparation finished before the deliberately held dependency. */
+    () => { secondSettled = true; },
+    /** A preparation error is also an early settlement and remains visible in allSettled below. */
+    () => { secondSettled = true; }
+  );
+  const results = Promise.allSettled([first, second]);
+  // Drain the runnable consumers while the dependency remains behind an explicit reader barrier.
+  await new Promise<void>((resolve) => { setImmediate(resolve); });
+  const settledBeforeDependency = secondSettled;
+  releaseDependency();
+  const [firstResult, secondResult] = await results;
+  expect(firstResult?.status).toBe("fulfilled");
+  expect(secondResult).toMatchObject({ status: "fulfilled", value: { inner, item } });
+  expect(settledBeforeDependency).toBe(false);
+  expect(await context.catalogForKeys(firstKeys)).toBe(context.catalog);
+  expect(new Set(readKeys.map(inventoryCatalogKeyIdentity)).size).toBe(readKeys.length);
+  expect(readKeys.some((key) => key.id === unrelated.itemId || key.id === unrelated.revisionId)).toBe(false);
+  expect(world).not.toHaveBeenCalled();
+  expect(query).not.toHaveBeenCalled();
 });

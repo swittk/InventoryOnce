@@ -135,8 +135,6 @@ export async function commitInventoryCatalogOperation(input: CommitInventoryCata
     if (reader === undefined) throw new Error("Catalogue declaration has no captured reader.");
     /** Once publication starts, a real staged storage failure must remain visible. */
     let publicationAttempted = false;
-    /** Retention checks run before the canonical planner and cannot have frozen this attempt. */
-    let canonicalPlannerEntered = false;
     try {
       if (declaration.kind === "complete") {
         if (world === undefined) throw new Error("Complete catalogue publication requires its explicit complete snapshot.");
@@ -164,18 +162,19 @@ export async function commitInventoryCatalogOperation(input: CommitInventoryCata
       canonicalReader.publish(catalogDelta);
       const catalog = inventoryCatalogFromSnapshot(canonicalReader.materialize());
       const result = await commitInventoryOperation({
-        storage, catalog, operationId: header.operationId, intentFingerprint,
+        storage, operationId: header.operationId, intentFingerprint,
+        /** Rebase a changed catalogue before every canonical retention check, including Begin retries. */
+        catalog: (current) => {
+          if (current.catalogCommitment !== head.catalogRoot) throw new InventoryCatalogRevisionConflictError(head.catalogRoot, current.catalogCommitment);
+          return catalog;
+        },
         clock: {
           /** Retain this attempt's time through canonical publication. */
           nowEpochMs: () => recordedAtEpochMs,
         },
         deficitPolicy: InventoryDeficitPolicy.Reject,
-        /** Rebase the declaration if another catalogue was accepted before Begin. */
-        plan: ({ world: current }) => {
-          canonicalPlannerEntered = true;
-          if (current.catalogCommitment !== head.catalogRoot) throw new InventoryCatalogRevisionConflictError(head.catalogRoot, current.catalogCommitment);
-          return event === undefined ? {} : { event };
-        },
+        /** Reuse the prepared event while stock-only conflicts remain within this catalogue root. */
+        plan: () => event === undefined ? {} : { event },
       });
       return { receipt: result.receipt, ...(result.event === undefined ? {} : { event: result.event }), published: result.event !== undefined, replayed: result.replayed };
     } catch (error) {
@@ -184,12 +183,6 @@ export async function commitInventoryCatalogOperation(input: CommitInventoryCata
         continue;
       }
       if (error instanceof InventoryWorldRevisionConflictError || error instanceof InventoryCatalogRevisionConflictError) continue;
-      if (native === undefined && !canonicalPlannerEntered && await storage.readOperation(header.operationId) === undefined) {
-        // A compatible append can fail retention before the planner sees the captured root.
-        // Only an unfrozen attempt may rebase; actual staged failures remain visible.
-        const current = await storage.readWorld();
-        if (current.catalogCommitment !== head.catalogRoot) continue;
-      }
       if (!publicationAttempted) {
         const concurrent = await replay();
         if (concurrent !== undefined) return concurrent;

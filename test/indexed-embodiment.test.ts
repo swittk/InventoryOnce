@@ -12,6 +12,7 @@ import {
 } from "../src/index.js";
 import { inventorySerialIdentity, inventoryEventIntentFingerprint, createInventoryPlacementNodeMetadataEvent, createInventoryTransferPrepareEvent, createInventoryTransferDispatchEvent, createInventoryTransferReceiveEvent, createInventoryTransferReleaseEvent } from "../src/kernel.js";
 import type { InventoryEventDraft } from "../src/events.js";
+import { InventoryDurableOperationState } from "../src/storage.js";
 import { createInMemoryInventoryDurableStorage, type InMemoryInventoryDurableStorage, InventoryStorageWriteStage, repairInventoryDurableOperations } from "../src/storage-api.js";
 import { canonicalForwardingStorage, clockAt, createTabletCatalog, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
@@ -21,8 +22,22 @@ describe("indexed embodied resource lifecycle", () => {
     const inventory = createTestInventory(storage);
     /** Both ordinary terminal verbs share the same retained embodiment lifecycle. */
     const carriers = [
-      { serialId: "ISSUE-CARRIER", nodeId: "ISSUE-NODE", disposition: "issue" },
-      { serialId: "SCRAP-CARRIER", nodeId: "SCRAP-NODE", disposition: "scrap" },
+      {
+        /** Physical serialized resource whose stock carries the first node. */
+        serialId: "ISSUE-CARRIER",
+        /** Placement node embodied by that resource. */
+        nodeId: "ISSUE-NODE",
+        /** Ordinary terminal verb used to retire this empty carrier. */
+        disposition: "issue",
+      },
+      {
+        /** Distinct physical resource used for the scrap lifecycle. */
+        serialId: "SCRAP-CARRIER",
+        /** Placement node embodied by the second resource. */
+        nodeId: "SCRAP-NODE",
+        /** Exercise destruction as the other supported terminal verb. */
+        disposition: "scrap",
+      },
     ] as const;
     await inventory.stock.receiveMany({
       operationId: "receive-carriers", occurredAtEpochMs: time0,
@@ -454,6 +469,7 @@ describe("native metadata and lifecycle publication", () => {
     [InventoryStorageWriteStage.PublishWorld, "before", false],
     [InventoryStorageWriteStage.PublishWorld, "after", true],
   ] as const)("repairs transfer %s/%s with stock and lifecycle visible at the same cut", async (stage, timing, published) => {
+    /** Keep the injected failure consumed so generic repair can finish the original operation. */
     let interrupted = false;
     const storage = createInMemoryInventoryDurableStorage({
       /** Interrupt only this newly staged transfer, leaving seed facts untouched. */
@@ -485,6 +501,7 @@ describe("native metadata and lifecycle publication", () => {
       expect(rows.find((row) => row.key.transferId === undefined)?.measurements.primary.quantity.amountMinor).toBe(published ? 4 : 10);
       expect(rows.find((row) => row.key.transferId === "shipment")?.measurements.primary.quantity.amountMinor).toBe(published ? 6 : undefined);
       await repairInventoryDurableOperations({ storage });
+      expect((await storage.readOperation(event.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
       expect((await inventory.transfers.find({ transferId: "shipment" }))?.status).toBe(InventoryTransferStatus.Prepared);
       const repairedRows = await inventory.read.positions({ itemId: "item-a" });
       expect(repairedRows.find((row) => row.key.placementNodeId === "source" && row.key.transferId === undefined)?.measurements.primary.quantity.amountMinor).toBe(4);
@@ -524,8 +541,14 @@ describe("native metadata and lifecycle publication", () => {
             operationId: "concurrent-unrelated", occurredAtEpochMs: time1,
             to: loosePosition("elsewhere"), amount: stockAmount("1", "piece"),
           });
+          /** Capture the accepted winner before testing the stale head's rejected publication. */
+          const beforeStaleHead = await storage.readSegmentedStockHead();
+          /** Full selected-item rows expose either a source debit or a new shipment credit. */
+          const beforeStaleRows = await inventory.read.positions({ itemId: "item-a" });
           expect(await storage.commitSegmentedStockEvent(captured)).toBeUndefined();
           expect(storage.readSegmentedTransfer(transferId)).toBeUndefined();
+          expect(await inventory.read.positions({ itemId: "item-a" })).toEqual(beforeStaleRows);
+          expect(await storage.readSegmentedStockHead()).toEqual(beforeStaleHead);
         }
         await storage.commitSegmentedStockEvent(await nativeEventInput(storage, preparedEvent));
       }

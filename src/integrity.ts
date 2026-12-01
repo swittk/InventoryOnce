@@ -1033,6 +1033,7 @@ function sameCountStartFacts(
       left.snapshotRecordSequence,
       left.actorId ?? null,
       left.sourceReference ?? null,
+      left.preparedDiscrepancyFingerprint ?? null,
     ],
     [
       right.countId,
@@ -1043,6 +1044,7 @@ function sameCountStartFacts(
       right.snapshotRecordSequence,
       right.actorId ?? null,
       right.sourceReference ?? null,
+      right.preparedDiscrepancyFingerprint ?? null,
     ]
   );
 }

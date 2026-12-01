@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createInventoryOnce, InventoryEventKind, packageAmount, parseQuantity, stockAmount } from "../src/index.js";
+import { createInventoryOnce, InventoryEventKind, negateInventoryMeasurements, packageAmount, parseQuantity, stockAmount } from "../src/index.js";
 import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
 import { createTabletCatalog, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
@@ -43,7 +43,18 @@ describe("indexed placement subtree contents", () => {
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Subtree disposition read the complete world."));
     const catalogue = vi.spyOn(storage, "queryInventoryCatalogRecords").mockImplementation(() => { throw new Error("Subtree disposition enumerated catalogue definitions."); });
     const inventory = createInventoryOnce({ storage, clock });
-    const statusCommand = { operationId: "subtree-status", occurredAtEpochMs: time2, nodeId: "TRAY", toStatusId: "quarantine", reason: "Physical inspection." };
+    const statusCommand = {
+      /** Durable identity shared by the original status change and its exact retry. */
+      operationId: "subtree-status",
+      /** Physical time at which the selected contents changed status. */
+      occurredAtEpochMs: time2,
+      /** Include direct and nested contents of this placement subtree. */
+      nodeId: "TRAY",
+      /** Apply this status while preserving every other stock dimension. */
+      toStatusId: "quarantine",
+      /** Retain the domain reason for the physical disposition. */
+      reason: "Physical inspection.",
+    };
     const changed = await inventory.placement.changeContentsStatus(statusCommand);
     expect(changed.event.kind).toBe(InventoryEventKind.Reclassification);
     const quarantined = await inventory.read.positions(selector);
@@ -54,10 +65,61 @@ describe("indexed placement subtree contents", () => {
       selected.map(/** Retain original package and loose measurement vectors. */ (position) => position.measurements),
     );
     expect(await inventory.read.reservation("retained-claim")).toEqual(claim);
-    const clearCommand = { operationId: "subtree-clear", occurredAtEpochMs: time2, nodeId: "TRAY" };
+    const clearCommand = {
+      /** Durable identity of the status-clearing publication and its retry. */
+      operationId: "subtree-clear",
+      /** Physical time at which the retained status is removed. */
+      occurredAtEpochMs: time2,
+      /** Clear status throughout the same selected placement subtree. */
+      nodeId: "TRAY",
+    };
     const cleared = await inventory.placement.clearContentsStatus(clearCommand);
+    expect(cleared.event.kind).toBe(InventoryEventKind.Reclassification);
+    expect(cleared.event.stockEffects).toHaveLength(selected.length * 2);
+    for (const position of selected) {
+      /** Both legs retain the exact measured amount and the fixture's one-package evidence. */
+      const evidence = {
+        /** Original positive amount used by this disposition. */
+        transactedMeasurements: position.measurements,
+        ...(position.key.packagingRevisionId === undefined ? {} : {
+          /** Retain the exact package definition carried by this row. */
+          packagingRevisionId: position.key.packagingRevisionId,
+          /** The nested fixture contains one complete package. */
+          packageCount: "1",
+        }),
+      };
+      expect(cleared.event.stockEffects).toContainEqual({
+        /** Interpret the source using its frozen item revision. */
+        itemRevisionId: position.key.itemRevisionId,
+        /** Consume the complete quarantined form of this exact retained row. */
+        position: { ...position.key, statusId: "quarantine" },
+        /** Reverse every measurement axis on the status-bearing source. */
+        measurementsDelta: negateInventoryMeasurements(position.measurements),
+        /** Preserve the amount evidence on the consumed status-bearing row. */
+        evidence,
+      });
+      expect(cleared.event.stockEffects).toContainEqual({
+        /** Keep the destination on the same frozen item revision. */
+        itemRevisionId: position.key.itemRevisionId,
+        /** Restore the original status-free key without changing other dimensions. */
+        position: position.key,
+        /** Preserve the complete measured amount on the restored row. */
+        measurementsDelta: position.measurements,
+        /** Preserve the same evidence on the restored stock. */
+        evidence,
+      });
+    }
     expect(await inventory.read.positions(selector)).toEqual(selected);
-    const issueCommand = { operationId: "subtree-issue", occurredAtEpochMs: time2, nodeId: "TRAY", destinationPartyId: "patient" };
+    const issueCommand = {
+      /** Durable identity of the issue and its retained retry. */
+      operationId: "subtree-issue",
+      /** Physical time at which the selected contents leave inventory. */
+      occurredAtEpochMs: time2,
+      /** Issue the current direct and nested contents of this subtree. */
+      nodeId: "TRAY",
+      /** Retain the recipient of the issued stock. */
+      destinationPartyId: "patient",
+    };
     const issued = await inventory.placement.issueContents(issueCommand);
     expect(issued.event.kind).toBe(InventoryEventKind.Issue);
     expect(issued.event.stockEffects).toHaveLength(2);
@@ -69,7 +131,16 @@ describe("indexed placement subtree contents", () => {
       });
     }
     expect(await inventory.read.positions(selector)).toEqual([]);
-    const scrapCommand = { operationId: "subtree-scrap", occurredAtEpochMs: time2, nodeId: "SCRAP", reason: "Physical contents destroyed." };
+    const scrapCommand = {
+      /** Durable identity of the scrap and its retained retry. */
+      operationId: "subtree-scrap",
+      /** Physical time at which these contents are destroyed. */
+      occurredAtEpochMs: time2,
+      /** Limit destruction to this separate placement subtree. */
+      nodeId: "SCRAP",
+      /** Retain why the physical stock was destroyed. */
+      reason: "Physical contents destroyed.",
+    };
     const scrapped = await inventory.placement.scrapContents(scrapCommand);
     expect(scrapped.event.kind).toBe(InventoryEventKind.Scrap);
     expect(scrapped.event.stockEffects).toHaveLength(1);
@@ -124,7 +195,14 @@ describe("indexed placement subtree contents", () => {
       return publish(attempt);
     });
     const inventory = createInventoryOnce({ storage, catalog, clock });
-    const command = { operationId: "issue-current-subtree", occurredAtEpochMs: time2, nodeId: "TRAY" };
+    const command = {
+      /** Keep the same public operation identity across the raced planning attempts. */
+      operationId: "issue-current-subtree",
+      /** Retain one physical issue time while the selected stock changes. */
+      occurredAtEpochMs: time2,
+      /** Re-read the complete current contents under this placement subtree. */
+      nodeId: "TRAY",
+    };
     const issued = await inventory.placement.issueContents(command);
     expect(issued.event.stockEffects).toHaveLength(1);
     expect(issued.event.stockEffects[0]?.position).toEqual({ ...from, itemRevisionId: "item-a-v2" });

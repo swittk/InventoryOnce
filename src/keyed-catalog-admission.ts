@@ -343,11 +343,13 @@ export interface InventoryCatalogClosureState {
   readonly retained: Map<string, InventoryCatalogRecord | undefined>;
   /** Exact identities whose outgoing dependencies have already been followed. */
   readonly visited: Set<string>;
+  /** Completion of the last requested extension, including every dependency read it discovers. */
+  pendingExtension: Promise<void>;
 }
 
 /** Start an isolated dependency traversal without any process-global catalogue cache. */
 export function createInventoryCatalogClosureState(): InventoryCatalogClosureState {
-  return { retained: new Map(), visited: new Set() };
+  return { retained: new Map(), visited: new Set(), pendingExtension: Promise.resolve() };
 }
 
 /** Read each exact collision or dependency once, retaining absence without materializing a catalogue. */
@@ -357,8 +359,20 @@ export async function readInventoryCatalogClosure(input: ReadInventoryCatalogClo
   return state.retained;
 }
 
-/** Extend one captured-root closure, visiting only dependencies not completed by earlier calls. */
-export async function extendInventoryCatalogClosure({
+/** Extend one captured-root closure only after earlier calls have completed their dependency reads. */
+export function extendInventoryCatalogClosure(
+  input: ReadInventoryCatalogClosureInput,
+  state: InventoryCatalogClosureState,
+): Promise<void> {
+  state.pendingExtension = state.pendingExtension.then(
+    /** Shared visitation cannot make a pending dependency appear ready to an overlapping consumer. */
+    () => loadInventoryCatalogClosure(input, state)
+  );
+  return state.pendingExtension;
+}
+
+/** Traverse one selected closure while this captured state's earlier extension has finished. */
+async function loadInventoryCatalogClosure({
   reader,
   catalogRoot,
   keys,

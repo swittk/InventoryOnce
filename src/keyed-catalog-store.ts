@@ -216,7 +216,10 @@ export class InMemoryInventoryKeyedCatalogStore implements InventoryCatalogKeyed
     return inventoryCatalogSnapshotFromRecords([...this.records.values()]);
   }
 
-  /** Install one changed record and its directly affected relationship memberships. */
+  /**
+   * Install one changed record in its affected item/revision relationship buckets.
+   * Binary search finds each slot; array insertion can shift O(bucket-size) related revision IDs.
+   */
   private publishRecord(record: InventoryCatalogRecord): void {
     this.records.set(inventoryCatalogKeyIdentity(record), record);
     for (const membership of inventoryCatalogRecordIndexMemberships(record)) {

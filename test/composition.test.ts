@@ -1094,7 +1094,11 @@ describe("indexed composition preview and opening", () => {
     clock.nowEpochMs.mockClear();
     const replay = await createInventoryOnce({ storage, catalog: fixture.catalog, clock }).compositions.open(command);
     expect(replay).toMatchObject({ replayed: true, receipt: { worldRevision: 2 } });
-    expect(replay.event.lotDefinitions?.every((definition) => definition.expiresAtEpochMs === time3)).toBe(true);
+    expect(replay.event.lotDefinitions).toHaveLength(2);
+    expect(replay.event.lotDefinitions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ itemId: "active-a", lotId: "PACK-LOT", expiresAtEpochMs: time3 }),
+      expect.objectContaining({ itemId: "placebo-a", lotId: "PACK-LOT", expiresAtEpochMs: time3 }),
+    ]));
     expect(head).not.toHaveBeenCalled();
     expect(lot).not.toHaveBeenCalled();
     expect(clock.nowEpochMs).not.toHaveBeenCalled();

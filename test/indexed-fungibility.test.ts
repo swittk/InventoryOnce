@@ -35,8 +35,18 @@ describe("scoped fungibility dependency capture", () => {
     await inventory.stock.issue({ operationId: "unrelated-shortage", occurredAtEpochMs: time2,
       from: { itemId: "unrelated", placementNodeId: "elsewhere" }, amount: stockAmount("1", "piece") });
     const world = await backing.readWorld();
-    const request = { fungibilityRevisionId: "pool-v1", requested: parseQuantity("3", "equivalent"), method: InventoryAllocationMethod.Fifo,
-      scope: { placementNodeIds: ["store"] }, atEpochMs: time3 };
+    const request = {
+      /** Immutable substitution rule shared by native and canonical planning. */
+      fungibilityRevisionId: "pool-v1",
+      /** Exact requested quantity in the pool's common basis. */
+      requested: parseQuantity("3", "equivalent"),
+      /** Prefer the oldest eligible physical stock. */
+      method: InventoryAllocationMethod.Fifo,
+      /** Restrict selected stock independently from dependency claim capture. */
+      scope: { placementNodeIds: ["store"] },
+      /** Evaluate logical claim activity at this planning instant. */
+      atEpochMs: time3,
+    };
     const expected = planInventoryFungibilityAllocation({ catalog, world, ...request });
     const readPool = backing.readSegmentedStockPool.bind(backing);
     const poolReads = vi.spyOn(backing, "readSegmentedStockPool").mockImplementation((input) => {
@@ -72,12 +82,32 @@ describe("scoped fungibility dependency capture", () => {
       serialId: "carrier", amount: stockAmount("1", "piece"), asPlacementNode: { acceptsPlacement: true } });
     await inventory.stock.receive({ operationId: "receive-alternative", occurredAtEpochMs: time1, to: { itemId: "second", placementNodeId: "store" }, amount: stockAmount("1", "piece") });
     await inventory.stock.receive({ operationId: "receive-cargo", occurredAtEpochMs: time1, to: { itemId: "cargo", placementNodeId: "carrier" }, amount: stockAmount("1", "piece") });
+    const request = {
+      /** Immutable substitution rule for the carrier and ordinary alternative. */
+      fungibilityRevisionId: "pool-v1",
+      /** Move one equivalent unit. */
+      requested: parseQuantity("1", "equivalent"),
+      /** Prefer the older carrier when claim protection permits it. */
+      method: InventoryAllocationMethod.Fifo,
+      /** Select only stock directly held in the source store. */
+      scope: { placementNodeIds: ["store"] },
+      /** Evaluate claim deadlines and destination use-by rules at the same instant. */
+      atEpochMs: time2,
+      /** Include the effect of moving every selected carrier's cargo on its claims. */
+      reservationEffect: {
+        /** This plan moves stock rather than consuming it. */
+        kind: InventoryFungibilityReservationEffectKind.Transfer,
+        /** Hypothetical destination for the selected carrier and its subtree. */
+        toPlacementNodeId: "destination",
+      },
+    };
+    /** Without a cargo claim, the same destination permits the older carrier. */
+    const withoutClaim = await inventory.fungibility.plan(request);
+    expect(withoutClaim.lines[0]?.position.itemId).toBe("first");
     await inventory.reservations.reserve({ operationId: "hold-cargo", reservationId: "cargo-claim", itemRevisionId: "cargo-v1", createdAtEpochMs: time1,
       selector: { itemId: "cargo", ...(mode === "hierarchy" ? { withinPlacementNodeIds: ["store"] } : {}) }, requested: parseQuantity("1", "piece") });
     const world = await backing.readWorld();
-    const request = { fungibilityRevisionId: "pool-v1", requested: parseQuantity("1", "equivalent"), method: InventoryAllocationMethod.Fifo,
-      scope: { placementNodeIds: ["store"] }, atEpochMs: time2,
-      reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Transfer, toPlacementNodeId: "destination" } };
+
     const expected = planInventoryFungibilityAllocation({ catalog, world, ...request });
     expect(expected.lines[0]?.position.itemId).toBe("second");
     const placement = backing.readPlacementSegment();
@@ -148,9 +178,25 @@ describe("scoped fungibility dependency capture", () => {
     await inventory.stock.issue({ operationId: "record-direct-cargo-deficit", occurredAtEpochMs: time1,
       from: { itemId: "cargo", placementNodeId: "carrier" }, amount: stockAmount("1", "piece") });
     const world = await backing.readWorld();
-    const request = { fungibilityRevisionId: "pool-v1", requested: parseQuantity("1", "equivalent"),
-      method: InventoryAllocationMethod.Fifo, scope: { placementNodeIds: ["store"] }, atEpochMs: time2,
-      reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Transfer, toPlacementNodeId: "destination" } };
+    const request = {
+      /** Immutable rule for selecting one equivalent carrier. */
+      fungibilityRevisionId: "pool-v1",
+      /** Exact carrier demand in the common pool basis. */
+      requested: parseQuantity("1", "equivalent"),
+      /** Prefer oldest eligible stock while retaining signed cargo balances. */
+      method: InventoryAllocationMethod.Fifo,
+      /** The carrier itself must be directly in the source store. */
+      scope: { placementNodeIds: ["store"] },
+      /** Evaluate the complete cargo component at the movement instant. */
+      atEpochMs: time2,
+      /** Follow the carrier's nested cargo when checking claim effects. */
+      reservationEffect: {
+        /** A location transfer preserves the physical contents. */
+        kind: InventoryFungibilityReservationEffectKind.Transfer,
+        /** Destination used by the hypothetical carrier movement. */
+        toPlacementNodeId: "destination",
+      },
+    };
     const expected = planInventoryFungibilityAllocation({ catalog, world, ...request });
     const cargoBefore = await Promise.all(["carrier", "shelf"].map((nodeId) => backing.readPositionSegment().positionsByPlacement(nodeId)));
     const placement = backing.readPlacementSegment();

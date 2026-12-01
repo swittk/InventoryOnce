@@ -119,6 +119,8 @@ describe("append-only retained catalogue publication", () => {
       operationId: "publish-before-extension",
       occurredAtEpochMs: time0,
     });
+    /** Rebuilt base evidence must retain the commitment captured before the extension existed. */
+    const baseCommitment = (await storage.readWorld()).catalogCommitment;
 
     const itemV3 = defineScalarInventoryItem({
       itemId: "item-a",
@@ -218,6 +220,9 @@ describe("append-only retained catalogue publication", () => {
     expect(
       rebuilt.events["inventory:event:publish-before-extension"]?.catalogDelta
     ).toEqual(finalWorld.projection.events["inventory:event:publish-before-extension"]?.catalogDelta);
+    expect(
+      rebuilt.events["inventory:event:publish-before-extension"]?.catalogDelta
+    ).toMatchObject({ catalogRoot: baseCommitment });
     expect(
       rebuilt.events["inventory:event:publish-extended-catalog"]?.catalogDelta
     ).toMatchObject({ catalogRoot: worldAfterPublication.catalogCommitment });
@@ -706,4 +711,85 @@ it.each([false, true])("resumes authored historical callbacks from frozen Applyi
       expect(readWorld).not.toHaveBeenCalled();
     } finally { readWorld.mockRestore(); }
   }
+});
+
+it.each(["catalogue", "stock"] as const)("rebases a canonical catalogue append after a competing %s publication", async (competitor) => {
+  const backing = createInMemoryInventoryDurableStorage();
+  const storage = canonicalForwardingStorage(backing);
+  const inventory = createInventoryOnce({ storage, catalog: createTabletCatalog(), clock: clockAt(time3) });
+  await inventory.catalog.publish({ operationId: "canonical-append-base", occurredAtEpochMs: time0 });
+  const baseCommitment = (await storage.readWorld()).catalogCommitment;
+  const firstItem = defineScalarInventoryItem({
+    itemId: "append-first", revisionId: "append-first-v1", axisId: "pieces", unit: "piece",
+  });
+  /** Keep the authored declaration fixed while a competing publication changes its planning world. */
+  const command = {
+    operationId: "canonical-append-first",
+    occurredAtEpochMs: time1,
+    extension: {
+      itemRevisions: [firstItem],
+      activeItemRevisionIds: { [firstItem.itemId]: firstItem.revisionId },
+    },
+  };
+  /** Hold the first attempt after planning and before the real durable Begin revision check. */
+  let releaseBegin = (): void => {};
+  const beginGate = new Promise<void>((resolve) => { releaseBegin = resolve; });
+  let announceBegin = (): void => {};
+  const beginEntered = new Promise<void>((resolve) => { announceBegin = resolve; });
+  const begin = storage.begin.bind(storage);
+  /** Actual Begin inputs distinguish the losing captured world from the accepted retry. */
+  const baseRevisions: number[] = [];
+  vi.spyOn(storage, "begin").mockImplementation(async (input) => {
+    if (input.operationId === command.operationId) {
+      baseRevisions.push(input.baseRevision);
+      if (baseRevisions.length === 1) {
+        announceBegin();
+        await beginGate;
+      }
+    }
+    return begin(input);
+  });
+  const pending = inventory.catalog.extend(command);
+  await beginEntered;
+  let competingCommitment = baseCommitment;
+  try {
+    if (competitor === "catalogue") {
+      const secondItem = defineScalarInventoryItem({
+        itemId: "append-second", revisionId: "append-second-v1", axisId: "pieces", unit: "piece",
+      });
+      await inventory.catalog.extend({
+        operationId: "canonical-append-peer", occurredAtEpochMs: time1,
+        extension: {
+          itemRevisions: [secondItem],
+          activeItemRevisionIds: { [secondItem.itemId]: secondItem.revisionId },
+        },
+      });
+    } else {
+      await inventory.stock.receive({
+        operationId: "canonical-stock-peer", occurredAtEpochMs: time1,
+        to: loosePosition("store"), amount: stockAmount("3", "piece"),
+      });
+    }
+    const competingWorld = await storage.readWorld();
+    expect(competingWorld.revision).toBe(2);
+    competingCommitment = competingWorld.catalogCommitment;
+    expect(competingCommitment === baseCommitment).toBe(competitor === "stock");
+  } finally {
+    releaseBegin();
+  }
+  const published = await pending;
+  expect(baseRevisions).toEqual([1, 2]);
+  expect(published).toMatchObject({ published: true, replayed: false, receipt: { worldRevision: 3 } });
+  expect(published.event?.catalogDelta?.baseCatalogRoot).toBe(competingCommitment);
+  expect((await inventory.catalog.activeItem(firstItem.itemId)).revisionId).toBe(firstItem.revisionId);
+  if (competitor === "catalogue") {
+    expect((await inventory.catalog.activeItem("append-second")).revisionId).toBe("append-second-v1");
+  } else {
+    expect((await inventory.read.positions({ itemId: "item-a" }))[0]?.measurements.primary.quantity.amountMinor).toBe(3);
+  }
+  const beforeReplay = await storage.readWorld();
+  expect((await storage.readOperation(command.operationId))?.receipt).toEqual(published.receipt);
+  expect(await inventory.catalog.extend(command)).toEqual({ ...published, replayed: true });
+  await expect(inventory.catalog.extend({ ...command, reason: "changed authored intent" })).rejects.toThrow("changed intent");
+  expect(await storage.readWorld()).toEqual(beforeReplay);
 });

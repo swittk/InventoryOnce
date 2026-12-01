@@ -106,6 +106,8 @@ export interface InventoryCount {
   readonly sourceReference?: string;
   /** Extra application facts that do not change count math. */
   readonly metadata?: InventoryMetadata;
+  /** Kernel-frozen discrepancy described by adapter-prepared start metadata, when preparation occurred. */
+  readonly preparedDiscrepancyFingerprint?: string;
 }
 
 /** Kind of immutable count lifecycle operation. */
@@ -182,6 +184,8 @@ export interface StartInventoryCountInput {
   readonly sourceReference?: string;
   /** Extra application facts. */
   readonly metadata?: InventoryMetadata;
+  /** Kernel-owned binding between prepared start metadata and exact discrepancy effects. */
+  readonly preparedDiscrepancyFingerprint?: string;
 }
 
 /** Open one count at the exact current durable event-stream sequence. */
@@ -218,6 +222,7 @@ export function startInventoryCount(
     input.actorId ?? null,
     input.sourceReference ?? null,
     inventoryMetadataFingerprint(input.metadata),
+    input.preparedDiscrepancyFingerprint ?? null,
   ]);
   const replay = findCountOperationReplay(
     input.book,
@@ -244,6 +249,10 @@ export function startInventoryCount(
       ? {}
       : { sourceReference: input.sourceReference }),
     ...(input.metadata === undefined ? {} : { metadata: cloneInventoryRetainedData(input.metadata) }),
+    ...(input.preparedDiscrepancyFingerprint === undefined ? {} : {
+      /** Retain the kernel preparation binding through every later count lifecycle state. */
+      preparedDiscrepancyFingerprint: input.preparedDiscrepancyFingerprint,
+    }),
   };
   const book = replaceCountWithOperation(input.book, count, {
     operationId: input.operationId,

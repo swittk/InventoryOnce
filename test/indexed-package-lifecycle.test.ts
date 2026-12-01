@@ -28,9 +28,49 @@ describe("indexed package lifecycle", () => {
     const packed = await inventory.stock.pack(packCommand);
     expect(packed.event.kind).toBe(InventoryEventKind.Pack);
     const packaged = { ...from, packagingRevisionId: "item-a-box-20-v1" };
+    const packedPool = storage.readSegmentedStockPool({
+      /** Select the live package at its retained revision and exact source bin. */
+      selector: {
+        /** Keep the selected physical item. */
+        itemId: "item-a",
+        /** Read the retained v1 stock rather than the newer active revision. */
+        itemRevisionIds: ["item-a-v1"],
+        /** Inspect the package before it leaves its original bin. */
+        placementNodeIds: ["store"],
+        /** Exclude the loose remainder from the layer-age observation. */
+        packagingRevisionIds: ["item-a-box-20-v1"],
+      },
+      /** Use the package's retained stock-pool revision. */
+      itemRevisionId: "item-a-v1",
+      /** Capture policy evidence at the same known record cut. */
+      reservationAtEpochMs: time3,
+      /** This provenance check needs physical rows only. */
+      physicalOnly: true,
+    });
+    expect(packedPool.positions).toHaveLength(1);
+    expect(packedPool.positions[0]?.position.key).toEqual({ ...packaged, itemRevisionId: "item-a-v1" });
+    expect(packedPool.positions[0]?.layerStartedAtEpochMs).toBe(sourceAge);
     const unpackCommand = {
-      operationId: "package-unpack", occurredAtEpochMs: time2, from: packaged, packageCount: 1,
-      toPlacementNodeId: "unpacked-bin", placementNode: { category: "bin", metadata: { label: "opened stock" } },
+      /** Durable identity reused by the exact unpack retry. */
+      operationId: "package-unpack",
+      /** Physical time at which the retained package is opened. */
+      occurredAtEpochMs: time2,
+      /** Exact package position carrying its retained packaging revision. */
+      from: packaged,
+      /** Open one complete retained package. */
+      packageCount: 1,
+      /** Move the unpacked loose stock into this newly defined bin. */
+      toPlacementNodeId: "unpacked-bin",
+      /** Publish the destination definition with the same physical event. */
+      placementNode: {
+        /** The destination is an ordinary physical bin. */
+        category: "bin",
+        /** Retain the metadata supplied by this unpack operation. */
+        metadata: {
+          /** Human label attached to the new bin. */
+          label: "opened stock",
+        },
+      },
     };
     const unpacked = await inventory.stock.unpack(unpackCommand);
     expect(unpacked.event.kind).toBe(InventoryEventKind.Unpack);
@@ -68,6 +108,7 @@ describe("indexed package lifecycle", () => {
   });
 
   it("cold-retries a published metadata-bearing unpack with its original stock, node and receipt", async () => {
+    /** Keep the one-shot interruption consumed so the cold retry can finish retained work. */
     let interrupted = false;
     const storage = createInMemoryInventoryDurableStorage({
       /** Interrupt once after this unpack's stock and placement metadata become visible together. */
@@ -87,8 +128,26 @@ describe("indexed package lifecycle", () => {
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Package repair read the complete world."));
     const inventory = createInventoryOnce({ storage, clock: clockAt() });
     const command = {
-      operationId: "unpack-interrupted", occurredAtEpochMs: time1, from, packageCount: 1,
-      toPlacementNodeId: "repaired-bin", placementNode: { category: "bin", metadata: { label: "opened package" } },
+      /** Durable identity shared by the interrupted publication and cold retry. */
+      operationId: "unpack-interrupted",
+      /** Retain the original physical opening time during repair. */
+      occurredAtEpochMs: time1,
+      /** Name the intact source package and its retained packaging revision. */
+      from,
+      /** Open exactly one complete package. */
+      packageCount: 1,
+      /** Retain the destination chosen before publication was interrupted. */
+      toPlacementNodeId: "repaired-bin",
+      /** Recover this destination definition together with the unpacked stock. */
+      placementNode: {
+        /** The opened stock belongs to an ordinary bin. */
+        category: "bin",
+        /** Preserve the metadata frozen in the original operation. */
+        metadata: {
+          /** Human label that must survive the interrupted publication. */
+          label: "opened package",
+        },
+      },
     };
     await expect(inventory.stock.unpack(command)).rejects.toThrow("Interrupted metadata-bearing unpack.");
     const frozen = await storage.readOperation(command.operationId);

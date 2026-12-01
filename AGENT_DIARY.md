@@ -2938,3 +2938,18 @@ Pre-freeze qualification passed source and test type checks and all 318 cases in
 ### Catalogue identity contract scope
 
 Removed the newly added whitespace normalization check for operation identity. Catalogue commands retain the existing competent-caller contract and identity semantics. The paired native and canonical tests continue to verify valid eventless publication, exact retained retry and changed-intent rejection; unsupported blank-identity misuse assertions were removed. No storage protocol, publication, replay or catalogue-read behavior was changed for conforming commands.
+
+
+## 2026-12-01 — Complete current-review corrections and shared dependency completion
+
+Integrated the 43 supported corrections from completed review 6135159432 on 720b399 and retained two evidence-backed contract dispositions: hand-built incoherent catalogue/delta pairs and mutation of an immutable extension during an awaited operation remain outside the conforming producer/caller contract.
+
+The existing canonical catalogue coordinator now checks the captured catalogue root before every retention attempt, and same-root keyed dependency closures share completion of concurrent extensions. Storage-only lot and placement corrections resolve the published catalogue from the accepted world. Optional native read capabilities can decline coherently to the canonical route. Physical transfer intent uses the same trimmed destination fact as its existing builder.
+
+Absolute-count discrepancy intent is retained in its own documented count field rather than interpreted from ordinary metadata. Exact reservation rebinds pass new normalized allocation positions into the existing dependency owner, preserving old binding, signed pools and real competition without broadening the declared claim scope. The regression caught and corrected a missing new-position dependency, with all 19 reservation cases passing afterward.
+
+Native catalogue Begin now validates journal event uniqueness before retaining Applying state, and the native and canonical storage paths share a private guard against eventless takeover of a journal-only operation identity. Migration diagnostics retain only their projection. Requested declaration comments, accurate bucket insertion cost documentation, publication-route assertions, replay/repair completion assertions, boundary queries and unchanged-state controls were added to the existing suites.
+
+Primary focused evidence is preserved separately: the root 594-test pass found the rebind defect (593 passed, one failed), then the 19-case reservation rerun passed; its separate documentation failure identified two purpose comments subsequently supplied. Catalogue/closure regressions passed 73 cases with strict typing, read capabilities passed 43, related fixtures passed 13, and the final corrected native donor passed 89 with strict source/test typing. Native documentation-only edits have executable-syntax equivalence evidence; the only post-runtime donor change documents O(bucket-size) insertion. These focused receipts do not substitute for the coherent final source, package, application, formal and independent review gates.
+
+The package remains 0.1.2. The application owner continues to own adapter persistence changes, complete Mongo/SQLite qualification and the final exact-SHA merge. No release, deployment, live-data or authority change is included.

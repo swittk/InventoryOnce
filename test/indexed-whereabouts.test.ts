@@ -10,7 +10,7 @@ import {
 } from "../src/index.js";
 import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
 import type { InventorySegmentedPositionStorageCapability } from "../src/segmented-state.js";
-import { clockAt, time0, time1, time2, time3 } from "./test-fixtures.js";
+import { canonicalForwardingStorage, clockAt, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -200,6 +200,48 @@ describe("indexed item whereabouts reads", () => {
     }
     expect(resources.mock.calls.some(([request]) => request.resourceKeys.includes("whereabouts-item:item-a"))).toBe(true);
     expect(world).not.toHaveBeenCalled();
+  });
+
+  it("uses canonical current and history reads when the adapter lacks the optional position reader", async () => {
+    const { storage, inventory, currentA, resolvedA } = await whereaboutsFixture();
+    const snapshot = await inventory.read.snapshot();
+    const historyInput = {
+      /** Include retained resolved cohorts only for the selected item. */
+      itemIds: ["item-a"],
+      /** Keep resolved-history filtering with the canonical lifecycle owner. */
+      resolved: true,
+    };
+    const currentInput = {
+      /** Select the same item's currently missing cohort. */
+      itemIds: ["item-a"],
+      /** Preserve the public current-state filter during canonical fallback. */
+      states: [InventoryStockWhereaboutsState.Missing],
+    };
+    const history = snapshot.whereaboutsHistory(historyInput);
+    const current = snapshot.whereabouts(currentInput);
+    expect(history.map((cohort) => cohort.whereaboutsId)).toContain(resolvedA.whereaboutsId);
+    expect(current.map((cohort) => cohort.whereaboutsId)).toEqual([currentA.whereaboutsId]);
+    /** This adapter exposes native catalogue, pool and journal capabilities but no position reader. */
+    const partial = {
+      ...canonicalForwardingStorage(storage),
+      /** Native publication fence remains independently available. */
+      readSegmentedStockHead: storage.readSegmentedStockHead.bind(storage),
+      /** Native stock-pool planning does not imply the optional direct-position reader. */
+      readSegmentedStockPool: storage.readSegmentedStockPool.bind(storage),
+      /** Keep exact native catalogue lookups available. */
+      readInventoryCatalogRecords: storage.readInventoryCatalogRecords.bind(storage),
+      /** Keep native catalogue relationship lookups available. */
+      queryInventoryCatalogRecords: storage.queryInventoryCatalogRecords.bind(storage),
+      /** Retain the complete indexed journal-query capability. */
+      queryInventoryEvents: storage.queryInventoryEvents.bind(storage),
+      /** Retain indexed cohort/resource discovery independently of current positions. */
+      queryInventoryEventsByResourceKeys: storage.queryInventoryEventsByResourceKeys.bind(storage),
+    };
+    const world = vi.spyOn(storage, "readWorld");
+    const reader = createInventoryOnce({ storage: partial, clock: clockAt(time3) });
+    expect(await reader.read.whereaboutsHistory(historyInput)).toEqual(history);
+    expect(await reader.read.whereabouts(currentInput)).toEqual(current);
+    expect(world).toHaveBeenCalledTimes(2);
   });
 
   it("restarts item cohort discovery when publication crosses the current-position read", async () => {

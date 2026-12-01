@@ -285,6 +285,36 @@ describe("typed migration query/plugin, dry-run, apply, and compatibility reuse"
     });
   });
 
+  it("compiles disposition-only migrations without reading full catalogue definitions", () => {
+    const catalog = createTabletCatalog();
+    /** Retain the real immutable definitions while counting full-catalogue reads. */
+    const itemRevisions = catalog.itemRevisions;
+    /** Compilation with no physical facts has no reason to enumerate these definitions. */
+    let fullCatalogReads = 0;
+    Object.defineProperty(catalog, "itemRevisions", {
+      /** Observe bulk access without changing the definitions supplied to the compiler. */
+      get: () => { fullCatalogReads += 1; return itemRevisions; },
+    });
+    const disposition = inventoryMigrationSnapshotSupersededDisposition({
+      dispositionId: "already-in-snapshot",
+      source: { sourceType: "pending-workflow", sourceId: "pending-one" },
+      snapshotAtEpochMs: time0,
+      reason: "The accepted opening snapshot already accounts for this row.",
+    });
+    const plan = defineInventoryMigration({
+      catalog,
+      declaration: {
+        migrationId: "disposition-only", sourceSystem: "accepted-snapshot",
+        cutoverAtEpochMs: time0, openingStock: [], sourceDispositions: [disposition],
+      },
+    });
+    expect(plan.status).toBe(InventoryMigrationPlanStatus.Ready);
+    expect(plan.events).toEqual([]);
+    expect(plan.sourceDispositions).toEqual([disposition]);
+    expect(plan.diagnostics).toEqual([]);
+    expect(fullCatalogReads).toBe(0);
+  });
+
   it("retains snapshot-superseded rows without translating or resuming them", async () => {
     const catalog = createTabletCatalog();
     const disposition = inventoryMigrationSnapshotSupersededDisposition({

@@ -116,7 +116,7 @@ export interface CommitInventoryOperationResult {
 
 /** Inputs for planning/freezing/publishing one inventory operation. */
 export interface CommitInventoryOperationInput {
-  /** Explicit declaration catalogue, or definitions resolved from each captured planning world. */
+  /** Catalogue coherent with the produced logical plan, or definitions resolved from each captured planning world. */
   readonly catalog: InventoryCatalog | ((world: InventoryWorldState) => InventoryCatalog);
   /** Durable adapter. */
   readonly storage: InventoryDurableStorage;

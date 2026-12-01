@@ -7,6 +7,7 @@ import {
   InventoryEventKind,
   InventoryDeficitPolicy,
   InventoryTraceabilityNodeKind,
+  InventoryStockWhereaboutsState,
   createInventoryAuthorityControl,
   everythingInInventoryStockSelector,
   inventoryMeasuredAmountFromVector,
@@ -364,6 +365,13 @@ describe("remaining public implementation surfaces", () => {
     if (missingPosition === undefined) throw new Error("Missing unresolved stock position.");
     events.push(missing, createInventoryScrapEvent({ ...common, operationId: "pure-scrap", from: missingPosition, amount, reason: "Confirmed destruction" }));
     const committed = events.map((event, index) => commitInventoryEvent(event, time2, index + 1));
+    /** Inspect the published Missing state before the following scrap can consume it. */
+    const beforeScrap = projectInventoryEvents({ catalog, deficitPolicy: InventoryDeficitPolicy.Reject, events: committed.slice(0, -1) });
+    const missingStock = Object.values(beforeScrap.positions).filter((position) =>
+      position.key.whereaboutsState === InventoryStockWhereaboutsState.Missing &&
+      position.measurements.primary.quantity.amountMinor !== 0);
+    expect(missingStock).toHaveLength(1);
+    expect(missingStock[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
     /** Exact source identity stays independent of the builders whose reversible effects are under test. */
     const sourceKey = { ...source, itemRevisionId: "item-a-v2" };
     /** Check both sides of each reversible step so missing paired effects cannot cancel in the final balance. */

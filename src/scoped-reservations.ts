@@ -71,6 +71,8 @@ export interface CommitInventoryReservationOperationInput {
   readonly needsStock?: boolean;
   /** Policy reallocation also needs every candidate in the retained declared scope, beyond its old binding. */
   readonly needsBindingPool?: boolean;
+  /** Exact replacement bindings whose stock and competitors may lie outside the retained old allocation. */
+  readonly allocationPositions?: readonly InventoryStockPositionKey[];
   /** Durable record clock. */
   readonly clock: InventoryClock;
   /** Existing physical signed-stock policy for exact consumption. */
@@ -130,6 +132,7 @@ export async function commitInventoryReservationOperation(input: CommitInventory
           ...(input.selector === undefined ? {} : { selector: input.selector }),
           ...(input.itemRevisionId === undefined ? {} : { itemRevisionId: input.itemRevisionId }),
           needsStock: input.needsStock !== false,
+          ...(input.allocationPositions === undefined ? {} : { initialPositions: input.allocationPositions }),
           ...(input.needsBindingPool === true && state.reservation !== undefined ? {
             additionalScopes: [{ selector: state.reservation.selector, itemRevisionId: state.reservation.itemRevisionId }],
           } : {}),
@@ -154,7 +157,9 @@ export async function commitInventoryReservationOperation(input: CommitInventory
         const delta = createInventoryReservationBookDelta(book, logical.reservationResult.book, operationId, reservationId, stock.placement);
         if (delta === undefined) throw new Error("A reservation lifecycle operation must retain its reservation delta.");
         const closes = delta.operation.kind === InventoryReservationOperationKind.Release || delta.operation.kind === InventoryReservationOperationKind.Expire;
+        /** Captured stock after a coupled Issue; unchanged for claim-only operations. */
         let afterStock = stock;
+        /** Exact consumption can skip feasibility only when it cannot increase shortage. */
         let consumedWithoutMoreShortage = false;
         if (logical.event !== undefined) {
           const event = commitInventoryEvent(logical.event, recordedAtEpochMs, head.recordSequence + 1);
@@ -301,8 +306,9 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
   const queried = new Set<string>();
   /** Immutable definition references discovered from retained claim and stock evidence. */
   const catalogKeys = new Map<string, InventoryCatalogKey>();
-  /** Shared exact metadata caches avoid repeating lot/ancestor reads across allocations. */
+  /** Shared node use-by reads avoid repeating ancestor metadata across allocations. */
   const nodeUseBy = new Map<string, Promise<number | undefined>>();
+  /** Shared lot-only expiry reads retain the item-qualified lot identity. */
   const lotExpiry = new Map<string, Promise<number | undefined>>();
   const placement = input.needsStock ? await storage.readPlacementSegment() : undefined;
 

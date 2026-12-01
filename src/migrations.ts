@@ -57,6 +57,7 @@ import {
 import {
   InventoryDeficitPolicy,
   applyInventoryCommittedEvent,
+  emptyInventoryProjectionState,
 } from "./projection.js";
 import {
   InventoryMigrationManifestState,
@@ -64,7 +65,7 @@ import {
   type InventoryDurableStorage,
   type InventoryMigrationManifest,
 } from "./storage.js";
-import { emptyInventoryWorldState, type InventoryWorldState } from "./world.js";
+import type { InventoryWorldState } from "./world.js";
 
 /** Whether one migration diagnostic is informational, suspicious, or blocking. */
 export enum InventoryMigrationDiagnosticSeverity {
@@ -750,32 +751,21 @@ function addJointMigrationReplayDiagnostic(
   sourceByOperationId: ReadonlyMap<string, InventoryMigrationSourceReference>,
   diagnostics: InventoryMigrationDiagnostic[]
 ): void {
-  let world: InventoryWorldState = {
-    ...emptyInventoryWorldState(),
-    catalog: inventoryCatalogSnapshot(catalog),
-    catalogCommitment: inventoryCatalogRootFromSnapshot(inventoryCatalogSnapshot(catalog)),
-  };
+  /** Joint diagnostics need only the stock, metadata and history retained by the projection. */
+  let projection = emptyInventoryProjectionState();
   for (const event of events) {
     try {
       const committed = commitInventoryEvent(
         event,
         cutoverAtEpochMs,
-        world.projection.lastRecordSequence + 1
+        projection.lastRecordSequence + 1
       );
-      const projection = applyInventoryCommittedEvent({
+      projection = applyInventoryCommittedEvent({
         catalog,
-        state: world.projection,
+        state: projection,
         event: committed,
         deficitPolicy: InventoryDeficitPolicy.Record,
       }).state;
-      world = {
-        revision: world.revision + 1,
-        catalog: world.catalog,
-        catalogCommitment: world.catalogCommitment,
-        projection,
-        reservations: world.reservations,
-        counts: world.counts,
-      };
     } catch (error) {
       const source = sourceByOperationId.get(event.operationId);
       diagnostics.push({

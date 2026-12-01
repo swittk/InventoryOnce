@@ -6,7 +6,7 @@ import {
   InventoryTraceabilityRelationKind, publishInventoryCatalogIfChanged, stockAmount,
 } from "../src/index.js";
 import {
-  createInMemoryInventoryDurableStorage, InventoryStorageWriteStage,
+  createInMemoryInventoryDurableStorage, InventoryDurableOperationState, InventoryStorageWriteStage,
   repairInventoryDurableOperations, type InventoryDurableStorage,
 } from "../src/storage-api.js";
 import { canonicalForwardingStorage, clockAt, createTabletCatalog, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
@@ -52,10 +52,98 @@ async function publishMetadataLifecycle(storage: InventoryDurableStorage) {
   await expect(fresh.traceability.disassociate({ operationId: "metadata-missing", occurredAtEpochMs: time3, from, to })).rejects.toThrow("does not exist");
   expect(await storage.readOperation("metadata-missing")).toBeUndefined();
   expect(await fresh.read.positions({ itemId: "item-b" })).toEqual([]);
-  return { defined, associated, otherAssociation, removed, other, to };
+  return {
+    /** Retained lot-definition event and receipt. */
+    defined,
+    /** Original association for the first item-qualified lot. */
+    associated,
+    /** Independent association whose endpoint spelling belongs to the second item. */
+    otherAssociation,
+    /** Removal of the first association only. */
+    removed,
+    /** Surviving item-qualified lot endpoint. */
+    other,
+    /** Shared external certificate endpoint. */
+    to,
+  };
 }
 
 describe("indexed metadata lifecycle", () => {
+
+  it.each(["lot", "placement"] as const)("corrects published %s metadata through a storage-only facade", async (kind) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const clock = clockAt();
+    await publishInventoryCatalogIfChanged({ storage, catalog: createTabletCatalog(), clock, operationId: "correction-catalog", occurredAtEpochMs: time0 });
+    const inventory = createInventoryOnce({ storage, clock });
+    if (kind === "lot") {
+      await inventory.lots.define({
+        operationId: "original-lot", occurredAtEpochMs: time1, itemId: "item-a", lotId: "LOT",
+        lot: { expiresAtEpochMs: time3, metadata: { supplier: "original" } },
+      });
+      /** Correct the retained lot assertion without supplying a separate catalogue snapshot. */
+      const command = {
+        /** Stable identity for this correction and all exact retries. */
+        operationId: "correct-lot",
+        /** Correction follows the original assertion in real time. */
+        occurredAtEpochMs: time2,
+        /** Stable item owning the retained lot. */
+        itemId: "item-a",
+        /** Exact lot whose original assertion is replaced. */
+        lotId: "LOT",
+        /** Required operator explanation for the metadata correction. */
+        reason: "Correct the supplier.",
+        /** Retain expiry while changing the erroneous application fact. */
+        lot: {
+          /** The original physical expiry remains unchanged. */
+          expiresAtEpochMs: time3,
+          /** Corrected supplier evidence. */
+          metadata: { supplier: "corrected" },
+        },
+      };
+      const result = await inventory.lots.correct(command);
+      expect(result.event.kind).toBe(InventoryEventKind.Correction);
+      expect(await inventory.read.lot("item-a", "LOT")).toMatchObject({ definition: { ...command.lot, itemId: "item-a", lotId: "LOT" } });
+      const head = storage.readSegmentedStockHead();
+      const fresh = createInventoryOnce({ storage, clock });
+      expect(await fresh.lots.correct(command)).toEqual({ ...result, replayed: true });
+      await expect(fresh.lots.correct({ ...command, reason: "A different correction." })).rejects.toThrow("changed intent");
+      expect(storage.readSegmentedStockHead()).toEqual(head);
+    } else {
+      await inventory.placement.define({
+        operationId: "original-node", occurredAtEpochMs: time1, nodeId: "ROOM",
+        placementNode: { category: "room", acceptsPlacement: true, metadata: { label: "original" } },
+      });
+      /** Correct the original placement definition using the same accepted-world owner. */
+      const command = {
+        /** Stable identity for this correction and all exact retries. */
+        operationId: "correct-node",
+        /** Correction follows the original assertion in real time. */
+        occurredAtEpochMs: time2,
+        /** Exact placement node whose retained assertion changes. */
+        nodeId: "ROOM",
+        /** Required operator explanation for the metadata correction. */
+        reason: "Correct the room label.",
+        /** Preserve placement semantics while correcting the label. */
+        placementNode: {
+          /** The node remains a room. */
+          category: "room",
+          /** The room continues accepting physical placement. */
+          acceptsPlacement: true,
+          /** Corrected application label. */
+          metadata: { label: "corrected" },
+        },
+      };
+      const result = await inventory.placement.correct(command);
+      expect(result.event.kind).toBe(InventoryEventKind.Correction);
+      expect(await inventory.read.placementNode("ROOM")).toMatchObject({ definition: { ...command.placementNode, nodeId: "ROOM" } });
+      const head = storage.readSegmentedStockHead();
+      const fresh = createInventoryOnce({ storage, clock });
+      expect(await fresh.placement.correct(command)).toEqual({ ...result, replayed: true });
+      await expect(fresh.placement.correct({ ...command, reason: "A different correction." })).rejects.toThrow("changed intent");
+      expect(storage.readSegmentedStockHead()).toEqual(head);
+    }
+  });
+
   it("publishes zero-stock lot and exact relation changes with canonical equivalence and no world reads", async () => {
     const native = createInMemoryInventoryDurableStorage();
     const canonical = createInMemoryInventoryDurableStorage();
@@ -121,6 +209,7 @@ describe("indexed metadata lifecycle", () => {
   });
 
   it("repairs an unpublished standalone lot without exposing its metadata early", async () => {
+    /** Inject one loss before publication, then allow generic recovery to complete. */
     let interrupted = false;
     const storage = createInMemoryInventoryDurableStorage({
       /** Stop once immediately before publishing the lot and its receipt. */
@@ -143,7 +232,12 @@ describe("indexed metadata lifecycle", () => {
     expect(storage.readSegmentedStockHead()).toEqual(before);
     expect(storage.readSegmentedLotDefinition({ itemId: "item-a", lotId: "LOT" })).toBeUndefined();
     await repairInventoryDurableOperations({ storage });
+    expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
+    expect(storage.readSegmentedLotDefinition({ itemId: "item-a", lotId: "LOT" })).toMatchObject({ definition: { itemId: "item-a", lotId: "LOT", ...command.lot } });
+    const repairedHead = storage.readSegmentedStockHead();
+    expect(repairedHead).toMatchObject({ worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1 });
     const repaired = await createInventoryOnce({ storage, clock }).lots.define(command);
+    expect(storage.readSegmentedStockHead()).toEqual(repairedHead);
     expect(repaired.replayed).toBe(true);
     expect(repaired.event).toEqual(frozen?.event);
     expect(repaired.receipt).toEqual(frozen?.receipt);
@@ -154,6 +248,7 @@ describe("indexed metadata lifecycle", () => {
   });
 
   it("repairs a published association removal without applying the relation twice", async () => {
+    /** Lose one post-publication response while leaving recovery free to compact the durable row. */
     let interrupted = false;
     const storage = createInMemoryInventoryDurableStorage({
       /** Stop after the relation removal and its receipt become visible together. */
@@ -178,6 +273,7 @@ describe("indexed metadata lifecycle", () => {
     const published = storage.readSegmentedStockHead();
     expect(published).toMatchObject({ worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1 });
     await repairInventoryDurableOperations({ storage });
+    expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
     const fresh = createInventoryOnce({ storage, clock });
     const repaired = await fresh.traceability.disassociate(command);
     expect(repaired.replayed).toBe(true);

@@ -57,6 +57,16 @@ describe("append-only native catalogue publication", () => {
     expect(noOp.receipt.worldRevision).toBe(2);
     expect(noOp.event).toBeUndefined();
     expect((await storage.readWorld()).catalog.digest).toBe(catalog.digest);
+    expect((await storage.readOperation("unused-no-op-identity"))?.receipt).toEqual(noOp.receipt);
+    const beforeRetry = await storage.readWorld();
+    const replayed = await publishInventoryCatalogIfChanged({
+      storage,
+      catalog,
+      operationId: "unused-no-op-identity",
+      occurredAtEpochMs: time1,
+    });
+    expect(replayed).toEqual({ ...noOp, replayed: true });
+    expect(await storage.readWorld()).toEqual(beforeRetry);
   });
 
   it("rebases compatible concurrent extensions so neither publisher erases the other", async () => {

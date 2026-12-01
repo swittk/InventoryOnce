@@ -1,7 +1,7 @@
 import { inventoryOutgoingGenealogyEventKey } from "../src/event-query.js";
 import { describe, expect, it, vi } from "vitest";
 import { InventoryTraceabilityNodeKind, parseQuantity, stockAmount } from "../src/index.js";
-import { createInMemoryInventoryDurableStorage, InventoryStorageWriteStage, repairInventoryDurableOperations, type InventoryDurableStorage } from "../src/storage-api.js";
+import { createInMemoryInventoryDurableStorage, InventoryDurableOperationState, InventoryStorageWriteStage, repairInventoryDurableOperations, type InventoryDurableStorage } from "../src/storage-api.js";
 import { createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 /** An exact same-item conversion line with unambiguous lot genealogy. */
@@ -85,7 +85,9 @@ describe("indexed ordinary transformations", () => {
     expect(storage.readSegmentedStockHead().worldRevision).toBe(published ? 2 : 1);
     expect(storage.readSegmentedLotDefinition({ itemId: "item-a", lotId: "B" }) !== undefined).toBe(published);
     expect(await inventory.read.positions({ itemId: "item-a", lotIds: ["B"] })).toHaveLength(published ? 1 : 0);
-    await repairInventoryDurableOperations({ storage });
+    const repairReceipts = await repairInventoryDurableOperations({ storage });
+    expect(repairReceipts.map(({ operationId }) => operationId)).toContain(command.operationId);
+    expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
     const result = await createTestInventory(storage).stock.transform(command);
     expect(result).toMatchObject({ replayed: true, receipt: { worldRevision: 2 } });
     await expect(inventory.stock.transform({ operationId: "reverse-cycle", occurredAtEpochMs: time2, consume: [line("B")], produce: [line("A")] })).rejects.toThrow(/cycl/i);

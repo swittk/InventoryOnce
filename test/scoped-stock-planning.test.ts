@@ -134,6 +134,50 @@ function threeAxisPickingFixture(canonical: boolean, policy: InventoryDeficitPol
 }
 
 describe("indexed stock planning and availability", () => {
+
+  it.each(["single", "batch"] as const)("replays the normalized %s transfer destination", async (kind) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    await inventory.stock.receive({ operationId: "destination-receive", occurredAtEpochMs: time0, to: loosePosition("store"), amount: stockAmount("2", "piece") });
+    /** The same exact physical declaration uses either public transfer entry point. */
+    const transfer = (toPlacementNodeId: string) => kind === "single"
+      ? inventory.stock.transfer({
+          /** Stable identity shared by normalized retries. */
+          operationId: "destination-transfer",
+          /** Physical movement time independent of destination spelling. */
+          occurredAtEpochMs: time1,
+          /** Exact source bucket. */
+          from: loosePosition("store"),
+          /** Destination normalized by the existing command builder. */
+          toPlacementNodeId,
+          /** Move one piece while retaining stock in the source. */
+          amount: stockAmount("1", "piece"),
+        })
+      : inventory.stock.transferMany({
+          /** Stable identity shared by normalized retries. */
+          operationId: "destination-transfer",
+          /** Physical movement time independent of destination spelling. */
+          occurredAtEpochMs: time1,
+          /** One conserved route exercises the batch builder's destination normalization. */
+          lines: [{
+            /** Exact source bucket. */
+            from: loosePosition("store"),
+            /** Destination normalized by the existing batch builder. */
+            toPlacementNodeId,
+            /** Move the same exact amount as the single command. */
+            amount: stockAmount("1", "piece"),
+          }],
+        });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Normalized transfer requested the complete world."));
+    const result = await transfer(" ward ");
+    expect(result.event.stockEffects.some(({ position }) => position.placementNodeId === "ward")).toBe(true);
+    const head = storage.readSegmentedStockHead();
+    expect(await transfer("ward")).toEqual({ ...result, replayed: true });
+    await expect(transfer("elsewhere")).rejects.toThrow("changed intent");
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+    expect(world).not.toHaveBeenCalled();
+  });
+
   it("retries a catalogue publication during the lean availability lookup", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);

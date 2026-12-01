@@ -1007,12 +1007,15 @@ export class InMemoryInventoryDurableStorage
   /** Retain a catalogue declaration before any event, receipt or head becomes visible. */
   private async beginSegmentedCatalogOperation(input: CommitInventorySegmentedCatalogOperationInput): Promise<boolean | undefined> {
     await this.fire(InventoryStorageWriteStage.Begin, "before", input.operationId);
-    const retained = this.operations.get(input.operationId)?.value ??
-      retainedInventoryOperation(this.eventJournal.eventByOperation(input.operationId));
+    const stored = this.operations.get(input.operationId)?.value;
+    /** A journal fact can own this identity even before its first durable receipt is bound. */
+    const retainedEvent = stored === undefined ? this.eventJournal.eventByOperation(input.operationId) : undefined;
+    const retained = stored ?? retainedInventoryOperation(retainedEvent);
     if (retained !== undefined) {
       assertSameInventoryOperationIntent(retained, input.intentFingerprint);
       return false;
     }
+    assertInventoryEventlessOperationHasNoKernelFact(input.event, retainedEvent);
     for (const stored of this.applyingOperations.values()) {
       throw new InventoryApplyingOperationConflictError(stored.value.operationId);
     }
@@ -1032,6 +1035,8 @@ export class InMemoryInventoryDurableStorage
       }),
       input.recordedAtEpochMs, input.expectedRecordSequence + 1,
     );
+    // Reject journal collisions before retaining an Applying plan that would block other writers.
+    if (event !== undefined) this.eventJournal.validateAppend(event);
     const segmentedPlan: InventorySegmentedOperationPlan = {
       format: "inventoryonce-segmented-plan-v1", baseCatalogRoot: input.catalogDelta.baseCatalogRoot, catalogRoot: input.catalogDelta.catalogRoot,
       catalogDelta: input.catalogDelta,
@@ -2025,8 +2030,9 @@ export class InMemoryInventoryDurableStorage
       input.operationId
     );
     const existing = this.operations.get(input.operationId);
-    const existingOperation = existing?.value ??
-      retainedInventoryOperation(this.eventJournal.eventByOperation(input.operationId));
+    /** Only a missing durable row needs the current kernel fact for identity admission. */
+    const retainedEvent = existing === undefined ? this.eventJournal.eventByOperation(input.operationId) : undefined;
+    const existingOperation = existing?.value ?? retainedInventoryOperation(retainedEvent);
     if (existingOperation !== undefined) {
       assertSameInventoryOperationIntent(
         existingOperation,
@@ -2039,6 +2045,7 @@ export class InMemoryInventoryDurableStorage
       );
       return { operation: structuredClone(existingOperation), created: false };
     }
+    assertInventoryEventlessOperationHasNoKernelFact(input.plan.event, retainedEvent);
     for (const stored of this.applyingOperations.values()) {
       if (stored.value.state === InventoryDurableOperationState.Applying) {
         throw new InventoryApplyingOperationConflictError(
@@ -3225,6 +3232,16 @@ export class InMemoryInventoryDurableStorage
       /** Execute only the deterministic failure injector inside the marked async context. */
       () => this.failpoint?.({ stage, timing, operationId })
     );
+  }
+}
+
+/** An eventless intent cannot take an operation identity already owned by a retained kernel fact. */
+function assertInventoryEventlessOperationHasNoKernelFact(
+  event: InventoryEventDraft | undefined,
+  retainedEvent: InventoryCommittedEvent | undefined,
+): void {
+  if (event === undefined && retainedEvent !== undefined) {
+    throw new Error("Inventory operationId was retried with changed intent.");
   }
 }
 

@@ -140,6 +140,7 @@ describe("indexed catalogue declarations", () => {
   it("uses canonical extension fingerprints independent of object and revision order", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const a = itemExtension("a"), b = itemExtension("b");
+    /** Freeze identity, occurrence and semantic intent while the retry reorders revisions and object fields. */
     const input = {
       storage, operationId: "ordered", occurredAtEpochMs: time0,
       extension: { itemRevisions: [...a.itemRevisions, ...b.itemRevisions], activeItemRevisionIds: { ...a.activeItemRevisionIds, ...b.activeItemRevisionIds } },
@@ -189,7 +190,26 @@ describe("indexed catalogue declarations", () => {
 
   it("does not fall back to whole-world work after sustained head contention", async () => {
     const storage = createInMemoryInventoryDurableStorage();
-    const publish = vi.spyOn(storage, "commitSegmentedCatalogOperation").mockResolvedValue(undefined);
+    const commit = storage.commitSegmentedCatalogOperation.bind(storage);
+    /** Each contended attempt loses its actual captured fence to a different accepted declaration. */
+    const peerRevisions: number[] = [];
+    const publish = vi.fn(async (input: CommitInventorySegmentedCatalogOperationInput) => {
+      const before = storage.readSegmentedStockHead();
+      const peerId = "contention-peer-" + (peerRevisions.length + 1);
+      await publishInventoryCatalogExtension({
+        storage, operationId: peerId, occurredAtEpochMs: time0, extension: itemExtension(peerId),
+      });
+      const after = storage.readSegmentedStockHead();
+      expect(input.expectedWorldRevision).toBe(before.worldRevision);
+      expect(after.worldRevision).toBe(before.worldRevision + 1);
+      expect(after.catalogRoot).not.toBe(before.catalogRoot);
+      peerRevisions.push(after.worldRevision);
+      return commit(input);
+    });
+    vi.spyOn(storage, "commitSegmentedCatalogOperation").mockImplementation(
+      /** Peers publish normally; only the deliberately contended identity enters the racing callback. */
+      (input) => input.operationId === "contended" ? publish(input) : commit(input)
+    );
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Contention fell through to world."));
     await expect(publishInventoryCatalogExtension({
       storage, operationId: "contended", occurredAtEpochMs: time0, extension: itemExtension("pending"), maxRevisionRetries: 2,
@@ -197,6 +217,15 @@ describe("indexed catalogue declarations", () => {
     expect(publish).toHaveBeenCalledTimes(2);
     expect(world).not.toHaveBeenCalled();
     expect(await storage.readOperation("contended")).toBeUndefined();
+    expect(peerRevisions).toEqual([1, 2]);
+    expect(storage.readSegmentedStockHead().worldRevision).toBe(2);
+    const inventory = createInventoryOnce({ storage });
+    for (const index of [1, 2]) {
+      const peerId = "contention-peer-" + index;
+      expect((await storage.readOperation(peerId))?.receipt.worldRevision).toBe(index);
+      expect((await inventory.catalog.activeItem(peerId)).revisionId).toBe(peerId + "-v1");
+    }
+    await expect(inventory.catalog.activeItem("pending")).rejects.toThrow("Unknown active inventory item 'pending'");
   });
 
   it.each([
@@ -359,6 +388,7 @@ it("reads a policy batch catalogue in proportion to its distinct requested defin
   await inventory.stock.receiveMany({ operationId: "batch-seed", occurredAtEpochMs: time0,
     lines: items.map((item) => ({ to: { itemId: item.itemId, placementNodeId: "store" }, amount: stockAmount("2", "piece") })) });
   const read = storage.readInventoryCatalogRecords.bind(storage);
+  /** Count all requested keys, including repeated reads; readIds separately tracks distinct identities. */
   let keyReads = 0;
   /** Retain the exact identities read so a whole-catalogue lookup cannot hide under the count bound. */
   const readIds = new Set<string>();
@@ -409,6 +439,7 @@ it.each(["single", "batch"] as const)("decodes a %s policy winner from its retai
   expect(winner?.replayed).toBe(false);
   expect(result).toEqual({ ...winner, replayed: true });
   expect(result.replayed).toBe(true);
+  expect(result.event.stockEffects.length).toBeGreaterThan(0);
   expect(result.event.stockEffects.every((effect) => effect.position.itemRevisionId === "policy-replay-v2")).toBe(true);
   expect(await execute()).toEqual(result);
   expect(world).not.toHaveBeenCalled();

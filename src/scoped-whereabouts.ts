@@ -2,7 +2,7 @@ import type { InventoryCommittedEvent } from "./events.js";
 import { inventoryWhereaboutsItemEventKey, inventoryWhereaboutsLastPlacementEventKey } from "./event-query.js";
 import { InventoryStockWhereaboutsState, inventoryStockPositionIdentity, type InventoryStockPosition } from "./model.js";
 import { compareInventoryIdentityText } from "./ordering.js";
-import type { InventorySegmentedPositionReader } from "./segmented-state.js";
+import { inventoryStorageSupportsSegmentedPositions, type InventorySegmentedPositionReader } from "./segmented-state.js";
 import { createInventorySparseRecord, inventorySparseRecordValue, setInventorySparseRecordValue } from "./sparse-record.js";
 import {
   inventoryStorageSupportsEventQuery,
@@ -35,7 +35,8 @@ export async function readInventoryScopedWhereabouts<Result>(
 ): Promise<Result | undefined> {
   const { storage } = input;
   if ((input.whereaboutsIds === undefined && input.itemIds === undefined && input.lastPlacementNodeIds === undefined) ||
-      !inventoryStorageSupportsSegmentedStockPlanning(storage) || !inventoryStorageSupportsEventQuery(storage)) return undefined;
+      !inventoryStorageSupportsSegmentedStockPlanning(storage) || !inventoryStorageSupportsSegmentedPositions(storage) ||
+      !inventoryStorageSupportsEventQuery(storage)) return undefined;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const head = await storage.readSegmentedStockHead();
     const segment = await storage.readPositionSegment();

@@ -2266,7 +2266,7 @@ function inventoryPhysicalCommandLineFingerprint(line: InventoryPhysicalCommandL
   const node = line.placementNode;
   return inventoryIntentFingerprint([
     line.role, policyDeficitPositionFingerprint(line.position), line.itemRevisionId ?? null,
-    line.amount === undefined ? null : inventoryAmountFingerprint(line.amount), line.toPlacementNodeId ?? null,
+    line.amount === undefined ? null : inventoryAmountFingerprint(line.amount), line.toPlacementNodeId?.trim() ?? null,
     lot === undefined ? null : [lot.manufacturedAtEpochMs ?? null, lot.expiresAtEpochMs ?? null, inventoryMetadataFingerprint(lot.metadata)],
     node === undefined ? null : [node.category ?? null, node.acceptsPlacement ?? null,
       node.embodiedBy?.itemId ?? null, node.embodiedBy?.serialId ?? null, inventoryMetadataFingerprint(node.identifiers),
@@ -8072,7 +8072,8 @@ class InventoryOncePlacementImplementation
       inventoryMetadataFingerprint(input.metadata),
     ]);
     const result = await commitInventoryOperation({
-      catalog: internals.catalog,
+      /** Resolve definitions from this correction attempt's accepted durable world. */
+      catalog: (world) => inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
       storage: internals.storage,
       operationId: input.operationId,
       intentFingerprint,
@@ -8110,7 +8111,7 @@ class InventoryOncePlacementImplementation
             : { ...root, placementNodeDefinitions: nextDefinitions };
         return {
           event: createInventoryCorrectionEvent({
-            catalog: internals.catalog,
+            catalog: inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
             projection: world.projection,
             operationId: input.operationId,
             occurredAtEpochMs: input.occurredAtEpochMs,
@@ -8948,7 +8949,8 @@ class InventoryOnceLotsImplementation implements InventoryOnceLotsApi {
       inventoryMetadataFingerprint(input.metadata),
     ]);
     const result = await commitInventoryOperation({
-      catalog: internals.catalog,
+      /** Resolve definitions from this correction attempt's accepted durable world. */
+      catalog: (world) => inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
       storage: internals.storage,
       operationId: input.operationId,
       intentFingerprint,
@@ -8984,7 +8986,7 @@ class InventoryOnceLotsImplementation implements InventoryOnceLotsApi {
             : { ...root, lotDefinitions: replacementLotDefinitions };
         return {
           event: createInventoryCorrectionEvent({
-            catalog: internals.catalog,
+            catalog: inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
             projection: world.projection,
             operationId: input.operationId,
             occurredAtEpochMs: input.occurredAtEpochMs,
@@ -9247,6 +9249,10 @@ class InventoryOnceReservationsImplementation
       storage: internals.storage,
       operationId: input.operationId,
       reservationId: input.reservationId,
+      /** Capture the requested new bindings as well as the claim's retained old allocation. */
+      allocationPositions: allocations.map(
+        /** The shared dependency owner expands only this exact position's real backing and competitors. */
+        (allocation) => allocation.position),
       atEpochMs: input.occurredAtEpochMs,
       intentFingerprint: fingerprint,
       clock: internals.clock,
@@ -10404,16 +10410,10 @@ class InventoryOnceCountsImplementation implements InventoryOnceCountsApi {
           ...(input.actorId === undefined ? {} : { actorId: input.actorId }),
           ...(input.reason === undefined ? {} : { reason: input.reason }),
         });
-        /** Derived start metadata belongs only to the discrepancy used to prepare it. */
-        const absoluteEvidence = count.metadata?.[inventoryAbsoluteCountMetadataKey];
-        if (absoluteEvidence !== undefined) {
-          const preparedFingerprint = requireAbsoluteCountMetadataRecord(
-            absoluteEvidence,
-            `Inventory count '${count.countId}' absolute-count evidence`
-          ).preparedDiscrepancyFingerprint;
-          if (preparedFingerprint !== undefined && preparedFingerprint !== absoluteCountDiscrepancyFingerprint(plan.event)) {
-            throw new Error(`Inventory count '${count.countId}' discrepancy changed after start metadata was prepared.`);
-          }
+        /** Only kernel-owned count state binds prepared metadata to its original discrepancy. */
+        const preparedFingerprint = count.preparedDiscrepancyFingerprint;
+        if (preparedFingerprint !== undefined && preparedFingerprint !== absoluteCountDiscrepancyFingerprint(plan.event)) {
+          throw new Error(`Inventory count '${count.countId}' discrepancy changed after start metadata was prepared.`);
         }
         const completed = completeInventoryCount({
           book,
@@ -10645,15 +10645,13 @@ async function commitAbsoluteCountStart({
         // Retain the derived metadata and its discrepancy together; retries never reprice this start.
         started = startInventoryCount({
           ...startInput,
-          /** Application-derived facts retain the kernel's exact replay and discrepancy evidence. */
+          /** Freeze event presence and exact signed effects outside application metadata. */
+          preparedDiscrepancyFingerprint: absoluteCountDiscrepancyFingerprint(reconciliation.event),
+          /** Preserve application facts and the absolute command's original replay evidence. */
           metadata: {
             ...metadata,
             ...derivedMetadata,
-            [inventoryAbsoluteCountMetadataKey]: {
-              ...absoluteEvidence,
-              /** Event presence and exact signed effects that the metadata describes. */
-              preparedDiscrepancyFingerprint: absoluteCountDiscrepancyFingerprint(reconciliation.event),
-            },
+            [inventoryAbsoluteCountMetadataKey]: absoluteEvidence,
           },
         });
       }
@@ -11665,10 +11663,8 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
         /** Resolve every index read against one stable segmented revision. */
         (segment) => findInventoryPositionsFromSegment(segment, selector)
       );
-      if (segmented.value === undefined) {
-        throw new Error("Inventory native position read does not support the requested selector.");
-      }
-      return segmented.value;
+      // A coherent undefined result is the adapter's supported selector decline.
+      if (segmented.value !== undefined) return segmented.value;
     }
     const world = await this.world();
     return findInventoryPositions(world.projection, selector);

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { parseQuantity, stockAmount } from "../src/index.js";
-import { InMemoryInventoryDurableStorage } from "../src/storage-api.js";
+import { InMemoryInventoryDurableStorage, InventoryDurableOperationState } from "../src/storage-api.js";
 import { createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 /** A conforming adapter that deliberately requests the canonical publication owner. */
@@ -49,7 +49,16 @@ async function clinicalWorkflow(storage: InMemoryInventoryDurableStorage) {
     selector: { itemId: "item-a", placementNodeIds: ["store"], lotIds: ["lot-a"] }, observedMeasurements: observed("11"),
     metadata: { declaredAdditionalStockCost: { total: 12, currency: "THB" } } });
   return {
-    receipt, start, observe, returned, reconcile,
+    /** Atomic receipt of both lots and their retained expiry definitions. */
+    receipt,
+    /** Frozen expected stock for the first lot at the count start. */
+    start,
+    /** Exact observed measurements retained for the count. */
+    observe,
+    /** Returned stock with its original receipt-cost evidence. */
+    returned,
+    /** Count discrepancy committed against the observed occurrence-time stock. */
+    reconcile,
     /** Matching stock completes its count lifecycle without a physical event. */
     matching,
     /** Surplus stock publishes the positive discrepancy and its retained metadata. */
@@ -60,13 +69,37 @@ async function clinicalWorkflow(storage: InMemoryInventoryDurableStorage) {
 }
 
 describe("indexed clinical publication parity", () => {
-  it("matches canonical quantities, lot ownership, FIFO, count rows, journal and receipts exactly", async () => {
+  it("matches canonical quantities, lot ownership, count rows, journal and receipts exactly", async () => {
     const canonical = new CanonicalPublicationStorage();
     const indexed = new InMemoryInventoryDurableStorage();
+    /** Completed base-protocol writes identify the canonical publication owner. */
+    const canonicalCompletions = vi.spyOn(canonical, "complete");
+    /** Any base-protocol Begin would show an unintended indexed fallback. */
+    const indexedBegins = vi.spyOn(indexed, "begin");
+    /** Returned stock receipts establish native acceptance, beyond merely calling the optional method. */
+    const indexedStock = vi.spyOn(indexed, "commitSegmentedStockEvent");
+    /** Returned count receipts establish native acceptance for eventless lifecycle writes. */
+    const indexedCounts = vi.spyOn(indexed, "commitSegmentedCountOperation");
     const expected = await clinicalWorkflow(canonical);
     const world = vi.spyOn(indexed, "readWorld").mockRejectedValue(new Error("Indexed clinical workflow requested the world."));
     const actual = await clinicalWorkflow(indexed);
     expect(actual).toEqual(expected);
+    expect(indexedBegins).not.toHaveBeenCalled();
+    const received = indexedStock.mock.calls.findIndex(([input]) => input.operationId === "receive");
+    const receivedResult = indexedStock.mock.results[received];
+    if (receivedResult?.type !== "return") throw new Error("Native receipt did not return a publication result.");
+    expect(await receivedResult.value).toMatchObject({ event: { operationId: "receive" } });
+    const started = indexedCounts.mock.calls.findIndex(([input]) => input.operationId === "start");
+    const startedResult = indexedCounts.mock.results[started];
+    if (startedResult?.type !== "return") throw new Error("Native count start did not return a publication result.");
+    expect(await startedResult.value).toMatchObject({ receipt: { operationId: "start" } });
+    for (const operationId of ["receive", "start"]) {
+      const completion = canonicalCompletions.mock.calls.findIndex(([id]) => id === operationId);
+      const completed = canonicalCompletions.mock.results[completion];
+      if (completed?.type !== "return") throw new Error("Canonical operation did not finish through the base protocol.");
+      expect(await completed.value).toMatchObject({ operationId });
+      expect((await canonical.readOperation(operationId))?.state).toBe(InventoryDurableOperationState.Completed);
+    }
     expect(world).not.toHaveBeenCalled();
     world.mockRestore();
     expect(await indexed.readWorld()).toEqual(await canonical.readWorld());

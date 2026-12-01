@@ -2,15 +2,50 @@ import { describe, expect, it, vi } from "vitest";
 import * as selectors from "../src/selectors.js";
 import { defineInventoryCatalog, defineScalarInventoryItem, InventoryCountStatus, InventoryTrackingRequirement, parseQuantity, stockAmount } from "../src/index.js";
 import { inventorySerialIdentity, inventoryStockPositionIdentity } from "../src/kernel.js";
-import { createInMemoryInventoryDurableStorage, InMemoryInventoryDurableStorage, InventoryStorageWriteStage, repairInventoryDurableOperations, type PrepareInventorySegmentedCountStartInput, type CommitInventorySegmentedCountOperationInput, type CommitInventoryCountOperationResult } from "../src/storage-api.js";
+import { createInMemoryInventoryDurableStorage, InMemoryInventoryDurableStorage, InventoryDurableOperationState, InventoryStorageWriteStage, repairInventoryDurableOperations, type PrepareInventorySegmentedCountStartInput, type CommitInventorySegmentedCountOperationInput, type CommitInventoryCountOperationResult } from "../src/storage-api.js";
 import { canonicalForwardingStorage, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 /** One exact physical observation in the retained scalar measurement schema. */
 function observed(quantity: string) {
-  return { primary: { axisId: "pieces", quantity: parseQuantity(quantity, "piece") }, independent: [] };
+  return {
+    /** Exact primary quantity physically observed in pieces. */
+    primary: {
+      /** Retained scalar axis used by the fixture catalogue. */
+      axisId: "pieces",
+      /** Exact observed magnitude, including zero. */
+      quantity: parseQuantity(quantity, "piece"),
+    },
+    /** This scalar fixture has no independently measured axes. */
+    independent: [],
+  };
 }
 
 describe("indexed physical count lifecycle", () => {
+
+  it("keeps ordinary count application metadata opaque during reconciliation", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    await inventory.stock.receive({ operationId: "ordinary-receive", occurredAtEpochMs: time0, to: loosePosition("store"), amount: stockAmount("10", "piece") });
+    /** Application facts are not kernel absolute-count replay evidence. */
+    const metadata = { inventoryOnceAbsoluteCount: "external" };
+    await inventory.counts.start({
+      operationId: "ordinary-start", countId: "ordinary-count", startedAtEpochMs: time0 + 1,
+      selector: { itemId: "item-a", placementNodeIds: ["store"] }, metadata,
+    });
+    await inventory.counts.observe({
+      operationId: "ordinary-observe", countId: "ordinary-count", observedAtEpochMs: time1,
+      observations: [{ position: { ...loosePosition("store"), itemRevisionId: "item-a-v2" }, measurements: observed("9") }],
+    });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Ordinary count requested the complete world."));
+    const result = await inventory.counts.reconcile({ operationId: "ordinary-reconcile", countId: "ordinary-count", completedAtEpochMs: time2 });
+    expect(result.count.status).toBe(InventoryCountStatus.Completed);
+    expect(result.count.metadata).toEqual(metadata);
+    expect(result.event?.stockEffects).toHaveLength(1);
+    expect(result.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("-1", "piece"));
+    expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["store"] }))[0]?.measurements).toEqual(observed("9"));
+    expect(world).not.toHaveBeenCalled();
+  });
+
   it("uses published definitions for canonical count start and absolute surplus", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(canonicalForwardingStorage(storage));
@@ -452,6 +487,7 @@ describe("indexed physical count lifecycle", () => {
     expect((await inventory.read.count("count"))?.status).toBe(published ? InventoryCountStatus.Completed : InventoryCountStatus.Observed);
     expect((await inventory.read.positions({ itemId: "item-a" }))[0]?.measurements.primary.quantity).toEqual(parseQuantity(published ? "8" : "10", "piece"));
     await repairInventoryDurableOperations({ storage });
+    expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
     const reopened = createTestInventory(storage);
     expect((await reopened.read.count("count"))?.status).toBe(InventoryCountStatus.Completed);
     expect((await reopened.read.positions({ itemId: "item-a" }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("8", "piece"));
@@ -466,6 +502,7 @@ describe("indexed physical count lifecycle", () => {
   });
 
   it("freezes derived pricing before an interrupted start and does not price the retry again", async () => {
+    /** Stop once while freezing the start so generic recovery can finish without another interruption. */
     let interrupted = false;
     class CostedStorage extends InMemoryInventoryDurableStorage {
       /** Number of side-effect-free pricing attempts before a start is frozen. */
@@ -475,7 +512,17 @@ describe("indexed physical count lifecycle", () => {
         this.preparations += 1;
         const effect = input.preflightEvent?.stockEffects[0];
         if (effect === undefined) throw new Error("Expected positive surplus.");
-        return { frozenCost: { quantity: effect.measurementsDelta.primary.quantity.amountMinor, total: 12, currency: "THB" } };
+        return {
+          /** Application cost facts derived once from the original positive discrepancy. */
+          frozenCost: {
+            /** Exact quantity priced by this preparation. */
+            quantity: effect.measurementsDelta.primary.quantity.amountMinor,
+            /** Total cost retained through repair and retry. */
+            total: 12,
+            /** Currency associated with the retained total. */
+            currency: "THB",
+          },
+        };
       }
     }
     const storage = new CostedStorage({
@@ -570,7 +617,10 @@ describe("indexed physical count lifecycle", () => {
       completedAtEpochMs: time3,
     };
     if (reject) {
+      /** The rejected one-call retry may retain only its eventless observation. */
+      const beforeAbsoluteRetry = storage.readSegmentedStockHead();
       await expect(reopened.counts.replaceAbsolute(command)).rejects.toThrow("discrepancy changed after start metadata was prepared");
+      expect(storage.readSegmentedStockHead()).toEqual({ ...beforeAbsoluteRetry, worldRevision: beforeAbsoluteRetry.worldRevision + 1 });
       const observedCount = await reopened.read.count(command.countId);
       expect(observedCount?.status).toBe(InventoryCountStatus.Observed);
       expect(observedCount?.metadata).toEqual(frozenMetadata);
