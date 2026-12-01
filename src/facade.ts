@@ -19,7 +19,8 @@ export type { InventoryCatalogPublicationResult } from "./scoped-catalog.js";
 import { inventoryCatalogExtensionDigest } from "./catalog.js";
 import { commitInventoryCountOperation, inventoryStorageSupportsSegmentedCounts } from "./scoped-counts.js";
 import { readInventoryScopedAvailability, type InventoryOnceScopedReadInput, type InventoryOnceScopedReadResult } from "./scoped-availability.js";
-import { inventoryEventWhereaboutsMembership } from "./whereabouts-membership.js";
+import { readInventoryScopedWhereabouts } from "./scoped-whereabouts.js";
+import type { InventoryWhereaboutsPositionReadState, InventoryWhereaboutsReadState } from "./whereabouts.js";
 import { createInventoryRecordedMovement, type InventoryUnwitnessedMovementLine } from "./recorded-movement.js";
 import { historicalWhereaboutsId } from "./stock-age.js";
 import {
@@ -264,7 +265,6 @@ import {
   type InventoryPlacementChange,
 } from "./placement.js";
 import {
-  emptyInventoryProjectionState,
   findInventoryPositions,
   InventoryDeficitPolicy,
   type InventoryProjectedPlacementNodeDefinition,
@@ -10883,7 +10883,7 @@ class InventoryOnceTraceabilityImplementation
 
 /** Filter current unresolved whereabouts truth without requiring one item-scoped selector. */
 function findInventoryWhereaboutsPositions(
-  projection: InventoryProjectionState,
+  projection: InventoryWhereaboutsPositionReadState,
   input: InventoryOnceWhereaboutsQuery
 ): readonly InventoryStockPosition[] {
   const itemIds = normalizeOptionalInventoryWhereaboutsIdentitySet(
@@ -11025,7 +11025,7 @@ function findInventoryWhereaboutsPositions(
 
 /** Attach current filtered unresolved rows to their complete retained lifecycle provenance. */
 function findCurrentInventoryWhereaboutsLifecycles(
-  projection: InventoryProjectionState,
+  projection: InventoryWhereaboutsReadState,
   input: InventoryOnceWhereaboutsQuery
 ): readonly InventoryWhereaboutsLifecycle[] {
   const filteredPositions = findInventoryWhereaboutsPositions(projection, input);
@@ -11356,159 +11356,6 @@ async function readInventorySegmentedPlacementSnapshot<Result>(
   throw new Error("Inventory placement read could not capture one published revision after 3 attempts.");
 }
 
-/** Prefix used by the private journal dependency index for exact whereabouts lifecycles. */
-const inventoryWhereaboutsDependencyKeyPrefix = "dep:whereabouts:";
-
-/** Assemble a minimal projection containing only indexed events for the requested whereabouts cohorts. */
-function buildIndexedWhereaboutsEventsProjection(
-  orderedEvents: readonly InventoryCommittedEvent[],
-  whereaboutsIdSet: ReadonlySet<string>
-): InventoryProjectionState {
-  const base = emptyInventoryProjectionState();
-  const events = createInventorySparseRecord<InventoryCommittedEvent>();
-  const eventIdsBySequence = createInventorySparseRecord<string>();
-  const eventSequencesByWhereaboutsId = createInventorySparseRecord<readonly number[]>();
-  /** Locally owned mutable buckets avoid copying cohort sequence arrays on every push. */
-  const mutableSequencesByWhereaboutsId = new Map<string, number[]>();
-  for (const event of orderedEvents) {
-    setInventorySparseRecordValue(events, event.eventId, event);
-    setInventorySparseRecordValue(eventIdsBySequence, String(event.recordSequence), event.eventId);
-    const rootId = event.correction?.correctsEventId;
-    // A root that touches this cohort is returned by the same private dependency query.
-    const correctedRoot = rootId === undefined ? undefined : inventorySparseRecordValue(events, rootId);
-    for (const whereaboutsId of inventoryEventWhereaboutsMembership(event, correctedRoot)) {
-      if (!whereaboutsIdSet.has(whereaboutsId)) continue;
-      const bucket = mutableSequencesByWhereaboutsId.get(whereaboutsId);
-      if (bucket === undefined) mutableSequencesByWhereaboutsId.set(whereaboutsId, [event.recordSequence]);
-      else bucket.push(event.recordSequence);
-    }
-  }
-  for (const [whereaboutsId, sequences] of mutableSequencesByWhereaboutsId) {
-    setInventorySparseRecordValue(eventSequencesByWhereaboutsId, whereaboutsId, sequences);
-  }
-  const lastEvent = orderedEvents[orderedEvents.length - 1];
-  return {
-    ...base,
-    events,
-    eventIdsBySequence,
-    eventSequencesByWhereaboutsId,
-    lastRecordSequence: lastEvent?.recordSequence ?? 0,
-  };
-}
-
-/**
- * Read exact whereabouts lifecycles or history without loading the entire world when storage
- * supports indexed event dependency queries and segmented position reads.
- */
-async function readExactInventoryWhereabouts<Result>(
-  { storage }: Pick<InventoryOnceInternals, "storage">,
-  whereaboutsIds: readonly string[],
-  project: (projection: InventoryProjectionState) => Result
-): Promise<Result | undefined> {
-  if (
-    !inventoryStorageSupportsSegmentedStockPlanning(storage) ||
-    !inventoryStorageSupportsEventQuery(storage)
-  ) {
-    return undefined;
-  }
-  if (whereaboutsIds.length === 0) {
-    return project(emptyInventoryProjectionState());
-  }
-  const whereaboutsIdSet = new Set(whereaboutsIds);
-  const requestedWhereaboutsIds = [...whereaboutsIdSet];
-  const resourceKeys: string[] = [];
-  for (const whereaboutsId of requestedWhereaboutsIds) {
-    resourceKeys.push(inventoryWhereaboutsDependencyKeyPrefix + whereaboutsId);
-  }
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const head = await storage.readSegmentedStockHead();
-    const eventsById = new Map<string, InventoryCommittedEvent>();
-    let afterRecordSequence: number | undefined;
-    let headMoved = false;
-    do {
-      const page = await storage.queryInventoryEventsByResourceKeys({
-        resourceKeys,
-        ...(afterRecordSequence === undefined ? {} : { afterRecordSequence }),
-        limit: 1_000,
-      });
-      if (page.throughRecordSequence !== head.recordSequence) {
-        headMoved = true;
-        break;
-      }
-      for (const event of page.events) {
-        if (!eventsById.has(event.eventId)) eventsById.set(event.eventId, event);
-      }
-      afterRecordSequence = page.nextAfterRecordSequence;
-    } while (afterRecordSequence !== undefined);
-    if (headMoved) continue;
-
-    const orderedEvents = [...eventsById.values()];
-    orderedEvents.sort(
-      /** Replay cohort events in exact durable sequence order. */
-      (left, right) => left.recordSequence - right.recordSequence
-    );
-    const eventsProjection = buildIndexedWhereaboutsEventsProjection(orderedEvents, whereaboutsIdSet);
-    const firstPass = inventoryWhereaboutsLifecycles(eventsProjection, whereaboutsIdSet);
-    const cohortsByItemId = new Map<string, Set<string>>();
-    for (const lifecycle of firstPass) {
-      for (const itemId of lifecycle.itemIds) {
-        let bucket = cohortsByItemId.get(itemId);
-        if (bucket === undefined) {
-          bucket = new Set<string>();
-          cohortsByItemId.set(itemId, bucket);
-        }
-        bucket.add(lifecycle.whereaboutsId);
-      }
-    }
-
-    const positions = createInventorySparseRecord<InventoryStockPosition>();
-    const positionIdsByWhereaboutsId = createInventorySparseRecord<readonly string[]>();
-    const mutablePositionIdsByWhereaboutsId = new Map<string, string[]>();
-    if (cohortsByItemId.size > 0) {
-      const segment = await storage.readPositionSegment();
-      if ((await segment.revision()) !== head.worldRevision) continue;
-      for (const [itemId, cohortIds] of cohortsByItemId) {
-        const itemPositions = await segment.queryPositions({
-          itemId,
-          whereaboutsIds: [...cohortIds],
-        });
-        if (itemPositions === undefined) return undefined;
-        for (const position of itemPositions) {
-          const whereaboutsId = position.key.whereaboutsId;
-          if (whereaboutsId === undefined || !whereaboutsIdSet.has(whereaboutsId)) continue;
-          const positionId = inventoryStockPositionIdentity(position.key);
-          if (inventorySparseRecordValue(positions, positionId) !== undefined) continue;
-          setInventorySparseRecordValue(positions, positionId, position);
-          const bucket = mutablePositionIdsByWhereaboutsId.get(whereaboutsId);
-          if (bucket === undefined) {
-            mutablePositionIdsByWhereaboutsId.set(whereaboutsId, [positionId]);
-          } else {
-            bucket.push(positionId);
-          }
-        }
-      }
-      if ((await segment.revision()) !== head.worldRevision) continue;
-      for (const [whereaboutsId, ids] of mutablePositionIdsByWhereaboutsId) {
-        setInventorySparseRecordValue(positionIdsByWhereaboutsId, whereaboutsId, ids);
-      }
-    }
-
-    const headAfter = await storage.readSegmentedStockHead();
-    if (
-      headAfter.worldRevision !== head.worldRevision ||
-      headAfter.recordSequence !== head.recordSequence
-    ) {
-      continue;
-    }
-    return project({
-      ...eventsProjection,
-      positions,
-      positionIdsByWhereaboutsId,
-    });
-  }
-  return undefined;
-}
-
 /** Private implementation of current/history reads. */
 class InventoryOnceReadImplementation implements InventoryOnceReadApi {
   /** Owning façade. */
@@ -11560,16 +11407,17 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
   async whereabouts(
     input: InventoryOnceWhereaboutsQuery = {}
   ): Promise<readonly InventoryWhereaboutsLifecycle[]> {
-    if (input.whereaboutsIds !== undefined) {
-      const internals = requireInventoryOnceInternals(this.owner);
-      const indexed = await readExactInventoryWhereabouts(
-        internals,
-        input.whereaboutsIds,
-        /** Filter exact-cohort unresolved lifecycles using existing semantics. */
-        (projection) => findCurrentInventoryWhereaboutsLifecycles(projection, input)
-      );
-      if (indexed !== undefined) return indexed;
-    }
+    const { storage } = requireInventoryOnceInternals(this.owner);
+    const indexed = await readInventoryScopedWhereabouts({
+      storage,
+      /** Discover only cohorts passing the same current item/state/time filters used for the final result. */
+      currentPositions: (state) => findInventoryWhereaboutsPositions(state, input),
+      ...(input.whereaboutsIds === undefined ? {} : { whereaboutsIds: input.whereaboutsIds }),
+      ...(input.itemIds === undefined ? {} : { itemIds: input.itemIds }),
+      /** Keep current item/state/time filters with the existing semantic owner. */
+      read: (state) => findCurrentInventoryWhereaboutsLifecycles(state, input),
+    });
+    if (indexed !== undefined) return indexed;
     return findCurrentInventoryWhereaboutsLifecycles(
       (await this.world()).projection,
       input
@@ -11580,16 +11428,15 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
   async whereaboutsHistory(
     input: InventoryWhereaboutsHistoryQuery = {}
   ): Promise<readonly InventoryWhereaboutsLifecycle[]> {
-    if (input.whereaboutsIds !== undefined) {
-      const internals = requireInventoryOnceInternals(this.owner);
-      const indexed = await readExactInventoryWhereabouts(
-        internals,
-        input.whereaboutsIds,
-        /** Filter exact-cohort lifecycle history using existing semantics. */
-        (projection) => findInventoryWhereaboutsHistory(projection, input)
-      );
-      if (indexed !== undefined) return indexed;
-    }
+    const { storage } = requireInventoryOnceInternals(this.owner);
+    const indexed = await readInventoryScopedWhereabouts({
+      storage,
+      ...(input.whereaboutsIds === undefined ? {} : { whereaboutsIds: input.whereaboutsIds }),
+      ...(input.itemIds === undefined ? {} : { itemIds: input.itemIds }),
+      /** Preserve retained item/action/resolution filtering over complete captured cohorts. */
+      read: (state) => findInventoryWhereaboutsHistory(state, input),
+    });
+    if (indexed !== undefined) return indexed;
     return findInventoryWhereaboutsHistory((await this.world()).projection, input);
   }
 
