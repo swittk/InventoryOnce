@@ -224,7 +224,10 @@ describe("reservation consumption through an existing shortage", () => {
       const command = { reservationId, operationId: "consume", occurredAtEpochMs: time2 + 1 };
       if (remaining < 2) {
         const strict = createTestInventory(storage, catalog);
-        await expect(strict.reservations.consumeAllocated(command)).rejects.toThrow();
+        const rejected = shape === "unfixed"
+          ? strict.reservations.consume({ ...command, fulfillment: [{ from: source, amount: amount(2) }] })
+          : strict.reservations.consumeAllocated(command);
+        await expect(rejected).rejects.toThrow();
         expect(await backing.readOperation(command.operationId)).toBeUndefined();
         expect((await strict.read.world()).revision).toBe(before);
       }

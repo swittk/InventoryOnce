@@ -5653,6 +5653,7 @@ describe("indexed stock planning and availability", () => {
         operationId: "move-deep-subtree", occurredAtEpochMs: time2, nodeId: nodeId(128), into: "new-root",
       });
       expect(last?.ancestry).toEqual(Array.from({ length: depth }, (_, index) => nodeId(depth - 1 - index)));
+      expect(last?.ancestry).toBe(last?.ancestry);
       expect(last?.effectiveUseByEpochMs).toBe(time2);
       const moved = storage.readSegmentedStockPool(request).positions.find(
         (row) => row.position.key.placementNodeId === nodeId(depth - 1),
@@ -5753,6 +5754,18 @@ describe("indexed stock planning and availability", () => {
     expect(facade.revisions[0]?.positions.find((row) => row.position.key.placementNodeId === "cart-child")?.ancestry)
       .toEqual(["cart-child", "cart", "store"]);
     expect(facade.revisions[0]?.unallocatedUsablePhysical).toEqual(scoped.unallocatedUsablePhysical);
+    for (const result of [facade, canonicalScoped]) {
+      const directRows = result.revisions[0]?.positions.filter((row) => row.position.key.placementNodeId === "store");
+      expect(directRows).toHaveLength(3);
+      const capturedPath = directRows?.[0]?.ancestry;
+      expect(capturedPath).toEqual(["store"]);
+      expect(directRows?.every((row) => row.ancestry === capturedPath)).toBe(true);
+    }
+    const youngOnly = { ...tree, lotIds: ["young"] };
+    const narrowed = await inventory.read.scoped({ selector: youngOnly, atEpochMs: time2 });
+    expect(narrowed.revisions[0]?.positions).toHaveLength(1);
+    expect(narrowed.revisions[0]?.positions[0]?.ancestry).toEqual(["store"]);
+    expect(narrowed.revisions[0]?.unallocatedUsablePhysical).toEqual(parseQuantity("1", "piece"));
     expect(full.broadRequested).toEqual(parseQuantity("1", "piece"));
     expect(facade.revisions[0]).not.toHaveProperty("broadRequested");
     expect(facade).not.toHaveProperty("reservationFeasibility");

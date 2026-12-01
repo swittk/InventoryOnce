@@ -423,7 +423,8 @@ describe("late historical repair", () => {
 
   it.each([false, true].flatMap((canonical) =>
     [InventoryDeficitPolicy.Reject, InventoryDeficitPolicy.Record].flatMap((deficitPolicy) =>
-      ["provider-first", "provider-last", "nested-last", "issue-first", "unanchored-provider-last"].map((order) =>
+      ["provider-first", "provider-last", "nested-last", "issue-first", "unanchored-provider-last",
+        "ordinary-anchored-provider-last", "explicit-provider-anchor"].map((order) =>
         ({ canonical, deficitPolicy, order })))))(
     "preserves same-time caller funding around forward prerequisites (canonical=$canonical, policy=$deficitPolicy, order=$order)",
     async ({ canonical, deficitPolicy, order }) => {
@@ -433,13 +434,17 @@ describe("late historical repair", () => {
       );
       const position = loosePosition("caller-funded");
       const one = stockAmount("1", "piece");
-      /** In this opposition the unanchored provider follows the issue at the same stock position. */
-      const unanchoredShortage = order === "unanchored-provider-last";
+      /** These providers supply the issue position after it in caller order. */
+      const providerFundsPosition = order === "unanchored-provider-last" ||
+        order === "ordinary-anchored-provider-last" || order === "explicit-provider-anchor";
+      const ordinaryAnchor = order === "ordinary-anchored-provider-last"
+        ? await inventory.stock.receive({ operationId: "ordinary-disjoint-anchor", occurredAtEpochMs: time1,
+          to: loosePosition("ordinary-anchor"), amount: one }) : undefined;
       /** Other providers constrain order without supplying the stock position under test. */
       const provider: InventoryOnceHistoricalRepairInput["assertions"][number] = {
         assertionId: "provider",
         assert: (plans) => plans.receive({ occurredAtEpochMs: time1,
-          to: unanchoredShortage ? position : loosePosition("provider"), amount: one }),
+          to: providerFundsPosition ? position : loosePosition("provider"), amount: one }),
       };
       const intermediate: InventoryOnceHistoricalRepairInput["assertions"][number] = {
         assertionId: "intermediate",
@@ -457,10 +462,13 @@ describe("late historical repair", () => {
         assertionId: "receipt",
         afterEventId: order === "nested-last" ? intermediateEvent.event.eventId : providerEvent.event.eventId,
         assert: (plans) => plans.receive({ occurredAtEpochMs: time1,
-          to: unanchoredShortage ? loosePosition("provider") : position, amount: one }),
+          to: providerFundsPosition ? loosePosition("provider") : position, amount: one }),
       };
+      const issueAnchorId = ordinaryAnchor?.event.eventId ??
+        (order === "explicit-provider-anchor" ? providerEvent.event.eventId : undefined);
       const issue: InventoryOnceHistoricalRepairInput["assertions"][number] = {
         assertionId: "issue",
+        ...(issueAnchorId === undefined ? {} : { afterEventId: issueAnchorId }),
         assert: (plans) => plans.issue({ occurredAtEpochMs: time1, from: position, amount: one }),
       };
       const input: InventoryOnceHistoricalRepairInput = {
@@ -474,7 +482,7 @@ describe("late historical repair", () => {
       const before = await backing.readWorld();
       const planned = await inventory.stock.planHistorical(input);
       expect(await backing.readWorld()).toEqual(before);
-      const expectShortage = order === "issue-first" || unanchoredShortage;
+      const expectShortage = order === "issue-first" || (providerFundsPosition && order !== "explicit-provider-anchor");
       if (expectShortage && deficitPolicy === InventoryDeficitPolicy.Reject) {
         expect(planned).toMatchObject({ valid: false, conflict: { code: "negative-stock" } });
         await expect(inventory.stock.recordHistorical(input)).rejects.toThrow();
@@ -490,7 +498,7 @@ describe("late historical repair", () => {
         startedAtEpochMs: time1, endedAtEpochMs: time1,
         startedByEventId: planned.event.historicalRepair?.assertions.find(({ assertionId }) => assertionId === "issue")?.event.eventId,
         endedByEventId: planned.event.historicalRepair?.assertions.find(
-          ({ assertionId }) => assertionId === (unanchoredShortage ? "provider" : "receipt"),
+          ({ assertionId }) => assertionId === (providerFundsPosition ? "provider" : "receipt"),
         )?.event.eventId,
       }] : [];
       expect(planned.impact.deficits).toEqual(expectedDeficits);

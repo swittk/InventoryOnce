@@ -218,7 +218,7 @@ describe("FIFO, FEFO, expiry, priority, and allocation increments", () => {
     });
   });
 
-  it("keeps a valid package allocation without reporting a blocked increment", () => {
+  it("distinguishes physical increment displacement from a predicate rejecting an earlier legal plan", () => {
     const candidates = ["2", "3"].map((lotId, index) => {
       const capacity = parseQuantity(lotId, "piece");
       return candidate({
@@ -232,6 +232,16 @@ describe("FIFO, FEFO, expiry, priority, and allocation increments", () => {
         quantityWholeMultipleCount(line.quantity, parseQuantity(line.position.lotId ?? "0", "piece")) > 0
       ),
     })).toMatchObject({
+      allocations: [{ position: { lotId: "3" }, quantity: parseQuantity("3", "piece") }],
+      shortfall: parseQuantity("0", "piece"), incrementBlockedStock: true,
+    });
+    const predicateDisplaced = allocateInventory({
+      requested: parseQuantity("3", "piece"), method: InventoryAllocationMethod.Fifo, nowEpochMs: time2,
+      candidates: candidates.map((row) => row.position.lotId === "3"
+        ? { ...row, allocationIncrement: parseQuantity("1", "piece") } : row),
+      acceptAllocations: (allocations) => allocations.every((line) => line.position.lotId === "3"),
+    });
+    expect(predicateDisplaced).toMatchObject({
       allocations: [{ position: { lotId: "3" }, quantity: parseQuantity("3", "piece") }],
       shortfall: parseQuantity("0", "piece"), incrementBlockedStock: false,
     });
@@ -406,6 +416,7 @@ describe("FIFO, FEFO, expiry, priority, and allocation increments", () => {
       { position: candidates[1]?.position, quantity: parseQuantity("1.000", "kg") },
     ]]);
     expect(ordinary.incrementBlockedStock).toBe(true);
+    expect(accepted.incrementBlockedStock).toBe(true);
   });
 
   it("does not mislabel ordinary constrained shortfall as increment-blocked stock", () => {

@@ -166,7 +166,7 @@ function extendExactWholeSuffixSums(
 /** Pick FIFO/FEFO stock, requiring a full assignment when a whole-plan predicate is supplied. */
 export function allocateInventory(input: AllocateInventoryInput): InventoryAllocationResult {
   if (input.acceptAllocations === undefined) return allocateWorkingInventory(input);
-  return allocateWorkingInventory({
+  const accepted = allocateWorkingInventory({
     ...input,
     diagnosePhysicalShortfall: true,
     // A public acceptance callback only observes picks that respect the declared increments.
@@ -176,6 +176,23 @@ export function allocateInventory(input: AllocateInventoryInput): InventoryAlloc
         ? candidate : { ...candidate, keepIncrementForAcceptance: true }
     ),
   });
+  if (accepted.shortfall.amountMinor !== 0 || !input.candidates.some(
+    /** A completed divisible pick has no physical increment displacement to explain. */
+    (candidate) => candidate.allocationIncrement !== undefined
+  )) return accepted;
+  const { acceptAllocations: _acceptAllocations, ...physicalInput } = input;
+  const physical = allocateWorkingInventory(physicalInput);
+  // Attribute displacement to increments only when the callback accepted the first legal physical plan.
+  // The shared physical diagnostic never invokes the callback with relaxed package quantities.
+  if (!physical.incrementBlockedStock || physical.allocations.length !== accepted.allocations.length || physical.allocations.some(
+    /** Both results retain the original position objects in their policy order. */
+    (pick, index) => {
+      const acceptedPick = accepted.allocations[index];
+      return acceptedPick === undefined || pick.position !== acceptedPick.position ||
+        compareQuantity(pick.quantity, acceptedPick.quantity) !== 0;
+    }
+  )) return accepted;
+  return { ...accepted, incrementBlockedStock: true };
 }
 
 /** Find the largest accepted witness, keeping the first FIFO/FEFO choice on ties. */

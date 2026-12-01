@@ -447,12 +447,10 @@ function effectiveInventoryHistoryEvents({
       return { event, recordedAtEpochMs: event.recordedAtEpochMs, effectiveOccurredAtEpochMs: event.occurredAtEpochMs };
     }
   );
-  const embeddedEvents = new Set(
-    pending.map(
-      /** Identify embedded repair assertions before anchor insertion completes. */
-      (entry) => entry.assertion.event
-    )
-  );
+  /** Identify embedded assertions and retain their authored priority after prerequisite ordering. */
+  const pendingByEvent = new Map<InventoryEventDraft | InventoryCommittedEvent, InventoryPendingHistoricalAssertion>();
+  for (const entry of pending) pendingByEvent.set(entry.assertion.event, entry);
+  const embeddedEvents = new Set(pendingByEvent.keys());
   for (const entry of pending) {
     const { assertion, recordedAtEpochMs } = entry;
     // Explicit embedded prerequisites may precede authored order. An unanchored assertion
@@ -464,7 +462,7 @@ function effectiveInventoryHistoryEvents({
       continue;
     }
     latestMergedOccurrenceAt = Math.max(latestMergedOccurrenceAt,
-      insertHistoricalAssertion({ target: merged, pending: entry, embeddedEvents, latestMergedOccurrenceAt }));
+      insertHistoricalAssertion({ target: merged, pending: entry, embeddedEvents, pendingByEvent, latestMergedOccurrenceAt }));
   }
   const usedOperationIds = new Set<string>();
   for (const entry of merged) {
@@ -693,13 +691,15 @@ interface InsertHistoricalAssertionInput {
   readonly pending: InventoryPendingHistoricalAssertion;
   /** Embedded assertions whose durable order controls ordinary-event ties. */
   readonly embeddedEvents: ReadonlySet<InventoryEventDraft | InventoryCommittedEvent>;
+  /** Original authored priority for embedded facts that explicit prerequisites may have moved ahead. */
+  readonly pendingByEvent: ReadonlyMap<InventoryEventDraft | InventoryCommittedEvent, InventoryPendingHistoricalAssertion>;
   /** Greatest effective occurrence among all current entries, unchanged by predecessor relocation. */
   readonly latestMergedOccurrenceAt: number;
 }
 
 /** Insert after required earlier facts and return its effective occurrence for the shared tail bound. */
 function insertHistoricalAssertion({
-  target, pending, embeddedEvents, latestMergedOccurrenceAt,
+  target, pending, embeddedEvents, pendingByEvent, latestMergedOccurrenceAt,
 }: InsertHistoricalAssertionInput): number {
   const assertion = pending.assertion;
   /** Reuse the assertion's own derived keys after it joins the temporary replay sequence. */
@@ -750,12 +750,17 @@ function insertHistoricalAssertion({
         }
       }
     }
-    // Same-time assertions in pending are already sorted by comparePendingHistoricalAssertion.
-    // Advance past any earlier-or-equal inserted assertion after the anchor; if blocked by a strictly
-    // later conflicting base event, pull eligible right-side predecessors and their anchors ahead of it.
+    // Prerequisite ordering can pull a later caller ahead. Beyond this actual anchor,
+    // preserve same-time resource priority instead of borrowing that caller's later supply.
+    // Strictly later conflicts still use the existing predecessor relocation.
     for (let scanIndex = insertionIndex + 1; scanIndex < target.length; scanIndex += 1) {
       const nextEntry = target[scanIndex]!;
       if (embeddedEvents.has(nextEntry.event) && historicalEntryOccurredBy(nextEntry, effectiveOccurredAtEpochMs)) {
+        const nextPending = pendingByEvent.get(nextEntry.event);
+        if (nextPending !== undefined && nextEntry.event.occurredAtEpochMs === occurredAt &&
+            nextEntry.effectiveOccurredAtEpochMs === effectiveOccurredAtEpochMs &&
+            comparePendingHistoricalAssertion(pending, nextPending) < 0 &&
+            historicalEntrySharesDependency(nextEntry, dependencies)) break;
         insertionIndex = scanIndex;
         continue;
       }

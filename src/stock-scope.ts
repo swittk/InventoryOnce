@@ -54,6 +54,8 @@ interface StockPoolPlacementPath {
   readonly parent: StockPoolPlacementPath | undefined;
   /** Earliest placement use-by, if any. */
   readonly useByEpochMs: number | undefined;
+  /** Lazily materialized immutable path shared by rows at this captured placement. */
+  ancestry?: readonly string[];
 }
 
 /** Create pool rows that share captured parent paths and inherited expiry evidence. */
@@ -126,10 +128,12 @@ function stockPoolRow(
     /** Published signed stock row. */
     position,
     ...(embodiedPlacementNodeId === undefined ? {} : { embodiedPlacementNodeId }),
-    /** Materialize the ancestry array only on request from the captured path. */
+    /** Materialize one immutable ancestry array per captured placement, only on request. */
     get ancestry(): readonly string[] {
+      if (placement?.ancestry !== undefined) return placement.ancestry;
       const ancestry: string[] = [];
       for (let current = placement; current !== undefined; current = current.parent) ancestry.push(current.nodeId);
+      if (placement !== undefined) placement.ancestry = Object.freeze(ancestry);
       return ancestry;
     },
     ...(layerStartedAtEpochMs === undefined ? {} : { layerStartedAtEpochMs }),

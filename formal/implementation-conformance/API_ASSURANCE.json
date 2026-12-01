@@ -3,8 +3,8 @@
     "authorityMethods": 14,
     "callAndConstructSignatures": 634,
     "classMethods": 115,
-    "compilerCallGraphCallables": 5448,
-    "compilerCallGraphEdges": 16832,
+    "compilerCallGraphCallables": 5454,
+    "compilerCallGraphEdges": 16842,
     "compilerCallGraphTestRoots": 62,
     "compilerCallGraphUnresolvedApis": 0,
     "compilerCallGraphWitnessedApis": 634,
@@ -11443,10 +11443,10 @@
               "column": 77,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:106173:<anonymous@1860>",
+              "id": "test/historical-repair.test.ts:106865:<anonymous@1868>",
               "kind": "ArrowFunction",
-              "line": 1860,
-              "name": "<anonymous@1860>",
+              "line": 1868,
+              "name": "<anonymous@1868>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -15720,7 +15720,7 @@
           "path": "src/historical-repair.ts"
         },
         {
-          "occurrences": 181,
+          "occurrences": 182,
           "path": "src/historical-replay.ts"
         },
         {
@@ -17355,7 +17355,7 @@
           "path": "src/reservations.ts"
         },
         {
-          "occurrences": 6,
+          "occurrences": 7,
           "path": "src/scoped-availability.ts"
         },
         {
@@ -17375,7 +17375,7 @@
           "path": "src/sparse-record.ts"
         },
         {
-          "occurrences": 11,
+          "occurrences": 16,
           "path": "src/stock-scope.ts"
         },
         {
@@ -19268,10 +19268,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:93663:<anonymous@1539>",
+              "id": "test/historical-repair.test.ts:94355:<anonymous@1547>",
               "kind": "ArrowFunction",
-              "line": 1539,
-              "name": "<anonymous@1539>",
+              "line": 1547,
+              "name": "<anonymous@1547>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -19789,7 +19789,7 @@
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
         {
-          "occurrences": 41,
+          "occurrences": 44,
           "path": "src/allocation.ts"
         },
         {
@@ -21688,10 +21688,10 @@
               "column": 126,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:152079:<anonymous@3080>",
+              "id": "test/historical-repair.test.ts:152771:<anonymous@3088>",
               "kind": "ArrowFunction",
-              "line": 3080,
-              "name": "<anonymous@3080>",
+              "line": 3088,
+              "name": "<anonymous@3088>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -24087,10 +24087,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:93663:<anonymous@1539>",
+              "id": "test/historical-repair.test.ts:94355:<anonymous@1547>",
               "kind": "ArrowFunction",
-              "line": 1539,
-              "name": "<anonymous@1539>",
+              "line": 1547,
+              "name": "<anonymous@1547>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -24374,10 +24374,10 @@
               "column": 95,
               "file": "test/allocation.test.ts",
               "hasBody": true,
-              "id": "test/allocation.test.ts:41423:<anonymous@838>",
+              "id": "test/allocation.test.ts:42134:<anonymous@849>",
               "kind": "ArrowFunction",
-              "line": 838,
-              "name": "<anonymous@838>",
+              "line": 849,
+              "name": "<anonymous@849>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -24853,10 +24853,10 @@
               "column": 95,
               "file": "test/allocation.test.ts",
               "hasBody": true,
-              "id": "test/allocation.test.ts:41423:<anonymous@838>",
+              "id": "test/allocation.test.ts:42134:<anonymous@849>",
               "kind": "ArrowFunction",
-              "line": 838,
-              "name": "<anonymous@838>",
+              "line": 849,
+              "name": "<anonymous@849>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -25435,19 +25435,19 @@
               "column": 51,
               "file": "test/allocation.test.ts",
               "hasBody": true,
-              "id": "test/allocation.test.ts:15332:<anonymous@305>",
+              "id": "test/allocation.test.ts:15988:<anonymous@315>",
               "kind": "ArrowFunction",
-              "line": 305,
-              "name": "<anonymous@305>",
+              "line": 315,
+              "name": "<anonymous@315>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 1,
               "file": "src/allocation.ts",
               "hasBody": true,
-              "id": "src/allocation.ts:59885:compareInventoryAllocationCandidates",
+              "id": "src/allocation.ts:61009:compareInventoryAllocationCandidates",
               "kind": "FunctionDeclaration",
-              "line": 1180,
+              "line": 1197,
               "name": "compareInventoryAllocationCandidates",
               "reason": "resolved-call"
             }
@@ -25456,9 +25456,9 @@
             "column": 1,
             "file": "src/allocation.ts",
             "hasBody": true,
-            "id": "src/allocation.ts:59885:compareInventoryAllocationCandidates",
+            "id": "src/allocation.ts:61009:compareInventoryAllocationCandidates",
             "kind": "FunctionDeclaration",
-            "line": 1180,
+            "line": 1197,
             "name": "compareInventoryAllocationCandidates"
           },
           "test": "test/allocation.test.ts"
@@ -25485,9 +25485,9 @@
           "column": 1,
           "file": "src/allocation.ts",
           "hasBody": true,
-          "id": "src/allocation.ts:59885:compareInventoryAllocationCandidates",
+          "id": "src/allocation.ts:61009:compareInventoryAllocationCandidates",
           "kind": "FunctionDeclaration",
-          "line": 1180,
+          "line": 1197,
           "name": "compareInventoryAllocationCandidates"
         }
       ],
@@ -25583,10 +25583,10 @@
               "column": 95,
               "file": "test/allocation.test.ts",
               "hasBody": true,
-              "id": "test/allocation.test.ts:41423:<anonymous@838>",
+              "id": "test/allocation.test.ts:42134:<anonymous@849>",
               "kind": "ArrowFunction",
-              "line": 838,
-              "name": "<anonymous@838>",
+              "line": 849,
+              "name": "<anonymous@849>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -25639,7 +25639,7 @@
       "inputMapping": "Exact decimal/unit/package inputs map directly to finite quantity or measurement tuples.",
       "internalReferences": [
         {
-          "occurrences": 2,
+          "occurrences": 3,
           "path": "src/allocation.ts"
         },
         {
@@ -26495,10 +26495,10 @@
               "column": 94,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:87541:<anonymous@1372>",
+              "id": "test/historical-repair.test.ts:88233:<anonymous@1380>",
               "kind": "ArrowFunction",
-              "line": 1372,
-              "name": "<anonymous@1372>",
+              "line": 1380,
+              "name": "<anonymous@1380>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -27260,10 +27260,10 @@
               "column": 126,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:152079:<anonymous@3080>",
+              "id": "test/historical-repair.test.ts:152771:<anonymous@3088>",
               "kind": "ArrowFunction",
-              "line": 3080,
-              "name": "<anonymous@3080>",
+              "line": 3088,
+              "name": "<anonymous@3088>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -27550,10 +27550,10 @@
               "column": 126,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:152079:<anonymous@3080>",
+              "id": "test/historical-repair.test.ts:152771:<anonymous@3088>",
               "kind": "ArrowFunction",
-              "line": 3080,
-              "name": "<anonymous@3080>",
+              "line": 3088,
+              "name": "<anonymous@3088>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -28856,10 +28856,10 @@
               "column": 94,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:87541:<anonymous@1372>",
+              "id": "test/historical-repair.test.ts:88233:<anonymous@1380>",
               "kind": "ArrowFunction",
-              "line": 1372,
-              "name": "<anonymous@1372>",
+              "line": 1380,
+              "name": "<anonymous@1380>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -32256,10 +32256,10 @@
               "column": 95,
               "file": "test/allocation.test.ts",
               "hasBody": true,
-              "id": "test/allocation.test.ts:41423:<anonymous@838>",
+              "id": "test/allocation.test.ts:42134:<anonymous@849>",
               "kind": "ArrowFunction",
-              "line": 838,
-              "name": "<anonymous@838>",
+              "line": 849,
+              "name": "<anonymous@849>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -32392,10 +32392,10 @@
               "column": 95,
               "file": "test/allocation.test.ts",
               "hasBody": true,
-              "id": "test/allocation.test.ts:41423:<anonymous@838>",
+              "id": "test/allocation.test.ts:42134:<anonymous@849>",
               "kind": "ArrowFunction",
-              "line": 838,
-              "name": "<anonymous@838>",
+              "line": 849,
+              "name": "<anonymous@849>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -34751,10 +34751,10 @@
               "column": 95,
               "file": "test/allocation.test.ts",
               "hasBody": true,
-              "id": "test/allocation.test.ts:41423:<anonymous@838>",
+              "id": "test/allocation.test.ts:42134:<anonymous@849>",
               "kind": "ArrowFunction",
-              "line": 838,
-              "name": "<anonymous@838>",
+              "line": 849,
+              "name": "<anonymous@849>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -36382,10 +36382,10 @@
               "column": 94,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:87541:<anonymous@1372>",
+              "id": "test/historical-repair.test.ts:88233:<anonymous@1380>",
               "kind": "ArrowFunction",
-              "line": 1372,
-              "name": "<anonymous@1372>",
+              "line": 1380,
+              "name": "<anonymous@1380>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -39065,10 +39065,10 @@
               "column": 95,
               "file": "test/allocation.test.ts",
               "hasBody": true,
-              "id": "test/allocation.test.ts:41423:<anonymous@838>",
+              "id": "test/allocation.test.ts:42134:<anonymous@849>",
               "kind": "ArrowFunction",
-              "line": 838,
-              "name": "<anonymous@838>",
+              "line": 849,
+              "name": "<anonymous@849>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -44307,10 +44307,10 @@
               "column": 95,
               "file": "test/allocation.test.ts",
               "hasBody": true,
-              "id": "test/allocation.test.ts:41423:<anonymous@838>",
+              "id": "test/allocation.test.ts:42134:<anonymous@849>",
               "kind": "ArrowFunction",
-              "line": 838,
-              "name": "<anonymous@838>",
+              "line": 849,
+              "name": "<anonymous@849>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -45177,10 +45177,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:93663:<anonymous@1539>",
+              "id": "test/historical-repair.test.ts:94355:<anonymous@1547>",
               "kind": "ArrowFunction",
-              "line": 1539,
-              "name": "<anonymous@1539>",
+              "line": 1547,
+              "name": "<anonymous@1547>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -46825,10 +46825,10 @@
               "column": 95,
               "file": "test/allocation.test.ts",
               "hasBody": true,
-              "id": "test/allocation.test.ts:41423:<anonymous@838>",
+              "id": "test/allocation.test.ts:42134:<anonymous@849>",
               "kind": "ArrowFunction",
-              "line": 838,
-              "name": "<anonymous@838>",
+              "line": 849,
+              "name": "<anonymous@849>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -47345,7 +47345,7 @@
       "inputMapping": "Exact decimal/unit/package inputs map directly to finite quantity or measurement tuples.",
       "internalReferences": [
         {
-          "occurrences": 36,
+          "occurrences": 38,
           "path": "src/allocation.ts"
         },
         {
@@ -50438,10 +50438,10 @@
               "column": 95,
               "file": "test/allocation.test.ts",
               "hasBody": true,
-              "id": "test/allocation.test.ts:41423:<anonymous@838>",
+              "id": "test/allocation.test.ts:42134:<anonymous@849>",
               "kind": "ArrowFunction",
-              "line": 838,
-              "name": "<anonymous@838>",
+              "line": 849,
+              "name": "<anonymous@849>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -50572,10 +50572,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:93663:<anonymous@1539>",
+              "id": "test/historical-repair.test.ts:94355:<anonymous@1547>",
               "kind": "ArrowFunction",
-              "line": 1539,
-              "name": "<anonymous@1539>",
+              "line": 1547,
+              "name": "<anonymous@1547>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -53300,10 +53300,10 @@
               "column": 95,
               "file": "test/allocation.test.ts",
               "hasBody": true,
-              "id": "test/allocation.test.ts:41423:<anonymous@838>",
+              "id": "test/allocation.test.ts:42134:<anonymous@849>",
               "kind": "ArrowFunction",
-              "line": 838,
-              "name": "<anonymous@838>",
+              "line": 849,
+              "name": "<anonymous@849>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -54095,10 +54095,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:93663:<anonymous@1539>",
+              "id": "test/historical-repair.test.ts:94355:<anonymous@1547>",
               "kind": "ArrowFunction",
-              "line": 1539,
-              "name": "<anonymous@1539>",
+              "line": 1547,
+              "name": "<anonymous@1547>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -54236,10 +54236,10 @@
               "column": 95,
               "file": "test/allocation.test.ts",
               "hasBody": true,
-              "id": "test/allocation.test.ts:41423:<anonymous@838>",
+              "id": "test/allocation.test.ts:42134:<anonymous@849>",
               "kind": "ArrowFunction",
-              "line": 838,
-              "name": "<anonymous@838>",
+              "line": 849,
+              "name": "<anonymous@849>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -54559,10 +54559,10 @@
               "column": 95,
               "file": "test/allocation.test.ts",
               "hasBody": true,
-              "id": "test/allocation.test.ts:41423:<anonymous@838>",
+              "id": "test/allocation.test.ts:42134:<anonymous@849>",
               "kind": "ArrowFunction",
-              "line": 838,
-              "name": "<anonymous@838>",
+              "line": 849,
+              "name": "<anonymous@849>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -55220,10 +55220,10 @@
               "column": 95,
               "file": "test/allocation.test.ts",
               "hasBody": true,
-              "id": "test/allocation.test.ts:41423:<anonymous@838>",
+              "id": "test/allocation.test.ts:42134:<anonymous@849>",
               "kind": "ArrowFunction",
-              "line": 838,
-              "name": "<anonymous@838>",
+              "line": 849,
+              "name": "<anonymous@849>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -55276,7 +55276,7 @@
       "inputMapping": "Exact decimal/unit/package inputs map directly to finite quantity or measurement tuples.",
       "internalReferences": [
         {
-          "occurrences": 2,
+          "occurrences": 3,
           "path": "src/allocation.ts"
         },
         {
@@ -55816,10 +55816,10 @@
               "column": 95,
               "file": "test/allocation.test.ts",
               "hasBody": true,
-              "id": "test/allocation.test.ts:41423:<anonymous@838>",
+              "id": "test/allocation.test.ts:42134:<anonymous@849>",
               "kind": "ArrowFunction",
-              "line": 838,
-              "name": "<anonymous@838>",
+              "line": 849,
+              "name": "<anonymous@849>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -56756,10 +56756,10 @@
               "column": 95,
               "file": "test/allocation.test.ts",
               "hasBody": true,
-              "id": "test/allocation.test.ts:41423:<anonymous@838>",
+              "id": "test/allocation.test.ts:42134:<anonymous@849>",
               "kind": "ArrowFunction",
-              "line": 838,
-              "name": "<anonymous@838>",
+              "line": 849,
+              "name": "<anonymous@849>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -56892,10 +56892,10 @@
               "column": 95,
               "file": "test/allocation.test.ts",
               "hasBody": true,
-              "id": "test/allocation.test.ts:41423:<anonymous@838>",
+              "id": "test/allocation.test.ts:42134:<anonymous@849>",
               "kind": "ArrowFunction",
-              "line": 838,
-              "name": "<anonymous@838>",
+              "line": 849,
+              "name": "<anonymous@849>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -58503,10 +58503,10 @@
               "column": 95,
               "file": "test/allocation.test.ts",
               "hasBody": true,
-              "id": "test/allocation.test.ts:41423:<anonymous@838>",
+              "id": "test/allocation.test.ts:42134:<anonymous@849>",
               "kind": "ArrowFunction",
-              "line": 838,
-              "name": "<anonymous@838>",
+              "line": 849,
+              "name": "<anonymous@849>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -60732,10 +60732,10 @@
               "column": 95,
               "file": "test/allocation.test.ts",
               "hasBody": true,
-              "id": "test/allocation.test.ts:41423:<anonymous@838>",
+              "id": "test/allocation.test.ts:42134:<anonymous@849>",
               "kind": "ArrowFunction",
-              "line": 838,
-              "name": "<anonymous@838>",
+              "line": 849,
+              "name": "<anonymous@849>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -62574,10 +62574,10 @@
               "column": 95,
               "file": "test/allocation.test.ts",
               "hasBody": true,
-              "id": "test/allocation.test.ts:41423:<anonymous@838>",
+              "id": "test/allocation.test.ts:42134:<anonymous@849>",
               "kind": "ArrowFunction",
-              "line": 838,
-              "name": "<anonymous@838>",
+              "line": 849,
+              "name": "<anonymous@849>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -63444,10 +63444,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:93663:<anonymous@1539>",
+              "id": "test/historical-repair.test.ts:94355:<anonymous@1547>",
               "kind": "ArrowFunction",
-              "line": 1539,
-              "name": "<anonymous@1539>",
+              "line": 1547,
+              "name": "<anonymous@1547>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -64330,10 +64330,10 @@
               "column": 95,
               "file": "test/allocation.test.ts",
               "hasBody": true,
-              "id": "test/allocation.test.ts:41423:<anonymous@838>",
+              "id": "test/allocation.test.ts:42134:<anonymous@849>",
               "kind": "ArrowFunction",
-              "line": 838,
-              "name": "<anonymous@838>",
+              "line": 849,
+              "name": "<anonymous@849>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -64975,7 +64975,7 @@
       "inputMapping": "Exact decimal/unit/package inputs map directly to finite quantity or measurement tuples.",
       "internalReferences": [
         {
-          "occurrences": 36,
+          "occurrences": 38,
           "path": "src/allocation.ts"
         },
         {
@@ -67639,10 +67639,10 @@
               "column": 95,
               "file": "test/allocation.test.ts",
               "hasBody": true,
-              "id": "test/allocation.test.ts:41423:<anonymous@838>",
+              "id": "test/allocation.test.ts:42134:<anonymous@849>",
               "kind": "ArrowFunction",
-              "line": 838,
-              "name": "<anonymous@838>",
+              "line": 849,
+              "name": "<anonymous@849>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -67773,10 +67773,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:93663:<anonymous@1539>",
+              "id": "test/historical-repair.test.ts:94355:<anonymous@1547>",
               "kind": "ArrowFunction",
-              "line": 1539,
-              "name": "<anonymous@1539>",
+              "line": 1547,
+              "name": "<anonymous@1547>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -68572,10 +68572,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:93663:<anonymous@1539>",
+              "id": "test/historical-repair.test.ts:94355:<anonymous@1547>",
               "kind": "ArrowFunction",
-              "line": 1539,
-              "name": "<anonymous@1539>",
+              "line": 1547,
+              "name": "<anonymous@1547>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -69061,10 +69061,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:93663:<anonymous@1539>",
+              "id": "test/historical-repair.test.ts:94355:<anonymous@1547>",
               "kind": "ArrowFunction",
-              "line": 1539,
-              "name": "<anonymous@1539>",
+              "line": 1547,
+              "name": "<anonymous@1547>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -70317,10 +70317,10 @@
               "column": 92,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:93663:<anonymous@1539>",
+              "id": "test/historical-repair.test.ts:94355:<anonymous@1547>",
               "kind": "ArrowFunction",
-              "line": 1539,
-              "name": "<anonymous@1539>",
+              "line": 1547,
+              "name": "<anonymous@1547>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -72938,7 +72938,7 @@
               "column": 1,
               "file": "src/scoped-availability.ts",
               "hasBody": true,
-              "id": "src/scoped-availability.ts:2138:readInventoryScopedStockAvailability",
+              "id": "src/scoped-availability.ts:2168:readInventoryScopedStockAvailability",
               "kind": "FunctionDeclaration",
               "line": 32,
               "name": "readInventoryScopedStockAvailability",
@@ -72949,7 +72949,7 @@
             "column": 1,
             "file": "src/scoped-availability.ts",
             "hasBody": true,
-            "id": "src/scoped-availability.ts:2138:readInventoryScopedStockAvailability",
+            "id": "src/scoped-availability.ts:2168:readInventoryScopedStockAvailability",
             "kind": "FunctionDeclaration",
             "line": 32,
             "name": "readInventoryScopedStockAvailability"
@@ -72978,7 +72978,7 @@
           "column": 1,
           "file": "src/scoped-availability.ts",
           "hasBody": true,
-          "id": "src/scoped-availability.ts:2138:readInventoryScopedStockAvailability",
+          "id": "src/scoped-availability.ts:2168:readInventoryScopedStockAvailability",
           "kind": "FunctionDeclaration",
           "line": 32,
           "name": "readInventoryScopedStockAvailability"
@@ -77232,7 +77232,7 @@
       "inputMapping": "Pool revision, exact basis quantity, scope, method, and eligibility flags map to revision-frozen member candidates.",
       "internalReferences": [
         {
-          "occurrences": 11,
+          "occurrences": 12,
           "path": "src/allocation.ts"
         },
         {
@@ -80220,7 +80220,7 @@
           "path": "src/historical-repair.ts"
         },
         {
-          "occurrences": 181,
+          "occurrences": 182,
           "path": "src/historical-replay.ts"
         },
         {
@@ -82956,10 +82956,10 @@
               "column": 96,
               "file": "test/scoped-stock-planning.test.ts",
               "hasBody": true,
-              "id": "test/scoped-stock-planning.test.ts:355224:<anonymous@5696>",
+              "id": "test/scoped-stock-planning.test.ts:355275:<anonymous@5697>",
               "kind": "ArrowFunction",
-              "line": 5696,
-              "name": "<anonymous@5696>",
+              "line": 5697,
+              "name": "<anonymous@5697>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -86328,7 +86328,7 @@
           "path": "src/historical-repair.ts"
         },
         {
-          "occurrences": 181,
+          "occurrences": 182,
           "path": "src/historical-replay.ts"
         },
         {
@@ -93120,10 +93120,10 @@
               "column": 79,
               "file": "test/historical-repair.test.ts",
               "hasBody": true,
-              "id": "test/historical-repair.test.ts:75235:<anonymous@1172>",
+              "id": "test/historical-repair.test.ts:75927:<anonymous@1180>",
               "kind": "ArrowFunction",
-              "line": 1172,
-              "name": "<anonymous@1172>",
+              "line": 1180,
+              "name": "<anonymous@1180>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -94748,10 +94748,10 @@
               "column": 95,
               "file": "test/allocation.test.ts",
               "hasBody": true,
-              "id": "test/allocation.test.ts:41423:<anonymous@838>",
+              "id": "test/allocation.test.ts:42134:<anonymous@849>",
               "kind": "ArrowFunction",
-              "line": 838,
-              "name": "<anonymous@838>",
+              "line": 849,
+              "name": "<anonymous@849>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -97746,7 +97746,7 @@
       "inputMapping": "Exact transformation identity or revision plus one published world maps to retained definitions and current exact input stock.",
       "internalReferences": [
         {
-          "occurrences": 11,
+          "occurrences": 12,
           "path": "src/allocation.ts"
         },
         {
@@ -102462,5 +102462,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "1d99bbcfa0f7ad471acb0515a9d5c8b2ec8b489bec1d622d95a6ebef1cb223fb"
+  "surfaceSha256": "a418e12bf807e758c3c6c98cce37f29fcd24c8534e33bcd2b547dde8f759c0cb"
 }

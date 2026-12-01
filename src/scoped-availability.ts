@@ -12,7 +12,7 @@ import { findInventoryPositions } from "./projection.js";
 import { inventoryStockPoolRowsFromProjection } from "./picking.js";
 import { listInventoryPackagingRevisions } from "./read-model.js";
 import { inventoryReservationsAt } from "./reservations.js";
-import type { InventoryScopedStockPool } from "./stock-scope.js";
+import type { InventoryScopedStockPool, InventoryScopedStockPosition } from "./stock-scope.js";
 
 /** Input to a physical availability read over one revision and its affected pools. */
 export interface ReadInventoryScopedStockAvailabilityInput {
@@ -193,13 +193,14 @@ function summarizeScopedAvailability({
   const revisions: InventoryScopedAvailabilityRevisionSummary[] = [];
   for (const [revisionId, pool] of pools) {
     const summary = summarizeInventoryPhysicalAvailability({ catalog, selector, atEpochMs, item: catalog.itemRevision(revisionId), pool });
-    const ancestryByPositionId = new Map<string, readonly string[]>();
-    for (const row of pool.positions) ancestryByPositionId.set(inventoryStockPositionIdentity(row.position.key), row.ancestry);
+    /** Preserve lazy ancestry for rows needed only by the full signed deficit pool. */
+    const rowsByPositionId = new Map<string, InventoryScopedStockPosition>();
+    for (const row of pool.positions) rowsByPositionId.set(inventoryStockPositionIdentity(row.position.key), row);
     revisions.push({
       ...summary,
       positions: summary.positions.map(
         /** The reducer selects positions from this exact pool, whose ancestry shares its publication fence. */
-        (position) => ({ ...position, ancestry: ancestryByPositionId.get(inventoryStockPositionIdentity(position.position.key))! }),
+        (position) => ({ ...position, ancestry: rowsByPositionId.get(inventoryStockPositionIdentity(position.position.key))!.ancestry }),
       ),
     });
   }
