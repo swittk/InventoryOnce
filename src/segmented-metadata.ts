@@ -1,9 +1,11 @@
+import { InventoryCountStatus, type InventoryCount } from "./counts.js";
+import { InventoryReservationStatus, type InventoryReservation } from "./reservations.js";
 import type { InventoryCommittedEvent } from "./events.js";
 import type { InventoryProjectedLotDefinition, InventoryProjectedPlacementNodeDefinition } from "./projection.js";
 import type { InventorySegmentedCompositionStorageCapability } from "./scoped-compositions.js";
 import type { InventorySegmentedResult } from "./segmented-state.js";
 import type { InventoryDurableStorage } from "./storage.js";
-import type { InventoryTransfer } from "./transfers.js";
+import { InventoryTransferStatus, type InventoryTransfer } from "./transfers.js";
 
 /** Exact item-qualified serial whose retained placement-node binding is requested. */
 export interface ReadInventorySegmentedEmbodimentNodeInput {
@@ -11,6 +13,36 @@ export interface ReadInventorySegmentedEmbodimentNodeInput {
   readonly itemId: string;
   /** Exact serial whose current or retired binding remains authoritative. */
   readonly serialId: string;
+}
+
+/** Current nonterminal lifecycle rows that retain one exact item revision. */
+export interface InventoryRevisionDependencies {
+  /** Raw Active reservations, including claims whose expiry time elapsed without a terminal operation. */
+  readonly reservations: readonly InventoryReservation[];
+  /** Counts whose current state is Started or Observed. */
+  readonly counts: readonly InventoryCount[];
+  /** Unfinished transfers with at least one source line retaining this item revision. */
+  readonly transfers: readonly InventoryTransfer[];
+}
+
+/** Raw Active claims retain their revision until a terminal operation, regardless of elapsed expiry. */
+export function inventoryReservationRevisionDependencyKeys(reservation: InventoryReservation): readonly string[] {
+  return reservation.status === InventoryReservationStatus.Active ? [reservation.itemRevisionId] : [];
+}
+
+/** Started and Observed counts retain their frozen item revision. */
+export function inventoryCountRevisionDependencyKeys(count: InventoryCount): readonly string[] {
+  return count.status === InventoryCountStatus.Started || count.status === InventoryCountStatus.Observed
+    ? [count.itemRevisionId] : [];
+}
+
+/** Unfinished transfers retain every distinct source revision, including already received lines. */
+export function inventoryTransferRevisionDependencyKeys(transfer: InventoryTransfer): readonly string[] {
+  if (transfer.status === InventoryTransferStatus.Received || transfer.status === InventoryTransferStatus.Released) return [];
+  /** One transfer contributes once to each exact source revision posting. */
+  const revisions = new Set<string>();
+  for (const line of transfer.lines) revisions.add(line.sourcePosition.itemRevisionId);
+  return [...revisions];
 }
 
 /** Exact metadata and explicitly requested master lists, independent of complete stock or journal state. */
@@ -25,6 +57,8 @@ export interface InventorySegmentedMetadataStorageCapability extends Pick<Invent
   listSegmentedLots(itemId?: string): InventorySegmentedResult<readonly InventoryProjectedLotDefinition[]>;
   /** Read one current first-class transfer lifecycle row. */
   readSegmentedTransfer(transferId: string): InventorySegmentedResult<InventoryTransfer | undefined>;
+  /** Read current revision dependencies from maintained exact postings, preserving each book's row order. */
+  readSegmentedRevisionDependencies(itemRevisionId: string): InventorySegmentedResult<InventoryRevisionDependencies>;
   /** Read one immutable committed physical fact by exact event identity. */
   readSegmentedEvent(eventId: string): InventorySegmentedResult<InventoryCommittedEvent | undefined>;
 }
@@ -37,6 +71,7 @@ export function inventoryStorageSupportsSegmentedMetadata(storage: InventoryDura
     typeof Reflect.get(storage, "listSegmentedPlacementNodes") === "function" &&
     typeof Reflect.get(storage, "listSegmentedLots") === "function" &&
     typeof Reflect.get(storage, "readSegmentedTransfer") === "function" &&
+    typeof Reflect.get(storage, "readSegmentedRevisionDependencies") === "function" &&
     typeof Reflect.get(storage, "readSegmentedEvent") === "function";
 }
 

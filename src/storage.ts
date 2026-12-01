@@ -4,7 +4,7 @@ import type { InventoryReservation, InventoryReservationOperation } from "./rese
 import type { InventoryProjectedPlacementNodeDefinition } from "./projection.js";
 import { applyInventoryTransferLifecycleEvent, type InventoryTransfer } from "./transfers.js";
 import { planInventorySegmentedEmbodiment, type InventorySegmentedEmbodimentPlan, type InventorySegmentedEmbodiedSerial } from "./segmented-embodiment.js";
-import type { InventorySegmentedMetadataStorageCapability } from "./segmented-metadata.js";
+import { inventoryReservationRevisionDependencyKeys, inventoryCountRevisionDependencyKeys, inventoryTransferRevisionDependencyKeys, type InventoryRevisionDependencies, type InventorySegmentedMetadataStorageCapability } from "./segmented-metadata.js";
 import { prepareInventoryCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
 import { inventoryCatalogKeysForEvent, inventoryStorageSupportsKeyedCatalog } from "./scoped-catalog-context.js";
 import { InMemoryInventoryKeyedCatalogStore, inventoryCatalogRootFromSnapshot } from "./keyed-catalog-store.js";
@@ -744,6 +744,60 @@ function inventoryReadonlyPlacementReader(
   });
 }
 
+/** One current lifecycle row and its core-owned exact revision memberships. */
+interface PublishInventoryRevisionDependencyInput<Row> {
+  /** Current dependency revisions returned by the shared membership owner. */
+  readonly itemRevisionIds: readonly string[];
+  /** Reservation, count or transfer identity within its own book. */
+  readonly rowId: string;
+  /** Current immutable lifecycle row replacing the previous row. */
+  readonly row: Row;
+}
+
+/** Selected current rows kept in the same identity/insertion order as their canonical book. */
+class InventoryRevisionDependencyPostings<Row> {
+  /** Exact revision buckets contain only current nonterminal rows. */
+  private readonly rowsByRevision = new Map<string, Record<string, Row>>();
+  /** Previous memberships allow terminal publication to remove only the touched row. */
+  private readonly revisionIdsByRowId = new Map<string, readonly string[]>();
+
+  /** Reinitialize postings only while importing a complete authoritative world. */
+  clear(): void {
+    this.rowsByRevision.clear();
+    this.revisionIdsByRowId.clear();
+  }
+
+  /** Enumerate only the requested revision's current dependency rows. */
+  read(itemRevisionId: string): readonly Row[] {
+    const rows = this.rowsByRevision.get(itemRevisionId);
+    return rows === undefined ? [] : Object.values(rows);
+  }
+
+  /** Replace one row's exact memberships without visiting sibling rows or lifecycle history. */
+  publish({ itemRevisionIds, rowId, row }: PublishInventoryRevisionDependencyInput<Row>): void {
+    /** Set membership keeps removal linear in this row's distinct source revisions. */
+    const nextRevisions = new Set(itemRevisionIds);
+    for (const previousRevision of this.revisionIdsByRowId.get(rowId) ?? []) {
+      if (nextRevisions.has(previousRevision)) continue;
+      const rows = this.rowsByRevision.get(previousRevision);
+      if (rows !== undefined) deleteInventorySparseRecordValue(rows, rowId);
+    }
+    if (itemRevisionIds.length === 0) {
+      this.revisionIdsByRowId.delete(rowId);
+      return;
+    }
+    this.revisionIdsByRowId.set(rowId, itemRevisionIds);
+    for (const itemRevisionId of itemRevisionIds) {
+      let rows = this.rowsByRevision.get(itemRevisionId);
+      if (rows === undefined) {
+        rows = createInventorySparseRecord<Row>();
+        this.rowsByRevision.set(itemRevisionId, rows);
+      }
+      setInventorySparseRecordValue(rows, rowId, row);
+    }
+  }
+}
+
 /** Deterministic reference adapter proving staged values stay hidden until completion. */
 export class InMemoryInventoryDurableStorage
   implements
@@ -788,6 +842,8 @@ export class InMemoryInventoryDurableStorage
   private reservationIndex: InMemoryInventoryReservationIndex;
   /** Current claim rows addressed directly for lifecycle planning and exact retry results. */
   private readonly reservationRows = new Map<string, InventoryReservation>();
+  /** Raw Active claim dependencies remain indexed even after their wall-clock expiry. */
+  private readonly reservationRevisionDependencies = new InventoryRevisionDependencyPostings<InventoryReservation>();
   /** Retained lifecycle operation identities addressed without book enumeration. */
   private readonly reservationOperations = new Map<string, InventoryReservationOperation>();
   /** Published lifecycle deltas waiting only for explicit canonical materialization. */
@@ -796,6 +852,8 @@ export class InMemoryInventoryDurableStorage
   private openCountCountsByItemId = new Map<string, number>();
   /** Current count rows addressed without materializing the canonical book. */
   private readonly countRows = new Map<string, InventoryCount>();
+  /** Started and Observed count rows indexed by their frozen item revision. */
+  private readonly countRevisionDependencies = new InventoryRevisionDependencyPostings<InventoryCount>();
   /** Append-only count lifecycle identities addressed directly for exact retries. */
   private readonly countOperations = new Map<string, InventoryCountOperation>();
   /** Published count changes waiting for explicit canonical materialization. */
@@ -812,6 +870,8 @@ export class InMemoryInventoryDurableStorage
   private embodimentNodeIds: Record<string, string> = createInventorySparseRecord();
   /** Published transfer lifecycle rows awaiting explicit canonical materialization. */
   private readonly pendingTransfers = new Map<string, InventoryTransfer>();
+  /** Unfinished transfers indexed under every distinct retained source revision. */
+  private readonly transferRevisionDependencies = new InventoryRevisionDependencyPostings<InventoryTransfer>();
   /** Effective relation replacements and deletions published since canonical catch-up. */
   private readonly pendingTraceability = new Map<string, InventoryTraceabilityRelation | undefined>();
   /** Optional deterministic failure injector. */
@@ -875,6 +935,7 @@ export class InMemoryInventoryDurableStorage
     this.reservationIndex = new InMemoryInventoryReservationIndex(this.world.reservations);
     this.refreshReservationRows(this.world);
     this.refreshOpenCountScopes(this.world);
+    this.refreshTransferRevisionDependencies(this.world);
     this.refreshPlacementMetadata(this.world);
     this.failpoint = input.failpoint;
   }
@@ -1030,6 +1091,15 @@ export class InMemoryInventoryDurableStorage
   /** Read one current transfer from published indexed facts or the canonical base. */
   readSegmentedTransfer(transferId: string): InventoryTransfer | undefined {
     return this.pendingTransfers.get(transferId) ?? inventorySparseRecordValue(this.world.projection.transfers, transferId);
+  }
+
+  /** Read raw current lifecycle dependencies from three exact revision buckets. */
+  readSegmentedRevisionDependencies(itemRevisionId: string): InventoryRevisionDependencies {
+    return {
+      reservations: this.reservationRevisionDependencies.read(itemRevisionId),
+      counts: this.countRevisionDependencies.read(itemRevisionId),
+      transfers: this.transferRevisionDependencies.read(itemRevisionId),
+    };
   }
 
   /** Read the retained event directly from its immutable journal identity index. */
@@ -1466,7 +1536,10 @@ export class InMemoryInventoryDurableStorage
       }
       publishPlacement?.();
       if (plan.embodiment !== undefined) this.publishSegmentedEmbodiment(plan.embodiment);
-      if (plan.transfer !== undefined) this.pendingTransfers.set(plan.transfer.transferId, plan.transfer);
+      if (plan.transfer !== undefined) {
+        this.pendingTransfers.set(plan.transfer.transferId, plan.transfer);
+        this.publishTransferRevisionDependency(plan.transfer);
+      }
       if (plan.reservationDelta !== undefined) {
         this.publishReservationIndexDelta(plan.reservationDelta);
         this.pendingReservationDeltas.push(plan.reservationDelta);
@@ -1506,6 +1579,7 @@ export class InMemoryInventoryDurableStorage
       current.status === InventoryCountStatus.Started || current.status === InventoryCountStatus.Observed ? current.selector.itemId : undefined,
     );
     this.countRows.set(current.countId, current);
+    this.publishCountRevisionDependency(current);
     this.countOperations.set(delta.operation.operationId, delta.operation);
   }
 
@@ -1782,6 +1856,7 @@ export class InMemoryInventoryDurableStorage
       this.reservationIndex = new InMemoryInventoryReservationIndex(publishedWorld.reservations);
       this.refreshReservationRows(publishedWorld);
       this.refreshOpenCountScopes(publishedWorld);
+      this.refreshTransferRevisionDependencies(publishedWorld);
       this.storeMigrationManifest(migrationId, published);
       await this.fire(
         InventoryStorageWriteStage.MigrationPublishWorld,
@@ -2222,12 +2297,15 @@ export class InMemoryInventoryDurableStorage
         // Retain the published immutable evidence, not the applying plan's staged copy.
         this.publishReservationIndexDelta({ reservation: publishedReservation.reservationAfter, operation: publishedReservation });
       }
-      // Only a changed count row affects the open-count index.
+      // Canonical and native publication share the same touched-row index updates.
       if (plan.countDelta !== undefined) {
-        this.updateOpenCountScopeFromPlan(plan, baseWorld);
-        this.countRows.set(plan.countDelta.count.countId, plan.countDelta.count);
-        this.countOperations.set(plan.countDelta.operation.operationId, plan.countDelta.operation);
+        this.publishCountIndexDelta(plan.countDelta,
+          inventorySparseRecordValue(baseWorld.counts.counts, plan.countDelta.count.countId));
       }
+      const transferId = plan.event?.transferLifecycle?.transferId;
+      const publishedTransfer = transferId === undefined ? undefined :
+        inventorySparseRecordValue(publishedWorld.projection.transfers, transferId);
+      if (publishedTransfer !== undefined) this.publishTransferRevisionDependency(publishedTransfer);
       this.storeOperation(operationId, { value: publishedValue });
       await this.fire(
         InventoryStorageWriteStage.PublishWorld,
@@ -2828,9 +2906,13 @@ export class InMemoryInventoryDurableStorage
   /** Rebuild exact claim rows only during explicit initialization or whole-world migration. */
   private refreshReservationRows(world: InventoryWorldState): void {
     this.reservationRows.clear();
+    this.reservationRevisionDependencies.clear();
     this.reservationOperations.clear();
     this.pendingReservationDeltas.length = 0;
-    for (const reservation of Object.values(world.reservations.reservations)) this.reservationRows.set(reservation.reservationId, reservation);
+    for (const reservation of Object.values(world.reservations.reservations)) {
+      this.reservationRows.set(reservation.reservationId, reservation);
+      this.publishReservationRevisionDependency(reservation);
+    }
     for (const operation of Object.values(world.reservations.operations)) this.reservationOperations.set(operation.operationId, operation);
   }
 
@@ -2839,15 +2921,20 @@ export class InMemoryInventoryDurableStorage
     const operation = delta.operation;
     this.reservationIndex.publish(operation);
     this.reservationRows.set(operation.reservationId, operation.reservationAfter);
+    this.publishReservationRevisionDependency(operation.reservationAfter);
     this.reservationOperations.set(operation.operationId, operation);
   }
 
   /** Index open counts on initialization and whole-world migration. */
   private refreshOpenCountScopes(world: InventoryWorldState): void {
     this.countRows.clear();
+    this.countRevisionDependencies.clear();
     this.countOperations.clear();
     this.pendingCountDeltas.length = 0;
-    for (const count of Object.values(world.counts.counts)) this.countRows.set(count.countId, count);
+    for (const count of Object.values(world.counts.counts)) {
+      this.countRows.set(count.countId, count);
+      this.publishCountRevisionDependency(count);
+    }
     for (const operation of Object.values(world.counts.operations)) this.countOperations.set(operation.operationId, operation);
     const counts = new Map<string, number>();
     for (const count of Object.values(world.counts.counts)) {
@@ -2861,29 +2948,34 @@ export class InMemoryInventoryDurableStorage
     this.openCountCountsByItemId = counts;
   }
 
-  /** Apply one validated count lifecycle change without traversing count history. */
-  private updateOpenCountScopeFromPlan(
-    plan: InventoryDurableOperationPlan,
-    base: InventoryWorldState
-  ): void {
-    const nextCount = plan.countDelta?.count;
-    if (nextCount !== undefined) {
-      const previous = inventorySparseRecordValue(
-        base.counts.counts,
-        nextCount.countId
-      );
-      this.updateActiveItemCount(
-        this.openCountCountsByItemId,
-        previous?.status === InventoryCountStatus.Started ||
-          previous?.status === InventoryCountStatus.Observed
-          ? previous.selector.itemId
-          : undefined,
-        nextCount.status === InventoryCountStatus.Started ||
-          nextCount.status === InventoryCountStatus.Observed
-          ? nextCount.selector.itemId
-          : undefined
-      );
-    }
+  /** Publish raw current claim memberships through the shared adapter contract. */
+  private publishReservationRevisionDependency(reservation: InventoryReservation): void {
+    this.reservationRevisionDependencies.publish({
+      itemRevisionIds: inventoryReservationRevisionDependencyKeys(reservation),
+      rowId: reservation.reservationId, row: reservation,
+    });
+  }
+
+  /** Publish open count memberships through the shared adapter contract. */
+  private publishCountRevisionDependency(count: InventoryCount): void {
+    this.countRevisionDependencies.publish({
+      itemRevisionIds: inventoryCountRevisionDependencyKeys(count),
+      rowId: count.countId, row: count,
+    });
+  }
+
+  /** Publish exact unfinished transfer memberships through the shared adapter contract. */
+  private publishTransferRevisionDependency(transfer: InventoryTransfer): void {
+    this.transferRevisionDependencies.publish({
+      itemRevisionIds: inventoryTransferRevisionDependencyKeys(transfer),
+      rowId: transfer.transferId, row: transfer,
+    });
+  }
+
+  /** Rebuild transfer postings only during explicit initialization or whole-world migration. */
+  private refreshTransferRevisionDependencies(world: InventoryWorldState): void {
+    this.transferRevisionDependencies.clear();
+    for (const transfer of Object.values(world.projection.transfers)) this.publishTransferRevisionDependency(transfer);
   }
 
   /** Replace one active-row item membership without confusing siblings sharing an item. */
