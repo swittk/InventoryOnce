@@ -203,13 +203,41 @@ export interface SummarizeInventoryFungibilityInput {
   readonly scope?: InventoryFungibilityScope;
 }
 
-/** Summarize one pool without merging or rewriting member item identities. */
+/** Pool summary inputs with exact physical rows captured outside the aggregation owner. */
+export interface SummarizeInventoryFungibilityFromPositionsInput
+  extends Omit<SummarizeInventoryFungibilityInput, "projection"> {
+  /** Read all signed rows matching the normalized selector, including hierarchy, in
+   * position-identity order from the same captured publication as the catalogue. */
+  readonly positionsForSelector:
+    (selector: InventoryStockSelector) => readonly InventoryStockPosition[];
+}
+
+/** Summarize a real physical projection through the shared member-axis pool aggregation. */
 export function summarizeInventoryFungibility({
   catalog,
   projection,
   fungibilityRevisionId,
   scope = {},
 }: SummarizeInventoryFungibilityInput): InventoryFungibilitySummary {
+  return summarizeInventoryFungibilityFromPositions({
+    /** Retain the catalogue published with the physical projection. */
+    catalog,
+    /** Resolve the same exact pool revision in the shared owner. */
+    fungibilityRevisionId,
+    /** Normalize the caller's common scope inside the shared owner. */
+    scope,
+    /** Read exact matching rows from the real projection in identity order. */
+    positionsForSelector: (selector) => findInventoryPositions(projection, selector),
+  });
+}
+
+/** Aggregate selected member-axis quantities without merging or rewriting item identities. */
+export function summarizeInventoryFungibilityFromPositions({
+  catalog,
+  positionsForSelector,
+  fungibilityRevisionId,
+  scope = {},
+}: SummarizeInventoryFungibilityFromPositionsInput): InventoryFungibilitySummary {
   const definition = catalog.fungibilityRevision(fungibilityRevisionId);
   const normalizedScope = normalizeInventoryFungibilityScope(scope);
   /** Pool totals stay wide until every member contributes. */
@@ -220,7 +248,7 @@ export function summarizeInventoryFungibility({
   for (const member of definition.members) {
     const item = catalog.itemRevision(member.itemRevisionId);
     const selector = selectorForFungibilityMember(item, normalizedScope);
-    const positions = selectedFungibilityPositions(projection, selector);
+    const positions = positionsForSelector(selector);
     /** Separate signed, physical, and deficit measures for this exact member. */
     const memberTotal: ExactQuantityDigits = { minor: 0n, decimals: 0 };
     const physicalMember: ExactQuantityDigits = { minor: 0n, decimals: 0 };
@@ -1691,12 +1719,4 @@ function selectorForFungibilityMember(
     itemId: item.itemId,
     itemRevisionIds: [item.revisionId],
   });
-}
-
-/** Return matching exact positions in deterministic identity order. */
-function selectedFungibilityPositions(
-  projection: InventoryProjectionState,
-  selector: InventoryStockSelector
-): readonly InventoryStockPosition[] {
-  return findInventoryPositions(projection, selector);
 }
