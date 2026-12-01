@@ -488,6 +488,9 @@ IDENTITY_EXACT={'operationId','migrationId','eventId','countId','reservationId',
 
 # Choose formal model correspondence for one reachable public field from its source and owner.
 def models_for(source,owner,field):
+ # Each indexed branch keeps the exact scope input used by the existing residual matcher.
+ if owner == 'InventoryReservationIndexClause' and field == 'positionQuery':
+  return ['ReservationScope','InventoryOperation','PublishedHeadCAS']
  if (
   'MigrationSourceDisposition' in owner
   or field in {'sourceDispositions', 'dispositionId', 'snapshotAtEpochMs'}
@@ -561,6 +564,9 @@ def classify_field(owner,row):
  if 'storage' in source or 'coordinator' in source or 'integrity' in source: evidence=[S,D]
  elif 'migration' in source: evidence=[M,'test/migrations.test.ts']
  elif 'authority' in source: evidence=[M,'test/authority.test.ts']
+ if owner == 'InventoryReservationIndexClause' and field == 'positionQuery':
+  rationale='Retains the originating position and ancestry for the exact residual selector check; executable indexing tests check branch-local work separately from the abstract reservation scope.'
+  evidence=[M,C,'test/indexed-reservations.test.ts']
  return {
   'classification':category,
   'discoveredType':row['type'],

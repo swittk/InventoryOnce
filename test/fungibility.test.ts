@@ -3365,8 +3365,11 @@ it("keeps negative direct contents in selected fungibility carrier-depletion tri
     if (node === undefined) throw new Error("Expected the ordinary carrier definition.");
     const serialIdentity = inventorySerialIdentity("old-brand", "CART");
     const boundNodeId = world.projection.placementNodeIdByEmbodiedSerialIdentity[serialIdentity];
+    /** Complete ancestry paths from this world for source/cargo scope and claim matching. */
     const paths = new Map<string, readonly string[]>();
+    /** Direct parent facts from the same world for prospective carrier moves. */
     const parents = new Map<string, string | undefined>();
+    /** Immediate children from that world for loaded-carrier and retirement checks. */
     const children = new Map<string, readonly string[]>();
     for (const nodeId of ["store", "CART"]) {
       paths.set(nodeId, inventoryPlacementAncestry(world.projection.placement, nodeId));
@@ -3381,6 +3384,7 @@ it("keeps negative direct contents in selected fungibility carrier-depletion tri
       effectiveUseByEpochMs: () => undefined,
     });
     return {
+      /** Preserve every signed member row and its captured physical context, including cargo debt. */
       stock,
       /** Keep all signed rows in each normalized member pool, including the recorded cargo deficit. */
       memberRows: (selector) => rows.filter(
@@ -3389,6 +3393,7 @@ it("keeps negative direct contents in selected fungibility carrier-depletion tri
       ),
       /** This fixture has no retained reservation operations or claim rows. */
       reservationsAt: () => [],
+      /** Retain the actual carrier definition captured with its stock and topology. */
       placementNodes: { CART: node },
       /** Retain only the component's actual captured parent facts. */
       parentNodeId: (nodeId) => parents.get(nodeId),

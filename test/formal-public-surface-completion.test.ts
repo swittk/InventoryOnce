@@ -172,20 +172,29 @@ describe("remaining public implementation surfaces", () => {
       },
     });
     const allocationInput = {
+      /** Frozen definitions governing the stock and its reservation axis. */
       catalog: allocationCatalog,
+      /** Physical stock available to the first allocation. */
       projection: allocationProjection,
+      /** Claim-creation book before any exact allocation has been recorded. */
       book: createdAllocationClaim.book,
+      /** New durable identity for the binding operation, separate from claim creation. */
       operationId: "surface-allocation-bind",
+      /** Existing claim whose physical binding is being assigned. */
       reservationId: allocationReservationId,
+      /** Physical time of the allocation operation. */
       occurredAtEpochMs: time2,
+      /** One exact position and quantity to bind to the claim. */
       allocations: [{ position: allocationEffect.position, quantity: parseQuantity("1", "piece") }],
     };
     const allocatedClaim = allocateInventoryReservation(allocationInput);
+    // Replay describes the operation receipt; the following assertion checks the claim's allocation separately.
     expect(allocatedClaim.replayed).toBe(false);
     expect(allocatedClaim.reservation.allocations).toEqual(allocationInput.allocations);
     expect(allocatedClaim.book.operations[allocationInput.operationId]?.reservationId)
       .toBe(allocationReservationId);
     expect(createdAllocationClaim.reservation.allocations).toEqual([]);
+    // The retry reads the allocation result's book, which now retains the binding operation.
     expect(allocateInventoryReservation({ ...allocationInput, book: allocatedClaim.book }))
       .toEqual({ ...allocatedClaim, replayed: true });
 
@@ -354,7 +363,26 @@ describe("remaining public implementation surfaces", () => {
     const missingPosition = missing.stockEffects.find((effect) => effect.measurementsDelta.primary.quantity.amountMinor > 0)?.position;
     if (missingPosition === undefined) throw new Error("Missing unresolved stock position.");
     events.push(missing, createInventoryScrapEvent({ ...common, operationId: "pure-scrap", from: missingPosition, amount, reason: "Confirmed destruction" }));
-    const projection = projectInventoryEvents({ catalog, deficitPolicy: InventoryDeficitPolicy.Reject, events: events.map((event, index) => commitInventoryEvent(event, time2, index + 1)) });
+    const committed = events.map((event, index) => commitInventoryEvent(event, time2, index + 1));
+    /** Exact source identity stays independent of the builders whose reversible effects are under test. */
+    const sourceKey = { ...source, itemRevisionId: "item-a-v2" };
+    /** Check both sides of each reversible step so missing paired effects cannot cancel in the final balance. */
+    const intermediatePositions = [
+      [2, [[sourceKey, 24], [{ ...sourceKey, packagingRevisionId: "item-a-box-24-v1" }, 24]]],
+      [3, [[sourceKey, 48]]],
+      [4, [[sourceKey, 47], [{ ...sourceKey, serialId: "one" }, 1]]],
+      [5, [[sourceKey, 48]]],
+      [6, [[sourceKey, 47], [{ ...sourceKey, ownerId: "owner" }, 1]]],
+      [7, [[sourceKey, 48]]],
+    ] as const;
+    for (const [length, expected] of intermediatePositions) {
+      const intermediate = projectInventoryEvents({ catalog, deficitPolicy: InventoryDeficitPolicy.Reject, events: committed.slice(0, length) });
+      const positions = Object.values(intermediate.positions).filter((position) => position.measurements.primary.quantity.amountMinor !== 0);
+      expect(positions).toHaveLength(expected.length);
+      expect(positions.map((position) => [position.key, position.measurements.primary.quantity.amountMinor]))
+        .toEqual(expect.arrayContaining([...expected]));
+    }
+    const projection = projectInventoryEvents({ catalog, deficitPolicy: InventoryDeficitPolicy.Reject, events: committed });
     const balances: Array<readonly [string | undefined, number]> = [];
     for (const position of Object.values(projection.positions)) {
       if (position.measurements.primary.quantity.amountMinor !== 0) balances.push([position.key.placementNodeId, position.measurements.primary.quantity.amountMinor]);
@@ -446,10 +474,21 @@ describe("remaining public implementation surfaces", () => {
   });
 
   it("rejects empty physical batch declarations without publishing a fact", async () => {
-    const inventory = createTestInventory();
-    await expect(inventory.stock.issueMany({ operationId: "empty-issue", occurredAtEpochMs: time0, lines: [] })).rejects.toThrow();
-    await expect(inventory.stock.transferMany({ operationId: "empty-transfer", occurredAtEpochMs: time0, lines: [] })).rejects.toThrow();
-    await expect(inventory.stock.scrapMany({ operationId: "empty-scrap", occurredAtEpochMs: time0, reason: "Empty destruction report", lines: [] })).rejects.toThrow();
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    const before = storage.readSegmentedStockHead();
+    await expect(inventory.stock.issueMany({ operationId: "empty-issue", occurredAtEpochMs: time0, lines: [] }))
+      .rejects.toThrow("Inventory issue needs at least one physical line.");
+    expect(storage.readSegmentedStockHead()).toEqual(before);
+    expect(await storage.readOperation("empty-issue")).toBeUndefined();
+    await expect(inventory.stock.transferMany({ operationId: "empty-transfer", occurredAtEpochMs: time0, lines: [] }))
+      .rejects.toThrow("Inventory transfer needs at least one physical line.");
+    expect(storage.readSegmentedStockHead()).toEqual(before);
+    expect(await storage.readOperation("empty-transfer")).toBeUndefined();
+    await expect(inventory.stock.scrapMany({ operationId: "empty-scrap", occurredAtEpochMs: time0, reason: "Empty destruction report", lines: [] }))
+      .rejects.toThrow("Inventory scrap needs at least one physical line.");
+    expect(storage.readSegmentedStockHead()).toEqual(before);
+    expect(await storage.readOperation("empty-scrap")).toBeUndefined();
     expect((await inventory.read.world()).revision).toBe(0);
   });
 });

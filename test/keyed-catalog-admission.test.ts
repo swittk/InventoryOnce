@@ -863,7 +863,7 @@ it("does not expand inactive transformation dependencies for active From and To 
 });
 
 
-it("normalizes a deep parent-first collection without depending on the JavaScript call stack", () => {
+it("normalizes and captures a deep parent-first collection without depending on the JavaScript call stack", async () => {
   const item = pieceItem("deep-item", "deep-item-v1");
   const collections: InventoryCollectionDefinitionRevision[] = [];
   const active: Record<string, string> = {};
@@ -878,4 +878,22 @@ it("normalizes a deep parent-first collection without depending on the JavaScrip
     collectionRevisions: collections, activeCollectionRevisionIds: active });
   expect(catalog.collectionItemRevisionIds("deep-0")).toEqual([item.revisionId]);
   expect(catalog.collectionItemRevisionIds("deep-4999")).toEqual([item.revisionId]);
+  /** The captured lookup reads only the selected root and its exact descendant closure. */
+  const fixture = lookupCatalogFixture(catalog);
+  /** Membership is derived synchronously after the selected definitions have been captured. */
+  const lookup = await prepareInventoryCatalogLookup({
+    /** Keyed reads from the same canonically normalized fixture. */
+    reader: fixture.reader,
+    /** Published commitment shared by every selected dependency read. */
+    catalogRoot: fixture.catalogRoot,
+    /** Prepare the parent first so lookup depth cannot rely on declaration order. */
+    keys: [{
+      /** Capture an exact collection definition. */
+      kind: InventoryCatalogRecordKind.CollectionRevision,
+      /** The selected parent reaches every deeper collection. */
+      id: "deep-0",
+    }],
+  });
+  expect(lookup.collectionItemRevisionIds("deep-0")).toEqual(catalog.collectionItemRevisionIds("deep-0"));
+  expect(lookup.collectionItemRevisionIds("deep-4999")).toEqual(catalog.collectionItemRevisionIds("deep-4999"));
 });

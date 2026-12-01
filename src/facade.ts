@@ -8,7 +8,7 @@ import type { InventoryReservationStockContext } from "./reservation-stock.js";
 import { inventoryStorageSupportsSegmentedMetadata } from "./segmented-metadata.js";
 import { inventoryStorageSupportsSegmentedReservations } from "./reservation-storage.js";
 import type { InventoryPackagingDefinitionRevision } from "./catalog.js";
-import { InventoryApplyingOperationConflictError, InventoryWorldRevisionConflictError } from "./storage.js";
+import { InventoryApplyingOperationConflictError, InventoryWorldRevisionConflictError, type InventoryDurableOperation } from "./storage.js";
 import { prepareInventoryCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
 import { prepareInventoryScopedCatalog, inventoryStorageSupportsKeyedCatalog, inventoryCatalogKeysForStockLines, inventoryCatalogKeysForEvent, inventoryCatalogKeysForSelector, type InventoryScopedCatalogContext, type InventoryCatalogStockLine } from "./scoped-catalog-context.js";
 import { InventoryCatalogRecordKind, InventoryCatalogQueryIndex, InventoryCatalogRevisionConflictError, type InventoryCatalogKey, type InventoryCatalogExtension, type QueryInventoryCatalogRecordsInput } from "./keyed-catalog-contract.js";
@@ -70,6 +70,7 @@ import {
 import {
   inventoryIntentFingerprint,
   inventoryMetadataFingerprint,
+  type InventoryIntentFingerprintValue,
 } from "./canonical.js";
 import {
   createInventoryCompositionOpenEvent,
@@ -234,6 +235,7 @@ import {
 import {
   addInventoryMeasurements,
   inventoryMeasurementsCoverRequired,
+  inventoryMeasurementVector,
   inventoryMeasurementAt,
   inventoryMeasurementsEqual,
   inventoryMeasurementsAreZero,
@@ -283,6 +285,7 @@ import {
   compareQuantity,
   quantity,
   quantityEq,
+  parseQuantity,
   quantityToDecimalString,
   quantityWholeMultipleCount,
   subtractQuantity,
@@ -489,15 +492,21 @@ export interface PublishInventoryCatalogExtensionInput
   readonly maxRevisionRetries?: number;
 }
 
+/** Freeze the same authored extension and optional header fields through both public entry points. */
+function inventoryCatalogExtensionIntentFingerprint(input: InventoryOnceExtendCatalogInput): string {
+  return inventoryIntentFingerprint([
+    "catalog-extension", input.operationId, input.occurredAtEpochMs, input.actorId ?? null,
+    input.sourcePartyId ?? null, input.destinationPartyId ?? null, input.sourceReference ?? null,
+    input.reason ?? null, inventoryMetadataFingerprint(input.metadata), inventoryCatalogExtensionDigest(input.extension),
+  ]);
+}
+
 /** Rebase the original append/activation declaration, retaining exact intent even when unchanged. */
 export function publishInventoryCatalogExtension({
   storage, operationId, occurredAtEpochMs, clock, reason, metadata, extension, maxRevisionRetries = 8,
 }: PublishInventoryCatalogExtensionInput): Promise<InventoryCatalogPublicationResult> {
   const header = { operationId, occurredAtEpochMs, ...(reason === undefined ? {} : { reason }), ...(metadata === undefined ? {} : { metadata }) };
-  const intentFingerprint = inventoryIntentFingerprint([
-    "catalog-extension", operationId, occurredAtEpochMs, reason ?? null,
-    inventoryMetadataFingerprint(metadata), inventoryCatalogExtensionDigest(extension),
-  ]);
+  const intentFingerprint = inventoryCatalogExtensionIntentFingerprint({ ...header, extension });
   return commitInventoryCatalogOperation({
     storage, header, intentFingerprint, allowUnchanged: true, maxRevisionRetries,
     ...(clock === undefined ? {} : { clock }),
@@ -2062,7 +2071,7 @@ export interface InventoryOnceReadApi {
   summary(selector: InventoryStockSelector): Promise<InventoryStockSummary>;
   /** Read scoped physical availability, retained definitions and ancestry at one published revision and authority time. */
   scoped(input: InventoryOnceScopedReadInput): Promise<InventoryOnceScopedReadResult>;
-  /** Read the full published world to report physical availability and global claim feasibility. */
+  /** Read selected physical stock and all active claim dependencies to report global feasibility at one publication. */
   availability(
     selector: InventoryStockSelector,
     atEpochMs?: number
@@ -2357,21 +2366,27 @@ async function commitInventorySegmentedHistoricalEventIfEligible(
   ) => Promise<InventoryEventDraft>
 ): Promise<InventoryOnceEventResult | undefined> {
   const internals = requireInventoryOnceInternals(owner);
+  const retained = await internals.storage.readOperation(operationId);
+  if (retained !== undefined) {
+    if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
+    const completed = retained.state === InventoryDurableOperationState.Completed;
+    const receipt = completed ? retained.receipt : await resumeInventoryDurableOperation(internals.storage, operationId);
+    const operation = completed ? retained : await internals.storage.readOperation(operationId);
+    return createInventoryOnceEventResult({
+      receipt, ...(operation?.event === undefined ? {} : { event: operation.event }), replayed: true,
+    });
+  }
   if (
     internals.deficitPolicy !== InventoryDeficitPolicy.Reject ||
     !inventoryStorageSupportsSegmentedStockEventCommit(internals.storage)
   ) {
     return undefined;
   }
-  // Exact replay/applying recovery remains the generic coordinator's authority.
-  if (await internals.storage.readOperation(operationId) !== undefined) {
-    return undefined;
-  }
   const world = await internals.storage.readWorld();
+  const catalog = inventoryCatalogForPublishedWorld(world, internals.configuredCatalog);
   const recordedAtEpochMs = internals.clock.nowEpochMs();
   let event: InventoryEventDraft;
   try {
-    assertInventoryCatalogRetainsSnapshot(internals.catalog, world.catalog);
     event = await planEvent(world, recordedAtEpochMs);
   } catch (error) {
     // The matching operation may publish before either newer catalogue or assertion evidence is read.
@@ -2380,7 +2395,7 @@ async function commitInventorySegmentedHistoricalEventIfEligible(
   }
   const committed = await internals.storage.commitSegmentedStockEvent({
     catalogRoot: world.catalogCommitment,
-    ...(world.revision === 0 ? { initialCatalog: inventoryCatalogSnapshot(internals.catalog) } : {}),
+    ...(world.revision === 0 ? { initialCatalog: inventoryCatalogSnapshot(catalog) } : {}),
     operationId,
     intentFingerprint,
     recordedAtEpochMs,
@@ -2563,11 +2578,7 @@ class InventoryOnceCatalogImplementation implements InventoryOnceCatalogApi {
   /** Publish the original business declaration through indexed admission and the shared operation fence. */
   async extend(input: InventoryOnceExtendCatalogInput): Promise<InventoryCatalogPublicationResult> {
     const internals = requireInventoryOnceInternals(this.owner);
-    const intentFingerprint = inventoryIntentFingerprint([
-      "catalog-extension", input.operationId, input.occurredAtEpochMs, input.actorId ?? null,
-      input.sourcePartyId ?? null, input.destinationPartyId ?? null, input.sourceReference ?? null,
-      input.reason ?? null, inventoryMetadataFingerprint(input.metadata), inventoryCatalogExtensionDigest(input.extension),
-    ]);
+    const intentFingerprint = inventoryCatalogExtensionIntentFingerprint(input);
     return commitInventoryCatalogOperation({
       storage: internals.storage, header: input, intentFingerprint, clock: internals.clock,
       allowUnchanged: true, declaration: { kind: "extension", extension: input.extension },
@@ -3498,9 +3509,9 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
   ): Promise<InventoryOnceHistoricalRepairPlan> {
     const internals = requireInventoryOnceInternals(this.owner);
     const world = await internals.storage.readWorld();
-    assertInventoryCatalogRetainsSnapshot(internals.catalog, world.catalog);
+    const catalog = inventoryCatalogForPublishedWorld(world, internals.configuredCatalog);
     const assertions = buildInventoryHistoricalAssertions(
-      internals.catalog,
+      catalog,
       input
     );
     const omittedAssertionIds = normalizeHistoricalAssertionIds(
@@ -3538,7 +3549,7 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
             : { sourceReference: input.sourceReference }),
           ...(input.reason === undefined ? {} : { reason: input.reason }),
           ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
-          catalog: internals.catalog,
+          catalog: catalog,
           projection: world.projection,
           recordedAtEpochMs: internals.clock.nowEpochMs(),
           assertions,
@@ -3580,16 +3591,23 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
     input: InventoryOnceHistoricalRepairInput
   ): Promise<InventoryOnceEventResult> {
     const internals = requireInventoryOnceInternals(this.owner);
-    const assertions = buildInventoryHistoricalAssertions(
-      internals.catalog,
-      input
+    const authoredIntents: string[] = [];
+    const assertions = await prepareInventoryHistoricalCallback(internals, input.operationId,
+      /** Capture ordered typed assertions using current definitions for new work and frozen events on retry. */
+      (source) => {
+        authoredIntents.length = 0;
+        return buildInventoryHistoricalAssertions(
+          "retained" in source ? { retained: source.retained.event?.historicalRepair?.assertions ?? [] } : source.catalog,
+          input, authoredIntents,
+        );
+      },
     );
     const omittedAssertionIds = normalizeHistoricalAssertionIds(
       input.omittedAssertionIds ?? [],
       "omitted historical assertionId"
     );
     const intentFingerprint = inventoryIntentFingerprint([
-      "historical-repair-v1",
+      "historical-repair-authored-v1",
       input.operationId,
       input.occurredAtEpochMs,
       input.actorId ?? null,
@@ -3597,14 +3615,7 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
       input.destinationPartyId ?? null,
       input.sourceReference ?? null,
       input.reason ?? null,
-      assertions.map(
-        /** Freeze one embedded assertion into the historical-repair retry identity. */
-        (assertion) => [
-          assertion.assertionId,
-          assertion.afterEventId ?? null,
-          inventoryEventIntentFingerprint(assertion.event),
-        ]
-      ),
+      authoredIntents,
       omittedAssertionIds,
       inventoryMetadataFingerprint(input.metadata),
     ]);
@@ -3643,7 +3654,7 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
             : { sourceReference: input.sourceReference }),
           ...(input.reason === undefined ? {} : { reason: input.reason }),
           ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
-          catalog: internals.catalog,
+          catalog: inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
           projection: world.projection,
           recordedAtEpochMs,
           assertions,
@@ -3662,7 +3673,8 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
       );
     if (segmented !== undefined) return segmented;
     const result = await commitInventoryOperation({
-      catalog: internals.catalog,
+      /** Each new planning attempt uses its published catalogue, with configured definitions only at genesis. */
+      catalog: (world) => inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
       storage: internals.storage,
       operationId: input.operationId,
       intentFingerprint,
@@ -3682,9 +3694,9 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
   ): Promise<InventoryOnceCorrectionPlan> {
     const internals = requireInventoryOnceInternals(this.owner);
     const world = await internals.storage.readWorld();
-    assertInventoryCatalogRetainsSnapshot(internals.catalog, world.catalog);
+    const catalog = inventoryCatalogForPublishedWorld(world, internals.configuredCatalog);
     const replacementPlans = new InventoryOnceReplacementPlansImplementation(
-      internals.catalog,
+      catalog,
       `${input.operationId}:replacement`
     );
     const opaqueReplacement = input.replaceWith(replacementPlans);
@@ -3705,7 +3717,7 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
     try {
       const event = createInventoryCorrectionEvent(
         {
-          catalog: internals.catalog,
+          catalog: catalog,
           projection: world.projection,
           correctsEventId: input.correctsEventId,
           ...(replacement === undefined ? {} : { replacement }),
@@ -3753,14 +3765,16 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
     input: InventoryOnceCorrectInput
   ): Promise<InventoryOnceEventResult> {
     const internals = requireInventoryOnceInternals(this.owner);
-    const replacementPlans = new InventoryOnceReplacementPlansImplementation(
-      internals.catalog,
-      `${input.operationId}:replacement`
+    const opaqueReplacement = await prepareInventoryHistoricalCallback(internals, input.operationId,
+      /** Capture authored replacement intent without resolving new active revisions on retained retry. */
+      (source) => input.replaceWith(new InventoryOnceReplacementPlansImplementation(
+        "retained" in source ? { retained: source.retained.event?.correctionReplacement ?? undefined } : source.catalog,
+        `${input.operationId}:replacement`,
+      )),
     );
-    const opaqueReplacement = input.replaceWith(replacementPlans);
     const replacement = readReplacementEventDraft(opaqueReplacement);
     const intentFingerprint = inventoryIntentFingerprint([
-      "correction",
+      "correction-authored-v1",
       input.operationId,
       input.correctsEventId,
       input.occurredAtEpochMs,
@@ -3770,9 +3784,7 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
       input.sourceReference ?? null,
       input.reason ?? null,
       inventoryMetadataFingerprint(input.metadata),
-      replacement === undefined
-        ? "omit"
-        : inventoryEventIntentFingerprint(replacement),
+      readReplacementAuthoredIntent(opaqueReplacement),
     ]);
     /** Rebuild one exact correction envelope against a supplied published head. */
     const planEvent = async (
@@ -3794,7 +3806,7 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
       });
       return createInventoryCorrectionEvent(
         {
-          catalog: internals.catalog,
+          catalog: inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
           projection: world.projection,
           correctsEventId: input.correctsEventId,
           ...(replacement === undefined ? {} : { replacement }),
@@ -3826,7 +3838,8 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
       );
     if (segmented !== undefined) return segmented;
     const result = await commitInventoryOperation({
-      catalog: internals.catalog,
+      /** Each new planning attempt uses its published catalogue, with configured definitions only at genesis. */
+      catalog: (world) => inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
       storage: internals.storage,
       operationId: input.operationId,
       intentFingerprint,
@@ -6954,6 +6967,116 @@ const replacementEventDrafts = new WeakMap<
   InventoryEventDraft | null
 >();
 
+/** Either current published definitions for new work or the frozen event retained by one durable operation. */
+type InventoryHistoricalCallbackSource =
+  | {
+      /** Definitions authorized by the current published world, or configured genesis. */
+      readonly catalog: InventoryCatalog;
+    }
+  | {
+      /** Applying/completed operation whose frozen event supplies earlier assertion positions. */
+      readonly retained: InventoryDurableOperation;
+    };
+
+/** Capture callback intent before mutable planning; a racing retained publication remains authoritative for retry. */
+async function prepareInventoryHistoricalCallback<T>(
+  internals: InventoryOnceInternals,
+  operationId: string,
+  build: (source: InventoryHistoricalCallbackSource) => T,
+): Promise<T> {
+  const retained = await internals.storage.readOperation(operationId);
+  if (retained !== undefined) return build({ retained });
+  try {
+    const world = await internals.storage.readWorld();
+    return build({ catalog: inventoryCatalogForPublishedWorld(world, internals.configuredCatalog) });
+  } catch (error) {
+    const concurrent = await internals.storage.readOperation(operationId);
+    if (concurrent !== undefined) return build({ retained: concurrent });
+    throw error;
+  }
+}
+
+/** Authored typed-command identity retained privately alongside each opaque replacement plan. */
+const replacementPlanIntents = new WeakMap<InventoryOnceReplacementPlan, string>();
+
+/** New commands use published definitions; retries need only their genuine retained event draft. */
+type InventoryReplacementPlanSource = InventoryCatalog | {
+  /** Frozen replacement/assertion event, absent only for an omit or a changed assertion identity. */
+  readonly retained: InventoryEventDraft | undefined;
+};
+
+/** Encode declaration data with stable object keys, preserving array order and optional-field absence. */
+function inventoryReplacementAuthoredValue(
+  value: unknown,
+  metadata = false,
+): InventoryIntentFingerprintValue {
+  if (value === undefined) {
+    if (metadata) throw new Error("Inventory metadata must not contain undefined.");
+    return ["undefined"];
+  }
+  if (value === null || typeof value === "string" || typeof value === "number" || typeof value === "boolean") return value;
+  if (Array.isArray(value)) {
+    return ["array", value.map(
+      /** Keep authored line and graph order while normalizing nested declaration data. */
+      (entry: unknown) => inventoryReplacementAuthoredValue(entry, metadata),
+    )];
+  }
+  if (typeof value !== "object") throw new Error("Inventory replacement intent must contain data values.");
+  const entries = Object.entries(value).filter(
+    /** Missing optional DTO fields mean the same as fields explicitly set to undefined. */
+    ([, entry]) => metadata || entry !== undefined,
+  );
+  entries.sort(
+    /** Object insertion order does not change authored command intent. */
+    ([left], [right]) => compareInventoryIdentityText(left, right),
+  );
+  return ["object", entries.map(
+    /** Metadata stays strict while ordinary optional fields remain absence-normalized. */
+    ([key, entry]) => [key, inventoryReplacementAuthoredValue(entry, metadata || key === "metadata")],
+  )];
+}
+
+/** Preserve exact decimal parsing and independent-axis normalization without resolving an active revision. */
+function inventoryReplacementAmountIntent(amount: InventoryAmount): string {
+  const normalized = normalizeFacadeAmount(amount);
+  const independent = normalized.independent.map(
+    /** Parse each authored decimal with the same exact quantity owner as event construction. */
+    (measured) => {
+      const parsed = parseQuantity(measured.value, measured.unit);
+      return { axisId: measured.axisId, value: quantityToDecimalString(parsed), unit: parsed.unit };
+    },
+  );
+  if (normalized.kind === InventoryAmountKind.Package) {
+    return inventoryAmountFingerprint({ ...normalized, independent });
+  }
+  const primary = parseQuantity(normalized.primaryValue, normalized.primaryUnit);
+  return inventoryAmountFingerprint({
+    ...normalized, primaryValue: quantityToDecimalString(primary), primaryUnit: primary.unit, independent,
+  });
+}
+
+/** Normalize optional pack/unpack observations by exact parsed quantity and axis identity. */
+function inventoryReplacementIndependentIntent(
+  independent: InventoryAmount["independent"] | undefined,
+): string {
+  const ordered = [...(independent ?? [])];
+  ordered.sort(compareIndependentAmountAxis);
+  return inventoryIntentFingerprint(ordered.map(
+    /** Observation order and equivalent decimal spelling do not change the package measurement. */
+    (measured) => {
+      const parsed = parseQuantity(measured.value, measured.unit);
+      return [measured.axisId, parsed.amountMinor, parsed.decimals, parsed.unit];
+    },
+  ));
+}
+
+/** Read authored declaration identity from a genuine opaque plan, independent of resolved active revisions. */
+function readReplacementAuthoredIntent(plan: InventoryOnceReplacementPlan): string {
+  const intent = replacementPlanIntents.get(plan);
+  if (intent === undefined) throw new Error("Correction replacement plan was not created by InventoryOnce.");
+  return intent;
+}
+
 /** Opaque replacement-plan implementation; users can inspect kind but not journal/effect fields. */
 class InventoryOnceReplacementPlanImplementation
   implements InventoryOnceReplacementPlan
@@ -6961,10 +7084,11 @@ class InventoryOnceReplacementPlanImplementation
   /** Human-readable event kind or omit marker. */
   readonly kind: InventoryEventKind | "omit";
 
-  /** Create one opaque plan and retain its event draft or explicit omit marker privately. */
-  constructor(draft?: InventoryEventDraft) {
-    this.kind = draft?.kind ?? "omit";
+  /** Freeze one authored plan and its normal event draft or explicit omit marker privately. */
+  constructor(kind: InventoryEventKind | "omit", intent: string, draft?: InventoryEventDraft) {
+    this.kind = kind;
     replacementEventDrafts.set(this, draft ?? null);
+    replacementPlanIntents.set(this, intent);
   }
 }
 
@@ -6985,37 +7109,61 @@ function readReplacementEventDraft(
 class InventoryOnceReplacementPlansImplementation
   implements InventoryOnceReplacementPlans
 {
-  /** Frozen catalogue. */
-  private readonly catalog: InventoryCatalog;
+  /** Current published catalogue for new work, or the original frozen draft for replay. */
+  private readonly source: InventoryReplacementPlanSource;
+  /** Ordered inputOf/outputOf references used while authoring this assertion. */
+  private readonly references: InventoryIntentFingerprintValue[] = [];
   /** Synthetic stable operation identity used only inside the replacement assertion. */
   private readonly operationId: string;
   /** Distinct whereabouts cohort override isolating historical repairs from ordinary commands. */
   private readonly whereaboutsId: string | undefined;
 
-  /** Bind correction replacement plans to one catalogue/correction operation. */
+  /** Bind replacement plans to current definitions or a retained event and one stable operation identity. */
   constructor(
-    catalog: InventoryCatalog,
+    source: InventoryReplacementPlanSource,
     operationId: string,
     whereaboutsId?: string
   ) {
-    this.catalog = catalog;
+    this.source = source;
     this.operationId = operationId;
     this.whereaboutsId = whereaboutsId;
   }
 
+  /** Retain authored graph edges even when different references resolve to the same physical position. */
+  protected rememberReference(direction: string, assertionId: string, index: number): void {
+    this.references.push([direction, assertionId, index]);
+  }
+
+  /** Capture typed intent once; only new work invokes the existing semantic event constructor. */
+  private createPlan(
+    method: string,
+    kind: InventoryEventKind | "omit",
+    declaration: unknown,
+    build: (catalog: InventoryCatalog) => InventoryEventDraft | undefined,
+  ): InventoryOnceReplacementPlan {
+    const intent = inventoryIntentFingerprint([
+      "replacement-authored-v1", this.operationId, method,
+      inventoryReplacementAuthoredValue(declaration), this.references,
+    ]);
+    const draft = "retained" in this.source ? this.source.retained : build(this.source);
+    return new InventoryOnceReplacementPlanImplementation(kind, intent, draft);
+  }
+
   /** Plan an append-only correction that removes the retained root from current truth. */
   omit(): InventoryOnceReplacementPlan {
-    return new InventoryOnceReplacementPlanImplementation();
+    return this.createPlan("omit", "omit", null, /** Omission has no replacement event. */ () => undefined);
   }
 
   /** Plan a replacement opening assertion for one retained migration/adoption event. */
   opening(
     input: InventoryOnceOpeningReplacementInput
   ): InventoryOnceReplacementPlan {
-    return new InventoryOnceReplacementPlanImplementation(
-      createInventoryOpeningEvent({
+    return this.createPlan(
+      "opening", InventoryEventKind.Opening, { ...input, to: policyDeficitPositionFingerprint(input.to), amount: inventoryReplacementAmountIntent(input.amount) },
+      /** New work retains the existing semantic event constructor and catalogue validation. */
+      (catalog) => createInventoryOpeningEvent({
         ...input,
-        catalog: this.catalog,
+        catalog,
         operationId: this.operationId,
       })
     );
@@ -7025,10 +7173,12 @@ class InventoryOnceReplacementPlansImplementation
   receive(
     input: Omit<InventoryOnceReceiveInput, "operationId">
   ): InventoryOnceReplacementPlan {
-    return new InventoryOnceReplacementPlanImplementation(
-      createInventoryReceiptEvent({
+    return this.createPlan(
+      "receive", InventoryEventKind.Receipt, { ...input, to: policyDeficitPositionFingerprint(input.to), amount: inventoryReplacementAmountIntent(input.amount) },
+      /** New work retains the existing semantic event constructor and catalogue validation. */
+      (catalog) => createInventoryReceiptEvent({
         ...input,
-        catalog: this.catalog,
+        catalog,
         operationId: this.operationId,
       })
     );
@@ -7038,10 +7188,12 @@ class InventoryOnceReplacementPlansImplementation
   issue(
     input: Omit<InventoryOnceIssueInput, "operationId">
   ): InventoryOnceReplacementPlan {
-    return new InventoryOnceReplacementPlanImplementation(
-      createInventoryIssueEvent({
+    return this.createPlan(
+      "issue", InventoryEventKind.Issue, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryReplacementAmountIntent(input.amount) },
+      /** New work retains the existing semantic event constructor and catalogue validation. */
+      (catalog) => createInventoryIssueEvent({
         ...input,
-        catalog: this.catalog,
+        catalog,
         operationId: this.operationId,
       })
     );
@@ -7051,10 +7203,12 @@ class InventoryOnceReplacementPlansImplementation
   transfer(
     input: Omit<InventoryOnceTransferInput, "operationId">
   ): InventoryOnceReplacementPlan {
-    return new InventoryOnceReplacementPlanImplementation(
-      createInventoryTransferEvent({
+    return this.createPlan(
+      "transfer", InventoryEventKind.Transfer, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryReplacementAmountIntent(input.amount) },
+      /** New work retains the existing semantic event constructor and catalogue validation. */
+      (catalog) => createInventoryTransferEvent({
         ...input,
-        catalog: this.catalog,
+        catalog,
         operationId: this.operationId,
       })
     );
@@ -7064,10 +7218,12 @@ class InventoryOnceReplacementPlansImplementation
   detach(
     input: Omit<InventoryOnceDetachInput, "operationId">
   ): InventoryOnceReplacementPlan {
-    return new InventoryOnceReplacementPlanImplementation(
-      createInventoryDetachEvent({
+    return this.createPlan(
+      "detach", InventoryEventKind.Reclassification, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryReplacementAmountIntent(input.amount) },
+      /** New work retains the existing semantic event constructor and catalogue validation. */
+      (catalog) => createInventoryDetachEvent({
         ...input,
-        catalog: this.catalog,
+        catalog,
         operationId: this.operationId,
         ...(this.whereaboutsId === undefined
           ? {}
@@ -7080,10 +7236,12 @@ class InventoryOnceReplacementPlansImplementation
   place(
     input: Omit<InventoryOncePlaceInput, "operationId">
   ): InventoryOnceReplacementPlan {
-    return new InventoryOnceReplacementPlanImplementation(
-      createInventoryPlaceEvent({
+    return this.createPlan(
+      "place", InventoryEventKind.Reclassification, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryReplacementAmountIntent(input.amount) },
+      /** New work retains the existing semantic event constructor and catalogue validation. */
+      (catalog) => createInventoryPlaceEvent({
         ...input,
-        catalog: this.catalog,
+        catalog,
         operationId: this.operationId,
       })
     );
@@ -7093,10 +7251,12 @@ class InventoryOnceReplacementPlansImplementation
   markMissing(
     input: Omit<InventoryOnceMarkMissingInput, "operationId">
   ): InventoryOnceReplacementPlan {
-    return new InventoryOnceReplacementPlanImplementation(
-      createInventoryMarkMissingEvent({
+    return this.createPlan(
+      "markMissing", InventoryEventKind.Reclassification, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryReplacementAmountIntent(input.amount) },
+      /** New work retains the existing semantic event constructor and catalogue validation. */
+      (catalog) => createInventoryMarkMissingEvent({
         ...input,
-        catalog: this.catalog,
+        catalog,
         operationId: this.operationId,
         ...(this.whereaboutsId === undefined
           ? {}
@@ -7221,10 +7381,12 @@ class InventoryOnceReplacementPlansImplementation
   individualize(
     input: Omit<InventoryOnceIndividualizeInput, "operationId">
   ): InventoryOnceReplacementPlan {
-    return new InventoryOnceReplacementPlanImplementation(
-      createInventoryIndividualizeEvent({
+    return this.createPlan(
+      "individualize", InventoryEventKind.Reclassification, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryReplacementAmountIntent(input.amount) },
+      /** New work retains the existing semantic event constructor and catalogue validation. */
+      (catalog) => createInventoryIndividualizeEvent({
         ...input,
-        catalog: this.catalog,
+        catalog,
         operationId: this.operationId,
       })
     );
@@ -7234,10 +7396,12 @@ class InventoryOnceReplacementPlansImplementation
   deindividualize(
     input: Omit<InventoryOnceDeindividualizeInput, "operationId">
   ): InventoryOnceReplacementPlan {
-    return new InventoryOnceReplacementPlanImplementation(
-      createInventoryDeindividualizeEvent({
+    return this.createPlan(
+      "deindividualize", InventoryEventKind.Reclassification, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryReplacementAmountIntent(input.amount) },
+      /** New work retains the existing semantic event constructor and catalogue validation. */
+      (catalog) => createInventoryDeindividualizeEvent({
         ...input,
-        catalog: this.catalog,
+        catalog,
         operationId: this.operationId,
       })
     );
@@ -7247,10 +7411,16 @@ class InventoryOnceReplacementPlansImplementation
   reclassifyMany(
     input: Omit<InventoryOnceReclassifyManyInput, "operationId">
   ): InventoryOnceReplacementPlan {
-    return new InventoryOnceReplacementPlanImplementation(
-      createInventoryReclassificationManyEvent({
+    return this.createPlan(
+      "reclassifyMany", InventoryEventKind.Reclassification, {
         ...input,
-        catalog: this.catalog,
+        consume: input.consume.map(/** Preserve consumption order and normalize exact amounts. */ (line) => ({ ...line, from: policyDeficitPositionFingerprint(line.from), amount: inventoryReplacementAmountIntent(line.amount) })),
+        produce: input.produce.map(/** Preserve production order and normalize exact amounts. */ (line) => ({ ...line, to: policyDeficitPositionFingerprint(line.to), amount: inventoryReplacementAmountIntent(line.amount) })),
+      },
+      /** New work retains the existing semantic event constructor and catalogue validation. */
+      (catalog) => createInventoryReclassificationManyEvent({
+        ...input,
+        catalog,
         operationId: this.operationId,
       })
     );
@@ -7263,17 +7433,19 @@ class InventoryOnceReplacementPlansImplementation
     if (!input.plan.applicable) {
       throw new Error("Revision-transition preview is blocked; resolve its reported dependencies first.");
     }
-    // Replacement builders accept caller-owned plans too. Validate their
-    // approved request against frozen ratio/selector evidence before replay.
-    assertInventoryRevisionTransitionPlanIntent(input.plan, this.catalog);
-    return new InventoryOnceReplacementPlanImplementation(
-      createInventoryRevisionTransitionEvent({
-        ...input,
-        catalog: this.catalog,
-        operationId: this.operationId,
-        transition: input.plan.evidence,
-        lines: input.plan.lines,
-      })
+    return this.createPlan(
+      "revisionTransition", InventoryEventKind.RevisionTransition, input,
+      /** New work retains the existing semantic event constructor and catalogue validation. */
+      (catalog) => {
+        assertInventoryRevisionTransitionPlanIntent(input.plan, catalog);
+        return createInventoryRevisionTransitionEvent({
+          ...input,
+          catalog,
+          operationId: this.operationId,
+          transition: input.plan.evidence,
+          lines: input.plan.lines,
+        });
+      }
     );
   }
 
@@ -7281,10 +7453,12 @@ class InventoryOnceReplacementPlansImplementation
   pack(
     input: Omit<InventoryOncePackInput, "operationId">
   ): InventoryOnceReplacementPlan {
-    return new InventoryOnceReplacementPlanImplementation(
-      createInventoryPackEvent({
+    return this.createPlan(
+      "pack", InventoryEventKind.Pack, { ...input, from: policyDeficitPositionFingerprint(input.from), independent: inventoryReplacementIndependentIntent(input.independent) },
+      /** New work retains the existing semantic event constructor and catalogue validation. */
+      (catalog) => createInventoryPackEvent({
         ...input,
-        catalog: this.catalog,
+        catalog,
         operationId: this.operationId,
       })
     );
@@ -7294,10 +7468,12 @@ class InventoryOnceReplacementPlansImplementation
   unpack(
     input: Omit<InventoryOnceUnpackInput, "operationId">
   ): InventoryOnceReplacementPlan {
-    return new InventoryOnceReplacementPlanImplementation(
-      createInventoryUnpackEvent({
+    return this.createPlan(
+      "unpack", InventoryEventKind.Unpack, { ...input, from: policyDeficitPositionFingerprint(input.from), independent: inventoryReplacementIndependentIntent(input.independent) },
+      /** New work retains the existing semantic event constructor and catalogue validation. */
+      (catalog) => createInventoryUnpackEvent({
         ...input,
-        catalog: this.catalog,
+        catalog,
         operationId: this.operationId,
       })
     );
@@ -7307,10 +7483,16 @@ class InventoryOnceReplacementPlansImplementation
   transform(
     input: Omit<InventoryOnceTransformationInput, "operationId">
   ): InventoryOnceReplacementPlan {
-    return new InventoryOnceReplacementPlanImplementation(
-      createInventoryTransformationEvent({
+    return this.createPlan(
+      "transform", InventoryEventKind.Transformation, {
         ...input,
-        catalog: this.catalog,
+        consume: input.consume.map(/** Preserve consumption order and normalize exact amounts. */ (line) => ({ ...line, position: policyDeficitPositionFingerprint(line.position), amount: inventoryReplacementAmountIntent(line.amount) })),
+        produce: input.produce.map(/** Preserve production order and normalize exact amounts. */ (line) => ({ ...line, position: policyDeficitPositionFingerprint(line.position), amount: inventoryReplacementAmountIntent(line.amount) })),
+      },
+      /** New work retains the existing semantic event constructor and catalogue validation. */
+      (catalog) => createInventoryTransformationEvent({
+        ...input,
+        catalog,
         operationId: this.operationId,
       })
     );
@@ -7320,10 +7502,12 @@ class InventoryOnceReplacementPlansImplementation
   scrap(
     input: Omit<InventoryOnceScrapInput, "operationId">
   ): InventoryOnceReplacementPlan {
-    return new InventoryOnceReplacementPlanImplementation(
-      createInventoryScrapEvent({
+    return this.createPlan(
+      "scrap", InventoryEventKind.Scrap, { ...input, from: policyDeficitPositionFingerprint(input.from), amount: inventoryReplacementAmountIntent(input.amount) },
+      /** New work retains the existing semantic event constructor and catalogue validation. */
+      (catalog) => createInventoryScrapEvent({
         ...input,
-        catalog: this.catalog,
+        catalog,
         operationId: this.operationId,
       })
     );
@@ -7333,10 +7517,12 @@ class InventoryOnceReplacementPlansImplementation
   placementNodeMetadata(
     input: Omit<InventoryOnceDefinePlacementNodeInput, "operationId">
   ): InventoryOnceReplacementPlan {
-    return new InventoryOnceReplacementPlanImplementation(
-      createInventoryPlacementNodeMetadataEvent({
+    return this.createPlan(
+      "placementNodeMetadata", InventoryEventKind.PlacementNodeMetadata, input,
+      /** New work retains the existing semantic event constructor and catalogue validation. */
+      (catalog) => createInventoryPlacementNodeMetadataEvent({
         ...input,
-        catalog: this.catalog,
+        catalog,
         operationId: this.operationId,
       })
     );
@@ -7346,10 +7532,12 @@ class InventoryOnceReplacementPlansImplementation
   lotMetadata(
     input: Omit<InventoryOnceDefineLotInput, "operationId">
   ): InventoryOnceReplacementPlan {
-    return new InventoryOnceReplacementPlanImplementation(
-      createInventoryLotMetadataEvent({
+    return this.createPlan(
+      "lotMetadata", InventoryEventKind.LotMetadata, input,
+      /** New work retains the existing semantic event constructor and catalogue validation. */
+      (catalog) => createInventoryLotMetadataEvent({
         ...input,
-        catalog: this.catalog,
+        catalog,
         operationId: this.operationId,
       })
     );
@@ -7378,9 +7566,19 @@ class InventoryOnceReplacementPlansImplementation
         },
       });
     }
-    return new InventoryOnceReplacementPlanImplementation(
-      defineInventoryEvent({
-        catalog: this.catalog,
+    return this.createPlan(
+      "countAdjustment", InventoryEventKind.CountAdjustment, {
+        ...input,
+        lines: input.lines.map(/** Freeze normalized observed and expected vectors with exact positions. */ (line) => ({
+          ...line,
+          position: inventoryStockPositionIdentity(line.position),
+          expectedAtObservation: inventoryMeasurementsFingerprint(inventoryMeasurementVector(line.expectedAtObservation.primary, line.expectedAtObservation.independent)),
+          observed: inventoryMeasurementsFingerprint(inventoryMeasurementVector(line.observed.primary, line.observed.independent)),
+        })),
+      },
+      /** New work retains the existing semantic event constructor and catalogue validation. */
+      (catalog) => defineInventoryEvent({
+        catalog,
         event: {
           eventId: inventoryEventIdForOperation(this.operationId),
           operationId: this.operationId,
@@ -7409,10 +7607,12 @@ class InventoryOnceReplacementPlansImplementation
   placement(
     input: Omit<CreateInventoryPlacementInput, "catalog" | "operationId">
   ): InventoryOnceReplacementPlan {
-    return new InventoryOnceReplacementPlanImplementation(
-      createInventoryPlacementEvent({
+    return this.createPlan(
+      "placement", InventoryEventKind.Placement, input,
+      /** New work retains the existing semantic event constructor and catalogue validation. */
+      (catalog) => createInventoryPlacementEvent({
         ...input,
-        catalog: this.catalog,
+        catalog,
         operationId: this.operationId,
       })
     );
@@ -7445,11 +7645,13 @@ class InventoryOnceReplacementPlansImplementation
     input: Omit<InventoryOnceDimensionChangeInput, "operationId">,
     to: InventoryStockPositionInput
   ): InventoryOnceReplacementPlan {
-    return new InventoryOnceReplacementPlanImplementation(
-      createInventoryReclassificationEvent({
+    return this.createPlan(
+      "reclassification", InventoryEventKind.Reclassification, { ...input, from: policyDeficitPositionFingerprint(input.from), to: policyDeficitPositionFingerprint(to), amount: inventoryReplacementAmountIntent(input.amount) },
+      /** New work retains the existing semantic event constructor and catalogue validation. */
+      (catalog) => createInventoryReclassificationEvent({
         ...input,
         to,
-        catalog: this.catalog,
+        catalog,
         operationId: this.operationId,
       })
     );
@@ -7461,10 +7663,12 @@ class InventoryOnceReplacementPlansImplementation
     action: InventoryTraceabilityRelationAction,
     kind: InventoryTraceabilityRelationKind
   ): InventoryOnceReplacementPlan {
-    return new InventoryOnceReplacementPlanImplementation(
-      createInventoryTraceabilityEvent({
+    return this.createPlan(
+      "relation", InventoryEventKind.Traceability, { ...input, action, kind },
+      /** New work retains the existing semantic event constructor and catalogue validation. */
+      (catalog) => createInventoryTraceabilityEvent({
         ...input,
-        catalog: this.catalog,
+        catalog,
         operationId: this.operationId,
         changes: [{ action, kind, from: input.from, to: input.to }],
       })
@@ -7482,12 +7686,12 @@ class InventoryOnceHistoricalAssertionPlansImplementation
 
   /** Bind ordinary verbs and stable prior-output references to one assertion. */
   constructor(
-    catalog: InventoryCatalog,
+    source: InventoryReplacementPlanSource,
     operationId: string,
     earlierAssertions: ReadonlyMap<string, InventoryEventDraft>,
     whereaboutsId: string
   ) {
-    super(catalog, operationId, whereaboutsId);
+    super(source, operationId, whereaboutsId);
     this.earlierAssertions = earlierAssertions;
   }
 
@@ -7531,6 +7735,7 @@ class InventoryOnceHistoricalAssertionPlansImplementation
     }
     const { itemRevisionId: _itemRevisionId, transferId: _transferId, ...position } =
       effect.position;
+    this.rememberReference(label, assertionId, index);
     return position;
   }
 }
@@ -7551,8 +7756,12 @@ function inventoryHistoricalAssertionScopedId(
 
 /** Build stable ordinary assertion drafts from existing correction-plan verbs. */
 function buildInventoryHistoricalAssertions(
-  catalog: InventoryCatalog,
-  input: InventoryOnceHistoricalRepairInput
+  source: InventoryCatalog | {
+    /** Original events supply earlier assertion positions on durable replay. */
+    readonly retained: readonly InventoryHistoricalAssertion[];
+  },
+  input: InventoryOnceHistoricalRepairInput,
+  authoredIntents?: string[],
 ): readonly InventoryHistoricalAssertion[] {
   if (
     input.assertions.length === 0 &&
@@ -7563,6 +7772,10 @@ function buildInventoryHistoricalAssertions(
   assertInventoryIdentity(input.operationId, "historical repair operationId");
   const assertionIds = new Set<string>();
   const result: InventoryHistoricalAssertion[] = [];
+  const retained = new Map<string, InventoryEventDraft>();
+  if ("retained" in source) {
+    for (const assertion of source.retained) retained.set(assertion.assertionId, assertion.event);
+  }
   const earlierAssertions = new Map<string, InventoryEventDraft>();
   for (const assertion of input.assertions) {
     assertInventoryIdentity(assertion.assertionId, "historical assertionId");
@@ -7579,7 +7792,7 @@ function buildInventoryHistoricalAssertions(
       );
     }
     const plans = new InventoryOnceHistoricalAssertionPlansImplementation(
-      catalog,
+      "retained" in source ? { retained: retained.get(assertion.assertionId) } : source,
       inventoryHistoricalAssertionScopedId(
         "op",
         input.operationId,
@@ -7592,14 +7805,24 @@ function buildInventoryHistoricalAssertions(
         assertion.assertionId
       )
     );
-    const draft = readReplacementEventDraft(assertion.assert(plans));
-    if (draft === undefined) {
+    const opaque = assertion.assert(plans);
+    authoredIntents?.push(inventoryIntentFingerprint([
+      assertion.assertionId, assertion.afterEventId ?? null, readReplacementAuthoredIntent(opaque),
+    ]));
+    if (opaque.kind === "omit") {
       throw new Error(
         "Historical assertion cannot use omit(); omit an earlier assertionId instead."
       );
     }
+    if ("retained" in source) {
+      const event = retained.get(assertion.assertionId);
+      if (event !== undefined) earlierAssertions.set(assertion.assertionId, event);
+      continue;
+    }
+    const draft = readReplacementEventDraft(opaque);
+    if (draft === undefined) throw new Error("Historical assertion must contain an event.");
     const event = defineInventoryEvent({
-      catalog,
+      catalog: source,
       event: {
         ...draft,
         eventId: inventoryHistoricalAssertionScopedId(
@@ -7629,7 +7852,7 @@ function buildInventoryHistoricalAssertions(
       );
     }
   }
-  return result;
+  return "retained" in source ? source.retained : result;
 }
 
 /** Collect every explicit anchor event id referenced by pending historical assertions. */
@@ -9070,6 +9293,8 @@ class InventoryOnceReservationsImplementation
       storage: internals.storage,
       operationId: input.operationId,
       reservationId: input.reservationId,
+      /** Rebinding considers every eligible row in the claim's declared scope, beyond its old allocation. */
+      needsBindingPool: true,
       atEpochMs: input.occurredAtEpochMs,
       intentFingerprint: fingerprint,
       clock: internals.clock,
@@ -10179,6 +10404,17 @@ class InventoryOnceCountsImplementation implements InventoryOnceCountsApi {
           ...(input.actorId === undefined ? {} : { actorId: input.actorId }),
           ...(input.reason === undefined ? {} : { reason: input.reason }),
         });
+        /** Derived start metadata belongs only to the discrepancy used to prepare it. */
+        const absoluteEvidence = count.metadata?.[inventoryAbsoluteCountMetadataKey];
+        if (absoluteEvidence !== undefined) {
+          const preparedFingerprint = requireAbsoluteCountMetadataRecord(
+            absoluteEvidence,
+            `Inventory count '${count.countId}' absolute-count evidence`
+          ).preparedDiscrepancyFingerprint;
+          if (preparedFingerprint !== undefined && preparedFingerprint !== absoluteCountDiscrepancyFingerprint(plan.event)) {
+            throw new Error(`Inventory count '${count.countId}' discrepancy changed after start metadata was prepared.`);
+          }
+        }
         const completed = completeInventoryCount({
           book,
           operationId: input.operationId,
@@ -10327,13 +10563,18 @@ async function commitAbsoluteCountStart({
         item,
         observedPosition
       );
+      /** Kernel-owned replay evidence shared by ordinary and metadata-derived absolute starts. */
+      const absoluteEvidence = {
+        /** Current absolute-count position and intent encoding. */
+        version: inventoryAbsoluteCountMetadataVersion,
+        /** Complete caller intent, independent of adapter-derived metadata. */
+        intentFingerprint,
+        /** Exact bucket retained before any observation or reconciliation retry. */
+        position: absoluteCountPositionMetadataValue(observedPosition),
+      };
       const metadata: InventoryMetadata = {
         ...(input.metadata ?? {}),
-        [inventoryAbsoluteCountMetadataKey]: {
-          version: inventoryAbsoluteCountMetadataVersion,
-          intentFingerprint,
-          position: absoluteCountPositionMetadataValue(observedPosition),
-        },
+        [inventoryAbsoluteCountMetadataKey]: absoluteEvidence,
       };
       const startInput = {
         catalog,
@@ -10401,8 +10642,20 @@ async function commitAbsoluteCountStart({
       });
       const derivedMetadata = await prepareStartMetadata(started.count, reconciliation.event);
       if (derivedMetadata !== undefined) {
-        // Derived costing is frozen by the same start state machine; caller intent remains the explicit declaration.
-        started = startInventoryCount({ ...startInput, metadata: { ...metadata, ...derivedMetadata } });
+        // Retain the derived metadata and its discrepancy together; retries never reprice this start.
+        started = startInventoryCount({
+          ...startInput,
+          /** Application-derived facts retain the kernel's exact replay and discrepancy evidence. */
+          metadata: {
+            ...metadata,
+            ...derivedMetadata,
+            [inventoryAbsoluteCountMetadataKey]: {
+              ...absoluteEvidence,
+              /** Event presence and exact signed effects that the metadata describes. */
+              preparedDiscrepancyFingerprint: absoluteCountDiscrepancyFingerprint(reconciliation.event),
+            },
+          },
+        });
       }
       return {
         countResult: started,
@@ -10412,6 +10665,21 @@ async function commitAbsoluteCountStart({
     },
   });
   return result;
+}
+
+/** Bind derived metadata to discrepancy presence and exact signed effects, excluding lifecycle metadata. */
+function absoluteCountDiscrepancyFingerprint(event: InventoryEventDraft | undefined): string {
+  return inventoryIntentFingerprint([
+    "absolute-count-prepared-discrepancy",
+    event === undefined ? null : event.stockEffects.map(
+      /** The count planner already emits normalized effects in exact position order. */
+      (effect) => [
+        effect.itemRevisionId,
+        inventoryStockPositionIdentity(effect.position),
+        inventoryMeasurementsFingerprint(effect.measurementsDelta),
+      ]
+    ),
+  ]);
 }
 
 /** One stable lifecycle operation identity derived from an absolute-count command. */

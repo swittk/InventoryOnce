@@ -1,7 +1,7 @@
 import { inventoryRecordedDeficitPoolSelector } from "./deficits.js";
 import { inventoryStockPositionIdentity, type InventoryStockPosition, type InventoryStockPositionKey } from "./model.js";
 import { inventoryReservationIsActiveAt, InventoryReservationStatus, type InventoryReservation, type InventoryReservationAllocation, type InventoryReservationBook, type InventoryReservationOperation } from "./reservations.js";
-import { InventoryReservationQuerySelection, type InventorySegmentedReservationQueryResult, type QueryInventorySegmentedReservationsInput } from "./reservation-storage.js";
+import { InventoryReservationQuerySelection, type InventorySegmentedReservationQueryResult, type InventoryReservationPositionQuery, type QueryInventorySegmentedReservationsInput } from "./reservation-storage.js";
 import { inventoryScopedReservationEvidence, type InventoryScopedReservationEvidence } from "./stock-scope.js";
 import { inventoryStockPositionMatchesSelector, normalizeInventoryStockSelector, InventoryOptionalIdentityConstraintKind, type InventoryOptionalIdentityConstraint } from "./selectors.js";
 
@@ -15,6 +15,8 @@ export interface InventoryReservationIndexKeyGroup {
 export interface InventoryReservationIndexClause {
   /** Conjunctive groups of alternative posting keys. */
   readonly groups: readonly InventoryReservationIndexKeyGroup[];
+  /** Exact originating position and ancestry for this branch; absent for revision-wide queries. */
+  readonly positionQuery?: InventoryReservationPositionQuery;
 }
 
 /** Build core-owned physical posting keys for one retained active lifecycle row. */
@@ -56,8 +58,9 @@ export function inventoryReservationIndexClauses(input: QueryInventorySegmentedR
   }];
   if (input.selection === InventoryReservationQuerySelection.ExactAllocations) {
     const clauses: InventoryReservationIndexClause[] = [];
-    for (const { position } of input.positions) clauses.push({
-      groups: [{ keys: [reservationIndexKey("exact", inventoryStockPositionIdentity(position))] }],
+    for (const positionQuery of input.positions) clauses.push({
+      groups: [{ keys: [reservationIndexKey("exact", inventoryStockPositionIdentity(positionQuery.position))] }],
+      positionQuery,
     });
     return clauses;
   }
@@ -65,7 +68,8 @@ export function inventoryReservationIndexClauses(input: QueryInventorySegmentedR
     groups: [{ keys: [input.itemRevisionId === undefined ? reservationIndexKey("active") : reservationIndexKey("revision", input.itemRevisionId)] }],
   }];
   const clauses: InventoryReservationIndexClause[] = [];
-  for (const { position, ancestry, deficitPool } of input.positions) {
+  for (const positionQuery of input.positions) {
+  const { position, ancestry, deficitPool } = positionQuery;
   const revisionId = position.itemRevisionId;
   const groups: InventoryReservationIndexKeyGroup[] = [];
   const values: readonly (readonly [string, string | undefined])[] = [
@@ -92,8 +96,8 @@ export function inventoryReservationIndexClauses(input: QueryInventorySegmentedR
     ...(position.whereaboutsState === undefined ? [] : [reservationIndexKey("broad", revisionId, "whereabouts-state", "value", position.whereaboutsState)]),
   ] });
   clauses.push(
-    { groups: [{ keys: [deficitPool && position.placementNodeId !== undefined ? reservationIndexKey("exact-pool", revisionId, position.placementNodeId) : reservationIndexKey("exact", inventoryStockPositionIdentity(position))] }] },
-    { groups },
+    { groups: [{ keys: [deficitPool && position.placementNodeId !== undefined ? reservationIndexKey("exact-pool", revisionId, position.placementNodeId) : reservationIndexKey("exact", inventoryStockPositionIdentity(position))] }], positionQuery },
+    { groups, positionQuery },
   );
   }
   return clauses;
@@ -364,6 +368,8 @@ export class InMemoryInventoryReservationIndex {
     /** A claim may be reached by several selected positions or alternative postings. */
     const seen = new Set<string>();
     for (const clause of inventoryReservationIndexClauses(input)) {
+      const residualInput = input.selection === InventoryReservationQuerySelection.BroadRepresentatives || clause.positionQuery === undefined
+        ? input : { ...input, positions: [clause.positionQuery] };
       let smallest: InventoryReservationIndexKeyGroup | undefined;
       let smallestCount = Infinity;
       for (const group of clause.groups) {
@@ -383,7 +389,7 @@ export class InMemoryInventoryReservationIndex {
             }
             if (!matchedGroup) { matches = false; break; }
           }
-          if (!matches || !inventoryReservationMatchesQuery(interval.operation, input, interval.allocationsByPosition)) continue;
+          if (!matches || !inventoryReservationMatchesQuery(interval.operation, residualInput, interval.allocationsByPosition)) continue;
           seen.add(interval.operation.reservationId);
           yield interval;
         }

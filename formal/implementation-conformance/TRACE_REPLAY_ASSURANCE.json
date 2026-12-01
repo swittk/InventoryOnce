@@ -802,6 +802,7 @@
         "entrypoint.kernel.inventoryEventResourceKeys",
         "entrypoint.kernel.inventoryItemEventKey",
         "entrypoint.kernel.inventoryLotEventKey",
+        "entrypoint.kernel.inventoryOutgoingGenealogyEventKey",
         "entrypoint.kernel.inventoryPlacementEventKey",
         "entrypoint.kernel.inventoryRevisionEventKey",
         "entrypoint.kernel.inventorySerialEventKey",

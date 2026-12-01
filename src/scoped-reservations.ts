@@ -69,6 +69,8 @@ export interface CommitInventoryReservationOperationInput {
   readonly itemRevisionId?: string;
   /** False for Release and Expire, which need no physical feasibility calculation. */
   readonly needsStock?: boolean;
+  /** Policy reallocation also needs every candidate in the retained declared scope, beyond its old binding. */
+  readonly needsBindingPool?: boolean;
   /** Durable record clock. */
   readonly clock: InventoryClock;
   /** Existing physical signed-stock policy for exact consumption. */
@@ -106,7 +108,8 @@ export async function commitInventoryReservationOperation(input: CommitInventory
       const event = completed?.event ?? retained.event;
       return { receipt, reservation: state.reservation, ...(event === undefined ? {} : { event }), replayed: true };
     };
-    for (let attempt = 0; attempt < 8; attempt += 1) {
+    let attempt = 0;
+    for (; attempt < 8; attempt += 1) {
       const retained = await replay();
       if (retained !== undefined) return retained;
       const head = await storage.readSegmentedStockHead();
@@ -127,6 +130,9 @@ export async function commitInventoryReservationOperation(input: CommitInventory
           ...(input.selector === undefined ? {} : { selector: input.selector }),
           ...(input.itemRevisionId === undefined ? {} : { itemRevisionId: input.itemRevisionId }),
           needsStock: input.needsStock !== false,
+          ...(input.needsBindingPool === true && state.reservation !== undefined ? {
+            additionalScopes: [{ selector: state.reservation.selector, itemRevisionId: state.reservation.itemRevisionId }],
+          } : {}),
         });
         const { stock, book, rows } = dependencies;
         const logical = await input.plan({
@@ -189,6 +195,11 @@ export async function commitInventoryReservationOperation(input: CommitInventory
         if (error instanceof InventoryCatalogRevisionConflictError || !sameReservationHead(head, await storage.readSegmentedStockHead())) continue;
         throw error;
       }
+    }
+    if (attempt === 8) {
+      const concurrent = await replay();
+      if (concurrent !== undefined) return concurrent;
+      throw new Error("Inventory reservation '" + operationId + "' could not freeze a current revision after 8 attempts.");
     }
   }
   /** Explicit canonical adapters retain their real complete world and the same semantic owners. */

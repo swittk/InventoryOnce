@@ -40,8 +40,11 @@ export async function readInventoryScopedWhereabouts<Result>(
     const head = await storage.readSegmentedStockHead();
     const segment = await storage.readPositionSegment();
     if (await segment.revision() !== head.worldRevision) continue;
+    /** Deduplicate item filters used to discover only their retained cohorts. */
     const selectedItems = new Set(input.itemIds);
+    /** Accumulate exact requested or discovered cohorts for complete history hydration. */
     const selectedCohorts = new Set(input.whereaboutsIds);
+    /** Preserve a native reader's explicit selector decline until the closing publication fence. */
     let unsupportedSelector = false;
     if (input.whereaboutsIds === undefined) {
       if (input.currentPositions !== undefined && input.itemIds !== undefined) {
@@ -103,6 +106,7 @@ export async function readInventoryScopedWhereabouts<Result>(
       }
     }
     if (await segment.revision() !== head.worldRevision) continue;
+    /** Exact cohort postings retain complete history without scanning unrelated item events. */
     const resourceKeys: string[] = [];
     for (const whereaboutsId of [...selectedCohorts].sort(compareInventoryIdentityText)) {
       resourceKeys.push("dep:whereabouts:" + whereaboutsId);
@@ -111,6 +115,7 @@ export async function readInventoryScopedWhereabouts<Result>(
     if (events === undefined) continue;
     const state = buildIndexedWhereaboutsReadState(events, selectedCohorts);
     const firstPass = inventoryWhereaboutsLifecycles(state, selectedCohorts);
+    /** Pair each reduced cohort with its actual items for complete current-position hydration. */
     const cohortsByItemId = new Map<string, Set<string>>();
     for (const lifecycle of firstPass) {
       for (const itemId of lifecycle.itemIds) {
@@ -178,6 +183,7 @@ function buildIndexedWhereaboutsReadState(
   const events = createInventorySparseRecord<InventoryCommittedEvent>();
   const eventIdsBySequence = createInventorySparseRecord<string>();
   const eventSequencesByWhereaboutsId = createInventorySparseRecord<readonly number[]>();
+  /** Group durable event sequences by inherited cohort membership for the shared lifecycle reducer. */
   const sequencesByCohort = new Map<string, number[]>();
   for (const event of orderedEvents) {
     setInventorySparseRecordValue(events, event.eventId, event);
@@ -205,7 +211,9 @@ function indexScopedWhereaboutsPositions(rows: readonly InventoryStockPosition[]
   const positions = createInventorySparseRecord<InventoryStockPosition>();
   const positionIdsByWhereaboutsId = createInventorySparseRecord<readonly string[]>();
   const positionIdsByItemId = createInventorySparseRecord<readonly string[]>();
+  /** Index each captured position under its unresolved cohort for exact-cohort filters. */
   const cohortPositionIds = new Map<string, string[]>();
+  /** Index the same captured positions by item for the shared item filter. */
   const itemPositionIds = new Map<string, string[]>();
   for (const position of rows) {
     const positionId = inventoryStockPositionIdentity(position.key);

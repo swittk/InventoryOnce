@@ -82,6 +82,7 @@ describe("scoped fungibility dependency capture", () => {
     expect(expected.lines[0]?.position.itemId).toBe("second");
     const placement = backing.readPlacementSegment();
     const readChildren = placement.childNodeIds.bind(placement);
+    /** Allow the selected carrier subtree; store/destination children would enumerate unrelated siblings. */
     const children = vi.fn((nodeId: string) => {
       if (nodeId === "store" || nodeId === "destination") throw new Error("Unrelated sibling scan");
       return readChildren(nodeId);
@@ -153,6 +154,7 @@ describe("scoped fungibility dependency capture", () => {
     const expected = planInventoryFungibilityAllocation({ catalog, world, ...request });
     const cargoBefore = await Promise.all(["carrier", "shelf"].map((nodeId) => backing.readPositionSegment().positionsByPlacement(nodeId)));
     const placement = backing.readPlacementSegment();
+    /** Allow the selected carrier subtree; store/destination children would enumerate unrelated siblings. */
     const children = vi.fn((nodeId: string) => {
       if (nodeId === "store" || nodeId === "destination") throw new Error("Unrelated sibling scan");
       return placement.childNodeIds(nodeId);
@@ -196,6 +198,7 @@ describe("scoped fungibility dependency capture", () => {
     const expected = planInventoryFungibilityAllocation({ catalog, world, ...request });
     expect(expected.shortfall).toEqual(parseQuantity("0", "equivalent"));
     const placement = backing.readPlacementSegment();
+    /** Both selected carriers need child checks for joint retirement; their store siblings are outside the component. */
     const children = vi.fn((nodeId: string) => {
       if (nodeId === "store") throw new Error("Unrelated sibling scan");
       return placement.childNodeIds(nodeId);

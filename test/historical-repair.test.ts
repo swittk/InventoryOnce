@@ -836,8 +836,24 @@ describe("late historical repair", () => {
         expect(committed).toBeDefined();
         await expect(inventory.stock.recordHistorical({ ...command, reason: "Changed intent." })).rejects.toThrow("changed intent");
       } else {
-        await expect(inventory.stock.recordHistorical(command)).rejects.toThrow("later-v1");
-        expect(await readOperation(command.operationId)).toBeUndefined();
+        const recorded = await inventory.stock.recordHistorical(command);
+        expect(recorded.replayed).toBe(false);
+        expect(recorded.event.historicalRepair?.assertions).toHaveLength(1);
+        expect(recorded.event.historicalRepair?.assertions[0]).toMatchObject({
+          assertionId: "earlier-delivery",
+          event: {
+            kind: InventoryEventKind.Receipt,
+            stockEffects: [{ itemRevisionId: catalog.activeItem("item-a").revisionId, position: { itemId: "item-a", placementNodeId: "repair" } }],
+          },
+        });
+        expect((await backing.readWorld()).catalog?.itemRevisions).toContainEqual(extra);
+        expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["repair"] }))[0]?.measurements.primary.quantity)
+          .toEqual(parseQuantity("1", "piece"));
+        expect(await readOperation(command.operationId)).toMatchObject({
+          receipt: recorded.receipt, event: recorded.event,
+        });
+        expect(await inventory.stock.recordHistorical(command)).toEqual({ ...recorded, replayed: true });
+        await expect(inventory.stock.recordHistorical({ ...command, reason: "Changed intent." })).rejects.toThrow("changed intent");
       }
     }
   );

@@ -87,7 +87,7 @@ import { inventoryLotIdentity, inventorySerialIdentity, inventoryStockPositionId
 import type { InventoryPlacementChange } from "./placement.js";
 import type { InventoryStockSelector } from "./selectors.js";
 import { InventoryCountStatus, type InventoryCount, type InventoryCountOperation } from "./counts.js";
-import type { InventoryEventPage, InventoryEventQuery } from "./event-query.js";
+import { inventoryOutgoingGenealogyEventKey, type InventoryEventPage, type InventoryEventQuery } from "./event-query.js";
 import {
   cloneInventorySparseRecord,
   createInventorySparseRecord,
@@ -1393,7 +1393,7 @@ export class InMemoryInventoryDurableStorage
     return inventorySparseRecordValue(this.world.projection.traceability.relations, identity);
   }
 
-  /** Read only genealogy candidates posted under this node, then resolve their effective published rows. */
+  /** Read genealogy posted under its fully qualified source, then resolve effective published rows. */
   private async segmentedOutgoingGenealogy(node: InventoryTraceabilityNodeRef): Promise<readonly InventoryTraceabilityRelation[]> {
     const nodeIdentity = inventoryTraceabilityNodeIdentity(node);
     const relations: InventoryTraceabilityRelation[] = [];
@@ -1403,7 +1403,7 @@ export class InMemoryInventoryDurableStorage
     let afterRecordSequence: number | undefined;
     do {
       const page = await this.queryInventoryEventsByResourceKeys({
-        resourceKeys: ["dep:trace-node:" + JSON.stringify([node.kind, node.id])],
+        resourceKeys: [inventoryOutgoingGenealogyEventKey(node)],
         ...(afterRecordSequence === undefined ? {} : { afterRecordSequence }), limit: 1_000,
       });
       for (const event of page.events) {
@@ -2626,6 +2626,8 @@ export class InMemoryInventoryDurableStorage
     if (replay !== undefined) return replay ?? undefined;
     for (const stored of this.applyingOperations.values()) {
       if (stored.value.state === InventoryDurableOperationState.Applying) {
+        // Historical callers use the canonical owner to resume the peer and rebuild at its new head.
+        if (input.event.kind === InventoryEventKind.Correction || input.event.kind === InventoryEventKind.HistoricalRepair) return undefined;
         throw new InventoryApplyingOperationConflictError(stored.value.operationId);
       }
     }

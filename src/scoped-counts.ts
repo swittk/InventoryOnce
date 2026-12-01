@@ -91,7 +91,9 @@ export interface InventorySegmentedCountStorageCapability extends InventorySegme
   /**
    * Derive additional count metadata from this exact preflight without writing any durable state.
    * Returned fields belong to the adapter and must not replace the original declaration or core evidence.
-   * The core freezes them in the start row; a completed or applying retry never invokes this hook.
+   * When metadata is returned, the core freezes it with event presence and every exact signed discrepancy effect.
+   * Reconciliation rejects a different discrepancy before publication; completion and record times are excluded.
+   * A retained start reuses its metadata; a completed or applying retry never invokes this hook.
    */
   prepareSegmentedCountStart?(input: PrepareInventorySegmentedCountStartInput): InventorySegmentedResult<InventoryMetadata | undefined>;
   /** Read only one count row and one lifecycle operation, never all counts. */
@@ -128,7 +130,10 @@ export interface InventoryCountOperationPlanningContext {
   readonly book: InventoryCountBook;
   /** Read one placement and its ancestors under this planning attempt's shared head. */
   readonly placementAncestry: (nodeId: string) => Promise<readonly string[]>;
-  /** Derive additional adapter-owned start metadata before any lifecycle stage is frozen. */
+  /**
+   * Derive adapter-owned metadata before an absolute-count start is frozen.
+   * The planner binds defined metadata to the exact signed preflight discrepancy and event presence.
+   */
   readonly prepareStartMetadata: (count: InventoryCount, preflightEvent?: InventoryEventDraft) => Promise<InventoryMetadata | undefined>;
   /** Read current exact stock matching the supplied selector. */
   readonly positions: (selector: InventoryStockSelector) => Promise<readonly InventoryStockPosition[]>;

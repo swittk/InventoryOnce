@@ -139,9 +139,16 @@ describe("indexed stock planning and availability", () => {
     const inventory = createTestInventory(storage);
     await inventory.stock.receive({ operationId: "lean-seed", occurredAtEpochMs: time0,
       to: loosePosition("store"), amount: stockAmount("3", "piece") });
+    const before = storage.readSegmentedStockHead();
+    /** Preserve the order of opening heads and exact catalogue reads across the single publication race. */
+    const reads: Array<readonly ["head" | "catalog", string]> = [];
     let publish = true;
     const racing: InventorySegmentedStockPlanningCapability = {
-      readSegmentedStockHead: () => storage.readSegmentedStockHead(),
+      readSegmentedStockHead: () => {
+        const head = storage.readSegmentedStockHead();
+        reads.push(["head", head.catalogRoot]);
+        return head;
+      },
       readPositionSegment: () => storage.readPositionSegment(),
       readPlacementSegment: () => storage.readPlacementSegment(),
       readSegmentedStockPool: (input) => storage.readSegmentedStockPool(input),
@@ -149,6 +156,7 @@ describe("indexed stock planning and availability", () => {
       commitSegmentedStockEvent: (input) => storage.commitSegmentedStockEvent(input),
       queryInventoryCatalogRecords: (input) => storage.queryInventoryCatalogRecords(input),
       readInventoryCatalogRecords: async (input) => {
+        reads.push(["catalog", input.catalogRoot]);
         if (publish) {
           publish = false;
           const other = defineScalarInventoryItem({ itemId: "lean-peer", revisionId: "lean-peer-v1", axisId: "pieces", unit: "piece" });
@@ -161,6 +169,12 @@ describe("indexed stock planning and availability", () => {
     const readWorld = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Availability reconstructed the whole world."));
     const result = await readInventoryScopedStockAvailability({ storage: racing,
       selector: inventoryStockSelector("item-a", { placementNodeIds: ["store"] }), itemRevisionId: "item-a-v2", atEpochMs: time2 });
+    const published = storage.readSegmentedStockHead();
+    expect(published).toMatchObject({ worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1 });
+    expect(published.catalogRoot).not.toBe(before.catalogRoot);
+    expect(reads.slice(0, 3)).toEqual([["head", before.catalogRoot], ["catalog", before.catalogRoot], ["head", published.catalogRoot]]);
+    expect(reads).toContainEqual(["catalog", published.catalogRoot]);
+    expect(reads.at(-1)).toEqual(["head", published.catalogRoot]);
     expect(result.unallocatedUsablePhysical).toEqual(parseQuantity("3", "piece"));
     expect(publish).toBe(false);
     expect(readWorld).not.toHaveBeenCalled();

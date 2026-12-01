@@ -69,10 +69,20 @@ it.each(["unplacement", "independent routes"])("publishes %s through the native 
     },
   });
   const command = {
-    catalogRoot: before.catalogRoot, operationId: event.operationId,
-    intentFingerprint: inventoryEventIntentFingerprint(event), recordedAtEpochMs: time2,
-    expectedWorldRevision: before.worldRevision, expectedRecordSequence: before.recordSequence,
-    deficitPolicy: InventoryDeficitPolicy.Reject, event,
+    /** Definitions captured with the placement facts; all three fences must still agree at publication. */
+    catalogRoot: before.catalogRoot,
+    /** Durable identity and semantic fingerprint distinguish replay from changed intent. */
+    operationId: event.operationId,
+    intentFingerprint: inventoryEventIntentFingerprint(event),
+    /** Durable record time is independent of the event's physical occurrence time. */
+    recordedAtEpochMs: time2,
+    /** Publication and journal fences reject a plan made from an older placement cut. */
+    expectedWorldRevision: before.worldRevision,
+    expectedRecordSequence: before.recordSequence,
+    /** Preserve normal stock admission even though this event only changes placement. */
+    deficitPolicy: InventoryDeficitPolicy.Reject,
+    /** Complete semantic placement change retained for staged publication and repair. */
+    event,
   };
   const readWorld = vi.spyOn(storage, "readWorld").mockImplementation(async () => {
     throw new Error("Native placement publication requested the whole world.");
@@ -126,10 +136,20 @@ it("nests one sibling through native publication without moving the other edge",
     nodeId: "child", fromParentNodeId: "parent", toParentNodeId: "sibling",
   });
   const command = {
-    catalogRoot: before.catalogRoot, operationId: event.operationId,
-    intentFingerprint: inventoryEventIntentFingerprint(event), recordedAtEpochMs: time2,
-    expectedWorldRevision: before.worldRevision, expectedRecordSequence: before.recordSequence,
-    deficitPolicy: InventoryDeficitPolicy.Reject, event,
+    /** Definitions captured with the placement facts; all three fences must still agree at publication. */
+    catalogRoot: before.catalogRoot,
+    /** Durable identity and semantic fingerprint distinguish replay from changed intent. */
+    operationId: event.operationId,
+    intentFingerprint: inventoryEventIntentFingerprint(event),
+    /** Durable record time is independent of the event's physical occurrence time. */
+    recordedAtEpochMs: time2,
+    /** Publication and journal fences reject a plan made from an older placement cut. */
+    expectedWorldRevision: before.worldRevision,
+    expectedRecordSequence: before.recordSequence,
+    /** Preserve normal stock admission even though this event only changes placement. */
+    deficitPolicy: InventoryDeficitPolicy.Reject,
+    /** Complete semantic placement change retained for staged publication and repair. */
+    event,
   };
   const readWorld = vi.spyOn(storage, "readWorld").mockImplementation(async () => {
     throw new Error("Native sibling publication requested the whole world.");
@@ -1507,7 +1527,9 @@ it("moves a metadata-bearing embodied node without a configured catalogue", asyn
     from: loosePosition("store"), amount: stockAmount("1", "piece"), serialId: "metadata-node", asPlacementNode: { acceptsPlacement: true } });
   const inventory = createInventoryOnce({ storage, clock: clockAt(time3) });
   const command = { operationId: "metadata-node-move", occurredAtEpochMs: time1,
-    nodeId: "metadata-node", into: "room", metadata: { reason: "relocation" } };
+    nodeId: "metadata-node", into: "room",
+    /** Audit metadata belongs to this move; it does not redefine the retained node. */
+    metadata: { reason: "relocation" } };
   const moved = await inventory.placement.move(command);
   expect((await inventory.placement.move(command)).receipt).toEqual(moved.receipt);
   expect(storage.readPlacementSegment().parentNodeId("metadata-node")).toBe("room");

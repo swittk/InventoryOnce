@@ -364,21 +364,17 @@ export function assertInventoryRevisionTransitionPlanIntent(
     plan.worldRevision !== evidence.expectedWorldRevision ||
     request.itemId !== evidence.itemId ||
     request.fromRevisionId !== evidence.fromRevisionId ||
-    request.toRevisionId !== evidence.toRevisionId ||
-    (request.selector !== undefined && (
-      request.selector.itemId !== request.itemId ||
-      (request.selector.itemRevisionIds !== undefined &&
-        (request.selector.itemRevisionIds.length !== 1 ||
-          request.selector.itemRevisionIds[0] !== request.fromRevisionId))
-    ))
+    request.toRevisionId !== evidence.toRevisionId
   ) {
     throw new Error("Revision-transition approved plan and current request have conflicting identities.");
   }
-  const selector: InventoryStockSelector = {
-    ...request.selector,
-    itemId: request.itemId,
-    itemRevisionIds: [request.fromRevisionId],
-  };
+  /** Share the preview's exact source binding while retaining the approval conflict diagnostic. */
+  let selector: InventoryStockSelector;
+  try {
+    selector = inventoryRevisionTransitionSelector(request);
+  } catch {
+    throw new Error("Revision-transition approved plan and current request have conflicting identities.");
+  }
   if (inventoryStockSelectorIdentity(selector) !== evidence.selectorIdentity) {
     throw new Error("Revision-transition request selector differs from the approved conversion scope.");
   }

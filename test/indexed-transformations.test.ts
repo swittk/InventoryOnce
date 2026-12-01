@@ -1,3 +1,4 @@
+import { inventoryOutgoingGenealogyEventKey } from "../src/event-query.js";
 import { describe, expect, it, vi } from "vitest";
 import { InventoryTraceabilityNodeKind, parseQuantity, stockAmount } from "../src/index.js";
 import { createInMemoryInventoryDurableStorage, InventoryStorageWriteStage, repairInventoryDurableOperations, type InventoryDurableStorage } from "../src/storage-api.js";
@@ -41,7 +42,7 @@ describe("indexed ordinary transformations", () => {
     expect((await inventory.read.positions({ itemId: "item-a", lotIds: ["B"] }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("3", "piece"));
     expect(storage.readSegmentedLotDefinition({ itemId: "item-a", lotId: "B" })?.definition.expiresAtEpochMs).toBe(time3);
     expect((await inventory.stock.transform(command)).replayed).toBe(true);
-    expect(resources.mock.calls.every(([query]) => query.resourceKeys.every((key) => key.startsWith("dep:trace-node:")))).toBe(true);
+    expect(resources.mock.calls.every(([query]) => query.resourceKeys.every((key) => key === inventoryOutgoingGenealogyEventKey({ kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: "B" })))).toBe(true);
     expect(world).not.toHaveBeenCalled();
     expect(broad).not.toHaveBeenCalled();
   });

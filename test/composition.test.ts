@@ -1107,6 +1107,7 @@ describe("indexed composition preview and opening", () => {
     const initial = createInventoryOnce({ storage, catalog: fixture.catalog, clock: clockAt(time3) });
     const from = { itemId: fixture.oldPackItem.itemId, placementNodeId: "room", lotId: "PACK-LOT", packagingRevisionId: fixture.oldPack.revisionId };
     await initial.stock.receive({ operationId: "receive-pack", occurredAtEpochMs: time0, to: from, amount: packageAmount(1, fixture.oldPack.revisionId), lot: { expiresAtEpochMs: time3 } });
+    const before = storage.readSegmentedStockHead();
     let lotReads = 0;
     const racing = new Proxy(storage, {
       /** A conformant asynchronous metadata reader races once with a real shared-head publication. */
@@ -1114,7 +1115,11 @@ describe("indexed composition preview and opening", () => {
         if (property === "readSegmentedLotDefinition") return async (input: ReadInventorySegmentedLotDefinitionInput) => {
           const current = target.readSegmentedLotDefinition(input);
           lotReads += 1;
-          if (lotReads === 1) await publishInventoryCatalogExtension({ storage: target, operationId: "catalog-noop", occurredAtEpochMs: time0, extension: {} });
+          if (lotReads === 1) {
+            const other = defineScalarInventoryItem({ itemId: "preview-peer", revisionId: "preview-peer-v1", axisId: "pieces", unit: "piece" });
+            await publishInventoryCatalogExtension({ storage: target, operationId: "catalog-peer", occurredAtEpochMs: time0,
+              extension: { itemRevisions: [other], activeItemRevisionIds: { [other.itemId]: other.revisionId } } });
+          }
           return current;
         };
         const value = Reflect.get(target, property);
@@ -1124,7 +1129,10 @@ describe("indexed composition preview and opening", () => {
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Preview race fell back to a whole world."));
     const inventory = createInventoryOnce({ storage: racing, catalog: fixture.catalog, clock: clockAt(time3) });
     const preview = await inventory.compositions.previewOpen({ operationId: "preview", occurredAtEpochMs: time1, from, packageCount: 1 });
-    expect(preview).toMatchObject({ worldRevision: 2, recordSequence: 1 });
+    const published = storage.readSegmentedStockHead();
+    expect(published).toMatchObject({ worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1 });
+    expect(published.catalogRoot).not.toBe(before.catalogRoot);
+    expect(preview).toMatchObject({ worldRevision: published.worldRevision, recordSequence: published.recordSequence });
     expect(lotReads).toBe(2);
     expect(world).not.toHaveBeenCalled();
   });

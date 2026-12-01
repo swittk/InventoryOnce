@@ -147,6 +147,47 @@ async function expectSegmentMatchesPublishedWorld(
 
 describe("segmented inventory position store", () => {
 
+  it.each(["correction", "historical repair"])("resumes an unrelated Applying receipt before replanning %s", async (kind) => {
+    let interrupted = false;
+    const storage = createInMemoryInventoryDurableStorage({
+      /** Keep one valid unrelated receipt frozen but unpublished at the shared head. */
+      failpoint: (point) => {
+        if (!interrupted && point.operationId === "history-peer" && point.stage === InventoryStorageWriteStage.Begin && point.timing === "after") {
+          interrupted = true;
+          throw new Error("Interrupted unrelated receipt.");
+        }
+      },
+    });
+    const inventory = createTestInventory(storage);
+    const original = await inventory.stock.receive({ operationId: "history-original", occurredAtEpochMs: time0,
+      to: loosePosition("selected"), amount: stockAmount("2", "piece") });
+    const before = storage.readSegmentedStockHead();
+    await expect(inventory.stock.receive({ operationId: "history-peer", occurredAtEpochMs: time1,
+      to: loosePosition("unrelated"), amount: stockAmount("1", "piece") })).rejects.toThrow("Interrupted unrelated receipt.");
+    expect((await storage.readOperation("history-peer"))?.state).toBe(InventoryDurableOperationState.Applying);
+    expect(storage.readSegmentedStockHead()).toEqual(before);
+    /** Both historical envelopes must rebuild after recovery advances the accepted head. */
+    const record = () => kind === "correction"
+      ? inventory.stock.correct({ operationId: "history-change", occurredAtEpochMs: time2,
+        correctsEventId: original.event.eventId, reason: "The selected receipt contained one piece.",
+        replaceWith: (plans) => plans.receive({ occurredAtEpochMs: time0, to: loosePosition("selected"), amount: stockAmount("1", "piece") }) })
+      : inventory.stock.recordHistorical({ operationId: "history-change", occurredAtEpochMs: time2,
+        reason: "One earlier selected receipt was omitted.",
+        assertions: [{ assertionId: "history-omitted-receipt", assert: (plans) => plans.receive({
+          occurredAtEpochMs: time0 + 1, to: loosePosition("selected"), amount: stockAmount("1", "piece") }) }] });
+    const result = await record();
+    expect(result.receipt.worldRevision).toBe(before.worldRevision + 2);
+    expect((await storage.readOperation("history-peer"))?.state).toBe(InventoryDurableOperationState.Completed);
+    expect((await storage.readOperation("history-change"))?.baseRevision).toBe(before.worldRevision + 1);
+    expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["unrelated"] }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
+    expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["selected"] }))[0]?.measurements.primary.quantity).toEqual(parseQuantity(kind === "correction" ? "1" : "3", "piece"));
+    const published = storage.readSegmentedStockHead();
+    expect(await record()).toEqual({ ...result, replayed: true });
+    expect(storage.readSegmentedStockHead()).toEqual(published);
+    await expectSegmentMatchesPublishedWorld(storage);
+  });
+
+
   it.each(["completed-changed", "completed-exact", "applying-exact"])(
     "reads one exact retained operation before comparing original retry intent (%s)",
     async (retry) => {

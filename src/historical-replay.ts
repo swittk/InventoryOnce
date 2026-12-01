@@ -27,6 +27,7 @@ import {
   type InventoryProjectionState,
 } from "./projection.js";
 import { inventoryTraceabilityRelationIdentity } from "./traceability.js";
+import { projectInventoryTraceabilityEvents } from "./traceability-replay.js";
 import { addExactQuantityDigits } from "./quantity-storage.js";
 import type { InventoryCatalog } from "./catalog.js";
 import { inventoryEventDependencyKeys } from "./event-query.js";
@@ -208,7 +209,11 @@ export function replayInventoryHistoricalScenario({
         maximumDeficit: materializeInventoryMeasurementTotals(maximumDeficit, primaryAxisId),
       });
     }
-    actualProjection = projectEffectiveInventoryEvents(catalog, actualEvents);
+    actualProjection = {
+      ...projectEffectiveInventoryEvents(catalog, actualEvents),
+      // Delta invalidations name the durable creator, not an embedded occurrence-replay assertion.
+      traceability: projectInventoryTraceabilityEvents(ordered),
+    };
     desired = projectEffectiveInventoryEvents(catalog, effectiveEvents);
   } catch (error) {
     if (error instanceof InventoryHistoricalReplayConflictError) throw error;

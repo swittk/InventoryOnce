@@ -697,7 +697,7 @@ export function defineInventoryEvent({
     event.catalogDelta !== undefined
   ) {
     throw new Error(
-      "Only a CataloguePublication event may name catalogDigest/catalogSnapshot."
+      "Only a CataloguePublication event may name catalogDigest/catalogSnapshot/catalogDelta."
     );
   }
   if (

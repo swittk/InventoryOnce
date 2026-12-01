@@ -5,7 +5,7 @@ import {
 } from "../src/index.js";
 import {
   createInMemoryInventoryDurableStorage, InMemoryInventoryDurableStorage,
-  inventoryStorageSupportsSegmentedCatalog, InventoryStorageWriteStage, repairInventoryDurableOperations,
+  inventoryStorageSupportsSegmentedCatalog, InventoryDurableOperationState, InventoryStorageWriteStage, repairInventoryDurableOperations,
   type CommitInventorySegmentedCatalogOperationInput, type InventoryDurableStorage,
 } from "../src/storage-api.js";
 import { canonicalForwardingStorage, clockAt, createTabletCatalog, time0, time1, time2 } from "./test-fixtures.js";
@@ -13,7 +13,12 @@ import { canonicalForwardingStorage, clockAt, createTabletCatalog, time0, time1,
 /** One immutable additional item with an explicit activation, matching first-use application declarations. */
 function itemExtension(itemId: string) {
   const item = defineScalarInventoryItem({ itemId, revisionId: itemId + "-v1", axisId: "pieces", unit: "piece" });
-  return { itemRevisions: [item], activeItemRevisionIds: { [itemId]: item.revisionId } };
+  return {
+    /** Retain the immutable definition; this alone does not select it for new stock. */
+    itemRevisions: [item],
+    /** Explicitly activate it; other fixtures retain inactive revisions before a later activation. */
+    activeItemRevisionIds: { [itemId]: item.revisionId },
+  };
 }
 
 /** Keep the ordinary durable protocol while deliberately omitting the optional catalogue publisher. */
@@ -222,8 +227,21 @@ describe("indexed catalogue declarations", () => {
     expect(storage.readSegmentedStockHead().worldRevision).toBe(published ? before.worldRevision + 1 : before.worldRevision);
     expect(storage.readSegmentedStockHead().recordSequence).toBe(before.recordSequence + (published && !noOp ? 1 : 0));
     expect(storage.readSegmentedStockHead().catalogRoot === before.catalogRoot).toBe(noOp || !published);
+    const targetRoot = (await storage.readOperation("repair"))?.segmentedPlan?.catalogRoot;
+    expect(targetRoot).toBeDefined();
     await repairInventoryDurableOperations({ storage });
+    expect((await storage.readOperation("repair"))?.state).toBe(InventoryDurableOperationState.Completed);
+    const repairedHead = storage.readSegmentedStockHead();
+    expect(repairedHead).toEqual({
+      worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + (noOp ? 0 : 1), catalogRoot: targetRoot,
+    });
+    if (noOp) expect(repairedHead.catalogRoot).toBe(before.catalogRoot);
+    else {
+      expect(repairedHead.catalogRoot).not.toBe(before.catalogRoot);
+      expect((await createInventoryOnce({ storage }).catalog.activeItem("new")).revisionId).toBe("new-v1");
+    }
     const result = await publishInventoryCatalogExtension(command);
+    expect(storage.readSegmentedStockHead()).toEqual(repairedHead);
     expect(result).toMatchObject({ replayed: true, published: !noOp, receipt: { recordedAtEpochMs: time1, worldRevision: before.worldRevision + 1 } });
     expect(storage.readSegmentedStockHead()).toMatchObject({
       worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + (noOp ? 0 : 1),
@@ -330,16 +348,23 @@ it("reads a policy batch catalogue in proportion to its distinct requested defin
   const items = Array.from({ length: 16 }, (_, index) => defineScalarInventoryItem({
     itemId: `batch-${index}`, revisionId: `batch-${index}-v1`, axisId: "pieces", unit: "piece",
   }));
-  const catalog = defineInventoryCatalog({ itemRevisions: items,
-    activeItemRevisionIds: Object.fromEntries(items.map((item) => [item.itemId, item.revisionId])) });
+  /** Unrequested definitions must not enlarge the sixteen-item batch's keyed read closure. */
+  const unrelated = Array.from({ length: 128 }, (_, index) => defineScalarInventoryItem({
+    itemId: `unrelated-${index}`, revisionId: `unrelated-${index}-v1`, axisId: "pieces", unit: "piece",
+  }));
+  const catalog = defineInventoryCatalog({ itemRevisions: [...items, ...unrelated],
+    activeItemRevisionIds: Object.fromEntries([...items, ...unrelated].map((item) => [item.itemId, item.revisionId])) });
   const storage = createInMemoryInventoryDurableStorage();
   const inventory = createInventoryOnce({ storage, catalog, clock: clockAt(time2) });
   await inventory.stock.receiveMany({ operationId: "batch-seed", occurredAtEpochMs: time0,
     lines: items.map((item) => ({ to: { itemId: item.itemId, placementNodeId: "store" }, amount: stockAmount("2", "piece") })) });
   const read = storage.readInventoryCatalogRecords.bind(storage);
   let keyReads = 0;
+  /** Retain the exact identities read so a whole-catalogue lookup cannot hide under the count bound. */
+  const readIds = new Set<string>();
   vi.spyOn(storage, "readInventoryCatalogRecords").mockImplementation((input) => {
     keyReads += input.keys.length;
+    for (const key of input.keys) readIds.add(key.id);
     return read(input);
   });
   const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Batch requested the complete world."));
@@ -349,6 +374,7 @@ it("reads a policy batch catalogue in proportion to its distinct requested defin
   expect(result.allocations).toHaveLength(items.length);
   expect(result.event.stockEffects).toHaveLength(items.length);
   expect(keyReads).toBeLessThanOrEqual(items.length * 8);
+  expect([...readIds].sort()).toEqual(items.flatMap((item) => [item.itemId, item.revisionId]).sort());
   expect(world).not.toHaveBeenCalled();
 });
 
@@ -365,19 +391,52 @@ it.each(["single", "batch"] as const)("decodes a %s policy winner from its retai
   const execute = () => mode === "batch" ? inventory.stock.issueManyByPolicy({ ...header, requests: [{ ...request, requestId: "take" }] })
     : inventory.stock.issueByPolicy({ ...header, ...request });
   const commit = storage.commitSegmentedStockEvent.bind(storage);
+  /** Retain the actual winning call's full allocation/deficit result, not a second decoder's reconstruction. */
+  const winners: Awaited<ReturnType<typeof execute>>[] = [];
   vi.spyOn(storage, "commitSegmentedStockEvent").mockImplementationOnce(async (input) => {
     const second = defineScalarInventoryItem({ itemId: "policy-replay", revisionId: "policy-replay-v2", axisId: "pieces", unit: "piece" });
     await inventory.catalog.extend({ operationId: "policy-replay-activate", occurredAtEpochMs: time0,
       extension: { itemRevisions: [second], activeItemRevisionIds: { [second.itemId]: second.revisionId } } });
     await inventory.stock.receive({ operationId: "policy-replay-seed-v2", occurredAtEpochMs: time0,
       to: { itemId: second.itemId, placementNodeId: "store" }, itemRevisionId: second.revisionId, amount: stockAmount("2", "piece") });
-    await execute();
+    winners.push(await execute());
     return commit(input);
   });
   const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Policy replay requested the complete world."));
   const result = await execute();
+  expect(winners).toHaveLength(1);
+  const winner = winners[0];
+  expect(winner?.replayed).toBe(false);
+  expect(result).toEqual({ ...winner, replayed: true });
   expect(result.replayed).toBe(true);
   expect(result.event.stockEffects.every((effect) => effect.position.itemRevisionId === "policy-replay-v2")).toBe(true);
   expect(await execute()).toEqual(result);
+  expect(world).not.toHaveBeenCalled();
+});
+
+
+it.each(["grouped", "standalone"])("shares catalogue extension retry identity across public interfaces (%s first)", async (firstInterface) => {
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({ storage });
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Catalogue retry requested the complete world."));
+  /** The same declaration can be retried through either public catalogue entry point. */
+  const command = {
+    /** Durable identity shared by both public calls. */
+    operationId: "cross-interface-extension",
+    /** Authored declaration time, independent of the retry time. */
+    occurredAtEpochMs: time0,
+    /** One retained definition and its explicit active pointer. */
+    extension: itemExtension("cross-interface"),
+  };
+  const first = firstInterface === "grouped"
+    ? await inventory.catalog.extend(command)
+    : await publishInventoryCatalogExtension({ storage, ...command });
+  const head = storage.readSegmentedStockHead();
+  const retry = firstInterface === "grouped"
+    ? await publishInventoryCatalogExtension({ storage, ...command })
+    : await inventory.catalog.extend(command);
+  expect(retry).toEqual({ ...first, replayed: true });
+  await expect(inventory.catalog.extend({ ...command, actorId: "different-actor" })).rejects.toThrow("changed intent");
+  expect(storage.readSegmentedStockHead()).toEqual(head);
   expect(world).not.toHaveBeenCalled();
 });

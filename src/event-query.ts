@@ -4,6 +4,7 @@ import { compareInventoryIdentityText } from "./ordering.js";
 import {
   assertInventoryEpochMilliseconds,
   InventoryEventKind,
+  InventoryTraceabilityRelationKind,
   type InventoryCommittedEvent,
   type InventoryEventDraft,
 } from "./events.js";
@@ -12,7 +13,9 @@ import {
   inventoryLotIdentity,
   inventorySerialIdentity,
   inventoryStockPositionIdentity,
+  inventoryTraceabilityNodeIdentity,
   type InventoryStockPositionKey,
+  type InventoryTraceabilityNodeRef,
 } from "./model.js";
 import { cloneInventoryRetainedData } from "./sparse-record.js";
 import { inventoryTraceabilityRelationIdentity } from "./traceability.js";
@@ -474,6 +477,11 @@ export function inventoryWhereaboutsLastPlacementEventKey(nodeId: string): strin
   return "whereabouts-last-placement:" + nodeId;
 }
 
+/** Journal posting for genealogy leaving one fully qualified traceability node. */
+export function inventoryOutgoingGenealogyEventKey(node: InventoryTraceabilityNodeRef): string {
+  return "genealogy-outgoing:" + inventoryTraceabilityNodeIdentity(node);
+}
+
 /** Exact stable resource keys touched by an event or embedded historical assertions. */
 export function inventoryEventResourceKeys(
   event: InventoryEventDraft
@@ -600,6 +608,9 @@ function collectOneEventResourceKeys(
     );
     keys.add("trace-node:" + JSON.stringify([change.from.kind, change.from.id]));
     keys.add("trace-node:" + JSON.stringify([change.to.kind, change.to.id]));
+    if (change.kind === InventoryTraceabilityRelationKind.Genealogy) {
+      keys.add(inventoryOutgoingGenealogyEventKey(change.from));
+    }
   }
   if (event.correction !== undefined) {
     keys.add("event:" + event.correction.correctsEventId);

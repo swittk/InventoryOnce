@@ -392,10 +392,20 @@ describe("indexed embodied resource lifecycle", () => {
 async function nativeEventInput(storage: InMemoryInventoryDurableStorage, event: InventoryEventDraft) {
   const head = await storage.readSegmentedStockHead();
   return {
-    catalogRoot: head.catalogRoot, expectedWorldRevision: head.worldRevision,
-    expectedRecordSequence: head.recordSequence, operationId: event.operationId,
-    intentFingerprint: inventoryEventIntentFingerprint(event), recordedAtEpochMs: time3,
-    deficitPolicy: InventoryDeficitPolicy.Reject, event,
+    /** Captured definition commitment, retained even when a test later makes this request stale. */
+    catalogRoot: head.catalogRoot,
+    /** Publication and journal fences identify the same pre-event stock/topology cut. */
+    expectedWorldRevision: head.worldRevision,
+    expectedRecordSequence: head.recordSequence,
+    /** Durable operation identity and semantic fingerprint govern exact retries. */
+    operationId: event.operationId,
+    intentFingerprint: inventoryEventIntentFingerprint(event),
+    /** Durable record time stays frozen separately from the event's occurrence time. */
+    recordedAtEpochMs: time3,
+    /** Existing signed-stock admission policy for the prepared event. */
+    deficitPolicy: InventoryDeficitPolicy.Reject,
+    /** Complete semantic stock, placement and lifecycle fact to publish together. */
+    event,
   };
 }
 
@@ -476,7 +486,15 @@ describe("native metadata and lifecycle publication", () => {
       expect(rows.find((row) => row.key.transferId === "shipment")?.measurements.primary.quantity.amountMinor).toBe(published ? 6 : undefined);
       await repairInventoryDurableOperations({ storage });
       expect((await inventory.transfers.find({ transferId: "shipment" }))?.status).toBe(InventoryTransferStatus.Prepared);
+      const repairedRows = await inventory.read.positions({ itemId: "item-a" });
+      expect(repairedRows.find((row) => row.key.placementNodeId === "source" && row.key.transferId === undefined)?.measurements.primary.quantity.amountMinor).toBe(4);
+      expect(repairedRows.find((row) => row.key.transferId === "shipment")?.measurements.primary.quantity.amountMinor).toBe(6);
+      const repairedHead = await storage.readSegmentedStockHead();
+      expect(repairedHead).toEqual({ catalogRoot: input.catalogRoot,
+        worldRevision: input.expectedWorldRevision + 1, recordSequence: input.expectedRecordSequence + 1 });
       expect((await storage.commitSegmentedStockEvent(input))?.replayed).toBe(true);
+      expect(await inventory.read.positions({ itemId: "item-a" })).toEqual(repairedRows);
+      expect(await storage.readSegmentedStockHead()).toEqual(repairedHead);
       expect((await storage.readSegmentedStockHead()).recordSequence).toBe(input.expectedRecordSequence + 1);
       expect(trap).not.toHaveBeenCalled();
     } finally { trap.mockRestore(); }

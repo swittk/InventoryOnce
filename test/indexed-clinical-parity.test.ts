@@ -13,7 +13,12 @@ class CanonicalPublicationStorage extends InMemoryInventoryDurableStorage {
 
 /** Exact piece observation used by both publication routes. */
 function observed(quantity: string) {
-  return { primary: { axisId: "pieces", quantity: parseQuantity(quantity, "piece") }, independent: [] };
+  return {
+    /** Count exactly this many pieces on the fixture's primary axis. */
+    primary: { axisId: "pieces", quantity: parseQuantity(quantity, "piece") },
+    /** This scalar item has no independently measured axes to observe. */
+    independent: [],
+  };
 }
 
 /** Exercise one real receipt/return/count history through the unchanged facade. */
@@ -43,7 +48,15 @@ async function clinicalWorkflow(storage: InMemoryInventoryDurableStorage) {
   const retry = await createTestInventory(storage).counts.replaceAbsolute({ operationId: "surplus", countId: "surplus", occurredAtEpochMs: time3,
     selector: { itemId: "item-a", placementNodeIds: ["store"], lotIds: ["lot-a"] }, observedMeasurements: observed("11"),
     metadata: { declaredAdditionalStockCost: { total: 12, currency: "THB" } } });
-  return { receipt, start, observe, returned, reconcile, matching, surplus, retry };
+  return {
+    receipt, start, observe, returned, reconcile,
+    /** Matching stock completes its count lifecycle without a physical event. */
+    matching,
+    /** Surplus stock publishes the positive discrepancy and its retained metadata. */
+    surplus,
+    /** A reopened facade must return the same surplus result as an exact replay. */
+    retry,
+  };
 }
 
 describe("indexed clinical publication parity", () => {

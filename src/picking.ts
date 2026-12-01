@@ -67,6 +67,7 @@ import {
 } from "./quantity-storage.js";
 import {
   inventoryStockPoolRowReader,
+  inventoryScopedStockMatches,
   type InventoryScopedStockPool,
   type InventoryScopedReservationEvidence,
   type InventoryScopedStockPosition,
@@ -218,12 +219,24 @@ function planInventoryAllocationFromWorld(
 
 /** Choose one binding from explicit signed stock and complete claim evidence at both authority cuts. */
 export function planInventoryReservationBindingInPool(input: PlanInventoryAllocationInPoolInput): InventoryPolicyAllocationPlan {
-  const selected = planInventoryAllocationInPool(input);
-  if (input.pool.reservationsAtOccurrence === undefined || selected.shortfall.amountMinor === 0 ||
+  const poolSelector = inventoryAllocationPoolSelector(input.selection);
+  const scoped = {
+    ...input,
+    pool: {
+      ...input.pool,
+      // Competition discovery can capture other subtrees. Keep this binding's complete signed pools;
+      // the picker still applies lot/owner restrictions only to candidates, never to deficit backing.
+      positions: input.pool.positions.filter(
+        /** Use the real captured ancestry and whereabouts belonging to each signed row. */
+        (row) => inventoryScopedStockMatches(row.position.key, poolSelector, row.ancestry)),
+    },
+  };
+  const selected = planInventoryAllocationInPool(scoped);
+  if (scoped.pool.reservationsAtOccurrence === undefined || selected.shortfall.amountMinor === 0 ||
       selected.recordedDeficit.amountMinor === 0) return selected;
   // A complete ordinary pick keeps its order. A short pick may have put the same debt on different eligible lots.
   const shared = planInventoryAllocationInPool({
-    ...input, pool: { ...input.pool, useExclusiveDeficitBacking: true },
+    ...scoped, pool: { ...scoped.pool, useExclusiveDeficitBacking: true },
   });
   return shared.shortfall.amountMinor === 0 ? shared : selected;
 }

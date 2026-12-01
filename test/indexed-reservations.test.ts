@@ -4,6 +4,8 @@ import { createInMemoryInventoryDurableStorage, InventoryReservationQuerySelecti
   inventoryReservationExactEvidencePostings, inventoryReservationExactEvidenceForPool,
   type InventorySegmentedStockPlanningCapability } from "../src/storage-api.js";
 import { InMemoryInventoryReservationIndex } from "../src/reservation-index.js";
+import { planInventoryReservationBindingInPool, resolveAllocationItemAndSelector } from "../src/picking.js";
+import { inventoryStorageSupportsSegmentedReservations, type InventorySegmentedReservationStorageCapability } from "../src/reservation-storage.js";
 import { canonicalForwardingStorage, createTabletCatalog, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 describe("indexed ordinary reservation lifecycle", () => {
@@ -215,6 +217,244 @@ describe("indexed ordinary reservation lifecycle", () => {
       itemRevisionId: "item-a-v2", reservationAtEpochMs: time1 + 2 });
     expect(pool.reservations.filter(({ allocations }) => allocations.length > 0)).toEqual(compact);
     expect(pool.reservations.filter(({ allocations }) => allocations.length === 0)).toHaveLength(2);
+  });
+
+  it.each([false, true])("keeps subtree policy binding inside its claim while following broad competitors (canonical=%s)", async (canonical) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({ catalog: createTabletCatalog(),
+      storage: canonical ? canonicalForwardingStorage(storage) : storage,
+      clock: { nowEpochMs: () => time3 }, deficitPolicy: InventoryDeficitPolicy.Record });
+    for (const nodeId of ["a", "b", "inside-a", "inside-b"]) {
+      await inventory.placement.define({ operationId: "define-" + nodeId, nodeId, occurredAtEpochMs: time0,
+        placementNode: { acceptsPlacement: true } });
+    }
+    await inventory.placement.move({ operationId: "place-a", nodeId: "inside-a", into: "a", occurredAtEpochMs: time0 });
+    await inventory.placement.move({ operationId: "place-b", nodeId: "inside-b", into: "b", occurredAtEpochMs: time0 });
+    await inventory.stock.receive({ operationId: "older-b", to: loosePosition("inside-b"), amount: stockAmount("3", "piece"), occurredAtEpochMs: time0 });
+    await inventory.stock.receive({ operationId: "newer-a", to: loosePosition("inside-a"), amount: stockAmount("3", "piece"), occurredAtEpochMs: time1 });
+    await inventory.reservations.reserve({ operationId: "broad", reservationId: "broad", itemRevisionId: "item-a-v2",
+      selector: { itemId: "item-a" }, requested: parseQuantity("1", "piece"), createdAtEpochMs: time1 });
+    await inventory.reservations.reserve({ operationId: "narrow", reservationId: "narrow", itemRevisionId: "item-a-v2",
+      selector: { itemId: "item-a", withinPlacementNodeIds: ["a"] }, requested: parseQuantity("2", "piece"), createdAtEpochMs: time1 });
+    const world = canonical ? undefined : vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Subtree binding materialized the world."));
+    try {
+      const input = { operationId: "bind-narrow", reservationId: "narrow", method: InventoryAllocationMethod.Fifo, occurredAtEpochMs: time2 };
+      const bound = await inventory.reservations.allocateByPolicy(input);
+      expect(bound.reservation.allocations).toEqual([{
+        position: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "inside-a" },
+        quantity: parseQuantity("2", "piece"),
+      }]);
+      expect((await inventory.read.reservationFeasibility(time2)).status).toBe(InventoryReservationFeasibilityStatus.Feasible);
+      expect(await inventory.reservations.allocateByPolicy(input)).toMatchObject({ receipt: bound.receipt, replayed: true });
+      if (world !== undefined) expect(world).not.toHaveBeenCalled();
+    } finally {
+      world?.mockRestore();
+    }
+  });
+
+  it.each([false, true])("reallocates FIFO over the declared scope instead of the old binding (canonical=%s)", async (canonical) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({ catalog: createTabletCatalog(),
+      storage: canonical ? canonicalForwardingStorage(storage) : storage,
+      clock: { nowEpochMs: () => time3 }, deficitPolicy: InventoryDeficitPolicy.Record });
+    await inventory.stock.receive({ operationId: "older-a", to: loosePosition("a"), amount: stockAmount("3", "piece"), occurredAtEpochMs: time0 });
+    await inventory.stock.receive({ operationId: "newer-b", to: loosePosition("b"), amount: stockAmount("3", "piece"), occurredAtEpochMs: time1 });
+    await inventory.reservations.reserve({ operationId: "reserve", reservationId: "claim", itemRevisionId: "item-a-v2",
+      selector: { itemId: "item-a" }, requested: parseQuantity("2", "piece"), createdAtEpochMs: time1 });
+    await inventory.reservations.allocate({ operationId: "bind-b", reservationId: "claim", occurredAtEpochMs: time1,
+      allocations: [{ position: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "b" }, quantity: parseQuantity("2", "piece") }] });
+    const world = canonical ? undefined : vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Policy reallocation materialized the world."));
+    try {
+      const input = { operationId: "rebind", reservationId: "claim", method: InventoryAllocationMethod.Fifo, occurredAtEpochMs: time2 };
+      const rebound = await inventory.reservations.allocateByPolicy(input);
+      expect(rebound.reservation.allocations).toEqual([{
+        position: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "a" }, quantity: parseQuantity("2", "piece"),
+      }]);
+      expect(await inventory.reservations.allocateByPolicy(input)).toMatchObject({ receipt: rebound.receipt, replayed: true });
+      if (world !== undefined) expect(world).not.toHaveBeenCalled();
+    } finally {
+      world?.mockRestore();
+    }
+  });
+
+  it.each([InventoryReservationQuerySelection.Matching, InventoryReservationQuerySelection.ExactAllocations] as const)(
+    "keeps indexed residual checks linear in disjoint selected positions (%s)", async (selection) => {
+      const storage = createInMemoryInventoryDurableStorage();
+      const inventory = createInventoryOnce({ catalog: createTabletCatalog(), storage,
+        clock: { nowEpochMs: () => time2 }, deficitPolicy: InventoryDeficitPolicy.Record });
+      const positions = Array.from({ length: 32 },
+        /** Each selected identity has one independent exact claim. */
+        (_, index) => ({ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "position-" + index }));
+      await inventory.stock.receiveMany({ operationId: "stock", occurredAtEpochMs: time0,
+        lines: positions.map(/** Seed the selected positions through ordinary publication. */ (to) => ({ to, amount: stockAmount("2", "piece") })) });
+      for (const position of positions) {
+        const reservationId = position.placementNodeId;
+        await inventory.reservations.reserve({ operationId: "reserve-" + reservationId, reservationId, itemRevisionId: "item-a-v2",
+          selector: { itemId: "item-a", placementNodeIds: [position.placementNodeId] }, requested: parseQuantity("1", "piece"), createdAtEpochMs: time1 });
+        await inventory.reservations.allocate({ operationId: "allocate-" + reservationId, reservationId, occurredAtEpochMs: time1,
+          allocations: [{ position, quantity: parseQuantity("1", "piece") }] });
+      }
+      let positionReads = 0;
+      const selected = positions.map(
+        /** Count protocol input visits without replacing either postings or semantic matching. */
+        (position) => ({
+          /** This is the exact selected stock key supplied by the caller. */
+          get position() { positionReads += 1; return position; },
+          ancestry: [position.placementNodeId],
+        }));
+      const result = storage.querySegmentedReservations({ selection, positions: selected, atEpochMs: time1 });
+      expect(result.operations.map(({ reservationId }) => reservationId)).toEqual(positions.map(({ placementNodeId }) => placementNodeId).sort());
+      expect(positionReads).toBeLessThanOrEqual(4 * positions.length);
+    });
+
+  it("falls back when independent optional readers do not include placement", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const setup = createInventoryOnce({ catalog: createTabletCatalog(), storage,
+      clock: { nowEpochMs: () => time2 }, deficitPolicy: InventoryDeficitPolicy.Record });
+    await setup.stock.receive({ operationId: "stock", to: loosePosition("a"), amount: stockAmount("3", "piece"), occurredAtEpochMs: time0 });
+    // A canonical adapter may expose independent indexed capabilities without claiming the placement bundle.
+    const adapter = {
+      ...canonicalForwardingStorage(storage),
+      readSegmentedStockHead: storage.readSegmentedStockHead.bind(storage),
+      readInventoryCatalogRecords: storage.readInventoryCatalogRecords.bind(storage),
+      queryInventoryCatalogRecords: storage.queryInventoryCatalogRecords.bind(storage),
+      readSegmentedStockPool: storage.readSegmentedStockPool.bind(storage),
+      readSegmentedReservationState: storage.readSegmentedReservationState.bind(storage),
+      querySegmentedReservations: storage.querySegmentedReservations.bind(storage),
+      commitSegmentedReservationOperation: storage.commitSegmentedReservationOperation.bind(storage),
+      readSegmentedLotDefinition: storage.readSegmentedLotDefinition.bind(storage),
+      readSegmentedPlacementNode: storage.readSegmentedPlacementNode.bind(storage),
+      readSegmentedEmbodimentNodeId: storage.readSegmentedEmbodimentNodeId.bind(storage),
+      listSegmentedPlacementNodes: storage.listSegmentedPlacementNodes.bind(storage),
+      listSegmentedLots: storage.listSegmentedLots.bind(storage),
+      readSegmentedTransfer: storage.readSegmentedTransfer.bind(storage),
+      readSegmentedRevisionDependencies: storage.readSegmentedRevisionDependencies.bind(storage),
+      readSegmentedEvent: storage.readSegmentedEvent.bind(storage),
+    };
+    const world = vi.spyOn(adapter, "readWorld");
+    const publication = vi.spyOn(adapter, "commitSegmentedReservationOperation");
+    const inventory = createInventoryOnce({ storage: adapter, clock: { nowEpochMs: () => time2 }, deficitPolicy: InventoryDeficitPolicy.Record });
+    expect.soft(inventoryStorageSupportsSegmentedReservations(adapter)).toBe(false);
+    const reserved = await inventory.reservations.reserve({ operationId: "reserve", reservationId: "claim", itemRevisionId: "item-a-v2",
+      selector: { itemId: "item-a", placementNodeIds: ["a"] }, requested: parseQuantity("1", "piece"), createdAtEpochMs: time1 });
+    expect(reserved.reservation.status).toBe(InventoryReservationStatus.Active);
+    expect(world).toHaveBeenCalled();
+    expect(publication).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("bounds native reservation contention and checks final replay (concurrent receipt=%s)", async (completeAtLimit) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({ catalog: createTabletCatalog(), storage,
+      clock: { nowEpochMs: () => time3 }, deficitPolicy: InventoryDeficitPolicy.Record });
+    await inventory.stock.receive({ operationId: "initial", to: loosePosition("selected"), amount: stockAmount("10", "piece"), occurredAtEpochMs: time0 });
+    const input = { operationId: "contended", reservationId: "claim", itemRevisionId: "item-a-v2",
+      selector: { itemId: "item-a", placementNodeIds: ["selected"] }, requested: parseQuantity("1", "piece"), createdAtEpochMs: time2 };
+    const reader: InventorySegmentedStockPlanningCapability = storage;
+    const originalRead = storage.readSegmentedStockPool.bind(storage);
+    let attempts = 0;
+    let publishingSameOperation = false;
+    const pool = vi.spyOn(reader, "readSegmentedStockPool").mockImplementation(async (request) => {
+      const captured = originalRead(request);
+      if (publishingSameOperation) return captured;
+      attempts += 1;
+      if (completeAtLimit && attempts === 8) {
+        publishingSameOperation = true;
+        await inventory.reservations.reserve(input);
+        publishingSameOperation = false;
+      } else {
+        await inventory.stock.receive({ operationId: "race-" + attempts, to: loosePosition("unrelated"),
+          amount: stockAmount("1", "piece"), occurredAtEpochMs: time1 });
+      }
+      return captured;
+    });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Reservation contention materialized the world."));
+    try {
+      if (completeAtLimit) {
+        const replayed = await inventory.reservations.reserve(input);
+        expect(replayed.replayed).toBe(true);
+        expect(replayed.reservation.status).toBe(InventoryReservationStatus.Active);
+        expect(replayed.receipt).toEqual((await storage.readOperation(input.operationId))?.receipt);
+      } else {
+        await expect(inventory.reservations.reserve(input))
+          .rejects.toThrow("Inventory reservation 'contended' could not freeze a current revision after 8 attempts.");
+        expect(await storage.readOperation(input.operationId)).toBeUndefined();
+        expect((await storage.readSegmentedReservationState({ reservationId: input.reservationId })).reservation).toBeUndefined();
+      }
+      expect(attempts).toBe(8);
+      expect(world).not.toHaveBeenCalled();
+    } finally {
+      pool.mockRestore();
+      world.mockRestore();
+    }
+    if (!completeAtLimit) {
+      const reserved = await inventory.reservations.reserve(input);
+      expect(reserved.replayed).toBe(false);
+      expect(reserved.reservation.status).toBe(InventoryReservationStatus.Active);
+    }
+  });
+
+  it("retains canonical publication after a stable native capability decline", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({ catalog: createTabletCatalog(), storage,
+      clock: { nowEpochMs: () => time2 }, deficitPolicy: InventoryDeficitPolicy.Record });
+    await inventory.stock.receive({ operationId: "stock", to: loosePosition("a"), amount: stockAmount("3", "piece"), occurredAtEpochMs: time0 });
+    const native: InventorySegmentedReservationStorageCapability = storage;
+    const publication = vi.spyOn(native, "commitSegmentedReservationOperation").mockResolvedValue(undefined);
+    const world = vi.spyOn(storage, "readWorld");
+    try {
+      const reserved = await inventory.reservations.reserve({ operationId: "reserve", reservationId: "claim", itemRevisionId: "item-a-v2",
+        selector: { itemId: "item-a", placementNodeIds: ["a"] }, requested: parseQuantity("1", "piece"), createdAtEpochMs: time1 });
+      expect(reserved.reservation.status).toBe(InventoryReservationStatus.Active);
+      expect(publication).toHaveBeenCalledTimes(1);
+      expect(world).toHaveBeenCalled();
+    } finally {
+      publication.mockRestore();
+      world.mockRestore();
+    }
+  });
+
+  it.each([false, true])("keeps signed deficit backing across owners within the binding subtree (canonical=%s)", async (canonical) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const catalog = createTabletCatalog();
+    const inventory = createInventoryOnce({ catalog, storage: canonical ? canonicalForwardingStorage(storage) : storage,
+      clock: { nowEpochMs: () => time3 }, deficitPolicy: InventoryDeficitPolicy.Record });
+    await inventory.stock.receiveMany({ operationId: "backing", occurredAtEpochMs: time0, lines: [
+      { to: loosePosition("a", { ownerId: "other" }), amount: stockAmount("2", "piece") },
+      { to: loosePosition("b"), amount: stockAmount("10", "piece") },
+    ] });
+    await inventory.stock.receive({ operationId: "eligible", to: loosePosition("a", { ownerId: "selected" }),
+      amount: stockAmount("3", "piece"), occurredAtEpochMs: time1 });
+    await inventory.stock.issue({ operationId: "selected-pool-debt", from: loosePosition("a", { ownerId: "debt" }),
+      amount: stockAmount("2", "piece"), occurredAtEpochMs: time1, reason: "Observed shortage." });
+    await inventory.stock.issue({ operationId: "other-pool-debt", from: loosePosition("b", { ownerId: "debt" }),
+      amount: stockAmount("7", "piece"), occurredAtEpochMs: time1, reason: "Observed shortage." });
+    await inventory.reservations.reserve({ operationId: "broad", reservationId: "broad", itemRevisionId: "item-a-v2",
+      selector: { itemId: "item-a" }, requested: parseQuantity("1", "piece"), createdAtEpochMs: time1 });
+    const selector = { itemId: "item-a", withinPlacementNodeIds: ["a"], ownerIds: ["selected"] };
+    await inventory.reservations.reserve({ operationId: "narrow", reservationId: "narrow", itemRevisionId: "item-a-v2",
+      selector, requested: parseQuantity("3", "piece"), createdAtEpochMs: time1 });
+    const world = canonical ? undefined : vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Signed binding materialized the world."));
+    try {
+      const bound = await inventory.reservations.allocateByPolicy({ operationId: "bind", reservationId: "narrow",
+        method: InventoryAllocationMethod.Fifo, occurredAtEpochMs: time2 });
+      expect(bound.reservation.allocations).toEqual([{
+        position: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "a", ownerId: "selected" },
+        quantity: parseQuantity("3", "piece"),
+      }]);
+      const amount = stockAmount("3", "piece");
+      // The shared binding owner also receives complete captured competition components directly.
+      const plan = planInventoryReservationBindingInPool({
+        catalog, selection: resolveAllocationItemAndSelector(catalog, selector, amount, "item-a-v2"),
+        amount, method: InventoryAllocationMethod.Fifo, atEpochMs: time3, reservationId: "narrow",
+        pool: storage.readSegmentedStockPool({ selector: { itemId: "item-a" }, itemRevisionId: "item-a-v2", reservationAtEpochMs: time3 }),
+      });
+      expect(plan.recordedDeficit).toEqual(parseQuantity("2", "piece"));
+      expect(plan.shortfall).toEqual(parseQuantity("0", "piece"));
+      expect(plan.lines.map(({ position }) => position)).toEqual(bound.reservation.allocations.map(({ position }) => position));
+      if (world !== undefined) expect(world).not.toHaveBeenCalled();
+    } finally {
+      world?.mockRestore();
+    }
   });
 
 });

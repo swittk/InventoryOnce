@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   InventoryAllocationMethod,
   InventoryDeficitPolicy,
@@ -12,10 +12,14 @@ import {
   packageAmount,
   parseQuantity,
   stockAmount,
+  type InventoryOnceCorrectInput,
+  type InventoryOnceHistoricalRepairInput,
+  type InventoryOnceReplacementPlan,
 } from "../src/index.js";
 import { projectInventoryEvents } from "../src/kernel.js";
-import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
+import { createInMemoryInventoryDurableStorage, InventoryDurableOperationState, InventoryStorageWriteStage } from "../src/storage-api.js";
 import {
+  canonicalForwardingStorage,
   clockAt,
   createTabletCatalog,
   loosePosition,
@@ -450,4 +454,256 @@ describe("append-only retained catalogue publication", () => {
       })
     ).rejects.toThrow("append-only definition history");
   });
+});
+
+it.each(["native-stale", "native-unconfigured", "canonical-stale"])("uses published catalogues for historical commands (%s)", async (route) => {
+  const initialCatalog = createTabletCatalog();
+  const backing = createInMemoryInventoryDurableStorage();
+  const storage = route === "canonical-stale" ? canonicalForwardingStorage(backing) : backing;
+  const original = createInventoryOnce({ catalog: initialCatalog, storage, clock: clockAt(time3) });
+  await original.catalog.publish({ operationId: "history-base", occurredAtEpochMs: time0 });
+  const item = defineScalarInventoryItem({ itemId: "late-history", revisionId: "late-history-v1", axisId: "pieces", unit: "piece" });
+  await original.catalog.extend({ operationId: "history-definition", occurredAtEpochMs: time0,
+    extension: { itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId } } });
+  const inventory = route === "native-unconfigured"
+    ? createInventoryOnce({ storage, clock: clockAt(time3) }) : original;
+  const position = { itemId: item.itemId, placementNodeId: "store" };
+  const received = await inventory.stock.receive({ operationId: "history-receipt", occurredAtEpochMs: time1,
+    to: position, amount: stockAmount("10", "piece") });
+  /** The replacement must use the definition published after facade creation. */
+  const correction: Parameters<typeof inventory.stock.correct>[0] = {
+    /** Stable identity retained by the exact correction receipt. */
+    operationId: "history-correction",
+    /** Human reason for the explicit historical correction. */
+    reason: "Correct the recorded receipt quantity.",
+    /** Approval time, separate from the replacement occurrence. */
+    occurredAtEpochMs: time3,
+    /** The physical receipt whose meaning is corrected. */
+    correctsEventId: received.event.eventId,
+    /** Rebuild the receipt with its corrected physical quantity. */
+    replaceWith: (plans) => plans.receive({ occurredAtEpochMs: time1, to: position, amount: stockAmount("8", "piece") }),
+  };
+  const beforeCorrection = await backing.readWorld();
+  expect(await inventory.stock.planCorrection(correction)).toMatchObject({ valid: true });
+  expect(await backing.readWorld()).toEqual(beforeCorrection);
+  const corrected = await inventory.stock.correct(correction);
+  expect((await inventory.read.positions({ itemId: item.itemId }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("8", "piece"));
+  /** A late receipt exercises the historical assertion builder and commit owner. */
+  const historical: Parameters<typeof inventory.stock.recordHistorical>[0] = {
+    /** Exact retry identity for the assertion envelope. */
+    operationId: "history-repair",
+    /** Human reason for the explicit historical correction. */
+    reason: "Record the previously omitted late receipt.",
+    /** Approval time for the late historical assertion. */
+    occurredAtEpochMs: time3,
+    /** The late fact is interpreted through its published item definition. */
+    assertions: [{
+      /** Stable identity of the embedded receipt. */
+      assertionId: "late-receipt",
+      /** Physical occurrence between the original receipt and approval. */
+      assert: (plans) => plans.receive({ occurredAtEpochMs: time2, to: position, amount: stockAmount("2", "piece") }),
+    }],
+  };
+  const beforeRepair = await backing.readWorld();
+  expect(await inventory.stock.planHistorical(historical)).toMatchObject({ valid: true });
+  expect(await backing.readWorld()).toEqual(beforeRepair);
+  const repaired = await inventory.stock.recordHistorical(historical);
+  expect((await inventory.read.positions({ itemId: item.itemId }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("10", "piece"));
+  const later = defineScalarInventoryItem({ itemId: "later-unrelated", revisionId: "later-unrelated-v1", axisId: "pieces", unit: "piece" });
+  await inventory.catalog.extend({ operationId: "history-later-definition", occurredAtEpochMs: time3,
+    extension: { itemRevisions: [later], activeItemRevisionIds: { [later.itemId]: later.revisionId } } });
+  const after = await backing.readWorld();
+  expect(await inventory.stock.correct(correction)).toEqual({ ...corrected, replayed: true });
+  expect(await inventory.stock.recordHistorical(historical)).toEqual({ ...repaired, replayed: true });
+  expect(await backing.readWorld()).toEqual(after);
+});
+
+
+it.each([false, true])("replays authored historical callbacks after activation and reopen (canonical=%s)", async (canonical) => {
+  const first = defineScalarInventoryItem({ itemId: "authored", revisionId: "authored-v1", axisId: "pieces", unit: "piece" });
+  const second = defineScalarInventoryItem({ itemId: first.itemId, revisionId: "authored-v2", axisId: "pieces", unit: "piece" });
+  const catalog = defineInventoryCatalog({ itemRevisions: [first, second], activeItemRevisionIds: { [first.itemId]: first.revisionId } });
+  const backing = createInMemoryInventoryDurableStorage();
+  const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+  const original = createInventoryOnce({ storage, catalog, clock: clockAt(time3) });
+  const position = { itemId: first.itemId, placementNodeId: "store" };
+  const received = await original.stock.receive({ operationId: "authored-seed", occurredAtEpochMs: time0,
+    to: position, amount: stockAmount("10", "piece") });
+  /** Keep the genuine selected opaque plan for exact reuse after later callback construction. */
+  const opaquePlans: InventoryOnceReplacementPlan[] = [];
+  const correction: InventoryOnceCorrectInput = {
+    operationId: "authored-correction", correctsEventId: received.event.eventId,
+    occurredAtEpochMs: time3, reason: "Correct the original receipt.",
+    /** Omitted item revision binds to v1 on this first publication. */
+    replaceWith: (plans) => {
+      const selected = plans.receive({ occurredAtEpochMs: time0, to: position, amount: stockAmount("8", "piece") });
+      opaquePlans.push(selected);
+      return selected;
+    },
+  };
+  const corrected = await original.stock.correct(correction);
+  expect(corrected.event.correctionReplacement?.stockEffects[0]?.position.itemRevisionId).toBe(first.revisionId);
+  /** Independently vary one authored dimension of the same historical bundle. */
+  interface HistoricalVariant {
+    /** Default-revision receipt quantity, including a semantically equal decimal spelling. */
+    readonly quantity?: string;
+    /** Explicit revision on the independent second receipt. */
+    readonly revisionId?: string;
+    /** Earlier output reference; both choices resolve to the same item/placement position. */
+    readonly referenceId?: string;
+    /** Output placement of the transfer sourced through inputOf. */
+    readonly destination?: string;
+  }
+  /** Exercise both reference directions with omitted v1 and explicitly pinned v2 definitions. */
+  function historical(variant: HistoricalVariant = {}): InventoryOnceHistoricalRepairInput {
+    return {
+      operationId: "authored-history", occurredAtEpochMs: time3, reason: "Record the omitted physical facts together.",
+      assertions: [
+        { assertionId: "authored-default", assert: (plans) => plans.receive({ occurredAtEpochMs: time1,
+          to: position, amount: stockAmount(variant.quantity ?? "2", "piece") }) },
+        { assertionId: "authored-explicit", assert: (plans) => plans.receive({ occurredAtEpochMs: time1 + 1,
+          to: position, itemRevisionId: variant.revisionId ?? second.revisionId, amount: stockAmount("3", "piece") }) },
+        { assertionId: "authored-consume-default", assert: (plans) => plans.issue({ occurredAtEpochMs: time2,
+          from: plans.outputOf("authored-default"), amount: stockAmount("1", "piece") }) },
+        { assertionId: "authored-transfer-input", assert: (plans) => plans.transfer({ occurredAtEpochMs: time2 + 1,
+          from: plans.inputOf("authored-consume-default"), toPlacementNodeId: variant.destination ?? "room", amount: stockAmount("1", "piece") }) },
+        { assertionId: "authored-consume-explicit", assert: (plans) => plans.issue({ occurredAtEpochMs: time2 + 2,
+          from: plans.outputOf(variant.referenceId ?? "authored-explicit"), itemRevisionId: second.revisionId, amount: stockAmount("1", "piece") }) },
+      ],
+    };
+  }
+  const command = historical();
+  const repaired = await original.stock.recordHistorical(command);
+  expect(repaired.event.historicalRepair?.assertions.map((assertion) =>
+    [assertion.assertionId, assertion.event.stockEffects.map((effect) => effect.position.itemRevisionId)]))
+    .toEqual([
+      ["authored-default", [first.revisionId]], ["authored-explicit", [second.revisionId]],
+      ["authored-consume-default", [first.revisionId]], ["authored-transfer-input", [first.revisionId, first.revisionId]],
+      ["authored-consume-explicit", [second.revisionId]],
+    ]);
+  await original.catalog.extend({ operationId: "authored-activate-v2", occurredAtEpochMs: time3,
+    extension: { activeItemRevisionIds: { [first.itemId]: second.revisionId } } });
+  const afterActivation = backing.readSegmentedStockHead();
+  const retainedCorrection = await backing.readOperation(correction.operationId);
+  const retainedHistory = await backing.readOperation(command.operationId);
+  /** Cover the stale original, reopened without configuration, and reopened with the stale active pointer. */
+  const replayers = [original, createInventoryOnce({ storage, clock: clockAt(time3) }),
+    createInventoryOnce({ storage, catalog, clock: clockAt(time3) })];
+  const readWorld = vi.spyOn(backing, "readWorld").mockRejectedValue(new Error("Authored callback replay consulted the current world."));
+  try {
+    for (const inventory of replayers) {
+      expect(await inventory.stock.correct(correction)).toEqual({ ...corrected, replayed: true });
+      expect(await inventory.stock.recordHistorical(command)).toEqual({ ...repaired, replayed: true });
+    }
+    const reopened = replayers[1]!;
+    expect(await reopened.stock.correct({ ...correction,
+      replaceWith: (plans) => plans.receive({ occurredAtEpochMs: time0, to: position, amount: stockAmount("+08", "piece") }) }))
+      .toEqual({ ...corrected, replayed: true });
+    expect(await reopened.stock.recordHistorical(historical({ quantity: "+02" })))
+      .toEqual({ ...repaired, replayed: true });
+    expect(await reopened.stock.correct({ ...correction,
+      replaceWith: (plans) => plans.receive({ occurredAtEpochMs: time0,
+        to: { ...position, qualifiedDimensions: [] }, amount: stockAmount("8", "piece") }) }))
+      .toEqual({ ...corrected, replayed: true });
+    const opaque = opaquePlans[0];
+    if (opaque === undefined) throw new Error("Missing original opaque replacement fixture.");
+    expect(await reopened.stock.correct({ ...correction,
+      /** An unused candidate must not replace the intent attached to the returned genuine plan. */
+      replaceWith: (plans) => {
+        plans.receive({ occurredAtEpochMs: time0, to: position, amount: stockAmount("99", "piece") });
+        return opaque;
+      } })).toEqual({ ...corrected, replayed: true });
+    await expect(reopened.stock.correct({ ...correction,
+      replaceWith: (plans) => plans.receive({ occurredAtEpochMs: time0, to: position, amount: stockAmount("9", "piece") }) }))
+      .rejects.toThrow("changed intent");
+    await expect(reopened.stock.correct({ ...correction,
+      replaceWith: (plans) => plans.receive({ occurredAtEpochMs: time0, to: position, itemRevisionId: second.revisionId, amount: stockAmount("8", "piece") }) }))
+      .rejects.toThrow("changed intent");
+    for (const variant of [
+      { quantity: "3" }, { revisionId: first.revisionId },
+      { referenceId: "authored-default" }, { destination: "other-room" },
+    ]) {
+      await expect(reopened.stock.recordHistorical(historical(variant))).rejects.toThrow("changed intent");
+      expect(backing.readSegmentedStockHead()).toEqual(afterActivation);
+      expect(await backing.readOperation(command.operationId)).toEqual(retainedHistory);
+    }
+    expect(backing.readSegmentedStockHead()).toEqual(afterActivation);
+    expect(await backing.readOperation(correction.operationId)).toEqual(retainedCorrection);
+    expect(readWorld).not.toHaveBeenCalled();
+  } finally { readWorld.mockRestore(); }
+  /** New identities still resolve omitted revisions through current published definitions. */
+  const fresh = createInventoryOnce({ storage, clock: clockAt(time3) });
+  const newCorrection = await fresh.stock.correct({ ...correction, operationId: "authored-new-correction" });
+  expect(newCorrection.event.correctionReplacement?.stockEffects[0]?.position.itemRevisionId).toBe(second.revisionId);
+  const newHistory = await fresh.stock.recordHistorical({ operationId: "authored-new-history", occurredAtEpochMs: time3,
+    reason: "Record another late receipt using current definitions.", assertions: [{ assertionId: "authored-new-default",
+      assert: (plans) => plans.receive({ occurredAtEpochMs: time2 + 3, to: position, amount: stockAmount("1", "piece") }) }] });
+  expect(newHistory.event.historicalRepair?.assertions[0]?.event.stockEffects[0]?.position.itemRevisionId).toBe(second.revisionId);
+});
+
+
+it.each([false, true])("resumes authored historical callbacks from frozen Applying plans (canonical=%s)", async (canonical) => {
+  const first = defineScalarInventoryItem({ itemId: "authored-applying", revisionId: "authored-applying-v1", axisId: "pieces", unit: "piece" });
+  const second = defineScalarInventoryItem({ itemId: first.itemId, revisionId: "authored-applying-v2", axisId: "pieces", unit: "piece" });
+  const catalog = defineInventoryCatalog({ itemRevisions: [first, second], activeItemRevisionIds: { [first.itemId]: first.revisionId } });
+  /** Arm only the next repair operation, leaving catalogue and physical setup uninterrupted. */
+  let armedOperation: string | undefined;
+  /** Each operation stops once after its complete plan is durably frozen. */
+  const interrupted = new Set<string>();
+  const backing = createInMemoryInventoryDurableStorage({ failpoint: (point) => {
+    if (point.operationId === armedOperation && !interrupted.has(point.operationId) &&
+        point.stage === InventoryStorageWriteStage.Begin && point.timing === "after") {
+      interrupted.add(point.operationId);
+      throw new Error("Interrupted authored callback publication.");
+    }
+  } });
+  const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+  const original = createInventoryOnce({ storage, catalog, clock: clockAt(time3) });
+  const position = { itemId: first.itemId, placementNodeId: "store" };
+  const received = await original.stock.receive({ operationId: "authored-applying-seed", occurredAtEpochMs: time0,
+    to: position, amount: stockAmount("10", "piece") });
+  await original.catalog.extend({ operationId: "authored-applying-activate", occurredAtEpochMs: time1,
+    extension: { activeItemRevisionIds: { [first.itemId]: second.revisionId } } });
+  const correction: InventoryOnceCorrectInput = {
+    operationId: "authored-applying-correction", correctsEventId: received.event.eventId,
+    occurredAtEpochMs: time3, reason: "Correct the retained receipt with the published revision.",
+    replaceWith: (plans) => plans.receive({ occurredAtEpochMs: time0, to: position, amount: stockAmount("8", "piece") }),
+  };
+  const historical: InventoryOnceHistoricalRepairInput = {
+    operationId: "authored-applying-history", occurredAtEpochMs: time3, reason: "Record a late receipt after activation.",
+    assertions: [{ assertionId: "authored-applying-late",
+      assert: (plans) => plans.receive({ occurredAtEpochMs: time2, to: position, amount: stockAmount("2", "piece") }) }],
+  };
+  for (const kind of ["correction", "history"] as const) {
+    const operationId = kind === "correction" ? correction.operationId : historical.operationId;
+    const before = backing.readSegmentedStockHead();
+    armedOperation = operationId;
+    await expect(kind === "correction" ? original.stock.correct(correction) : original.stock.recordHistorical(historical))
+      .rejects.toThrow("Interrupted authored callback publication.");
+    const applying = await backing.readOperation(operationId);
+    expect(applying?.state).toBe(InventoryDurableOperationState.Applying);
+    const frozenEvent = applying?.plan?.event ?? applying?.segmentedPlan?.event;
+    if (applying === undefined || frozenEvent === undefined) throw new Error("Missing frozen authored callback fixture.");
+    expect(backing.readSegmentedStockHead()).toEqual(before);
+    const reopened = createInventoryOnce({ storage, clock: clockAt(time3) });
+    const readWorld = vi.spyOn(backing, "readWorld").mockRejectedValue(new Error("Applying callback replay consulted the current world."));
+    try {
+      await expect(kind === "correction" ? reopened.stock.correct({ ...correction,
+        replaceWith: (plans) => plans.receive({ occurredAtEpochMs: time0, to: position, amount: stockAmount("9", "piece") }) })
+        : reopened.stock.recordHistorical({ ...historical, assertions: [{ assertionId: "authored-applying-late",
+          assert: (plans) => plans.receive({ occurredAtEpochMs: time2, to: position, amount: stockAmount("3", "piece") }) }] }))
+        .rejects.toThrow("changed intent");
+      expect(await backing.readOperation(operationId)).toEqual(applying);
+      expect(backing.readSegmentedStockHead()).toEqual(before);
+      const replay = kind === "correction" ? await reopened.stock.correct(correction) : await reopened.stock.recordHistorical(historical);
+      expect(replay).toEqual({ receipt: applying.receipt, event: frozenEvent, replayed: true });
+      expect((await backing.readOperation(operationId))?.state).toBe(InventoryDurableOperationState.Completed);
+      const completed = backing.readSegmentedStockHead();
+      expect(completed).toEqual({ ...before, worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1 });
+      expect(kind === "correction" ? await original.stock.correct(correction) : await original.stock.recordHistorical(historical))
+        .toEqual(replay);
+      expect(backing.readSegmentedStockHead()).toEqual(completed);
+      expect(readWorld).not.toHaveBeenCalled();
+    } finally { readWorld.mockRestore(); }
+  }
 });

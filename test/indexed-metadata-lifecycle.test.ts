@@ -1,14 +1,15 @@
+import { inventoryOutgoingGenealogyEventKey } from "../src/event-query.js";
 import { describe, expect, it, vi } from "vitest";
 import {
   createInventoryOnce, defineScalarInventoryItem, InventoryEventKind,
   InventoryTraceabilityNodeKind, InventoryTraceabilityRelationAction,
-  InventoryTraceabilityRelationKind, publishInventoryCatalogIfChanged,
+  InventoryTraceabilityRelationKind, publishInventoryCatalogIfChanged, stockAmount,
 } from "../src/index.js";
 import {
   createInMemoryInventoryDurableStorage, InventoryStorageWriteStage,
   repairInventoryDurableOperations, type InventoryDurableStorage,
 } from "../src/storage-api.js";
-import { canonicalForwardingStorage, clockAt, createTabletCatalog, time0, time1, time2, time3 } from "./test-fixtures.js";
+import { canonicalForwardingStorage, clockAt, createTabletCatalog, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 /** Publish the same metadata lifecycle through a real native or canonical adapter. */
 async function publishMetadataLifecycle(storage: InventoryDurableStorage) {
@@ -192,5 +193,127 @@ describe("indexed metadata lifecycle", () => {
       ...endpoints, kind: InventoryTraceabilityRelationKind.Association, createdByEventId: returned.event.eventId,
     }]);
     expect(Object.values(finalWorld.projection.events)).toHaveLength(4);
+  });
+
+  it.each([false, true])("rejects blank eventless catalogue identities without writes and retains exact no-op retries (canonical=%s)", async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+    const catalog = createTabletCatalog();
+    await publishInventoryCatalogIfChanged({ storage, catalog, clock: clockAt(), operationId: "identity-catalog", occurredAtEpochMs: time0 });
+    const inventory = createTestInventory(storage, catalog);
+    const before = backing.readSegmentedStockHead();
+    const beforeWorld = await backing.readWorld();
+    const declaration = { occurredAtEpochMs: time1, extension: { activeItemRevisionIds: { "item-a": "item-a-v2" } } };
+    await expect(inventory.catalog.extend({ ...declaration, operationId: " \t" })).rejects.toThrow("must not be empty");
+    expect(backing.readSegmentedStockHead()).toEqual(before);
+    expect(await backing.readWorld()).toEqual(beforeWorld);
+    expect(await backing.readOperation(" \t")).toBeUndefined();
+    const command = { ...declaration, operationId: "identity-no-op" };
+    const first = await inventory.catalog.extend(command);
+    expect(first).toMatchObject({ published: false, replayed: false });
+    expect(first.event).toBeUndefined();
+    expect(backing.readSegmentedStockHead()).toEqual({ ...before, worldRevision: before.worldRevision + 1 });
+    const published = backing.readSegmentedStockHead();
+    expect(await inventory.catalog.extend(command)).toEqual({ ...first, replayed: true });
+    await expect(inventory.catalog.extend({ ...command, metadata: { changed: true } })).rejects.toThrow("changed intent");
+    expect(backing.readSegmentedStockHead()).toEqual(published);
+  });
+
+  it("reads only item-qualified outgoing genealogy while unrelated endpoint history grows", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const catalog = createTabletCatalog();
+    await publishInventoryCatalogIfChanged({ storage, catalog, clock: clockAt(), operationId: "outgoing-catalog", occurredAtEpochMs: time0 });
+    const inventory = createTestInventory(storage, catalog);
+    const otherItem = defineScalarInventoryItem({ itemId: "item-b", revisionId: "item-b-v1", axisId: "pieces", unit: "piece" });
+    await inventory.catalog.extend({ operationId: "outgoing-other-item", occurredAtEpochMs: time0,
+      extension: { itemRevisions: [otherItem], activeItemRevisionIds: { "item-b": otherItem.revisionId } } });
+    /** Actual transformations retain the same lot spelling in two distinct item namespaces. */
+    const line = (lotId: string, itemId = "item-a") => ({
+      position: { itemId, lotId, placementNodeId: "store" },
+      itemRevisionId: itemId === "item-a" ? "item-a-v2" : "item-b-v1",
+      amount: stockAmount("1", "piece"),
+      traceabilityNode: { kind: InventoryTraceabilityNodeKind.Lot, itemId, id: lotId },
+    });
+    await inventory.stock.receiveMany({ operationId: "outgoing-stock", occurredAtEpochMs: time0,
+      lines: [line("A"), line("B"), line("X"), line("B", "item-b")].map(({ position, amount }) => ({ to: position, amount })) });
+    const relevant = await inventory.stock.transform({ operationId: "outgoing-b-to-c", occurredAtEpochMs: time1,
+      consume: [line("B")], produce: [line("C")] });
+    await inventory.stock.transform({ operationId: "outgoing-x-to-b", occurredAtEpochMs: time1,
+      consume: [line("X")], produce: [line("B")] });
+    await inventory.stock.transform({ operationId: "outgoing-other-b-to-c", occurredAtEpochMs: time1,
+      consume: [line("B", "item-b")], produce: [line("C", "item-b")] });
+    for (let index = 0; index < 4; index += 1) {
+      await inventory.traceability.associate({ operationId: "outgoing-association-" + index, occurredAtEpochMs: time1,
+        from: line("B").traceabilityNode, to: { kind: InventoryTraceabilityNodeKind.External, id: "certificate-" + index } });
+    }
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Outgoing genealogy read the complete world."));
+    /** Count retained records actually returned, independently of the resource key spelling. */
+    const loadedEventIds: string[] = [];
+    const query = storage.queryInventoryEventsByResourceKeys.bind(storage);
+    vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(async (input) => {
+      const page = await query(input);
+      for (const event of page.events) loadedEventIds.push(event.eventId);
+      return page;
+    });
+    const added = await inventory.stock.transform({ operationId: "outgoing-a-to-b", occurredAtEpochMs: time2,
+      consume: [line("A")], produce: [line("B")] });
+    expect(loadedEventIds).toEqual([relevant.event.eventId]);
+    loadedEventIds.length = 0;
+    const head = storage.readSegmentedStockHead();
+    await expect(inventory.stock.transform({ operationId: "outgoing-cycle", occurredAtEpochMs: time3,
+      consume: [line("C")], produce: [line("A")] })).rejects.toThrow(/cycl/i);
+    expect(loadedEventIds).toEqual([added.event.eventId, relevant.event.eventId]);
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+    expect(await storage.readOperation("outgoing-cycle")).toBeUndefined();
+    expect(world).not.toHaveBeenCalled();
+  });
+
+  it.each(["correction", "omission"])("retains outgoing genealogy historical fallback after %s", async (kind) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    /** One actual transformation supplies the retained genealogy and stock history. */
+    const line = (lotId: string) => ({
+      position: loosePosition("store", { lotId }), itemRevisionId: "item-a-v2", amount: stockAmount("1", "piece"),
+      traceabilityNode: { kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: lotId },
+    });
+    await inventory.stock.receive({ operationId: "genealogy-history-source", occurredAtEpochMs: time0,
+      to: line("A").position, amount: line("A").amount });
+    const original = kind === "correction"
+      ? await inventory.stock.transform({ operationId: "genealogy-history-root", occurredAtEpochMs: time1,
+        consume: [line("A")], produce: [line("B")] })
+      : await inventory.stock.recordHistorical({ operationId: "genealogy-history-root", occurredAtEpochMs: time2,
+        reason: "Retain the earlier transformation.", assertions: [{ assertionId: "genealogy-history-assertion",
+          assert: (plans) => plans.transform({ occurredAtEpochMs: time1, consume: [line("A")], produce: [line("B")] }) }] });
+    expect(Object.values((await storage.readWorld()).projection.traceability.relations)[0]?.createdByEventId).toBe(original.event.eventId);
+    const removed = kind === "correction"
+      ? await inventory.stock.correct({ operationId: "genealogy-history-remove", occurredAtEpochMs: time2,
+        correctsEventId: original.event.eventId, reason: "The transformation did not occur.", replaceWith: (plans) => plans.omit() })
+      : await inventory.stock.recordHistorical({ operationId: "genealogy-history-remove", occurredAtEpochMs: time2,
+        reason: "The transformation did not occur.", assertions: [], omittedAssertionIds: ["genealogy-history-assertion"] });
+    expect(removed.event.traceabilityChanges).toEqual([{
+      action: InventoryTraceabilityRelationAction.Invalidate, kind: InventoryTraceabilityRelationKind.Genealogy,
+      from: line("A").traceabilityNode, to: line("B").traceabilityNode,
+      invalidatesCreatedByEventId: original.event.eventId,
+    }]);
+    const history = await storage.queryInventoryEventsByResourceKeys({
+      resourceKeys: [inventoryOutgoingGenealogyEventKey(line("A").traceabilityNode)], limit: 10,
+    });
+    expect(history.events.map((event) => event.eventId)).toEqual([original.event.eventId, removed.event.eventId]);
+    expect(history.events[0]).toEqual(original.event);
+    await inventory.stock.receive({ operationId: "genealogy-history-new-source", occurredAtEpochMs: time2 + 1,
+      to: line("B").position, amount: line("B").amount });
+    const world = vi.spyOn(storage, "readWorld");
+    const result = await inventory.stock.transform({ operationId: "genealogy-history-reverse", occurredAtEpochMs: time3,
+      consume: [line("B")], produce: [line("A")] });
+    expect(world).toHaveBeenCalled();
+    expect(result.event.traceabilityChanges).toEqual([{
+      action: InventoryTraceabilityRelationAction.Add, kind: InventoryTraceabilityRelationKind.Genealogy,
+      from: line("B").traceabilityNode, to: line("A").traceabilityNode,
+    }]);
+    world.mockRestore();
+    expect(Object.values((await storage.readWorld()).projection.traceability.relations)).toEqual([{
+      kind: InventoryTraceabilityRelationKind.Genealogy, from: line("B").traceabilityNode, to: line("A").traceabilityNode,
+      createdByEventId: result.event.eventId,
+    }]);
   });
 });

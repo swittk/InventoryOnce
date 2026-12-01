@@ -427,7 +427,9 @@ describe("indexed physical count lifecycle", () => {
     [InventoryStorageWriteStage.PublishWorld, "after", true],
     [InventoryStorageWriteStage.CompactOperation, "before", true],
   ] as const)("repairs interruption at %s/%s without exposing partial count truth", async (stage, timing, published) => {
+    /** Keep receipt, count-start and observation setup outside the injected failure. */
     let armed = false;
+    /** Fail only once so generic repair and exact retry can complete normally. */
     let interrupted = false;
     const storage = createInMemoryInventoryDurableStorage({
       failpoint: (point) => {
@@ -443,6 +445,7 @@ describe("indexed physical count lifecycle", () => {
     const position = (await inventory.read.positions({ itemId: "item-a" }))[0]!.key;
     await inventory.counts.observe({ operationId: "observe", countId: "count", observedAtEpochMs: time1, observations: [{ position, measurements: observed("8") }] });
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Repair requested the complete world."));
+    const before = storage.readSegmentedStockHead();
     armed = true;
     const command = { operationId: "reconcile", countId: "count", completedAtEpochMs: time2 };
     await expect(inventory.counts.reconcile(command)).rejects.toThrow("Interrupted count.");
@@ -450,7 +453,12 @@ describe("indexed physical count lifecycle", () => {
     expect((await inventory.read.positions({ itemId: "item-a" }))[0]?.measurements.primary.quantity).toEqual(parseQuantity(published ? "8" : "10", "piece"));
     await repairInventoryDurableOperations({ storage });
     const reopened = createTestInventory(storage);
+    expect((await reopened.read.count("count"))?.status).toBe(InventoryCountStatus.Completed);
+    expect((await reopened.read.positions({ itemId: "item-a" }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("8", "piece"));
+    const repairedHead = storage.readSegmentedStockHead();
+    expect(repairedHead).toEqual({ ...before, worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1 });
     const repaired = await reopened.counts.reconcile(command);
+    expect(storage.readSegmentedStockHead()).toEqual(repairedHead);
     expect(repaired.replayed).toBe(true);
     expect(repaired.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("-2", "piece"));
     expect((await reopened.read.count("count"))?.status).toBe(InventoryCountStatus.Completed);
@@ -490,6 +498,105 @@ describe("indexed physical count lifecycle", () => {
     expect(result.count.metadata?.frozenCost).toEqual({ quantity: 2, total: 12, currency: "THB" });
     expect(storage.preparations).toBe(1);
     await expect(inventory.counts.replaceAbsolute({ ...command, metadata: { declaredTotal: 13 } })).rejects.toThrow("changed intent");
+    expect(world).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["signed discrepancy changes", "11", "2", time1, true],
+    ["a discrepancy appears", "10", "1", time1, true],
+    ["the discrepancy disappears", "11", "1", time1, true],
+    ["later movement preserves the discrepancy", "8", "1", time2, false],
+  ] as const)("binds retained derived metadata when %s", async (_scenario, quantity, lateQuantity, lateOccurredAtEpochMs, reject) => {
+    /** Lose one response after the first stage has durably retained its prepared metadata. */
+    let interrupted = false;
+    /** Derive application metadata from the core preflight without an adapter-specific discrepancy guard. */
+    class DerivedMetadataStorage extends InMemoryInventoryDurableStorage {
+      /** Preparation must happen once even when the lifecycle is resumed through another facade. */
+      preparations = 0;
+      /** Stop the caller before observation while preserving the real published count start. */
+      override async commitSegmentedCountOperation(input: CommitInventorySegmentedCountOperationInput): Promise<CommitInventoryCountOperationResult | undefined> {
+        const committed = await super.commitSegmentedCountOperation(input);
+        if (!interrupted && input.operationId === "derived-start" && committed !== undefined) {
+          interrupted = true;
+          throw new Error("Interrupted derived start.");
+        }
+        return committed;
+      }
+      /** Keep both event presence and its signed quantity observable in retained metadata. */
+      prepareSegmentedCountStart(input: PrepareInventorySegmentedCountStartInput) {
+        this.preparations += 1;
+        return {
+          /** Application facts prepared from the original discrepancy only. */
+          derivedDiscrepancy: {
+            /** Eventless and eventful preflights remain different observations. */
+            eventPresent: input.preflightEvent !== undefined,
+            /** Preserve the sign so equal-magnitude opposite effects are distinguishable. */
+            quantity: input.preflightEvent?.stockEffects[0]?.measurementsDelta.primary.quantity.amountMinor ?? 0,
+          },
+        };
+      }
+    }
+    const storage = new DerivedMetadataStorage();
+    const inventory = createTestInventory(storage);
+    await inventory.stock.receive({ operationId: "derived-receive", occurredAtEpochMs: time0, to: loosePosition("store"), amount: stockAmount("10", "piece") });
+    /** All count and recovery work must stay on the supported native route. */
+    const world = vi.spyOn(storage, "readWorld").mockImplementation(async () => { throw new Error("Derived count requested the complete world."); });
+    const command = {
+      /** Stable start identity whose prepared metadata is retained before interruption. */
+      operationId: "derived-start",
+      /** One count shared by the one-call and direct lifecycle entry points. */
+      countId: "derived-count",
+      /** Select the one physical bucket used by both receipts. */
+      selector: { itemId: "item-a", placementNodeIds: ["store"] },
+      /** Fixed observation whose discrepancy can change when an earlier fact arrives. */
+      observedMeasurements: observed(quantity),
+      /** The physical observation cut stays fixed across every retry. */
+      occurredAtEpochMs: time1,
+    };
+    await expect(inventory.counts.replaceAbsolute(command)).rejects.toThrow("Interrupted derived start.");
+    /** Capture the exact published start before any receipt can change its preflight discrepancy. */
+    const frozenMetadata = (await inventory.read.count(command.countId))?.metadata;
+    expect(frozenMetadata?.derivedDiscrepancy).toEqual({ eventPresent: quantity !== "10", quantity: Number(quantity) - 10 });
+    await inventory.stock.receive({ operationId: "derived-late-receive", occurredAtEpochMs: lateOccurredAtEpochMs, to: loosePosition("store"), amount: stockAmount(lateQuantity, "piece") });
+    /** Reopening must use the retained start instead of preparing metadata from the new head. */
+    const reopened = createTestInventory(storage);
+    const beforePositions = await reopened.read.positions({ itemId: "item-a" });
+    const directReconcile = {
+      /** Direct lifecycle completion must use the same discrepancy check as replaceAbsolute. */
+      operationId: "derived-direct-reconcile",
+      /** Resume the count whose metadata was already durably prepared. */
+      countId: command.countId,
+      /** A legitimate later completion time is not part of the discrepancy fingerprint. */
+      completedAtEpochMs: time3,
+    };
+    if (reject) {
+      await expect(reopened.counts.replaceAbsolute(command)).rejects.toThrow("discrepancy changed after start metadata was prepared");
+      const observedCount = await reopened.read.count(command.countId);
+      expect(observedCount?.status).toBe(InventoryCountStatus.Observed);
+      expect(observedCount?.metadata).toEqual(frozenMetadata);
+      expect(await reopened.read.positions({ itemId: "item-a" })).toEqual(beforePositions);
+      /** Only the observation is retained; neither completion path may publish the changed discrepancy. */
+      const beforeDirectReconcile = storage.readSegmentedStockHead();
+      await expect(reopened.counts.reconcile(directReconcile)).rejects.toThrow("discrepancy changed after start metadata was prepared");
+      expect(storage.readSegmentedStockHead()).toEqual(beforeDirectReconcile);
+      expect(await storage.readOperation(directReconcile.operationId)).toBeUndefined();
+      expect(await reopened.read.count(command.countId)).toEqual(observedCount);
+      expect(await reopened.read.positions({ itemId: "item-a" })).toEqual(beforePositions);
+    } else {
+      const position = beforePositions[0]?.key;
+      if (position === undefined) throw new Error("Expected the retained count position.");
+      await reopened.counts.observe({ operationId: "derived-direct-observe", countId: command.countId, observedAtEpochMs: time1, observations: [{ position, measurements: observed(quantity) }] });
+      const completed = await reopened.counts.reconcile(directReconcile);
+      expect(completed.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("-2", "piece"));
+      expect(completed.count.metadata).toEqual(frozenMetadata);
+      expect(completed.count.status).toBe(InventoryCountStatus.Completed);
+      expect((await reopened.read.positions({ itemId: "item-a" }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("9", "piece"));
+      /** Changed observation-through sequence and completion time still allow an exact semantic discrepancy. */
+      const completedHead = storage.readSegmentedStockHead();
+      expect(await reopened.counts.reconcile(directReconcile)).toEqual({ ...completed, replayed: true });
+      expect(storage.readSegmentedStockHead()).toEqual(completedHead);
+    }
+    expect(storage.preparations).toBe(1);
     expect(world).not.toHaveBeenCalled();
   });
 
