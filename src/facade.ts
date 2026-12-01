@@ -1,3 +1,5 @@
+import { inventoryStorageSupportsScopedFungibility, readInventoryScopedFungibilityContext, readInventoryScopedFungibilityPlan } from "./scoped-fungibility.js";
+import { planInventoryFungibilityRecordingAllocationInContext } from "./fungibility.js";
 import { commitInventoryReservationOperation, readInventoryScopedReservationFeasibility, readInventoryScopedGlobalAvailability } from "./scoped-reservations.js";
 import type { InventoryReservationStockContext } from "./reservation-stock.js";
 import { inventoryStorageSupportsSegmentedMetadata } from "./segmented-metadata.js";
@@ -3039,31 +3041,18 @@ class InventoryOnceFungibilityImplementation
   }
 
   /** Preview exact FIFO/FEFO member lines without writing inventory truth. */
-  async plan(
-    input: InventoryOncePlanFungibilityInput
-  ): Promise<InventoryFungibilityAllocationPlan> {
+  async plan(input: InventoryOncePlanFungibilityInput): Promise<InventoryFungibilityAllocationPlan> {
     const internals = requireInventoryOnceInternals(this.owner);
+    /** Freeze one authority cut before retrying a contended selected read. */
+    const request = { ...input, atEpochMs: input.atEpochMs ?? internals.clock.nowEpochMs() };
+    const scoped = await readInventoryScopedFungibilityPlan({
+      ...request, storage: internals.storage, deficitPolicy: internals.deficitPolicy,
+      ...(internals.configuredCatalog === undefined ? {} : { configuredCatalog: internals.configuredCatalog }),
+    });
+    if (scoped !== undefined) return scoped;
     const world = await internals.storage.readWorld();
-    return planInventoryFungibilityPreview({
+    return planInventoryFungibilityPreview({ ...request, world,
       catalog: inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
-      world,
-      fungibilityRevisionId: input.fungibilityRevisionId,
-      requested: input.requested,
-      method: input.method,
-      atEpochMs: input.atEpochMs ?? internals.clock.nowEpochMs(),
-      ...(input.reservationAtEpochMs === undefined
-        ? {}
-        : { reservationAtEpochMs: input.reservationAtEpochMs }),
-      ...(input.reservationEffect === undefined
-        ? {}
-        : { reservationEffect: input.reservationEffect }),
-      ...(input.scope === undefined ? {} : { scope: input.scope }),
-      ...(input.allowExpiredLots === undefined
-        ? {}
-        : { allowExpiredLots: input.allowExpiredLots }),
-      ...(input.allowAllocatedStock === undefined
-        ? {}
-        : { allowAllocatedStock: input.allowAllocatedStock }),
     }, internals.deficitPolicy);
   }
 
@@ -3952,52 +3941,41 @@ async function commitInventoryFungibilityMovement(
     input.allowAllocatedStock ?? false,
     toPlacementNodeId ?? null,
   ]);
-  const result = await commitInventoryOperation({
-    catalog: internals.catalog,
-    storage: internals.storage,
-    operationId: input.operationId,
-    intentFingerprint,
-    clock: internals.clock,
-    deficitPolicy: internals.deficitPolicy,
-    /** Freeze exact real member lines selected from the same world used by durable begin. */
-    plan: ({ world, recordedAtEpochMs }) => {
-      assertInventoryLifecycleTimeWasRecorded(
-        input.occurredAtEpochMs,
-        recordedAtEpochMs,
-        `${kind} fungibility movement`
-      );
-      /** Prefer the existing claim-preserving assignment when one is available. */
-      const planning: PlanInventoryFungibilityAllocationInput = {
-        catalog: internals.catalog,
-        world,
-        fungibilityRevisionId: input.fungibilityRevisionId,
-        requested: input.requested,
-        method: input.method,
-        atEpochMs: input.occurredAtEpochMs,
-        reservationAtEpochMs: recordedAtEpochMs,
-        reservationEffect,
-        scope,
-        ...(input.allowExpiredLots === undefined
-          ? {}
-          : { allowExpiredLots: input.allowExpiredLots }),
-        ...(input.allowAllocatedStock === undefined
-          ? {}
-          : { allowAllocatedStock: input.allowAllocatedStock }),
-      };
-      const allocation = planInventoryFungibilityRecordingAllocation(planning, internals.deficitPolicy);
+  /** Immutable authored planning fields reused by either accepted storage authority. */
+  const planning = {
+    fungibilityRevisionId: input.fungibilityRevisionId,
+    requested: input.requested,
+    method: input.method,
+    atEpochMs: input.occurredAtEpochMs,
+    reservationEffect,
+    scope,
+    ...(input.allowExpiredLots === undefined ? {} : { allowExpiredLots: input.allowExpiredLots }),
+    ...(input.allowAllocatedStock === undefined ? {} : { allowAllocatedStock: input.allowAllocatedStock }),
+  };
+  const storage = inventoryStorageSupportsScopedFungibility(internals.storage) ? internals.storage : undefined;
+  return commitInventoryScopedMovement({
+    internals, operationId: input.operationId, intentFingerprint,
+    catalogKeys: [{ kind: InventoryCatalogRecordKind.FungibilityRevision, id: input.fungibilityRevisionId }],
+    ...(storage === undefined ? {} : {
+      /** Capture the full selected physical and claim component under this same keyed head. */
+      planScoped: async (catalogContext: InventoryScopedCatalogContext, recordedAtEpochMs: number) => {
+        assertInventoryLifecycleTimeWasRecorded(input.occurredAtEpochMs, recordedAtEpochMs, `${kind} fungibility movement`);
+        const context = await readInventoryScopedFungibilityContext({ ...planning, storage, catalogContext, reservationAtEpochMs: recordedAtEpochMs });
+        const allocation = planInventoryFungibilityRecordingAllocationInContext({ ...planning, context,
+          catalog: catalogContext.catalog, reservationAtEpochMs: recordedAtEpochMs,
+        }, internals.deficitPolicy);
+        assertFungibilityAllocationComplete(allocation);
+        return createFungibilityMovementEvent(catalogContext.catalog, kind, input, allocation, toPlacementNodeId);
+      },
+    }),
+    /** Explicit canonical adapters use the same shared planner against the accepted published catalogue. */
+    planCanonical: async (world, recordedAtEpochMs, catalog) => {
+      assertInventoryLifecycleTimeWasRecorded(input.occurredAtEpochMs, recordedAtEpochMs, `${kind} fungibility movement`);
+      const allocation = planInventoryFungibilityRecordingAllocation({ ...planning, catalog, world, reservationAtEpochMs: recordedAtEpochMs }, internals.deficitPolicy);
       assertFungibilityAllocationComplete(allocation);
-      return {
-        event: createFungibilityMovementEvent(
-          internals.catalog,
-          kind,
-          input,
-          allocation,
-          toPlacementNodeId
-        ),
-      };
+      return createFungibilityMovementEvent(catalog, kind, input, allocation, toPlacementNodeId);
     },
   });
-  return createInventoryOnceEventResult(result);
 }
 
 /** Return the exact claim-feasibility effect for one validated movement kind. */
