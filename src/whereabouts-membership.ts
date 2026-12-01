@@ -18,27 +18,46 @@ export function inventoryEventWhereaboutsItemMembership(
   event: InventoryEventDraft,
   correctedRoot?: InventoryEventDraft
 ): ReadonlyMap<string, ReadonlySet<string>> {
+  return inventoryEventWhereaboutsPositionMembership(event, "itemId", correctedRoot);
+}
+
+/** Last-placement/cohort pairs from the same retained position evidence as item membership. */
+export function inventoryEventWhereaboutsLastPlacementMembership(
+  event: InventoryEventDraft,
+  correctedRoot?: InventoryEventDraft
+): ReadonlyMap<string, ReadonlySet<string>> {
+  return inventoryEventWhereaboutsPositionMembership(event, "lastPlacementNodeId", correctedRoot);
+}
+
+/** Share retained assertion/root traversal for the exact position identity used by cohort discovery. */
+function inventoryEventWhereaboutsPositionMembership(
+  event: InventoryEventDraft,
+  field: "itemId" | "lastPlacementNodeId",
+  correctedRoot?: InventoryEventDraft
+): ReadonlyMap<string, ReadonlySet<string>> {
   const result = new Map<string, Set<string>>();
-  addDirectInventoryWhereaboutsItems(result, event);
+  addDirectInventoryWhereaboutsPositionMembership(result, event, field);
   for (const assertion of event.historicalRepair?.assertions ?? []) {
-    addDirectInventoryWhereaboutsItems(result, assertion.event);
+    addDirectInventoryWhereaboutsPositionMembership(result, assertion.event, field);
   }
-  if (correctedRoot !== undefined) addDirectInventoryWhereaboutsItems(result, correctedRoot);
+  if (correctedRoot !== undefined) addDirectInventoryWhereaboutsPositionMembership(result, correctedRoot, field);
   return result;
 }
 
-/** Add the same direct position evidence used by lifecycle membership and item filtering. */
-function addDirectInventoryWhereaboutsItems(
+/** Add exact cohort/identity pairs without coupling unrelated positions in a wide event. */
+function addDirectInventoryWhereaboutsPositionMembership(
   result: Map<string, Set<string>>,
-  event: InventoryEventDraft
+  event: InventoryEventDraft,
+  field: "itemId" | "lastPlacementNodeId"
 ): void {
-  /** A complete cohort identity belongs only to the item named by this exact position. */
+  /** The queried identity belongs only to the cohort named by this exact position. */
   const addPosition = (position: InventoryStockPositionKey): void => {
     const whereaboutsId = position.whereaboutsId;
-    if (whereaboutsId === undefined) return;
-    let items = result.get(whereaboutsId);
-    if (items === undefined) result.set(whereaboutsId, items = new Set());
-    items.add(position.itemId);
+    const identity = position[field];
+    if (whereaboutsId === undefined || identity === undefined) return;
+    let identities = result.get(whereaboutsId);
+    if (identities === undefined) result.set(whereaboutsId, identities = new Set());
+    identities.add(identity);
   };
   for (const effect of event.stockEffects) addPosition(effect.position);
   for (const transfer of event.positiveLayerProvenanceTransfers ?? []) {

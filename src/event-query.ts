@@ -1,4 +1,4 @@
-import { inventoryEventWhereaboutsItemMembership } from "./whereabouts-membership.js";
+import { inventoryEventWhereaboutsItemMembership, inventoryEventWhereaboutsLastPlacementMembership } from "./whereabouts-membership.js";
 import { inventoryIntentFingerprint } from "./canonical.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import {
@@ -469,6 +469,11 @@ export function inventoryWhereaboutsItemEventKey(itemId: string): string {
   return "whereabouts-item:" + itemId;
 }
 
+/** Generic journal posting for whereabouts evidence with one exact last-known placement. */
+export function inventoryWhereaboutsLastPlacementEventKey(nodeId: string): string {
+  return "whereabouts-last-placement:" + nodeId;
+}
+
 /** Exact stable resource keys touched by an event or embedded historical assertions. */
 export function inventoryEventResourceKeys(
   event: InventoryEventDraft
@@ -477,6 +482,9 @@ export function inventoryEventResourceKeys(
   // Cohort discovery excludes ordinary item stock history and unrelated cohorts in a wide event.
   for (const itemIds of inventoryEventWhereaboutsItemMembership(event).values()) {
     for (const itemId of itemIds) keys.add(inventoryWhereaboutsItemEventKey(itemId));
+  }
+  for (const nodeIds of inventoryEventWhereaboutsLastPlacementMembership(event).values()) {
+    for (const nodeId of nodeIds) keys.add(inventoryWhereaboutsLastPlacementEventKey(nodeId));
   }
   for (const assertion of event.historicalRepair?.assertions ?? []) {
     keys.add(inventoryAssertionEventKey(assertion.assertionId));

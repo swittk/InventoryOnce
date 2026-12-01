@@ -6,7 +6,7 @@ InventoryOnce is intended for very large retained ledgers and warehouses. Histor
 
 1. Current `positions`, `summary`, `availability`, placement, reservation, and ordinary movement paths never replay historical repair.
 2. Normal operation cost must not grow with the number of unrelated historical repairs or unrelated retained events.
-3. Exact whereabouts-cohort and item-filtered whereabouts reads visit their selected cohorts, current positions and relevant retained lifecycle facts; item history does not scan unrelated stock history for that item.
+3. Exact cohort, item-filtered and current last-placement whereabouts reads visit their selected cohorts, current positions and relevant retained lifecycle facts; discovery excludes unrelated ordinary stock history.
 4. Indexed event queries scale with matching index rows plus page size. A deliberately broad unfiltered history query may scan its requested durable sequence range.
 5. Correction/historical-repair planning loads a transitive **resource dependency component**, not the complete ledger, when the adapter exposes the optional event-query capability.
 6. A state-dependent plan is fenced by exact published world revision and event-journal head before adapter-native publication.
@@ -19,7 +19,7 @@ Indexes are projections, never independent physical truth. The reference impleme
 - current position IDs by item, item revision, direct placement, and whereabouts cohort;
 - positive serialized position and FIFO-layer provenance;
 - placement parent/children and embodiment bindings;
-- event sequence by whereabouts cohort and item-to-cohort membership;
+- event sequence by whereabouts cohort, item-to-cohort and last-placement-to-cohort membership;
 - current reservation, open-count and unfinished-transfer membership by exact item revision;
 - event sequence by public query resource, embedded assertion kind, and correction root; and
 - narrow dependency keys for serials, fungible item-revision/location pools, lots, transfers, topology, traceability, assertion IDs, and root events.
@@ -180,6 +180,6 @@ Standalone lot definitions, placement-node definitions, traceability association
 
 ## Indexed whereabouts reads
 
-Current `read.whereabouts` queries filtered by item discover candidate cohorts from indexed detached/missing positions, applying current state and time filters before loading lifecycle facts. Item-filtered `read.whereaboutsHistory` discovers retained cohorts through the shared item-to-cohort event resource posting, including resolved and invalidated histories. Exact cohort reads use the same reducer and filters. Corrections and omissions retain inherited resource memberships, so discovering one item's lifecycle does not scan every stock event for that item or expand into unrelated cohort histories merely because they share a wide event.
+Current `read.whereabouts` queries filtered by item discover candidate cohorts from indexed detached/missing positions. Cross-item `lastPlacementNodeIds` queries discover cohorts through dedicated retained whereabouts membership postings, then query exact item/cohort current rows. Both routes apply the existing current state, time and identity filters before hydrating complete lifecycle facts. Supplied cohort, item and last-placement filters intersect; last-placement remains a current-read filter. Item-filtered `read.whereaboutsHistory` discovers retained cohorts through the shared item-to-cohort event resource posting, including resolved and invalidated histories. Exact cohort reads use the same reducer and filters. Corrections and omissions retain inherited resource memberships, so discovering one item's lifecycle does not scan every stock event for that item or expand into unrelated cohort histories merely because they share a wide event.
 
 The selected positions and retained event pages must share one published head. Three failed capture attempts report contention instead of switching to a complete-world read. Unfiltered whereabouts reports remain global, and adapters without the required native capabilities retain canonical coordination.
