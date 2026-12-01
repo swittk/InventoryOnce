@@ -101,7 +101,7 @@ export interface CommitInventoryCatalogOperationInput {
 /** Publish/rebase the original declaration using exact keyed records and the existing frozen repair owner. */
 export async function commitInventoryCatalogOperation(input: CommitInventoryCatalogOperationInput): Promise<InventoryCatalogPublicationResult> {
   const { storage, header, intentFingerprint, declaration, allowUnchanged, maxRevisionRetries = 8 } = input;
-  if (header.operationId.trim().length === 0 || intentFingerprint.length === 0) throw new Error("Inventory operation identity and intent must not be empty.");
+  if (header.operationId.length === 0 || intentFingerprint.length === 0) throw new Error("Inventory operation identity and intent must not be empty.");
   if (!Number.isSafeInteger(maxRevisionRetries) || maxRevisionRetries <= 0) throw new Error("Catalogue extension maxRevisionRetries must be positive.");
   assertInventoryEpochMilliseconds(header.occurredAtEpochMs, "inventory catalogue occurrence time");
   /** Retained intent resolves before any keyed read, complete materialization, clock or rebase. */

@@ -195,19 +195,14 @@ describe("indexed metadata lifecycle", () => {
     expect(Object.values(finalWorld.projection.events)).toHaveLength(4);
   });
 
-  it.each([false, true])("rejects blank eventless catalogue identities without writes and retains exact no-op retries (canonical=%s)", async (canonical) => {
+  it.each([false, true])("retains eventless catalogue publication, exact retries and changed-intent rejection (canonical=%s)", async (canonical) => {
     const backing = createInMemoryInventoryDurableStorage();
     const storage = canonical ? canonicalForwardingStorage(backing) : backing;
     const catalog = createTabletCatalog();
     await publishInventoryCatalogIfChanged({ storage, catalog, clock: clockAt(), operationId: "identity-catalog", occurredAtEpochMs: time0 });
     const inventory = createTestInventory(storage, catalog);
     const before = backing.readSegmentedStockHead();
-    const beforeWorld = await backing.readWorld();
     const declaration = { occurredAtEpochMs: time1, extension: { activeItemRevisionIds: { "item-a": "item-a-v2" } } };
-    await expect(inventory.catalog.extend({ ...declaration, operationId: " \t" })).rejects.toThrow("must not be empty");
-    expect(backing.readSegmentedStockHead()).toEqual(before);
-    expect(await backing.readWorld()).toEqual(beforeWorld);
-    expect(await backing.readOperation(" \t")).toBeUndefined();
     const command = { ...declaration, operationId: "identity-no-op" };
     const first = await inventory.catalog.extend(command);
     expect(first).toMatchObject({ published: false, replayed: false });

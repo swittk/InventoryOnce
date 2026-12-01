@@ -4,7 +4,7 @@
     "callAndConstructSignatures": 728,
     "classMethods": 134,
     "compilerCallGraphCallables": 6654,
-    "compilerCallGraphEdges": 20271,
+    "compilerCallGraphEdges": 20269,
     "compilerCallGraphTestRoots": 81,
     "compilerCallGraphUnresolvedApis": 0,
     "compilerCallGraphWitnessedApis": 728,
@@ -46430,10 +46430,10 @@
               "column": 98,
               "file": "test/indexed-metadata-lifecycle.test.ts",
               "hasBody": true,
-              "id": "test/indexed-metadata-lifecycle.test.ts:19573:<anonymous@271>",
+              "id": "test/indexed-metadata-lifecycle.test.ts:19207:<anonymous@266>",
               "kind": "ArrowFunction",
-              "line": 271,
-              "name": "<anonymous@271>",
+              "line": 266,
+              "name": "<anonymous@266>",
               "reason": "external-callback-dispatch"
             },
             {

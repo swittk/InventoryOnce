@@ -1,7 +1,7 @@
 {
   "counts": {
     "callables": 6654,
-    "edges": 20271,
+    "edges": 20269,
     "publicEntries": 728,
     "publicEntriesWithTargets": 728,
     "publicEntriesWithWitnesses": 728,
@@ -21523,10 +21523,10 @@
                 "column": 98,
                 "file": "test/indexed-metadata-lifecycle.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-metadata-lifecycle.test.ts:19573:<anonymous@271>",
+                "id": "test/indexed-metadata-lifecycle.test.ts:19207:<anonymous@266>",
                 "kind": "ArrowFunction",
-                "line": 271,
-                "name": "<anonymous@271>",
+                "line": 266,
+                "name": "<anonymous@266>",
                 "reason": "external-callback-dispatch"
               },
               {

@@ -2934,3 +2934,7 @@ Review tests now inspect repaired catalogue, count and transfer state before ret
 The candidate retains version 0.1.2 and the existing supported-domain boundaries. Full qualification, installed package identity, application integration and completed substantive review must bind to the final immutable candidate; earlier focused results and previous package receipts are not substitutes.
 
 Pre-freeze qualification passed source and test type checks and all 318 cases in the complete catalogue-publication and historical-repair files. The documentation guard initially identified three inline field comments; placing those comments as attached JSDoc preserved identical parsed TypeScript syntax excluding comments, and both documentation checks then passed. The final immutable-source full gate remains a separate required qualification.
+
+### Catalogue identity contract scope
+
+Removed the newly added whitespace normalization check for operation identity. Catalogue commands retain the existing competent-caller contract and identity semantics. The paired native and canonical tests continue to verify valid eventless publication, exact retained retry and changed-intent rejection; unsupported blank-identity misuse assertions were removed. No storage protocol, publication, replay or catalogue-read behavior was changed for conforming commands.
