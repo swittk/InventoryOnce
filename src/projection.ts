@@ -1,4 +1,5 @@
 import {
+  assertInventoryExplicitPlacementChanges,
   assertInventoryPlacementDefinitionsAcceptContents,
   planInventoryPlacementNodeDefinitions,
   reconcileInventoryPlacementEmbodiments,
@@ -1032,20 +1033,11 @@ function applyInventoryCommittedEventInternal(
   const placementChanges = countScope === undefined
     ? eventPlacementChanges
     : filterScopedPlacementChanges(normalizedEvent.eventId, eventPlacementChanges, countScope);
-  for (const change of placementChanges) {
-    const projected = inventorySparseRecordValue(placementNodes, change.nodeId);
-    if (
-      projected?.retiredByEventId === undefined &&
-      projected?.definition.embodiedBy !== undefined
-    ) {
-      throw new Error(
-        `Embodied placement node '${change.nodeId}' must move through its unique stock instance.`
-      );
-    }
-    if (projected?.retiredByEventId !== undefined) {
-      throw new Error(`Retired placement node '${change.nodeId}' cannot move.`);
-    }
-  }
+  assertInventoryExplicitPlacementChanges({
+    changes: placementChanges,
+    /** Read the event-final metadata already resolved by the shared node owner. */
+    node: (nodeId) => inventorySparseRecordValue(placementNodes, nodeId),
+  });
   /** Resolve destination policy from the event-final projected node metadata. */
   const acceptsPlacement = (nodeId: string): boolean => {
     const projected = inventorySparseRecordValue(placementNodes, nodeId);

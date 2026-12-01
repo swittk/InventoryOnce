@@ -442,3 +442,24 @@ function inventoryPlacementNodeDefinitionFingerprint(
     inventoryMetadataFingerprint(definition.metadata),
   ]);
 }
+
+/** Explicit topology changes and the metadata governing their physical ownership. */
+export interface AssertInventoryExplicitPlacementChangesInput {
+  /** Complete requested placement edges before embodiment-derived movement. */
+  readonly changes: readonly InventoryPlacementChange[];
+  /** Event-final metadata for each selected node. */
+  readonly node: (nodeId: string) => InventoryProjectedPlacementNodeDefinition | undefined;
+}
+
+/** Preserve the same live embodiment and retirement rules for explicit canonical and native moves. */
+export function assertInventoryExplicitPlacementChanges(input: AssertInventoryExplicitPlacementChangesInput): void {
+  for (const change of input.changes) {
+    const projected = input.node(change.nodeId);
+    if (projected?.retiredByEventId === undefined && projected?.definition.embodiedBy !== undefined) {
+      throw new Error(`Embodied placement node '${change.nodeId}' must move through its unique stock instance.`);
+    }
+    if (projected?.retiredByEventId !== undefined) {
+      throw new Error(`Retired placement node '${change.nodeId}' cannot move.`);
+    }
+  }
+}
