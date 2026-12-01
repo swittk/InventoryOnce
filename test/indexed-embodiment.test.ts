@@ -1,0 +1,424 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  InventoryCountStatus,
+  InventoryDeficitPolicy,
+  InventoryEventKind,
+  InventoryTransferStatus,
+  defineScalarInventoryItem,
+  extendInventoryCatalog,
+  stockAmount,
+} from "../src/index.js";
+import { inventorySerialIdentity, inventoryEventIntentFingerprint, createInventoryPlacementNodeMetadataEvent, createInventoryTransferPrepareEvent, createInventoryTransferDispatchEvent, createInventoryTransferReceiveEvent, createInventoryTransferReleaseEvent } from "../src/kernel.js";
+import type { InventoryEventDraft } from "../src/events.js";
+import { createInMemoryInventoryDurableStorage, type InMemoryInventoryDurableStorage, InventoryStorageWriteStage, repairInventoryDurableOperations } from "../src/storage-api.js";
+import { createTabletCatalog, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
+
+describe("indexed embodied resource lifecycle", () => {
+  it("declares, moves and retires empty carriers without losing their retained metadata or reserved binding", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    /** Both ordinary terminal verbs share the same retained embodiment lifecycle. */
+    const carriers = [
+      { serialId: "ISSUE-CARRIER", nodeId: "ISSUE-NODE", disposition: "issue" },
+      { serialId: "SCRAP-CARRIER", nodeId: "SCRAP-NODE", disposition: "scrap" },
+    ] as const;
+    await inventory.stock.receiveMany({
+      operationId: "receive-carriers", occurredAtEpochMs: time0,
+      lines: carriers.map(
+        /** Supply each declared node with one actual live serialized resource. */
+        ({ serialId }) => ({ to: loosePosition("store", { serialId }), amount: stockAmount("1", "piece") }),
+      ),
+    });
+    /** Metadata ownership remains with the original ordinary definition after movement and retirement. */
+    const definitionEventByNode = new Map<string, string>();
+    /** Each terminal stock event retires its corresponding empty node. */
+    const retirementEventByNode = new Map<string, string>();
+    const worldRead = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Embodiment lifecycle requested the whole world."));
+    try {
+      for (const { serialId, nodeId, disposition } of carriers) {
+        const metadata = { assetTag: serialId };
+        const declaration = {
+          operationId: "define-" + nodeId, occurredAtEpochMs: time1, nodeId,
+          placementNode: { category: "cart", acceptsPlacement: true, metadata, embodiedBy: { itemId: "item-a", serialId } },
+        };
+        const defined = await inventory.placement.define(declaration);
+        definitionEventByNode.set(nodeId, defined.event.eventId);
+        expect(await inventory.placement.define(declaration)).toEqual({ ...defined, replayed: true });
+        expect(await inventory.read.placementNode(nodeId)).toMatchObject({
+          definition: { nodeId, category: "cart", acceptsPlacement: true, metadata, embodiedBy: { itemId: "item-a", serialId } },
+          rootEventId: defined.event.eventId, assertedByEventId: defined.event.eventId,
+        });
+        expect(await inventory.read.placementAncestry(nodeId)).toEqual([nodeId, "store"]);
+        const movement = {
+          operationId: "move-" + nodeId, occurredAtEpochMs: time2, nodeId, into: "room", expectedParent: "store",
+        };
+        const moved = await inventory.placement.move(movement);
+        expect(await inventory.placement.move(movement)).toEqual({ ...moved, replayed: true });
+        expect(await inventory.read.placementAncestry(nodeId)).toEqual([nodeId, "room"]);
+        expect((await inventory.read.positions({ itemId: "item-a", serialIds: [serialId] }))[0]?.key.placementNodeId).toBe("room");
+        const terminal = {
+          operationId: "retire-" + nodeId, occurredAtEpochMs: time3,
+          from: loosePosition("room", { serialId }), amount: stockAmount("1", "piece"), reason: "Retire an empty carrier.",
+        };
+        const retired = disposition === "issue"
+          ? await inventory.stock.issue(terminal)
+          : await inventory.stock.scrap(terminal);
+        retirementEventByNode.set(nodeId, retired.event.eventId);
+        const retainedHead = await storage.readSegmentedStockHead();
+        const replay = disposition === "issue"
+          ? await inventory.stock.issue(terminal)
+          : await inventory.stock.scrap(terminal);
+        expect(replay).toEqual({ ...retired, replayed: true });
+        expect(await storage.readSegmentedStockHead()).toEqual(retainedHead);
+        expect(await inventory.read.positions({ itemId: "item-a", serialIds: [serialId] })).toEqual([]);
+        expect(await inventory.read.placementAncestry(nodeId)).toEqual([nodeId]);
+      }
+      expect(worldRead).not.toHaveBeenCalled();
+    } finally {
+      worldRead.mockRestore();
+    }
+    // Materialize final truth only after the native-operation trap has been restored.
+    const world = await storage.readWorld();
+    for (const { serialId, nodeId } of carriers) {
+      const identity = inventorySerialIdentity("item-a", serialId);
+      expect(world.projection.placementNodes[nodeId]).toMatchObject({
+        definition: { nodeId, category: "cart", acceptsPlacement: true, metadata: { assetTag: serialId }, embodiedBy: { itemId: "item-a", serialId } },
+        rootEventId: definitionEventByNode.get(nodeId), assertedByEventId: definitionEventByNode.get(nodeId),
+        retiredByEventId: retirementEventByNode.get(nodeId),
+      });
+      expect(world.projection.placementNodeIdByEmbodiedSerialIdentity[identity]).toBe(nodeId);
+      expect(world.projection.positivePositionIdBySerialIdentity[identity]).toBeUndefined();
+      expect(world.projection.placement.relationByNodeId[nodeId]).toBeUndefined();
+    }
+  });
+
+  it("rejects occupied count depletion atomically, then retires the empty carriers with one completed count", async () => {
+    /** Reuse the heterogeneous lifetime fixture so signed payload is distinct from carrier stock. */
+    const payload = defineScalarInventoryItem({ itemId: "item-b", revisionId: "item-b-v1", unit: "piece", axisId: "pieces" });
+    const catalog = extendInventoryCatalog({
+      catalog: createTabletCatalog(), itemRevisions: [payload], activeItemRevisionIds: { "item-b": payload.revisionId },
+    });
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage, catalog, undefined, InventoryDeficitPolicy.Record);
+    /** The empty carrier sorts before the occupied carrier in the same discrepancy event. */
+    const serialIds = ["A-EMPTY", "Z-BLOCKED"];
+    await inventory.stock.receiveMany({
+      operationId: "receive-counted-carriers", occurredAtEpochMs: time0,
+      lines: serialIds.map(
+        /** Each count target starts as one real serialized resource. */
+        (serialId) => ({ to: loosePosition("store", { serialId }), amount: stockAmount("1", "piece") }),
+      ),
+    });
+    for (const serialId of serialIds) {
+      await inventory.placement.define({
+        operationId: "define-" + serialId, occurredAtEpochMs: time0 + 1, nodeId: serialId + "-NODE",
+        placementNode: { category: "cart", acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId } },
+      });
+    }
+    await inventory.placement.move({ operationId: "place-child", occurredAtEpochMs: time0 + 2, nodeId: "CHILD", into: "Z-BLOCKED-NODE" });
+    const countId = "empty-carrier-count";
+    await inventory.counts.start({
+      operationId: "start-count", countId, startedAtEpochMs: time1,
+      selector: { itemId: "item-a", itemRevisionIds: ["item-a-v2"], serialIds },
+    });
+    await inventory.counts.observe({ operationId: "observe-count", countId, observedAtEpochMs: time1 + 1, observations: [] });
+    const completion = { operationId: "complete-count", countId, completedAtEpochMs: time3 };
+    const beforeChildRejection = await storage.readWorld();
+    const childTrap = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Occupied count requested the whole world."));
+    try {
+      await expect(inventory.counts.reconcile(completion)).rejects.toThrow("must be empty");
+      expect(childTrap).not.toHaveBeenCalled();
+    } finally {
+      childTrap.mockRestore();
+    }
+    expect(await storage.readWorld()).toEqual(beforeChildRejection);
+    expect(await storage.readOperation(completion.operationId)).toBeUndefined();
+    expect((await inventory.read.count(countId))?.status).toBe(InventoryCountStatus.Observed);
+    expect((await inventory.read.placementNode("A-EMPTY-NODE"))?.retiredByEventId).toBeUndefined();
+
+    await inventory.placement.unplace({ operationId: "remove-child", occurredAtEpochMs: time2, nodeId: "CHILD", expectedParent: "Z-BLOCKED-NODE" });
+    // The first rejection proved child occupancy alone; now exercise signed direct stock independently.
+    await inventory.stock.issue({
+      operationId: "record-signed-payload", occurredAtEpochMs: time2,
+      from: { itemId: "item-b", placementNodeId: "Z-BLOCKED-NODE" }, amount: stockAmount("3", "piece"),
+    });
+    const beforeSignedRejection = await storage.readWorld();
+    const signedTrap = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Signed-content count requested the whole world."));
+    try {
+      await expect(inventory.counts.reconcile(completion)).rejects.toThrow("must be empty");
+      expect(signedTrap).not.toHaveBeenCalled();
+    } finally {
+      signedTrap.mockRestore();
+    }
+    expect(await storage.readWorld()).toEqual(beforeSignedRejection);
+    expect(await storage.readOperation(completion.operationId)).toBeUndefined();
+    expect((await inventory.read.positions({ itemId: "item-b", placementNodeIds: ["Z-BLOCKED-NODE"] }))[0]?.measurements.primary.quantity.amountMinor).toBe(-3);
+
+    await inventory.stock.receive({
+      operationId: "settle-signed-payload", occurredAtEpochMs: time2 + 1,
+      to: { itemId: "item-b", placementNodeId: "Z-BLOCKED-NODE" }, amount: stockAmount("3", "piece"),
+    });
+    const beforeCompletion = await storage.readSegmentedStockHead();
+    const completeTrap = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Empty-carrier count requested the whole world."));
+    /** One successful reconciliation owns both stock depletions and both retirement facts. */
+    let retirementEventId: string | undefined;
+    try {
+      const result = await inventory.counts.reconcile(completion);
+      expect(result.count.status).toBe(InventoryCountStatus.Completed);
+      expect(result.event?.kind).toBe(InventoryEventKind.CountAdjustment);
+      expect(result.event?.stockEffects).toHaveLength(2);
+      for (const effect of result.event?.stockEffects ?? []) {
+        expect(effect.measurementsDelta.primary.quantity).toMatchObject({ amountMinor: -1, unit: "piece" });
+      }
+      retirementEventId = result.event?.eventId;
+      expect(retirementEventId).toBeDefined();
+      const completedHead = await storage.readSegmentedStockHead();
+      expect(completedHead.worldRevision).toBe(beforeCompletion.worldRevision + 1);
+      expect(completedHead.recordSequence).toBe(beforeCompletion.recordSequence + 1);
+      expect(await inventory.counts.reconcile(completion)).toEqual({ ...result, replayed: true });
+      expect(await storage.readSegmentedStockHead()).toEqual(completedHead);
+      expect(completeTrap).not.toHaveBeenCalled();
+    } finally {
+      completeTrap.mockRestore();
+    }
+    const completed = await storage.readWorld();
+    expect(completed.counts.counts[countId]).toMatchObject({ status: InventoryCountStatus.Completed, reconciliationEventId: retirementEventId });
+    for (const serialId of serialIds) {
+      const nodeId = serialId + "-NODE";
+      const identity = inventorySerialIdentity("item-a", serialId);
+      expect(completed.projection.placementNodes[nodeId]?.retiredByEventId).toBe(retirementEventId);
+      expect(completed.projection.placement.relationByNodeId[nodeId]).toBeUndefined();
+      expect(completed.projection.placementNodeIdByEmbodiedSerialIdentity[identity]).toBe(nodeId);
+      expect(completed.projection.positivePositionIdBySerialIdentity[identity]).toBeUndefined();
+    }
+    expect(await inventory.read.positions({ itemId: "item-a", serialIds })).toEqual([]);
+    expect(await inventory.read.positions({ itemId: "item-b", placementNodeIds: ["Z-BLOCKED-NODE"] })).toEqual([]);
+  });
+
+  it("retires a counted nested child before its lexically earlier parent when nesting predates observation", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    /** Parent identities and its direct placement sort before the child and its position. */
+    const serialIds = ["A-PARENT", "Z-CHILD"];
+    await inventory.stock.receiveMany({
+      operationId: "receive-nested-carriers", occurredAtEpochMs: time0,
+      lines: serialIds.map(
+        /** Both carriers begin as ordinary live stock before their node definitions. */
+        (serialId) => ({ to: loosePosition("0-ROOT", { serialId }), amount: stockAmount("1", "piece") }),
+      ),
+    });
+    /** Count retirement must retain each original node-definition owner. */
+    const definitionEventByNode = new Map<string, string>();
+    for (const serialId of serialIds) {
+      const nodeId = serialId + "-NODE";
+      const defined = await inventory.placement.define({
+        operationId: "define-" + serialId, occurredAtEpochMs: time0 + 1, nodeId,
+        placementNode: { category: "cart", acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId } },
+      });
+      definitionEventByNode.set(nodeId, defined.event.eventId);
+    }
+    await inventory.placement.move({
+      operationId: "nest-before-observation", occurredAtEpochMs: time0 + 2,
+      nodeId: "Z-CHILD-NODE", into: "A-PARENT-NODE", expectedParent: "0-ROOT",
+    });
+    expect(await inventory.read.placementAncestry("Z-CHILD-NODE")).toEqual(["Z-CHILD-NODE", "A-PARENT-NODE", "0-ROOT"]);
+    const countId = "nested-carrier-count";
+    await inventory.counts.start({
+      operationId: "start-nested-count", countId, startedAtEpochMs: time1,
+      selector: { itemId: "item-a", itemRevisionIds: ["item-a-v2"], serialIds },
+    });
+    await inventory.counts.observe({ operationId: "observe-nested-count", countId, observedAtEpochMs: time2, observations: [] });
+    const completion = { operationId: "complete-nested-count", countId, completedAtEpochMs: time3 };
+    const beforeCompletion = await storage.readSegmentedStockHead();
+    const nestedTrap = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Nested-carrier count requested the whole world."));
+    /** Both node lifetimes end in the same count discrepancy event. */
+    let retirementEventId: string | undefined;
+    try {
+      const result = await inventory.counts.reconcile(completion);
+      expect(result.count.status).toBe(InventoryCountStatus.Completed);
+      expect(result.event?.kind).toBe(InventoryEventKind.CountAdjustment);
+      expect(result.event?.stockEffects).toHaveLength(2);
+      expect(result.event?.stockEffects.map((effect) => effect.position.serialId)).toEqual(serialIds);
+      for (const effect of result.event?.stockEffects ?? []) {
+        expect(effect.measurementsDelta.primary.quantity).toMatchObject({ amountMinor: -1, unit: "piece" });
+      }
+      retirementEventId = result.event?.eventId;
+      expect(retirementEventId).toBeDefined();
+      const completedHead = await storage.readSegmentedStockHead();
+      expect(completedHead.worldRevision).toBe(beforeCompletion.worldRevision + 1);
+      expect(completedHead.recordSequence).toBe(beforeCompletion.recordSequence + 1);
+      expect(await inventory.counts.reconcile(completion)).toEqual({ ...result, replayed: true });
+      expect(await storage.readSegmentedStockHead()).toEqual(completedHead);
+      expect(nestedTrap).not.toHaveBeenCalled();
+    } finally {
+      nestedTrap.mockRestore();
+    }
+    const completed = await storage.readWorld();
+    expect(completed.counts.counts[countId]).toMatchObject({ status: InventoryCountStatus.Completed, reconciliationEventId: retirementEventId });
+    for (const serialId of serialIds) {
+      const nodeId = serialId + "-NODE";
+      const identity = inventorySerialIdentity("item-a", serialId);
+      expect(completed.projection.placementNodes[nodeId]).toMatchObject({
+        rootEventId: definitionEventByNode.get(nodeId), assertedByEventId: definitionEventByNode.get(nodeId), retiredByEventId: retirementEventId,
+      });
+      expect(completed.projection.placement.relationByNodeId[nodeId]).toBeUndefined();
+      expect(completed.projection.placementNodeIdByEmbodiedSerialIdentity[identity]).toBe(nodeId);
+      expect(completed.projection.positivePositionIdBySerialIdentity[identity]).toBeUndefined();
+    }
+    expect(await inventory.read.positions({ itemId: "item-a", serialIds })).toEqual([]);
+  });
+
+});
+
+/** Build one native adapter call from an existing semantic event and its captured publication head. */
+async function nativeEventInput(storage: InMemoryInventoryDurableStorage, event: InventoryEventDraft) {
+  const head = await storage.readSegmentedStockHead();
+  return {
+    catalogRoot: head.catalogRoot, expectedWorldRevision: head.worldRevision,
+    expectedRecordSequence: head.recordSequence, operationId: event.operationId,
+    intentFingerprint: inventoryEventIntentFingerprint(event), recordedAtEpochMs: time3,
+    deficitPolicy: InventoryDeficitPolicy.Reject, event,
+  };
+}
+
+describe("native metadata and lifecycle publication", () => {
+  it("publishes a final nested forest without exposing a transient parent cycle", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    await inventory.stock.receiveMany({
+      operationId: "receive-forest", occurredAtEpochMs: time0,
+      lines: ["A", "B"].map(
+        /** Each node starts as one real independent stock serial. */
+        (serialId) => ({ to: loosePosition("store", { serialId }), amount: stockAmount("1", "piece") }),
+      ),
+    });
+    for (const serialId of ["A", "B"]) {
+      const definition = createInventoryPlacementNodeMetadataEvent({
+        catalog: createTabletCatalog(), operationId: "define-forest-" + serialId, occurredAtEpochMs: time0,
+        nodeId: serialId, placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId } },
+      });
+      const defined = await storage.commitSegmentedStockEvent(await nativeEventInput(storage, definition));
+      expect(defined).toBeDefined();
+      expect(await storage.readSegmentedEmbodimentNodeId({ itemId: "item-a", serialId })).toBe(serialId);
+      expect((await inventory.read.placementNode(serialId))?.rootEventId).toBe(defined?.event.eventId);
+    }
+    await inventory.placement.move({ operationId: "nest-B", occurredAtEpochMs: time1, nodeId: "B", into: "A" });
+    const trap = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Final-forest movement requested a whole world."));
+    try {
+      const moved = await inventory.stock.transferMany({
+        operationId: "reverse-nesting", occurredAtEpochMs: time2,
+        lines: [
+          { from: loosePosition("store", { serialId: "A" }), toPlacementNodeId: "B", amount: stockAmount("1", "piece") },
+          { from: loosePosition("A", { serialId: "B" }), toPlacementNodeId: "store", amount: stockAmount("1", "piece") },
+        ],
+      });
+      expect(moved.replayed).toBe(false);
+      expect(await inventory.read.placementAncestry("A")).toEqual(["A", "B", "store"]);
+      expect(await inventory.read.placementAncestry("B")).toEqual(["B", "store"]);
+      expect(trap).not.toHaveBeenCalled();
+    } finally { trap.mockRestore(); }
+    const world = await storage.readWorld();
+    expect(world.projection.placement.relationByNodeId.A?.parentNodeId).toBe("B");
+    expect(world.projection.placement.relationByNodeId.B?.parentNodeId).toBe("store");
+  });
+
+  it.each([
+    [InventoryStorageWriteStage.PublishWorld, "before", false],
+    [InventoryStorageWriteStage.PublishWorld, "after", true],
+  ] as const)("repairs transfer %s/%s with stock and lifecycle visible at the same cut", async (stage, timing, published) => {
+    let interrupted = false;
+    const storage = createInMemoryInventoryDurableStorage({
+      /** Interrupt only this newly staged transfer, leaving seed facts untouched. */
+      failpoint: (point) => {
+        if (!interrupted && point.operationId === "native-prepare" && point.stage === stage && point.timing === timing) {
+          interrupted = true;
+          throw new Error("Interrupted native transfer.");
+        }
+      },
+    });
+    const inventory = createTestInventory(storage);
+    await inventory.stock.receive({
+      operationId: "native-seed", occurredAtEpochMs: time0,
+      to: loosePosition("source"), amount: stockAmount("10", "piece"),
+    });
+    const event = createInventoryTransferPrepareEvent({
+      catalog: createTabletCatalog(), operationId: "native-prepare", occurredAtEpochMs: time1,
+      transferId: "shipment", transitPlacementNodeId: "transit", destinationPlacementNodeId: "destination",
+      lines: [{ lineId: "line", from: loosePosition("source"), amount: stockAmount("6", "piece") }],
+    });
+    const input = await nativeEventInput(storage, event);
+    const trap = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Transfer repair requested a whole world."));
+    try {
+      await expect(storage.commitSegmentedStockEvent(input)).rejects.toThrow("Interrupted native transfer.");
+      const retained = await storage.readOperation(event.operationId);
+      expect(retained?.segmentedPlan?.transfer?.status).toBe(InventoryTransferStatus.Prepared);
+      expect((await inventory.transfers.find({ transferId: "shipment" })) !== undefined).toBe(published);
+      const rows = await inventory.read.positions({ itemId: "item-a" });
+      expect(rows.find((row) => row.key.transferId === undefined)?.measurements.primary.quantity.amountMinor).toBe(published ? 4 : 10);
+      expect(rows.find((row) => row.key.transferId === "shipment")?.measurements.primary.quantity.amountMinor).toBe(published ? 6 : undefined);
+      await repairInventoryDurableOperations({ storage });
+      expect((await inventory.transfers.find({ transferId: "shipment" }))?.status).toBe(InventoryTransferStatus.Prepared);
+      expect((await storage.commitSegmentedStockEvent(input))?.replayed).toBe(true);
+      expect((await storage.readSegmentedStockHead()).recordSequence).toBe(input.expectedRecordSequence + 1);
+      expect(trap).not.toHaveBeenCalled();
+    } finally { trap.mockRestore(); }
+    const world = await storage.readWorld();
+    expect(world.projection.transfers.shipment?.status).toBe(InventoryTransferStatus.Prepared);
+  });
+
+  it("publishes exact transfer dispatch, partial receive and release rows with their native stock", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    const catalog = createTabletCatalog();
+    await inventory.stock.receive({
+      operationId: "lifecycle-seed", occurredAtEpochMs: time0,
+      to: loosePosition("source"), amount: stockAmount("10", "piece"),
+    });
+    const trap = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Transfer lifecycle requested a whole world."));
+    try {
+      for (const transferId of ["receive", "release"]) {
+        const preparedEvent = createInventoryTransferPrepareEvent({
+          catalog, operationId: "prepare-" + transferId, occurredAtEpochMs: time1,
+          transferId, transitPlacementNodeId: "transit", destinationPlacementNodeId: "destination",
+          lines: [{ lineId: "line", from: loosePosition("source"), amount: stockAmount("4", "piece") }],
+        });
+        const captured = await nativeEventInput(storage, preparedEvent);
+        if (transferId === "receive") {
+          await inventory.stock.receive({
+            operationId: "concurrent-unrelated", occurredAtEpochMs: time1,
+            to: loosePosition("elsewhere"), amount: stockAmount("1", "piece"),
+          });
+          expect(await storage.commitSegmentedStockEvent(captured)).toBeUndefined();
+          expect(storage.readSegmentedTransfer(transferId)).toBeUndefined();
+        }
+        await storage.commitSegmentedStockEvent(await nativeEventInput(storage, preparedEvent));
+      }
+      const released = storage.readSegmentedTransfer("release")!;
+      const releaseEvent = createInventoryTransferReleaseEvent({
+        catalog, operationId: "release-shipment", occurredAtEpochMs: time2, transfer: released,
+      });
+      await storage.commitSegmentedStockEvent(await nativeEventInput(storage, releaseEvent));
+      expect(storage.readSegmentedTransfer("release")?.status).toBe(InventoryTransferStatus.Released);
+      const prepared = storage.readSegmentedTransfer("receive")!;
+      const dispatch = createInventoryTransferDispatchEvent({
+        catalog, operationId: "dispatch-shipment", occurredAtEpochMs: time2, transfer: prepared,
+      });
+      await storage.commitSegmentedStockEvent(await nativeEventInput(storage, dispatch));
+      const receiving = storage.readSegmentedTransfer("receive")!;
+      const receive = createInventoryTransferReceiveEvent({
+        catalog, operationId: "partial-shipment", occurredAtEpochMs: time3, transfer: receiving,
+        lines: [{ lineId: "line", amount: stockAmount("1", "piece") }],
+      });
+      await storage.commitSegmentedStockEvent(await nativeEventInput(storage, receive));
+      expect(storage.readSegmentedTransfer("receive")?.status).toBe(InventoryTransferStatus.PartiallyReceived);
+      const rows = await inventory.read.positions({ itemId: "item-a" });
+      expect(rows.find((row) => row.key.placementNodeId === "source")?.measurements.primary.quantity.amountMinor).toBe(6);
+      expect(rows.find((row) => row.key.placementNodeId === "transit")?.measurements.primary.quantity.amountMinor).toBe(3);
+      expect(rows.find((row) => row.key.placementNodeId === "destination")?.measurements.primary.quantity.amountMinor).toBe(1);
+      expect(trap).not.toHaveBeenCalled();
+    } finally { trap.mockRestore(); }
+    const world = await storage.readWorld();
+    expect(world.projection.transfers.receive?.status).toBe(InventoryTransferStatus.PartiallyReceived);
+    expect(world.projection.transfers.release?.status).toBe(InventoryTransferStatus.Released);
+  });
+});

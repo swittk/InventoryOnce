@@ -1,3 +1,5 @@
+import type { InventorySegmentedEmbodimentPlan } from "./segmented-embodiment.js";
+import type { InventoryTransfer } from "./transfers.js";
 import type { InventoryCatalogDelta } from "./keyed-catalog-contract.js";
 import type { InventoryScopedTransformationRelationDelta } from "./scoped-transformation-admission.js";
 import type { InventoryCatalogSnapshot } from "./catalog.js";
@@ -26,6 +28,10 @@ export interface InventorySegmentedOperationPlan {
   readonly countDelta?: InventoryCountBookDelta;
   /** Exact reservation row and immutable lifecycle evidence, atomically paired with any consumption. */
   readonly reservationDelta?: InventoryReservationBookDelta;
+  /** Exact next transfer lifecycle row validated against pre-event selected stock. */
+  readonly transfer?: InventoryTransfer;
+  /** Touched metadata, serial bindings and final topology, frozen for planner-free repair. */
+  readonly embodiment?: InventorySegmentedEmbodimentPlan;
   /** Touched lot assertions validated by the shared metadata owner. */
   readonly lots?: readonly InventoryProjectedLotDefinition[];
   /** Validated touched genealogy replacements/deletions published with the stock event. */

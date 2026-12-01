@@ -72,3 +72,13 @@ export { inventoryReservationIndexKeys, inventoryReservationIndexClauses, invent
 export type { InventoryReservationIndexKeyGroup, InventoryReservationIndexClause } from "./reservation-index.js";
 /** Exact metadata reads and explicitly requested metadata lists. */
 export * from "./segmented-metadata.js";
+
+/** Shared selected metadata/lifetime planning for atomic native stock publication. */
+export {
+  planInventorySegmentedEmbodiment,
+  type InventorySegmentedEmbodiedSerial,
+  type InventorySegmentedEmbodimentReader,
+  type InventorySegmentedEmbodimentPlan,
+  type PlanInventorySegmentedEmbodimentInput,
+} from "./segmented-embodiment.js";
+export type { ReadInventorySegmentedEmbodimentNodeInput } from "./segmented-metadata.js";

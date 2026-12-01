@@ -2,6 +2,7 @@ import { inventoryIntentFingerprint } from "./canonical.js";
 import { inventorySha256 } from "./digest.js";
 import {
   normalizeInventoryPlacementChange,
+  planInventoryPlacementChanges,
   type InventoryPlacementChange,
   type InventoryPlacementRelation,
   type InventoryPlacementState,
@@ -320,6 +321,29 @@ export class InMemoryInventorySegmentedPlacementStore
       ...(replacement === undefined
         ? {}
         : { parentNodeId: replacement.parentNodeId }),
+    };
+  }
+
+  /** Prepare one complete final-forest batch for atomic publication under the adapter fence. */
+  prepareChanges(eventId: string, changes: readonly InventoryPlacementChange[]): () => void {
+    const planned = planInventoryPlacementChanges({
+      eventId, changes,
+      /** Read only selected existing parent edges and their ancestors. */
+      parentNodeId: (nodeId) => this.parentNodeId(nodeId),
+      /** The semantic planner already validated event-final node metadata. */
+      acceptsPlacement: () => true,
+    });
+    /** Freeze touched predecessors before any published component can change. */
+    const originals = new Map<string, InventoryPlacementRelation | undefined>();
+    for (const change of planned) originals.set(change.nodeId, this.relationByNodeId.get(change.nodeId));
+    /** Publish only prevalidated exact edge/index replacements without transient-cycle checks. */
+    return () => {
+      for (const change of planned) {
+        this.replaceRelation(change.nodeId, originals.get(change.nodeId), change.toParentNodeId === undefined
+          ? undefined
+          : { nodeId: change.nodeId, parentNodeId: change.toParentNodeId, createdByEventId: eventId });
+      }
+      if (planned.length > 0) this.currentRevision += 1;
     };
   }
 
