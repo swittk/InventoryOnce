@@ -1,0 +1,240 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  InventoryEventKind, createInventoryOnce, defineInventoryCatalog, defineInventoryItem, defineScalarInventoryItem,
+  extendInventoryCatalog, parseQuantity, stockAmount, unitCode,
+} from "../src/index.js";
+import { planInventoryRevisionTransition } from "../src/revision-transitions.js";
+import {
+  InventoryStorageGuarantee, InventoryStorageWriteStage, createInMemoryInventoryDurableStorage,
+  type InventoryDurableStorage, type InventorySegmentedStockPlanningCapability,
+} from "../src/storage-api.js";
+import { canonicalForwardingStorage, clockAt, time0, time1, time2, time3 } from "./test-fixtures.js";
+
+/** Real published revisions with a separate unrelated item and an explicit canonical adapter option. */
+async function revisionFixture(canonical = false, storage = createInMemoryInventoryDurableStorage()) {
+  const source = defineScalarInventoryItem({ itemId: "subject", revisionId: "subject-v1", axisId: "count", unit: "piece" });
+  const target = defineInventoryItem({ ...source, revisionId: "subject-v2",
+    primaryAxis: { ...source.primaryAxis, unit: unitCode("box") } });
+  const unrelated = defineScalarInventoryItem({ itemId: "unrelated", revisionId: "unrelated-v1", axisId: "count", unit: "piece" });
+  const firstCatalog = defineInventoryCatalog({ itemRevisions: [source, unrelated],
+    activeItemRevisionIds: { subject: source.revisionId, unrelated: unrelated.revisionId } });
+  const secondCatalog = extendInventoryCatalog({ catalog: firstCatalog, itemRevisions: [target],
+    activeItemRevisionIds: { subject: target.revisionId } });
+  const route = canonical ? canonicalForwardingStorage(storage) : storage;
+  const oldInventory = createInventoryOnce({ catalog: firstCatalog, storage: route, clock: clockAt(time1) });
+  await oldInventory.catalog.publish({ operationId: "publish-source", occurredAtEpochMs: time0 });
+  const inventory = createInventoryOnce({ catalog: secondCatalog, storage: route, clock: clockAt(time3) });
+  return { oldInventory, inventory, storage, route, firstCatalog };
+}
+
+/** Stable source-to-target intent shared by exact scoped fixtures. */
+const request = { itemId: "subject", fromRevisionId: "subject-v1", toRevisionId: "subject-v2",
+  conversion: { sourceAmount: "10", targetAmount: "1" } };
+
+describe("indexed revision transition", () => {
+  it.each([false, true])("protects source claims at an earlier durable cut after a later recorded release (canonical=%s)", async (canonical) => {
+    const { oldInventory, inventory, storage, route, firstCatalog } = await revisionFixture(canonical);
+    await oldInventory.stock.receive({ operationId: "receive-source", occurredAtEpochMs: time1,
+      to: { itemId: "subject", placementNodeId: "store" }, amount: stockAmount("20", "piece") });
+    await oldInventory.reservations.reserve({ operationId: "reserve-source", reservationId: "source-claim",
+      itemRevisionId: "subject-v1", selector: { itemId: "subject", placementNodeIds: ["store"] },
+      requested: parseQuantity("10", "piece"), createdAtEpochMs: time1 });
+    const later = createInventoryOnce({ catalog: firstCatalog, storage: route, clock: clockAt(time3 + 1_000) });
+    await later.reservations.release({ operationId: "future-release-source", reservationId: "source-claim",
+      occurredAtEpochMs: time3 + 1_000 });
+    await inventory.catalog.publish({ operationId: "publish-target", occurredAtEpochMs: time2 });
+    expect(storage.readSegmentedReservationState({ reservationId: "source-claim" }).reservation?.status).toBe("released");
+    const readWorld = canonical ? undefined : vi.spyOn(storage, "readWorld").mockImplementation(() => { throw new Error("Unexpected world read"); });
+    const plan = await inventory.stock.planRevisionTransition(request);
+    expect(plan.applicable).toBe(true);
+    const before = storage.readSegmentedStockHead();
+    await expect(inventory.stock.transitionRevision({ operationId: "transition-before-release", occurredAtEpochMs: time3, plan }))
+      .rejects.toThrow("Inventory reservations cannot all be fulfilled simultaneously: source-claim.");
+    expect(storage.readSegmentedStockHead()).toEqual(before);
+    expect(await storage.readOperation("transition-before-release")).toBeUndefined();
+    if (readWorld !== undefined) expect(readWorld).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("transitions selected stock despite a disconnected target-revision shortage and replays exactly (canonical=%s)", async (canonical) => {
+    const { oldInventory, inventory, storage } = await revisionFixture(canonical);
+    for (const [lotId, quantity] of [["A", "20"], ["B", "10"]] as const) {
+      await oldInventory.stock.receive({ operationId: `receive-source-${lotId}`, occurredAtEpochMs: time1,
+        to: { itemId: "subject", placementNodeId: "store", lotId }, amount: stockAmount(quantity, "piece") });
+    }
+    await oldInventory.stock.receive({ operationId: "receive-unrelated", occurredAtEpochMs: time1,
+      to: { itemId: "unrelated", placementNodeId: "elsewhere" }, amount: stockAmount("1", "piece") });
+    await inventory.catalog.publish({ operationId: "publish-target", occurredAtEpochMs: time2 });
+    await inventory.stock.receive({ operationId: "receive-target-B", occurredAtEpochMs: time2,
+      to: { itemId: "subject", placementNodeId: "store", lotId: "B" }, amount: stockAmount("2", "box") });
+    await inventory.reservations.reserve({ operationId: "reserve-target-B", reservationId: "disconnected-claim",
+      itemRevisionId: "subject-v2", selector: { itemId: "subject", placementNodeIds: ["store"], lotIds: ["B"] },
+      requested: parseQuantity("2", "box"), createdAtEpochMs: time2 });
+    await inventory.stock.issue({ operationId: "shorten-target-B", occurredAtEpochMs: time2,
+      from: { itemId: "subject", placementNodeId: "store", lotId: "B" }, amount: stockAmount("1", "box") });
+    const selectedRequest = { ...request, selector: { itemId: "subject", placementNodeIds: ["store"], lotIds: ["A"] } };
+    const expected = planInventoryRevisionTransition(await storage.readWorld(), selectedRequest);
+    const readPool = storage.readSegmentedStockPool.bind(storage);
+    const pools = vi.spyOn(storage, "readSegmentedStockPool").mockImplementation((input) => {
+      expect(["subject-v1", "subject-v2"]).toContain(input.itemRevisionId);
+      expect(input.physicalOnly).toBe(true);
+      return readPool(input);
+    });
+    const readWorld = canonical ? undefined : vi.spyOn(storage, "readWorld").mockImplementation(() => { throw new Error("Unexpected world read"); });
+    const plan = await inventory.stock.planRevisionTransition(selectedRequest);
+    expect(plan).toEqual(expected);
+    const before = storage.readSegmentedStockHead();
+    const command = { operationId: "transition-selected", occurredAtEpochMs: time3, plan };
+    const result = await inventory.stock.transitionRevision(command);
+    expect(result.event.kind).toBe(InventoryEventKind.RevisionTransition);
+    expect(result.event.stockEffects.map(({ position, measurementsDelta }) => [position.itemRevisionId, position.lotId, measurementsDelta.primary.quantity]))
+      .toEqual([["subject-v1", "A", parseQuantity("-20", "piece")], ["subject-v2", "A", parseQuantity("2", "box")]]);
+    expect(storage.readSegmentedStockHead().worldRevision).toBe(before.worldRevision + 1);
+    expect(storage.readPositionSegment().positionsByItemRevision("subject-v1").map(({ key, measurements }) => [key.lotId, measurements.primary.quantity]))
+      .toEqual([["B", parseQuantity("10", "piece")]]);
+    expect(storage.readPositionSegment().positionsByItemRevision("subject-v2").map(({ key, measurements }) => [key.lotId, measurements.primary.quantity]))
+      .toEqual([["A", parseQuantity("2", "box")], ["B", parseQuantity("1", "box")]]);
+    expect(storage.readSegmentedReservationState({ reservationId: "disconnected-claim" }).reservation?.requested)
+      .toEqual(parseQuantity("2", "box"));
+    if (!canonical) expect(pools).toHaveBeenCalled();
+    pools.mockRestore();
+    await inventory.stock.receive({ operationId: "later-unrelated-receipt", occurredAtEpochMs: time3,
+      to: { itemId: "unrelated", placementNodeId: "elsewhere" }, amount: stockAmount("1", "piece") });
+    const replayHead = storage.readSegmentedStockHead();
+    const dependencies = vi.spyOn(storage, "readSegmentedRevisionDependencies").mockImplementation(() => { throw new Error("Replay must not replan current dependencies"); });
+    expect(await inventory.stock.transitionRevision(command)).toEqual({ ...result, replayed: true });
+    expect(storage.readSegmentedStockHead()).toEqual(replayHead);
+    await expect(inventory.stock.transitionRevision({ ...command, plan: { ...plan,
+      request: { ...plan.request, conversion: { sourceAmount: "2", targetAmount: "1" } } } }))
+      .rejects.toThrow(/ratio|approved|conflicting/);
+    expect(dependencies).not.toHaveBeenCalled();
+    if (!canonical) expect(readWorld).not.toHaveBeenCalled();
+  });
+
+  it("keeps expired current claims, open counts and unfinished transfers as revision-wide blockers outside the selected lot", async () => {
+    const { oldInventory, inventory, storage } = await revisionFixture();
+    for (const lotId of ["A", "B"]) {
+      await oldInventory.stock.receive({ operationId: `receive-${lotId}`, occurredAtEpochMs: time1,
+        to: { itemId: "subject", placementNodeId: "store", lotId }, amount: stockAmount("20", "piece") });
+    }
+    await oldInventory.reservations.reserve({ operationId: "reserve-B", reservationId: "expired-current-B",
+      itemRevisionId: "subject-v1", selector: { itemId: "subject", placementNodeIds: ["store"], lotIds: ["B"] },
+      requested: parseQuantity("1", "piece"), createdAtEpochMs: time1, expiresAtEpochMs: time2 });
+    await oldInventory.counts.start({ operationId: "start-count-B", countId: "count-B", itemRevisionId: "subject-v1",
+      selector: { itemId: "subject", placementNodeIds: ["store"], lotIds: ["B"] }, startedAtEpochMs: time1 });
+    await oldInventory.transfers.prepare({ operationId: "prepare-B", transferId: "transfer-B", occurredAtEpochMs: time1,
+      transitPlacementNodeId: "transit", destinationPlacementNodeId: "destination",
+      lines: [{ lineId: "line-B", itemRevisionId: "subject-v1",
+        from: { itemId: "subject", placementNodeId: "store", lotId: "B" }, amount: stockAmount("2", "piece") }] });
+    await inventory.catalog.publish({ operationId: "publish-target", occurredAtEpochMs: time2 });
+    const selected = { ...request, selector: { itemId: "subject", placementNodeIds: ["store"], lotIds: ["A"] } };
+    const expected = planInventoryRevisionTransition(await storage.readWorld(), selected);
+    const readDependencies = storage.readSegmentedRevisionDependencies.bind(storage);
+    const dependencies = vi.spyOn(storage, "readSegmentedRevisionDependencies").mockImplementation((revisionId) => {
+      expect(revisionId).toBe("subject-v1");
+      return readDependencies(revisionId);
+    });
+    const readWorld = vi.spyOn(storage, "readWorld").mockImplementation(() => { throw new Error("Unexpected world read"); });
+    const plan = await inventory.stock.planRevisionTransition(selected);
+    expect(plan).toEqual(expected);
+    expect(plan.blockers.map(({ code }) => code)).toEqual(["active-reservation", "active-count", "active-transfer"]);
+    expect(plan.lines.map(({ from }) => from.lotId)).toEqual(["A"]);
+    await expect(inventory.stock.transitionRevision({ operationId: "blocked-transition", occurredAtEpochMs: time3, plan }))
+      .rejects.toThrow("Revision-transition preview is blocked");
+    expect(await storage.readOperation("blocked-transition")).toBeUndefined();
+    expect(dependencies).toHaveBeenCalledTimes(1);
+    expect(readWorld).not.toHaveBeenCalled();
+  });
+
+  it("rejects stale approvals and retries a preview whose selected reads cross a publication", async () => {
+    const { oldInventory, inventory, storage } = await revisionFixture();
+    await oldInventory.stock.receive({ operationId: "receive-source", occurredAtEpochMs: time1,
+      to: { itemId: "subject", placementNodeId: "store" }, amount: stockAmount("20", "piece") });
+    await inventory.catalog.publish({ operationId: "publish-target", occurredAtEpochMs: time2 });
+    const readWorld = vi.spyOn(storage, "readWorld").mockImplementation(() => { throw new Error("Unexpected world read"); });
+    const stale = await inventory.stock.planRevisionTransition(request);
+    await inventory.stock.receive({ operationId: "change-before-approval", occurredAtEpochMs: time3,
+      to: { itemId: "unrelated", placementNodeId: "elsewhere" }, amount: stockAmount("1", "piece") });
+    await expect(inventory.stock.transitionRevision({ operationId: "stale-transition", occurredAtEpochMs: time3, plan: stale }))
+      .rejects.toThrow("Revision-transition preview is stale");
+    expect(await storage.readOperation("stale-transition")).toBeUndefined();
+    const planningStorage: InventoryDurableStorage & InventorySegmentedStockPlanningCapability = storage;
+    const readPool = planningStorage.readSegmentedStockPool.bind(planningStorage);
+    let interleave = true;
+    const pools = vi.spyOn(planningStorage, "readSegmentedStockPool").mockImplementation(async (input) => {
+      const selected = await readPool(input);
+      if (interleave) {
+        interleave = false;
+        await inventory.stock.receive({ operationId: "change-during-preview", occurredAtEpochMs: time3,
+          to: { itemId: "unrelated", placementNodeId: "elsewhere" }, amount: stockAmount("1", "piece") });
+      }
+      return selected;
+    });
+    const fresh = await inventory.stock.planRevisionTransition(request);
+    expect(fresh.applicable).toBe(true);
+    expect(fresh.worldRevision).toBe(storage.readSegmentedStockHead().worldRevision);
+    expect(pools).toHaveBeenCalledTimes(2);
+    expect(readWorld).not.toHaveBeenCalled();
+  });
+
+  it("preserves a serialized carrier and its cargo while changing the frozen revision", async () => {
+    const { oldInventory, inventory, storage } = await revisionFixture();
+    await oldInventory.stock.receive({ operationId: "receive-carrier", occurredAtEpochMs: time1,
+      to: { itemId: "subject", placementNodeId: "store", serialId: "serial" }, amount: stockAmount("1", "piece") });
+    await oldInventory.placement.define({ operationId: "define-carrier", occurredAtEpochMs: time1, nodeId: "carrier",
+      placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "subject", serialId: "serial" } } });
+    await oldInventory.stock.receive({ operationId: "receive-cargo", occurredAtEpochMs: time1,
+      to: { itemId: "unrelated", placementNodeId: "carrier" }, amount: stockAmount("2", "piece") });
+    await inventory.catalog.publish({ operationId: "publish-target", occurredAtEpochMs: time2 });
+    const cargo = storage.readPositionSegment().positionsByPlacement("carrier");
+    const placement = storage.readPlacementSegment();
+    const children = vi.fn(() => { throw new Error("Unrelated child enumeration"); });
+    vi.spyOn(storage, "readPlacementSegment").mockReturnValue({ ...placement, childNodeIds: children });
+    const readWorld = vi.spyOn(storage, "readWorld").mockImplementation(() => { throw new Error("Unexpected world read"); });
+    const plan = await inventory.stock.planRevisionTransition({ ...request, conversion: { sourceAmount: "1", targetAmount: "1" } });
+    expect(plan.applicable).toBe(true);
+    const result = await inventory.stock.transitionRevision({ operationId: "transition-carrier", occurredAtEpochMs: time3, plan });
+    expect(result.event.stockEffects).toHaveLength(2);
+    expect(storage.readPositionSegment().positivePositionBySerial("subject", "serial")?.key.itemRevisionId).toBe("subject-v2");
+    expect(storage.readSegmentedEmbodimentNodeId({ itemId: "subject", serialId: "serial" })).toBe("carrier");
+    expect(storage.readPlacementSegment().parentNodeId("carrier")).toBe("store");
+    expect(storage.readPositionSegment().positionsByPlacement("carrier")).toEqual(cargo);
+    expect(children).not.toHaveBeenCalled();
+    expect(readWorld).not.toHaveBeenCalled();
+  });
+
+  it("repairs the frozen transition atomically after interruption before publication", async () => {
+    let interrupt = false;
+    const storage = createInMemoryInventoryDurableStorage({
+      guarantee: InventoryStorageGuarantee.OptimisticRepairable,
+      failpoint: ({ operationId, stage, timing }) => {
+        if (interrupt && operationId === "transition-repair" && stage === InventoryStorageWriteStage.PublishWorld && timing === "before") {
+          interrupt = false;
+          throw new Error("Interrupted transition publication");
+        }
+      },
+    });
+    const { oldInventory, inventory } = await revisionFixture(false, storage);
+    await oldInventory.stock.receive({ operationId: "receive-source", occurredAtEpochMs: time1,
+      to: { itemId: "subject", placementNodeId: "store" }, amount: stockAmount("20", "piece") });
+    await inventory.catalog.publish({ operationId: "publish-target", occurredAtEpochMs: time2 });
+    const readWorld = vi.spyOn(storage, "readWorld").mockImplementation(() => { throw new Error("Unexpected world read"); });
+    const plan = await inventory.stock.planRevisionTransition(request);
+    const before = storage.readSegmentedStockHead();
+    const source = storage.readPositionSegment().positionsByItemRevision("subject-v1");
+    const command = { operationId: "transition-repair", occurredAtEpochMs: time3, plan };
+    interrupt = true;
+    await expect(inventory.stock.transitionRevision(command)).rejects.toThrow("Interrupted transition publication");
+    expect(storage.readSegmentedStockHead()).toEqual(before);
+    expect(storage.readPositionSegment().positionsByItemRevision("subject-v1")).toEqual(source);
+    expect(storage.readPositionSegment().positionsByItemRevision("subject-v2")).toEqual([]);
+    expect((await storage.readOperation(command.operationId))?.state).toBe("applying");
+    const repaired = await inventory.stock.transitionRevision(command);
+    expect(repaired.replayed).toBe(true);
+    expect(repaired.event.revisionTransition).toEqual(plan.evidence);
+    expect(storage.readSegmentedStockHead().worldRevision).toBe(before.worldRevision + 1);
+    expect(storage.readPositionSegment().positionsByItemRevision("subject-v1")).toEqual([]);
+    expect(storage.readPositionSegment().positionsByItemRevision("subject-v2")[0]?.measurements.primary.quantity)
+      .toEqual(parseQuantity("2", "box"));
+    expect(readWorld).not.toHaveBeenCalled();
+  });
+});
