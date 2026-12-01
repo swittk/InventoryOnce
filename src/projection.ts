@@ -1501,7 +1501,7 @@ function restoreAuthorizedInventoryPlacementEmbodiments({
   }
 }
 
-/** Reconcile selected embodiment topology after authorized restorations are active. */
+/** Apply live embodied parent edges together, then retire depleted carriers in child-first order. */
 function reconcileInventoryPlacementEmbodiments({
   previousPlacementNodes,
   previousPlacementNodeById,
@@ -1517,14 +1517,18 @@ function reconcileInventoryPlacementEmbodiments({
   countScope,
 }: ReconcileInventoryPlacementEmbodimentsInput): InventoryPlacementState {
   let nextPlacement = placement;
-  // An initial copy-on-write transition creates the private batch forest;
-  // additional embodied-node moves within the same event can reuse it.
+  // The live-parent batch or first retirement creates the private forest;
+  // subsequent retirements within this event reuse that owned state.
   let ownsPlacement = mutatePrivateBatch;
-  /** Selected children must leave before their selected parents are checked for contents. */
+  /** Selected depleted children must leave before their parents are checked for remaining contents. */
   const nodeIds = inventoryPlacementNodesChildrenFirst({
     state: placement,
     nodeIds: [...touchedEmbodiedNodeIds],
   });
+  /** All live derived edges share one final-forest validation. */
+  const liveParentChanges: InventoryPlacementChange[] = [];
+  /** Depleted carriers retain the selected child-before-parent order. */
+  const retiringNodes = new Map<string, InventoryProjectedPlacementNodeDefinition>();
   for (const nodeId of nodeIds) {
     const projected = inventorySparseRecordValue(placementNodes, nodeId);
     const embodiment = projected?.definition.embodiedBy;
@@ -1549,53 +1553,7 @@ function reconcileInventoryPlacementEmbodiments({
     // Authorized restorations were activated before stock and placement admission.
     if (projected.retiredByEventId !== undefined) continue;
     if (positivePositionId === undefined) {
-      const previous =
-        previousPlacementNodeById?.has(nodeId) === true
-          ? previousPlacementNodeById.get(nodeId)
-          : inventorySparseRecordValue(previousPlacementNodes, nodeId);
-      if (
-        previous === undefined ||
-        previous.definition.embodiedBy === undefined ||
-        previous.retiredByEventId !== undefined
-      ) {
-        throw new Error(
-          `Placement node '${nodeId}' cannot be embodied without one live serialized resource.`
-        );
-      }
-      if (inventoryPlacementHasContents(nextPlacement, positionIdsByPlacementNodeId, nodeId)) {
-        throw new Error(
-          `Embodied placement node '${nodeId}' must be empty before its unique resource can leave or become generic.`
-        );
-      }
-      const currentParentNodeId = inventoryPlacementParentNodeId(
-        nextPlacement,
-        nodeId
-      );
-      if (currentParentNodeId !== undefined) {
-        const retireChange: InventoryPlacementChange = {
-          nodeId,
-          fromParentNodeId: currentParentNodeId,
-        };
-        const scopedRetire = countScope === undefined
-          ? [retireChange]
-          : filterScopedPlacementChanges(eventId, [retireChange], countScope);
-        if (scopedRetire.length > 0) {
-          nextPlacement = applyInventoryPlacementChanges({
-            state: nextPlacement,
-            eventId,
-            changes: scopedRetire,
-            mutatePrivateBatch: ownsPlacement,
-            acceptsPlacement:
-              /** Removing an edge while retiring a node never adds a new parent. */
-              () => true,
-          });
-          ownsPlacement = true;
-        }
-      }
-      setInventorySparseRecordValue(placementNodes, nodeId, {
-        ...projected,
-        retiredByEventId: eventId,
-      });
+      retiringNodes.set(nodeId, projected);
       continue;
     }
     const position = inventorySparseRecordValue(positions, positivePositionId);
@@ -1636,10 +1594,13 @@ function reconcileInventoryPlacementEmbodiments({
         );
       }
     }
+    liveParentChanges.push(scopedChange);
+  }
+  if (liveParentChanges.length > 0) {
     nextPlacement = applyInventoryPlacementChanges({
       state: nextPlacement,
       eventId,
-      changes: [scopedChange],
+      changes: liveParentChanges,
       mutatePrivateBatch: ownsPlacement,
       acceptsPlacement:
         /** Resolve one derived embodied parent against current active node policy. */
@@ -1655,6 +1616,55 @@ function reconcileInventoryPlacementEmbodiments({
       },
     });
     ownsPlacement = true;
+  }
+  for (const [nodeId, projected] of retiringNodes) {
+    const previous =
+      previousPlacementNodeById?.has(nodeId) === true
+        ? previousPlacementNodeById.get(nodeId)
+        : inventorySparseRecordValue(previousPlacementNodes, nodeId);
+    if (
+      previous === undefined ||
+      previous.definition.embodiedBy === undefined ||
+      previous.retiredByEventId !== undefined
+    ) {
+      throw new Error(
+        `Placement node '${nodeId}' cannot be embodied without one live serialized resource.`
+      );
+    }
+    if (inventoryPlacementHasContents(nextPlacement, positionIdsByPlacementNodeId, nodeId)) {
+      throw new Error(
+        `Embodied placement node '${nodeId}' must be empty before its unique resource can leave or become generic.`
+      );
+    }
+    const currentParentNodeId = inventoryPlacementParentNodeId(
+      nextPlacement,
+      nodeId
+    );
+    if (currentParentNodeId !== undefined) {
+      const retireChange: InventoryPlacementChange = {
+        nodeId,
+        fromParentNodeId: currentParentNodeId,
+      };
+      const scopedRetire = countScope === undefined
+        ? [retireChange]
+        : filterScopedPlacementChanges(eventId, [retireChange], countScope);
+      if (scopedRetire.length > 0) {
+        nextPlacement = applyInventoryPlacementChanges({
+          state: nextPlacement,
+          eventId,
+          changes: scopedRetire,
+          mutatePrivateBatch: ownsPlacement,
+          acceptsPlacement:
+            /** Removing an edge while retiring a node never adds a new parent. */
+            () => true,
+        });
+        ownsPlacement = true;
+      }
+    }
+    setInventorySparseRecordValue(placementNodes, nodeId, {
+      ...projected,
+      retiredByEventId: eventId,
+    });
   }
   return nextPlacement;
 }

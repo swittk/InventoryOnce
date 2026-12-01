@@ -482,7 +482,9 @@ export function planWorkingInventoryAllocation({
         lines = buildLines(measured.allocations);
       }
       // An initially full primary pick also proves that raw capacity covered the request.
-      if ((rawCapacityCoversBlockedRequest || (canRecordPartial && primaryWasFilled)) &&
+      // A failed complete retry may have filtered out the row behind the primary increment diagnosis.
+      if ((rawCapacityCoversBlockedRequest || (canRecordPartial && primaryWasFilled) ||
+           (needsCompleteMeasuredWitness && incrementBlocked)) &&
           lines !== undefined && allocated !== undefined && allocated.shortfall.amountMinor > 0) {
         const remainder = inventoryPolicyMovementRemainder({
           catalog, item: selected.item, report: resolved.measurements, lines,

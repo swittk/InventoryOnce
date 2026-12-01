@@ -671,6 +671,35 @@ describe("native FIFO/FEFO movement policy", () => {
     expect(blocked.incrementBlockedStock).toBe(true);
     expect(blocked.shortfall.amountMinor).toBe(24);
 
+    const measuredRequest = {
+      selector: inventoryStockSelector("measured-package-item", {
+        placementNodeIds: ["store"],
+      }),
+      amount: packageAmount(1, "measured-package-box-v1", [
+        { axisId: "weight", value: "1.5", unit: "kg" },
+      ]),
+      method: InventoryAllocationMethod.Fifo,
+    };
+    const measuredBlocked = await inventory.read.planAllocation({
+      ...measuredRequest,
+      atEpochMs: time1,
+    });
+    expect(measuredBlocked.lines).toEqual([]);
+    expect(measuredBlocked.shortfall).toEqual(parseQuantity("24", "piece"));
+    expect(measuredBlocked.incrementBlockedStock).toBe(true);
+    expect(measuredBlocked.allocationConstraintBlockedStock).toBe(false);
+
+    const beforeRejectedTransfer = await inventory.read.world();
+    await expect(inventory.stock.transferByPolicy({
+      ...measuredRequest,
+      operationId: "reject-measured-package-split",
+      occurredAtEpochMs: time1,
+      toPlacementNodeId: "destination",
+    })).rejects.toThrow(
+      "Inventory policy has 24 piece shortfall because intact package/serial increments cannot be split; unpack or select exact lines."
+    );
+    expect(await inventory.read.world()).toEqual(beforeRejectedTransfer);
+
     const looseInventory = createTestInventory(undefined, catalog);
     await looseInventory.stock.receive({
       operationId: "receive-loose-measured-position",

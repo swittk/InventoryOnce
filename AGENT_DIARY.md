@@ -2809,3 +2809,12 @@ A funded opposition exposed a remaining insertion error before publication: a si
 The same insertion seam now reuses the existing predecessor relocation and anchor closure once at the tied boundary. Strictly earlier effective facts retain their eligibility. At equal effective time, only facts with earlier authored/durable/caller priority seed funding; later callers remain available solely as required anchor prerequisites. This includes the blocking embedded tie when an eligible earlier receipt depends on it. Existing ordinary-tie restrictions, cycle handling and physical predecessor ordering remain shared. The regression preserves one remaining piece, no invented deficit, pure planning and exact retry in both funded forms.
 
 The captured ancestry cache stores its newly constructed readonly array directly. Runtime freezing adds no supported behavior under the immutable caller contract, so it is omitted; lazy materialization, shared path identity and captured-revision semantics are unchanged.
+
+
+## 2026-12-01 — Preserve measured guidance and atomic carrier parent changes
+
+An unsuccessful complete measured retry now reaches the existing exact split diagnosis when its primary allocation had already found an increment block. The shared remainder, eligible-capacity, ratio and destination checks still establish the cause. Complete alternate witnesses and genuine stock shortages keep their existing outcomes. The existing unfixed-package fixture now supplies the independent measurement, checks exact-lines guidance and preserves the rejected world.
+
+Live embodied parent edges are collected and applied through one existing placement batch before depleted carriers are checked for contents and retired in selected child-before-parent order. Binding, live stock, scoped counts and destination policy checks remain unchanged. A normal two-line transfer of two one-piece carriers exposed the false transient cycle when a generic node separated the selected carriers; the direct-nesting control passed on the same source. Both ordinary forms now publish the final forest and retain exact retry behavior. No ancestry traversal or new graph owner was added.
+
+Source and test types and all 201 cases in the existing container, policy-operation and fungibility families pass. Full frozen package, conformance, formal and installed-artifact qualification follows this consolidated correction.

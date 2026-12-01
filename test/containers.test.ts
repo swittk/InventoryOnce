@@ -396,6 +396,63 @@ describe("generic placement topology", () => {
     expect((await inventory.read.world()).projection.lastRecordSequence).toBe(3);
   });
 
+  /** Live carrier edges in one ordinary transfer must be checked against its completed forest. */
+  it.each([false, true])("reconciles live carrier parents as one final forest (generic middle=%s)", async (genericMiddle) => {
+    const inventory = createTestInventory(undefined, createHeterogeneousPlacementCatalog());
+    const one = stockAmount("1", "piece");
+    const outer = { itemId: "item-a", serialId: "outer", placementNodeId: "bay" };
+    await inventory.stock.receive({
+      operationId: "receive-outer-carrier", occurredAtEpochMs: time0, to: outer, amount: one,
+    });
+    await inventory.placement.define({
+      operationId: "define-outer-carrier", occurredAtEpochMs: time0, nodeId: "0-outer",
+      placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "outer" } },
+    });
+    if (genericMiddle) {
+      await inventory.placement.move({
+        operationId: "place-generic-middle", occurredAtEpochMs: time0, nodeId: "middle", into: "0-outer",
+      });
+    }
+    const inner = {
+      itemId: "item-a", serialId: "inner", placementNodeId: genericMiddle ? "middle" : "0-outer",
+    };
+    await inventory.stock.receive({
+      operationId: "receive-inner-carrier", occurredAtEpochMs: time0, to: inner, amount: one,
+    });
+    await inventory.placement.define({
+      operationId: "define-inner-carrier", occurredAtEpochMs: time0, nodeId: "z-inner",
+      placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "inner" } },
+    });
+
+    const before = await inventory.read.world();
+    const command = {
+      operationId: "reorient-live-carriers", occurredAtEpochMs: time1,
+      lines: [
+        { from: inner, toPlacementNodeId: "bay", amount: one },
+        { from: outer, toPlacementNodeId: "z-inner", amount: one },
+      ],
+    };
+    const moved = await inventory.stock.transferMany(command);
+    expect(moved.event.kind).toBe(InventoryEventKind.Transfer);
+    expect(await inventory.read.placementAncestry("z-inner")).toEqual(["z-inner", "bay"]);
+    expect(await inventory.read.placementAncestry("0-outer")).toEqual(["0-outer", "z-inner", "bay"]);
+    if (genericMiddle) {
+      expect(await inventory.read.placementAncestry("middle")).toEqual(["middle", "0-outer", "z-inner", "bay"]);
+    }
+    const positions = await inventory.read.positions({ itemId: "item-a" });
+    expect(positions.find((row) => row.key.serialId === "inner")?.key.placementNodeId).toBe("bay");
+    expect(positions.find((row) => row.key.serialId === "outer")?.key.placementNodeId).toBe("z-inner");
+    expect(positions.map((row) => row.measurements.primary.quantity)).toEqual([
+      parseQuantity("1", "piece"), parseQuantity("1", "piece"),
+    ]);
+    const after = await inventory.read.world();
+    expect(after.revision).toBe(before.revision + 1);
+    const retry = await inventory.stock.transferMany(command);
+    expect(retry.replayed).toBe(true);
+    expect(retry.event).toEqual(moved.event);
+    expect(await inventory.read.world()).toEqual(after);
+  });
+
   it("corrects an embodied serial transfer using its stock-derived placement parent", async () => {
     const inventory = createTestInventory(undefined, createHeterogeneousPlacementCatalog());
     await inventory.stock.receive({
