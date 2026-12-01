@@ -259,6 +259,8 @@ export function assertFormalMutationRegistrationConsistency(
 /** Named false absence claims that ordinary positive models must refute with concrete reachable states. */
 export const formalPositiveReachabilityChecks = Object.freeze([
   ["ReservationScope", "ReservationScopeDetachedHoldWitness", "ExactHoldAlwaysAvailable"],
+  ["ReservationScope", "ReservationScopeDisjointAdmissionWitness", "DisjointShortageAdmissionIsUnreachable"],
+  ["ReservationScopeAllocationReplacement", "ReservationScopeAllocationReplacementDisjointAdmissionWitness", "DisjointShortageAdmissionIsUnreachable"],
   ["FungibilityPool", "FungibilityPoolStrandedHoldWitness", "AllocatedClaimNeverStrandedByTransfer"],
   ["RecordedDeficit", "RecordedDeficitMixedTransferWitness", "MixedTransferIsUnreachable"],
   ["RecordedDeficit", "RecordedDeficitPositiveUnlabelledWitness", "PositiveUnlabelledSettlementIsUnreachable"],
