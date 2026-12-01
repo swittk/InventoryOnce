@@ -293,7 +293,7 @@ edit: 2026-08-26 14:54 +0700 — final read-boundary recertification (no kernel 
 
 - The downstream application's remaining scalar read was switched to the existing public published-snapshot API; no InventoryOnce package logic changed in this correction.
 - Re-certified the exact package: strict check, 26 files / 355 tests, build, and the complete registered formal suite. `AuthorityWriterFence` remained 10,130,490 generated / 2,234,410 distinct / depth 34; every model passed.
-- The final anti-regrowth audit now proves ordinary app code cannot reconstruct native current reads or use compatibility balance/expiry as authority. Evidence is under `.chatgpt/test-markers/read-report-frontend-final.{green,report,review}`.
+- The final anti-regrowth audit now proves ordinary app code cannot reconstruct native current reads or use compatibility balance/expiry as authority. The corresponding qualification report and review were retained.
 
 edit: 2026-08-27 04:52 +0700 — final formal implementation, index, and production assurance seal
 
@@ -309,7 +309,7 @@ edit: 2026-08-27 07:52 +0700 — first real-clinic immutable migration dry-run
 - The source compiled identically twice and a second fresh-database execution produced eight byte-identical artifacts. Catalogue digest `06187450...100b`; plan digest SHA-256 `6537770e...0580`; source-root SHA-256 `0fb28217...371e`; empty base root `13b92af2...98e`; 144 candidate opening events. The plan is blocked, so no target world root/revision exists.
 - Accounted for all current physical rows (131 stock + 185 lot; no substock/recipe rows) and all 570 legacy history/pending rows (239 adjustments, 329 mutations, 2 pending ops). Current results: 120 stock rows represented by exact lots, 5 zero, 6 blocked; 144 lot rows compiled, 35 zero, 5 blocked, 1 additional negative lot unrepresented. Latest saved mutation tails: 84 match current parent, 47 have no saved tail, zero mismatches.
 - Canary blockers: 5 negative lot rows, 1 unresolved lot-unit row, 1 negative parent row, 5 parent/lot total mismatches, the paired negative lot under the negative parent, 2 pending ops, and 2 `started` mutations. One pending/+1 mutation pair is a strong 47 ms semantic match; one pending row predates the mutation ledger; one started mutation is orphaned.
-- Durable evidence: `.chatgpt/real-clinic-migration/artifacts/canary-report.md`, `canary-summary.json`, exact plan/reconciliation JSON, final digest manifest, and deterministic tarball `clinic-backup-2026-08-27-071258.inventoryonce-dry-run-canary.tar.gz` (`077a4c6b...e4ed`). Focused package/backend migration/type tests remain green under default and SQLite.
+- Durable evidence includes the migration canary report and summary, exact plan/reconciliation JSON, final digest manifest, and deterministic canary archive. Focused package/backend migration/type tests remain green under default and SQLite.
 
 edit: 2026-08-27 — Record-deficit semantics and deterministic clinic canary
 
@@ -2892,3 +2892,10 @@ Scalar catalogue selection now returns the requested item's retained lookup and 
 The public surface mapping explicitly assigns scoped adapter helpers to their existing lifecycle, deterministic index, publication and read families. Selected placement candidates belong to current reads. The traceability mapping now describes legal association and genealogy assertions while reserving consumed/produced topology requirements for physical transformations; the existing models, invariants and declared gaps are unchanged.
 
 Direct executable witnesses cover zero-stock lot metadata, the earliest lot or ancestor expiry at its inclusive boundary, and child-first ordering through both canonical and exact-parent readers. The audit continues to reject unmapped or unwitnessed public exports. Generated ledgers are regenerated before freezing the integrated source for the complete executable, runtime, package and formal qualification. Exact-run qualification receipts are excluded from the published package.
+
+
+## 2026-12-01 — Assert the retained fungibility publication boundary
+
+The catalogue-publication fixture expected wording from the former whole-catalogue guard. Both current planners resolve the selected pool from the accepted published catalogue and reject its missing retained revision earlier. The fixture now asserts that exact missing revision, an unchanged published stock head, and the existing absence of a durable operation. Its subsequent checks still publish the new pool and exercise both the new definition and the retained old definition.
+
+The first complete qualification attempt stopped at this diagnostic assertion after 1,406 trace cases passed; later runtime, build and formal phases were not reached. The corrected fixture and regenerated correspondence will be committed before the complete gate is rerun.

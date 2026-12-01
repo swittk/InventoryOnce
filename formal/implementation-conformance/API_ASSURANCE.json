@@ -4,7 +4,7 @@
     "callAndConstructSignatures": 727,
     "classMethods": 134,
     "compilerCallGraphCallables": 6531,
-    "compilerCallGraphEdges": 19862,
+    "compilerCallGraphEdges": 19863,
     "compilerCallGraphTestRoots": 81,
     "compilerCallGraphUnresolvedApis": 0,
     "compilerCallGraphWitnessedApis": 727,
@@ -86652,10 +86652,10 @@
               "column": 76,
               "file": "test/catalog-publication.test.ts",
               "hasBody": true,
-              "id": "test/catalog-publication.test.ts:14782:<anonymous@430>",
+              "id": "test/catalog-publication.test.ts:15060:<anonymous@433>",
               "kind": "ArrowFunction",
-              "line": 430,
-              "name": "<anonymous@430>",
+              "line": 433,
+              "name": "<anonymous@433>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -108711,10 +108711,10 @@
               "column": 76,
               "file": "test/catalog-publication.test.ts",
               "hasBody": true,
-              "id": "test/catalog-publication.test.ts:14782:<anonymous@430>",
+              "id": "test/catalog-publication.test.ts:15060:<anonymous@433>",
               "kind": "ArrowFunction",
-              "line": 430,
-              "name": "<anonymous@430>",
+              "line": 433,
+              "name": "<anonymous@433>",
               "reason": "external-callback-dispatch"
             },
             {

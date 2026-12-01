@@ -315,6 +315,8 @@ describe("append-only retained catalogue publication", () => {
     await expect(
       extendedInventory.fungibility.definition(poolV2.revisionId)
     ).rejects.toThrow("Unknown inventory fungibility revision");
+    /** A missing retained definition must fail before publishing any physical or catalogue change. */
+    const beforeUnpublishedIssue = await storage.readSegmentedStockHead();
     await expect(
       extendedInventory.fungibility.issue({
         operationId: "issue-unpublished-fungibility-v2",
@@ -324,7 +326,8 @@ describe("append-only retained catalogue publication", () => {
         method: InventoryAllocationMethod.Fifo,
         scope: { placementNodeIds: ["store"] },
       })
-    ).rejects.toThrow("publish the retained inventory catalogue first");
+    ).rejects.toThrow(`Unknown inventory fungibility revision '${poolV2.revisionId}'.`);
+    expect(await storage.readSegmentedStockHead()).toEqual(beforeUnpublishedIssue);
     expect(
       await storage.readOperation("issue-unpublished-fungibility-v2")
     ).toBeUndefined();
