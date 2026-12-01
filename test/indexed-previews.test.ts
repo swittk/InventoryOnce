@@ -1,0 +1,173 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  InventoryDeficitPolicy,
+  createInventoryOnce,
+  defineInventoryCatalog,
+  defineScalarInventoryItem,
+  parseQuantity,
+  scalarInventoryMeasurements,
+  stockAmount,
+  type InventoryTransformationDefinitionRevision,
+} from "../src/index.js";
+import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
+import type { InventoryDurableStorage, InventorySegmentedStockPlanningCapability } from "../src/storage.js";
+import { canonicalForwardingStorage, clockAt, time0, time1, time2, time3 } from "./test-fixtures.js";
+
+afterEach(() => vi.restoreAllMocks());
+
+/** Seed exact signed forms in a movable hierarchy before publishing the transformation definition. */
+async function transformationPreviewFixture() {
+  const a = defineScalarInventoryItem({ itemId: "selected-a", revisionId: "a-v1", axisId: "pieces", unit: "piece" });
+  const b = defineScalarInventoryItem({ itemId: "selected-b", revisionId: "b-v1", axisId: "pieces", unit: "piece" });
+  const output = defineScalarInventoryItem({ itemId: "selected-output", revisionId: "output-v1", axisId: "pieces", unit: "piece" });
+  const unrelated = [];
+  for (let index = 0; index < 16; index += 1) {
+    unrelated.push(defineScalarInventoryItem({
+      itemId: "unrelated-" + index,
+      revisionId: "unrelated-v1-" + index,
+      axisId: "pieces",
+      unit: "piece",
+    }));
+  }
+  const activeItemRevisionIds: Record<string, string> = {
+    [a.itemId]: a.revisionId,
+    [b.itemId]: b.revisionId,
+    [output.itemId]: output.revisionId,
+  };
+  for (const item of unrelated) activeItemRevisionIds[item.itemId] = item.revisionId;
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [a, b, output, ...unrelated],
+    activeItemRevisionIds,
+  });
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({ catalog, storage, clock: clockAt(time3), deficitPolicy: InventoryDeficitPolicy.Record });
+  for (const nodeId of ["room", "shelf", "outside"]) {
+    await inventory.placement.define({
+      operationId: "define-" + nodeId,
+      occurredAtEpochMs: time0,
+      nodeId,
+      placementNode: { acceptsPlacement: true },
+    });
+  }
+  await inventory.placement.move({ operationId: "place-shelf", occurredAtEpochMs: time0, nodeId: "shelf", into: "room" });
+  await inventory.stock.receive({
+    operationId: "receive-a",
+    occurredAtEpochMs: time1,
+    to: { itemId: a.itemId, placementNodeId: "shelf", lotId: "a-positive" },
+    amount: stockAmount("5", "piece"),
+  });
+  await inventory.stock.receive({
+    operationId: "receive-b",
+    occurredAtEpochMs: time1,
+    to: { itemId: b.itemId, placementNodeId: "shelf", lotId: "b-positive" },
+    amount: stockAmount("3", "piece"),
+  });
+  await inventory.stock.receive({
+    operationId: "receive-outside",
+    occurredAtEpochMs: time1,
+    to: { itemId: a.itemId, placementNodeId: "outside" },
+    amount: stockAmount("100", "piece"),
+  });
+  await inventory.stock.issue({
+    operationId: "record-a-deficit",
+    occurredAtEpochMs: time2,
+    from: { itemId: a.itemId, placementNodeId: "shelf", lotId: "a-deficit" },
+    amount: stockAmount("2", "piece"),
+  });
+  const definition: InventoryTransformationDefinitionRevision = {
+    transformationId: "combine",
+    revisionId: "combine-v1",
+    inputs: [
+      { lineId: "a", itemRevisionId: a.revisionId, amount: scalarInventoryMeasurements("pieces", parseQuantity("4", "piece")) },
+      { lineId: "b", itemRevisionId: b.revisionId, amount: scalarInventoryMeasurements("pieces", parseQuantity("4", "piece")) },
+    ],
+    outputs: [
+      { lineId: "out", itemRevisionId: output.revisionId, amount: scalarInventoryMeasurements("pieces", parseQuantity("1", "piece")) },
+    ],
+  };
+  await inventory.catalog.extend({
+    operationId: "publish-transformation",
+    occurredAtEpochMs: time2,
+    extension: { transformationRevisions: [definition], activeTransformationRevisionIds: { [definition.transformationId]: definition.revisionId } },
+  });
+  return {
+    storage,
+    inventory,
+    /** Cold facade must discover the published definition without configured catalogue state. */
+    cold: createInventoryOnce({ storage, clock: clockAt(time3), deficitPolicy: InventoryDeficitPolicy.Record }),
+    canonical: createInventoryOnce({
+      storage: canonicalForwardingStorage(storage),
+      clock: clockAt(time3),
+      deficitPolicy: InventoryDeficitPolicy.Record,
+    }),
+    input: {
+      transformationRevisionId: definition.revisionId,
+      selectorsByInputLine: {
+        a: { itemId: a.itemId, withinPlacementNodeIds: ["room"] },
+        b: { itemId: b.itemId, withinPlacementNodeIds: ["room"] },
+      },
+    },
+  };
+}
+
+describe("indexed transformation previews", () => {
+  it("uses published exact forms and selected positive stock without unrelated definitions, claims or whole-world reads", async () => {
+    const { storage, cold, canonical, input } = await transformationPreviewFixture();
+    const expected = await canonical.transformations.plan(input);
+    const readCatalog = storage.readInventoryCatalogRecords.bind(storage);
+    const catalogReads = vi.spyOn(storage, "readInventoryCatalogRecords").mockImplementation((request) => {
+      for (const key of request.keys) expect(key.id.startsWith("unrelated-")).toBe(false);
+      return readCatalog(request);
+    });
+    vi.spyOn(storage, "readWorld").mockImplementation(() => { throw new Error("Unexpected whole-world read"); });
+    vi.spyOn(storage, "readSegmentedStockPool").mockImplementation(() => { throw new Error("Physical previews do not need claim side results"); });
+    const actual = await cold.transformations.plan(input);
+    expect(actual).toEqual(expected);
+    expect(catalogReads).toHaveBeenCalled();
+    expect(actual.applicable).toBe(false);
+    expect(actual.inputs[0]?.available.primary.quantity).toEqual(parseQuantity("5", "piece"));
+    expect(actual.inputs[0]?.sufficient).toBe(true);
+    expect(actual.inputs[1]?.sufficient).toBe(false);
+    await expect(cold.transformations.plan({
+      ...input,
+      selectorsByInputLine: { a: { itemId: "selected-b" } },
+    })).rejects.toThrow("selector belongs to another item");
+  });
+
+  it("retries a topology publication between exact input reads instead of returning a mixed plan", async () => {
+    const { storage, inventory, cold, canonical, input } = await transformationPreviewFixture();
+    const before = storage.readSegmentedStockHead();
+    const segment = storage.readPositionSegment();
+    let moved = false;
+    let firstInputReads = 0;
+    const indexedStorage: InventoryDurableStorage & InventorySegmentedStockPlanningCapability = storage;
+    vi.spyOn(indexedStorage, "readPositionSegment").mockReturnValue({
+      ...segment,
+      /** Interleave one real parent-edge publication between exact transformation input reads. */
+      queryPositions: async (selector) => {
+        const positions = await segment.queryPositions(selector);
+        if (selector.itemRevisionIds?.[0] === "a-v1") {
+          firstInputReads += 1;
+          if (!moved) {
+            moved = true;
+            await inventory.placement.move({
+              operationId: "move-selected-shelf",
+              occurredAtEpochMs: time3,
+              nodeId: "shelf",
+              into: "outside",
+            });
+          }
+        }
+        return positions;
+      },
+    });
+    const worldTrap = vi.spyOn(storage, "readWorld").mockImplementation(() => { throw new Error("Unexpected whole-world read"); });
+    const actual = await cold.transformations.plan(input);
+    expect(moved).toBe(true);
+    expect(firstInputReads).toBe(2);
+    expect(actual.worldRevision).toBe(before.worldRevision + 1);
+    for (const line of actual.inputs) expect(line.positions).toEqual([]);
+    worldTrap.mockRestore();
+    expect(actual).toEqual(await canonical.transformations.plan(input));
+  });
+});

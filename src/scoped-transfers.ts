@@ -10,7 +10,7 @@ import {
   InventoryCatalogRecordKind, InventoryCatalogRevisionConflictError, type InventoryCatalogKey,
 } from "./keyed-catalog-contract.js";
 import type { InventoryDeficitPolicy } from "./projection.js";
-import type { InventoryStockPositionKey } from "./model.js";
+import { inventoryStockPositionIdentity, type InventoryStockPosition, type InventoryStockPositionKey } from "./model.js";
 import { inventoryStorageSupportsSegmentedReservations } from "./reservation-storage.js";
 import { assertInventoryReservationsFeasible, inventoryReservationCompetitionBookForPositions } from "./reservations.js";
 import {
@@ -25,7 +25,7 @@ import {
   type InventoryDurableStorage, type InventoryOperationReceipt, type InventorySegmentedStockHead,
 } from "./storage.js";
 import {
-  createInventoryTransferPrepareEvent, createInventoryTransferDispatchEvent, createInventoryTransferReceiveEvent,
+  applyInventoryTransferLifecycleEvent, createInventoryTransferPrepareEvent, createInventoryTransferDispatchEvent, createInventoryTransferReceiveEvent,
   createInventoryTransferReleaseEvent,
   type CreateInventoryTransferDispatchEventInput, type CreateInventoryTransferPrepareEventInput,
   type CreateInventoryTransferReceiveEventInput, type CreateInventoryTransferReleaseEventInput,
@@ -102,6 +102,8 @@ interface InventoryScopedTransferProtectionInput {
   readonly recordedAtEpochMs: number;
   /** Existing signed-stock policy used by the shared exact stock trial. */
   readonly deficitPolicy: InventoryDeficitPolicy;
+  /** Exact current lifecycle row captured at the same head, when this identity already exists. */
+  readonly transfer?: InventoryTransfer;
 }
 
 /** Existing native commit, catalogue and exact transfer-row reads required by physical completion. */
@@ -167,7 +169,9 @@ export async function commitInventoryScopedTransferOperation(
       const recordedAtEpochMs = input.clock.nowEpochMs();
       assertInventoryEpochMilliseconds(recordedAtEpochMs, "inventory durable record time");
       const event = createInventoryScopedTransferEvent(command, context.catalog, transfer);
-      if (protectPrepare !== undefined) await protectPrepare({ context, event, recordedAtEpochMs });
+      if (protectPrepare !== undefined) await protectPrepare({
+        context, event, recordedAtEpochMs, ...(transfer === undefined ? {} : { transfer }),
+      });
       if (!sameTransferHead(head, await storage.readSegmentedStockHead())) continue;
 
       publicationAttempted = true;
@@ -282,12 +286,20 @@ async function protectScopedInventoryTransferPrepare(input: InventoryScopedTrans
     storage, context, state: {}, needsStock: true, initialPositions,
     atEpochMs: recordedAtEpochMs, recordedAtEpochMs,
   });
+  const committed = commitInventoryEvent(event, recordedAtEpochMs, context.head.recordSequence + 1);
+  /** The lifecycle owner validates physical source capacity before the reservation stock trial. */
+  const physical: Record<string, InventoryStockPosition> = {};
+  for (const { position } of dependencies.rows) physical[inventoryStockPositionIdentity(position.key)] = position;
+  applyInventoryTransferLifecycleEvent(
+    input.transfer === undefined ? {} : { [input.transfer.transferId]: input.transfer },
+    physical,
+    committed
+  );
   /** Complete pools can contain disjoint claims; trim them using the actual pre-event resource graph. */
   const book = inventoryReservationCompetitionBookForPositions({
     catalog: context.catalog, projection: dependencies.stock, book: dependencies.book,
     atEpochMs: recordedAtEpochMs, positions,
   });
-  const committed = commitInventoryEvent(event, recordedAtEpochMs, context.head.recordSequence + 1);
   /** The shared trial preserves real FIFO starts, ancestry and expiry without constructing a world. */
   const afterStock = applyInventoryReservationStockEvent({
     rows: dependencies.rows, stock: dependencies.stock, event: committed,

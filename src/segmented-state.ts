@@ -269,7 +269,8 @@ export interface InventorySegmentedPositionSnapshotRead<Result> {
 
 /**
  * Read one logical result across a single segmented revision.
- * Async adapters may retry when publication interleaves; callers can fall back after bounded attempts.
+ * Async adapters retry interleaved publication and reject after bounded contention;
+ * a coherent undefined callback result can still declare an unsupported selector.
  */
 export async function readInventorySegmentedPositionSnapshot<Result>(
   storage: InventorySegmentedPositionStorageCapability,
@@ -288,11 +289,14 @@ export async function readInventorySegmentedPositionSnapshot<Result>(
     const beforeRevision = await segment.revision();
     const value = await read(segment);
     const afterRevision = await segment.revision();
-    if (beforeRevision === afterRevision) {
+    // A canonical publication can replace this reader without changing its detached revision.
+    const latest = await storage.readPositionSegment();
+    const latestRevision = await latest.revision();
+    if (beforeRevision === afterRevision && afterRevision === latestRevision) {
       return { coherent: true, value };
     }
   }
-  return { coherent: false };
+  throw new Error(`Inventory position read could not capture one published revision after ${maxAttempts} attempts.`);
 }
 
 /** Indexed mutable position store that database adapters can implement transactionally. */

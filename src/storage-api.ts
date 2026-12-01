@@ -82,3 +82,5 @@ export {
   type PlanInventorySegmentedEmbodimentInput,
 } from "./segmented-embodiment.js";
 export type { ReadInventorySegmentedEmbodimentNodeInput } from "./segmented-metadata.js";
+
+export { applyInventoryTransferLifecycleEvent } from "./transfers.js";

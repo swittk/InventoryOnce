@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   findInventoryEventByOperationId,
+  InventoryCollectionMemberKind,
+  createInventoryOnce,
+  defineInventoryCatalog,
+  defineScalarInventoryFungibilityPool,
+  defineScalarInventoryItem,
+  parseQuantity,
+  unitCode,
   InventoryDeficitPolicy,
   inventoryStockSelector,
   packageAmount,
@@ -8,7 +15,11 @@ import {
 } from "../src/index.js";
 import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
 import { summarizeInventoryStock } from "../src/kernel.js";
+import { InventoryCatalogRecordKind } from "../src/keyed-catalog-contract.js";
+import { readInventoryScopedPositionSelection } from "../src/scoped-summaries.js";
 import {
+  canonicalForwardingStorage,
+  clockAt,
   createTabletCatalog,
   createTestInventory,
   time0,
@@ -261,5 +272,320 @@ describe("generic InventoryOnce read model", () => {
     expect(revision.itemRevisionId).toBe("item-a-v2");
     expect(primaryMinor(revision.total)).toBe(0);
     expect(revision.positions).toEqual([]);
+  });
+});
+
+
+/** Summary and topology reads whose supported native route must never exhaust into a full world. */
+type NativeSummaryReadKind = "collection" | "fungibility" | "summary" | "positions" | "parent" | "children" | "ancestry";
+
+/** Common physical dimensions shared by all members in the native summary fixture. */
+const nativeSummaryScope = { withinPlacementNodeIds: ["native-room"], ownerIds: ["clinic"] };
+
+/** Exercise the existing public read contract without replacing its semantic aggregation. */
+function readNativeSummaryFixture(kind: NativeSummaryReadKind, inventory: ReturnType<typeof createInventoryOnce>) {
+  switch (kind) {
+    case "collection": return inventory.collections.summary({ collectionRevisionId: "native-collection-v1", scope: nativeSummaryScope });
+    case "fungibility": return inventory.fungibility.summary({ fungibilityRevisionId: "native-pool-v1", scope: nativeSummaryScope });
+    case "summary": return inventory.read.summary(inventoryStockSelector("native-shared", { ...nativeSummaryScope, itemRevisionIds: ["native-shared-v1"] }));
+    case "positions": return inventory.read.positions(inventoryStockSelector("native-shared", { ...nativeSummaryScope, itemRevisionIds: ["native-shared-v1"] }));
+    case "parent": return inventory.read.placementParent("native-alpha");
+    case "children": return inventory.read.placementChildren("native-room");
+    case "ancestry": return inventory.read.placementAncestry("native-alpha");
+  }
+}
+
+/** Publish nested exact membership, a newer active revision, a zero member, and signed scoped stock. */
+async function nativeSummaryFixture() {
+  const old = defineScalarInventoryItem({ itemId: "native-shared", revisionId: "native-shared-v1", axisId: "pieces", unit: "piece" });
+  const active = defineScalarInventoryItem({ itemId: "native-shared", revisionId: "native-shared-v2", axisId: "pieces", unit: "piece" });
+  const member = defineScalarInventoryItem({ itemId: "native-member", revisionId: "native-member-v1", axisId: "pieces", unit: "piece" });
+  const zero = defineScalarInventoryItem({ itemId: "native-zero", revisionId: "native-zero-v1", axisId: "pieces", unit: "piece" });
+  const cold = defineScalarInventoryItem({ itemId: "native-cold", revisionId: "native-cold-v1", axisId: "pieces", unit: "piece" });
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [old, active, member, zero, cold],
+    activeItemRevisionIds: { [old.itemId]: active.revisionId, [member.itemId]: member.revisionId, [zero.itemId]: zero.revisionId, [cold.itemId]: cold.revisionId },
+    collectionRevisions: [{
+      collectionId: "native-collection", revisionId: "native-collection-v1",
+      members: [
+        { kind: InventoryCollectionMemberKind.CollectionRevision, revisionId: "native-nested-v1" },
+        { kind: InventoryCollectionMemberKind.ItemRevision, revisionId: member.revisionId },
+        { kind: InventoryCollectionMemberKind.ItemRevision, revisionId: zero.revisionId },
+      ],
+      rollups: [{ rollupId: "pieces", basisAxisId: "pieces", basisUnit: unitCode("piece"),
+        members: [old, member, zero].map(
+          /** Exact 1:1 roll-up keeps the zero and signed contributions visible. */
+          (item) => ({ itemRevisionId: item.revisionId, measurementAxisId: "pieces", memberQuantity: parseQuantity("1", "piece"), rollupQuantity: parseQuantity("1", "piece") })),
+      }],
+    }, {
+      collectionId: "native-nested", revisionId: "native-nested-v1",
+      members: [{ kind: InventoryCollectionMemberKind.ItemRevision, revisionId: old.revisionId }],
+    }],
+    activeCollectionRevisionIds: { "native-collection": "native-collection-v1", "native-nested": "native-nested-v1" },
+    fungibilityRevisions: [defineScalarInventoryFungibilityPool({
+      poolId: "native-pool", revisionId: "native-pool-v1", basisAxisId: "equivalent", basisUnit: "piece",
+      members: [{ item: old }, { item: member, poolQuantity: "2" }, { item: zero }],
+    })],
+    activeFungibilityRevisionIds: { "native-pool": "native-pool-v1" },
+  });
+  const backing = createInMemoryInventoryDurableStorage();
+  const writer = createInventoryOnce({ catalog, storage: backing, clock: clockAt(time2), deficitPolicy: InventoryDeficitPolicy.Record });
+  for (const nodeId of ["native-alpha", "native-zeta", "native-debt"]) {
+    await writer.placement.move({ operationId: `place-${nodeId}`, nodeId, into: "native-room", occurredAtEpochMs: time0 });
+  }
+  const receipts = [
+    { item: old, node: "native-alpha", owner: "clinic", quantity: "3" },
+    { item: old, node: "native-zeta", owner: "clinic", quantity: "2" },
+    { item: old, node: "native-alpha", owner: "elsewhere", quantity: "70" },
+    { item: active, node: "native-alpha", owner: "clinic", quantity: "50" },
+    { item: member, node: "native-zeta", owner: "clinic", quantity: "4" },
+    { item: member, node: "native-outside", owner: "clinic", quantity: "80" },
+    { item: cold, node: "native-room", owner: "clinic", quantity: "100" },
+  ];
+  for (const [index, row] of receipts.entries()) {
+    await writer.stock.receive({ operationId: `native-receipt-${index}`, occurredAtEpochMs: time0,
+      to: { itemId: row.item.itemId, placementNodeId: row.node, ownerId: row.owner }, itemRevisionId: row.item.revisionId,
+      amount: stockAmount(row.quantity, "piece") });
+  }
+  await writer.stock.issue({ operationId: "native-deficit", occurredAtEpochMs: time1,
+    from: { itemId: member.itemId, placementNodeId: "native-debt", ownerId: "clinic" }, amount: stockAmount("1", "piece") });
+  return {
+    /** Real published storage reused by native and capability-absent readers. */
+    backing,
+    /** Deliberate writer used to interleave actual accepted publications in race controls. */
+    writer,
+    /** Reopened reader proves that configured full catalogue objects are unnecessary. */
+    native: createInventoryOnce({ storage: backing, clock: clockAt(time2) }),
+    /** Current canonical fallback reads the same accepted physical and catalogue truth. */
+    canonical: createInventoryOnce({ storage: canonicalForwardingStorage(backing), clock: clockAt(time2) }),
+  };
+}
+
+describe("native selected summary acquisition and read contention", () => {
+  it("passes the accepted world revision with the captured rows after real publication contention", async () => {
+    const { backing, writer, canonical } = await nativeSummaryFixture();
+    const selector = inventoryStockSelector("native-member", { ...nativeSummaryScope, itemRevisionIds: ["native-member-v1"] });
+    const beforeRevision = (await backing.readSegmentedStockHead()).worldRevision;
+    let changed = false;
+    let callbackCalls = 0;
+    const world = vi.fn(async () => { throw new Error("Shared selected acquisition requested the whole world."); });
+    const reader = new Proxy(backing, {
+      /** Publish actual stock after the first captured rows, forcing the callback to receive the later fence. */
+      get(target, property, receiver) {
+        if (property === "readWorld") return world;
+        if (property === "readPositionSegment") return () => {
+          const segment = target.readPositionSegment();
+          return { ...segment,
+            /** Interleave one real publication before completing the first selector read. */
+            queryPositions: async (selected: Parameters<typeof segment.queryPositions>[0]) => {
+              const rows = await segment.queryPositions(selected);
+              if (!changed) {
+                changed = true;
+                await writer.stock.receive({ operationId: "native-callback-revision", occurredAtEpochMs: time2,
+                  to: { itemId: "native-member", placementNodeId: "native-zeta", ownerId: "clinic" }, amount: stockAmount("3", "piece") });
+              }
+              return rows;
+            },
+          };
+        };
+        const value = Reflect.get(target, property, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const accepted = await readInventoryScopedPositionSelection({
+      storage: reader,
+      catalogKeys: [{ kind: InventoryCatalogRecordKind.ItemRevision, id: "native-member-v1" }],
+      /** This consumer requests one exact retained revision in the shared hierarchy scope. */
+      selectorsForCatalog: () => [selector],
+      /** Keep the accepted catalogue, physical rows, and publication revision together for the consumer. */
+      read: (catalog, positionsForSelector, worldRevision) => {
+        callbackCalls += 1;
+        return { item: catalog.itemRevision("native-member-v1"), positions: positionsForSelector(selector), worldRevision };
+      },
+    });
+    expect(changed).toBe(true);
+    expect(callbackCalls).toBe(1);
+    expect(accepted?.worldRevision).toBe((await backing.readSegmentedStockHead()).worldRevision);
+    expect(accepted?.worldRevision).toBeGreaterThan(beforeRevision);
+    expect(accepted?.positions).toEqual(await canonical.read.positions(selector));
+    expect(accepted?.item.revisionId).toBe("native-member-v1");
+    expect(world).not.toHaveBeenCalled();
+  });
+
+  it("preserves an unplaced native parent result without a whole-world fallback", async () => {
+    const { backing, native } = await nativeSummaryFixture();
+    const world = vi.spyOn(backing, "readWorld").mockImplementation(async () => {
+      throw new Error("An unplaced native parent requested the whole world.");
+    });
+    try {
+      expect(await native.read.placementParent("native-room")).toBeUndefined();
+      expect(world).not.toHaveBeenCalled();
+    } finally {
+      world.mockRestore();
+    }
+  });
+
+  it.each(["collection", "fungibility"] as const)("matches signed hierarchical %s summaries with zero members and bounded catalogue reads", async (kind) => {
+    const { backing, native, canonical } = await nativeSummaryFixture();
+    const expected = await readNativeSummaryFixture(kind, canonical);
+    const segment = backing.readPositionSegment();
+    const query = vi.fn((selector: Parameters<typeof segment.queryPositions>[0]) => {
+      const rows = segment.queryPositions(selector);
+      return rows === undefined ? undefined : [...rows].reverse();
+    });
+    const readSegment = vi.spyOn(backing, "readPositionSegment").mockReturnValue({ ...segment, queryPositions: query });
+    const world = vi.spyOn(backing, "readWorld").mockRejectedValue(new Error("Native member summary reconstructed the whole world."));
+    const keys = vi.spyOn(backing, "readInventoryCatalogRecords");
+    const indexes = vi.spyOn(backing, "queryInventoryCatalogRecords");
+    const claims = vi.spyOn(backing, "readSegmentedStockPool").mockImplementation(() => { throw new Error("Physical summaries must not read claim pools."); });
+    try {
+      expect(await readNativeSummaryFixture(kind, native)).toEqual(expected);
+      expect(query).toHaveBeenCalledTimes(3);
+      expect(query.mock.calls.map(([selector]) => selector.itemRevisionIds?.[0]).sort())
+        .toEqual(["native-member-v1", "native-shared-v1", "native-zero-v1"]);
+      expect(keys.mock.calls.flatMap(([input]) => input.keys).some((key) => key.id === "native-cold-v1" || key.id === "native-shared-v2")).toBe(false);
+      expect(indexes).not.toHaveBeenCalled();
+      expect(claims).not.toHaveBeenCalled();
+      expect(world).not.toHaveBeenCalled();
+      if (kind === "collection") {
+        const summary = await native.collections.summary({ collectionRevisionId: "native-collection-v1", scope: nativeSummaryScope });
+        expect(summary.rollups[0]?.total.amountMinor).toBe(8);
+        expect(summary.rollups[0]?.physicalTotal.amountMinor).toBe(9);
+        expect(summary.rollups[0]?.deficitTotal.amountMinor).toBe(1);
+        expect(summary.members.find((member) => member.itemRevisionId === "native-zero-v1")?.physical.positions).toEqual([]);
+      } else {
+        const summary = await native.fungibility.summary({ fungibilityRevisionId: "native-pool-v1", scope: nativeSummaryScope });
+        expect(summary.total.amountMinor).toBe(11);
+        expect(summary.physicalTotal.amountMinor).toBe(13);
+        expect(summary.deficitTotal.amountMinor).toBe(2);
+        expect(summary.members.find((member) => member.member.itemRevisionId === "native-zero-v1")?.memberQuantity.amountMinor).toBe(0);
+      }
+    } finally {
+      readSegment.mockRestore(); world.mockRestore(); keys.mockRestore(); indexes.mockRestore(); claims.mockRestore();
+    }
+  });
+
+  it.each(["collection", "fungibility", "summary", "positions"] as const)("retries the complete %s read after actual catalogue, stock, and hierarchy publication", async (kind) => {
+    const { backing, writer, canonical } = await nativeSummaryFixture();
+    const before = await readNativeSummaryFixture(kind, canonical);
+    let changed = false;
+    const world = vi.fn(async () => { throw new Error("A contended selected read fell through to the whole world."); });
+    const reader = new Proxy(backing, {
+      /** Preserve the real adapter while publishing after its first captured selector result. */
+      get(target, property, receiver) {
+        if (property === "readWorld") return world;
+        if (property === "readPositionSegment") return () => {
+          const segment = target.readPositionSegment();
+          return { ...segment,
+            /** Return real old rows once, then force catalogue and physical acquisition to restart together. */
+            queryPositions: async (selector: Parameters<typeof segment.queryPositions>[0]) => {
+              const rows = await segment.queryPositions(selector);
+              if (!changed) {
+                changed = true;
+                const added = defineScalarInventoryItem({ itemId: "native-race-cold", revisionId: "native-race-cold-v1", axisId: "pieces", unit: "piece" });
+                await writer.catalog.extend({ operationId: "native-race-definition", occurredAtEpochMs: time2,
+                  extension: { itemRevisions: [added], activeItemRevisionIds: { [added.itemId]: added.revisionId } } });
+                await writer.stock.receive({ operationId: "native-race-stock", occurredAtEpochMs: time2,
+                  to: { itemId: "native-member", placementNodeId: "native-zeta", ownerId: "clinic" }, amount: stockAmount("3", "piece") });
+                await writer.placement.move({ operationId: "native-race-topology", occurredAtEpochMs: time2,
+                  nodeId: "native-alpha", into: "native-outside" });
+              }
+              return rows;
+            },
+          };
+        };
+        const value = Reflect.get(target, property, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const result = await readNativeSummaryFixture(kind, createInventoryOnce({ storage: reader, clock: clockAt(time2) }));
+    expect(result).toEqual(await readNativeSummaryFixture(kind, canonical));
+    expect(result).not.toEqual(before);
+    expect(changed).toBe(true);
+    expect(world).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ...(["collection", "fungibility", "summary", "positions", "parent", "children", "ancestry"] as const).map(
+      /** Exercise supported values across every read route. */
+      (kind) => ({ kind, decline: false })),
+    ...(["collection", "fungibility", "summary", "positions"] as const).map(
+      /** An unstable decline must not masquerade as a coherent unsupported selector. */
+      (kind) => ({ kind, decline: true })),
+  ])("rejects exhausted $kind publication contention without a whole-world fallback (decline=$decline)", async ({ kind, decline }) => {
+    const { backing, writer } = await nativeSummaryFixture();
+    let publications = 0;
+    /** Change real topology after each queried value so every bounded attempt spans publications. */
+    const publish = async () => {
+      publications += 1;
+      await writer.placement.move({ operationId: `native-contention-${publications}`, occurredAtEpochMs: time2,
+        nodeId: "native-alpha", into: publications % 2 === 1 ? "native-outside" : "native-room" });
+    };
+    const world = vi.fn(async () => { throw new Error("Contention used a whole-world fallback."); });
+    const reader = new Proxy(backing, {
+      /** Return ordinary readers whose selected value races one genuine publication. */
+      get(target, property, receiver) {
+        if (property === "readWorld") return world;
+        if (property === "readPositionSegment") return () => {
+          const segment = target.readPositionSegment();
+          return { ...segment,
+            /** A supported selector keeps returning real signed rows while publication prevents a stable fence. */
+            queryPositions: async (selector: Parameters<typeof segment.queryPositions>[0]) => {
+              const rows = await segment.queryPositions(selector);
+              await publish();
+              return decline ? undefined : rows;
+            },
+          };
+        };
+        // Copy the frozen read surface before overriding its methods; preserve the real published readers.
+        if (property === "readPlacementSegment") return () => new Proxy({ ...target.readPlacementSegment() }, {
+          /** Interleave only the requested topology method and keep every other capability intact. */
+          get(segment, method, segmentReceiver) {
+            if (kind === "parent" && method === "parentNodeId") return async (nodeId: string) => {
+              const value = await segment.parentNodeId(nodeId); await publish(); return value;
+            };
+            if (kind === "children" && method === "childNodeIds") return async (nodeId: string) => {
+              const value = await segment.childNodeIds(nodeId); await publish(); return value;
+            };
+            if (kind === "ancestry" && method === "ancestry") return async (nodeId: string) => {
+              const value = await segment.ancestry(nodeId); await publish(); return value;
+            };
+            const value = Reflect.get(segment, method, segmentReceiver);
+            return typeof value === "function" ? value.bind(segment) : value;
+          },
+        });
+        const value = Reflect.get(target, property, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    await expect(readNativeSummaryFixture(kind, createInventoryOnce({ storage: reader, clock: clockAt(time2) })))
+      .rejects.toThrow("could not capture one published revision after 3 attempts");
+    expect(publications).toBeGreaterThanOrEqual(3);
+    expect(world).not.toHaveBeenCalled();
+  });
+
+  it.each(["collection", "fungibility", "summary", "positions"] as const)("rejects native %s selector decline without a whole-world fallback", async (kind) => {
+    const { backing } = await nativeSummaryFixture();
+    const world = vi.fn(async () => { throw new Error("A declined native selector requested the whole world."); });
+    const reader = new Proxy(backing, {
+      /** Declare unsupported hierarchy selection explicitly without fabricating empty position rows. */
+      get(target, property, receiver) {
+        if (property === "readWorld") return world;
+        if (property === "readPositionSegment") return () => ({ ...target.readPositionSegment(),
+          /** This conforming direct-only index declines hierarchy reads. */
+          queryPositions: () => undefined,
+        });
+        const value = Reflect.get(target, property, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    await expect(readNativeSummaryFixture(kind, createInventoryOnce({ storage: reader, clock: clockAt(time2) })))
+      .rejects.toThrow("Inventory native position read does not support the requested selector.");
+    expect(world).not.toHaveBeenCalled();
+  });
+
+  it.each(["collection", "fungibility", "summary", "positions", "parent", "children", "ancestry"] as const)("preserves canonical %s reads when optional capabilities are absent", async (kind) => {
+    const { native, canonical } = await nativeSummaryFixture();
+    expect(await readNativeSummaryFixture(kind, native)).toEqual(await readNativeSummaryFixture(kind, canonical));
   });
 });

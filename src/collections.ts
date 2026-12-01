@@ -174,7 +174,7 @@ export function summarizeInventoryCollectionFromPositions({
 }
 
 /** Normalize/copy one shared selector scope without retaining caller-owned arrays or shorthands. */
-function normalizeInventoryCollectionScope(
+export function normalizeInventoryCollectionScope(
   rawScope: InventoryCollectionStockScope
 ): InventoryCollectionStockScope {
   const normalized = normalizeInventoryStockSelector({
@@ -187,6 +187,20 @@ function normalizeInventoryCollectionScope(
   return scope;
 }
 
+/** Select one exact retained collection member using the shared normalized physical dimensions. */
+export function inventoryCollectionMemberSelector(
+  item: InventoryItemDefinitionRevision,
+  scope: InventoryCollectionStockScope
+): InventoryStockSelector {
+  return normalizeInventoryStockSelector({
+    ...scope,
+    /** Keep the member's stable item identity in the selected scope. */
+    itemId: item.itemId,
+    /** Preserve an explicit zero summary for this exact retained revision. */
+    itemRevisionIds: [item.revisionId],
+  });
+}
+
 /** Build the normal physical summary from selected rows of one exact collection member revision. */
 function summarizeExactCollectionMember(
   catalog: InventoryCatalogLookup,
@@ -194,13 +208,7 @@ function summarizeExactCollectionMember(
   item: InventoryItemDefinitionRevision,
   scope: InventoryCollectionStockScope
 ): InventoryCollectionMemberSummary {
-  const selector = normalizeInventoryStockSelector({
-    ...scope,
-    /** Keep the member's stable item identity in the selected scope. */
-    itemId: item.itemId,
-    /** Preserve an explicit zero summary for this exact retained revision. */
-    itemRevisionIds: [item.revisionId],
-  });
+  const selector = inventoryCollectionMemberSelector(item, scope);
   const summary = summarizeInventoryStockPositions({
     /** Resolve the member's measurement schema from the same catalogue. */
     catalog,

@@ -385,3 +385,27 @@ export function assertInventoryMeasurementsFollowPrimarySign(
   }
   throw new Error(`${label} axis '${axisId}' cannot be positive while primary is negative.`);
 }
+
+/** Compare required measurement axes, treating a missing independent measurement as zero. */
+export function inventoryMeasurementsCoverRequired(
+  available: InventoryMeasurementVector,
+  required: InventoryMeasurementVector
+): boolean {
+  if (
+    available.primary.axisId !== required.primary.axisId ||
+    compareQuantity(available.primary.quantity, required.primary.quantity) < 0
+  )
+    return false;
+  for (const needed of required.independent) {
+    const current = available.independent.find(
+      /** Match the same independently measured axis before comparing exact quantity. */
+      (candidate) => candidate.axisId === needed.axisId
+    );
+    if (current === undefined) {
+      if (needed.quantity.amountMinor > 0) return false;
+    } else if (compareQuantity(current.quantity, needed.quantity) < 0) {
+      return false;
+    }
+  }
+  return true;
+}
