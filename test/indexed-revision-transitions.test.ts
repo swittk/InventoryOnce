@@ -116,15 +116,17 @@ describe("indexed revision transition", () => {
       await oldInventory.stock.receive({ operationId: `receive-${lotId}`, occurredAtEpochMs: time1,
         to: { itemId: "subject", placementNodeId: "store", lotId }, amount: stockAmount("20", "piece") });
     }
-    await oldInventory.reservations.reserve({ operationId: "reserve-B", reservationId: "expired-current-B",
-      itemRevisionId: "subject-v1", selector: { itemId: "subject", placementNodeIds: ["store"], lotIds: ["B"] },
-      requested: parseQuantity("1", "piece"), createdAtEpochMs: time1, expiresAtEpochMs: time2 });
-    await oldInventory.counts.start({ operationId: "start-count-B", countId: "count-B", itemRevisionId: "subject-v1",
-      selector: { itemId: "subject", placementNodeIds: ["store"], lotIds: ["B"] }, startedAtEpochMs: time1 });
-    await oldInventory.transfers.prepare({ operationId: "prepare-B", transferId: "transfer-B", occurredAtEpochMs: time1,
-      transitPlacementNodeId: "transit", destinationPlacementNodeId: "destination",
-      lines: [{ lineId: "line-B", itemRevisionId: "subject-v1",
-        from: { itemId: "subject", placementNodeId: "store", lotId: "B" }, amount: stockAmount("2", "piece") }] });
+    for (const prefix of ["z", "a"]) {
+      await oldInventory.reservations.reserve({ operationId: `${prefix}-reserve-B`, reservationId: `${prefix}-expired-current-B`,
+        itemRevisionId: "subject-v1", selector: { itemId: "subject", placementNodeIds: ["store"], lotIds: ["B"] },
+        requested: parseQuantity("1", "piece"), createdAtEpochMs: time1, expiresAtEpochMs: time2 });
+      await oldInventory.counts.start({ operationId: `${prefix}-start-count-B`, countId: `${prefix}-count-B`, itemRevisionId: "subject-v1",
+        selector: { itemId: "subject", placementNodeIds: ["store"], lotIds: ["B"] }, startedAtEpochMs: time1 });
+      await oldInventory.transfers.prepare({ operationId: `${prefix}-prepare-B`, transferId: `${prefix}-transfer-B`, occurredAtEpochMs: time1,
+        transitPlacementNodeId: "transit", destinationPlacementNodeId: "destination",
+        lines: [{ lineId: "line-B", itemRevisionId: "subject-v1",
+          from: { itemId: "subject", placementNodeId: "store", lotId: "B" }, amount: stockAmount("2", "piece") }] });
+    }
     await inventory.catalog.publish({ operationId: "publish-target", occurredAtEpochMs: time2 });
     const selected = { ...request, selector: { itemId: "subject", placementNodeIds: ["store"], lotIds: ["A"] } };
     const expected = planInventoryRevisionTransition(await storage.readWorld(), selected);
@@ -136,7 +138,11 @@ describe("indexed revision transition", () => {
     const readWorld = vi.spyOn(storage, "readWorld").mockImplementation(() => { throw new Error("Unexpected world read"); });
     const plan = await inventory.stock.planRevisionTransition(selected);
     expect(plan).toEqual(expected);
-    expect(plan.blockers.map(({ code }) => code)).toEqual(["active-reservation", "active-count", "active-transfer"]);
+    expect(plan.blockers.map(({ code, message }) => [code, message.split("'")[1]])).toEqual([
+      ["active-reservation", "a-expired-current-B"], ["active-reservation", "z-expired-current-B"],
+      ["active-count", "a-count-B"], ["active-count", "z-count-B"],
+      ["active-transfer", "a-transfer-B"], ["active-transfer", "z-transfer-B"],
+    ]);
     expect(plan.lines.map(({ from }) => from.lotId)).toEqual(["A"]);
     await expect(inventory.stock.transitionRevision({ operationId: "blocked-transition", occurredAtEpochMs: time3, plan }))
       .rejects.toThrow("Revision-transition preview is blocked");

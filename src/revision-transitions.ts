@@ -19,6 +19,7 @@ import {
   type InventoryStockPositionKey,
   type InventoryStockPosition,
 } from "./model.js";
+import { compareInventoryIdentityText } from "./ordering.js";
 import { findInventoryPositions } from "./projection.js";
 import { compareQuantity, parseQuantity, positiveQuantity, quantityEq, zeroQuantity } from "./quantity.js";
 import { convertInventoryRevisionQuantity } from "./revision-transition-math.js";
@@ -217,36 +218,55 @@ export function planInventoryRevisionTransitionInContext({
   const positions = context.positions;
   // Open reservations consume the exact old item revision even when their
   // selector remains broad; never silently invalidate their claim bindings.
+  // Dependency arrays are unordered membership collections; blocker identities are canonical.
+  const reservationIds: string[] = [];
   for (const claim of context.reservations) {
     if (inventoryReservationRevisionDependencyKeys(claim).includes(request.fromRevisionId)) {
-      blockers.push({
-        code: "active-reservation",
-        message: "Release or finish active reservation '" + claim.reservationId +
-          "' before transitioning its item revision.",
-      });
+      reservationIds.push(claim.reservationId);
     }
+  }
+  reservationIds.sort(compareInventoryIdentityText);
+  for (const reservationId of reservationIds) {
+    blockers.push({
+      code: "active-reservation",
+      message: "Release or finish active reservation '" + reservationId +
+        "' before transitioning its item revision.",
+    });
   }
   // Counts freeze the item revision and observed position identities. Moving
   // those stock rows before reconciliation would strand the count's scope or
   // manufacture a false discrepancy, even when its observation is not complete.
+  // Sort only the current exact-revision count members before emitting their blocker group.
+  const countIds: string[] = [];
   for (const count of context.counts) {
-    if (!inventoryCountRevisionDependencyKeys(count).includes(request.fromRevisionId)) continue;
+    if (inventoryCountRevisionDependencyKeys(count).includes(request.fromRevisionId)) {
+      countIds.push(count.countId);
+    }
+  }
+  countIds.sort(compareInventoryIdentityText);
+  for (const countId of countIds) {
     blockers.push({
       code: "active-count",
-      message: "Reconcile or abandon open count '" + count.countId +
+      message: "Reconcile or abandon open count '" + countId +
         "' before changing its item revision.",
     });
   }
   // A prepared/partially received transfer retains source revision and exact
   // measurements. Converting the stock mid-lifecycle would strand its receipt.
+  // Preserve the transfer group while making its order independent of adapter row order.
+  const transferIds: string[] = [];
   for (const transfer of context.transfers) {
     if (inventoryTransferRevisionDependencyKeys(transfer).includes(request.fromRevisionId)) {
-      blockers.push({
-        code: "active-transfer",
-        message: "Complete or release transfer '" + transfer.transferId +
-          "' before changing this item revision.",
-      });
+      transferIds.push(transfer.transferId);
     }
+  }
+  transferIds.sort(compareInventoryIdentityText);
+  for (const transferId of transferIds) {
+    blockers.push({
+      code: "active-transfer",
+      message: "Complete or release transfer '" + transferId +
+        "' before changing this item revision.",
+    });
   }
   for (const position of positions) {
     const from = position.key;
