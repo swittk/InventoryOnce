@@ -43,23 +43,29 @@ export async function readInventoryScopedStockAvailability({
   const selector = normalizeInventoryStockSelector(rawSelector);
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const head = await storage.readSegmentedStockHead();
-    const catalog = head.worldRevision === 0 && configuredCatalog !== undefined ? configuredCatalog : await prepareInventoryCatalogLookup({
-      reader: storage, catalogRoot: head.catalogRoot,
-      keys: [...inventoryCatalogKeysForSelector(selector), { kind: InventoryCatalogRecordKind.ItemRevision, id: itemRevisionId }],
-    });
-    const item = catalog.itemRevision(itemRevisionId);
-    if (item.itemId !== selector.itemId || (selector.itemRevisionIds !== undefined &&
-        !selector.itemRevisionIds.includes(itemRevisionId))) {
-      throw new Error("Inventory availability item revision is outside the selector.");
+    try {
+      const catalog = head.worldRevision === 0 && configuredCatalog !== undefined ? configuredCatalog : await prepareInventoryCatalogLookup({
+        reader: storage, catalogRoot: head.catalogRoot,
+        keys: [...inventoryCatalogKeysForSelector(selector), { kind: InventoryCatalogRecordKind.ItemRevision, id: itemRevisionId }],
+      });
+      const item = catalog.itemRevision(itemRevisionId);
+      if (item.itemId !== selector.itemId || (selector.itemRevisionIds !== undefined &&
+          !selector.itemRevisionIds.includes(itemRevisionId))) {
+        throw new Error("Inventory availability item revision is outside the selector.");
+      }
+      const pool = await storage.readSegmentedStockPool({
+        selector: inventoryRecordedDeficitPoolSelector(selector, itemRevisionId),
+        itemRevisionId,
+        reservationAtEpochMs: atEpochMs,
+        exactHoldsOnly: true,
+      });
+      if ((await storage.readSegmentedStockHead()).worldRevision !== head.worldRevision) continue;
+      return summarizeInventoryPhysicalAvailability({ catalog, selector, item, pool, atEpochMs });
+    } catch (error) {
+      // Catalogue publication may invalidate exact reads before the closing head check.
+      if (error instanceof InventoryCatalogRevisionConflictError) continue;
+      throw error;
     }
-    const pool = await storage.readSegmentedStockPool({
-      selector: inventoryRecordedDeficitPoolSelector(selector, itemRevisionId),
-      itemRevisionId,
-      reservationAtEpochMs: atEpochMs,
-      exactHoldsOnly: true,
-    });
-    if ((await storage.readSegmentedStockHead()).worldRevision !== head.worldRevision) continue;
-    return summarizeInventoryPhysicalAvailability({ catalog, selector, item, pool, atEpochMs });
   }
   throw new Error("Inventory availability could not read a current stock revision.");
 }

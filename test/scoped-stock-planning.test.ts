@@ -134,6 +134,38 @@ function threeAxisPickingFixture(canonical: boolean, policy: InventoryDeficitPol
 }
 
 describe("indexed stock planning and availability", () => {
+  it("retries a catalogue publication during the lean availability lookup", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    await inventory.stock.receive({ operationId: "lean-seed", occurredAtEpochMs: time0,
+      to: loosePosition("store"), amount: stockAmount("3", "piece") });
+    let publish = true;
+    const racing: InventorySegmentedStockPlanningCapability = {
+      readSegmentedStockHead: () => storage.readSegmentedStockHead(),
+      readPositionSegment: () => storage.readPositionSegment(),
+      readPlacementSegment: () => storage.readPlacementSegment(),
+      readSegmentedStockPool: (input) => storage.readSegmentedStockPool(input),
+      readSegmentedDirectContents: (input) => storage.readSegmentedDirectContents(input),
+      commitSegmentedStockEvent: (input) => storage.commitSegmentedStockEvent(input),
+      queryInventoryCatalogRecords: (input) => storage.queryInventoryCatalogRecords(input),
+      readInventoryCatalogRecords: async (input) => {
+        if (publish) {
+          publish = false;
+          const other = defineScalarInventoryItem({ itemId: "lean-peer", revisionId: "lean-peer-v1", axisId: "pieces", unit: "piece" });
+          await inventory.catalog.extend({ operationId: "lean-peer", occurredAtEpochMs: time1,
+            extension: { itemRevisions: [other], activeItemRevisionIds: { [other.itemId]: other.revisionId } } });
+        }
+        return storage.readInventoryCatalogRecords(input);
+      },
+    };
+    const readWorld = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Availability reconstructed the whole world."));
+    const result = await readInventoryScopedStockAvailability({ storage: racing,
+      selector: inventoryStockSelector("item-a", { placementNodeIds: ["store"] }), itemRevisionId: "item-a-v2", atEpochMs: time2 });
+    expect(result.unallocatedUsablePhysical).toEqual(parseQuantity("3", "piece"));
+    expect(publish).toBe(false);
+    expect(readWorld).not.toHaveBeenCalled();
+  });
+
 
   it.each([false, true].flatMap((canonical) => [false, true].flatMap((batch) =>
     ["partial", "required-missing", "compatible-debt", "no-debt", "exact", "exact-shortfall", "reported", "no-witness"].map(
