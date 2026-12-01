@@ -185,7 +185,7 @@ The old `CAB-17` serial/node remains in retained history but cannot receive stoc
 
 The façade groups are:
 
-- `catalog`: publish the complete retained item/package/composition/collection/fungibility revision set before commands use an appended revision.
+- `catalog`: extend selected retained definitions and active pointers, inspect exact revisions, or explicitly publish a complete catalogue.
 - `compositions`: read exact/active heterogeneous package definitions and atomically open whole exact source packages into their frozen output vectors.
 - `transformations`: define, preview, and run reusable revision-frozen physical transformations.
 - `collections`: read exact/active “same brand”, “All OCPs”, or other taxonomy revisions; summarize exact members and only explicitly declared scalar roll-ups.
@@ -211,7 +211,7 @@ On indexed storage, moving direct contents reads the source's exact rows and imm
 
 `stock.detach(...)` removes an exact quantity from its known direct placement while keeping it in current inventory. `stock.markMissing(...)` records that the unresolved cohort is genuinely missing. `stock.place(...)` gives detached/missing stock a new known direct placement. InventoryOnce derives and preserves the lifecycle identity; callers do not invent graph edges or cohort IDs.
 
-`read.whereabouts()` returns current unresolved lifecycles with origin provenance. `read.whereaboutsHistory()` also returns resolved lifecycles, including later placement, issue, scrap, count adjustment, correction, or historical-repair events. Broad on-hand reporting includes unresolved stock as accounted truth, while ordinary usable availability, reservations, and FIFO/FEFO picking exclude it until placement is known again.
+`read.whereabouts()` returns current unresolved lifecycles with origin provenance. `read.whereaboutsHistory()` also returns resolved lifecycles, including later placement, issue, scrap, count adjustment, correction, or historical-repair events. Exact cohort and item-filtered reads use indexed cohort discovery and retained membership postings; item history does not scan every stock event for that item. An unfiltered request remains a deliberate global report. Broad on-hand reporting includes unresolved stock as accounted truth, while ordinary usable availability, reservations, and FIFO/FEFO picking exclude it until placement is known again.
 
 ### Corrections and late historical evidence
 
@@ -438,6 +438,12 @@ has moved. For ordinary item screens, use `inventory.read.summary(selector)` for
 for physical availability and exact holds. Indexed adapters serve these reads through their existing
 position and pool indexes; adapters without that capability use the canonical published world.
 
+Collection and fungibility summaries capture their exact member rows and definitions at the same
+published revision. Transformation and fungibility previews use selected inputs; revision-transition
+previews also read the source revision's current reservation, count and transfer blockers. These paths
+reuse the same semantic owners as canonical planning. See [the performance and indexing contract](docs/performance-and-indexing.md)
+for their dependency bounds, metadata and embodied-stock publication, and historical exceptions.
+
 ```ts
 const scoped = await inventory.read.scoped({ selector, atEpochMs: at });
 const { worldRevision, revisions, itemRevisions, packagingRevisions } = scoped;
@@ -454,9 +460,12 @@ it does not rewind physical stock.
 
 The `/storage` helper `readInventoryScopedStockAvailability` remains the one-revision adapter-facing
 reader over the same pool and reducer. Existing scoped scale measurements cover that helper.
-`inventory.read.availability(selector, at)` reads the full published world and reports broad and
-unbacked claims plus global reservation feasibility. Use that report when those claim semantics are
-needed; scoped physical availability does not claim that all reservations can be fulfilled.
+`inventory.read.availability(selector, at)` reports broad and unbacked claims plus global reservation
+feasibility. On native storage, it captures the selected physical pools and every active claim's actual
+dependencies. Its global result can therefore require work beyond the selected item, even without a
+complete-world read. `read.reservationFeasibility(at)` has the same global claim scope. Use these reports
+when those claim semantics are needed; scoped physical availability does not claim that all reservations
+can be fulfilled.
 
 
 Correctness does not require hot reads to replay or scan the complete journal. The projection rebuilds
@@ -466,7 +475,7 @@ and durably publishes several derived indexes with the same world revision:
 - current uninterrupted positive-layer start time by exact position for FIFO;
 - current positive position by item-scoped serial identity.
 
-Normal item/collection reads therefore inspect only that item's positions. Reservation feasibility uses
+Normal item and collection reads therefore inspect the selected item or exact member positions. Reservation feasibility uses
 revision-local positions. FIFO/FEFO planning reads the projected layer timestamp and current lot/placement-ancestry
 use-by instead of replaying all events once per candidate. Serial uniqueness is refreshed only for serials
 touched by the atomic event. The indexes are included in content-root/conformance checks and are rebuilt
