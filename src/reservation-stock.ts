@@ -1,10 +1,10 @@
 import { inventoryRecordedDeficitPoolSelector, inventorySelectedDeficitPlacementNodeIds } from "./deficits.js";
 import { assertInventoryEpochMilliseconds } from "./events.js";
 import { inventoryStockPositionIdentity, type InventoryStockPosition, type InventoryStockPositionKey } from "./model.js";
-import type { InventoryProjectionState } from "./projection.js";
+import { candidatePlacementPositionIds, type InventoryProjectionState } from "./projection.js";
 import { inventoryStockPositionMatchesSelector, type InventoryPlacementScope, type InventoryStockSelector } from "./selectors.js";
 import { createInventorySparseRecord, setInventorySparseRecordValue } from "./sparse-record.js";
-import type { InventoryScopedStockPosition } from "./stock-scope.js";
+import type { InventoryScopedStockPosition, InventorySubtreeStockPostings } from "./stock-scope.js";
 import { inventoryPositionIsExpiredAt } from "./usability.js";
 
 /** Physical dependencies of a complete reservation competition component, without unrelated world state. */
@@ -51,10 +51,26 @@ export interface CreateInventoryReservationStockContextInput {
   readonly effectiveUseByEpochMs: (position: InventoryStockPositionKey) => number | undefined;
 }
 
+/** Captured signed indexes and metadata readers for a reservation calculation or private stock trial. */
+export interface CreateIndexedInventoryReservationStockContextInput
+  extends Omit<CreateInventoryReservationStockContextInput, "rows"> {
+  /** Complete exact signed rows of the selected physical dependency component. */
+  readonly positions: Readonly<Record<string, InventoryStockPosition>>;
+  /** Complete selected identities in deterministic order for each retained item revision. */
+  readonly positionIdsByItemRevisionId: Readonly<Record<string, readonly string[]>>;
+  /** Complete selected identities in deterministic order for each direct signed-stock pool. */
+  readonly positionIdsByPlacementNodeId: Readonly<Record<string, readonly string[]>>;
+  /** Optional complete child postings retain bounded selection when revision indexes include unrelated rows. */
+  readonly childNodeIds?: (nodeId: string) => InventorySubtreeStockPostings;
+}
+
 /** Index one selected stock component while preserving the shared feasibility and expiry semantics. */
 export function createInventoryReservationStockContext(input: CreateInventoryReservationStockContextInput): InventoryReservationStockContext {
+  /** Deduplicate the component's exact signed positions before indexing them. */
   const positions = createInventorySparseRecord<InventoryStockPosition>();
+  /** Retain complete selected positions for each revision feasibility group. */
   const positionIdsByItemRevisionId = createInventorySparseRecord<string[]>();
+  /** Retain complete selected signed backing at each direct placement. */
   const positionIdsByPlacementNodeId = createInventorySparseRecord<string[]>();
   for (const row of input.rows) {
     const position = row.position;
@@ -74,15 +90,42 @@ export function createInventoryReservationStockContext(input: CreateInventoryRes
   // The shared deficit index uses binary membership tests over exact identity order.
   for (const ids of Object.values(positionIdsByItemRevisionId)) ids.sort();
   for (const ids of Object.values(positionIdsByPlacementNodeId)) ids.sort();
-  return {
+  return createIndexedInventoryReservationStockContext({
+    /** Preserve every selected signed balance without copying it again. */
     positions,
+    /** Reuse the complete sorted revision postings just built. */
     positionIdsByItemRevisionId,
+    /** Reuse the complete sorted direct signed-stock postings just built. */
     positionIdsByPlacementNodeId,
-    placement: input.ancestry,
+    /** Selectors and expiry read this captured physical path. */
+    ancestry: input.ancestry,
+    /** Empty exact allocations retain the same accepted metadata reader. */
+    effectiveUseByEpochMs: input.effectiveUseByEpochMs,
+  });
+}
+
+/** Bind shared feasibility callbacks to these exact indexes and metadata readers, including trial overlays. */
+export function createIndexedInventoryReservationStockContext({
+  positions,
+  positionIdsByItemRevisionId,
+  positionIdsByPlacementNodeId,
+  ancestry,
+  effectiveUseByEpochMs,
+  childNodeIds,
+}: CreateIndexedInventoryReservationStockContextInput): InventoryReservationStockContext {
+  return {
+    /** Read these exact immutable or privately overlaid balances. */
+    positions,
+    /** Keep the matching selected revision postings. */
+    positionIdsByItemRevisionId,
+    /** Keep the matching direct signed-stock postings. */
+    positionIdsByPlacementNodeId,
+    /** Re-evaluate selector membership against these accepted paths. */
+    placement: ancestry,
     /** Expiry is inclusive and uses the same accepted metadata for every authority cut. */
     isExpiredAt: (position, atEpochMs) => {
       assertInventoryEpochMilliseconds(atEpochMs, "position query atEpochMs");
-      const useBy = input.effectiveUseByEpochMs(position);
+      const useBy = effectiveUseByEpochMs(position);
       return useBy !== undefined && useBy <= atEpochMs;
     },
     /** A hierarchy contributes only occupied signed pools plus its explicit roots. */
@@ -90,10 +133,23 @@ export function createInventoryReservationStockContext(input: CreateInventoryRes
       if (selector.withinPlacementNodeIds === undefined) return selector.placementNodeIds ?? [];
       const selected = new Set<string>(selector.placementNodeIds === undefined ? selector.withinPlacementNodeIds : []);
       const poolSelector = inventoryRecordedDeficitPoolSelector(selector, itemRevisionId);
-      for (const identity of positionIdsByItemRevisionId[itemRevisionId] ?? []) {
+      /** Preserve the complete selected revision as the bounded chooser's fallback. */
+      const revisionPositionIds = positionIdsByItemRevisionId[itemRevisionId] ?? [];
+      /** Canonical-sized trial indexes reuse the same direct/subtree choice as normal projection reads. */
+      const candidates = childNodeIds === undefined ? revisionPositionIds : candidatePlacementPositionIds({
+        /** Deficit backing keeps the normalized direct and subtree predicates. */
+        selector: poolSelector,
+        /** Count the fallback without visiting unrelated revision rows. */
+        itemCandidateCount: revisionPositionIds.length,
+        /** Read final direct postings, including trial source removals and destination credits. */
+        positionIds: (nodeId) => positionIdsByPlacementNodeId[nodeId] ?? [],
+        /** Traverse final accepted children only when the shared chooser finds that cheaper. */
+        childNodeIds,
+      }) ?? revisionPositionIds;
+      for (const identity of candidates) {
         const position = positions[identity]!;
         const nodeId = position.key.placementNodeId;
-        if (nodeId !== undefined && inventoryStockPositionMatchesSelector(position.key, poolSelector, input.ancestry)) selected.add(nodeId);
+        if (nodeId !== undefined && inventoryStockPositionMatchesSelector(position.key, poolSelector, ancestry)) selected.add(nodeId);
       }
       return [...selected].sort();
     },

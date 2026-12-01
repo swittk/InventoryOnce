@@ -7,7 +7,7 @@ import {
 } from "./scoped-embodiment.js";
 import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { inventoryEventWhereaboutsMembership } from "./whereabouts-membership.js";
-import { candidateSubtreePositionIds } from "./stock-scope.js";
+import { candidateSubtreePositionIds, type InventorySubtreeStockPostings } from "./stock-scope.js";
 import {
   assertInventoryStockAgeOverride,
   captureConservedPositiveLayerStarts,
@@ -2108,6 +2108,74 @@ export function findInventoryPositions(
   return result;
 }
 
+/** Exact direct and child postings used by the existing placement-versus-item candidate choice. */
+export interface InventoryPlacementPositionCandidatesInput {
+  /** Normalized selector whose direct and subtree predicates may narrow the item candidates. */
+  readonly selector: InventoryStockSelector;
+  /** Count of the exact item/revision fallback, available without materializing a union. */
+  readonly itemCandidateCount: number;
+  /** Read complete exact stock postings for one direct placement. */
+  readonly positionIds: (nodeId: string) => readonly string[];
+  /** Read complete immediate child postings and their count without copying the children. */
+  readonly childNodeIds: (nodeId: string) => InventorySubtreeStockPostings;
+}
+
+/** Reuse the direct-placement and bounded-subtree choice, or retain the caller's exact item fallback. */
+export function candidatePlacementPositionIds({
+  selector,
+  itemCandidateCount,
+  positionIds,
+  childNodeIds,
+}: InventoryPlacementPositionCandidatesInput): readonly string[] | undefined {
+  // Exact direct placement can be narrower even when a subtree predicate must also hold.
+  const directPlacementIds =
+    selector.placement?.kind === InventoryOptionalIdentityConstraintKind.Allowed
+      ? selector.placement.valueIds
+      : undefined;
+  if (directPlacementIds !== undefined) {
+    let placementCandidateCount = 0;
+    for (const nodeId of directPlacementIds) {
+      placementCandidateCount += positionIds(nodeId).length;
+    }
+    if (placementCandidateCount < itemCandidateCount) {
+      if (directPlacementIds.length === 1) {
+        return positionIds(directPlacementIds[0] ?? "");
+      }
+      const placements: string[] = [];
+      for (const nodeId of directPlacementIds) {
+        for (const positionId of positionIds(nodeId)) placements.push(positionId);
+      }
+      // One exact position has one direct placement; preserve identity order without deduplication.
+      placements.sort(compareInventoryIdentityText);
+      return placements;
+    }
+  }
+
+  // Keep the existing bounded traversal before falling back to item/revision postings.
+  if (selector.withinPlacementNodeIds !== undefined) {
+    const subtreeCandidates = candidateSubtreePositionIds(
+      {
+        /** Expose the same exact direct postings and count to the bounded subtree owner. */
+        positionIds: (nodeId) => {
+          const ids = positionIds(nodeId);
+          return {
+            /** Inspect the count before traversing the actual postings. */
+            size: ids.length,
+            /** Retain the selected exact identities without copying them. */
+            ids,
+          };
+        },
+        /** Preserve the supplied complete child count and iterable. */
+        childNodeIds,
+      },
+      selector.withinPlacementNodeIds,
+      itemCandidateCount
+    );
+    if (subtreeCandidates !== undefined) return subtreeCandidates;
+  }
+  return undefined;
+}
+
 /** Select the smallest indexed candidate set without scanning unrelated stock. */
 function candidatePositionIds(
   state: InventoryProjectionState,
@@ -2140,66 +2208,26 @@ function candidatePositionIds(
     }
   }
 
-  // Exact direct placement is independent of item, but may be much narrower
-  // than an item spanning thousands of bins. Subtree predicates are applied
-  // later by the full selector matcher; the direct-placement index remains exact.
-  const directPlacementIds =
-    selector.placement?.kind === InventoryOptionalIdentityConstraintKind.Allowed
-      ? selector.placement.valueIds
-      : undefined;
-  if (directPlacementIds !== undefined) {
-    let placementCandidateCount = 0;
-    for (const nodeId of directPlacementIds) {
-      placementCandidateCount +=
-        inventorySparseRecordValue(
-          state.positionIdsByPlacementNodeId,
-          nodeId
-        )?.length ?? 0;
-    }
-    if (placementCandidateCount < itemCandidateCount) {
-      if (directPlacementIds.length === 1) {
-        return inventorySparseRecordValue(
-          state.positionIdsByPlacementNodeId,
-          directPlacementIds[0] ?? ""
-        ) ?? [];
-      }
-      const placements: string[] = [];
-      for (const nodeId of directPlacementIds) {
-        const positionIds = inventorySparseRecordValue(
-          state.positionIdsByPlacementNodeId,
-          nodeId
-        ) ?? [];
-        for (const positionId of positionIds) placements.push(positionId);
-      }
-      // A position can have only one direct placement, so these lists are
-      // disjoint; preserve canonical ordering across the selected nodes.
-      placements.sort(compareInventoryIdentityText);
-      return placements;
-    }
-  }
-
-  // For a large item inventory, a small room/cabinet subtree may provide
-  // a much narrower candidate list. Its direct-node rows are disjoint; the
-  // full selector matcher still verifies each position's current ancestry.
-  if (selector.withinPlacementNodeIds !== undefined) {
-    const subtreeCandidates = candidateSubtreePositionIds(
-      {
-        /** Read exact position postings for one anchored node. */
-        positionIds: (nodeId) => {
-          const ids = inventorySparseRecordValue(state.positionIdsByPlacementNodeId, nodeId) ?? [];
-          return { size: ids.length, ids };
-        },
-        /** Read immediate child postings without copying the published array. */
-        childNodeIds: (nodeId) => {
-          const ids = inventorySparseRecordValue(state.placement.childNodeIdsByParentNodeId, nodeId) ?? [];
-          return { size: ids.length, ids };
-        },
-      },
-      selector.withinPlacementNodeIds,
-      itemCandidateCount
-    );
-    if (subtreeCandidates !== undefined) return subtreeCandidates;
-  }
+  /** Preserve the same direct-placement/subtree choice over the real canonical indexes. */
+  const placementCandidates = candidatePlacementPositionIds({
+    /** The caller has already normalized all selector dimensions. */
+    selector,
+    /** Keep multi-revision union materialization deferred until fallback is necessary. */
+    itemCandidateCount,
+    /** Read one complete canonical direct-position posting row. */
+    positionIds: (nodeId) => inventorySparseRecordValue(state.positionIdsByPlacementNodeId, nodeId) ?? [],
+    /** Read one complete canonical child row without copying it. */
+    childNodeIds: (nodeId) => {
+      const ids = inventorySparseRecordValue(state.placement.childNodeIdsByParentNodeId, nodeId) ?? [];
+      return {
+        /** Bound traversal before enumerating the child row. */
+        size: ids.length,
+        /** Preserve the canonical immutable child identities. */
+        ids,
+      };
+    },
+  });
+  if (placementCandidates !== undefined) return placementCandidates;
 
   if (itemCandidates !== undefined) return itemCandidates;
   const candidates: string[] = [];

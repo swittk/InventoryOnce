@@ -1,4 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
+import { planInventoryFungibilityAllocationInContext, type InventoryFungibilityContext } from "../src/fungibility.js";
+import { inventorySerialIdentity } from "../src/model.js";
+import { inventoryStockPoolRowsFromProjection } from "../src/picking.js";
+import { inventoryPlacementAncestry } from "../src/placement.js";
+import { createInventoryReservationStockContext } from "../src/reservation-stock.js";
+import { inventoryScopedStockMatches } from "../src/stock-scope.js";
 import {
   InventoryAllocationMethod,
   InventoryCatalog,
@@ -3325,5 +3331,103 @@ describe("derived pool summaries and exact member movements", () => {
       expect((await inventory.read.reservationFeasibility()).groups[0]?.shortage)
         .toEqual(parseQuantity("0", "piece"));
     }
+  });
+});
+
+it("keeps negative direct contents in selected fungibility carrier-depletion trials", async () => {
+  const catalog = fungibilityCatalog("brand-pool-v1");
+  const backing = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({
+    catalog, storage: backing, clock: clockAt(time3), deficitPolicy: InventoryDeficitPolicy.Record,
+  });
+  const carrier = { itemId: "old-brand", placementNodeId: "store" };
+  const cargo = { itemId: "new-brand", placementNodeId: "CART" };
+  const one = stockAmount("1", "piece");
+  await inventory.stock.receive({
+    operationId: "selected-carrier-receive", occurredAtEpochMs: time0, to: carrier, amount: one,
+  });
+  await inventory.stock.individualize({
+    operationId: "selected-carrier-embody", occurredAtEpochMs: time0 + 1, from: carrier, amount: one,
+    serialId: "CART", asPlacementNode: { acceptsPlacement: true },
+  });
+  await inventory.stock.issue({
+    operationId: "selected-cargo-overissue", occurredAtEpochMs: time1, from: cargo, amount: one,
+  });
+
+  /** Capture the complete small physical component as typed facts, without passing a world to the planner. */
+  async function captureContext(): Promise<InventoryFungibilityContext> {
+    const world = await backing.readWorld();
+    const rows = [
+      ...inventoryStockPoolRowsFromProjection(world.projection, inventoryStockSelector("old-brand")),
+      ...inventoryStockPoolRowsFromProjection(world.projection, inventoryStockSelector("new-brand")),
+    ];
+    const node = world.projection.placementNodes.CART;
+    if (node === undefined) throw new Error("Expected the ordinary carrier definition.");
+    const serialIdentity = inventorySerialIdentity("old-brand", "CART");
+    const boundNodeId = world.projection.placementNodeIdByEmbodiedSerialIdentity[serialIdentity];
+    const paths = new Map<string, readonly string[]>();
+    const parents = new Map<string, string | undefined>();
+    const children = new Map<string, readonly string[]>();
+    for (const nodeId of ["store", "CART"]) {
+      paths.set(nodeId, inventoryPlacementAncestry(world.projection.placement, nodeId));
+      parents.set(nodeId, world.projection.placement.relationByNodeId[nodeId]?.parentNodeId);
+      children.set(nodeId, world.projection.placement.childNodeIdsByParentNodeId[nodeId] ?? []);
+    }
+    const stock = createInventoryReservationStockContext({
+      rows,
+      /** Read the exact captured path for both source and cargo positions. */
+      ancestry: (nodeId) => paths.get(nodeId) ?? [],
+      /** This ordinary fixture has no lot or placement use-by metadata. */
+      effectiveUseByEpochMs: () => undefined,
+    });
+    return {
+      stock,
+      /** Keep all signed rows in each normalized member pool, including the recorded cargo deficit. */
+      memberRows: (selector) => rows.filter(
+        /** Match the captured row using the existing physical selector owner. */
+        (row) => inventoryScopedStockMatches(row.position.key, selector, row.ancestry),
+      ),
+      /** This fixture has no retained reservation operations or claim rows. */
+      reservationsAt: () => [],
+      placementNodes: { CART: node },
+      /** Retain only the component's actual captured parent facts. */
+      parentNodeId: (nodeId) => parents.get(nodeId),
+      /** Retain complete immediate children for this component. */
+      childNodeIds: (nodeId) => children.get(nodeId) ?? [],
+      /** Preserve the actual serial binding from the embodied receipt. */
+      boundNodeId: (identity) => identity === serialIdentity ? boundNodeId : undefined,
+      /** No captured position has a lot in this fixture. */
+      lotExpiresAtEpochMs: () => undefined,
+    };
+  }
+
+  const request = {
+    catalog, fungibilityRevisionId: "brand-pool-v1", requested: parseQuantity("1", "dose-equivalent"),
+    method: InventoryAllocationMethod.Fifo, atEpochMs: time3, scope: { placementNodeIds: ["store"] },
+    reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Deplete },
+  };
+  const blockedContext = await captureContext();
+  const cargoRows = Object.values(blockedContext.stock.positions).filter(
+    /** Confirm the supported overissue produced actual negative direct contents. */
+    (position) => position.key.placementNodeId === "CART",
+  );
+  expect(cargoRows).toHaveLength(1);
+  expect(cargoRows[0]?.measurements.primary.quantity).toEqual(parseQuantity("-1", "piece"));
+  const before = await backing.readWorld();
+  const blocked = planInventoryFungibilityAllocationInContext({ ...request, context: blockedContext });
+  expect(blocked.lines).toEqual([]);
+  expect(blocked.shortfall).toEqual(request.requested);
+  expect(await backing.readWorld()).toEqual(before);
+
+  await inventory.stock.receive({
+    operationId: "selected-cargo-settle", occurredAtEpochMs: time2, to: cargo, amount: one,
+  });
+  const clearedContext = await captureContext();
+  expect(clearedContext.stock.positionIdsByPlacementNodeId.CART).toBeUndefined();
+  const allowed = planInventoryFungibilityAllocationInContext({ ...request, context: clearedContext });
+  expect(allowed.shortfall).toEqual(parseQuantity("0", "dose-equivalent"));
+  expect(allowed.lines).toHaveLength(1);
+  expect(allowed.lines[0]?.position).toMatchObject({
+    itemId: "old-brand", itemRevisionId: "old-brand-v1", placementNodeId: "store", serialId: "CART",
   });
 });
