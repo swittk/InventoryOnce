@@ -16,7 +16,7 @@ export interface InventorySegmentedOperationPlan {
   readonly baseCatalogRoot: string;
   /** Versioned catalogue commitment exposed with this frozen operation. */
   readonly catalogRoot: string;
-  /** Touched catalogue definitions/pointers, absent when this operation keeps the catalogue unchanged. */
+  /** Touched catalogue definitions/pointers; an unchanged declaration can retain an empty delta, so presence alone does not imply writes. */
   readonly catalogDelta?: InventoryCatalogDelta;
   /** Complete catalogue only when this operation establishes genesis. */
   readonly initialCatalog?: InventoryCatalogSnapshot;

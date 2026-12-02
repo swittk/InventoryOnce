@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   InventoryAllocationMethod, InventoryDeficitPolicy, defineInventoryCatalog, createInventoryOnce, defineScalarInventoryItem, defineScalarInventoryPackaging, inventoryCatalogFromSnapshot,
-  publishInventoryCatalogExtension, publishInventoryCatalogIfChanged, parseQuantity, stockAmount,
+  publishInventoryCatalogExtension, publishInventoryCatalogIfChanged, parseQuantity, scalarInventoryMeasurements, stockAmount,
+  type InventoryTransformationDefinitionRevision,
 } from "../src/index.js";
 import {
   createInMemoryInventoryDurableStorage, InMemoryInventoryDurableStorage,
+  InventoryCatalogQueryIndex, InventoryCatalogRecordKind,
   inventoryStorageSupportsSegmentedCatalog, InventoryDurableOperationState, InventoryStorageWriteStage, repairInventoryDurableOperations,
   type CommitInventorySegmentedCatalogOperationInput, type InventoryDurableStorage,
 } from "../src/storage-api.js";
@@ -256,6 +258,11 @@ describe("indexed catalogue declarations", () => {
     expect(storage.readSegmentedStockHead().worldRevision).toBe(published ? before.worldRevision + 1 : before.worldRevision);
     expect(storage.readSegmentedStockHead().recordSequence).toBe(before.recordSequence + (published && !noOp ? 1 : 0));
     expect(storage.readSegmentedStockHead().catalogRoot === before.catalogRoot).toBe(noOp || !published);
+    if (!noOp) {
+      const activeItem = createInventoryOnce({ storage }).catalog.activeItem("new");
+      if (published) expect((await activeItem).revisionId).toBe("new-v1");
+      else await expect(activeItem).rejects.toThrow("Unknown active inventory item 'new'");
+    }
     const targetRoot = (await storage.readOperation("repair"))?.segmentedPlan?.catalogRoot;
     expect(targetRoot).toBeDefined();
     await repairInventoryDurableOperations({ storage });
@@ -499,4 +506,102 @@ it.each(["grouped", "standalone"])("shares catalogue extension retry identity ac
   await expect(inventory.catalog.extend({ ...command, actorId: "different-actor" })).rejects.toThrow("changed intent");
   expect(storage.readSegmentedStockHead()).toEqual(head);
   expect(world).not.toHaveBeenCalled();
+});
+
+
+it("bootstraps inverse-order transformation buckets with stable pages and later incremental insertion", async () => {
+  const from = defineScalarInventoryItem({
+    itemId: "bootstrap-from", revisionId: "bootstrap-from-v1", axisId: "pieces", unit: "piece",
+  });
+  const to = defineScalarInventoryItem({
+    itemId: "bootstrap-to", revisionId: "bootstrap-to-v1", axisId: "pieces", unit: "piece",
+  });
+  /** Every recipe has valid measured inputs/outputs and belongs to the same four relationship buckets. */
+  const recipe = (transformationId: string, revisionId: string): InventoryTransformationDefinitionRevision => ({
+    transformationId, revisionId,
+    inputs: [{ lineId: "input", itemRevisionId: from.revisionId,
+      amount: scalarInventoryMeasurements("pieces", parseQuantity("1", "piece")) }],
+    outputs: [{ lineId: "output", itemRevisionId: to.revisionId,
+      amount: scalarInventoryMeasurements("pieces", parseQuantity("1", "piece")) }],
+  });
+  /** Canonical stable-identity order deliberately presents decreasing exact revision IDs to bootstrap. */
+  const transformations = Array.from({ length: 33 }, (_, index) => recipe(
+    "bootstrap-recipe-" + String(index).padStart(3, "0"),
+    "bootstrap-revision-" + String((32 - index) * 2).padStart(3, "0"),
+  ));
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [from, to],
+    activeItemRevisionIds: { [from.itemId]: from.revisionId, [to.itemId]: to.revisionId },
+    transformationRevisions: transformations,
+    activeTransformationRevisionIds: Object.fromEntries(transformations.map((definition) =>
+      [definition.transformationId, definition.revisionId])),
+  });
+  const original = createInMemoryInventoryDurableStorage();
+  await createInventoryOnce({ storage: original, catalog }).catalog.publish({
+    operationId: "bootstrap-source", occurredAtEpochMs: time0,
+  });
+  /** Reopening a real published world exercises complete snapshot bootstrap with its retained chained commitment. */
+  const publishedWorld = await original.readWorld();
+  const storage = createInMemoryInventoryDurableStorage({ initialWorld: publishedWorld });
+  const before = storage.readSegmentedStockHead();
+  expect(before).toEqual(original.readSegmentedStockHead());
+  expect(before.catalogRoot).toBe(publishedWorld.catalogCommitment);
+  /** Input, output and both stable-item relationships must expose the same exact revision order. */
+  const memberships = [
+    { index: InventoryCatalogQueryIndex.TransformationsFromRevision, id: from.revisionId },
+    { index: InventoryCatalogQueryIndex.TransformationsToRevision, id: to.revisionId },
+    { index: InventoryCatalogQueryIndex.TransformationsForItem, id: from.itemId },
+    { index: InventoryCatalogQueryIndex.TransformationsForItem, id: to.itemId },
+  ];
+  /** Independently enumerate the required ascending even identities; declaration order above is descending. */
+  const expectedIds = Array.from({ length: 33 }, (_, index) =>
+    "bootstrap-revision-" + String(index * 2).padStart(3, "0"));
+  /** Check complete pages and their exclusive continuation cursor on the actual adapter buckets. */
+  const expectPages = async (catalogRoot: string, ids: readonly string[]): Promise<void> => {
+    for (const membership of memberships) {
+      /** Feed each returned cursor into the next page without reconstructing a cursor from its rows. */
+      let cursor: string | undefined;
+      for (let offset = 0; offset < ids.length; offset += 7) {
+        const page = await storage.queryInventoryCatalogRecords({
+          catalogRoot, ...membership, limit: 7,
+          ...(cursor === undefined ? {} : { afterRevisionId: cursor }),
+        });
+        expect(page.records.map((record) => record.id)).toEqual(ids.slice(offset, offset + 7));
+        expect(page.nextAfterRevisionId).toBe(offset + 7 < ids.length ? ids[offset + 6] : undefined);
+        cursor = page.nextAfterRevisionId;
+      }
+      expect(await storage.queryInventoryCatalogRecords({
+        catalogRoot, ...membership, afterRevisionId: "bootstrap-revision-064", limit: 7,
+      })).toEqual({ records: [] });
+    }
+  };
+  await expectPages(before.catalogRoot, expectedIds);
+  for (const membership of memberships) {
+    const page = await storage.queryInventoryCatalogRecords({
+      catalogRoot: before.catalogRoot, ...membership, afterRevisionId: "bootstrap-revision-031", limit: 1,
+    });
+    expect(page.records.map((record) => record.id)).toEqual(["bootstrap-revision-032"]);
+  }
+
+  /** A real later append inserts an odd identity into the middle of each already sorted bootstrap bucket. */
+  const inserted = recipe("bootstrap-recipe-later", "bootstrap-revision-031");
+  await createInventoryOnce({ storage }).catalog.extend({
+    operationId: "bootstrap-later", occurredAtEpochMs: time1,
+    extension: {
+      transformationRevisions: [inserted],
+      activeTransformationRevisionIds: { [inserted.transformationId]: inserted.revisionId },
+    },
+  });
+  const after = storage.readSegmentedStockHead();
+  expect(after.worldRevision).toBe(before.worldRevision + 1);
+  expect(after.recordSequence).toBe(before.recordSequence + 1);
+  expect(after.catalogRoot).not.toBe(before.catalogRoot);
+  await expectPages(after.catalogRoot, [...expectedIds.slice(0, 16), inserted.revisionId, ...expectedIds.slice(16)]);
+  const [exact] = await storage.readInventoryCatalogRecords({
+    catalogRoot: after.catalogRoot,
+    keys: [{ kind: InventoryCatalogRecordKind.TransformationRevision, id: inserted.revisionId }],
+  });
+  expect(exact).toMatchObject({
+    kind: InventoryCatalogRecordKind.TransformationRevision, id: inserted.revisionId, definition: inserted,
+  });
 });

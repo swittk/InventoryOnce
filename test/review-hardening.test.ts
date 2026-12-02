@@ -54,6 +54,7 @@ import {
   type InventoryDurableStorage,
 } from "../src/storage-api.js";
 import {
+  canonicalForwardingStorage,
   createTabletCatalog,
   createTestInventory,
   clockAt,
@@ -1626,4 +1627,54 @@ describe("retained event ownership across every lifecycle branch", () => {
     metadata.list[0] = "after";
     expect(committed.metadata).toEqual({ list: ["before"] });
   });
+});
+
+/** Unpack retries share the builder's exact placement identity on both supported routes. */
+describe("unpack destination intent", () => {
+  it.each([false, true])("rejects padded unpack destinations before retained replay (canonical=%s)", async (canonical) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage);
+    const from = loosePosition("shelf", { packagingRevisionId: "item-a-box-24-v1" });
+    await inventory.stock.receive({ operationId: "unpack-seed", occurredAtEpochMs: time0,
+      to: from, amount: packageAmount(2, "item-a-box-24-v1") });
+    const command = { operationId: "unpack-one", occurredAtEpochMs: time1, from, packageCount: 1, toPlacementNodeId: "shelf" };
+    const first = await inventory.stock.unpack(command);
+    const head = storage.readSegmentedStockHead();
+    const physical = await inventory.read.positions({ itemId: "item-a" });
+    const retained = await storage.readOperation(command.operationId);
+    await expect(inventory.stock.unpack({ ...command, toPlacementNodeId: " shelf " })).rejects.toThrow("surrounding whitespace");
+    await expect(inventory.stock.unpack({ ...command, operationId: "fresh-padded", toPlacementNodeId: " shelf " })).rejects.toThrow("surrounding whitespace");
+    expect(await storage.readOperation("fresh-padded")).toBeUndefined();
+    expect(await storage.readOperation(command.operationId)).toEqual(retained);
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+    expect(await inventory.read.positions({ itemId: "item-a" })).toEqual(physical);
+    expect(await inventory.stock.unpack(command)).toEqual({ ...first, replayed: true });
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+  });
+
+  it.each([[false, false], [false, true], [true, false], [true, true]] as const)(
+    "replays equivalent correction unpack destinations (canonical=%s, explicit first=%s)", async (canonical, explicitFirst) => {
+      const storage = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage);
+      const from = loosePosition("shelf", { packagingRevisionId: "item-a-box-24-v1" });
+      await inventory.stock.receive({ operationId: "correction-unpack-seed", occurredAtEpochMs: time0,
+        to: from, amount: packageAmount(2, "item-a-box-24-v1") });
+      const original = await inventory.stock.unpack({ operationId: "original-unpack", occurredAtEpochMs: time1, from, packageCount: 1 });
+      const command = { operationId: "correct-unpack", occurredAtEpochMs: time2,
+        correctsEventId: original.event.eventId, reason: "Retain the same unpack placement." };
+      const replacement = { occurredAtEpochMs: time1, from, packageCount: 1 };
+      const first = await inventory.stock.correct({ ...command,
+        replaceWith: (plans) => plans.unpack({ ...replacement, ...(explicitFirst ? { toPlacementNodeId: "shelf" } : {}) }) });
+      const head = storage.readSegmentedStockHead();
+      const physical = await inventory.read.positions({ itemId: "item-a" });
+      const retained = await storage.readOperation(command.operationId);
+      const retry = await inventory.stock.correct({ ...command,
+        replaceWith: (plans) => plans.unpack({ ...replacement, ...(explicitFirst ? {} : { toPlacementNodeId: "shelf" }) }) });
+      expect(retry).toEqual({ ...first, replayed: true });
+      await expect(inventory.stock.correct({ ...command,
+        replaceWith: (plans) => plans.unpack({ ...replacement, toPlacementNodeId: "other-shelf" }) })).rejects.toThrow("changed intent");
+      expect(await storage.readOperation(command.operationId)).toEqual(retained);
+      expect(storage.readSegmentedStockHead()).toEqual(head);
+      expect(await inventory.read.positions({ itemId: "item-a" })).toEqual(physical);
+    });
 });

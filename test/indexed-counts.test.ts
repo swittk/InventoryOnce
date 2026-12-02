@@ -38,6 +38,138 @@ describe("indexed physical count lifecycle", () => {
     expect(world).toHaveBeenCalled();
   });
 
+  it.each([false, true].flatMap(
+    /** Exercise discrepancy, eventless, zero-observation and retained direct lifecycle behavior on both routes. */
+    (canonical) => [
+      { canonical, quantity: "8", direct: false },
+      { canonical, quantity: "10", direct: false },
+      { canonical, quantity: undefined, direct: false },
+      { canonical, quantity: "8", direct: true },
+    ]))(
+    "keeps an absolute count in its retained exact bucket beside historical transit stock (canonical=$canonical, quantity=$quantity, direct=$direct)",
+    async ({ canonical, quantity, direct }) => {
+      const storage = createInMemoryInventoryDurableStorage();
+      const route = canonical ? canonicalForwardingStorage(storage) : storage;
+      const inventory = createTestInventory(route);
+      await inventory.stock.receiveMany({ operationId: "transit-count-stock", occurredAtEpochMs: time0, lines: [
+        { to: loosePosition("A"), amount: stockAmount("5", "piece") },
+        { to: loosePosition("B"), amount: stockAmount("10", "piece") },
+      ] });
+      await inventory.transfers.prepare({ operationId: "transit-count-prepare", transferId: "TRANSIT-COUNT",
+        occurredAtEpochMs: time1, transitPlacementNodeId: "B", destinationPlacementNodeId: "C",
+        lines: [{ lineId: "stock", from: loosePosition("A"), amount: stockAmount("5", "piece") }] });
+      await inventory.transfers.dispatch({ operationId: "transit-count-dispatch", transferId: "TRANSIT-COUNT", occurredAtEpochMs: time2 });
+      /** At the physical observation cut, only transfer identity separates these two real B rows. */
+      const inTransit = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["B"] });
+      expect(inTransit).toHaveLength(2);
+      expect(inTransit.map(({ key, measurements }) => ({ key, measurements }))).toEqual(expect.arrayContaining([
+        { key: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "B" }, measurements: observed("10") },
+        { key: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "B", transferId: "TRANSIT-COUNT" }, measurements: observed("5") },
+      ]));
+      await inventory.transfers.receive({ operationId: "transit-count-receive", transferId: "TRANSIT-COUNT", occurredAtEpochMs: time3 });
+      const command = { operationId: "absolute-transit", countId: "absolute-transit",
+        selector: { itemId: "item-a", placementNodeIds: ["B"] }, occurredAtEpochMs: time2 + 1,
+        ...(quantity === undefined ? {} : { observedMeasurements: observed(quantity) }) };
+      const before = storage.readSegmentedStockHead();
+      const broad = vi.spyOn(storage, "queryInventoryEvents");
+      const world = canonical ? undefined : vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Exact count requested a complete world."));
+      try {
+        /** A supported public-method interruption retains the genuine start and observation before cold direct reconciliation. */
+        let directInput: Parameters<typeof inventory.counts.reconcile>[0] | undefined;
+        if (direct) {
+          const interruption = vi.spyOn(inventory.counts, "reconcile").mockImplementationOnce(async () => {
+            throw new Error("Interrupted before exact count reconciliation.");
+          });
+          try {
+            await expect(inventory.counts.replaceAbsolute(command)).rejects.toThrow("Interrupted before exact count reconciliation.");
+            directInput = interruption.mock.calls[0]?.[0];
+            if (directInput === undefined) throw new Error("Expected the actual public reconciliation input.");
+          } finally {
+            interruption.mockRestore();
+          }
+          expect((await inventory.read.count(command.countId))?.status).toBe(InventoryCountStatus.Observed);
+          expect(storage.readSegmentedStockHead()).toEqual({ ...before, worldRevision: before.worldRevision + 2 });
+          expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["B"] }))[0]?.measurements).toEqual(observed("10"));
+        }
+        const reopened = createTestInventory(route);
+        const first = directInput === undefined
+          ? await reopened.counts.replaceAbsolute(command)
+          : await reopened.counts.reconcile(directInput);
+        expect(first.count.status).toBe(InventoryCountStatus.Completed);
+        expect((await storage.readOperation(first.receipt.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
+        if (quantity === "10") {
+          expect(first.event).toBeUndefined();
+        } else {
+          expect(first.event?.stockEffects.map(({ itemRevisionId, position, measurementsDelta }) => ({ itemRevisionId, position, measurementsDelta }))).toEqual([{
+            itemRevisionId: "item-a-v2",
+            position: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "B" },
+            measurementsDelta: observed(quantity === undefined ? "-10" : "-2"),
+          }]);
+        }
+        const rows = await reopened.read.positions({ itemId: "item-a" });
+        expect(rows).toHaveLength(quantity === undefined ? 1 : 2);
+        expect(rows.map(({ key, measurements }) => ({ key, measurements }))).toEqual(expect.arrayContaining([
+          { key: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "C" }, measurements: observed("5") },
+          ...(quantity === undefined ? [] : [{ key: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "B" }, measurements: observed(quantity) }]),
+        ]));
+        const accepted = storage.readSegmentedStockHead();
+        expect(accepted).toEqual({ ...before, worldRevision: before.worldRevision + 3,
+          recordSequence: before.recordSequence + (quantity === "10" ? 0 : 1) });
+        expect(await createTestInventory(route).counts.replaceAbsolute(command)).toEqual({ ...first, replayed: true });
+        expect(storage.readSegmentedStockHead()).toEqual(accepted);
+        expect(await reopened.read.positions({ itemId: "item-a" })).toEqual(rows);
+        if (!canonical) {
+          expect(broad).not.toHaveBeenCalled();
+          expect(world).not.toHaveBeenCalled();
+        }
+      } finally {
+        broad.mockRestore();
+        world?.mockRestore();
+      }
+    },
+  );
+
+  it.each([false, true])("retains transfer identity for an unchanged absolute transit observation (canonical=%s)", async (canonical) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const route = canonical ? canonicalForwardingStorage(storage) : storage;
+    const inventory = createTestInventory(route);
+    await inventory.stock.receive({ operationId: "sole-transit-stock", occurredAtEpochMs: time0,
+      to: loosePosition("A"), amount: stockAmount("5", "piece") });
+    await inventory.transfers.prepare({ operationId: "sole-transit-prepare", transferId: "SOLE-TRANSIT",
+      occurredAtEpochMs: time1, transitPlacementNodeId: "B", destinationPlacementNodeId: "C",
+      lines: [{ lineId: "stock", from: loosePosition("A"), amount: stockAmount("5", "piece") }] });
+    await inventory.transfers.dispatch({ operationId: "sole-transit-dispatch", transferId: "SOLE-TRANSIT", occurredAtEpochMs: time2 });
+    const position = { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "B", transferId: "SOLE-TRANSIT" };
+    const beforeRows = await inventory.read.positions({ itemId: "item-a" });
+    expect(beforeRows.map(({ key, measurements }) => ({ key, measurements }))).toEqual([{ key: position, measurements: observed("5") }]);
+    const before = storage.readSegmentedStockHead();
+    const command = { operationId: "sole-transit-count", countId: "sole-transit-count",
+      selector: { itemId: "item-a", placementNodeIds: ["B"] }, observedMeasurements: observed("5"), occurredAtEpochMs: time2 + 1 };
+    const world = canonical ? undefined : vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Unchanged transit count requested the complete world."));
+    try {
+      /** A real discrepancy remains prohibited and must fail before any lifecycle state is published. */
+      await expect(inventory.counts.replaceAbsolute({ ...command, operationId: "changed-transit-count", countId: "changed-transit-count",
+        observedMeasurements: observed("4") })).rejects.toThrow("Transfer-bound stock can only change through a structured transfer lifecycle event");
+      expect(await storage.readOperation("changed-transit-count")).toBeUndefined();
+      expect(await inventory.read.count("changed-transit-count")).toBeUndefined();
+      expect(storage.readSegmentedStockHead()).toEqual(before);
+      expect(await inventory.read.positions({ itemId: "item-a" })).toEqual(beforeRows);
+      /** An unchanged observation is eventless and must retain the transfer-bound bucket through replay decoding. */
+      const completed = await inventory.counts.replaceAbsolute(command);
+      expect(completed.count.status).toBe(InventoryCountStatus.Completed);
+      expect(completed.count.observations).toEqual([{ position, measurements: observed("5") }]);
+      expect(completed.event).toBeUndefined();
+      const accepted = storage.readSegmentedStockHead();
+      expect(accepted).toEqual({ ...before, worldRevision: before.worldRevision + 3 });
+      expect(await inventory.read.positions({ itemId: "item-a" })).toEqual(beforeRows);
+      expect(await createTestInventory(route).counts.replaceAbsolute(command)).toEqual({ ...completed, replayed: true });
+      expect(storage.readSegmentedStockHead()).toEqual(accepted);
+      if (world !== undefined) expect(world).not.toHaveBeenCalled();
+    } finally {
+      world?.mockRestore();
+    }
+  });
+
   it("keeps ordinary count application metadata opaque during reconciliation", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
@@ -472,12 +604,23 @@ describe("indexed physical count lifecycle", () => {
     expect(world).not.toHaveBeenCalled();
   });
 
-  it.each([
-    [InventoryStorageWriteStage.Counts, "after", false],
-    [InventoryStorageWriteStage.PublishWorld, "before", false],
-    [InventoryStorageWriteStage.PublishWorld, "after", true],
-    [InventoryStorageWriteStage.CompactOperation, "before", true],
-  ] as const)("repairs interruption at %s/%s without exposing partial count truth", async (stage, timing, published) => {
+  /** One original interruption cut and whether its atomic publication is already visible. */
+  interface CountPublicationCut {
+    /** Durable write stage interrupted by the one-shot failure. */
+    readonly stage: InventoryStorageWriteStage;
+    /** Observe the write immediately before or after that stage. */
+    readonly timing: "before" | "after";
+    /** True only for cuts at or after the shared publication pointer changes. */
+    readonly published: boolean;
+  }
+  /** Preserve every original pre-publication and post-publication cut. */
+  const publicationCuts: readonly CountPublicationCut[] = [
+    { stage: InventoryStorageWriteStage.Counts, timing: "after", published: false },
+    { stage: InventoryStorageWriteStage.PublishWorld, timing: "before", published: false },
+    { stage: InventoryStorageWriteStage.PublishWorld, timing: "after", published: true },
+    { stage: InventoryStorageWriteStage.CompactOperation, timing: "before", published: true },
+  ];
+  it.each(publicationCuts)("repairs interruption at $stage/$timing without exposing partial count truth", async ({ stage, timing, published }) => {
     /** Keep receipt, count-start and observation setup outside the injected failure. */
     let armed = false;
     /** Fail only once so generic repair and exact retry can complete normally. */
@@ -555,7 +698,20 @@ describe("indexed physical count lifecycle", () => {
     const inventory = createTestInventory(storage);
     await inventory.stock.receive({ operationId: "receive", occurredAtEpochMs: time0, to: loosePosition("store"), amount: stockAmount("10", "piece") });
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Costed count requested the complete world."));
-    const command = { operationId: "costed", countId: "costed", selector: { itemId: "item-a", placementNodeIds: ["store"] }, observedMeasurements: observed("12"), occurredAtEpochMs: time1, metadata: { declaredTotal: 12 } };
+    const command = {
+      /** The start operation retains the caller's intent before deriving cost. */
+      operationId: "costed",
+      /** Stable count lifecycle resumed after repair. */
+      countId: "costed",
+      /** Only the received item at store is counted. */
+      selector: { itemId: "item-a", placementNodeIds: ["store"] },
+      /** Twelve pieces physically observed imply a two-piece surplus. */
+      observedMeasurements: observed("12"),
+      /** Physical observation cut, distinct from durable write time. */
+      occurredAtEpochMs: time1,
+      /** Caller-authored total participates in intent before adapter-derived frozenCost. */
+      metadata: { declaredTotal: 12 },
+    };
     /** Starting the count may publish lifecycle state but must not append a stock discrepancy. */
     const before = storage.readSegmentedStockHead();
     await expect(inventory.counts.replaceAbsolute(command)).rejects.toThrow("Interrupted start.");
@@ -864,6 +1020,16 @@ describe("indexed physical count lifecycle", () => {
     const command = { operationId: "count", countId: "count", selector: { itemId: "item-a", placementNodeIds: ["store"] }, observedMeasurements: observed("8"), occurredAtEpochMs: time1 };
     const [first, retry] = await Promise.all([inventory.counts.replaceAbsolute(command), inventory.counts.replaceAbsolute(command)]);
     expect(retry.receipt).toEqual(first.receipt);
+    expect(first.event?.eventId).toBe("inventory:event:count%3Areconcile");
+    expect(retry.event).toEqual(first.event);
+    expect(first.event?.stockEffects.map(
+      /** Compare every physical effect without deriving expectations from a replayed result. */
+      ({ position, measurementsDelta }) => ({ position, measurementsDelta })
+    )).toEqual([{ position: { ...loosePosition("store"), itemRevisionId: "item-a-v2" }, measurementsDelta: observed("-2") }]);
+    expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["store"] })).map(
+      /** Live indexed quantities must agree with the one retained discrepancy. */
+      (row) => row.measurements.primary.quantity
+    )).toEqual([parseQuantity("8", "piece")]);
     expect(storage.readSegmentedStockHead()).toMatchObject({ worldRevision: 4, recordSequence: 2 });
     expect(world).not.toHaveBeenCalled();
   });

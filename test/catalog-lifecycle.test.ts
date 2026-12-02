@@ -73,9 +73,11 @@ function holdScalarCatalogPublication({
 }: ScalarCatalogPublicationGateInput) {
   /** Always release the held operation after peer work or an earlier failure. */
   let release = (): void => {};
+  /** Hold the publisher until peer work finishes and the finally block releases it. */
   const gate = new Promise<void>((resolve) => { release = resolve; });
   /** The peer starts only after the held operation reaches the actual publication boundary. */
   let entered = (): void => {};
+  /** Start peer work only when the held operation has reached its real publication fence. */
   const atPublication = new Promise<void>((resolve) => { entered = resolve; });
   /** Shared publication retries and the peer remain real, unblocked adapter calls. */
   let held = false;
@@ -557,7 +559,7 @@ it.each([false, true])("fences an implicit first-revision activation after a com
     operationId: "scalar-race-loser", occurredAtEpochMs: time1, defineRevision,
   };
   const pending = ensureInventoryScalarCatalogRevision(command);
-  await publishAfterPeer(pending, async () => {
+  const peerHead = await publishAfterPeer(pending, async () => {
     const peer = await ensureInventoryScalarCatalogRevision({
       ...command, operationId: "scalar-race-peer", occurredAtEpochMs: time0,
       seed: { primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "10" }] },
@@ -565,7 +567,7 @@ it.each([false, true])("fences an implicit first-revision activation after a com
     expect(peer.itemRevisionId).toBe("scalar-race:piece:box-10");
   });
   await expect(pending).rejects.toThrow("already has an active definition revision");
-  const peerHead = backing.readSegmentedStockHead();
+  expect(backing.readSegmentedStockHead()).toEqual(peerHead);
   expect(peerHead.worldRevision).toBe(1);
   expect(peerHead.recordSequence).toBe(1);
   expect(await backing.readOperation(command.operationId)).toBeUndefined();
@@ -605,7 +607,7 @@ it.each([false, true])("fences a partial explicit first activation and inherits 
     operationId: "scalar-partial-loser", occurredAtEpochMs: time1, defineRevision,
   };
   const pending = ensureInventoryScalarCatalogRevision(command);
-  await publishAfterPeer(pending, async () => {
+  const peerHead = await publishAfterPeer(pending, async () => {
     const peer = await ensureInventoryScalarCatalogRevision({
       ...command, operationId: "scalar-partial-peer", occurredAtEpochMs: time0,
       seed: { primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "10" }] },
@@ -613,7 +615,7 @@ it.each([false, true])("fences a partial explicit first activation and inherits 
     expect(peer.itemRevisionId).toBe("scalar-partial:piece:box-10");
   });
   await expect(pending).rejects.toThrow("already has an active definition revision");
-  const peerHead = backing.readSegmentedStockHead();
+  expect(backing.readSegmentedStockHead()).toEqual(peerHead);
   expect(peerHead.worldRevision).toBe(1);
   expect(peerHead.recordSequence).toBe(1);
   expect(await backing.readOperation(command.operationId)).toBeUndefined();
@@ -663,6 +665,9 @@ it.each([false, true])("allows an explicit first-revision activation to rebase a
       ...command, activateRevision: false, operationId: "scalar-explicit-peer", occurredAtEpochMs: time0,
       seed: { primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "10" }] },
     });
+    // The first revision activates even when the peer did not request replacement of an existing active revision.
+    expect((await createInventoryOnce({ storage }).catalog.activeItem(command.itemId)).revisionId)
+      .toBe("scalar-explicit:piece:box-10");
   });
   const activated = await pending;
   expect(activated).toMatchObject({ itemRevisionId: "scalar-explicit:piece:box-20", published: true, replayed: false });
@@ -791,10 +796,13 @@ it("reuses completed same-root item and package buckets while inspecting composi
   expect(result.packagingRevisions).toEqual(packaging);
   expect(result.compositions).toEqual([composition]);
   expect(result.compositionOutputItemRevisions).toEqual([output]);
-  /** Count the actual keyed-reader calls, including empty package buckets and every item-page cursor. */
+  /** Count item-history pages, including every continuation cursor. */
   let itemPages = 0;
+  /** Count package-bucket pages, including complete empty buckets. */
   let packagePages = 0;
+  /** Detect repeated package-bucket reads for any selected item revision. */
   const packageReadsByRevision = new Map<string, number>();
+  /** Preserve the order of item-history cursors actually sent to the reader. */
   const itemPageCursors: (string | undefined)[] = [];
   for (const [input] of queries.mock.calls) {
     expect(input.catalogRoot).toBe(head.catalogRoot);
@@ -814,4 +822,58 @@ it("reuses completed same-root item and package buckets while inspecting composi
   expect([...packageReadsByRevision.values()].every((count) => count === 1)).toBe(true);
   expect(readWorld).not.toHaveBeenCalled();
   readWorld.mockRestore();
+});
+
+
+it.each([false, true])("orders compositions by stable identity on both item inspection routes (canonical=%s)", async (canonical) => {
+  const source = defineScalarInventoryItem({
+    itemId: "order-source", revisionId: "order-source-v1", axisId: "pieces", unit: "piece",
+  });
+  const output = defineScalarInventoryItem({
+    itemId: "order-output", revisionId: "order-output-v1", axisId: "pieces", unit: "piece",
+  });
+  const firstPackage = defineScalarInventoryPackaging({
+    revisionId: "order-package-a", item: source, packageUnit: "kit-a", contains: "1",
+  });
+  const secondPackage = defineScalarInventoryPackaging({
+    revisionId: "order-package-b", item: source, packageUnit: "kit-b", contains: "1",
+  });
+  /** Stable composition order deliberately disagrees with exact revision order. */
+  const compositions = [
+    { compositionId: "order-a", revisionId: "order-z-v1", sourcePackagingRevisionId: firstPackage.revisionId },
+    { compositionId: "order-b", revisionId: "order-a-v1", sourcePackagingRevisionId: secondPackage.revisionId },
+  ].map((identity): InventoryCompositionDefinitionRevision => ({
+    ...identity,
+    outputs: [{
+      outputId: "component", itemRevisionId: output.revisionId, lotPolicy: InventoryCompositionOutputLotPolicy.None,
+      amount: { kind: InventoryCompositionOutputAmountKind.Measured,
+        measurements: inventoryMeasurementVector(inventoryMeasurement("pieces", parseQuantity("1", "piece"))) },
+    }],
+  }));
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [source, output],
+    activeItemRevisionIds: { [source.itemId]: source.revisionId, [output.itemId]: output.revisionId },
+    packagingRevisions: [firstPackage, secondPackage],
+    compositionRevisions: compositions,
+    activeCompositionRevisionIds: Object.fromEntries(compositions.map((composition) =>
+      [composition.compositionId, composition.revisionId])),
+  });
+  const backing = createInMemoryInventoryDurableStorage();
+  const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+  const inventory = createInventoryOnce({ storage, catalog });
+  await inventory.catalog.publish({ operationId: "order-catalog", occurredAtEpochMs: time0 });
+  /** The native control must use its keyed relationships rather than falling back to canonical materialization. */
+  const world = canonical ? undefined : vi.spyOn(backing, "readWorld").mockRejectedValue(
+    new Error("Keyed composition inspection materialized the world."),
+  );
+  try {
+    const inspection = await inventory.catalog.inspectItem({ itemId: source.itemId, includeCompositions: true });
+    expect(inspection.compositions.map((composition) => composition.revisionId))
+      .toEqual(["order-z-v1", "order-a-v1"]);
+    expect(inspection.compositions).toEqual(catalog.compositionRevisions);
+    expect(inspection.compositionOutputItemRevisions).toEqual([output]);
+    expect(world?.mock.calls ?? []).toHaveLength(0);
+  } finally {
+    world?.mockRestore();
+  }
 });

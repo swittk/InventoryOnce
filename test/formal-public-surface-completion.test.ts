@@ -164,11 +164,17 @@ describe("remaining public implementation surfaces", () => {
       book: emptyInventoryReservationBook(),
       nowEpochMs: time1,
       reservation: {
+        /** Durable identity of this real claim-creation operation. */
         operationId: "surface-allocation-reserve",
+        /** Stable claim that the allocation helper will bind. */
         reservationId: allocationReservationId,
+        /** Interpret the claim using the exact revision of the received store row. */
         itemRevisionId: allocationEffect.position.itemRevisionId,
+        /** Limit the claim to that received item in its store placement. */
         selector: { itemId: allocationEffect.position.itemId, placementNodeIds: ["store"] },
+        /** Reserve one of the two received pieces, leaving one piece unclaimed. */
         requested: parseQuantity("1", "piece"),
+        /** Create the claim after the physical receipt. */
         createdAtEpochMs: time1,
       },
     });

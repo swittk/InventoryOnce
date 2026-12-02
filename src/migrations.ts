@@ -682,6 +682,11 @@ export async function applyInventoryMigrationPlan({
     plan,
     recordedAtEpochMs
   );
+  // The reviewed result owns catalogue selection as well as the target predecessor; record time may differ.
+  if (durablePlan.catalog.digest !== dryRun.resultWorld.catalog.digest ||
+      durablePlan.catalogCommitment !== dryRun.resultWorld.catalogCommitment) {
+    throw new Error("Inventory migration catalogue differs from the reviewed dry-run.");
+  }
   await storage.beginMigrationManifest({
     migrationId: plan.migrationId,
     planDigest: plan.planDigest,

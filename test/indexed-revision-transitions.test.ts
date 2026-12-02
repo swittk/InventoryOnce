@@ -271,7 +271,7 @@ describe("indexed revision transition", () => {
     }
   });
 
-  it("repairs the frozen transition atomically after interruption before publication", async () => {
+  it("repairs the frozen transition atomically after interruption before publication", /** Check physical replacement, durable completion and the complete shared head before further retry. */ async () => {
     /** Arm one failure immediately before the transition publishes, then permit repair. */
     let interrupt = false;
     const storage = createInMemoryInventoryDurableStorage({
@@ -303,6 +303,8 @@ describe("indexed revision transition", () => {
     expect(repaired.replayed).toBe(true);
     expect(repaired.event.revisionTransition).toEqual(plan.evidence);
     expect(storage.readSegmentedStockHead().worldRevision).toBe(before.worldRevision + 1);
+    expect(storage.readSegmentedStockHead().recordSequence).toBe(before.recordSequence + 1);
+    expect(storage.readSegmentedStockHead().catalogRoot).toBe(before.catalogRoot);
     expect(storage.readPositionSegment().positionsByItemRevision("subject-v1")).toEqual([]);
     expect(storage.readPositionSegment().positionsByItemRevision("subject-v2")
       .map((row) => [row.key, row.measurements.primary.quantity])).toEqual([

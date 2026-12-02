@@ -2,15 +2,21 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   InventoryDeficitPolicy,
+  InventoryMeasurementAxisRole,
+  InventoryMeasurementRequirement,
+  InventoryTrackingRequirement,
   InventoryOptionalIdentityConstraintKind,
   InventoryReservationFeasibilityStatus,
   InventoryReservationStatus,
   defineInventoryCatalog,
+  defineInventoryItem,
   defineScalarInventoryItem,
   defineScalarInventoryPackaging,
+  measuredStockAmount,
   packageAmount,
   parseQuantity,
   stockAmount,
+  unitCode,
   type InventoryOnce,
 } from "../src/index.js";
 import {
@@ -34,6 +40,78 @@ import {
   time2,
   time3,
 } from "./test-fixtures.js";
+
+/** Optional missing weight supplies no bridge; real shared weight must still protect competing claims. */
+it.each([
+  [false, undefined, "1"], [true, undefined, "1"],
+  [false, "1", "2"], [true, "1", "2"],
+] as const)("uses positive reservation-axis capacity for competition (canonical=%s, shared kg=%s)", async (canonical, sharedWeight, requestedB) => {
+  const item = defineInventoryItem({
+    itemId: "optional-weight", revisionId: "optional-weight-v1",
+    primaryAxis: {
+      axisId: "pieces", role: InventoryMeasurementAxisRole.Primary,
+      unit: unitCode("piece"), requirement: InventoryMeasurementRequirement.Required,
+    },
+    independentAxes: [{
+      axisId: "weight", role: InventoryMeasurementAxisRole.Independent,
+      unit: unitCode("kg"), requirement: InventoryMeasurementRequirement.Optional,
+    }],
+    reservationAxisId: "weight",
+    tracking: { lot: InventoryTrackingRequirement.Optional, serial: InventoryTrackingRequirement.Optional },
+    qualifiedDimensions: [],
+  });
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId },
+  });
+  const storage = createInMemoryInventoryDurableStorage();
+  /** The real reservation clock crosses the first lot's expiry before B is admitted. */
+  let recordedAtEpochMs = time1;
+  const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage, catalog, {
+    /** Match publication and eligibility time on both supported storage routes. */
+    nowEpochMs: () => recordedAtEpochMs,
+  });
+  const store = { itemId: item.itemId, placementNodeId: "store" };
+  const measured = measuredStockAmount("1", "piece", [{ axisId: "weight", value: "1", unit: "kg" }]);
+  await inventory.stock.receive({ operationId: "weight-a", occurredAtEpochMs: time0,
+    to: { ...store, lotId: "a" }, amount: measured, lot: { expiresAtEpochMs: time2 } });
+  await inventory.stock.receive({ operationId: "weight-b", occurredAtEpochMs: time0,
+    to: { ...store, lotId: "b" }, amount: measured });
+  await inventory.stock.receive({ operationId: "weight-shared", occurredAtEpochMs: time0,
+    to: { ...store, lotId: "shared" }, amount: sharedWeight === undefined ? stockAmount("1", "piece") : measured });
+  const first = await inventory.reservations.reserve({
+    operationId: "weight-reserve-a", reservationId: "A", itemRevisionId: item.revisionId,
+    selector: { itemId: item.itemId, placementNodeIds: ["store"], lotIds: ["a", "shared"] },
+    requested: parseQuantity("1", "kg"), createdAtEpochMs: time1,
+  });
+  recordedAtEpochMs = time3;
+  const physical = await inventory.read.positions({ itemId: item.itemId });
+  expect(physical).toHaveLength(3);
+  const before = storage.readSegmentedStockHead();
+  const command = {
+    operationId: "weight-reserve-b", reservationId: "B", itemRevisionId: item.revisionId,
+    selector: { itemId: item.itemId, placementNodeIds: ["store"], lotIds: ["b", "shared"] },
+    requested: parseQuantity(requestedB, "kg"), createdAtEpochMs: time3,
+  };
+  const world = vi.spyOn(storage, "readWorld");
+  if (!canonical) world.mockRejectedValue(new Error("Native weight admission requested the complete world."));
+  if (sharedWeight === undefined) {
+    const accepted = await inventory.reservations.reserve(command);
+    expect(accepted.reservation.requested).toEqual(parseQuantity("1", "kg"));
+    expect(storage.readSegmentedStockHead()).toEqual({ ...before, worldRevision: before.worldRevision + 1 });
+    const completedHead = storage.readSegmentedStockHead();
+    expect(await inventory.reservations.reserve(command)).toEqual({ ...accepted, replayed: true });
+    expect(storage.readSegmentedStockHead()).toEqual(completedHead);
+  } else {
+    await expect(inventory.reservations.reserve(command)).rejects.toThrow("cannot all be fulfilled");
+    expect(await storage.readOperation(command.operationId)).toBeUndefined();
+    expect(await inventory.read.reservation("B")).toBeUndefined();
+    expect(storage.readSegmentedStockHead()).toEqual(before);
+  }
+  expect(await inventory.read.reservation("A")).toEqual(first.reservation);
+  expect(await inventory.read.positions({ itemId: item.itemId })).toEqual(physical);
+  if (!canonical) expect(world).not.toHaveBeenCalled();
+  world.mockRestore();
+});
 
 /** Seed real expiring loose stock beside a shared intact ten-piece package on either supported route. */
 async function createExpiryPackageCompetitionFixture(canonical: boolean) {

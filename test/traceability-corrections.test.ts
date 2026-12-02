@@ -19,7 +19,8 @@ import {
   dryRunInventoryMigration,
 } from "../src/migrations-api.js";
 import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
-import { createInventoryCorrectionEvent } from "../src/corrections.js";
+import { createInventoryCorrectionEvent, createInventoryProjectionDelta } from "../src/corrections.js";
+import { replayInventoryHistoricalScenario } from "../src/historical-replay.js";
 import {
   commitInventoryEvent,
   defineInventoryEvent,
@@ -1733,4 +1734,51 @@ describe("runtime discriminator and ownership hardening", () => {
       correction.stockEffects[0]?.measurementsDelta.primary.quantity.amountMinor
     ).toBe(1);
   });
+});
+
+/** Effective projection creators must resolve within that projection while durable invalidations name the envelope. */
+it.each([false, true])("keeps effective genealogy creators in the effective event index (scoped=%s)", async (scoped) => {
+  const catalog = createTabletCatalog();
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createTestInventory(storage, catalog);
+  const one = stockAmount("1", "piece");
+  /** Real lot conversion supplies both the stock producer and the genealogy owner. */
+  const line = (lotId: string) => ({
+    position: loosePosition("effective-genealogy", { lotId }), amount: one,
+    traceabilityNode: { kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: lotId },
+  });
+  await inventory.stock.receive({ operationId: "effective-input", occurredAtEpochMs: time0,
+    to: line("A").position, amount: one });
+  const creator = await inventory.stock.recordHistorical({
+    operationId: "effective-creator", occurredAtEpochMs: time2, reason: "Retain the earlier conversion.",
+    assertions: [{ assertionId: "effective-conversion", assert: (plans) => plans.transform({
+      occurredAtEpochMs: time1, consume: [line("A")], produce: [line("B")],
+    }) }],
+  });
+  const world = await storage.readWorld();
+  /** Complete immutable producer history also serves as a conforming selected component. */
+  const sourceEvents = Object.values(world.projection.events).sort((left, right) => left.recordSequence - right.recordSequence);
+  const replay = replayInventoryHistoricalScenario({
+    catalog, projection: world.projection, deficitPolicy: InventoryDeficitPolicy.Record,
+    ...(scoped ? { sourceEvents } : {}),
+  });
+  const embeddedEventId = creator.event.historicalRepair?.assertions[0]?.event.eventId;
+  if (embeddedEventId === undefined) throw new Error("Expected the real embedded transformation.");
+  const relations = Object.values(replay.actualProjection.traceability.relations);
+  expect(relations).toHaveLength(1);
+  expect(relations[0]?.createdByEventId).toBe(embeddedEventId);
+  expect(replay.actualProjection.events[embeddedEventId]?.kind).toBe(InventoryEventKind.Transformation);
+  expect(replay.actualProjection.events[creator.event.eventId]).toBeUndefined();
+  expect(Object.values(world.projection.traceability.relations).map((relation) => relation.createdByEventId))
+    .toEqual([creator.event.eventId]);
+  expect(createInventoryProjectionDelta(replay.actualProjection, replay.projection).traceabilityChanges).toEqual([]);
+  const removal = await inventory.stock.recordHistorical({
+    operationId: "effective-remove", occurredAtEpochMs: time3, reason: "The conversion did not occur.",
+    assertions: [], omittedAssertionIds: ["effective-conversion"],
+  });
+  expect(removal.event.traceabilityChanges).toHaveLength(1);
+  expect(removal.event.traceabilityChanges[0]).toMatchObject({
+    action: InventoryTraceabilityRelationAction.Invalidate, invalidatesCreatedByEventId: creator.event.eventId,
+  });
+  expect(Object.values((await storage.readWorld()).projection.traceability.relations)).toEqual([]);
 });

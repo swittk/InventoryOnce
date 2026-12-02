@@ -125,6 +125,8 @@ export interface CommitInventoryOperationInput {
   readonly operationId: string;
   /** Stable command-intent fingerprint. */
   readonly intentFingerprint: string;
+  /** Optional reject-only check of frozen evidence after fingerprint equality, before any retained operation resumes. */
+  readonly assertRetainedIntent?: (operation: InventoryDurableOperation) => void;
   /** Durable record-time clock. */
   readonly clock: InventoryClock;
   /** Whether explicit negative physical stock is permitted. */
@@ -146,6 +148,7 @@ export async function commitInventoryOperation({
   storage,
   operationId,
   intentFingerprint,
+  assertRetainedIntent,
   clock,
   deficitPolicy,
   plan,
@@ -159,6 +162,7 @@ export async function commitInventoryOperation({
     const existing = await storage.readOperation(operationId);
     if (existing === undefined) return undefined;
     assertSameIntent(existing, intentFingerprint);
+    assertRetainedIntent?.(existing);
     const receipt = await resumeInventoryDurableOperation(storage, operationId);
     const completedWorld = await storage.readWorld();
     const event = completedInventoryOperationEvent(receipt, completedWorld);
@@ -200,6 +204,7 @@ export async function commitInventoryOperation({
       });
       const begun = beginResult.operation;
       assertSameIntent(begun, intentFingerprint);
+      if (!beginResult.created) assertRetainedIntent?.(begun);
       const receipt = await resumeInventoryDurableOperation(
         storage,
         operationId

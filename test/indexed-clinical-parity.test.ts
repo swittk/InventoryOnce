@@ -576,7 +576,7 @@ describe("public retry and read capability parity", () => {
       .toEqual([parseQuantity("2", "piece")]);
   });
 
-  it.each([false, true])("replays normalized transfer decimals after active-revision changes (canonical=%s)", async (canonical) => {
+  it.each([false, true])("replays normalized transfer decimals after active-revision changes (canonical=%s)", /** Retained intent precedes current definitions while canonical result acquisition remains valid. */ async (canonical) => {
     const storage = new InMemoryInventoryDurableStorage();
     const route = canonical ? canonicalForwardingStorage(storage) : storage;
     const item = defineInventoryItem({
@@ -708,21 +708,34 @@ describe("public retry and read capability parity", () => {
     const definitions = vi.spyOn(storage, "readInventoryCatalogRecords").mockImplementation(() => {
       throw new Error("Transfer replay queried current catalogue definitions.");
     });
-    const reopened = createInventoryOnce({
-      /** A new facade has only the durable owner and no configured old catalogue. */
-      storage: route,
-      /** Retained replay does not need a new physical occurrence time. */
-      clock: clockAt(time3),
-    });
-    expect(await reopened.transfers.prepare(equivalent)).toEqual({ ...first, replayed: true });
-    expect(await reopened.transfers.prepare(command)).toEqual({ ...first, replayed: true });
-    await expect(reopened.transfers.prepare({
-      ...command,
-      /** A later active revision must not hide a changed primary quantity. */
-      lines: [{ ...line, amount: transferMeasuredAmount("2", "2.50") }],
-    })).rejects.toThrow("changed intent");
-    expect(storage.readSegmentedStockHead()).toEqual(afterActivation);
-    expect(definitions).not.toHaveBeenCalled();
+    /** Native replay needs no world; canonical replay legitimately acquires one completed result world. */
+    const resultWorld = vi.spyOn(storage, "readWorld");
+    if (!canonical) resultWorld.mockRejectedValue(new Error("Native transfer replay materialized the current catalogue."));
+    try {
+      const reopened = createInventoryOnce({
+        /** A new facade has only the durable owner and no configured old catalogue. */
+        storage: route,
+        /** Retained replay does not need a new physical occurrence time. */
+        clock: clockAt(time3),
+      });
+      expect(await reopened.transfers.prepare(equivalent)).toEqual({ ...first, replayed: true });
+      expect(resultWorld).toHaveBeenCalledTimes(canonical ? 1 : 0);
+      resultWorld.mockClear();
+      expect(await reopened.transfers.prepare(command)).toEqual({ ...first, replayed: true });
+      expect(resultWorld).toHaveBeenCalledTimes(canonical ? 1 : 0);
+      resultWorld.mockClear();
+      await expect(reopened.transfers.prepare({
+        ...command,
+        /** A later active revision must not hide a changed primary quantity. */
+        lines: [{ ...line, amount: transferMeasuredAmount("2", "2.50") }],
+      })).rejects.toThrow("changed intent");
+      expect(resultWorld).not.toHaveBeenCalled();
+      expect(storage.readSegmentedStockHead()).toEqual(afterActivation);
+      expect(definitions).not.toHaveBeenCalled();
+    } finally {
+      resultWorld.mockRestore();
+      definitions.mockRestore();
+    }
   });
 });
 

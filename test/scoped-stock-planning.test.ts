@@ -41,7 +41,7 @@ import { InventoryExactAllocationLimitError } from "../src/allocation.js";
 import { applyInventoryRecordedDeficitBurden } from "../src/deficits.js";
 import { createInventoryTransferManyEvent, defineInventoryEvent, planInventoryAllocation } from "../src/kernel.js";
 import { inventoryStockPositionIdentity } from "../src/model.js";
-import { InMemoryInventoryReservationIndex } from "../src/reservation-index.js";
+import { InMemoryInventoryReservationIndex, inventoryReservationIndexClauses } from "../src/reservation-index.js";
 import { projectInventoryEvents } from "../src/projection.js";
 import { InMemoryInventorySegmentedPlacementStore } from "../src/segmented-placement.js";
 import { replayEffectiveStockAge } from "../src/stock-age.js";
@@ -6890,7 +6890,7 @@ describe("indexed stock planning and availability", () => {
   });
 });
 
-it("intersects declared qualified dimensions before visiting reservation intervals", async () => {
+it("intersects declared qualified dimensions before visiting reservation intervals", /** Measure a live interval-local traversal boundary against narrow and broad controls. */ async () => {
   const count = 64;
   const item = defineScalarInventoryItem({ itemId: "dimension-item", revisionId: "dimension-item-v1", unit: "piece",
     qualifiedDimensions: [
@@ -6919,21 +6919,62 @@ it("intersects declared qualified dimensions before visiting reservation interva
       requested: parseQuantity("1", "piece"), createdAtEpochMs: time1 });
   }
   const query = { positions: positions.map((position) => ({ position, ancestry: ["dimension-store"] })), atEpochMs: time1 };
-  /** Count actual interval-loop identity checks after all real lifecycle rows and postings are published. */
+  /** Publicly produced lifecycle rows feed the same real interval index used by durable storage. */
   const claimIds = new Set(Array.from({ length: count }, (_, index) => "dimension-" + index));
-  const originalHas = Set.prototype.has;
+  /** Snapshot only real lifecycle publications; no reservation rows are synthesized or mutated. */
+  const measuredBook = (await storage.readWorld()).reservations;
+  /** Exercise the shared interval implementation with instance-local method spies. */
+  const measuredIndex = new InMemoryInventoryReservationIndex(measuredBook,
+    /** Resolve only dimensions declared by this real immutable fixture revision. */
+    (revisionId) => catalog.itemRevision(revisionId).qualifiedDimensions.map((dimension) => dimension.dimensionId));
+  const firstPosition = positions[0];
+  if (firstPosition === undefined) throw new Error("Expected the first qualified stock position.");
+  /** One narrow position provides a one-candidate positive control before the complete frontier query. */
+  const narrowQuery = { positions: [{ position: firstPosition, ancestry: ["dimension-store"] }], atEpochMs: time1 };
+  /** Observe the existing first placement-group check after an interval is yielded and before residual matching. */
+  const entryKey = inventoryReservationIndexClauses(narrowQuery,
+    (revisionId) => catalog.itemRevision(revisionId).qualifiedDimensions.map((dimension) => dimension.dimensionId))
+    .find((clause) => clause.groups.length > 1)?.groups[0]?.keys[0];
+  if (entryKey === undefined) throw new Error("Expected the broad-claim placement membership boundary.");
+  /** Count only this index's interval-local first-group checks, not unrelated Set operations or iterator internals. */
   let intervalVisits = 0;
-  const checks = vi.spyOn(Set.prototype, "has").mockImplementation(function (this: Set<unknown>, value: unknown): boolean {
-    if (originalHas.call(claimIds, value)) intervalVisits += 1;
-    return originalHas.call(this, value);
-  });
+  const checks = [...measuredIndex["intervals"].values()].map(
+    /** Preserve the retained interval's membership semantics while observing its existing traversal check. */
+    (interval) => {
+      const has = interval.keys.has.bind(interval.keys);
+      return vi.spyOn(interval.keys, "has").mockImplementation(
+        /** The first alternative in the first group is tested once for every unvisited yielded candidate. */
+        (key) => {
+          if (key === entryKey) intervalVisits += 1;
+          return has(key);
+        });
+    });
+  /** Separate positive-control counts from the original complete-frontier work budget. */
+  let narrowVisits = 0;
+  /** Keep the broad positive-control measurement separate from the bounded frontier. */
+  let broadVisits = 0;
   try {
-    const selected = storage.querySegmentedReservations(query);
+    expect(measuredIndex.query(narrowQuery).operations.map((operation) => operation.reservationId)).toEqual(["dimension-0"]);
+    narrowVisits = intervalVisits;
+    expect(narrowVisits).toBe(1);
+    intervalVisits = 0;
+    /** A real deficit-pool query deliberately removes grade restrictions and must visit all retained claims. */
+    const broadQuery = { positions: [{ position: firstPosition, ancestry: ["dimension-store"], deficitPool: true }], atEpochMs: time1 };
+    const broad = measuredIndex.query(broadQuery);
+    expect(broad).toEqual(storage.querySegmentedReservations(broadQuery));
+    expect(broad.operations.map((operation) => operation.reservationId).sort()).toEqual([...claimIds].sort());
+    broadVisits = intervalVisits;
+    expect(broadVisits).toBe(count);
+    expect(broadVisits).toBeGreaterThan(narrowVisits);
+    intervalVisits = 0;
+    const selected = measuredIndex.query(query);
+    expect(selected).toEqual(storage.querySegmentedReservations(query));
     expect(selected.operations.map((operation) => operation.reservationId).sort()).toEqual([...claimIds].sort());
   } finally {
-    checks.mockRestore();
+    for (const check of checks) check.mockRestore();
   }
-  console.info(JSON.stringify({ qualifiedPositionCount: count, intervalVisits }));
+  console.info(JSON.stringify({ qualifiedPositionCount: count, narrowVisits, broadVisits, intervalVisits }));
+  expect(intervalVisits).toBeGreaterThan(0);
   expect(intervalVisits).toBeLessThanOrEqual(count * 2);
   /** Wildcards and constraints on another dimension must remain complete for the same physical row. */
   const controls = [
@@ -6978,7 +7019,7 @@ it("intersects declared qualified dimensions before visiting reservation interva
   expect(rebuilt.query(query)).toEqual(storage.querySegmentedReservations(query));
 });
 
-it("bounds a newly connected claim group before expanding every claim over revision-wide stock", async () => {
+it("bounds a newly connected claim group before expanding every claim over revision-wide stock", /** Calibrate selector observation before measuring early component rejection. */ async () => {
   const catalog = createTabletCatalog();
   const storage = createInMemoryInventoryDurableStorage();
   const inventory = createTestInventory(storage, catalog);
@@ -7002,18 +7043,34 @@ it("bounds a newly connected claim group before expanding every claim over revis
     selector: { itemId: "item-a", placementNodeIds: ["component-store"] },
     requested: parseQuantity("1", "piece"), createdAtEpochMs: time2 };
   const originalMatches = selectorRules.inventoryStockPositionMatchesSelector;
+  /** Count exact selector checks independently of interval-index membership instrumentation. */
   let selectorVisits = 0;
+  /** A valid narrow creation proves that the shared semantic matcher spy actually observes planner work. */
+  let positiveSelectorVisits = 0;
   const matches = vi.spyOn(selectorRules, "inventoryStockPositionMatchesSelector").mockImplementation((...args) => {
     selectorVisits += 1;
     return originalMatches(...args);
   });
   try {
+    const positive = createInventoryReservation({ catalog, projection: world.projection, book: world.reservations,
+      reservation: {
+        ...reservation,
+        /** This pure planner result is separate from the broad command whose early bound is measured. */
+        operationId: "component-selector-positive", reservationId: "component-selector-positive",
+        /** Two pieces on this real lot can satisfy its existing one-piece claim and this new one-piece claim. */
+        selector: { ...reservation.selector, lotIds: ["component-lot-0000"] },
+      }, nowEpochMs: time2 });
+    expect(positive.replayed).toBe(false);
+    expect(positive.reservation.requested).toEqual(parseQuantity("1", "piece"));
+    positiveSelectorVisits = selectorVisits;
+    expect(positiveSelectorVisits).toBeGreaterThan(0);
+    selectorVisits = 0;
     expect(() => createInventoryReservation({ catalog, projection: world.projection, book: world.reservations,
       reservation, nowEpochMs: time2 })).toThrow("too many claims");
   } finally {
     matches.mockRestore();
   }
-  console.info(JSON.stringify({ componentStockPositions: positionCount, selectorVisits }));
+  console.info(JSON.stringify({ componentStockPositions: positionCount, positiveSelectorVisits, selectorVisits }));
   expect(selectorVisits).toBeLessThanOrEqual(512);
   const head = storage.readSegmentedStockHead();
   await expect(inventory.reservations.reserve(reservation)).rejects.toThrow("too many claims");

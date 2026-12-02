@@ -23,7 +23,7 @@ import {
   inventoryCatalogSnapshot,
   inventoryEventIntentFingerprint,
 } from "../src/kernel.js";
-import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
+import { createInMemoryInventoryDurableStorage, InventoryDurableOperationState } from "../src/storage-api.js";
 import {
   clockAt,
   createTabletCatalog,
@@ -40,7 +40,7 @@ export const FORMAL_IMPLEMENTATION_TRACE_IDS = [
   "TRACE-PLACEMENT-COMMAND-ATOMIC",
 ] as const;
 
-it.each(["unplacement", "independent routes"])("publishes %s through the native stock commit hook", async (route) => {
+it.each(["unplacement", "independent routes"])("publishes %s through the native stock commit hook", /** The first commit must complete its durable operation before replay. */ async (route) => {
   const storage = createInMemoryInventoryDurableStorage();
   const catalog = createTabletCatalog();
   const inventory = createTestInventory(storage, catalog);
@@ -104,6 +104,7 @@ it.each(["unplacement", "independent routes"])("publishes %s through the native 
       route === "unplacement" ? "other-parent" : "next-other-parent",
     );
     expect(await storage.readOperation(event.operationId)).toMatchObject({
+      state: InventoryDurableOperationState.Completed,
       event: committed?.event, receipt: { worldRevision: before.worldRevision + 1 },
     });
     const published = storage.readSegmentedStockHead();
@@ -120,7 +121,7 @@ it.each(["unplacement", "independent routes"])("publishes %s through the native 
   expect((await storage.readWorld()).projection.placement).toEqual(storage.readPlacementSegment().materialize());
 });
 
-it("nests one sibling through native publication without moving the other edge", async () => {
+it("nests one sibling through native publication without moving the other edge", /** Require the first sibling commit to finish topology and its durable operation. */ async () => {
   const storage = createInMemoryInventoryDurableStorage();
   const catalog = createTabletCatalog();
   const inventory = createTestInventory(storage, catalog);
@@ -176,6 +177,7 @@ it("nests one sibling through native publication without moving the other edge",
       [{ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "child" }, parseQuantity("3", "piece")],
     ]);
     expect(await storage.readOperation(event.operationId)).toMatchObject({
+      state: InventoryDurableOperationState.Completed,
       event: committed?.event, receipt: { worldRevision: before.worldRevision + 1 },
     });
     const published = storage.readSegmentedStockHead();

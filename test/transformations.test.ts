@@ -189,7 +189,7 @@ describe("reusable physical transformation definitions", () => {
     ).toEqual(["fill-syringe"]);
   });
 
-  it("uses canonical transformation facts after a coherent unsupported selector decline", async () => {
+  it("uses canonical transformation facts after a coherent unsupported selector decline", /** Prove a declined hierarchy read falls back while a supported empty direct selection stays native. */ async () => {
     const bottle = form("decline:bottle", "bottle");
     const openedMl = form("decline:opened-ml", "mL");
     const definition = transformation({
@@ -236,6 +236,7 @@ describe("reusable physical transformation definitions", () => {
     expect(query).toHaveBeenCalledTimes(1);
     expect(world).toHaveBeenCalledTimes(1);
 
+    query.mockClear();
     world.mockClear();
     world.mockRejectedValue(new Error("An empty supported transformation selection requested the whole world."));
     const emptyInput = { ...input,
@@ -243,6 +244,10 @@ describe("reusable physical transformation definitions", () => {
     const empty = await reader.transformations.plan(emptyInput);
     expect(empty).toEqual(await canonical.transformations.plan(emptyInput));
     expect(empty.applicable).toBe(false);
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledWith(expect.objectContaining({
+      itemId: "med-a", placementNodeIds: ["empty-room"],
+    }));
     expect(world).not.toHaveBeenCalled();
   });
 

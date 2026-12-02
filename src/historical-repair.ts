@@ -98,7 +98,8 @@ export function createInventoryHistoricalRepairEvent(
   );
   const delta = createInventoryProjectionDelta(
     replay.actualProjection,
-    replay.projection
+    replay.projection,
+    replay.actualTraceability
   );
   const event = defineInventoryEvent({
     catalog: input.catalog,

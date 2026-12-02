@@ -1,14 +1,14 @@
 {
   "counts": {
-    "callableFieldSignatures": 24,
-    "callableFields": 24,
-    "callbackArgumentFields": 464,
+    "callableFieldSignatures": 25,
+    "callableFields": 25,
+    "callbackArgumentFields": 534,
     "callbackResultFields": 491,
-    "fields": 3284,
-    "inputFields": 2626,
+    "fields": 3287,
+    "inputFields": 2628,
     "nullableFields": 9,
-    "optionalFields": 1250,
-    "outputFields": 1357,
+    "optionalFields": 1252,
+    "outputFields": 1358,
     "recursiveTypeReferences": 6,
     "truncatedTypes": 0,
     "types": 577,
@@ -2374,7 +2374,7 @@
       "directions": [
         "input"
       ],
-      "discoveredType": "Pick<InventoryEventDraft, \"kind\" | \"eventId\" | \"traceabilityChanges\">",
+      "discoveredType": "Pick<InventoryEventDraft, \"eventId\" | \"kind\" | \"traceabilityChanges\">",
       "executableEvidence": [
         "test/formal-implementation-refinement.test.ts",
         "test/formal-implementation-conformance.test.ts"
@@ -3516,6 +3516,41 @@
       "gaps": [],
       "optional": false,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
+    },
+    "CommitInventoryOperationInput.assertRetainedIntent": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [
+        {
+          "parameters": [
+            {
+              "name": "operation",
+              "optional": false,
+              "type": "InventoryDurableOperation"
+            }
+          ],
+          "result": "void"
+        }
+      ],
+      "callable": true,
+      "classification": "abstract-semantic",
+      "declaration": "src/coordinator.ts",
+      "directions": [
+        "input"
+      ],
+      "discoveredType": "(operation: InventoryDurableOperation) => void",
+      "executableEvidence": [
+        "test/formal-storage-refinement.test.ts",
+        "test/storage-conformance.test.ts"
+      ],
+      "formalModels": [
+        "InventoryOperation",
+        "PublishedHeadCAS",
+        "RepairLiveness"
+      ],
+      "gaps": [],
+      "optional": true,
+      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
     "CommitInventoryOperationInput.catalog": {
       "allowsNull": false,
@@ -6811,6 +6846,28 @@
       "optional": false,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
+    "CreateInventoryCountReconciliationPlanInput.exactPosition": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "abstract-semantic",
+      "declaration": "src/counts.ts",
+      "directions": [
+        "input"
+      ],
+      "discoveredType": "InventoryStockPositionKey",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "PhysicalCount"
+      ],
+      "gaps": [],
+      "optional": true,
+      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
+    },
     "CreateInventoryCountReconciliationPlanInput.operationId": {
       "allowsNull": false,
       "allowsUndefined": false,
@@ -7133,7 +7190,7 @@
       "optional": true,
       "rationale": "Retained for audit, provenance, or explanation; it may participate in retry identity but does not alter conserved physical resources."
     },
-    "CreateInventoryDetachInput.__@historicalWhereaboutsId@1063": {
+    "CreateInventoryDetachInput.__@historicalWhereaboutsId@2865": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -8882,7 +8939,7 @@
       "optional": true,
       "rationale": "Retained for audit, provenance, or explanation; it may participate in retry identity but does not alter conserved physical resources."
     },
-    "CreateInventoryMarkMissingInput.__@historicalWhereaboutsId@1063": {
+    "CreateInventoryMarkMissingInput.__@historicalWhereaboutsId@2865": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -29182,6 +29239,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/integrity.ts",
       "directions": [
+        "callback-argument",
         "input",
         "output"
       ],
@@ -29207,6 +29265,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/integrity.ts",
       "directions": [
+        "callback-argument",
         "input",
         "output"
       ],
@@ -29935,6 +29994,7 @@
       "classification": "identity/retry-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "number",
@@ -29959,6 +30019,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "boolean",
@@ -29983,6 +30044,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "InventoryCommittedEvent",
@@ -30007,6 +30069,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "boolean",
@@ -30031,6 +30094,7 @@
       "classification": "identity/retry-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "string",
@@ -30055,6 +30119,7 @@
       "classification": "identity/retry-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "string",
@@ -30079,6 +30144,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "InventoryDurableOperationPlan",
@@ -30103,6 +30169,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "boolean",
@@ -30127,6 +30194,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "InventoryOperationReceipt",
@@ -30151,6 +30219,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "boolean",
@@ -30175,6 +30244,7 @@
       "classification": "observational/audit-only",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "number",
@@ -30199,6 +30269,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "boolean",
@@ -30223,6 +30294,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "InventorySegmentedOperationPlan",
@@ -30247,6 +30319,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "InventoryDurableOperationState",
@@ -30271,6 +30344,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "boolean",
@@ -30295,6 +30369,7 @@
       "classification": "identity/retry-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "input",
         "output"
       ],
@@ -30320,6 +30395,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "input",
         "output"
       ],
@@ -30345,6 +30421,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "input",
         "output"
       ],
@@ -30370,6 +30447,7 @@
       "classification": "identity/retry-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "input",
         "output"
       ],
@@ -30395,6 +30473,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "input",
         "output"
       ],
@@ -30420,6 +30499,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "input",
         "output"
       ],
@@ -30445,6 +30525,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "input",
         "output"
       ],
@@ -30470,6 +30551,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "input",
         "output"
       ],
@@ -30495,6 +30577,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "input",
         "output"
       ],
@@ -30520,6 +30603,7 @@
       "classification": "identity/retry-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "input",
         "output"
       ],
@@ -30545,6 +30629,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "input",
         "output"
       ],
@@ -30570,6 +30655,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "input",
         "output"
       ],
@@ -34492,6 +34578,31 @@
         "output"
       ],
       "discoveredType": "InventoryProjectionState",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "HistoricalRepair",
+        "CorrectionHistory",
+        "RecordedDeficit",
+        "PublishedHeadCAS"
+      ],
+      "gaps": [],
+      "optional": false,
+      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
+    },
+    "InventoryHistoricalReplayResult.actualTraceability": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "abstract-semantic",
+      "declaration": "src/historical-replay.ts",
+      "directions": [
+        "output"
+      ],
+      "discoveredType": "InventoryTraceabilityState",
       "executableEvidence": [
         "test/formal-implementation-refinement.test.ts",
         "test/formal-implementation-conformance.test.ts"
@@ -56336,6 +56447,7 @@
       "classification": "identity/retry-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "input",
         "output"
       ],
@@ -56361,6 +56473,7 @@
       "classification": "identity/retry-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "input",
         "output"
       ],
@@ -56386,6 +56499,7 @@
       "classification": "identity/retry-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "input",
         "output"
       ],
@@ -56411,6 +56525,7 @@
       "classification": "observational/audit-only",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "input",
         "output"
       ],
@@ -56436,6 +56551,7 @@
       "classification": "identity/retry-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "input",
         "output"
       ],
@@ -56461,6 +56577,7 @@
       "classification": "identity/retry-semantic",
       "declaration": "src/storage.ts",
       "directions": [
+        "callback-argument",
         "input",
         "output"
       ],
@@ -57466,6 +57583,7 @@
       "classification": "identity/retry-semantic",
       "declaration": "src/scoped-embodiment.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "string",
@@ -57489,6 +57607,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/scoped-embodiment.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "string",
@@ -57512,6 +57631,7 @@
       "classification": "identity/retry-semantic",
       "declaration": "src/scoped-embodiment.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "string",
@@ -57535,6 +57655,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/scoped-embodiment.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "InventoryProjectedPlacementNodeDefinition",
@@ -57990,6 +58111,7 @@
       "classification": "identity/retry-semantic",
       "declaration": "src/scoped-embodiment.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "string",
@@ -58013,6 +58135,7 @@
       "classification": "identity/retry-semantic",
       "declaration": "src/scoped-embodiment.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "string",
@@ -61467,6 +61590,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/integrity.ts",
       "directions": [
+        "callback-argument",
         "input",
         "output"
       ],
@@ -61492,6 +61616,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/integrity.ts",
       "directions": [
+        "callback-argument",
         "input",
         "output"
       ],
@@ -65407,6 +65532,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/scoped-transformation-admission.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "string",
@@ -65432,6 +65558,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/scoped-transformation-admission.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "InventoryTraceabilityRelation",
@@ -65909,6 +66036,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/segmented-embodiment.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "readonly InventoryPlacementEmbodimentBindingChange[]",
@@ -65932,6 +66060,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/segmented-embodiment.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "readonly InventoryPlacementNodeChange[]",
@@ -65955,6 +66084,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/segmented-embodiment.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "readonly InventoryPlacementChange[]",
@@ -65978,6 +66108,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/segmented-embodiment.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "readonly InventoryPlacementNodeRootChange[]",
@@ -66076,6 +66207,7 @@
       "classification": "identity/retry-semantic",
       "declaration": "src/segmented-operation.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "string",
@@ -66100,6 +66232,7 @@
       "classification": "identity/retry-semantic",
       "declaration": "src/segmented-operation.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "number",
@@ -66124,6 +66257,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/segmented-operation.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "InventoryCatalogDelta",
@@ -66148,6 +66282,7 @@
       "classification": "identity/retry-semantic",
       "declaration": "src/segmented-operation.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "string",
@@ -66172,6 +66307,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/segmented-operation.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "InventoryCountBookDelta",
@@ -66196,6 +66332,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/segmented-operation.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "InventoryDeficitPolicy",
@@ -66220,6 +66357,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/segmented-operation.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "InventorySegmentedEmbodimentPlan",
@@ -66244,6 +66382,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/segmented-operation.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "InventoryCommittedEvent",
@@ -66268,6 +66407,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/segmented-operation.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "\"inventoryonce-segmented-plan-v1\"",
@@ -66292,6 +66432,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/segmented-operation.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "InventoryCatalogSnapshot",
@@ -66316,6 +66457,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/segmented-operation.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "readonly InventoryProjectedLotDefinition[]",
@@ -66340,6 +66482,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/segmented-operation.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "InventoryEventDraft",
@@ -66364,6 +66507,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/segmented-operation.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "InventoryOperationReceipt",
@@ -66388,6 +66532,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/segmented-operation.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "InventoryReservationBookDelta",
@@ -66412,6 +66557,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/segmented-operation.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "readonly InventoryScopedTransformationRelationDelta[]",
@@ -66436,6 +66582,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/segmented-operation.ts",
       "directions": [
+        "callback-argument",
         "output"
       ],
       "discoveredType": "InventoryTransfer",
@@ -71516,6 +71663,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/integrity.ts",
       "directions": [
+        "callback-argument",
         "input",
         "output"
       ],
@@ -71541,6 +71689,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/integrity.ts",
       "directions": [
+        "callback-argument",
         "input",
         "output"
       ],
@@ -71566,6 +71715,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/integrity.ts",
       "directions": [
+        "callback-argument",
         "input",
         "output"
       ],
@@ -71591,6 +71741,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/integrity.ts",
       "directions": [
+        "callback-argument",
         "input",
         "output"
       ],
@@ -71616,6 +71767,7 @@
       "classification": "abstract-semantic",
       "declaration": "src/integrity.ts",
       "directions": [
+        "callback-argument",
         "input",
         "output"
       ],
@@ -77488,7 +77640,7 @@
       "optional": false,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "UnitCode.__@unitCodeBrand@339": {
+    "UnitCode.__@unitCodeBrand@578": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78136,7 +78288,7 @@
       "optional": false,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/facade.ts:793:5.deficitPosition": {
+    "anonymous@src/facade.ts:794:5.deficitPosition": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78161,7 +78313,7 @@
       "optional": true,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/facade.ts:793:5.groupId": {
+    "anonymous@src/facade.ts:794:5.groupId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78185,7 +78337,7 @@
       "optional": true,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/facade.ts:793:5.requestId": {
+    "anonymous@src/facade.ts:794:5.requestId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78836,7 +78988,7 @@
       "optional": false,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/quantity.ts:10:33.__@unitCodeBrand@339": {
+    "anonymous@src/quantity.ts:10:33.__@unitCodeBrand@578": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -79043,5 +79195,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "cc657eff370847727cfdce928d337358fde83116b9b6deab274d7d87dc94dafe"
+  "surfaceSha256": "df9cdf0b24318d5e2d6eb186d794934a0bfa9706078c4106225c5f71b1fac859"
 }

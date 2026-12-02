@@ -505,7 +505,7 @@ export interface InventoryTransferPrepareLineInput {
   /** Transfer-lifecycle lineId value retained or supplied by this record. */ readonly lineId: string;
   /** Transfer-lifecycle from value retained or supplied by this record. */ readonly from: InventoryStockPositionInput;
   /** Transfer-lifecycle amount value retained or supplied by this record. */ readonly amount: InventoryAmount;
-  /** Transfer-lifecycle itemRevisionId value retained or supplied by this record. */ readonly itemRevisionId?: string;
+  /** Optional exact source revision; for package amounts, its matching immutable owner is equivalent to omission. */ readonly itemRevisionId?: string;
 }
 
 /** First-class source commitment before any physical dispatch. */
@@ -1044,7 +1044,7 @@ function transferLifecycleEvent(
   });
 }
 
-/** Freeze amount-normalized prepare intent with the existing position encoder before selecting catalogue definitions. */
+/** Freeze authored Prepare identity without catalogue reads; package-owner assertions are checked against planned or retained event evidence. */
 export function inventoryTransferPrepareIntentFingerprint(
   input: Omit<CreateInventoryTransferPrepareEventInput, "catalog">,
   sourcePositionFingerprint: (position: InventoryStockPositionInput) => InventoryIntentFingerprintValue
@@ -1055,14 +1055,14 @@ export function inventoryTransferPrepareIntentFingerprint(
     /** Match the existing prepare-event line normalization. */
     (left, right) => compareInventoryIdentityText(left.lineId, right.lineId)
   );
-  /** Keep explicit revision/amount choices distinct while reusing source-dimension normalization. */
+  /** Package amounts already fix their immutable item owner; non-package explicit revision choices remain distinct. */
   const encodedLines = orderedLines.map(
     /** Freeze one authored line without resolving an active item or package definition. */
     (line) => [
       line.lineId,
       sourcePositionFingerprint(inventoryPositionWithAmountPackaging(
         line.from, line.amount.kind === InventoryAmountKind.Package ? line.amount.packagingRevisionId : undefined)),
-      line.itemRevisionId ?? null,
+      line.amount.kind === InventoryAmountKind.Package ? null : line.itemRevisionId ?? null,
       inventoryTransferAmountIntentValue(line.amount),
     ] as const
   );
@@ -1077,6 +1077,29 @@ export function inventoryTransferPrepareIntentFingerprint(
       encodedLines,
     ]
   );
+}
+
+/** Reject conflicting package-owner assertions using the original Prepare event before retained publication or repair resumes. */
+export function assertInventoryTransferPrepareRetainedIntent(
+  input: Omit<CreateInventoryTransferPrepareEventInput, "catalog">,
+  retainedEvent: InventoryEventDraft | undefined
+): void {
+  /** Resolve retained line identities once, and only when a package line repeats an explicit item revision. */
+  let retainedPositions: ReadonlyMap<string, InventoryStockPositionKey> | undefined;
+  for (const line of input.lines) {
+    if (line.amount.kind !== InventoryAmountKind.Package || line.itemRevisionId === undefined) continue;
+    const prepared = retainedEvent?.transferLifecycle;
+    if (prepared?.action !== InventoryTransferLifecycleAction.Prepare || prepared.transferId !== input.transferId) {
+      throw new Error("Inventory operationId was retried with changed intent.");
+    }
+    if (retainedPositions === undefined) retainedPositions = new Map(prepared.lines.map(
+      /** The immutable event supplies the original package owner independently of current catalogue state. */
+      (retained) => [retained.lineId, retained.sourcePosition]));
+    const position = retainedPositions.get(line.lineId);
+    if (position === undefined || position.packagingRevisionId !== line.amount.packagingRevisionId || position.itemRevisionId !== line.itemRevisionId) {
+      throw new Error("Inventory operationId was retried with changed intent.");
+    }
+  }
 }
 
 /** Stable caller-intent fingerprint for state-dependent dispatch planning. */

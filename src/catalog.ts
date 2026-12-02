@@ -1,5 +1,5 @@
 import { assertInventoryCompositionAmountKind } from "./stock-amount-rules.js";
-import { compareInventoryIdentityText } from "./ordering.js";
+import { compareCompositionRevision, compareInventoryIdentityText } from "./ordering.js";
 import {
   inventoryIntentFingerprint,
   inventoryMetadataFingerprint,
@@ -3656,17 +3656,6 @@ function compareCompositionOutput(
   right: InventoryCompositionOutputDefinition
 ): number {
   return compareInventoryIdentityText(left.outputId, right.outputId);
-}
-
-/** Sort composition revisions by stable composition then exact revision identity. */
-function compareCompositionRevision(
-  left: InventoryCompositionDefinitionRevision,
-  right: InventoryCompositionDefinitionRevision
-): number {
-  const compositionOrder = compareInventoryIdentityText(left.compositionId, right.compositionId);
-  return compositionOrder === 0
-    ? compareInventoryIdentityText(left.revisionId, right.revisionId)
-    : compositionOrder;
 }
 
 /** Sort one transformation definition's exact line identities deterministically. */

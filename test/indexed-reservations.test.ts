@@ -342,6 +342,85 @@ describe("indexed ordinary reservation lifecycle", () => {
     }
   });
 
+  it.each([false, true].flatMap(
+    /** Compare both supported storage routes with and without the competing claim's outside capacity. */
+    (canonical) => [false, true].map((outsideAvailable) => ({ canonical, outsideAvailable }))))(
+    "requires outside backing when a subtree binding consumes its full capacity (canonical=$canonical, outside=$outsideAvailable)",
+    /** Use only public stock, placement and reservation producers at real record-clock cuts. */
+    async ({ canonical, outsideAvailable }) => {
+      const storage = createInMemoryInventoryDurableStorage();
+      /** Advance publication authority together with each supported physical or lifecycle occurrence. */
+      let now = time0;
+      const inventory = createInventoryOnce({
+        catalog: createTabletCatalog(), storage: canonical ? canonicalForwardingStorage(storage) : storage,
+        clock: { nowEpochMs: () => now }, deficitPolicy: InventoryDeficitPolicy.Record,
+      });
+      for (const nodeId of ["a", "b", "inside-a", "inside-b"]) {
+        await inventory.placement.define({ operationId: "outside-define-" + nodeId, nodeId, occurredAtEpochMs: now,
+          placementNode: { acceptsPlacement: true } });
+      }
+      await inventory.placement.move({ operationId: "outside-place-a", nodeId: "inside-a", into: "a", occurredAtEpochMs: now });
+      await inventory.placement.move({ operationId: "outside-place-b", nodeId: "inside-b", into: "b", occurredAtEpochMs: now });
+      await inventory.stock.receiveMany({ operationId: "outside-stock", occurredAtEpochMs: now, lines: [
+        { to: loosePosition("inside-a"), amount: stockAmount("3", "piece") },
+        { to: loosePosition("inside-b"), amount: stockAmount("1", "piece") },
+      ] });
+      now = time1;
+      const broad = await inventory.reservations.reserve({
+        operationId: "outside-broad", reservationId: "outside-broad", itemRevisionId: "item-a-v2",
+        selector: { itemId: "item-a" }, requested: parseQuantity("1", "piece"), createdAtEpochMs: now,
+      });
+      const narrow = await inventory.reservations.reserve({
+        operationId: "outside-narrow", reservationId: "outside-narrow", itemRevisionId: "item-a-v2",
+        selector: { itemId: "item-a", withinPlacementNodeIds: ["a"] }, requested: parseQuantity("3", "piece"), createdAtEpochMs: now,
+      });
+      expect((await inventory.read.reservationFeasibility(now)).status).toBe(InventoryReservationFeasibilityStatus.Feasible);
+      now = time2;
+      if (!outsideAvailable) {
+        // Record mode records the real lost outside supply without inventing a different reservation book.
+        await inventory.stock.issue({ operationId: "remove-outside-backing", occurredAtEpochMs: now,
+          from: loosePosition("inside-b"), amount: stockAmount("1", "piece") });
+      }
+      /** All three inside pieces are needed by the narrow claim, so only the outside piece can back its peer. */
+      const beforeRows = await inventory.read.positions({ itemId: "item-a" });
+      expect(beforeRows.map(
+        /** Preserve every physical row and its complete identity in the independent capacity oracle. */
+        ({ key, measurements }) => ({ key, quantity: measurements.primary.quantity }))).toEqual([
+        { key: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "inside-a" }, quantity: parseQuantity("3", "piece") },
+        ...(outsideAvailable ? [{ key: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "inside-b" }, quantity: parseQuantity("1", "piece") }] : []),
+      ]);
+      const before = storage.readSegmentedStockHead();
+      const world = canonical ? undefined : vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Outside-backed subtree binding materialized the world."));
+      now = time3;
+      const command = { operationId: "bind-outside-narrow", reservationId: "outside-narrow", method: InventoryAllocationMethod.Fifo, occurredAtEpochMs: now };
+      try {
+        if (outsideAvailable) {
+          const bound = await inventory.reservations.allocateByPolicy(command);
+          expect(bound.reservation.allocations).toEqual([{
+            position: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "inside-a" },
+            quantity: parseQuantity("3", "piece"),
+          }]);
+          expect((await inventory.read.reservationFeasibility(now)).status).toBe(InventoryReservationFeasibilityStatus.Feasible);
+          const accepted = storage.readSegmentedStockHead();
+          expect(accepted).toEqual({ ...before, worldRevision: before.worldRevision + 1 });
+          expect(await inventory.reservations.allocateByPolicy(command)).toEqual({ ...bound, replayed: true });
+          expect(storage.readSegmentedStockHead()).toEqual(accepted);
+        } else {
+          expect((await inventory.read.reservationFeasibility(now)).status).toBe(InventoryReservationFeasibilityStatus.Shortage);
+          await expect(inventory.reservations.allocateByPolicy(command)).rejects.toThrow("cannot all be fulfilled simultaneously");
+          expect(await storage.readOperation(command.operationId)).toBeUndefined();
+          expect(storage.readSegmentedStockHead()).toEqual(before);
+          expect(await inventory.read.reservation("outside-narrow")).toEqual(narrow.reservation);
+        }
+        expect(await inventory.read.reservation("outside-broad")).toEqual(broad.reservation);
+        expect(await inventory.read.positions({ itemId: "item-a" })).toEqual(beforeRows);
+        if (world !== undefined) expect(world).not.toHaveBeenCalled();
+      } finally {
+        world?.mockRestore();
+      }
+    },
+  );
+
   it.each([false, true])("captures empty placement ancestry when refining a subtree (canonical=%s)", async (canonical) => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createInventoryOnce({ catalog: createTabletCatalog(),

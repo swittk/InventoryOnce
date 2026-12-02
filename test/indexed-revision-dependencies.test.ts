@@ -3,7 +3,7 @@ import {
   InventoryCountStatus, InventoryReservationStatus, InventoryTransferStatus, parseQuantity, stockAmount,
 } from "../src/index.js";
 import {
-  createInMemoryInventoryDurableStorage, InventoryStorageWriteStage, repairInventoryDurableOperations,
+  createInMemoryInventoryDurableStorage, InventoryDurableOperationState, InventoryStorageWriteStage, repairInventoryDurableOperations,
   type InventoryRevisionDependencies,
 } from "../src/storage-api.js";
 import { canonicalForwardingStorage, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
@@ -168,7 +168,7 @@ describe("indexed current revision dependencies", () => {
     }
   });
 
-  it.each(["before", "after"] as const)("repairs terminal transfer postings at the same publication cut (%s)", async (timing) => {
+  it.each(["before", "after"] as const)("repairs terminal transfer postings at the same publication cut (%s)", /** Generic repair must finish the operation before an explicit release retry can resume it. */ async (timing) => {
     /** Interrupt the original publication once so repair can pass the same stage. */
     let interrupted = false;
     const storage = createInMemoryInventoryDurableStorage({
@@ -215,6 +215,7 @@ describe("indexed current revision dependencies", () => {
       expect(sourceRows.find((row) => row.key.transferId === "T-repair")?.measurements.primary.quantity)
         .toEqual(timing === "before" ? parseQuantity("2", "piece") : undefined);
       await repairInventoryDurableOperations({ storage });
+      expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
       /** Repair must restore the complete free partition, not only terminal lifecycle metadata. */
       const repairedSourceRows = storage.readPositionSegment().positionsByPlacement("source");
       expect(repairedSourceRows).toHaveLength(1);

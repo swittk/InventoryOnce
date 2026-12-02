@@ -558,6 +558,8 @@ function reservationCompetitionBookFromSeeds(input: InventoryReservationCompetit
       const item = input.catalog.itemRevision(stock.key.itemRevisionId);
       const axis = input.catalog.measurementAxis(item, item.reservationAxisId);
       const capacity = inventoryMeasurementAt(stock.measurements, axis.axisId, axis.unit);
+      // Optional missing measurements supply no capacity on the claim axis.
+      if (capacity.amountMinor <= 0n) return;
       indivisibleIncrement = createIndivisibleReservationIncrement(input.catalog, stock, axis.axisId, capacity, false).indivisibleIncrement;
     }
     /** A fragment may occur in several alternative postings but contributes one edge here. */

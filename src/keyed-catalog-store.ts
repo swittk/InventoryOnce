@@ -168,10 +168,24 @@ export class InMemoryInventoryKeyedCatalogStore implements InventoryCatalogKeyed
   /** Selected relationship buckets maintained from the shared core membership function. */
   private readonly indexes = new Map<string, InventoryCatalogIndexBucket>();
 
-  /** Seed a deliberately complete initial world once, retaining any already published commitment. */
+  /** Seed a complete initial world, sorting each collected relationship bucket once and retaining its published commitment. */
   constructor(input: InMemoryInventoryKeyedCatalogStoreInput) {
     const records = inventoryCatalogRecordsFromSnapshot(input.snapshot);
-    for (const record of records) this.publishRecord(record);
+    // Normalized bootstrap rows have unique exact identities; collect each membership before ordering its complete bucket.
+    for (const record of records) {
+      this.records.set(inventoryCatalogKeyIdentity(record), record);
+      for (const membership of inventoryCatalogRecordIndexMemberships(record)) {
+        const identity = catalogIndexIdentity(membership);
+        let bucket = this.indexes.get(identity);
+        if (bucket === undefined) {
+          bucket = { revisionIds: [], records: new Map() };
+          this.indexes.set(identity, bucket);
+        }
+        bucket.revisionIds.push(record.id);
+        bucket.records.set(record.id, record);
+      }
+    }
+    for (const bucket of this.indexes.values()) bucket.revisionIds.sort(compareInventoryIdentityText);
     this.catalogRoot = input.catalogRoot ?? advanceInventoryCatalogRoot({ catalogRoot: INVENTORY_EMPTY_CATALOG_ROOT, records });
   }
 

@@ -1138,8 +1138,9 @@ describe("indexed composition preview and opening", () => {
     expect(world).not.toHaveBeenCalled();
   });
 
-  it("resumes a frozen opening without re-reading source metadata or repricing time", async () => {
+  it("resumes a frozen opening without re-reading source metadata or repricing time", /** Separate frozen intent from published stock, then prove retry completes the same opening once. */ async () => {
     const fixture = ocpCatalog();
+    /** Arm one Begin interruption; the retained opening must be allowed to finish on retry. */
     let interrupted = false;
     const storage = createInMemoryInventoryDurableStorage({
       /** Stop after the derived lot and genealogy facts are frozen but before publication. */
@@ -1159,6 +1160,14 @@ describe("indexed composition preview and opening", () => {
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Opening repair read the complete world."));
     const command = { operationId: "open-pack", occurredAtEpochMs: time1, from, packageCount: 1 };
     await expect(inventory.compositions.open(command)).rejects.toThrow("Interrupted opening.");
+    expect(storage.readSegmentedStockHead()).toEqual(beforeOpening);
+    /** The Begin interruption freezes intent without debiting the source or exposing either output. */
+    const sourceRows = await inventory.read.positions({ itemId: fixture.oldPackItem.itemId });
+    expect(sourceRows).toHaveLength(1);
+    expect(sourceRows[0]?.key).toEqual({ ...from, itemRevisionId: fixture.oldPackItem.revisionId });
+    expect(sourceRows[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "pack"));
+    expect(await inventory.read.positions({ itemId: "active-a" })).toEqual([]);
+    expect(await inventory.read.positions({ itemId: "placebo-a" })).toEqual([]);
     const head = vi.spyOn(storage, "readSegmentedStockHead").mockImplementation(() => { throw new Error("Opening repair consulted current head."); });
     const lot = vi.spyOn(storage, "readSegmentedLotDefinition").mockImplementation(() => { throw new Error("Opening repair consulted current lot."); });
     clock.nowEpochMs.mockClear();
@@ -1274,13 +1283,14 @@ describe("indexed composition preview and opening", () => {
     }
   });
 
-  it("retries a preview whose exact lot read spans a genuine catalogue publication", async () => {
+  it("retries a preview whose exact lot read spans a genuine catalogue publication", /** Make one real publication invalidate the first lot read and require a coherent preview retry. */ async () => {
     const fixture = ocpCatalog();
     const storage = createInMemoryInventoryDurableStorage();
     const initial = createInventoryOnce({ storage, catalog: fixture.catalog, clock: clockAt(time3) });
     const from = { itemId: fixture.oldPackItem.itemId, placementNodeId: "room", lotId: "PACK-LOT", packagingRevisionId: fixture.oldPack.revisionId };
     await initial.stock.receive({ operationId: "receive-pack", occurredAtEpochMs: time0, to: from, amount: packageAmount(1, fixture.oldPack.revisionId), lot: { expiresAtEpochMs: time3 } });
     const before = storage.readSegmentedStockHead();
+    /** Publish the peer on the first lot read and prove the preview reads again after rebasing. */
     let lotReads = 0;
     const racing = new Proxy(storage, {
       /** A conformant asynchronous metadata reader races once with a real shared-head publication. */
@@ -1310,7 +1320,7 @@ describe("indexed composition preview and opening", () => {
     expect(world).not.toHaveBeenCalled();
   });
 
-  it("keeps a routine absolute count of transformed outputs indexed", async () => {
+  it("keeps a routine absolute count of transformed outputs indexed", /** Require exactly one complete active-tablet debit without disturbing the placebo output. */ async () => {
     const fixture = ocpCatalog();
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createInventoryOnce({ storage, catalog: fixture.catalog, clock: clockAt(time3) });
@@ -1323,6 +1333,14 @@ describe("indexed composition preview and opening", () => {
       selector: { itemId: "active-a", placementNodeIds: ["room"], lotIds: ["PACK-LOT"] }, observedMeasurements: tablets("20"),
     });
     expect(result.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("-1", "tablet"));
+    expect(result.event?.stockEffects.map(
+      /** Compare every physical effect, preserving cardinality and complete identities and measurement vectors. */
+      ({ itemRevisionId, position, measurementsDelta }) => ({ itemRevisionId, position, measurementsDelta })))
+      .toEqual([{
+        itemRevisionId: "active-a-v1",
+        position: { itemId: "active-a", itemRevisionId: "active-a-v1", placementNodeId: "room", lotId: "PACK-LOT" },
+        measurementsDelta: tablets("-1"),
+      }]);
     expect(await itemQuantity({ inventory, itemId: "active-a", itemRevisionId: "active-a-v1", placementNodeId: "room", lotId: "PACK-LOT" })).toBe(20);
     expect(world).not.toHaveBeenCalled();
   });

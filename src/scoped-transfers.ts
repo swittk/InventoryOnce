@@ -26,7 +26,7 @@ import {
   type InventoryDurableStorage, type InventoryOperationReceipt,
 } from "./storage.js";
 import {
-  applyInventoryTransferLifecycleEvent, createInventoryTransferPrepareEvent, createInventoryTransferDispatchEvent, createInventoryTransferReceiveEvent,
+  applyInventoryTransferLifecycleEvent, assertInventoryTransferPrepareRetainedIntent, createInventoryTransferPrepareEvent, createInventoryTransferDispatchEvent, createInventoryTransferReceiveEvent,
   createInventoryTransferReleaseEvent,
   type CreateInventoryTransferDispatchEventInput, type CreateInventoryTransferPrepareEventInput,
   type CreateInventoryTransferReceiveEventInput, type CreateInventoryTransferReleaseEventInput,
@@ -146,6 +146,8 @@ export async function commitInventoryScopedTransferOperation(
     const retained = await storage.readOperation(operationId);
     if (retained === undefined) return undefined;
     if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
+    if (command.action === InventoryTransferLifecycleAction.Prepare) assertInventoryTransferPrepareRetainedIntent(
+      command.input, retained.event ?? retained.plan?.event ?? retained.segmentedPlan?.event);
     const receipt = await resumeInventoryDurableOperation(storage, operationId);
     const completed = await storage.readOperation(operationId);
     const event = completed?.event ?? retained.event;

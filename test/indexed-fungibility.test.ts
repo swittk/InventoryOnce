@@ -54,11 +54,25 @@ describe("scoped fungibility dependency capture", () => {
     const world = await backing.readWorld();
     const reopened = createInventoryOnce({ storage: backing, clock: { nowEpochMs: () => now } });
     const readWorld = vi.spyOn(backing, "readWorld").mockRejectedValue(new Error("Historical claim cuts requested the world."));
-    for (const [placementNodeId, atEpochMs, reservationAtEpochMs, shortfall] of [
-      ["A", time1, time1, "1"], ["A", time1, time2, "0"],
-      ["B", time1, time2, "1"], ["B", time1, time1, "0"],
-      ["A", time2, time1, "1"], ["A", time3, time3, "0"],
-    ] as const) {
+    /** Independent physical and claim cuts with an authored one-piece shortfall oracle. */
+    const cases: readonly {
+      /** Direct stock placement queried by the preview. */
+      readonly placementNodeId: string;
+      /** Physical stock cut, independent of which retained claim lifecycle is authoritative. */
+      readonly atEpochMs: number;
+      /** Claim cut selecting the old binding, rebound binding, or released state. */
+      readonly reservationAtEpochMs: number;
+      /** Exact unmet quantity in the fungibility pool basis. */
+      readonly shortfall: string;
+    }[] = [
+      { placementNodeId: "A", atEpochMs: time1, reservationAtEpochMs: time1, shortfall: "1" },
+      { placementNodeId: "A", atEpochMs: time1, reservationAtEpochMs: time2, shortfall: "0" },
+      { placementNodeId: "B", atEpochMs: time1, reservationAtEpochMs: time2, shortfall: "1" },
+      { placementNodeId: "B", atEpochMs: time1, reservationAtEpochMs: time1, shortfall: "0" },
+      { placementNodeId: "A", atEpochMs: time2, reservationAtEpochMs: time1, shortfall: "1" },
+      { placementNodeId: "A", atEpochMs: time3, reservationAtEpochMs: time3, shortfall: "0" },
+    ];
+    for (const { placementNodeId, atEpochMs, reservationAtEpochMs, shortfall } of cases) {
       const request = { fungibilityRevisionId: "pool-v1", requested: parseQuantity("1", "equivalent"),
         method: InventoryAllocationMethod.Fifo, scope: { placementNodeIds: [placementNodeId] }, atEpochMs, reservationAtEpochMs };
       const expected = planInventoryFungibilityAllocation({ catalog, world, ...request });

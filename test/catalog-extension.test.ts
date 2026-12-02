@@ -62,6 +62,7 @@ describe("append-only native catalogue publication", () => {
     const afterNoOp = storage.readSegmentedStockHead();
     expect(afterNoOp.worldRevision).toBe(beforeNoOp.worldRevision + 1);
     expect(afterNoOp.recordSequence).toBe(beforeNoOp.recordSequence);
+    expect(afterNoOp.catalogRoot).toBe(beforeNoOp.catalogRoot);
     expect((await storage.readWorld()).catalog.digest).toBe(catalog.digest);
     expect((await storage.readOperation("unused-no-op-identity"))?.receipt).toEqual(noOp.receipt);
     const beforeRetry = await storage.readWorld();

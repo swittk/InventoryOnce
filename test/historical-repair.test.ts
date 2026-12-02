@@ -936,6 +936,7 @@ describe("late historical repair", () => {
         expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["repair"] }))[0]?.measurements.primary.quantity)
           .toEqual(parseQuantity("1", "piece"));
         expect(await readOperation(command.operationId)).toMatchObject({
+          state: InventoryDurableOperationState.Completed,
           receipt: recorded.receipt, event: recorded.event,
         });
         expect(await inventory.stock.recordHistorical(command)).toEqual({ ...recorded, replayed: true });

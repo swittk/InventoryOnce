@@ -295,7 +295,7 @@ describe("segmented inventory position store", () => {
     });
   }
 
-  it("captures historical deficit revisions for an omission with no current stock delta", async () => {
+  it("captures historical deficit revisions for an omission with no current stock delta", /** Preserve the exact historical shortage interval and its independently known one-piece peak. */ async () => {
     const catalog = createTabletCatalog();
     const canonicalStorage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(canonicalForwardingStorage(canonicalStorage), catalog, undefined, InventoryDeficitPolicy.Record);
@@ -324,6 +324,8 @@ describe("segmented inventory position store", () => {
       itemRevisionId: "item-a-v2", position: { ...position, itemRevisionId: "item-a-v2" },
       startedByEventId: issue.event.eventId, startedAtEpochMs: time0 + 10,
       endedByEventId: receipt.event.eventId, endedAtEpochMs: time0 + 30,
+      // Omitting the retained pair leaves exactly the intervening one-piece issue unbacked.
+      maximumDeficit: { primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") }, independent: [] },
     }]);
     const operation = await canonicalStorage.readOperation("omit-retained-pair");
     if (operation === undefined) throw new Error("Missing the admitted historical operation.");

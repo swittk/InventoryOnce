@@ -805,6 +805,8 @@ it.each(["catalogue", "stock"] as const)("rebases a canonical catalogue append a
     expect(competingCommitment === baseCommitment).toBe(competitor === "stock");
   } finally {
     releaseBegin();
+    // Finish the released append even if peer work failed, without replacing that original failure.
+    await Promise.allSettled([pending]);
   }
   const published = await pending;
   expect(baseRevisions).toEqual([1, 2]);

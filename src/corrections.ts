@@ -36,6 +36,7 @@ import type {
 import {
   inventoryTraceabilityRelationIdentity,
   type InventoryTraceabilityRelation,
+  type InventoryTraceabilityState,
 } from "./traceability.js";
 import { inventorySparseRecordValue } from "./sparse-record.js";
 import { replayInventoryHistoricalScenario } from "./historical-replay.js";
@@ -148,7 +149,8 @@ export function createInventoryCorrectionEvent(
   });
   const delta = createInventoryProjectionDelta(
     replay.actualProjection,
-    replay.projection
+    replay.projection,
+    replay.actualTraceability
   );
   const sourcePartyId = input.sourcePartyId ?? replacement?.sourcePartyId;
   const destinationPartyId =
@@ -214,7 +216,9 @@ export interface InventoryProjectionDelta {
 /** Derive one exact current-state delta without mutating either projection. */
 export function createInventoryProjectionDelta(
   actual: InventoryProjectionState,
-  desired: InventoryProjectionState
+  desired: InventoryProjectionState,
+  /** Historical invalidations use durable envelope creators while effective projections stay self-consistent. */
+  actualTraceability: InventoryTraceabilityState = actual.traceability
 ): InventoryProjectionDelta {
   return {
     stockEffects: createCorrectionStockEffects(
@@ -234,7 +238,7 @@ export function createInventoryProjectionDelta(
           .embodiedBy !== undefined
     ),
     traceabilityChanges: createCorrectionTraceabilityChanges(
-      actual.traceability.relations,
+      actualTraceability.relations,
       desired.traceability.relations
     ),
   };

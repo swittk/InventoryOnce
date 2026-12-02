@@ -343,6 +343,8 @@ export interface CreateInventoryCountReconciliationPlanInput {
   readonly catalog: InventoryCatalogLookup;
   /** Full committed event history needed to project the physical observation-time cut. */
   readonly events: readonly InventoryCommittedEvent[];
+  /** Exact bucket frozen by an absolute count; ordinary selector counts omit this scope. */
+  readonly exactPosition?: InventoryStockPositionKey;
   /** Projection deficit rule used for historical replay. */
   readonly deficitPolicy: InventoryDeficitPolicy;
   /** Current count book. */
@@ -413,10 +415,16 @@ export function createInventoryCountReconciliationPlan(
     count.observedAtEpochMs,
     count.selector
   );
-  const expectedPositions = findInventoryPositions(
-    expectedProjection,
-    count.selector
-  );
+  const exactPositionId = input.exactPosition === undefined
+    ? undefined : inventoryStockPositionIdentity(input.exactPosition);
+  if (input.exactPosition !== undefined) {
+    assertPositionInsideSelector(input.exactPosition, count.selector, expectedProjection.placement);
+  }
+  const exactExpectedPosition = exactPositionId === undefined
+    ? undefined : inventorySparseRecordValue(expectedProjection.positions, exactPositionId);
+  const expectedPositions = exactPositionId === undefined
+    ? findInventoryPositions(expectedProjection, count.selector)
+    : exactExpectedPosition === undefined ? [] : [exactExpectedPosition];
   const expectedByPosition = new Map<string, InventoryMeasurementVector>();
   for (const position of expectedPositions) {
     expectedByPosition.set(
@@ -426,6 +434,9 @@ export function createInventoryCountReconciliationPlan(
   }
   const observedByPosition = new Map<string, InventoryCountObservationLine>();
   for (const observation of count.observations) {
+    if (exactPositionId !== undefined && inventoryStockPositionIdentity(observation.position) !== exactPositionId) {
+      throw new Error("Inventory count observation differs from its frozen exact bucket.");
+    }
     // Placement can change after the count, and a movement can be durably recorded later.
     if (count.selector.withinPlacementNodeIds !== undefined) {
       assertPositionInsideSelector(observation.position, count.selector, expectedProjection.placement);
@@ -733,6 +744,7 @@ function countCompletionFingerprint(
     count.observedThroughRecordSequence ?? null,
     input.actorId ?? null,
     input.reason ?? null,
+    ...(input.exactPosition === undefined ? [] : [inventoryStockPositionIdentity(input.exactPosition)]),
   ]);
 }
 

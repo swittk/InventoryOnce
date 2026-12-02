@@ -29,7 +29,7 @@ import {
   type InventoryScopedStockPosition,
 } from "./stock-scope.js";
 import { inventoryPositionWithAmountPackaging, inventoryTransferCreditIsAdmissible, assertInventoryAmountKind } from "./stock-amount-rules.js";
-import { compareInventoryIdentityText } from "./ordering.js";
+import { compareCompositionRevision, compareInventoryIdentityText } from "./ordering.js";
 import { InventoryExactAllocationLimitError } from "./allocation.js";
 import {
   summarizeInventoryAvailability,
@@ -381,6 +381,7 @@ import {
   createInventoryTransferReleaseEvent,
   inventoryTransferDispatchIntentFingerprint,
   inventoryTransferPrepareIntentFingerprint,
+  assertInventoryTransferPrepareRetainedIntent,
   inventoryTransferReceiveIntentFingerprint,
   inventoryTransferReleaseIntentFingerprint,
   type CreateInventoryTransferPrepareEventInput,
@@ -397,7 +398,7 @@ const systemInventoryClock: InventoryClock = {
 /** Reserved count metadata retaining one complete absolute-count intent. */
 const inventoryAbsoluteCountMetadataKey = "inventoryOnceAbsoluteCount";
 /** Version of the reserved absolute-count replay-evidence payload. */
-const inventoryAbsoluteCountMetadataVersion = 4;
+const inventoryAbsoluteCountMetadataVersion = 5;
 
 /** Private runtime configuration retained for one InventoryOnce façade. */
 interface InventoryOnceInternals {
@@ -2480,12 +2481,19 @@ async function commitInventoryTransferOperation(
     command,
   });
   if (native !== undefined) return native;
+  /** Only Prepare can repeat an explicit package-owner revision requiring retained-event validation. */
+  const prepare = command.action === InventoryTransferLifecycleAction.Prepare ? command.input : undefined;
   const result = await commitInventoryOperation({
     /** Resolve definitions from this attempt's accepted publication. */
     catalog: (world) => inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
     storage: internals.storage,
     operationId,
     intentFingerprint,
+    ...(prepare === undefined ? {} : {
+      /** Reject a mismatching package owner before completed replay or frozen Applying repair resumes. */
+      assertRetainedIntent: (retained: InventoryDurableOperation) => assertInventoryTransferPrepareRetainedIntent(
+        prepare, retained.event ?? retained.plan?.event ?? retained.segmentedPlan?.event),
+    }),
     clock: internals.clock,
     deficitPolicy: internals.deficitPolicy,
     /** Only Prepare removes ordinary stock from the claim pool. */
@@ -2673,7 +2681,7 @@ async function inspectInventoryItemCatalog(
         if (compositionSources.length !== 0) catalog = await prepared.catalogForKeys(keys);
       }
       const compositions = compositionSources.map(/** Resolve each selected package’s unique immutable composition. */ (id) => catalog.compositionForSourcePackagingRevision(id));
-      compositions.sort(/** Order immutable definitions by exact revision identity. */ (left, right) => compareInventoryIdentityText(left.revisionId, right.revisionId));
+      compositions.sort(compareCompositionRevision);
       const result = inventoryItemCatalogInspection(input, catalog, head.worldRevision, head.recordSequence, compositions);
       const after = await storage.readSegmentedStockHead();
       if (after.worldRevision !== head.worldRevision || after.recordSequence !== head.recordSequence || after.catalogRoot !== head.catalogRoot) continue;
@@ -3069,6 +3077,15 @@ class InventoryOnceFungibilityImplementation
   }
 }
 
+/** Resolve unpack's effective destination while preserving the position owner's exact identity rules. */
+function inventoryUnpackDestination(
+  input: Pick<InventoryOnceUnpackInput, "from" | "toPlacementNodeId">
+): string | undefined {
+  const destination = input.toPlacementNodeId ?? input.from.placementNodeId;
+  if (destination !== undefined) assertInventoryIdentity(destination, "unpack destination placementNodeId");
+  return destination;
+}
+
 /** Private implementation of the safe physical-stock command surface. */
 class InventoryOnceStockImplementation implements InventoryOnceStockApi {
   /** Owning façade. */
@@ -3449,7 +3466,7 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
   /** Convert intact package stock into loose/inner stock. */
   async unpack(input: InventoryOnceUnpackInput): Promise<InventoryOnceEventResult> {
     /** Omitted destination leaves the contents at the source's direct placement. */
-    const destination = (input.toPlacementNodeId ?? input.from.placementNodeId)?.trim();
+    const destination = inventoryUnpackDestination(input);
     return commitInventoryPhysicalCommand({
       owner: this.owner, kind: "unpack", header: input,
       lines: [{ ...input, ...(destination === undefined ? {} : { toPlacementNodeId: destination }), position: input.from, role: "from",
@@ -7482,8 +7499,10 @@ class InventoryOnceReplacementPlansImplementation
   unpack(
     input: Omit<InventoryOnceUnpackInput, "operationId">
   ): InventoryOnceReplacementPlan {
+    /** Authored omission and the same explicit placement have one physical meaning. */
+    const destination = inventoryUnpackDestination(input);
     return this.createPlan(
-      "unpack", InventoryEventKind.Unpack, { ...input, from: policyDeficitPositionFingerprint(input.from), independent: inventoryReplacementIndependentIntent(input.independent) },
+      "unpack", InventoryEventKind.Unpack, { ...input, ...(destination === undefined ? {} : { toPlacementNodeId: destination }), from: policyDeficitPositionFingerprint(input.from), independent: inventoryReplacementIndependentIntent(input.independent) },
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryUnpackEvent({
         ...input,
@@ -9064,7 +9083,7 @@ class InventoryOnceTransfersImplementation
     this.owner = owner;
   }
 
-  /** Freeze authored prepare intent before reading the accepted catalogue or current transfer truth. */ async prepare(
+  /** Freeze authored Prepare intent, checking redundant package-owner revisions against planned or retained event evidence. */ async prepare(
     input: InventoryOncePrepareTransferInput
   ): Promise<InventoryOnceTransferResult> {
     return commitInventoryTransferOperation(
@@ -10270,7 +10289,7 @@ class InventoryOnceCountsImplementation implements InventoryOnceCountsApi {
       completedAtEpochMs: input.occurredAtEpochMs,
       ...(input.actorId === undefined ? {} : { actorId: input.actorId }),
       ...(input.reason === undefined ? {} : { reason: input.reason }),
-    }, observedPosition);
+    });
     return {
       ...reconciled,
       replayed: started.replayed && observed.replayed && reconciled.replayed,
@@ -10384,8 +10403,7 @@ class InventoryOnceCountsImplementation implements InventoryOnceCountsApi {
 
   /** Reconcile only the discrepancy that existed at physical observation time. */
   async reconcile(
-    input: InventoryOnceReconcileCountInput,
-    exactPosition?: InventoryStockPositionKey
+    input: InventoryOnceReconcileCountInput
   ): Promise<InventoryOnceCountResult> {
     const internals = requireInventoryOnceInternals(this.owner);
     const fingerprint = inventoryIntentFingerprint([
@@ -10412,11 +10430,13 @@ class InventoryOnceCountsImplementation implements InventoryOnceCountsApi {
         );
         const count = inventorySparseRecordValue(book.counts, input.countId);
         if (count === undefined) throw new Error("Unknown inventory count.");
+        const exactPosition = await readRetainedAbsoluteCountPosition(internals.storage, count);
         const relevantEvents = await events(count.selector, exactPosition);
         const catalog = await catalogForEvents(relevantEvents);
         const plan = createInventoryCountReconciliationPlan({
           catalog,
           events: relevantEvents,
+          ...(exactPosition === undefined ? {} : { exactPosition }),
           deficitPolicy: internals.deficitPolicy,
           book,
           operationId: input.operationId,
@@ -10637,6 +10657,7 @@ async function commitAbsoluteCountStart({
       const reconciliation = createInventoryCountReconciliationPlan({
         catalog,
         events: relevantEvents,
+        exactPosition: observedPosition,
         deficitPolicy: internals.deficitPolicy,
         book: observed.book,
         operationId: reconcileOperationId,
@@ -10751,7 +10772,7 @@ function assertAbsoluteCountPositionMatchesItem(
   }
 }
 
-/** Build one selector that matches only the supplied exact stock-position identity. */
+/** Build finite selector fields for an exact bucket; its transfer partition remains in the separately retained identity. */
 function exactCountSelectorForPosition(
   item: InventoryItemDefinitionRevision,
   rawPosition: InventoryStockPositionKey
@@ -10839,7 +10860,23 @@ function absoluteCountPositionMetadataValue(
           /** Retain one exact configured dimension/value pair in canonical order. */
           (dimension) => [dimension.dimensionId, dimension.valueId]
         ),
+    position.transferId ?? null,
   ];
+}
+
+/** Interpret reserved position evidence only when the immutable durable start owns that absolute intent. */
+async function readRetainedAbsoluteCountPosition(
+  storage: InventoryDurableStorage,
+  count: InventoryCount
+): Promise<InventoryStockPositionKey | undefined> {
+  const evidence = count.metadata?.[inventoryAbsoluteCountMetadataKey];
+  if (evidence === undefined || evidence === null || typeof evidence !== "object" ||
+      isAbsoluteCountMetadataArray(evidence) || typeof evidence.intentFingerprint !== "string") return undefined;
+  const start = await storage.readOperation(count.operationId);
+  if (start?.intentFingerprint !== inventoryIntentFingerprint([
+    "absolute-count-start-v2", count.countId, evidence.intentFingerprint,
+  ])) return undefined;
+  return readAbsoluteCountPosition(count, evidence.intentFingerprint);
 }
 
 /** Recover the exact bucket frozen into the durable absolute-count start metadata. */
@@ -10860,7 +10897,7 @@ function readAbsoluteCountPosition(
     );
   }
   const encoded = evidence.position;
-  if (!isAbsoluteCountMetadataArray(encoded) || encoded.length !== 16) {
+  if (!isAbsoluteCountMetadataArray(encoded) || encoded.length !== 17) {
     throw new Error(
       `Inventory count '${count.countId}' has invalid absolute-count position evidence.`
     );
@@ -10917,6 +10954,7 @@ function readAbsoluteCountPosition(
     encoded[15],
     count.countId
   );
+  const transferId = readAbsoluteCountOptionalMetadataString(encoded[16], "transferId");
   const position = normalizeInventoryStockPositionKey({
     itemId: requireAbsoluteCountMetadataString(encoded[0], "itemId"),
     itemRevisionId: requireAbsoluteCountMetadataString(
@@ -10937,6 +10975,7 @@ function readAbsoluteCountPosition(
     ...(custodianId === undefined ? {} : { custodianId }),
     ...(dispositionAuthorityId === undefined ? {} : { dispositionAuthorityId }),
     ...(qualifiedDimensions === undefined ? {} : { qualifiedDimensions }),
+    ...(transferId === undefined ? {} : { transferId }),
   });
   assertPositionInsideSelector(position, count.selector);
   if (position.itemRevisionId !== count.itemRevisionId) {

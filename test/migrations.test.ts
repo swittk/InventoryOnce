@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   InventoryMigrationPlanStatus,
   InventoryMigrationDiagnosticCode,
@@ -1289,6 +1289,22 @@ describe("migration catalogue commitments", () => {
     expect(Object.values(dryRun.resultWorld.projection.positions).map((row) => row.measurements.primary.quantity))
       .toEqual([parseQuantity("2", "piece")]);
     expect(await storage.readWorld()).toEqual(targetWorld);
+    /** This complete valid catalogue changes only an active pointer that the operator did not review. */
+    const unreviewedCatalog = defineInventoryCatalog({
+      ...targetWorld.catalog,
+      activeItemRevisionIds: { ...targetWorld.catalog.activeItemRevisionIds, "item-a": "item-a-v1" },
+    });
+    const beforeRejectedApply = storage.readSegmentedStockHead();
+    const begin = vi.spyOn(storage, "beginMigrationManifest");
+    await expect(applyInventoryMigrationPlan({
+      catalog: unreviewedCatalog, storage, plan, dryRun, clock: clockAt(time3),
+    })).rejects.toThrow("catalogue differs from the reviewed dry-run");
+    expect(begin).not.toHaveBeenCalled();
+    expect(await storage.readMigrationManifest(plan.migrationId)).toBeUndefined();
+    for (const event of plan.events) expect(await storage.readOperation(event.operationId)).toBeUndefined();
+    expect(storage.readSegmentedStockHead()).toEqual(beforeRejectedApply);
+    expect(await storage.readWorld()).toEqual(targetWorld);
+    begin.mockRestore();
     const applied = await applyInventoryMigrationPlan({
       /** Stock-only application must retain the same immutable definition set. */
       catalog,

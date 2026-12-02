@@ -108,6 +108,23 @@ describe("adapter-native segmented placement forest", () => {
     expect(lastBatch.childNodeIds("room")).toEqual(["a", "b", "c"]);
     expect(lastBatch.childNodeIds("a")).toEqual([]);
     expect(lastBatch.childNodeIds("b")).toEqual([]);
+    expect(lastBatch.parentNodeId("b")).toBe("room");
+    expect(lastBatch.parentNodeId("c")).toBe("room");
+    /** Independently declare the final forest, including the unchanged edge and both new event owners. */
+    const expectedForest: InventoryPlacementState = {
+      /** Both moved children now share the room directly with the unchanged a edge. */
+      relationByNodeId: {
+        a: { nodeId: "a", parentNodeId: "room", createdByEventId: "old" },
+        b: { nodeId: "b", parentNodeId: "room", createdByEventId: "last-safe-batch" },
+        c: { nodeId: "c", parentNodeId: "room", createdByEventId: "last-safe-batch" },
+      },
+      /** No intermediate a or b child relation remains in the final topology. */
+      childNodeIdsByParentNodeId: { room: ["a", "b", "c"] },
+    };
+    expect(lastBatch.materialize()).toEqual(expectedForest);
+    expect(lastBatch.contentRoot()).toBe(createInMemoryInventorySegmentedPlacementStore({
+      placement: expectedForest, revision: Number.MAX_SAFE_INTEGER,
+    }).contentRoot());
   });
 
   it("admits 1k/5k/10k deep chains with linear-traversal constructor scale", () => {

@@ -8,7 +8,13 @@ describe("indexed placement subtree contents", () => {
     const storage = createInMemoryInventoryDurableStorage();
     const clock = { /** Record all physical actions at one known authority time. */ nowEpochMs: vi.fn(() => time3) };
     const configured = createTestInventory(storage, undefined, clock);
-    const dimensions = { ownerId: "owner", custodianId: "custodian" };
+    /** Status reclassification must preserve both independent ownership and custody identities. */
+    const dimensions = {
+      /** Party that owns the selected stock before and after its status changes. */
+      ownerId: "owner",
+      /** Party that holds the stock physically, independently of its owner and status. */
+      custodianId: "custodian",
+    };
     await configured.stock.receiveMany({
       operationId: "subtree-stock", occurredAtEpochMs: time0,
       lines: [

@@ -226,7 +226,7 @@ describe("indexed embodied resource lifecycle", () => {
     )).toMatchObject([{ key: { placementNodeId: "SELECTED-NODE" }, measurements: { primary: { quantity: { amountMinor: 2 } } } }]);
   });
 
-  it("rejects occupied count depletion atomically, then retires the empty carriers with one completed count", async () => {
+  it("rejects occupied count depletion atomically, then retires the empty carriers with one completed count", /** Inspect both serialized native partitions before world materialization can hide a rejected partial depletion. */ async () => {
     /** Reuse the heterogeneous lifetime fixture so signed payload is distinct from carrier stock. */
     const payload = defineScalarInventoryItem({ itemId: "item-b", revisionId: "item-b-v1", unit: "piece", axisId: "pieces" });
     const catalog = extendInventoryCatalog({
@@ -258,9 +258,21 @@ describe("indexed embodied resource lifecycle", () => {
     await inventory.counts.observe({ operationId: "observe-count", countId, observedAtEpochMs: time1 + 1, observations: [] });
     const completion = { operationId: "complete-count", countId, completedAtEpochMs: time3 };
     const beforeChildRejection = await storage.readWorld();
+    /** Read both serialized native rows independently of the journal-backed world comparison. */
+    const carrierSelector = { itemId: "item-a", itemRevisionIds: ["item-a-v2"], serialIds };
+    const beforeChildRows = await inventory.read.positions(carrierSelector);
+    expect(beforeChildRows.map(
+      /** Neither the earlier empty carrier nor the later occupied carrier may lose its one piece. */
+      ({ key, measurements }) => ({ key, measurements }))).toEqual(serialIds.map(
+      /** Each public receipt created exactly this complete identity and measurement vector. */
+      (serialId) => ({
+        key: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "store", serialId },
+        measurements: { primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") }, independent: [] },
+      })));
     const childTrap = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Occupied count requested the whole world."));
     try {
       await expect(inventory.counts.reconcile(completion)).rejects.toThrow("must be empty");
+      expect(await inventory.read.positions(carrierSelector)).toEqual(beforeChildRows);
       expect(childTrap).not.toHaveBeenCalled();
     } finally {
       childTrap.mockRestore();
@@ -277,9 +289,13 @@ describe("indexed embodied resource lifecycle", () => {
       from: { itemId: "item-b", placementNodeId: "Z-BLOCKED-NODE" }, amount: stockAmount("3", "piece"),
     });
     const beforeSignedRejection = await storage.readWorld();
+    /** Removing a child and issuing a different payload item leave both carrier rows unchanged. */
+    const beforeSignedRows = await inventory.read.positions(carrierSelector);
+    expect(beforeSignedRows).toEqual(beforeChildRows);
     const signedTrap = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Signed-content count requested the whole world."));
     try {
       await expect(inventory.counts.reconcile(completion)).rejects.toThrow("must be empty");
+      expect(await inventory.read.positions(carrierSelector)).toEqual(beforeSignedRows);
       expect(signedTrap).not.toHaveBeenCalled();
     } finally {
       signedTrap.mockRestore();
