@@ -3521,10 +3521,13 @@ function validateInnerPackaging(
       );
     }
   }
+  /** Earlier acyclic chains complete their retained suffixes for every later parent in this admission. */
+  const completed = new Set<string>();
   for (const revision of revisions) {
+    /** A repeat within this unfinished path is a cycle, even when other suffixes are complete. */
     const seen = new Set<string>();
     let current: InventoryPackagingDefinitionRevision | undefined = revision;
-    while (current !== undefined) {
+    while (current !== undefined && !completed.has(current.revisionId)) {
       if (seen.has(current.revisionId)) {
         throw new Error(
           `Packaging revision graph contains a cycle at '${current.revisionId}'.`
@@ -3535,6 +3538,7 @@ function validateInnerPackaging(
         current.innerPackage?.packagingRevisionId;
       current = childId === undefined ? undefined : byId.get(childId);
     }
+    for (const revisionId of seen) completed.add(revisionId);
   }
 }
 

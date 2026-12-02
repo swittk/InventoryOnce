@@ -1062,6 +1062,7 @@ it("continues separate same-root catalogue reads after a transient dependency fa
   });
   const firstKeys: readonly InventoryCatalogKey[] = [
     { kind: InventoryCatalogRecordKind.PackagingRevision, id: outer.revisionId },
+    { kind: InventoryCatalogRecordKind.ActiveItem, id: "recoverable-absent-item" },
   ];
   const first = context.catalogForKeys(firstKeys);
   try {
@@ -1082,8 +1083,14 @@ it("continues separate same-root catalogue reads after a transient dependency fa
     if (firstResult?.status === "rejected") expect(firstResult.reason).toBe(transientFailure);
     expect(secondResult).toEqual({ status: "fulfilled", value: context.catalog });
     expect(context.catalog.itemRevision(unrelated.revisionId)).toEqual(unrelated);
+    expect(context.catalog.itemRevision(item.revisionId)).toEqual(item);
+    // A failed closure keeps both its partial rows and captured absence private until an explicit retry completes.
+    expect(() => context.catalog.packagingRevision(outer.revisionId)).toThrow("was not prepared");
+    expect(() => context.catalog.packagingRevision(inner.revisionId)).toThrow("was not prepared");
+    expect(() => context.catalog.activeItem("recoverable-absent-item")).toThrow("was not prepared");
     expect(readKeys).toEqual([
       { kind: InventoryCatalogRecordKind.PackagingRevision, id: outer.revisionId },
+      { kind: InventoryCatalogRecordKind.ActiveItem, id: "recoverable-absent-item" },
       { kind: InventoryCatalogRecordKind.PackagingRevision, id: inner.revisionId },
       { kind: InventoryCatalogRecordKind.ItemRevision, id: unrelated.revisionId },
     ]);
@@ -1094,9 +1101,11 @@ it("continues separate same-root catalogue reads after a transient dependency fa
     expect(retried.packagingRevision(outer.revisionId)).toEqual(outer);
     expect(retried.packagingRevision(inner.revisionId)).toEqual(inner);
     expect(retried.itemRevision(item.revisionId)).toEqual(item);
+    expect(() => retried.activeItem("recoverable-absent-item")).toThrow("Unknown active inventory item");
     expect(await context.catalogForKeys(firstKeys)).toBe(context.catalog);
     expect(readKeys).toEqual([
       { kind: InventoryCatalogRecordKind.PackagingRevision, id: outer.revisionId },
+      { kind: InventoryCatalogRecordKind.ActiveItem, id: "recoverable-absent-item" },
       { kind: InventoryCatalogRecordKind.PackagingRevision, id: inner.revisionId },
       { kind: InventoryCatalogRecordKind.ItemRevision, id: unrelated.revisionId },
       { kind: InventoryCatalogRecordKind.PackagingRevision, id: inner.revisionId },
@@ -1219,4 +1228,58 @@ it("reads a historical collection's active pointer without expanding its unrelat
   });
   expect(fixture.readKeys).toContainEqual({ kind: InventoryCatalogRecordKind.CollectionRevision, id: nested.revisionId });
   expect(fixture.readKeys).toContainEqual({ kind: InventoryCatalogRecordKind.ItemRevision, id: unrelated.revisionId });
+});
+
+it("admits deep count-one package chains while preserving retained-child arithmetic and cycle checks", async () => {
+  const item = pieceItem("package-chain", "package-chain-v1");
+  const leaf = defineScalarInventoryPackaging({
+    revisionId: "package-chain-leaf", item, packageUnit: "leaf", contains: "1",
+  });
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId }, packagingRevisions: [leaf],
+  });
+  const fixture = keyedCatalogFixture(catalog);
+  /** Outer-first revision order shares one long suffix; every level contains the same exact count-one quantity. */
+  const packages: InventoryPackagingDefinitionRevision[] = [];
+  let childRevisionId = leaf.revisionId;
+  for (let index = 511; index >= 0; index--) {
+    const revision = defineScalarInventoryPackaging({
+      revisionId: "package-chain-" + String(index).padStart(3, "0"), item,
+      packageUnit: "level-" + index, contains: "1", innerPackage: { packagingRevisionId: childRevisionId, count: 1 },
+    });
+    packages.push(revision);
+    childRevisionId = revision.revisionId;
+  }
+  packages.reverse();
+  const delta = await prepareInventoryCatalogDelta({
+    reader: fixture.reader, catalogRoot: fixture.catalogRoot, extension: { packagingRevisions: packages },
+  });
+  expect(recordNames(delta.records)).toEqual(packages.map((revision) => "packaging-revision:" + revision.revisionId).sort());
+  const complete = extendInventoryCatalog({ catalog, packagingRevisions: packages });
+  expect(complete.packagingRevisions).toHaveLength(packages.length + 1);
+  expect(complete.packagingRevision("package-chain-000").innerPackage?.packagingRevisionId).toBe("package-chain-001");
+  expect(complete.packagingRevision("package-chain-511").innerPackage?.packagingRevisionId).toBe(leaf.revisionId);
+  expect(complete.packagingRevision(leaf.revisionId)).toEqual(leaf);
+  /** Reaching a shared suffix never exempts a new parent from its own exact-content check. */
+  const invalidParent = defineScalarInventoryPackaging({
+    revisionId: "zz-invalid-package-parent", item, packageUnit: "invalid-parent", contains: "2",
+    innerPackage: { packagingRevisionId: "package-chain-000", count: 1 },
+  });
+  await expect(prepareInventoryCatalogDelta({
+    reader: fixture.reader, catalogRoot: fixture.catalogRoot,
+    extension: { packagingRevisions: [...packages, invalidParent] },
+  })).rejects.toThrow("fixed contents do not equal");
+  /** Equal contents make this a real graph-cycle rejection rather than an earlier arithmetic mismatch. */
+  const firstCycle = defineScalarInventoryPackaging({
+    revisionId: "package-cycle-a", item, packageUnit: "cycle-a", contains: "1",
+    innerPackage: { packagingRevisionId: "package-cycle-b", count: 1 },
+  });
+  const secondCycle = defineScalarInventoryPackaging({
+    revisionId: "package-cycle-b", item, packageUnit: "cycle-b", contains: "1",
+    innerPackage: { packagingRevisionId: firstCycle.revisionId, count: 1 },
+  });
+  await expect(prepareInventoryCatalogDelta({
+    reader: fixture.reader, catalogRoot: fixture.catalogRoot,
+    extension: { packagingRevisions: [...packages, firstCycle, secondCycle] },
+  })).rejects.toThrow("graph contains a cycle");
 });

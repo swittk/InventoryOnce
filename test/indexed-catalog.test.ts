@@ -353,6 +353,10 @@ it.each([false, true])("builds a snapshot from published definitions with config
     to: { itemId: "snapshot-new", placementNodeId: "store" }, amount: stockAmount("7", "piece") });
   const snapshot = await inventory.read.snapshot();
   expect((await snapshot.positions({ itemId: "snapshot-new" }))[0]?.measurements.primary.quantity.amountMinor).toBe(7);
+  /** Summary resolution must use the captured published definition absent from the configured catalogue. */
+  const summary = snapshot.summary({ itemId: "snapshot-new" });
+  expect(summary.revisions.map((revision) => [revision.itemRevisionId, revision.total.primary.quantity]))
+    .toEqual([["snapshot-new-v1", parseQuantity("7", "piece")]]);
 });
 
 
@@ -399,6 +403,8 @@ it("reads a policy batch catalogue in proportion to its distinct requested defin
     for (const key of input.keys) readIds.add(key.id);
     return read(input);
   });
+  /** Exact requested definitions must not be enlarged through a separate catalogue bucket query. */
+  const buckets = vi.spyOn(storage, "queryInventoryCatalogRecords");
   const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Batch requested the complete world."));
   const result = await inventory.stock.issueManyByPolicy({ operationId: "batch-issue", occurredAtEpochMs: time1,
     requests: items.map((item) => ({ requestId: item.itemId, selector: { itemId: item.itemId, placementNodeIds: ["store"] },
@@ -407,6 +413,7 @@ it("reads a policy batch catalogue in proportion to its distinct requested defin
   expect(result.event.stockEffects).toHaveLength(items.length);
   expect(keyReads).toBeLessThanOrEqual(items.length * 8);
   expect([...readIds].sort()).toEqual(items.flatMap((item) => [item.itemId, item.revisionId]).sort());
+  expect(buckets).not.toHaveBeenCalled();
   expect(world).not.toHaveBeenCalled();
 });
 
@@ -453,6 +460,12 @@ it.each(["single", "batch"] as const)("decodes a %s policy winner from its retai
         amount: stockAmount("1", "piece"), primary: parseQuantity("1", "piece"),
       },
     }] });
+  } else {
+    /** The single-policy result must independently retain the one-piece shortage at the winning revision. */
+    expect(result).toMatchObject({ deficit: {
+      position: { itemId: "policy-replay", itemRevisionId: "policy-replay-v2", placementNodeId: "store" },
+      amount: stockAmount("1", "piece"), primary: parseQuantity("1", "piece"),
+    } });
   }
   expect(result.replayed).toBe(true);
   expect(result.event.stockEffects.length).toBeGreaterThan(0);

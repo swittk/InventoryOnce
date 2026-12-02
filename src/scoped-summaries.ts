@@ -132,7 +132,7 @@ export function readInventoryScopedStockSummary(
   });
 }
 
-/** Return undefined only when required native capabilities are absent; selector decline and contention reject. */
+/** Return undefined for absent capabilities or a coherently declined selector; exhausted publication contention rejects. */
 export async function readInventoryScopedPositionSelection<Result>(
   input: ReadInventoryScopedPositionSelectionInput<Result>
 ): Promise<Result | undefined> {
@@ -151,7 +151,7 @@ export async function readInventoryScopedPositionSelection<Result>(
       const selectedRows = new Map<string, readonly InventoryStockPosition[]>();
       /** Position dependencies extend only this captured catalogue closure. */
       const positions: InventoryStockPosition[] = [];
-      /** A declined selector still waits for an unchanged fence before it rejects. */
+      /** A declined selector still requires an unchanged fence before canonical acquisition can begin. */
       let unsupportedSelector = false;
       for (const selector of selectors) {
         const rows = await segment.queryPositions(selector);
@@ -174,7 +174,7 @@ export async function readInventoryScopedPositionSelection<Result>(
       const after = await storage.readSegmentedStockHead();
       if (afterRevision !== context.head.worldRevision || latestRevision !== context.head.worldRevision ||
           !inventoryPublicationHeadsMatch(context.head, after)) continue;
-      if (unsupportedSelector) throw new Error("Inventory native position read does not support the requested selector.");
+      if (unsupportedSelector) return undefined;
       return input.read(catalog,
         /** Only selectors planned by the same semantic owner can consume captured rows. */
         (selector) => {

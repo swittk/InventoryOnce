@@ -129,6 +129,11 @@ it("nests one sibling through native publication without moving the other edge",
       operationId: "place-" + nodeId, occurredAtEpochMs: time0, nodeId, into: "parent",
     });
   }
+  /** Direct stock remains owned by the child while only its parent edge changes. */
+  await inventory.stock.receive({
+    operationId: "seed-nested-child", occurredAtEpochMs: time0,
+    to: loosePosition("child"), amount: stockAmount("3", "piece"),
+  });
   const before = storage.readSegmentedStockHead();
   const beforePositions = storage.readPositionSegment().materialize();
   const event = createInventoryPlacementEvent({
@@ -166,6 +171,10 @@ it("nests one sibling through native publication without moving the other edge",
       ...before, worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1,
     });
     expect(storage.readPositionSegment().materialize()).toEqual(beforePositions);
+    expect((await inventory.read.positions({ itemId: "item-a" }))
+      .map((row) => [row.key, row.measurements.primary.quantity])).toEqual([
+      [{ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "child" }, parseQuantity("3", "piece")],
+    ]);
     expect(await storage.readOperation(event.operationId)).toMatchObject({
       event: committed?.event, receipt: { worldRevision: before.worldRevision + 1 },
     });

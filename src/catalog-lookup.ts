@@ -157,10 +157,10 @@ export async function prepareInventoryExtensibleCatalogLookup({
   /** Derived collection membership is cached only within this captured lookup. */
   const collectionItemsByRevisionId = new Map<InventoryCollectionRevisionId, readonly ItemRevisionId[]>();
 
-  /** Distinguish a captured absence from a key the caller never prepared. */
+  /** Expose rows and captured absences only after their complete dependency closure succeeds. */
   const readRecord = (key: InventoryCatalogKey): InventoryCatalogRecord | undefined => {
     const identity = inventoryCatalogKeyIdentity(key);
-    if (!retained.has(identity)) {
+    if (!closure.visited.has(identity)) {
       throw new Error(`Inventory catalogue key '${key.kind}' '${key.id}' was not prepared.`);
     }
     return retained.get(identity);

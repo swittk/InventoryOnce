@@ -141,13 +141,15 @@ export function planInventoryPlacementChanges({
   /** Cycle checks see every final edge, including explicit removal of a current parent. */
   const finalParentNodeId = (nodeId: PlacementNodeId): PlacementNodeId | undefined =>
     nextParentByNodeId.has(nodeId) ? nextParentByNodeId.get(nodeId) : parentNodeId(nodeId);
+  /** Completed paths share this fixed final-edge overlay, so sibling changes reuse proven acyclic suffixes. */
+  const completedFinalPaths = new Set<PlacementNodeId>();
   for (const change of normalizedChanges) {
     const destinationNodeId = change.toParentNodeId;
     if (destinationNodeId === undefined) continue;
     if (!acceptsPlacement(destinationNodeId)) {
       throw new Error("Placement node '" + destinationNodeId + "' does not accept direct placement.");
     }
-    assertPlacementChangeHasNoCycle(finalParentNodeId, change.nodeId);
+    assertPlacementChangeHasNoCycle(finalParentNodeId, change.nodeId, completedFinalPaths);
   }
   return normalizedChanges;
 }
@@ -373,16 +375,19 @@ export function inventoryPlacementSubtreeNodeIds(
 /** Require the final parent chain for one changed node to remain acyclic. */
 function assertPlacementChangeHasNoCycle(
   parentNodeId: (nodeId: PlacementNodeId) => PlacementNodeId | undefined,
-  changedNodeId: PlacementNodeId
+  changedNodeId: PlacementNodeId,
+  /** Nodes whose complete path was already proven acyclic under this same final-edge overlay. */
+  completedFinalPaths: Set<PlacementNodeId>,
 ): void {
   /** Only this changed node and its final ancestor path participate in the cycle check. */
   const visited = new Set<PlacementNodeId>();
   let current: PlacementNodeId | undefined = changedNodeId;
-  while (current !== undefined) {
+  while (current !== undefined && !completedFinalPaths.has(current)) {
     if (visited.has(current)) {
       throw new Error(`Placement graph contains a cycle at '${current}'.`);
     }
     visited.add(current);
     current = parentNodeId(current);
   }
+  for (const nodeId of visited) completedFinalPaths.add(nodeId);
 }

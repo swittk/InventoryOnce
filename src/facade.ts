@@ -467,7 +467,7 @@ export interface PublishInventoryCatalogIfChangedInput
 }
 
 /** Publish one complete append-only catalogue, retaining an exact receipt when it already matches. */
-export function publishInventoryCatalogIfChanged({
+export async function publishInventoryCatalogIfChanged({
   storage, catalog, operationId, occurredAtEpochMs, clock, reason, metadata,
 }: PublishInventoryCatalogIfChangedInput): Promise<InventoryCatalogPublicationResult> {
   const header = { operationId, occurredAtEpochMs, ...(reason === undefined ? {} : { reason }), ...(metadata === undefined ? {} : { metadata }) };
@@ -1880,7 +1880,7 @@ export interface InventoryOnceTransfersApi {
 
 /** Declarative reservation/claim command surface. */
 export interface InventoryOnceReservationsApi {
-  /** Create one broad/exact globally feasible claim. */
+  /** Create one broad/exact claim whose affected competition component is feasible; unrelated shortages may remain. */
   reserve(
     input: InventoryOnceReserveInput
   ): Promise<InventoryOnceReservationResult>;
@@ -9153,7 +9153,7 @@ class InventoryOnceTransfersImplementation
   }
 }
 
-/** Private implementation of the globally feasible reservation command surface. */
+/** Private implementation of reservation commands that admit their complete affected competition component. */
 class InventoryOnceReservationsImplementation
   implements InventoryOnceReservationsApi
 {

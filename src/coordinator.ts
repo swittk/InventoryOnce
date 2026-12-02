@@ -521,7 +521,10 @@ function reservationLifecycleEvidenceFingerprint(
   ]);
 }
 
-/** Reject a Consume transition unless one exact Issue removes every frozen allocation. */
+/**
+ * Check that one paired Issue removes every frozen allocation of an already-validated Consume delta.
+ * Callers must validate the delta's lifecycle transition and the paired Issue event before this cross-check.
+ */
 export function assertReservationConsumptionMatchesIssue({
   catalog,
   baseBook,
@@ -639,7 +642,11 @@ interface InventoryReservationConsumptionShortageInput {
   readonly consumedReservationId: string;
 }
 
-/** Return true only when every surviving exact claim group keeps or reduces its shortage. */
+/**
+ * Return true only when every surviving exact claim group keeps or reduces its shortage.
+ * Callers supply comparable before/after stock and claim views at the same durable record-time cut,
+ * after validating the paired Consume/Issue transition; this does not validate arbitrary deltas.
+ */
 export function inventoryReservationConsumptionDoesNotIncreaseShortage({
   catalog,
   baseProjection,

@@ -148,6 +148,8 @@ export function inventoryReservationMatchesQuery(
   input: QueryInventorySegmentedReservationsInput,
   /** Optional exact membership indexed from this same lifecycle row, avoiding unrelated allocation visits. */
   allocationPositions?: Pick<ReadonlySet<string>, "has">,
+  /** Optional direct-placement membership from the same lifecycle row for shared deficit-pool queries. */
+  allocationPlacementNodes?: Pick<ReadonlySet<string | undefined>, "has">,
 ): boolean {
   const reservation = operation.reservationAfter;
   if (reservation.lastChangedAtEpochMs > input.atEpochMs || !inventoryReservationIsActiveAt(reservation, input.atEpochMs)) return false;
@@ -159,6 +161,10 @@ export function inventoryReservationMatchesQuery(
     if (reservation.itemRevisionId !== position.itemRevisionId) continue;
     if (reservation.allocations.length > 0) {
       const identity = inventoryStockPositionIdentity(position);
+      if (deficitPool && input.selection !== InventoryReservationQuerySelection.ExactAllocations && allocationPlacementNodes !== undefined) {
+        if (allocationPlacementNodes.has(position.placementNodeId)) return true;
+        continue;
+      }
       if ((!deficitPool || input.selection === InventoryReservationQuerySelection.ExactAllocations) && allocationPositions !== undefined) {
         if (allocationPositions.has(identity)) return true;
         continue;
@@ -285,6 +291,8 @@ interface InventoryReservationInterval {
   readonly keys: ReadonlySet<string>;
   /** Compact exact payloads addressed by position within this same lifecycle interval. */
   readonly allocationsByPosition: ReadonlyMap<string, InventoryReservationExactAllocationEvidence>;
+  /** Direct placement membership of those exact allocations in this same immutable lifecycle row. */
+  readonly allocationPlacementNodes: ReadonlySet<string | undefined>;
 }
 
 /** Augmented AVL posting node for output-sensitive lifecycle time queries. */
@@ -350,8 +358,11 @@ export class InMemoryInventoryReservationIndex {
     if (row.status !== InventoryReservationStatus.Active) return;
     /** Build compact exact access once with the same retained lifecycle postings. */
     const allocationsByPosition = new Map<string, InventoryReservationExactAllocationEvidence>();
+    /** Prepare direct-pool membership once instead of rescanning allocations for every queried debt row. */
+    const allocationPlacementNodes = new Set<string | undefined>();
     for (const { evidence } of inventoryReservationExactEvidencePostings(operation)) {
       allocationsByPosition.set(inventoryStockPositionIdentity(evidence.allocation.position), evidence);
+      allocationPlacementNodes.add(evidence.allocation.position.placementNodeId);
     }
     this.indexInterval({
       operation,
@@ -359,6 +370,7 @@ export class InMemoryInventoryReservationIndex {
       until: row.expiresAtEpochMs ?? Infinity,
       keys: new Set(inventoryReservationIndexKeys(row, row.allocations.length > 0 ? [] : qualifiedDimensionIds ?? this.qualifiedDimensionIdsForRevision(row.itemRevisionId))),
       allocationsByPosition,
+      allocationPlacementNodes,
     });
   }
 
@@ -444,7 +456,7 @@ export class InMemoryInventoryReservationIndex {
             }
             if (!matchedGroup) { matches = false; break; }
           }
-          if (!matches || !inventoryReservationMatchesQuery(interval.operation, residualInput, interval.allocationsByPosition)) continue;
+          if (!matches || !inventoryReservationMatchesQuery(interval.operation, residualInput, interval.allocationsByPosition, interval.allocationPlacementNodes)) continue;
           seen.add(interval.operation.reservationId);
           yield interval;
         }

@@ -11,6 +11,7 @@ import {
   extendInventoryCatalog,
   packageAmount,
   parseQuantity,
+  publishInventoryCatalogIfChanged,
   stockAmount,
   type InventoryOnceCorrectInput,
   type InventoryOnceHistoricalRepairInput,
@@ -35,6 +36,20 @@ export const FORMAL_IMPLEMENTATION_TRACE_IDS = [
 ] as const;
 
 describe("append-only retained catalogue publication", () => {
+  /** Public asynchronous validation rejects ordinary invalid data without throwing before returning its Promise. */
+  it("rejects invalid publish-if-changed input through its returned Promise", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const before = storage.readSegmentedStockHead();
+    /** Capture the return value before attaching rejection handling so a synchronous throw fails this test. */
+    const publication = publishInventoryCatalogIfChanged({
+      storage, catalog: createTabletCatalog(), operationId: "", occurredAtEpochMs: time0,
+    });
+    expect(publication).toBeInstanceOf(Promise);
+    await expect(publication).rejects.toThrow("operationId must not be empty.");
+    expect(await storage.readOperation("")).toBeUndefined();
+    expect(storage.readSegmentedStockHead()).toEqual(before);
+  });
+
   it("publishes item/package definitions explicitly and replays the exact publication", async () => {
     const catalog = createTabletCatalog();
     const storage = createInMemoryInventoryDurableStorage();
@@ -225,7 +240,7 @@ describe("append-only retained catalogue publication", () => {
     ).toMatchObject({ catalogRoot: baseCommitment });
     expect(
       rebuilt.events["inventory:event:publish-extended-catalog"]?.catalogDelta
-    ).toMatchObject({ catalogRoot: worldAfterPublication.catalogCommitment });
+    ).toMatchObject({ baseCatalogRoot: baseCommitment, catalogRoot: worldAfterPublication.catalogCommitment });
   });
 
   it("publishes newer fungibility revisions explicitly without reinterpreting retained pools", async () => {

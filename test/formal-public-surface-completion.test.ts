@@ -406,11 +406,15 @@ describe("remaining public implementation surfaces", () => {
         .toEqual(expect.arrayContaining([...expected]));
     }
     const projection = projectInventoryEvents({ catalog, deficitPolicy: InventoryDeficitPolicy.Reject, events: committed });
-    const balances: Array<readonly [string | undefined, number]> = [];
-    for (const position of Object.values(projection.positions)) {
-      if (position.measurements.primary.quantity.amountMinor !== 0) balances.push([position.key.placementNodeId, position.measurements.primary.quantity.amountMinor]);
-    }
-    expect(balances.sort()).toEqual([["room", 1], ["store", 46]]);
+    /** Final live balances must retain every stock identity dimension after Place and Scrap. */
+    const livePositions = Object.values(projection.positions)
+      .filter((position) => position.measurements.primary.quantity.amountMinor !== 0);
+    expect(livePositions).toHaveLength(2);
+    expect(livePositions.map((position) => [position.key, position.measurements.primary.quantity]))
+      .toEqual(expect.arrayContaining([
+        [{ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "room" }, parseQuantity("1", "piece")],
+        [{ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "store" }, parseQuantity("46", "piece")],
+      ]));
     expect(projection.lastRecordSequence).toBe(events.length);
   });
 

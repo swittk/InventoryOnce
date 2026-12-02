@@ -6,6 +6,7 @@ import {
 } from "../src/storage-api.js";
 import {
   applyInventoryPlacementChanges,
+  planInventoryPlacementChanges,
   type InventoryPlacementRelation,
   type InventoryPlacementState,
 } from "../src/placement.js";
@@ -46,6 +47,34 @@ function smallForest(): InventoryPlacementState {
 }
 
 describe("adapter-native segmented placement forest", () => {
+  it("visits a shared final ancestor chain once for a valid sibling batch", () => {
+    const depth = 64;
+    const siblings = 64;
+    const store = createInMemoryInventorySegmentedPlacementStore({ placement: placementChain(depth), revision: 0 });
+    /** Count real parent reads from a conforming store, including each changed node's predecessor. */
+    const parentReads = new Map<string, number>();
+    const parentNodeId = (nodeId: string) => {
+      parentReads.set(nodeId, (parentReads.get(nodeId) ?? 0) + 1);
+      return store.parentNodeId(nodeId);
+    };
+    const changes = Array.from({ length: siblings }, (_, index) => ({
+      nodeId: "SIBLING-" + index, toParentNodeId: "CHAIN-" + (depth - 1),
+    }));
+    expect(planInventoryPlacementChanges({ eventId: "attach-siblings", changes, parentNodeId,
+      acceptsPlacement: () => true })).toEqual(changes);
+    expect([...parentReads.values()].reduce((sum, count) => sum + count, 0)).toBe(depth + siblings);
+    for (let index = 0; index < depth; index += 1) expect(parentReads.get("CHAIN-" + index)).toBe(1);
+    expect(() => planInventoryPlacementChanges({
+      eventId: "reject-final-cycle", parentNodeId, acceptsPlacement: () => true,
+      changes: [
+        { nodeId: "ordinary", toParentNodeId: "CHAIN-63" },
+        { nodeId: "cycle-a", toParentNodeId: "cycle-b" },
+        { nodeId: "cycle-b", toParentNodeId: "cycle-a" },
+      ],
+    })).toThrow("cycle");
+    expect(store.revision()).toBe(0);
+  });
+
   it("rejects overflowing prepared batches before publication and permits an empty final revision", /** Exercise accepted public revision inputs and legal edge batches. */ () => {
     /** The maximum safe revision is accepted canonical input to the exported storage helper. */
     const exhausted = createInMemoryInventorySegmentedPlacementStore({ placement: smallForest(), revision: Number.MAX_SAFE_INTEGER });

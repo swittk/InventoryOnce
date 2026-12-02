@@ -306,6 +306,10 @@ describe("indexed embodied resource lifecycle", () => {
       }
       retirementEventId = result.event?.eventId;
       expect(retirementEventId).toBeDefined();
+      for (const serialId of serialIds) {
+        /** Read indexed retirement before any full-world materialization can rebuild it from the journal. */
+        expect((await inventory.read.placementNode(serialId + "-NODE"))?.retiredByEventId).toBe(retirementEventId);
+      }
       const completedHead = await storage.readSegmentedStockHead();
       expect(completedHead.worldRevision).toBe(beforeCompletion.worldRevision + 1);
       expect(completedHead.recordSequence).toBe(beforeCompletion.recordSequence + 1);
@@ -378,6 +382,10 @@ describe("indexed embodied resource lifecycle", () => {
       }
       retirementEventId = result.event?.eventId;
       expect(retirementEventId).toBeDefined();
+      for (const serialId of serialIds) {
+        /** Read indexed retirement before any full-world materialization can rebuild it from the journal. */
+        expect((await inventory.read.placementNode(serialId + "-NODE"))?.retiredByEventId).toBe(retirementEventId);
+      }
       const completedHead = await storage.readSegmentedStockHead();
       expect(completedHead.worldRevision).toBe(beforeCompletion.worldRevision + 1);
       expect(completedHead.recordSequence).toBe(beforeCompletion.recordSequence + 1);

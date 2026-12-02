@@ -657,12 +657,17 @@ export function applyInventoryReservationStockEvent(input: ApplyInventoryReserva
   /** The same accepted ancestry serves both canonical and selected contexts. */
   const ancestry = (nodeId: string): readonly string[] => typeof stock.placement === "function"
     ? stock.placement(nodeId) : inventoryPlacementAncestry(stock.placement, nodeId);
+  /** Preserve captured positive-layer occurrence ages in the private stock trial. */
   const starts = createInventorySparseRecord<number>();
   for (const row of rows) if (row.layerStartedAtEpochMs !== undefined) setInventorySparseRecordValue(starts, inventoryStockPositionIdentity(row.position.key), row.layerStartedAtEpochMs);
+  /** Reuse the exact stock-effect owner before checking feasibility on the trial balances. */
   const trial = createInMemoryInventorySegmentedPositionStore({ positions: rows.map(/** Reuse captured exact stock without manufacturing a projection. */ (row) => row.position), positiveLayerStarts: starts, revision: expectedRevision });
   trial.applyStockEffects({ expectedRevision: expectedRevision, nextRevision: nextRevision, event, deficitPolicy: deficitPolicy });
+  /** Retain only surviving or newly created signed rows in the post-event context. */
   const nextRows: InventoryScopedStockPosition[] = [];
+  /** Recover pre-event ancestry, expiry and embodiment evidence for an existing position. */
   const byIdentity = new Map(rows.map(/** Retain exact pre-event metadata where a position already exists. */ (row) => [inventoryStockPositionIdentity(row.position.key), row]));
+  /** Include captured and event-created positions once, including newly credited keys. */
   const keys = new Map(rows.map(/** Visit each surviving or changed exact position once. */ (row) => [inventoryStockPositionIdentity(row.position.key), row.position.key]));
   for (const effect of event.stockEffects) keys.set(inventoryStockPositionIdentity(effect.position), effect.position);
   for (const [identity, key] of keys) {
@@ -673,6 +678,7 @@ export function applyInventoryReservationStockEvent(input: ApplyInventoryReserva
       ? { position, ancestry: key.placementNodeId === undefined ? [] : ancestry(key.placementNodeId) }
       : { ...retainedRow, position });
   }
+  /** Index the trial rows once while preserving the accepted pre-event metadata predicates. */
   const indexedAfter = createInventoryReservationStockContext({ rows: nextRows,
     /** Reuse the captured paths for this balance-only consumption trial. */
     ancestry: ancestry,

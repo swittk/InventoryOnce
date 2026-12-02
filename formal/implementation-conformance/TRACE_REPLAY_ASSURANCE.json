@@ -813,6 +813,7 @@
         "entrypoint.kernel.queryInventoryProjectionEvents",
         "entrypoint.kernel.replayInventoryHistoricalScenario",
         "entrypoint.storage.inventoryEventResourceKeys",
+        "entrypoint.storage.inventoryOutgoingGenealogyEventKey",
         "entrypoint.storage.inventoryWhereaboutsItemEventKey",
         "facade.read.events",
         "facade.stock.planHistorical",

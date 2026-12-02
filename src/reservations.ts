@@ -551,6 +551,15 @@ function reservationCompetitionBookFromSeeds(input: InventoryReservationCompetit
   function connectResource(query: InventoryReservationPositionQuery, seed: boolean): void {
     let connected: ReservationCompetitionComponent | undefined;
     const identity = inventoryStockPositionIdentity(query.position);
+    /** Positive edges use the solver's legal whole-stock increment; debt pools remain independent of it. */
+    let indivisibleIncrement: Quantity | undefined;
+    const stock = query.deficitPool ? undefined : projection.positions[identity];
+    if (stock !== undefined) {
+      const item = input.catalog.itemRevision(stock.key.itemRevisionId);
+      const axis = input.catalog.measurementAxis(item, item.reservationAxisId);
+      const capacity = inventoryMeasurementAt(stock.measurements, axis.axisId, axis.unit);
+      indivisibleIncrement = createIndivisibleReservationIncrement(input.catalog, stock, axis.axisId, capacity, false).indivisibleIncrement;
+    }
     /** A fragment may occur in several alternative postings but contributes one edge here. */
     const seen = new Set<ReservationCompetitionScope>();
     for (const clause of inventoryReservationIndexClauses({ positions: [query], atEpochMs: input.atEpochMs }, qualifiedDimensions)) {
@@ -578,6 +587,10 @@ function reservationCompetitionBookFromSeeds(input: InventoryReservationCompetit
           : (claim.allocations.length === 0 || scope.allocationPositions.has(identity)) &&
             reservationPositionEligible(claim, projection, query.position, input.atEpochMs);
         if (!eligible) continue;
+        // A broad claim below one legal increment cannot compete for this positive row.
+        // Exact measured bindings and direct-pool debt retain their existing capacity edges.
+        if (!query.deficitPool && claim.allocations.length === 0 && indivisibleIncrement !== undefined &&
+            compareQuantity(claim.requested, indivisibleIncrement) < 0) continue;
         const component = rootOf(scope.component);
         if (seed) { component.seeded = true; checkReachedLimit(component); }
         connected = connected === undefined ? component : join(connected, component);

@@ -600,24 +600,62 @@ describe("native selected summary acquisition and read contention", () => {
     expect(world).not.toHaveBeenCalled();
   });
 
-  it.each(["collection", "fungibility", "summary"] as const)("rejects native %s selector decline without a whole-world fallback", async (kind) => {
-    const { backing } = await nativeSummaryFixture();
-    const world = vi.fn(async () => { throw new Error("A declined native selector requested the whole world."); });
-    const reader = new Proxy(backing, {
-      /** Declare unsupported hierarchy selection explicitly without fabricating empty position rows. */
-      get(target, property, receiver) {
-        if (property === "readWorld") return world;
-        if (property === "readPositionSegment") return () => ({ ...target.readPositionSegment(),
-          /** This conforming direct-only index declines hierarchy reads. */
-          queryPositions: () => undefined,
-        });
-        const value = Reflect.get(target, property, receiver);
-        return typeof value === "function" ? value.bind(target) : value;
-      },
-    });
-    await expect(readNativeSummaryFixture(kind, createInventoryOnce({ storage: reader, clock: clockAt(time2) })))
-      .rejects.toThrow("Inventory native position read does not support the requested selector.");
+  it.each(["collection", "fungibility", "summary"] as const)("uses canonical %s facts after a coherent unsupported selector decline", async (kind) => {
+    const { backing, canonical } = await nativeSummaryFixture();
+    const expected = await readNativeSummaryFixture(kind, canonical);
+    const segment = backing.readPositionSegment();
+    /** This conforming direct-only index explicitly declines hierarchy selection. */
+    const query = vi.fn((selector: Parameters<typeof segment.queryPositions>[0]) =>
+      selector.withinPlacementNodeIds === undefined ? segment.queryPositions(selector) : undefined);
+    const world = vi.fn(backing.readWorld.bind(backing));
+    const storage = {
+      ...canonicalForwardingStorage(backing),
+      readWorld: world,
+      readSegmentedStockHead: backing.readSegmentedStockHead.bind(backing),
+      readInventoryCatalogRecords: backing.readInventoryCatalogRecords.bind(backing),
+      queryInventoryCatalogRecords: backing.queryInventoryCatalogRecords.bind(backing),
+      /** Keep a real direct index whose unsupported selector is distinct from an empty result. */
+      readPositionSegment: () => ({ ...segment, queryPositions: query }),
+    };
+    const reader = createInventoryOnce({ storage, clock: clockAt(time2) });
+    expect(await readNativeSummaryFixture(kind, reader)).toEqual(expected);
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(world).toHaveBeenCalledTimes(1);
+
+    world.mockClear();
+    world.mockRejectedValue(new Error("A supported empty summary requested the whole world."));
+    const emptySelector = inventoryStockSelector("native-zero");
+    expect(await reader.read.summary(emptySelector)).toEqual(await canonical.read.summary(emptySelector));
     expect(world).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("reads scoped availability with a pool-only adapter (explicit revisions: %s)", async (explicitRevisions) => {
+    const { backing, canonical } = await nativeSummaryFixture();
+    const selector = inventoryStockSelector("native-shared", {
+      ...nativeSummaryScope,
+      ...(explicitRevisions ? { itemRevisionIds: ["native-shared-v1"] } : {}),
+    });
+    const expected = await canonical.read.scoped({ selector, atEpochMs: time2 });
+    const world = vi.fn(backing.readWorld.bind(backing));
+    const pool = vi.fn(backing.readSegmentedStockPool.bind(backing));
+    const storage = {
+      ...canonicalForwardingStorage(backing),
+      readWorld: world,
+      readSegmentedStockHead: backing.readSegmentedStockHead.bind(backing),
+      readInventoryCatalogRecords: backing.readInventoryCatalogRecords.bind(backing),
+      queryInventoryCatalogRecords: backing.queryInventoryCatalogRecords.bind(backing),
+      readSegmentedStockPool: pool,
+    };
+    if (explicitRevisions) world.mockRejectedValue(new Error("An explicit revision required no position discovery."));
+    const reader = createInventoryOnce({ storage, clock: clockAt(time2) });
+    expect(await reader.read.scoped({ selector, atEpochMs: time2 })).toEqual(expected);
+    if (explicitRevisions) {
+      expect(pool).toHaveBeenCalledTimes(1);
+      expect(world).not.toHaveBeenCalled();
+    } else {
+      expect(pool).not.toHaveBeenCalled();
+      expect(world).toHaveBeenCalledTimes(1);
+    }
   });
 
   it("uses the canonical projection after a coherent native position selector decline", async () => {

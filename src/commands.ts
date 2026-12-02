@@ -128,7 +128,11 @@ export interface CreateInventoryOpeningInput extends InventoryCommandHeader {
 
 /** Inputs for receiving stock from outside this inventory world. */
 export interface CreateInventoryReceiptInput extends InventoryCommandHeader {
-  /** Frozen catalogue used to resolve active item/package definitions. */
+  /**
+   * Prepared lookup retaining the selected exact item/package definitions.
+   * Lot metadata additionally requires the destination item's active pointer and its referenced revision,
+   * even when this receipt explicitly selects a retained item revision.
+   */
   readonly catalog: InventoryCatalogLookup;
   /** Exact destination position; package identity is added from package amount. */
   readonly to: InventoryStockIntakePositionInput;
@@ -340,7 +344,11 @@ export interface InventoryReceiptLine {
 /** Inputs for one atomic multi-line receipt. */
 export interface CreateInventoryReceiptManyInput
   extends InventoryCommandHeader {
-  /** Frozen catalogue used to resolve every item/package definition. */
+  /**
+   * Prepared lookup retaining every selected exact item/package definition.
+   * Each line asserting lot metadata also requires its item's active pointer and referenced revision,
+   * including lines that explicitly select a retained item revision.
+   */
   readonly catalog: InventoryCatalogLookup;
   /** Non-empty physical receipt lines committed as one fact. */
   readonly lines: readonly InventoryReceiptLine[];

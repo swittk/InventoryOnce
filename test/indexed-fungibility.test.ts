@@ -256,6 +256,47 @@ describe("scoped fungibility dependency capture", () => {
     expect(readWorld).not.toHaveBeenCalled();
   });
 
+  it("captures empty carrier descendants without materializing every full ancestry path", async () => {
+    const catalog = definitions();
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({ catalog, storage: backing, clock: clockAt(time3) });
+    await inventory.stock.receive({ operationId: "empty-chain-receive", occurredAtEpochMs: time0,
+      to: { itemId: "first", placementNodeId: "store" }, amount: stockAmount("1", "piece") });
+    await inventory.stock.individualize({ operationId: "empty-chain-embody", occurredAtEpochMs: time0 + 1,
+      from: { itemId: "first", placementNodeId: "store" }, serialId: "carrier",
+      amount: stockAmount("1", "piece"), asPlacementNode: { acceptsPlacement: true } });
+    /** Public moves establish an actual empty subtree, with no fabricated stock or topology rows. */
+    const emptyNodes = Array.from({ length: 32 }, (_, index) => "empty-chain-" + index);
+    let parent = "carrier";
+    for (const nodeId of emptyNodes) {
+      await inventory.placement.move({ operationId: "attach-" + nodeId, occurredAtEpochMs: time1, nodeId, into: parent });
+      parent = nodeId;
+    }
+    const world = await backing.readWorld();
+    const request = {
+      fungibilityRevisionId: "pool-v1", requested: parseQuantity("1", "equivalent"),
+      method: InventoryAllocationMethod.Fifo, scope: { placementNodeIds: ["store"] }, atEpochMs: time2,
+      reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Transfer, toPlacementNodeId: "destination" },
+    };
+    const expected = planInventoryFungibilityAllocation({ catalog, world, ...request });
+    const segment = backing.readPlacementSegment();
+    /** Count actual adapter path reads without replacing their returned facts. */
+    const ancestry = vi.fn(segment.ancestry.bind(segment));
+    const children = vi.fn(segment.childNodeIds.bind(segment));
+    vi.spyOn(backing, "readPlacementSegment").mockImplementation(() => ({
+      ...segment, ancestry, childNodeIds: children,
+    }));
+    const readWorld = vi.spyOn(backing, "readWorld").mockRejectedValue(new Error("An ordinary preview requested the whole world."));
+    const head = backing.readSegmentedStockHead();
+    expect(await inventory.fungibility.plan(request)).toEqual(expected);
+    expect(expected.shortfall).toEqual(parseQuantity("0", "equivalent"));
+    expect(new Set(children.mock.calls.map(([nodeId]) => nodeId))).toEqual(new Set(["carrier", ...emptyNodes]));
+    expect(children).toHaveBeenCalledTimes(emptyNodes.length + 1);
+    expect(ancestry.mock.calls.filter(([nodeId]) => emptyNodes.includes(nodeId))).toEqual([]);
+    expect(backing.readSegmentedStockHead()).toEqual(head);
+    expect(readWorld).not.toHaveBeenCalled();
+  });
+
   it("publishes a loaded carrier transfer through real retained bindings without moving signed cargo rows", async () => {
     const catalog = definitions();
     const backing = createInMemoryInventoryDurableStorage();

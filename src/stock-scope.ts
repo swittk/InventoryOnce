@@ -31,8 +31,11 @@ export interface InventoryScopedStockPosition {
  * Full retained reservations also satisfy this read contract.
  */
 export interface InventoryScopedReservationEvidence extends Pick<InventoryReservation,
-  "reservationId" | "itemRevisionId" | "status" | "createdAtEpochMs" |
-  "expiresAtEpochMs" | "statusAtEpochMs" | "lastChangedAtEpochMs"> {
+  "reservationId" | "itemRevisionId" | "status" | "createdAtEpochMs" | "lastChangedAtEpochMs"> {
+  /** Configured expiry deadline, at or after which an active claim no longer holds stock. */
+  readonly expiresAtEpochMs?: number;
+  /** Occurrence time when the retained terminal lifecycle status was set, when present. */
+  readonly statusAtEpochMs?: number;
   /** Retained exact holds relevant to this pool, or an empty list for a broad claim. */
   readonly allocations: readonly InventoryReservationAllocation[];
 }

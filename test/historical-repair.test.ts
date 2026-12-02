@@ -126,6 +126,7 @@ describe("late historical repair", () => {
       expect(plannedEventIds).toContain(removal.event.eventId);
       expect(plannedEventIds).not.toContain(unrelated.event.eventId);
       expect(storage.readSegmentedStockHead()).toEqual(before);
+      expect(await storage.readOperation(input.operationId)).toBeUndefined();
       expect(returnedEventIds).toContain(creator.event.eventId);
       expect(returnedEventIds).toContain(removal.event.eventId);
       expect(returnedEventIds).not.toContain(unrelated.event.eventId);

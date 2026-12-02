@@ -3,14 +3,100 @@ import {
   InventoryEventKind,
   InventoryTransferStatus,
   inventoryStockSelector,
+  packageAmount,
   parseQuantity,
   stockAmount,
 } from "../src/index.js";
 import { inventoryStockPositionMatchesSelector } from "../src/kernel.js";
-import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
-import { createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
+import { createInMemoryInventoryDurableStorage, InventoryDurableOperationState } from "../src/storage-api.js";
+import { canonicalForwardingStorage, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 describe("indexed first-class transfer lifecycle", () => {
+  /** Equivalent authored source packaging must share the retained public Prepare intent on both routes. */
+  it.each([
+    [false, false], [false, true], [true, false], [true, true],
+  ] as const)("replays equivalent source packaging in transfer prepare (canonical=%s, explicit first=%s)", async (canonical, explicitFirst) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const route = canonical ? canonicalForwardingStorage(storage) : storage;
+    const inventory = createTestInventory(route);
+    const packagingRevisionId = "item-a-box-24-v1";
+    const omitted = loosePosition("package-source");
+    const explicit = loosePosition("package-source", { packagingRevisionId });
+    await inventory.stock.receive({
+      operationId: "package-transfer-seed", occurredAtEpochMs: time0,
+      to: explicit, amount: packageAmount(2, packagingRevisionId),
+    });
+    /** Keep the exact typed line available to the original command and both retry variants. */
+    const line = {
+      /** Stable line identity within the transfer. */
+      lineId: "package",
+      /** The amount can supply the omitted package identity. */
+      from: explicitFirst ? explicit : omitted,
+      /** Exact package revision and count, independent of source spelling. */
+      amount: packageAmount(1, packagingRevisionId),
+    };
+    const command = {
+      /** One public Prepare identity shared by redundant package spellings. */
+      operationId: "package-transfer-prepare",
+      /** Physical time the package is assigned to the transfer. */
+      occurredAtEpochMs: time1,
+      /** Stable transfer lifecycle whose retained state must replay unchanged. */
+      transferId: "PACKAGE-TRANSFER",
+      /** Real transit placement retained by the original command. */
+      transitPlacementNodeId: "package-transit",
+      /** Real destination placement retained by the original command. */
+      destinationPlacementNodeId: "package-destination",
+      /** One intact package is selected from the two stocked packages. */
+      lines: [line],
+    };
+    const first = await inventory.transfers.prepare(command);
+    expect(first.transfer.status).toBe(InventoryTransferStatus.Prepared);
+    expect(first.transfer.lines).toHaveLength(1);
+    expect(first.transfer.lines[0]?.sourcePosition).toEqual({ ...explicit, itemRevisionId: "item-a-v2" });
+    expect(first.transfer.lines[0]?.preparedMeasurements.primary.quantity).toEqual(parseQuantity("24", "piece"));
+    const retained = await storage.readOperation(command.operationId);
+    expect(retained?.state).toBe(InventoryDurableOperationState.Completed);
+    const head = storage.readSegmentedStockHead();
+    const positions = await inventory.read.positions({ itemId: "item-a" });
+    expect(positions).toHaveLength(2);
+    expect(positions.map((row) => [row.key, row.measurements.primary.quantity])).toEqual(expect.arrayContaining([
+      [{ ...explicit, itemRevisionId: "item-a-v2" }, parseQuantity("24", "piece")],
+      [{ ...explicit, itemRevisionId: "item-a-v2", transferId: command.transferId }, parseQuantity("24", "piece")],
+    ]));
+    const reopened = createTestInventory(route);
+    const definitions = vi.spyOn(storage, "readInventoryCatalogRecords").mockImplementation(() => { throw new Error("Completed Prepare read current catalogue definitions."); });
+    const buckets = vi.spyOn(storage, "queryInventoryCatalogRecords").mockImplementation(() => { throw new Error("Completed Prepare queried catalogue buckets."); });
+    /** Canonical replay acquires its completed result from the world after matching retained intent. */
+    const readWorld = storage.readWorld.bind(storage);
+    const world = vi.spyOn(storage, "readWorld").mockImplementation(async () => {
+      if (!canonical) throw new Error("Native completed Prepare requested a complete world.");
+      return readWorld();
+    });
+    try {
+      expect(await reopened.transfers.prepare({
+        ...command,
+        /** Only the redundant source declaration changes; the package amount still fixes the same identity. */
+        lines: [{ ...line, from: explicitFirst ? omitted : explicit }],
+      })).toEqual({ ...first, replayed: true });
+      await expect(reopened.transfers.prepare({
+        ...command,
+        /** A different retained package definition is a real conflict, not an equivalent spelling. */
+        lines: [{ ...line, from: loosePosition("package-source", { packagingRevisionId: "item-a-box-20-v1" }) }],
+      })).rejects.toThrow(/changed intent|packaging revision/i);
+      expect(await storage.readOperation(command.operationId)).toEqual(retained);
+      expect(storage.readSegmentedStockHead()).toEqual(head);
+      expect(definitions).not.toHaveBeenCalled();
+      expect(buckets).not.toHaveBeenCalled();
+      /** The conflicting retry must reject before acquiring even the canonical result world. */
+      expect(world).toHaveBeenCalledTimes(canonical ? 1 : 0);
+    } finally {
+      definitions.mockRestore(); buckets.mockRestore(); world.mockRestore();
+    }
+    expect(await reopened.transfers.find({ transferId: command.transferId })).toEqual(first.transfer);
+    expect(await reopened.read.positions({ itemId: "item-a" })).toEqual(positions);
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+  });
+
   it("publishes prepare, dispatch and receive with exact partitions and replay", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
@@ -131,6 +217,15 @@ describe("indexed first-class transfer lifecycle", () => {
     }
     const world = await storage.readWorld();
     expect(world.projection.transfers["NATIVE-T"]?.status).toBe(InventoryTransferStatus.Received);
+    /** Journal materialization must retain only the exact free source and received destination partitions. */
+    const materializedPositions = Object.values(world.projection.positions);
+    expect(materializedPositions).toHaveLength(2);
+    expect(materializedPositions.map(
+      /** Compare every complete identity and quantity, so leftover transit stock cannot hide. */
+      (row) => [row.key, row.measurements.primary.quantity])).toEqual(expect.arrayContaining([
+      [{ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "A", ownerId: "clinic", custodianId: "source-custodian" }, parseQuantity("4", "piece")],
+      [{ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "B", ownerId: "clinic", custodianId: "destination-custodian" }, parseQuantity("6", "piece")],
+    ]));
     expect(world.revision).toBe(before.worldRevision + 3);
   });
 

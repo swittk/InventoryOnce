@@ -1,6 +1,6 @@
 import { parseQuantity, quantityToDecimalString } from "./quantity.js";
 import type { InventoryCatalogLookup } from "./catalog-lookup.js";
-import { assertInventoryAmountKind } from "./stock-amount-rules.js";
+import { assertInventoryAmountKind, inventoryPositionWithAmountPackaging } from "./stock-amount-rules.js";
 import {
   InventoryEventKind,
   InventoryTransferLifecycleAction,
@@ -1044,7 +1044,7 @@ function transferLifecycleEvent(
   });
 }
 
-/** Freeze authored prepare intent with the existing raw-position encoder before selecting catalogue definitions. */
+/** Freeze amount-normalized prepare intent with the existing position encoder before selecting catalogue definitions. */
 export function inventoryTransferPrepareIntentFingerprint(
   input: Omit<CreateInventoryTransferPrepareEventInput, "catalog">,
   sourcePositionFingerprint: (position: InventoryStockPositionInput) => InventoryIntentFingerprintValue
@@ -1060,7 +1060,8 @@ export function inventoryTransferPrepareIntentFingerprint(
     /** Freeze one authored line without resolving an active item or package definition. */
     (line) => [
       line.lineId,
-      sourcePositionFingerprint(line.from),
+      sourcePositionFingerprint(inventoryPositionWithAmountPackaging(
+        line.from, line.amount.kind === InventoryAmountKind.Package ? line.amount.packagingRevisionId : undefined)),
       line.itemRevisionId ?? null,
       inventoryTransferAmountIntentValue(line.amount),
     ] as const

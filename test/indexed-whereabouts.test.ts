@@ -230,9 +230,15 @@ describe("indexed item whereabouts reads", () => {
     vi.spyOn(storage, "queryInventoryEvents").mockImplementation(() => { throw new Error("Unexpected general event query"); });
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Unexpected whole-world read"));
     expect(await cold.read.whereaboutsHistory(input)).toEqual(expected);
-    for (const action of [InventoryWhereaboutsAction.Corrected, InventoryWhereaboutsAction.HistoricallyRepaired]) {
+    for (const [action, cohort] of [
+      [InventoryWhereaboutsAction.Corrected, correctedA],
+      [InventoryWhereaboutsAction.HistoricallyRepaired, omittedA],
+    ] as const) {
       const filtered = { itemIds: ["item-a"], actions: [action] };
-      expect(await cold.read.whereaboutsHistory(filtered)).toEqual(snapshot.whereaboutsHistory(filtered));
+      const actual = await cold.read.whereaboutsHistory(filtered);
+      expect(actual).toEqual(snapshot.whereaboutsHistory(filtered));
+      /** Each fixture action has one known cohort, independently of either history implementation. */
+      expect(actual.map((entry) => entry.whereaboutsId)).toEqual([cohort.whereaboutsId]);
     }
     expect(resources.mock.calls.some(([request]) => request.resourceKeys.includes("whereabouts-item:item-a"))).toBe(true);
     expect(world).not.toHaveBeenCalled();

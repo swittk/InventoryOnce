@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   InventoryDeficitPolicy,
+  InventoryOptionalIdentityConstraintKind,
   InventoryReservationFeasibilityStatus,
   InventoryReservationStatus,
   defineInventoryCatalog,
@@ -23,6 +24,7 @@ import {
   type InMemoryInventoryDurableStorage,
 } from "../src/storage-api.js";
 import {
+  canonicalForwardingStorage,
   clockAt,
   createTabletCatalog,
   createTestInventory,
@@ -32,6 +34,114 @@ import {
   time2,
   time3,
 } from "./test-fixtures.js";
+
+/** Seed real expiring loose stock beside a shared intact ten-piece package on either supported route. */
+async function createExpiryPackageCompetitionFixture(canonical: boolean) {
+  const item = defineScalarInventoryItem({
+    itemId: "expiry-package", revisionId: "expiry-package-v1", axisId: "pieces", unit: "piece",
+  });
+  const packaging = defineScalarInventoryPackaging({
+    revisionId: "expiry-package-ten", item, packageUnit: "box", contains: "10",
+  });
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId }, packagingRevisions: [packaging],
+  });
+  const storage = createInMemoryInventoryDurableStorage();
+  /** Advance actual durable record time as well as the reservation's authored occurrence time. */
+  let recordedAtEpochMs = time1;
+  const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage, catalog, {
+    /** The same public clock determines both publication cuts in this fixture. */
+    nowEpochMs: () => recordedAtEpochMs,
+  });
+  const store = { itemId: item.itemId, placementNodeId: "store" };
+  await inventory.stock.receive({
+    operationId: "expiry-package-a", occurredAtEpochMs: time0,
+    to: { ...store, lotId: "a" }, amount: stockAmount("1", "piece"), lot: { expiresAtEpochMs: time2 },
+  });
+  await inventory.stock.receive({
+    operationId: "expiry-package-b", occurredAtEpochMs: time0,
+    to: { ...store, lotId: "b" }, amount: stockAmount("1", "piece"),
+  });
+  await inventory.stock.receive({
+    operationId: "expiry-package-pack", occurredAtEpochMs: time0,
+    to: { ...store, lotId: "pack" }, amount: packageAmount(1, packaging.revisionId),
+  });
+  /** All three physical rows remain after expiry; only loose lot a becomes unusable. */
+  const physical = await inventory.read.positions({ itemId: item.itemId });
+  expect(physical).toHaveLength(3);
+  expect(physical.map((row) => [row.key.lotId, row.key.packagingRevisionId, row.measurements.primary.quantity]))
+    .toEqual(expect.arrayContaining([
+      ["a", undefined, parseQuantity("1", "piece")],
+      ["b", undefined, parseQuantity("1", "piece")],
+      ["pack", packaging.revisionId, parseQuantity("10", "piece")],
+    ]));
+  return {
+    /** Backing adapter exposes the exact publication head independently of the selected route. */
+    storage,
+    /** Public command/read surface for native or canonical publication. */
+    inventory,
+    /** Exact physical revision shared by both claims. */
+    itemRevisionId: item.revisionId,
+    /** First claim may use expiring loose a or the intact package. */
+    selectorA: { itemId: item.itemId, placementNodeIds: ["store"], lotIds: ["a", "pack"] },
+    /** Second claim may use usable loose b or the same intact package. */
+    selectorB: { itemId: item.itemId, placementNodeIds: ["store"], lotIds: ["b", "pack"] },
+    /** Move the public record clock beyond the real lot expiry. */
+    advancePastExpiry: () => { recordedAtEpochMs = time3; },
+  };
+}
+
+/** A shared package neither one-piece claim can draw must not connect their independent loose stock. */
+it.each([false, true])("admits disjoint one-piece package selectors after expiry (canonical: %s)", async (canonical) => {
+  const { storage, inventory, itemRevisionId, selectorA, selectorB, advancePastExpiry } =
+    await createExpiryPackageCompetitionFixture(canonical);
+  const first = await inventory.reservations.reserve({
+    operationId: "expiry-package-reserve-a", reservationId: "A", itemRevisionId,
+    selector: selectorA, requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+  });
+  expect(first.receipt.recordedAtEpochMs).toBe(time1);
+  advancePastExpiry();
+  expect((await inventory.read.reservationFeasibility()).status).toBe(InventoryReservationFeasibilityStatus.Shortage);
+  const before = storage.readSegmentedStockHead();
+  const physical = await inventory.read.positions({ itemId: selectorA.itemId });
+  const second = await inventory.reservations.reserve({
+    operationId: "expiry-package-reserve-b", reservationId: "B", itemRevisionId,
+    selector: selectorB, requested: parseQuantity("1", "piece"), createdAtEpochMs: time3,
+  });
+  expect(second.receipt.recordedAtEpochMs).toBe(time3);
+  expect(second.reservation).toMatchObject({
+    reservationId: "B", status: InventoryReservationStatus.Active, requested: parseQuantity("1", "piece"),
+  });
+  expect(await inventory.read.reservation("A")).toEqual(first.reservation);
+  expect(await inventory.read.reservation("B")).toEqual(second.reservation);
+  expect((await inventory.read.reservationFeasibility()).status).toBe(InventoryReservationFeasibilityStatus.Shortage);
+  expect(storage.readSegmentedStockHead()).toEqual({ ...before, worldRevision: before.worldRevision + 1 });
+  expect(await inventory.read.positions({ itemId: selectorA.itemId })).toEqual(physical);
+});
+
+/** Both ten-piece claims can draw the same whole package, so its genuine competition edge must remain. */
+it.each([false, true])("rejects actual whole-package competition after expiry (canonical: %s)", async (canonical) => {
+  const { storage, inventory, itemRevisionId, selectorA, selectorB, advancePastExpiry } =
+    await createExpiryPackageCompetitionFixture(canonical);
+  const first = await inventory.reservations.reserve({
+    operationId: "expiry-package-reserve-a", reservationId: "A", itemRevisionId,
+    selector: selectorA, requested: parseQuantity("10", "piece"), createdAtEpochMs: time1,
+  });
+  expect(first.receipt.recordedAtEpochMs).toBe(time1);
+  advancePastExpiry();
+  expect((await inventory.read.reservationFeasibility()).status).toBe(InventoryReservationFeasibilityStatus.Feasible);
+  const before = storage.readSegmentedStockHead();
+  const physical = await inventory.read.positions({ itemId: selectorA.itemId });
+  await expect(inventory.reservations.reserve({
+    operationId: "expiry-package-reserve-b", reservationId: "B", itemRevisionId,
+    selector: selectorB, requested: parseQuantity("10", "piece"), createdAtEpochMs: time3,
+  })).rejects.toThrow("cannot all be fulfilled");
+  expect(await inventory.read.reservation("A")).toEqual(first.reservation);
+  expect(await inventory.read.reservation("B")).toBeUndefined();
+  expect(await storage.readOperation("expiry-package-reserve-b")).toBeUndefined();
+  expect(storage.readSegmentedStockHead()).toEqual(before);
+  expect(await inventory.read.positions({ itemId: selectorA.itemId })).toEqual(physical);
+});
 
 it.each([
   { requested: 400001, triples: 1, fulfillable: 400000 },
@@ -427,10 +537,17 @@ describe("reservation closure through an existing shortage", () => {
       inventory.reservations.refine({
         reservationId: "c2",
         operationId: "closure:unrelated-refine",
-        selector: { itemId: "item-a", placementNodeIds: ["u2"] },
+        selector: {
+          itemId: "item-a", placementNodeIds: ["u2"],
+          /** This is a genuine refinement of c2's previous placement-only scope. */
+          lot: { kind: InventoryOptionalIdentityConstraintKind.Absent },
+        },
         occurredAtEpochMs: time2,
       })
-    ).resolves.toMatchObject({ reservation: { status: InventoryReservationStatus.Active } });
+    ).resolves.toMatchObject({ reservation: {
+      status: InventoryReservationStatus.Active,
+      selector: { lot: { kind: InventoryOptionalIdentityConstraintKind.Absent } },
+    } });
     await expect(inventory.reservations.reserve({
       reservationId: "c4", operationId: "closure:overcommit:u2", itemRevisionId: "item-a-v2",
       selector, requested: parseQuantity("1", "piece"), createdAtEpochMs: time2,

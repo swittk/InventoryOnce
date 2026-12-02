@@ -212,7 +212,7 @@ export function replayInventoryHistoricalScenario({
     actualProjection = {
       ...projectEffectiveInventoryEvents(catalog, actualEvents),
       // Delta invalidations name the durable creator, not an embedded occurrence-replay assertion.
-      traceability: projectInventoryTraceabilityEvents(ordered),
+      traceability: sourceEvents === undefined ? projection.traceability : projectInventoryTraceabilityEvents(ordered),
     };
     desired = projectEffectiveInventoryEvents(catalog, effectiveEvents);
   } catch (error) {

@@ -4,8 +4,9 @@ import {
   extendInventoryCatalog, parseQuantity, stockAmount, unitCode,
 } from "../src/index.js";
 import { planInventoryRevisionTransition } from "../src/revision-transitions.js";
+import * as embodimentPlanner from "../src/segmented-embodiment.js";
 import {
-  InventoryStorageGuarantee, InventoryStorageWriteStage, createInMemoryInventoryDurableStorage,
+  InventoryDurableOperationState, InventoryStorageGuarantee, InventoryStorageWriteStage, createInMemoryInventoryDurableStorage,
   type InventoryDurableStorage, type InventorySegmentedStockPlanningCapability,
 } from "../src/storage-api.js";
 import { canonicalForwardingStorage, clockAt, time0, time1, time2, time3 } from "./test-fixtures.js";
@@ -229,22 +230,45 @@ describe("indexed revision transition", () => {
     /** Read the current published placement generation on every call, including after transition. */
     const readPlacement = storage.readPlacementSegment.bind(storage);
     const children = vi.fn(() => { throw new Error("Unrelated child enumeration"); });
-    vi.spyOn(storage, "readPlacementSegment").mockImplementation(() => ({
+    const placement = vi.spyOn(storage, "readPlacementSegment").mockImplementation(() => ({
       ...readPlacement(),
       /** Keep the enumeration trap while forwarding parent reads to the current generation. */
       childNodeIds: children,
     }));
+    /** Record the actual adapter-owned planner reader, not only the facade's separate placement reader. */
+    const plannerChildReads: string[] = [];
+    const planEmbodiment = embodimentPlanner.planInventorySegmentedEmbodiment;
+    const planner = vi.spyOn(embodimentPlanner, "planInventorySegmentedEmbodiment").mockImplementation(
+      /** The public transition supplies the real committed event and validated final-stock reader; only observe child reads. */
+      (input) => planEmbodiment({
+        ...input,
+        /** Preserve every captured reader and forward child enumeration to the same real adapter generation. */
+        reader: {
+          ...input.reader,
+          /** Count this exact planner callback while preserving its normal result. */
+          childNodeIds: (nodeId) => {
+            plannerChildReads.push(nodeId);
+            return input.reader.childNodeIds(nodeId);
+          },
+        },
+      }));
     const readWorld = vi.spyOn(storage, "readWorld").mockImplementation(() => { throw new Error("Unexpected world read"); });
-    const plan = await inventory.stock.planRevisionTransition({ ...request, conversion: { sourceAmount: "1", targetAmount: "1" } });
-    expect(plan.applicable).toBe(true);
-    const result = await inventory.stock.transitionRevision({ operationId: "transition-carrier", occurredAtEpochMs: time3, plan });
-    expect(result.event.stockEffects).toHaveLength(2);
-    expect(storage.readPositionSegment().positivePositionBySerial("subject", "serial")?.key.itemRevisionId).toBe("subject-v2");
-    expect(storage.readSegmentedEmbodimentNodeId({ itemId: "subject", serialId: "serial" })).toBe("carrier");
-    expect(storage.readPlacementSegment().parentNodeId("carrier")).toBe("store");
-    expect(storage.readPositionSegment().positionsByPlacement("carrier")).toEqual(cargo);
-    expect(children).not.toHaveBeenCalled();
-    expect(readWorld).not.toHaveBeenCalled();
+    try {
+      const plan = await inventory.stock.planRevisionTransition({ ...request, conversion: { sourceAmount: "1", targetAmount: "1" } });
+      expect(plan.applicable).toBe(true);
+      const result = await inventory.stock.transitionRevision({ operationId: "transition-carrier", occurredAtEpochMs: time3, plan });
+      expect(result.event.stockEffects).toHaveLength(2);
+      expect(storage.readPositionSegment().positivePositionBySerial("subject", "serial")?.key.itemRevisionId).toBe("subject-v2");
+      expect(storage.readSegmentedEmbodimentNodeId({ itemId: "subject", serialId: "serial" })).toBe("carrier");
+      expect(storage.readPlacementSegment().parentNodeId("carrier")).toBe("store");
+      expect(storage.readPositionSegment().positionsByPlacement("carrier")).toEqual(cargo);
+      expect(planner.mock.calls.some(([input]) => input.event.operationId === "transition-carrier")).toBe(true);
+      expect(plannerChildReads).toEqual([]);
+      expect(children).not.toHaveBeenCalled();
+      expect(readWorld).not.toHaveBeenCalled();
+    } finally {
+      planner.mockRestore(); placement.mockRestore(); readWorld.mockRestore();
+    }
   });
 
   it("repairs the frozen transition atomically after interruption before publication", async () => {
@@ -275,12 +299,15 @@ describe("indexed revision transition", () => {
     expect(storage.readPositionSegment().positionsByItemRevision("subject-v2")).toEqual([]);
     expect((await storage.readOperation(command.operationId))?.state).toBe("applying");
     const repaired = await inventory.stock.transitionRevision(command);
+    expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
     expect(repaired.replayed).toBe(true);
     expect(repaired.event.revisionTransition).toEqual(plan.evidence);
     expect(storage.readSegmentedStockHead().worldRevision).toBe(before.worldRevision + 1);
     expect(storage.readPositionSegment().positionsByItemRevision("subject-v1")).toEqual([]);
-    expect(storage.readPositionSegment().positionsByItemRevision("subject-v2")[0]?.measurements.primary.quantity)
-      .toEqual(parseQuantity("2", "box"));
+    expect(storage.readPositionSegment().positionsByItemRevision("subject-v2")
+      .map((row) => [row.key, row.measurements.primary.quantity])).toEqual([
+      [{ itemId: "subject", itemRevisionId: "subject-v2", placementNodeId: "store" }, parseQuantity("2", "box")],
+    ]);
     expect(readWorld).not.toHaveBeenCalled();
   });
 });

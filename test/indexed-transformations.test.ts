@@ -38,17 +38,23 @@ describe("indexed ordinary transformations", () => {
     const broad = vi.spyOn(storage, "queryInventoryEvents").mockImplementation(() => { throw new Error("Transformation queried broad history."); });
     const resources = vi.spyOn(storage, "queryInventoryEventsByResourceKeys");
     await inventory.stock.receive({ operationId: "source", occurredAtEpochMs: time0, to: loosePosition("store", { lotId: "A" }), amount: stockAmount("5", "piece") });
+    resources.mockClear();
     const command = {
       operationId: "convert", occurredAtEpochMs: time1, consume: [line("A", "3")],
       produce: [{ ...line("B", "3"), lot: { expiresAtEpochMs: time3 } }],
     };
     const result = await inventory.stock.transform(command);
+    /** Freeze only the admission reads made by this original public transformation. */
+    const admissionKeys = resources.mock.calls.flatMap(([query]) => query.resourceKeys);
     expect(result.receipt.worldRevision).toBe(2);
     expect((await inventory.read.positions({ itemId: "item-a", lotIds: ["A"] }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("2", "piece"));
     expect((await inventory.read.positions({ itemId: "item-a", lotIds: ["B"] }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("3", "piece"));
     expect(storage.readSegmentedLotDefinition({ itemId: "item-a", lotId: "B" })?.definition.expiresAtEpochMs).toBe(time3);
     expect((await inventory.stock.transform(command)).replayed).toBe(true);
     expect(resources).toHaveBeenCalled();
+    expect([...new Set(admissionKeys)]).toEqual([
+      inventoryOutgoingGenealogyEventKey({ kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: "B" }),
+    ]);
     expect(resources.mock.calls.every(([query]) => query.resourceKeys.every((key) => key === inventoryOutgoingGenealogyEventKey({ kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: "B" })))).toBe(true);
     // Verify the published source edge after checking the admission queries for the proposed output.
     expect(await storage["segmentedOutgoingGenealogy"]({
@@ -121,6 +127,13 @@ describe("indexed ordinary transformations", () => {
     const repairReceipts = await repairInventoryDurableOperations({ storage });
     expect(repairReceipts.map(({ operationId }) => operationId)).toContain(command.operationId);
     expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
+    expect(await inventory.read.positions({ itemId: "item-a", lotIds: ["A"] })).toEqual([]);
+    /** Repair itself must publish the complete output leg before public replay is invoked. */
+    const repairedOutputs = await inventory.read.positions({ itemId: "item-a", lotIds: ["B"] });
+    expect(repairedOutputs.map((row) => [row.key, row.measurements.primary.quantity])).toEqual([
+      [{ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "store", lotId: "B" }, parseQuantity("1", "piece")],
+    ]);
+    expect(storage.readSegmentedLotDefinition({ itemId: "item-a", lotId: "B" })?.definition.expiresAtEpochMs).toBe(time3);
     const result = await createTestInventory(storage).stock.transform(command);
     expect(result).toMatchObject({ replayed: true, receipt: { worldRevision: 2 } });
     await expect(inventory.stock.transform({ operationId: "reverse-cycle", occurredAtEpochMs: time2, consume: [line("B")], produce: [line("A")] })).rejects.toThrow(/cycl/i);

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createInventoryOnce,
   defineInventoryCatalog,
@@ -12,7 +12,7 @@ import {
 } from "../src/index.js";
 import { inventoryCatalogSnapshot, normalizeInventoryCatalogAdmission } from "../src/catalog.js";
 import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
-import { time0 } from "./test-fixtures.js";
+import { canonicalForwardingStorage, time0 } from "./test-fixtures.js";
 
 /** Machine-audited trace for retained transformation reads and one-world planning. */
 export const FORMAL_IMPLEMENTATION_TRACE_IDS = [
@@ -187,6 +187,63 @@ describe("reusable physical transformation definitions", () => {
         )
       ).map((row) => row.transformationId)
     ).toEqual(["fill-syringe"]);
+  });
+
+  it("uses canonical transformation facts after a coherent unsupported selector decline", async () => {
+    const bottle = form("decline:bottle", "bottle");
+    const openedMl = form("decline:opened-ml", "mL");
+    const definition = transformation({
+      transformationId: "decline-open",
+      revisionId: "decline-open:v1",
+      input: line({ lineId: "bottle-in", itemRevisionId: bottle.revisionId, amount: "2", unit: "bottle" }),
+      output: line({ lineId: "ml-out", itemRevisionId: openedMl.revisionId, amount: "200", unit: "mL" }),
+    });
+    const catalog = defineInventoryCatalog({
+      itemRevisions: [bottle, openedMl],
+      activeItemRevisionIds: { "med-a": bottle.revisionId },
+      transformationRevisions: [definition],
+      activeTransformationRevisionIds: { "decline-open": definition.revisionId },
+    });
+    const backing = createInMemoryInventoryDurableStorage();
+    const writer = createInventoryOnce({ catalog, storage: backing });
+    await writer.placement.move({ operationId: "decline-place", occurredAtEpochMs: time0,
+      nodeId: "decline-bin", into: "decline-room" });
+    await writer.stock.receive({ operationId: "decline-receive", occurredAtEpochMs: time0,
+      to: { itemId: "med-a", placementNodeId: "decline-bin" }, itemRevisionId: bottle.revisionId,
+      amount: stockAmount("3", "bottle") });
+    const input = {
+      transformationRevisionId: definition.revisionId,
+      selectorsByInputLine: { "bottle-in": { itemId: "med-a", withinPlacementNodeIds: ["decline-room"] } },
+    };
+    const canonical = createInventoryOnce({ storage: canonicalForwardingStorage(backing) });
+    const expected = await canonical.transformations.plan(input);
+    expect(expected.applicable).toBe(true);
+    const segment = backing.readPositionSegment();
+    /** A real direct index explicitly declines the hierarchy dimension it cannot resolve. */
+    const query = vi.fn((selector: Parameters<typeof segment.queryPositions>[0]) =>
+      selector.withinPlacementNodeIds === undefined ? segment.queryPositions(selector) : undefined);
+    const world = vi.fn(backing.readWorld.bind(backing));
+    const storage = {
+      ...canonicalForwardingStorage(backing),
+      readWorld: world,
+      readSegmentedStockHead: backing.readSegmentedStockHead.bind(backing),
+      readInventoryCatalogRecords: backing.readInventoryCatalogRecords.bind(backing),
+      queryInventoryCatalogRecords: backing.queryInventoryCatalogRecords.bind(backing),
+      readPositionSegment: () => ({ ...segment, queryPositions: query }),
+    };
+    const reader = createInventoryOnce({ storage });
+    expect(await reader.transformations.plan(input)).toEqual(expected);
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(world).toHaveBeenCalledTimes(1);
+
+    world.mockClear();
+    world.mockRejectedValue(new Error("An empty supported transformation selection requested the whole world."));
+    const emptyInput = { ...input,
+      selectorsByInputLine: { "bottle-in": { itemId: "med-a", placementNodeIds: ["empty-room"] } } };
+    const empty = await reader.transformations.plan(emptyInput);
+    expect(empty).toEqual(await canonical.transformations.plan(emptyInput));
+    expect(empty.applicable).toBe(false);
+    expect(world).not.toHaveBeenCalled();
   });
 
   it("previews exact source quantity from one coherent world without writing", async () => {

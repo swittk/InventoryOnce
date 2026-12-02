@@ -11,7 +11,7 @@ import {
   type InventoryEventQueryStorageCapability,
 } from "./storage.js";
 import { inventoryEventWhereaboutsItemMembership, inventoryEventWhereaboutsLastPlacementMembership, inventoryEventWhereaboutsMembership } from "./whereabouts-membership.js";
-import { inventoryWhereaboutsLifecycles, type InventoryWhereaboutsReadState, type InventoryWhereaboutsPositionReadState } from "./whereabouts.js";
+import type { InventoryWhereaboutsReadState, InventoryWhereaboutsPositionReadState } from "./whereabouts.js";
 
 /** Selected cohort acquisition for the existing current/history semantic owners. */
 export interface ReadInventoryScopedWhereaboutsInput<Result> {
@@ -114,17 +114,9 @@ export async function readInventoryScopedWhereabouts<Result>(
     }
     const events = await readScopedWhereaboutsEvents(storage, resourceKeys, head.recordSequence);
     if (events === undefined) continue;
-    const state = buildIndexedWhereaboutsReadState(events, selectedCohorts);
-    const firstPass = inventoryWhereaboutsLifecycles(state, selectedCohorts);
-    /** Pair each reduced cohort with its actual items for complete current-position hydration. */
+    /** Collect exact item/cohort membership while indexing retained events, before the single final lifecycle reduction. */
     const cohortsByItemId = new Map<string, Set<string>>();
-    for (const lifecycle of firstPass) {
-      for (const itemId of lifecycle.itemIds) {
-        let cohorts = cohortsByItemId.get(itemId);
-        if (cohorts === undefined) cohortsByItemId.set(itemId, cohorts = new Set());
-        cohorts.add(lifecycle.whereaboutsId);
-      }
-    }
+    const state = buildIndexedWhereaboutsReadState(events, selectedCohorts, cohortsByItemId);
     const positions = unsupportedSelector ? undefined : await readScopedWhereaboutsPositions(segment, cohortsByItemId, selectedCohorts);
     const afterRevision = await segment.revision();
     const latestRevision = await (await storage.readPositionSegment()).revision();
@@ -179,7 +171,9 @@ async function readScopedWhereaboutsEvents(
 /** Preserve the existing exact-cohort history indexes without fabricating unrelated projection state. */
 function buildIndexedWhereaboutsReadState(
   orderedEvents: readonly InventoryCommittedEvent[],
-  whereaboutsIds: ReadonlySet<string>
+  whereaboutsIds: ReadonlySet<string>,
+  /** Hydration pairs include inherited correction-root membership from the same retained events. */
+  cohortsByItemId: Map<string, Set<string>>,
 ): InventoryWhereaboutsReadState {
   const events = createInventorySparseRecord<InventoryCommittedEvent>();
   const eventIdsBySequence = createInventorySparseRecord<string>();
@@ -196,6 +190,14 @@ function buildIndexedWhereaboutsReadState(
       const sequences = sequencesByCohort.get(whereaboutsId);
       if (sequences === undefined) sequencesByCohort.set(whereaboutsId, [event.recordSequence]);
       else sequences.push(event.recordSequence);
+    }
+    for (const [whereaboutsId, itemIds] of inventoryEventWhereaboutsItemMembership(event, root)) {
+      if (!whereaboutsIds.has(whereaboutsId)) continue;
+      for (const itemId of itemIds) {
+        let cohorts = cohortsByItemId.get(itemId);
+        if (cohorts === undefined) cohortsByItemId.set(itemId, cohorts = new Set());
+        cohorts.add(whereaboutsId);
+      }
     }
   }
   for (const [id, sequences] of sequencesByCohort) setInventorySparseRecordValue(eventSequencesByWhereaboutsId, id, sequences);

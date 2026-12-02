@@ -458,7 +458,7 @@ function normalizeQualifiedDimensionSelectors(
   return normalized;
 }
 
-/** Match one direct placement node against one or more ancestor roots. */
+/** Match a placed row against ancestor roots, requiring current topology; an unplaced row never matches. */
 function placementSubtreeMatches(
   placementNodeId: string | undefined,
   ancestorNodeIds: readonly string[],
@@ -669,7 +669,7 @@ function placementSelectorIsSubset(
   return true;
 }
 
-/** Conservatively test ancestry, allowing exact-root equality without a topology snapshot. */
+/** Prove selector containment by exact-root equality or captured ancestry; without topology only equality is provable. */
 function nodeIsWithinAnyRoot(
   nodeId: string,
   roots: readonly string[],

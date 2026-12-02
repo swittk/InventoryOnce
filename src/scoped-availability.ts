@@ -1,4 +1,5 @@
-import { prepareInventoryCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
+import { prepareInventoryCatalogLookup, prepareInventoryExtensibleCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
+import { inventoryStorageSupportsSegmentedPositions } from "./segmented-state.js";
 import { inventoryCatalogBootstrapIsAvailable, inventoryCatalogKeysForSelector } from "./scoped-catalog-context.js";
 import { InventoryCatalogRecordKind, InventoryCatalogQueryIndex, InventoryCatalogRevisionConflictError, type InventoryCatalogKey, type QueryInventoryCatalogRecordsInput } from "./keyed-catalog-contract.js";
 import { inventoryAvailabilityRevisionIds, summarizeInventoryPhysicalAvailability } from "./availability.js";
@@ -124,7 +125,8 @@ export async function readInventoryScopedAvailability(
 ): Promise<InventoryOnceScopedReadResult> {
   const { storage, catalog: configuredCatalog, clock, atEpochMs: requestedAt } = input;
   const selector = normalizeInventoryStockSelector(input.selector);
-  if (inventoryStorageSupportsSegmentedStockPlanning(storage)) {
+  if (inventoryStorageSupportsSegmentedStockPlanning(storage) &&
+      (selector.itemRevisionIds !== undefined || inventoryStorageSupportsSegmentedPositions(storage))) {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const head = await storage.readSegmentedStockHead();
       const atEpochMs = requestedAt ?? clock.nowEpochMs();
@@ -138,9 +140,11 @@ export async function readInventoryScopedAvailability(
         if (inventoryCatalogBootstrapIsAvailable(head.catalogRoot, head.recordSequence) && configuredCatalog !== undefined) {
           catalog = configuredCatalog;
         } else {
-          catalog = await prepareInventoryCatalogLookup({ reader: storage, catalogRoot: head.catalogRoot, keys, indexes });
-          for (const item of catalog.itemRevisionsForItem(selector.itemId)) indexes.push({ index: InventoryCatalogQueryIndex.PackagingByItemRevision, id: item.revisionId });
-          catalog = await prepareInventoryCatalogLookup({ reader: storage, catalogRoot: head.catalogRoot, keys, indexes });
+          /** Retain this root's item bucket and exact dependencies while adding package buckets. */
+          const prepared = await prepareInventoryExtensibleCatalogLookup({ reader: storage, catalogRoot: head.catalogRoot, keys, indexes });
+          catalog = await prepared.catalogForIndexes(prepared.catalog.itemRevisionsForItem(selector.itemId).map(
+            /** Complete each retained revision's package bucket without repeating the item bucket. */
+            (item) => ({ index: InventoryCatalogQueryIndex.PackagingByItemRevision, id: item.revisionId })));
         }
         const selectedPositions = selector.itemRevisionIds === undefined
           ? await (await storage.readPositionSegment()).queryPositions(selector) : [];

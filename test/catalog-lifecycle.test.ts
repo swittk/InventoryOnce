@@ -10,10 +10,17 @@ import {
   inventoryMeasurement,
   inventoryMeasurementVector,
   parseQuantity,
+  type EnsureInventoryScalarCatalogRevisionResult,
   type InventoryCompositionDefinitionRevision,
   type InventoryScalarCatalogDeclaration,
 } from "../src/index.js";
-import { createInMemoryInventoryDurableStorage, InventoryCatalogQueryIndex, InventoryDurableOperationState } from "../src/storage-api.js";
+import {
+  createInMemoryInventoryDurableStorage,
+  InventoryCatalogQueryIndex,
+  InventoryDurableOperationState,
+  type InventoryDurableStorage,
+  type InventorySegmentedStockHead,
+} from "../src/storage-api.js";
 import { canonicalForwardingStorage, time0, time1, time2 } from "./test-fixtures.js";
 
 /** Build deterministic item/package revisions from one scalar catalogue declaration. */
@@ -45,6 +52,74 @@ function defineRevision(declaration: InventoryScalarCatalogDeclaration): {
         contains: level.primaryQuantity,
       })
     ),
+  };
+}
+
+/** One real publisher and operation identity held while its peer crosses the same durable fence. */
+interface ScalarCatalogPublicationGateInput {
+  /** Publication surface used by the held scalar command. */
+  readonly storage: InventoryDurableStorage;
+  /** Real adapter that commits the native path and exposes the peer's published head. */
+  readonly backing: ReturnType<typeof createInMemoryInventoryDurableStorage>;
+  /** Select canonical Begin instead of the native catalogue commit boundary. */
+  readonly canonical: boolean;
+  /** Hold only the first attempt belonging to this operation. */
+  readonly operationId: string;
+}
+
+/** Install one publication gate and leave the real peer command and its assertions with the caller. */
+function holdScalarCatalogPublication({
+  storage, backing, canonical, operationId,
+}: ScalarCatalogPublicationGateInput) {
+  /** Always release the held operation after peer work or an earlier failure. */
+  let release = (): void => {};
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  /** The peer starts only after the held operation reaches the actual publication boundary. */
+  let entered = (): void => {};
+  const atPublication = new Promise<void>((resolve) => { entered = resolve; });
+  /** Shared publication retries and the peer remain real, unblocked adapter calls. */
+  let held = false;
+  /** Restore the intercepted method once the one-shot gate has completed. */
+  let restore = (): void => {};
+  if (canonical) {
+    const begin = storage.begin.bind(storage);
+    const intercept = vi.spyOn(storage, "begin").mockImplementation(async (input) => {
+      if (input.operationId === operationId && !held) {
+        held = true; entered(); await gate;
+      }
+      return begin(input);
+    });
+    restore = () => { intercept.mockRestore(); };
+  } else {
+    const commit = backing.commitSegmentedCatalogOperation.bind(backing);
+    const intercept = vi.spyOn(backing, "commitSegmentedCatalogOperation").mockImplementation(async (input) => {
+      if (input.operationId === operationId && !held) {
+        held = true; entered(); await gate;
+      }
+      return commit(input);
+    });
+    restore = () => { intercept.mockRestore(); };
+  }
+
+  /** Observe early settlement and capture the peer's head before releasing the held publisher. */
+  return async (
+    pending: Promise<EnsureInventoryScalarCatalogRevisionResult>,
+    publishPeer: () => Promise<void>,
+  ): Promise<InventorySegmentedStockHead> => {
+    try {
+      await Promise.race([
+        atPublication,
+        pending.then(
+          /** Early success did not exercise the intended publication race; rejection also reaches this race. */
+          () => { throw new Error("Scalar catalogue publication settled before its publication fence."); },
+        ),
+      ]);
+      await publishPeer();
+      return backing.readSegmentedStockHead();
+    } finally {
+      release();
+      restore();
+    }
   };
 }
 
@@ -473,48 +548,22 @@ it.each([false, true])("fences an implicit first-revision activation after a com
   const readWorld = canonical ? undefined : vi.spyOn(backing, "readWorld").mockImplementation(() => {
     throw new Error("Scalar catalogue race read the complete world.");
   });
-  /** Release the losing declaration after the peer wins the durable compare-and-swap. */
-  let release = (): void => {};
-  const gate = new Promise<void>((resolve) => { release = resolve; });
-  /** Signal that the losing operation reached the publication fence before starting its peer. */
-  let entered = (): void => {};
-  const atPublication = new Promise<void>((resolve) => { entered = resolve; });
-  /** Only the stale first attempt waits; the peer publication proceeds normally. */
-  let held = false;
-  if (canonical) {
-    const begin = storage.begin.bind(storage);
-    vi.spyOn(storage, "begin").mockImplementation(async (input) => {
-      if (input.operationId === "scalar-race-loser" && !held) {
-        held = true; entered(); await gate;
-      }
-      return begin(input);
-    });
-  } else {
-    const commit = backing.commitSegmentedCatalogOperation.bind(backing);
-    vi.spyOn(backing, "commitSegmentedCatalogOperation").mockImplementation(async (input) => {
-      if (input.operationId === "scalar-race-loser" && !held) {
-        held = true; entered(); await gate;
-      }
-      return commit(input);
-    });
-  }
+  const publishAfterPeer = holdScalarCatalogPublication({
+    storage, backing, canonical, operationId: "scalar-race-loser",
+  });
   const command = {
     storage, itemId: "scalar-race", requestedUnit: "box", allowCreate: true,
     seed: { primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "20" }] },
     operationId: "scalar-race-loser", occurredAtEpochMs: time1, defineRevision,
   };
   const pending = ensureInventoryScalarCatalogRevision(command);
-  try {
-    await Promise.race([
-      atPublication,
-      pending.then(() => { throw new Error("Scalar publication settled before reaching its compare-and-swap."); }),
-    ]);
+  await publishAfterPeer(pending, async () => {
     const peer = await ensureInventoryScalarCatalogRevision({
       ...command, operationId: "scalar-race-peer", occurredAtEpochMs: time0,
       seed: { primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "10" }] },
     });
     expect(peer.itemRevisionId).toBe("scalar-race:piece:box-10");
-  } finally { release(); }
+  });
   await expect(pending).rejects.toThrow("already has an active definition revision");
   const peerHead = backing.readSegmentedStockHead();
   expect(peerHead.worldRevision).toBe(1);
@@ -547,48 +596,22 @@ it.each([false, true])("fences a partial explicit first activation and inherits 
   const readWorld = canonical ? undefined : vi.spyOn(backing, "readWorld").mockImplementation(() => {
     throw new Error("Partial scalar activation read the complete world.");
   });
-  /** Release the stale declaration only after the real peer publication completes. */
-  let release = (): void => {};
-  const gate = new Promise<void>((resolve) => { release = resolve; });
-  /** Observe entry into the first publication attempt while also observing early settlement. */
-  let entered = (): void => {};
-  const atPublication = new Promise<void>((resolve) => { entered = resolve; });
-  /** Only the initial partial declaration waits; shared publication retries remain real. */
-  let held = false;
-  if (canonical) {
-    const begin = storage.begin.bind(storage);
-    vi.spyOn(storage, "begin").mockImplementation(async (input) => {
-      if (input.operationId === "scalar-partial-loser" && !held) {
-        held = true; entered(); await gate;
-      }
-      return begin(input);
-    });
-  } else {
-    const commit = backing.commitSegmentedCatalogOperation.bind(backing);
-    vi.spyOn(backing, "commitSegmentedCatalogOperation").mockImplementation(async (input) => {
-      if (input.operationId === "scalar-partial-loser" && !held) {
-        held = true; entered(); await gate;
-      }
-      return commit(input);
-    });
-  }
+  const publishAfterPeer = holdScalarCatalogPublication({
+    storage, backing, canonical, operationId: "scalar-partial-loser",
+  });
   const command = {
     storage, itemId: "scalar-partial", requestedUnit: "piece", allowCreate: true, activateRevision: true,
     seed: { primaryUnit: "piece" },
     operationId: "scalar-partial-loser", occurredAtEpochMs: time1, defineRevision,
   };
   const pending = ensureInventoryScalarCatalogRevision(command);
-  try {
-    await Promise.race([
-      atPublication,
-      pending.then(() => { throw new Error("Partial scalar activation settled before its publication fence."); }),
-    ]);
+  await publishAfterPeer(pending, async () => {
     const peer = await ensureInventoryScalarCatalogRevision({
       ...command, operationId: "scalar-partial-peer", occurredAtEpochMs: time0,
       seed: { primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "10" }] },
     });
     expect(peer.itemRevisionId).toBe("scalar-partial:piece:box-10");
-  } finally { release(); }
+  });
   await expect(pending).rejects.toThrow("already has an active definition revision");
   const peerHead = backing.readSegmentedStockHead();
   expect(peerHead.worldRevision).toBe(1);
@@ -626,44 +649,21 @@ it.each([false, true])("publishes a partial explicit first activation while the 
 it.each([false, true])("allows an explicit first-revision activation to rebase after a competing publication (canonical=%s)", async (canonical) => {
   const backing = createInMemoryInventoryDurableStorage();
   const storage = canonical ? canonicalForwardingStorage(backing) : backing;
-  /** Release the first authored activation after the peer crosses its publication fence. */
-  let release = (): void => {};
-  const gate = new Promise<void>((resolve) => { release = resolve; });
-  /** Signal that the losing operation reached the publication fence before starting its peer. */
-  let entered = (): void => {};
-  const atPublication = new Promise<void>((resolve) => { entered = resolve; });
-  /** Hold only the first authored attempt; its peer and later retry proceed normally. */
-  let held = false;
-  if (canonical) {
-    const begin = storage.begin.bind(storage);
-    vi.spyOn(storage, "begin").mockImplementation(async (input) => {
-      if (input.operationId === "scalar-explicit" && !held) {
-        held = true; entered(); await gate;
-      }
-      return begin(input);
-    });
-  } else {
-    const commit = backing.commitSegmentedCatalogOperation.bind(backing);
-    vi.spyOn(backing, "commitSegmentedCatalogOperation").mockImplementation(async (input) => {
-      if (input.operationId === "scalar-explicit" && !held) {
-        held = true; entered(); await gate;
-      }
-      return commit(input);
-    });
-  }
+  const publishAfterPeer = holdScalarCatalogPublication({
+    storage, backing, canonical, operationId: "scalar-explicit",
+  });
   const command = {
     storage, itemId: "scalar-explicit", requestedUnit: "box", allowCreate: true, activateRevision: true,
     seed: { primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "20" }] },
     operationId: "scalar-explicit", occurredAtEpochMs: time1, defineRevision,
   };
   const pending = ensureInventoryScalarCatalogRevision(command);
-  try {
-    await Promise.race([atPublication, pending.then(() => { throw new Error("Explicit activation settled before its compare-and-swap."); })]);
+  await publishAfterPeer(pending, async () => {
     await ensureInventoryScalarCatalogRevision({
       ...command, activateRevision: false, operationId: "scalar-explicit-peer", occurredAtEpochMs: time0,
       seed: { primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "10" }] },
     });
-  } finally { release(); }
+  });
   const activated = await pending;
   expect(activated).toMatchObject({ itemRevisionId: "scalar-explicit:piece:box-20", published: true, replayed: false });
   expect(activated.catalog.activeItem(command.itemId).revisionId).toBe(activated.itemRevisionId);
@@ -703,33 +703,9 @@ it.each([
   const readWorld = canonical ? undefined : vi.spyOn(backing, "readWorld").mockImplementation(() => {
     throw new Error("Scalar inherited-field publication read the complete world.");
   });
-  /** Keep the losing declaration frozen while the peer changes the active revision. */
-  let release = (): void => {};
-  const gate = new Promise<void>((resolve) => { release = resolve; });
-  /** Start the peer only after the loser's first publication attempt reaches the real fence. */
-  let entered = (): void => {};
-  const atPublication = new Promise<void>((resolve) => { entered = resolve; });
-  /** Later retries and the competing publisher must reach the actual adapter immediately. */
-  let held = false;
-  if (scenario !== "unchanged") {
-    if (canonical) {
-      const begin = storage.begin.bind(storage);
-      vi.spyOn(storage, "begin").mockImplementation(async (input) => {
-        if (input.operationId === "scalar-inherited-loser" && !held) {
-          held = true; entered(); await gate;
-        }
-        return begin(input);
-      });
-    } else {
-      const commit = backing.commitSegmentedCatalogOperation.bind(backing);
-      vi.spyOn(backing, "commitSegmentedCatalogOperation").mockImplementation(async (input) => {
-        if (input.operationId === "scalar-inherited-loser" && !held) {
-          held = true; entered(); await gate;
-        }
-        return commit(input);
-      });
-    }
-  }
+  const publishAfterPeer = scenario === "unchanged" ? undefined : holdScalarCatalogPublication({
+    storage, backing, canonical, operationId: "scalar-inherited-loser",
+  });
   /** Only the complete declaration asserts piece independently of the captured active definition. */
   const seed = scenario === "explicit-race"
     ? { primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "20" }] }
@@ -739,24 +715,16 @@ it.each([
     operationId: "scalar-inherited-loser", occurredAtEpochMs: time2, defineRevision,
   });
   try {
-    if (scenario !== "unchanged") {
-      try {
-        await Promise.race([
-          atPublication,
-          pending.then(
-            /** Early settlement did not exercise the intended publication race. */
-            () => { throw new Error("Scalar declaration settled before reaching its publication fence."); },
-          ),
-        ]);
+    const beforeOutcome = publishAfterPeer === undefined
+      ? backing.readSegmentedStockHead()
+      : await publishAfterPeer(pending, async () => {
         const peer = await ensureInventoryScalarCatalogRevision({
           storage, itemId, requestedUnit: "box", allowCreate: true, activateRevision: true,
           seed: { primaryUnit: "kg", packageLevels: [{ unit: "box", primaryQuantity: "30" }] },
           operationId: "scalar-inherited-peer", occurredAtEpochMs: time1, defineRevision,
         });
         expect(peer.itemRevisionId).toBe("scalar-inherited:kg:box-30");
-      } finally { release(); }
-    }
-    const beforeOutcome = backing.readSegmentedStockHead();
+      });
     if (scenario === "inherited-race") {
       await expect(pending).rejects.toThrow("active definition revision changed");
       expect(backing.readSegmentedStockHead()).toEqual(beforeOutcome);
@@ -779,7 +747,6 @@ it.each([
     }
     expect(readWorld?.mock.calls ?? []).toHaveLength(0);
   } finally {
-    release();
     readWorld?.mockRestore();
   }
 });

@@ -113,6 +113,9 @@ describe("indexed clinical publication parity", () => {
     const command = { operationId: "normalized-individualize", occurredAtEpochMs: time1, from: loosePosition("store"), amount,
       serialId: "SERIAL", asPlacementNode: {} };
     const first = await inventory.stock.individualize(command);
+    expect(await inventory.read.placementNode("SERIAL")).toMatchObject({
+      definition: { nodeId: "SERIAL", embodiedBy: { itemId: "item-a", serialId: "SERIAL" } },
+    });
     const head = storage.readSegmentedStockHead();
     expect(await inventory.stock.individualize({ ...command, asPlacementNode: { nodeId: "SERIAL" } })).toEqual({ ...first, replayed: true });
     await expect(inventory.stock.individualize({ ...command, asPlacementNode: { nodeId: "OTHER" } })).rejects.toThrow("changed intent");

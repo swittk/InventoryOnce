@@ -128,8 +128,10 @@ export interface InventorySegmentedStockEventCommitCapability {
    * A changed world head makes the facade replan.
    * When the corresponding segmented planning reads are exposed, ordinary stock,
    * placement metadata, reservation consumption and transfer lifecycle events must
-   * commit through this capability; a decline at an unchanged head is a contract error.
-   * Only explicitly historical or global operations may require canonical coordination.
+   * commit through this capability; an ordinary noninstrumented decline at an unchanged head is a contract error.
+   * Explicitly historical or global operations may require canonical coordination.
+   * The reference adapter's configured fault-injection mode also routes nonstaged events through
+   * canonical repair coordination; those instrumented runs do not establish native-path coverage.
    */
   commitSegmentedStockEvent(
     input: CommitInventorySegmentedStockEventInput

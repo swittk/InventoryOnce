@@ -1372,11 +1372,14 @@ it("keeps a canonical subtree binding on its already selected signed pool", asyn
   /** Observe the real internal lazy rows, without changing the immutable caller world or command. */
   const originalReader = stockScope.inventoryStockPoolRowReader;
   let capturedRows = 0;
+  /** Record actual direct stock placements so equal work counts cannot conceal an outside-row substitution. */
+  const capturedPlacementNodeIds: Array<string | undefined> = [];
   const factory = vi.spyOn(stockScope, "inventoryStockPoolRowReader").mockImplementation((...args) => {
     const readRow = originalReader(...args);
     return (...rowArgs) => {
       const row = readRow(...rowArgs);
       capturedRows += 1;
+      capturedPlacementNodeIds.push(rowArgs[0].key.placementNodeId);
       vi.spyOn(row, "ancestry", "get").mockImplementation(() => {
         throw new Error("Canonical binding expanded an already selected ancestry.");
       });
@@ -1389,6 +1392,9 @@ it("keeps a canonical subtree binding on its already selected signed pool", asyn
       amount: stockAmount("1", "piece"), method: InventoryAllocationMethod.Fifo,
       atEpochMs: time1, reservationAtEpochMs: time2, reservationId: "canonical-binding" });
     expect(capturedRows).toBe(8);
+    expect(capturedPlacementNodeIds.sort()).toEqual(
+      Array.from({ length: 8 }, (_, index) => "binding-chain-" + index),
+    );
     expect(plan.lines.map((line) => line.allocatedPrimary)).toEqual([parseQuantity("1", "piece")]);
     expect(plan.shortfall).toEqual(parseQuantity("0", "piece"));
   } finally {

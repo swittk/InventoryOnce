@@ -168,9 +168,11 @@ export async function readInventoryScopedFungibilityContext(input: ReadInventory
     const nodeId = pending.pop()!;
     if (cargoNodes.has(nodeId)) continue;
     cargoNodes.add(nodeId);
-    await capturePath(nodeId);
+    // Empty descendants need metadata and direct edges; only actual stock and claims need full ancestry paths.
+    await captureNode(nodeId);
     const childIds = await placement.childNodeIds(nodeId);
     children.set(nodeId, childIds);
+    for (const childId of childIds) parents.set(childId, nodeId);
     for (const position of await positions.positionsByPlacement(nodeId)) cargoPositions.set(inventoryStockPositionIdentity(position.key), position);
     // Depletion only tests direct emptiness; a carrier transfer can change every descendant's claim scope and expiry.
     if (destination !== undefined) for (let index = childIds.length - 1; index >= 0; index -= 1) pending.push(childIds[index]!);
