@@ -67,6 +67,63 @@ import {
   time3,
 } from "./test-fixtures.js";
 
+/** Choose the current publication route for the shared retained-deficit fixture. */
+interface CreatePolicyDeficitReplayFixtureInput {
+  /** Exercise canonical forwarding when true, or native segmented storage otherwise. */
+  readonly canonical: boolean;
+}
+
+/** Seed one exact three-piece witness for the shared five-piece deficit request. */
+async function createPolicyDeficitReplayFixture({ canonical }: CreatePolicyDeficitReplayFixtureInput) {
+  /** The reference adapter retains genuine producer-authored deficit evidence. */
+  const storage = createInMemoryInventoryDurableStorage();
+  /** Record policy admits the actual two-piece shortage on either storage route. */
+  const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage,
+    undefined, undefined, InventoryDeficitPolicy.Record);
+  /** Reuse the positive source as the exact settlement identity. */
+  const source = loosePosition("policy-store");
+  await inventory.stock.receive({
+    /** Seed a real positive witness before admitting debt. */
+    operationId: "policy-replay-deficit-seed",
+    /** Stock arrives before the shortage-producing issue. */
+    occurredAtEpochMs: time0,
+    /** Witness and deficit share this exact source. */
+    to: source,
+    /** Three witnessed pieces leave a two-piece shortfall. */
+    amount: stockAmount("3", "piece"),
+  });
+  /** The full original request is replayed without editing durable evidence. */
+  const command = {
+    /** Stable operation identity names the committed shortage. */
+    operationId: "policy-replay-deficit",
+    /** Original physical occurrence remains fixed. */
+    occurredAtEpochMs: time1,
+    /** Match the one real source pool. */
+    selector: {
+      /** Read this exact item. */
+      itemId: "item-a",
+      /** Scope witnesses to the settlement placement. */
+      placementNodeIds: ["policy-store"],
+    },
+    /** Five requested pieces exceed the genuine three-piece witness. */
+    amount: stockAmount("5", "piece"),
+    /** Stable FIFO semantics participate in retry intent. */
+    method: InventoryAllocationMethod.Fifo,
+    /** Attribute the genuine shortage to the exact witnessed source. */
+    deficitPosition: source,
+  };
+  return {
+    /** Reference adapter retains the real publication and replay evidence. */
+    storage,
+    /** Public stock API authors both the original request and its retries. */
+    inventory,
+    /** Exact witnessed source also owns the recorded two-piece shortage. */
+    source,
+    /** The unchanged five-piece request participates in stable retry intent. */
+    command,
+  };
+}
+
 describe("quantity storage bounds", () => {
   it("rejects oversized significant digit text while preserving leading zeros", () => {
     expect(parseQuantity("0000000000000000000000001", "piece")).toMatchObject({
@@ -2016,43 +2073,11 @@ describe("policy issue replay catalogue authority", () => {
     "keeps exact catalogue-backed deficit decoding on a completed issue (canonical=%s)",
     /** A real recorded shortage is the opposition to bypassing every replay catalogue read. */
     async (canonical) => {
-      /** The reference adapter retains genuine producer-authored deficit evidence. */
-      const storage = createInMemoryInventoryDurableStorage();
-      /** Record policy admits the actual two-piece shortage on either storage route. */
-      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage,
-        undefined, undefined, InventoryDeficitPolicy.Record);
-      /** Reuse the positive source as the exact settlement identity. */
-      const source = loosePosition("policy-store");
-      await inventory.stock.receive({
-        /** Seed a real positive witness before admitting debt. */
-        operationId: "policy-replay-deficit-seed",
-        /** Stock arrives before the shortage-producing issue. */
-        occurredAtEpochMs: time0,
-        /** Witness and deficit share this exact source. */
-        to: source,
-        /** Three witnessed pieces leave a two-piece shortfall. */
-        amount: stockAmount("3", "piece"),
+      /** Both replay controls share the same genuine witness and shortage request. */
+      const { storage, inventory, source, command } = await createPolicyDeficitReplayFixture({
+        /** Preserve this case's native or canonical publication route. */
+        canonical,
       });
-      /** The full original request is replayed without editing durable evidence. */
-      const command = {
-        /** Stable operation identity names the committed shortage. */
-        operationId: "policy-replay-deficit",
-        /** Original physical occurrence remains fixed. */
-        occurredAtEpochMs: time1,
-        /** Match the one real source pool. */
-        selector: {
-          /** Read this exact item. */
-          itemId: "item-a",
-          /** Scope witnesses to the settlement placement. */
-          placementNodeIds: ["policy-store"],
-        },
-        /** Five requested pieces exceed the genuine three-piece witness. */
-        amount: stockAmount("5", "piece"),
-        /** Stable FIFO semantics participate in retry intent. */
-        method: InventoryAllocationMethod.Fifo,
-        /** Attribute the genuine shortage to the exact witnessed source. */
-        deficitPosition: source,
-      };
       /** The public producer encodes the exact deficit before any read is faulted. */
       const first = await inventory.stock.issueByPolicy(command);
       expect(first.event.metadata?.inventoryOncePolicyDeficit).toBeDefined();
@@ -2129,43 +2154,11 @@ describe("retained policy catalogue-root reads", () => {
   for (const canonical of [false, true]) {
     for (const batch of [false, true]) {
       it(`decodes retained policy results across stock-only publications (canonical=${canonical}, batch=${batch})`, async () => {
-      /** The reference adapter retains genuine producer-authored deficit evidence. */
-      const storage = createInMemoryInventoryDurableStorage();
-      /** Record policy admits the actual two-piece shortage on either storage route. */
-      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage,
-        undefined, undefined, InventoryDeficitPolicy.Record);
-      /** Reuse the positive source as the exact settlement identity. */
-      const source = loosePosition("policy-store");
-      await inventory.stock.receive({
-        /** Seed a real positive witness before admitting debt. */
-        operationId: "policy-replay-deficit-seed",
-        /** Stock arrives before the shortage-producing issue. */
-        occurredAtEpochMs: time0,
-        /** Witness and deficit share this exact source. */
-        to: source,
-        /** Three witnessed pieces leave a two-piece shortfall. */
-        amount: stockAmount("3", "piece"),
-      });
-      /** The full original request is replayed without editing durable evidence. */
-      const command = {
-        /** Stable operation identity names the committed shortage. */
-        operationId: "policy-replay-deficit",
-        /** Original physical occurrence remains fixed. */
-        occurredAtEpochMs: time1,
-        /** Match the one real source pool. */
-        selector: {
-          /** Read this exact item. */
-          itemId: "item-a",
-          /** Scope witnesses to the settlement placement. */
-          placementNodeIds: ["policy-store"],
-        },
-        /** Five requested pieces exceed the genuine three-piece witness. */
-        amount: stockAmount("5", "piece"),
-        /** Stable FIFO semantics participate in retry intent. */
-        method: InventoryAllocationMethod.Fifo,
-        /** Attribute the genuine shortage to the exact witnessed source. */
-        deficitPosition: source,
-      };
+        /** Both replay controls share the same genuine witness and shortage request. */
+        const { storage, inventory, source, command } = await createPolicyDeficitReplayFixture({
+          /** Preserve this case's native or canonical publication route. */
+          canonical,
+        });
 
         /** Both public policy APIs retain the same authored request. */
         const { operationId, occurredAtEpochMs, ...request } = command;

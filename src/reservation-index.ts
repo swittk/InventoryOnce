@@ -555,6 +555,7 @@ function refreshReservationInterval(node: InventoryReservationIntervalNode): voi
 
 /** Rotate one right-heavy posting subtree while retaining exact interval membership. */
 function rotateReservationIntervalLeft(node: InventoryReservationIntervalNode): InventoryReservationIntervalNode {
+  /** The caller's right-heavy balance test proves that this rotation has a right child. */
   const root = node.right!;
   if (root.left === undefined) delete node.right;
   else node.right = root.left;
@@ -566,6 +567,7 @@ function rotateReservationIntervalLeft(node: InventoryReservationIntervalNode): 
 
 /** Rotate one left-heavy posting subtree while retaining exact interval membership. */
 function rotateReservationIntervalRight(node: InventoryReservationIntervalNode): InventoryReservationIntervalNode {
+  /** The caller's left-heavy balance test proves that this rotation has a left child. */
   const root = node.left!;
   if (root.right === undefined) delete node.left;
   else node.left = root.right;
@@ -585,11 +587,13 @@ function setReservationInterval(node: InventoryReservationIntervalNode | undefin
   refreshReservationInterval(node);
   const balance = (node.left?.height ?? 0) - (node.right?.height ?? 0);
   if (balance > 1) {
+    /** A height excess above one requires a present left subtree. */
     const left = node.left!;
     if ((left.right?.height ?? 0) > (left.left?.height ?? 0)) node.left = rotateReservationIntervalLeft(left);
     return rotateReservationIntervalRight(node);
   }
   if (balance < -1) {
+    /** A height excess below minus one requires a present right subtree. */
     const right = node.right!;
     if ((right.left?.height ?? 0) > (right.right?.height ?? 0)) node.right = rotateReservationIntervalRight(right);
     return rotateReservationIntervalLeft(node);

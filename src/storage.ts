@@ -573,6 +573,34 @@ interface InventorySegmentedEventCatalogInput {
   readonly initialCatalog?: InventoryCatalogSnapshot;
 }
 
+/** Shared identity and publication fences for native operations that may omit an event. */
+interface InventorySegmentedEventlessAdmissionInput {
+  /** Durable identity shared by the operation row and committed journal facts. */
+  readonly operationId: string;
+  /** Frozen authored intent compared before any publication fence. */
+  readonly intentFingerprint: string;
+  /** Optional fact distinguishes an eventless operation from a journal publication. */
+  readonly event?: InventoryEventDraft;
+  /** Position revision observed by the caller before planning. */
+  readonly expectedWorldRevision: number;
+  /** Last committed journal sequence observed by the caller before planning. */
+  readonly expectedRecordSequence: number;
+  /** Published catalogue commitment accepted by this operation's planner. */
+  readonly catalogRoot: string;
+}
+
+/** Exact stock trial and publication revisions for one admitted native event. */
+interface PlanInventorySegmentedStockEventInput {
+  /** Committed fact whose stock effects and derived topology are validated together. */
+  readonly event: InventoryCommittedEvent;
+  /** Published position revision from which the trial starts. */
+  readonly baseRevision: number;
+  /** Revision published when the complete durable operation finishes. */
+  readonly nextRevision: number;
+  /** Accepted policy for an exact negative balance produced by the event. */
+  readonly deficitPolicy: InventoryDeficitPolicy;
+}
+
 /** Private reference-adapter row with physically staged but unpublished values. */
 interface StoredInventoryOperation {
   /** Public durable row fields. */
@@ -1010,25 +1038,52 @@ export class InMemoryInventoryDurableStorage
     return { receipt, ...(event === undefined ? {} : { event }), published: event !== undefined, replayed: !begun };
   }
 
-  /** Retain a catalogue declaration before any event, receipt or head becomes visible. */
-  private async beginSegmentedCatalogOperation(input: CommitInventorySegmentedCatalogOperationInput): Promise<boolean | undefined> {
-    await this.fire(InventoryStorageWriteStage.Begin, "before", input.operationId);
+  /** Check shared native identity and fences without changing route-specific catalogue preparation. */
+  private checkSegmentedEventlessAdmission(input: InventorySegmentedEventlessAdmissionInput): boolean | undefined {
+    /** A retained durable row owns replay before the current publication head matters. */
     const stored = this.operations.get(input.operationId)?.value;
-    /** A journal fact can own this identity even before its first durable receipt is bound. */
+    /** A journal fact may own the identity before a durable receipt is retained. */
     const retainedEvent = stored === undefined ? this.eventJournal.eventByOperation(input.operationId) : undefined;
+    /** Replay metadata can come from either current durable representation. */
     const retained = stored ?? retainedInventoryOperation(retainedEvent);
     if (retained !== undefined) {
       assertSameInventoryOperationIntent(retained, input.intentFingerprint);
       return false;
     }
+    // An eventless declaration must never reuse an earlier kernel fact's identity.
     assertInventoryEventlessOperationHasNoKernelFact(input.event, retainedEvent);
     for (const stored of this.applyingOperations.values()) {
       throw new InventoryApplyingOperationConflictError(stored.value.operationId);
     }
     this.assertNoApplyingMigrationFence();
+    // Stale planners replan only after replay, kernel identity, and writer fences are checked.
     if (input.expectedWorldRevision !== this.positionSegment.revision() ||
-        input.expectedRecordSequence !== this.eventJournal.lastRecordSequence() ||
-        input.catalogDelta.baseCatalogRoot !== this.catalogStore.root()) return undefined;
+        input.expectedRecordSequence !== this.eventJournal.lastRecordSequence()) return undefined;
+    if (input.catalogRoot !== this.catalogStore.root()) return undefined;
+    return true;
+  }
+
+  /** Retain a catalogue declaration before any event, receipt or head becomes visible. */
+  private async beginSegmentedCatalogOperation(input: CommitInventorySegmentedCatalogOperationInput): Promise<boolean | undefined> {
+    await this.fire(InventoryStorageWriteStage.Begin, "before", input.operationId);
+    /** Catalogue deltas admit against their exact predecessor commitment. */
+    const admitted = this.checkSegmentedEventlessAdmission({
+      /** Preserve the catalogue operation's durable replay identity. */
+      operationId: input.operationId,
+      /** Compare the authored declaration before checking its current root. */
+      intentFingerprint: input.intentFingerprint,
+      ...(input.event === undefined ? {} : {
+        /** An optional declaration event shares the same journal namespace. */
+        event: input.event,
+      }),
+      /** Reuse the planner's captured position revision. */
+      expectedWorldRevision: input.expectedWorldRevision,
+      /** Reuse the planner's captured committed sequence. */
+      expectedRecordSequence: input.expectedRecordSequence,
+      /** The delta owns its predecessor; it does not bootstrap a stock catalogue. */
+      catalogRoot: input.catalogDelta.baseCatalogRoot,
+    });
+    if (admitted !== true) return admitted;
     const receipt: InventoryOperationReceipt = {
       operationId: input.operationId, recordedAtEpochMs: input.recordedAtEpochMs,
       worldRevision: input.expectedWorldRevision + 1,
@@ -1184,22 +1239,9 @@ export class InMemoryInventoryDurableStorage
   /** Freeze one count delta under the same exclusive Applying fence as canonical operations. */
   private async beginSegmentedCountOperation(input: CommitInventorySegmentedCountOperationInput): Promise<boolean | undefined> {
     await this.fire(InventoryStorageWriteStage.Begin, "before", input.operationId);
-    const stored = this.operations.get(input.operationId)?.value;
-    /** A journal fact can own this identity before its first durable receipt is bound. */
-    const retainedEvent = stored === undefined ? this.eventJournal.eventByOperation(input.operationId) : undefined;
-    const retained = stored ?? retainedInventoryOperation(retainedEvent);
-    if (retained !== undefined) {
-      assertSameInventoryOperationIntent(retained, input.intentFingerprint);
-      return false;
-    }
-    assertInventoryEventlessOperationHasNoKernelFact(input.event, retainedEvent);
-    for (const stored of this.applyingOperations.values()) {
-      throw new InventoryApplyingOperationConflictError(stored.value.operationId);
-    }
-    this.assertNoApplyingMigrationFence();
-    if (input.expectedWorldRevision !== this.positionSegment.revision() ||
-        input.expectedRecordSequence !== this.eventJournal.lastRecordSequence()) return undefined;
-    if (input.catalogRoot !== this.catalogStore.root()) return undefined;
+    /** Matching replay, stale planning, and fresh admission retain distinct outcomes. */
+    const admitted = this.checkSegmentedEventlessAdmission(input);
+    if (admitted !== true) return admitted;
     const mayEstablishCatalog = inventoryCatalogBootstrapIsAvailable(input.catalogRoot, input.expectedRecordSequence) && input.initialCatalog !== undefined;
     if (input.initialCatalog !== undefined && !mayEstablishCatalog) return undefined;
     const catalog = await this.segmentedEventCatalog(input);
@@ -1214,8 +1256,16 @@ export class InMemoryInventoryDurableStorage
       input.recordedAtEpochMs, input.expectedRecordSequence + 1,
     );
     if (event !== undefined && event.kind !== InventoryEventKind.CountAdjustment) return undefined;
-    const embodiment = event === undefined ? undefined : await this.planSegmentedStockEvent(
-      event, input.expectedWorldRevision, receipt.worldRevision, input.deficitPolicy);
+    const embodiment = event === undefined ? undefined : await this.planSegmentedStockEvent({
+      /** Validate the exact committed event retained by this operation. */
+      event,
+      /** Trial starts from the caller's accepted published revision. */
+      baseRevision: input.expectedWorldRevision,
+      /** Publish stock and derived topology at the receipt's next revision. */
+      nextRevision: receipt.worldRevision,
+      /** Preserve the deficit policy accepted during admission. */
+      deficitPolicy: input.deficitPolicy,
+    });
     const segmentedPlan: InventorySegmentedOperationPlan = {
       /** Identify the retained native repair-plan format. */
       format: "inventoryonce-segmented-plan-v1",
@@ -1290,22 +1340,9 @@ export class InMemoryInventoryDurableStorage
   /** Freeze one reservation delta under the same exclusive Applying fence as canonical operations. */
   private async beginSegmentedReservationOperation(input: CommitInventorySegmentedReservationOperationInput): Promise<boolean | undefined> {
     await this.fire(InventoryStorageWriteStage.Begin, "before", input.operationId);
-    const stored = this.operations.get(input.operationId)?.value;
-    /** A journal fact can own this identity before its first durable receipt is bound. */
-    const retainedEvent = stored === undefined ? this.eventJournal.eventByOperation(input.operationId) : undefined;
-    const retained = stored ?? retainedInventoryOperation(retainedEvent);
-    if (retained !== undefined) {
-      assertSameInventoryOperationIntent(retained, input.intentFingerprint);
-      return false;
-    }
-    assertInventoryEventlessOperationHasNoKernelFact(input.event, retainedEvent);
-    for (const stored of this.applyingOperations.values()) {
-      throw new InventoryApplyingOperationConflictError(stored.value.operationId);
-    }
-    this.assertNoApplyingMigrationFence();
-    if (input.expectedWorldRevision !== this.positionSegment.revision() ||
-        input.expectedRecordSequence !== this.eventJournal.lastRecordSequence()) return undefined;
-    if (input.catalogRoot !== this.catalogStore.root()) return undefined;
+    /** Matching replay, stale planning, and fresh admission retain distinct outcomes. */
+    const admitted = this.checkSegmentedEventlessAdmission(input);
+    if (admitted !== true) return admitted;
     const mayEstablishCatalog = inventoryCatalogBootstrapIsAvailable(input.catalogRoot, input.expectedRecordSequence) && input.initialCatalog !== undefined;
     if (input.initialCatalog !== undefined && !mayEstablishCatalog) return undefined;
     const catalog = await this.segmentedEventCatalog(input);
@@ -1320,8 +1357,16 @@ export class InMemoryInventoryDurableStorage
       input.recordedAtEpochMs, input.expectedRecordSequence + 1,
     );
     if (event !== undefined && event.kind !== InventoryEventKind.Issue) return undefined;
-    const embodiment = event === undefined ? undefined : await this.planSegmentedStockEvent(
-      event, input.expectedWorldRevision, receipt.worldRevision, input.deficitPolicy);
+    const embodiment = event === undefined ? undefined : await this.planSegmentedStockEvent({
+      /** Validate the exact committed event retained by this operation. */
+      event,
+      /** Trial starts from the caller's accepted published revision. */
+      baseRevision: input.expectedWorldRevision,
+      /** Publish stock and derived topology at the receipt's next revision. */
+      nextRevision: receipt.worldRevision,
+      /** Preserve the deficit policy accepted during admission. */
+      deficitPolicy: input.deficitPolicy,
+    });
     const segmentedPlan: InventorySegmentedOperationPlan = {
       /** Identify the retained native repair-plan format. */
       format: "inventoryonce-segmented-plan-v1",
@@ -1442,7 +1487,16 @@ export class InMemoryInventoryDurableStorage
       }
     }
     const transfer = this.planSegmentedTransfer(event);
-    const embodiment = await this.planSegmentedStockEvent(event, baseRevision, receipt.worldRevision, input.deficitPolicy);
+    const embodiment = await this.planSegmentedStockEvent({
+      /** Validate this already-stamped ordinary stock event. */
+      event,
+      /** Trial begins at the captured stock revision. */
+      baseRevision,
+      /** The complete operation publishes the receipt's next revision. */
+      nextRevision: receipt.worldRevision,
+      /** Keep the same accepted negative-balance policy. */
+      deficitPolicy: input.deficitPolicy,
+    });
     const segmentedPlan: InventorySegmentedOperationPlan = {
       /** Identify the retained native repair-plan format. */
       format: "inventoryonce-segmented-plan-v1",
@@ -1526,12 +1580,9 @@ export class InMemoryInventoryDurableStorage
   }
 
   /** Validate selected stock, then freeze metadata and derived topology with the shared semantic owners. */
-  private async planSegmentedStockEvent(
-    event: InventoryCommittedEvent,
-    baseRevision: number,
-    nextRevision: number,
-    deficitPolicy: InventoryDeficitPolicy,
-  ): Promise<InventorySegmentedEmbodimentPlan> {
+  private async planSegmentedStockEvent({
+    event, baseRevision, nextRevision, deficitPolicy,
+  }: PlanInventorySegmentedStockEventInput): Promise<InventorySegmentedEmbodimentPlan> {
     this.eventJournal.validateAppend(event);
     /** Touched exact rows and prior serial owners provide complete stock admission context. */
     const positions: InventoryStockPosition[] = [];

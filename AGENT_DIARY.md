@@ -3502,3 +3502,32 @@ I04's requested atomic hook admission is declined under the existing side-effect
 I03's mixed placement/whereabouts premise violates the shared key validator and public lifecycle producers; ordinary claims exclude unplaced capacity and canonical deficit pools already distinguish whereabouts. N08's component IDs come from defined rows in the same captured readonly context. A01 remains an unverified, unsupported private callback-failure proposal: native publication precomputes dimensions, and canonical publication reads its own retained immutable revision. No solver/index behavior or runtime guard changes were made.
 
 Strict source and test checks passed. The added contract control passed with 59 intentionally filtered cases on all 91 unchanged production files. Final existing focused suites passed 567 cases in four files (60 counts, 32 reservations, 473 stock planning, two documentation), with all 352 captured inputs stable. Private inspection/reader corrections are retained separately from product results. Evidence and eight exact original objects remain outside Git under review16-counts-helper; root owns integration, regenerated assurance and original full/package qualification.
+
+
+## 2026-12-02 Review17 source refinements on 05b5bf0
+
+The actual twelve-finding review is retained privately, including its original nested-list extraction diagnostic and the separately completed N05 narrative. Root owns five original findings. I01 now compares the valid migration publication's complete authored key and measurement vector. N04 gives the unchanged stock planner named arguments. N06 shares the identical real deficit fixture between two replay controls.
+
+N05 shares the existing native replay, kernel-fact identity and publication fences across catalogue, count and reservation Begin. Their before-write hooks remain in place, and route-specific catalogue preparation stays separate: catalogue uses the delta predecessor without a genesis path; count and reservation retain their existing initial-catalogue rules. The helper adds no await or new validation. Static TypeScript comparison preserves the planner body and call values, the shared admission order, route-specific suffixes, and the moved fixture statements.
+
+I02's mandatory uniform authored-whitespace policy is declined. Transfer and place trim admitted destinations; unpack validates the exact destination. All durable IDs remain exact, and each verb's original and replacement intent agrees with its existing builder. The finding does not establish a supported-input corruption or same-verb replay error. No compatibility branch or new admission rule was added.
+
+Original strict source/test checks passed, followed by 307 cases in seven existing suites, including documentation, catalogue, count, reservation, migration and replay controls. All 352 captured inputs stayed stable. These are refactor and assertion refinements, not a claimed production-failure baseline. Root integration, generated assurance and new frozen-head qualification follow; the app owner continues the existing original matrix independently.
+
+
+## 2026-12-02 — Independent embodied-claim lifecycle observations
+
+The carrier transfer control now runs with both the original shared claim group and an inside-only claim on native and canonical storage. Identical public stock and placement operations leave the inside claim fully backed before and after Prepare, then exactly one piece short after Dispatch. The shared case retains its original one-piece and two-piece shortages, full contents and ancestry comparisons, and native no-world assertion. No production behavior changed.
+
+Purpose comments now explain current whereabouts filters, typed reader spies, selected and excluded cohort fixtures, and membership reuse. The complete whereabouts test file has the same 5,999 non-comment TypeScript tokens as before.
+
+Strict source and test checks passed, followed by 69 passing cases across the two affected suites, indexed transfer lifecycle and the documentation guard. Inputs remained stable; no failure baseline or performance improvement is claimed for these test and documentation refinements. Full and downstream qualification remain separate.
+
+
+## 2026-12-02 — Review 17 count and reservation review refinements
+
+Worked from exact 05b5bf0948f289d1295e9517406e7e923c53b296 in the existing counts helper worktree, preserving the Review 16 donor branch. I04 now counts real summary normalization calls by the saved canonical position identity, including equivalent key copies. Both adapter orders retain the complete canonical comparison, zero-work allowance, aggregate limit and per-identity limit. N01 documents the existing AVL balance preconditions; N02 gives the private count-history reader a named input with the same captured journal cut and unchanged traversal body; N03 explicitly types and documents the existing selected positions array.
+
+I03's observation concern is accepted, but the requested private tree-node instrumentation is declined. The existing public lifecycle fixture now describes and names the residual membership checks it actually measures. All nine existing assertions remain, including 72 historical pre-expiry rows, eight current rows and exact expiry/selected-cut empty results. Private subtree visits are not claimed; the existing latestUntil pruning and aggregate maintenance are unchanged.
+
+Strict source and test checks passed, followed by 567 passing cases in four existing files (60 counts, 32 reservations, 473 stock planning and two documentation), with no failed, skipped or todo cases. Both logical-identity orders observed 64 calls for 64 rows; all 352 recorded inputs were stable. Runtime was Node 24.14.1 and Vitest 4.0.5, CI unset, one worker. Four requested refinements are implemented; I03 retains the narrower test-claim improvement under a declined instrumentation proposal. No production defect or causal red/green baseline is claimed. Exact originals, source proofs and focused raw evidence are retained privately under review17-counts-helper; root owns integration and full qualification.

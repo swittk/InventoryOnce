@@ -275,10 +275,17 @@ describe("indexed item whereabouts reads", () => {
     }
   });
 
-  it("reuses each wide event's item membership across selected whereabouts lifecycles", async () => {
+  /** A shared wide event must derive item membership once while serving two independent cohort histories. */
+  it("reuses each wide event's item membership across selected whereabouts lifecycles",
+    /** Compare both complete lifecycle results while observing only the shared derivation helper. */
+    async () => {
+    /** The public fixture supplies real resolved cohorts for two different items. */
     const { storage, resolvedA, resolvedB } = await whereaboutsFixture();
+    /** This explicit canonical materialization is the retained input to the pure lifecycle reader. */
     const projection = (await storage.readWorld()).projection;
+    /** Count membership derivations without changing the real event-to-item mapping. */
     const derive = vi.spyOn(whereaboutsMembership, "inventoryEventWhereaboutsItemMembership");
+    /** Restrict the read to the two cohorts that share the same resolution event. */
     const lifecycles = inventoryWhereaboutsLifecycles(
       projection, new Set([resolvedA.whereaboutsId, resolvedB.whereaboutsId]),
     );
@@ -286,12 +293,29 @@ describe("indexed item whereabouts reads", () => {
     for (const [cohort, itemId, origin] of [
       [resolvedA, "item-a", "resolved-a"], [resolvedB, "item-b", "resolved-b"],
     ] as const) {
-      const lifecycle = lifecycles.find((row) => row.whereaboutsId === cohort.whereaboutsId);
-      expect(lifecycle).toMatchObject({ itemIds: [itemId], currentPositions: [], resolved: true });
-      expect(lifecycle?.history.map(({ event }) => event.operationId)).toEqual([origin, "resolve-wide"]);
+      /** Find this known public cohort independently of the returned lifecycle order. */
+      const lifecycle = lifecycles.find(
+        /** Match the actual missing assertion's stable cohort identity. */
+        (row) => row.whereaboutsId === cohort.whereaboutsId
+      );
+      expect(lifecycle).toMatchObject({
+        /** Each lifecycle keeps only its own item despite the shared wide resolution. */
+        itemIds: [itemId],
+        /** The public recovery consumed every current unplaced position. */
+        currentPositions: [],
+        /** Retained history remains available after complete physical recovery. */
+        resolved: true
+      });
+      expect(lifecycle?.history.map(
+        /** Keep the distinct origin followed by the one shared resolution publication. */
+        ({ event }) => event.operationId
+      )).toEqual([origin, "resolve-wide"]);
     }
     expect(derive).toHaveBeenCalledTimes(3);
-    expect(derive.mock.calls.filter(([event]) => event.operationId === "resolve-wide")).toHaveLength(1);
+    expect(derive.mock.calls.filter(
+      /** The shared resolution must not repeat membership derivation for the second cohort. */
+      ([event]) => event.operationId === "resolve-wide"
+    )).toHaveLength(1);
   });
 
   /** Shared history-only envelopes must retain derivation reuse even when their item-membership map is empty. */
@@ -495,25 +519,58 @@ describe("indexed item whereabouts reads", () => {
     } finally { world.mockRestore(); }
   });
 
-  it("reads current item/state/time cohorts without catalogue, claim, whole-world or all-item history reads", async () => {
+  /** Current cohort selection must stay bounded to matching physical rows and their exact histories. */
+  it("reads current item/state/time cohorts without catalogue, claim, whole-world or all-item history reads",
+    /** Retain the native no-world and exact-resource controls alongside canonical result parity. */
+    async () => {
+    /** A real missing assertion supplies the independently known selected cohort. */
     const { storage, inventory, cold, currentA } = await whereaboutsFixture();
+    /** Combine all supported current-cohort filters in the public read request. */
     const input = {
-      itemIds: ["item-a"], states: [InventoryStockWhereaboutsState.Missing],
-      lastPlacementNodeIds: ["shelf"], missingBeforeEpochMs: time2,
+      /** Keep unrelated items outside current physical selection. */
+      itemIds: ["item-a"],
+      /** Return missing cohorts while the shared physical reader may also select detached stock. */
+      states: [InventoryStockWhereaboutsState.Missing],
+      /** Match the last known physical shelf, not the current unplaced sentinel. */
+      lastPlacementNodeIds: ["shelf"],
+      /** Include only missing assertions at or before this occurrence cut. */
+      missingBeforeEpochMs: time2,
     };
+    /** Obtain the complete canonical result before installing native-route read traps. */
     const expected = (await inventory.read.snapshot()).whereabouts(input);
+    /** Preserve the actual typed position reader behind the observation wrapper. */
     const reader = storage.readPositionSegment();
+    /** Observe the physical selector while delegating every call to the real reader. */
     const queryPositions = vi.fn(reader.queryPositions.bind(reader));
+    /** Use the published optional capability type for the conforming reader wrapper. */
     const capability: InventorySegmentedPositionStorageCapability = storage;
-    vi.spyOn(capability, "readPositionSegment").mockReturnValue({ ...reader, queryPositions });
+    vi.spyOn(capability, "readPositionSegment").mockReturnValue({
+      /** Keep every existing reader capability and its retained source state. */
+      ...reader,
+      /** Replace only the query entry point with its behavior-preserving spy. */
+      queryPositions
+    });
+    /** Retain the real resource-query owner for the selected cohort's committed history. */
     const query = storage.queryInventoryEventsByResourceKeys.bind(storage);
-    vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation((request) => {
+    vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(
+      /** Only the cohort found by the current physical selector may hydrate history. */
+      (request) => {
       expect(request.resourceKeys).toEqual(["whereabouts:" + currentA.whereaboutsId]);
       return query(request);
     });
-    vi.spyOn(storage, "queryInventoryEvents").mockImplementation(() => { throw new Error("Unexpected general event query"); });
-    vi.spyOn(storage, "readInventoryCatalogRecords").mockImplementation(() => { throw new Error("Whereabouts does not need catalogue reads"); });
-    vi.spyOn(storage, "readSegmentedStockPool").mockImplementation(() => { throw new Error("Whereabouts does not need claims"); });
+    vi.spyOn(storage, "queryInventoryEvents").mockImplementation(
+      /** A current cohort query must not expand into general journal history. */
+      () => { throw new Error("Unexpected general event query"); }
+    );
+    vi.spyOn(storage, "readInventoryCatalogRecords").mockImplementation(
+      /** This read needs no catalogue authority beyond already published stock identities. */
+      () => { throw new Error("Whereabouts does not need catalogue reads"); }
+    );
+    vi.spyOn(storage, "readSegmentedStockPool").mockImplementation(
+      /** Whereabouts selection must not acquire reservation-planning pools. */
+      () => { throw new Error("Whereabouts does not need claims"); }
+    );
+    /** Native current reads must not fall back to full-world materialization. */
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Unexpected whole-world read"));
     /** The public result must contain the known missing cohort as well as match canonical replay. */
     const actual = await cold.read.whereabouts(input);
@@ -529,53 +586,150 @@ describe("indexed item whereabouts reads", () => {
       ({ event }) => event.operationId,
     )).toContain("missing-a");
     expect(queryPositions).toHaveBeenCalledWith({
-      itemId: "item-a", whereaboutsStates: [InventoryStockWhereaboutsState.Detached, InventoryStockWhereaboutsState.Missing],
+      /** The physical selector must remain scoped to the requested item. */
+      itemId: "item-a",
+      /** Both unplaced physical states may supply the later public missing-state filter. */
+      whereaboutsStates: [InventoryStockWhereaboutsState.Detached, InventoryStockWhereaboutsState.Missing],
     });
     expect(world).not.toHaveBeenCalled();
   });
 
-  it("reads cross-item last-placement cohorts without placed-stock history or unrelated cohort expansion", async () => {
+  /** Cross-item last-placement discovery must hydrate only matching cohorts despite a shared wide event. */
+  it("reads cross-item last-placement cohorts without placed-stock history or unrelated cohort expansion",
+    /** Preserve actual public cohort origins, exact-resource constraints and complete canonical parity. */
+    async () => {
+    /** Start with one known selected cohort and independently funded stock for the other controls. */
     const { storage, inventory, cold, currentA } = await whereaboutsFixture();
+    /** A second item becomes missing at the same requested shelf. */
     const currentB = whereaboutsCohort((await inventory.stock.markMissing({
-      operationId: "current-b", occurredAtEpochMs: time2,
-      from: { itemId: "item-b", placementNodeId: "shelf" }, amount: stockAmount("2", "piece"),
+      /** Retain a distinct public origin for the second selected cohort. */
+      operationId: "current-b",
+      /** Put this missing assertion exactly on the requested occurrence cut. */
+      occurredAtEpochMs: time2,
+      /** Draw only from the second item's genuine shelf receipt. */
+      from: {
+        /** Make the discovery genuinely cross-item. */
+        itemId: "item-b",
+        /** Share the first cohort's last known physical placement. */
+        placementNodeId: "shelf"
+      },
+      /** Leave one piece missing after the later partial issue. */
+      amount: stockAmount("2", "piece"),
     })).event);
+    /** A real missing cohort elsewhere shares a later event without joining the selected result. */
     const outside = whereaboutsCohort((await inventory.stock.markMissing({
-      operationId: "outside-scope", occurredAtEpochMs: time2,
-      from: { itemId: "item-a", placementNodeId: "other-0" }, amount: stockAmount("1", "piece"),
+      /** Give the excluded cohort an independently addressable public origin. */
+      operationId: "outside-scope",
+      /** Keep time equal so only placement separates this negative control. */
+      occurredAtEpochMs: time2,
+      /** Use funded stock at a different last known physical location. */
+      from: {
+        /** Sharing the first selected item's identity must not broaden discovery. */
+        itemId: "item-a",
+        /** This placement lies outside the requested shelf. */
+        placementNodeId: "other-0"
+      },
+      /** The later issue fully consumes this excluded cohort. */
+      amount: stockAmount("1", "piece"),
     })).event);
     await inventory.stock.issueMany({
-      operationId: "wide-current-outcome", occurredAtEpochMs: time3,
-      lines: [{ from: currentB.position, amount: stockAmount("1", "piece") }, { from: outside.position, amount: stockAmount("1", "piece") }],
+      /** Publish one real event shared by selected and excluded cohort histories. */
+      operationId: "wide-current-outcome",
+      /** Keep both outcomes after their missing origins. */
+      occurredAtEpochMs: time3,
+      /** One selected cohort remains missing while the excluded cohort resolves. */
+      lines: [{
+        /** Consume only part of the second selected missing cohort. */
+        from: currentB.position,
+        /** Preserve its other one-piece current position. */
+        amount: stockAmount("1", "piece")
+      }, {
+        /** Consume the entire separately excluded missing cohort. */
+        from: outside.position,
+        /** Its history remains unrelated even after resolution. */
+        amount: stockAmount("1", "piece")
+      }],
     });
     await inventory.stock.receive({
-      operationId: "noise-at-shelf", occurredAtEpochMs: time3,
-      to: { itemId: "item-a", placementNodeId: "shelf" }, amount: stockAmount("1", "piece"),
+      /** Add real ordinary placed-stock noise at the requested shelf. */
+      operationId: "noise-at-shelf",
+      /** Keep this irrelevant receipt in the same retained journal window. */
+      occurredAtEpochMs: time3,
+      /** Placed stock must not be mistaken for a missing cohort. */
+      to: {
+        /** Sharing a selected item does not make this receipt relevant history. */
+        itemId: "item-a",
+        /** Sharing the shelf still does not create whereabouts membership. */
+        placementNodeId: "shelf"
+      },
+      /** Fund one exact piece of unrelated ordinary stock. */
+      amount: stockAmount("1", "piece"),
     });
-    const input = { lastPlacementNodeIds: ["shelf"], states: [InventoryStockWhereaboutsState.Missing], missingBeforeEpochMs: time2 };
+    /** Request both genuinely missing shelf cohorts without naming their items in advance. */
+    const input = {
+      /** Discover missing history by its last physical location. */
+      lastPlacementNodeIds: ["shelf"],
+      /** Exclude resolved and detached outcomes from current results. */
+      states: [InventoryStockWhereaboutsState.Missing],
+      /** Keep the same occurrence cut used by both selected origins. */
+      missingBeforeEpochMs: time2
+    };
+    /** Capture complete canonical results before native-route restrictions are installed. */
     const expected = (await inventory.read.snapshot()).whereabouts(input);
-    expect(expected.map((cohort) => cohort.whereaboutsId).sort()).toEqual([currentA.whereaboutsId, currentB.whereaboutsId].sort());
-    expect(expected.every((cohort) => cohort.history.length > 1)).toBe(true);
+    expect(expected.map(
+      /** The known public origins independently fix the exact selected cohort set. */
+      (cohort) => cohort.whereaboutsId
+    ).sort()).toEqual([currentA.whereaboutsId, currentB.whereaboutsId].sort());
+    expect(expected.every(
+      /** Both selected cohorts include retained outcomes as well as their origins. */
+      (cohort) => cohort.history.length > 1
+    )).toBe(true);
+    /** Delegate physical membership queries to the real captured position reader. */
     const reader = storage.readPositionSegment();
+    /** Observe exact cohort selection without replacing its semantics. */
     const queryPositions = vi.fn(reader.queryPositions.bind(reader));
+    /** Preserve the existing published capability contract for the wrapper. */
     const capability: InventorySegmentedPositionStorageCapability = storage;
-    vi.spyOn(capability, "readPositionSegment").mockReturnValue({ ...reader, queryPositions });
+    vi.spyOn(capability, "readPositionSegment").mockReturnValue({
+      /** Keep the original typed reader's remaining methods unchanged. */
+      ...reader,
+      /** Observe only this entry point while retaining its actual implementation. */
+      queryPositions
+    });
+    /** Keep the authoritative resource query behind the bounded-history observation. */
     const query = storage.queryInventoryEventsByResourceKeys.bind(storage);
-    const resources = vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(async (request) => {
+    /** Record every requested resource and reject expansion into unrelated event histories. */
+    const resources = vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(
+      /** Allow the shelf discovery posting and only the two actually selected cohort postings. */
+      async (request) => {
       for (const key of request.resourceKeys) {
         expect(key === "whereabouts-last-placement:shelf" || key === "whereabouts:" + currentA.whereaboutsId ||
           key === "whereabouts:" + currentB.whereaboutsId).toBe(true);
       }
+      /** Inspect the actual adapter page without altering its events or cursor. */
       const page = await query(request);
       for (const event of page.events) expect(["seed", "noise-at-shelf", "noise-same-item"]).not.toContain(event.operationId);
       return page;
     });
-    vi.spyOn(storage, "queryInventoryEvents").mockImplementation(() => { throw new Error("Unexpected general event query"); });
-    vi.spyOn(storage, "readInventoryCatalogRecords").mockImplementation(() => { throw new Error("Whereabouts does not need catalogue reads"); });
-    vi.spyOn(storage, "readSegmentedStockPool").mockImplementation(() => { throw new Error("Whereabouts does not need claims"); });
+    vi.spyOn(storage, "queryInventoryEvents").mockImplementation(
+      /** Discovery must stay on the public resource postings rather than a general journal scan. */
+      () => { throw new Error("Unexpected general event query"); }
+    );
+    vi.spyOn(storage, "readInventoryCatalogRecords").mockImplementation(
+      /** Current whereabouts selection does not require a catalogue read. */
+      () => { throw new Error("Whereabouts does not need catalogue reads"); }
+    );
+    vi.spyOn(storage, "readSegmentedStockPool").mockImplementation(
+      /** No reservation-planning pool is needed to discover these physical cohorts. */
+      () => { throw new Error("Whereabouts does not need claims"); }
+    );
+    /** Keep the complete-world fallback forbidden throughout this native read. */
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Unexpected whole-world read"));
     expect(await cold.read.whereabouts(input)).toEqual(expected);
-    expect(resources.mock.calls.some(([request]) => request.resourceKeys.includes("whereabouts-last-placement:shelf"))).toBe(true);
+    expect(resources.mock.calls.some(
+      /** The read must actually use last-placement discovery before exact cohort hydration. */
+      ([request]) => request.resourceKeys.includes("whereabouts-last-placement:shelf")
+    )).toBe(true);
     expect(queryPositions).toHaveBeenCalled();
     for (const [selector] of queryPositions.mock.calls) {
       expect(selector.whereaboutsIds).toBeDefined();

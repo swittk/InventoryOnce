@@ -7181,7 +7181,7 @@ describe("captured reservation authority after a public clock rollback", /** Com
   });
 });
 
-it("skips ended reservation postings before choosing a repeated placement scan", /** Compare real published history with active and historical posting controls. */ async () => {
+it("filters expired reservation intervals before residual membership checks", /** Compare real published history with active and historical posting controls. */ async () => {
   const count = 8;
   const catalog = createTabletCatalog();
   const storage = createInMemoryInventoryDurableStorage();
@@ -7225,34 +7225,49 @@ it("skips ended reservation postings before choosing a repeated placement scan",
   const entryKey = inventoryReservationIndexClauses(query, () => [])
     .find((clause) => clause.groups.length > 1)?.groups[0]?.keys[0];
   if (entryKey === undefined) throw new Error("Expected a real broad placement membership check.");
-  /** Observe interval-local residual work, preserving membership results and instance isolation. */
-  let intervalVisits = 0;
-  const checks = [...index["intervals"].values()].map((interval) => {
-    const has = interval.keys.has.bind(interval.keys);
-    return vi.spyOn(interval.keys, "has").mockImplementation((key) => {
-      if (key === entryKey) intervalVisits += 1;
-      return has(key);
-    });
-  });
+  /** Count membership checks after expiry filtering, not private posting-tree node visits. */
+  let residualMembershipChecks = 0;
+  /** Keep each observation local to its real retained interval. */
+  const checks = [...index["intervals"].values()].map(
+    /** Observe yielded interval membership without replacing or exposing tree nodes. */
+    (interval) => {
+      /** Preserve the interval's actual membership predicate. */
+      const has = interval.keys.has.bind(interval.keys);
+      return vi.spyOn(interval.keys, "has").mockImplementation(
+        /** Count only the selected residual check while retaining its real answer. */
+        (key) => {
+          if (key === entryKey) residualMembershipChecks += 1;
+          return has(key);
+        },
+      );
+    },
+  );
   try {
     const liveQuery = { positions: currentLots.map((lotId) => ({
       position: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "P", lotId }, ancestry: ["P"],
     })), atEpochMs: time3 };
     expect(index.query(liveQuery).operations.map((operation) => operation.reservationId).sort()).toEqual([...currentIds].sort());
-    expect(intervalVisits).toBe(count);
-    intervalVisits = 0;
+    expect(residualMembershipChecks).toBe(count);
+    residualMembershipChecks = 0;
     const historyPositions = positions.map(({ position }) => ({ position: { ...position, placementNodeId: "Q" }, ancestry: ["Q"] }));
     const history = index.query({ positions: historyPositions, atEpochMs: time2 - 1 });
     expect(history.operations.map((operation) => operation.reservationId).sort()).toEqual([...endedIds].sort());
-    expect(intervalVisits).toBe(endedIds.length);
-    intervalVisits = 0;
+    expect(residualMembershipChecks).toBe(endedIds.length);
+    residualMembershipChecks = 0;
     expect(index.query({ positions: historyPositions, atEpochMs: time2 }).operations).toEqual([]);
-    expect(intervalVisits).toBe(0);
+    expect(residualMembershipChecks).toBe(0);
     const selected = index.query(query);
     expect(selected.operations).toEqual([]);
     expect(selected).toEqual(storage.querySegmentedReservations(query));
-    console.info(JSON.stringify({ requestedLots: count, retainedPerRequestedLot: count + 1, intervalVisits }));
-    expect(intervalVisits).toBe(0);
+    console.info(JSON.stringify({
+      /** Number of distinct requested physical lots. */
+      requestedLots: count,
+      /** Actual expired lifecycle rows retained for each requested lot. */
+      retainedPerRequestedLot: count + 1,
+      /** Post-filter checks observed at the final occurrence cut. */
+      residualMembershipChecks,
+    }));
+    expect(residualMembershipChecks).toBe(0);
   } finally {
     for (const check of checks) check.mockRestore();
   }
@@ -7570,7 +7585,7 @@ it("retries a stock-only publication after capturing the old availability pool",
   }
 });
 
-it.each([false, true])("normalizes each summary row identity once (reordered=%s)",
+it.each([false, true])("normalizes each logical summary row identity at most once (reordered=%s)",
   /** Both compliant adapter orders must produce the same exact canonical member rows. */
   async (reordered) => {
     /** Retain many physical lots so comparison work can be distinguished from one normalization per row. */
@@ -7649,8 +7664,8 @@ it.each([false, true])("normalizes each summary row identity once (reordered=%s)
     const expected = await canonical.collections.summary(input);
     /** Retain the real indexed segment and its immutable publication revision. */
     const segment = storage.readPositionSegment();
-    /** Keep a separate count for every real returned key, including keys needing no normalization. */
-    const normalizationsByReturnedKey = new Map<Parameters<typeof stockModel.inventoryStockPositionIdentity>[0], number>();
+    /** Count each returned logical identity, including equivalent key copies and identities needing no normalization. */
+    const normalizationsByReturnedIdentity = new Map<string, number>();
     /** Preserve the canonical identity implementation for every observed call. */
     const identity = stockModel.inventoryStockPositionIdentity;
     /** Number of real selected-row identity normalizations during summary acquisition. */
@@ -7661,7 +7676,9 @@ it.each([false, true])("normalizes each summary row identity once (reordered=%s)
       const rows = segment.queryPositions(selector);
       if (rows === undefined) return undefined;
       for (const row of rows) {
-        if (!normalizationsByReturnedKey.has(row.key)) normalizationsByReturnedKey.set(row.key, 0);
+        /** Seed the logical key through the saved implementation without charging observation work. */
+        const positionIdentity = identity(row.key);
+        if (!normalizationsByReturnedIdentity.has(positionIdentity)) normalizationsByReturnedIdentity.set(positionIdentity, 0);
       }
       return reordered
         ? [...rows.filter(
@@ -7682,15 +7699,17 @@ it.each([false, true])("normalizes each summary row identity once (reordered=%s)
     });
     /** Observe exact identity work without changing the identity function or caller records. */
     const identities = vi.spyOn(stockModel, "inventoryStockPositionIdentity").mockImplementation(
-      /** Attribute only calls on actual returned keys without changing canonical identity behavior. */
+      /** Attribute equivalent key copies to the same selected identity without changing its canonical result. */
       (key) => {
-        /** Undefined distinguishes unrelated work from a returned key's valid zero count. */
-        const calls = normalizationsByReturnedKey.get(key);
+        /** Compute the real result once through the saved implementation. */
+        const positionIdentity = identity(key);
+        /** Undefined distinguishes unrelated work from a returned identity's valid zero count. */
+        const calls = normalizationsByReturnedIdentity.get(positionIdentity);
         if (calls !== undefined) {
           identityCalls += 1;
-          normalizationsByReturnedKey.set(key, calls + 1);
+          normalizationsByReturnedIdentity.set(positionIdentity, calls + 1);
         }
-        return identity(key);
+        return positionIdentity;
       },
     );
     /** Native collection acquisition must remain bounded to its member selectors. */
@@ -7706,13 +7725,13 @@ it.each([false, true])("normalizes each summary row identity once (reordered=%s)
         reordered,
         /** Actual number of distinct physical positions. */
         size,
-        /** Actual calls on keys already returned by the selected query. */
+        /** Actual calls addressing logical positions already returned by the selected query. */
         identityCalls,
       }));
       expect(identityCalls).toBeLessThanOrEqual(size);
-      expect(normalizationsByReturnedKey.size).toBe(size);
-      for (const [key, calls] of normalizationsByReturnedKey) {
-        expect(calls, identity(key)).toBeLessThanOrEqual(1);
+      expect(normalizationsByReturnedIdentity.size).toBe(size);
+      for (const [positionIdentity, calls] of normalizationsByReturnedIdentity) {
+        expect(calls, positionIdentity).toBeLessThanOrEqual(1);
       }
     } finally {
       readSegment.mockRestore();

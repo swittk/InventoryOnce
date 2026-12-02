@@ -213,83 +213,295 @@ describe("first-class physical transfer lifecycle", () => {
     expect(await backing.readOperation("prepare-claimed")).toBeUndefined();
   });
 
-  it.each([false, true])("keeps embodied contents in their original claim scope while preparing a carrier (canonical=%s)", async (canonical) => {
-    const carrier = defineScalarInventoryItem({ itemId: "carrier", revisionId: "carrier-v1", unit: "piece" });
-    const contents = defineScalarInventoryItem({ itemId: "contents", revisionId: "contents-v1", unit: "piece" });
-    const catalog = defineInventoryCatalog({
-      itemRevisions: [carrier, contents],
-      activeItemRevisionIds: { carrier: carrier.revisionId, contents: contents.revisionId },
-    });
-    const storage = createInMemoryInventoryDurableStorage();
-    const inventory = createInventoryOnce({
-      catalog, storage: canonical ? canonicalForwardingStorage(storage) : storage,
-      clock: clockAt(time3), deficitPolicy: InventoryDeficitPolicy.Record,
-    });
-    const carrierPosition = { itemId: "carrier", placementNodeId: "origin", serialId: "CART" };
-    await inventory.stock.receive({ operationId: "carrier-stock", occurredAtEpochMs: time0,
-      to: carrierPosition, amount: stockAmount("1", "piece") });
-    await inventory.placement.define({
-      operationId: "carrier-node", occurredAtEpochMs: time0 + 1, nodeId: "cart",
-      placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "carrier", serialId: "CART" } },
-    });
-    await inventory.placement.define({
-      operationId: "inner-node", occurredAtEpochMs: time0 + 2, nodeId: "inner",
-      placementNode: { acceptsPlacement: true },
-    });
-    await inventory.placement.move({ operationId: "nest-inner", occurredAtEpochMs: time0 + 3,
-      nodeId: "inner", into: "cart" });
-    await inventory.stock.receiveMany({ operationId: "contents-stock", occurredAtEpochMs: time0 + 4,
-      lines: [
-        { to: { itemId: "contents", placementNodeId: "inner" }, amount: stockAmount("1", "piece") },
-        { to: { itemId: "contents", placementNodeId: "unrelated" }, amount: stockAmount("1", "piece") },
-      ],
-    });
-    await inventory.reservations.reserve({
-      operationId: "contents-claim", reservationId: "inside", itemRevisionId: contents.revisionId,
-      selector: { itemId: "contents", withinPlacementNodeIds: ["origin"] },
-      requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
-    });
-    await inventory.reservations.reserve({
-      operationId: "unrelated-claim", reservationId: "unrelated", itemRevisionId: contents.revisionId,
-      selector: { itemId: "contents", placementNodeIds: ["unrelated"] },
-      requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
-    });
-    await inventory.stock.issue({ operationId: "unrelated-shortage", occurredAtEpochMs: time2,
-      from: { itemId: "contents", placementNodeId: "unrelated" }, amount: stockAmount("1", "piece") });
-    /** The unrelated claim is already short; the nested contents still fulfill their own claim. */
-    const before = await inventory.read.reservationFeasibility();
-    expect(before.groups.find((group) => group.reservationIds.includes("inside"))?.shortage)
-      .toEqual(parseQuantity("1", "piece"));
-    const contentsBefore = await inventory.read.positions({ itemId: "contents" });
-    const ancestryBefore = await inventory.read.placementAncestry("inner");
-    expect(ancestryBefore).toEqual(["inner", "cart", "origin"]);
-    const world = canonical ? undefined : vi.spyOn(storage, "readWorld")
-      .mockRejectedValue(new Error("Native carrier Prepare requested the whole world."));
-    try {
-      const prepared = await inventory.transfers.prepare({
-        operationId: "prepare-carrier", occurredAtEpochMs: time2, transferId: "carrier-transfer",
-        transitPlacementNodeId: "transit", destinationPlacementNodeId: "destination",
-        lines: [{ lineId: "carrier", from: carrierPosition, amount: stockAmount("1", "piece") }],
+  /** An isolated inside claim distinguishes its own eligibility from the shared group's total shortage. */
+  it.each([
+    [false, true],
+    [true, true],
+    [false, false],
+    [true, false],
+  ] as const)(
+    "keeps embodied contents in their original claim scope while preparing a carrier (canonical=%s, unrelated claim=%s)",
+    /** Keep both current adapters and the original shared-shortage opposition at the same physical cuts. */
+    async (canonical, withUnrelatedClaim) => {
+      /** The serialized carrier moves physically only when its prepared transfer is dispatched. */
+      const carrier = defineScalarInventoryItem({
+        /** The physical carrier is distinct from its embodied contents. */
+        itemId: "carrier",
+        /** Freeze the carrier's scalar item definition for its receipt. */
+        revisionId: "carrier-v1",
+        /** Each serialized carrier represents one exact piece. */
+        unit: "piece",
       });
-      expect(prepared.transfer.status).toBe(InventoryTransferStatus.Prepared);
-      expect(prepared.transfer.lines[0]?.sourcePosition).toMatchObject(carrierPosition);
-      expect(prepared.event.stockEffects.map(({ position }) => position.placementNodeId))
-        .toEqual(["origin", "origin"]);
-      if (world !== undefined) expect(world).not.toHaveBeenCalled();
-    } finally { world?.mockRestore(); }
-    expect(await inventory.read.placementAncestry("inner")).toEqual(ancestryBefore);
-    expect(await inventory.read.positions({ itemId: "contents" })).toEqual(contentsBefore);
-    expect(await inventory.read.reservationFeasibility()).toEqual(before);
-    /** Dispatch is the actual physical move; ordinary recording retains the newly short claim. */
-    await inventory.transfers.dispatch({ operationId: "dispatch-carrier", occurredAtEpochMs: time3,
-      transferId: "carrier-transfer" });
-    expect(await inventory.read.placementAncestry("inner")).toEqual(["inner", "cart", "transit"]);
-    const after = await inventory.read.reservationFeasibility();
-    expect(after.groups.find((group) => group.reservationIds.includes("inside"))).toMatchObject({
-      reservationIds: ["inside", "unrelated"],
-      fulfillable: parseQuantity("0", "piece"), shortage: parseQuantity("2", "piece"),
-    });
-  });
+      /** The nested stock owns the reservation whose ancestry must survive Prepare. */
+      const contents = defineScalarInventoryItem({
+        /** Claims and both content receipts belong to this one item. */
+        itemId: "contents",
+        /** Freeze the contents definition for both claim controls. */
+        revisionId: "contents-v1",
+        /** One piece funds the inside claim independently of unrelated stock. */
+        unit: "piece",
+      });
+      /** Both controls share the same current catalogue and physical item definitions. */
+      const catalog = defineInventoryCatalog({
+        /** Admit the carrier and its contents as separate physical identities. */
+        itemRevisions: [carrier, contents],
+        /** Explicitly activate each item's only declared revision. */
+        activeItemRevisionIds: {
+          /** Keep the serialized carrier's receipt definition active. */
+          carrier: carrier.revisionId,
+          /** Keep the reservation's measurement definition active. */
+          contents: contents.revisionId,
+        },
+      });
+      /** Keep each matrix case's retained operations and physical stock independent. */
+      const storage = createInMemoryInventoryDurableStorage();
+      /** Exercise the public lifecycle through either supported current storage route. */
+      const inventory = createInventoryOnce({
+        /** Use the same two-item catalogue in both routes. */
+        catalog,
+        /** Canonical forwarding hides only the optional native capabilities. */
+        storage: canonical ? canonicalForwardingStorage(storage) : storage,
+        /** Feasibility reads use the same cut before and after the physical move. */
+        clock: clockAt(time3),
+        /** Dispatch records physical truth even when it leaves a claim short. */
+        deficitPolicy: InventoryDeficitPolicy.Record,
+      });
+      /** The carrier's serial identity owns the cart node's effective placement ancestry. */
+      const carrierPosition = {
+        /** This exact physical item embodies the cart. */
+        itemId: "carrier",
+        /** Both contents and carrier initially belong beneath the origin. */
+        placementNodeId: "origin",
+        /** A unique serialized carrier identifies the embodiment. */
+        serialId: "CART",
+      };
+      await inventory.stock.receive({
+        /** Fund the carrier through a genuine committed public receipt. */
+        operationId: "carrier-stock",
+        /** Establish physical stock before the nested placement topology. */
+        occurredAtEpochMs: time0,
+        /** Preserve the exact serialized origin used by Prepare. */
+        to: carrierPosition,
+        /** Receive the one carrier that will physically move. */
+        amount: stockAmount("1", "piece"),
+      });
+      await inventory.placement.define({
+        /** Retain the cart node under its own public operation identity. */
+        operationId: "carrier-node",
+        /** The carrier exists before its embodied node is declared. */
+        occurredAtEpochMs: time0 + 1,
+        /** Descendant stock follows this cart's physical carrier. */
+        nodeId: "cart",
+        /** Define actual embodiment rather than synthesizing indexed ancestry. */
+        placementNode: {
+          /** The cart can contain the nested placement node. */
+          acceptsPlacement: true,
+          /** Bind ancestry to the serialized physical stock. */
+          embodiedBy: {
+            /** Use the same item as the funded carrier receipt. */
+            itemId: "carrier",
+            /** Select the one serialized carrier at the origin. */
+            serialId: "CART",
+          },
+        },
+      });
+      await inventory.placement.define({
+        /** Give the inner node an independent durable identity. */
+        operationId: "inner-node",
+        /** Define the descendant after the cart exists. */
+        occurredAtEpochMs: time0 + 2,
+        /** This node directly holds the reserved contents. */
+        nodeId: "inner",
+        /** The contents need a real placement-capable destination. */
+        placementNode: {
+          /** Permit public receipts into this nested node. */
+          acceptsPlacement: true,
+        },
+      });
+      await inventory.placement.move({
+        /** Retain the real parent-edge publication. */
+        operationId: "nest-inner",
+        /** Establish ancestry before the content receipts and claims. */
+        occurredAtEpochMs: time0 + 3,
+        /** Move only the inner node's parent edge. */
+        nodeId: "inner",
+        /** Place it beneath the physically embodied cart. */
+        into: "cart",
+      });
+      await inventory.stock.receiveMany({
+        /** Fund both content scopes with one public batch receipt. */
+        operationId: "contents-stock",
+        /** Both physical positions predate either reservation. */
+        occurredAtEpochMs: time0 + 4,
+        /** Keep identical physical stock in the isolated and shared-claim controls. */
+        lines: [
+          {
+            /** This piece backs the inside claim through placement ancestry. */
+            to: {
+              /** Use the reserved contents item. */
+              itemId: "contents",
+              /** Stock physically sits in the cart's descendant. */
+              placementNodeId: "inner",
+            },
+            /** Fund the complete inside claim. */
+            amount: stockAmount("1", "piece"),
+          },
+          {
+            /** This separate piece initially funds only the optional unrelated claim. */
+            to: {
+              /** Both claims share the item and measurement group. */
+              itemId: "contents",
+              /** Keep this stock outside the cart's ancestry. */
+              placementNodeId: "unrelated",
+            },
+            /** The later issue removes this exact one-piece backing. */
+            amount: stockAmount("1", "piece"),
+          },
+        ],
+      });
+      await inventory.reservations.reserve({
+        /** Preserve the same public inside-claim identity in every matrix case. */
+        operationId: "contents-claim",
+        /** This is the only claim in the independently discriminating control. */
+        reservationId: "inside",
+        /** Resolve the exact piece axis from the contents definition. */
+        itemRevisionId: contents.revisionId,
+        /** Eligibility follows the real cart ancestry beneath the origin. */
+        selector: {
+          /** Restrict the claim to the contents item. */
+          itemId: "contents",
+          /** The nested inner position qualifies through the carrier's origin. */
+          withinPlacementNodeIds: ["origin"],
+        },
+        /** Require the complete one-piece nested receipt. */
+        requested: parseQuantity("1", "piece"),
+        /** Admit the funded claim before either physical shortage or Prepare. */
+        createdAtEpochMs: time1,
+      });
+      if (withUnrelatedClaim) {
+        await inventory.reservations.reserve({
+          /** Retain the original shared-shortage opposition case. */
+          operationId: "unrelated-claim",
+          /** This second claim must not hide a loss of inside eligibility. */
+          reservationId: "unrelated",
+          /** Both claims intentionally share one feasibility group. */
+          itemRevisionId: contents.revisionId,
+          /** Only the separately funded physical position backs this claim. */
+          selector: {
+            /** Keep the original same-item group overlap. */
+            itemId: "contents",
+            /** Exclude the nested carrier contents from unrelated eligibility. */
+            placementNodeIds: ["unrelated"],
+          },
+          /** Removing its complete backing leaves one shared unit short. */
+          requested: parseQuantity("1", "piece"),
+          /** Admit the unrelated claim while its receipt is still present. */
+          createdAtEpochMs: time1,
+        });
+      }
+      await inventory.stock.issue({
+        /** Both controls remove the same unrelated physical stock. */
+        operationId: "unrelated-shortage",
+        /** The physical issue precedes the transfer's Prepare cut. */
+        occurredAtEpochMs: time2,
+        /** This issue cannot consume the cart's nested contents. */
+        from: {
+          /** Remove only the separately placed contents item. */
+          itemId: "contents",
+          /** Preserve the inside claim's actual backing. */
+          placementNodeId: "unrelated",
+        },
+        /** Remove the full unrelated receipt, with no invented deficit stock. */
+        amount: stockAmount("1", "piece"),
+      });
+      /** The single-claim control makes the group shortage exactly the inside claim's shortage. */
+      const reservationIds = withUnrelatedClaim ? ["inside", "unrelated"] : ["inside"];
+      /** Freeze the expected exact total demand across every lifecycle cut. */
+      const requested = parseQuantity(withUnrelatedClaim ? "2" : "1", "piece");
+      /** The inside-only control is fully backed; the original shared group is one piece short. */
+      const before = await inventory.read.reservationFeasibility();
+      expect(before.groups.find(
+        /** Select the group whose isolated form identifies the inside claim alone. */
+        (group) => group.reservationIds.includes("inside"),
+      )).toMatchObject({
+        /** Retain the original shared group and its independent one-claim counterpart. */
+        reservationIds,
+        /** Demand differs only by the optional unrelated claim. */
+        requested,
+        /** The nested physical piece remains available to the inside claim. */
+        fulfillable: parseQuantity("1", "piece"),
+        /** No shortage can be attributed to another claim in the isolated case. */
+        shortage: parseQuantity(withUnrelatedClaim ? "1" : "0", "piece"),
+      });
+      /** Prepare must preserve all content rows, not merely their aggregate quantity. */
+      const contentsBefore = await inventory.read.positions({ itemId: "contents" });
+      /** This exact path establishes the inside selector's pre-Prepare eligibility. */
+      const ancestryBefore = await inventory.read.placementAncestry("inner");
+      expect(ancestryBefore).toEqual(["inner", "cart", "origin"]);
+      /** Native Prepare must retain its bounded route in both reservation controls. */
+      const world = canonical ? undefined : vi.spyOn(storage, "readWorld")
+        .mockRejectedValue(new Error("Native carrier Prepare requested the whole world."));
+      try {
+        /** Preparing the carrier reserves transfer stock without moving its physical ancestry. */
+        const prepared = await inventory.transfers.prepare({
+          /** Keep Prepare's retry identity distinct from the real physical move. */
+          operationId: "prepare-carrier",
+          /** Read the same claim cut used by the original shared-shortage case. */
+          occurredAtEpochMs: time2,
+          /** Dispatch later names this exact prepared carrier transfer. */
+          transferId: "carrier-transfer",
+          /** Dispatch, not Prepare, moves the carrier to transit. */
+          transitPlacementNodeId: "transit",
+          /** Retain the normal public lifecycle's final destination. */
+          destinationPlacementNodeId: "destination",
+          /** Transfer the carrier itself without hand-built descendant effects. */
+          lines: [{
+            /** Bind the only transfer line to the physical carrier. */
+            lineId: "carrier",
+            /** Use the same exact serialized origin that defines embodiment. */
+            from: carrierPosition,
+            /** Prepare the complete physical carrier. */
+            amount: stockAmount("1", "piece"),
+          }],
+        });
+        expect(prepared.transfer.status).toBe(InventoryTransferStatus.Prepared);
+        expect(prepared.transfer.lines[0]?.sourcePosition).toMatchObject(carrierPosition);
+        expect(prepared.event.stockEffects.map(
+          /** Both Prepare partitions retain their physical origin placement. */
+          ({ position }) => position.placementNodeId,
+        )).toEqual(["origin", "origin"]);
+        if (world !== undefined) expect(world).not.toHaveBeenCalled();
+      } finally { world?.mockRestore(); }
+      expect(await inventory.read.placementAncestry("inner")).toEqual(ancestryBefore);
+      expect(await inventory.read.positions({ itemId: "contents" })).toEqual(contentsBefore);
+      expect(await inventory.read.reservationFeasibility()).toEqual(before);
+      /** Dispatch is the actual physical move; ordinary recording retains the newly short claim. */
+      await inventory.transfers.dispatch({
+        /** Publish the supported physical move under its own retained identity. */
+        operationId: "dispatch-carrier",
+        /** The fixed read clock includes this dispatch publication. */
+        occurredAtEpochMs: time3,
+        /** Move the same carrier whose Prepare left ancestry unchanged. */
+        transferId: "carrier-transfer",
+      });
+      expect(await inventory.read.placementAncestry("inner")).toEqual(["inner", "cart", "transit"]);
+      /** The isolated claim now proves its own loss of origin eligibility after the real move. */
+      const after = await inventory.read.reservationFeasibility();
+      expect(after.groups.find(
+        /** Keep the same exact group identity at the post-Dispatch cut. */
+        (group) => group.reservationIds.includes("inside"),
+      )).toMatchObject({
+        /** Both original claims survive in the shared opposition case. */
+        reservationIds,
+        /** Dispatch records physical truth without silently canceling demand. */
+        requested,
+        /** Transit stock no longer backs either origin-scoped claim. */
+        fulfillable: parseQuantity("0", "piece"),
+        /** The isolated inside claim is exactly one piece short; the shared group remains two short. */
+        shortage: requested,
+      });
+    },
+  );
 
   it("never manufactures prepared stock through Record-mode deficits", async () => {
     const inventory = createInventoryOnce({

@@ -293,7 +293,16 @@ export async function commitInventoryCountOperation(input: CommitInventoryCountO
             return positions;
           },
           /** Reuse the count reducer with only its indexed stock and provenance dependencies. */
-          events: (selector, exactPosition) => readScopedCountEvents(storage, selector, head.recordSequence, exactPosition),
+          events: (selector, exactPosition) => readScopedCountEvents({
+            /** Read through the accepted native count adapter. */
+            storage,
+            /** Retain the reducer's physical selector without widening it. */
+            selector,
+            /** Bound every history page to the captured journal publication. */
+            recordSequence: head.recordSequence,
+            /** Preserve exact-row requests separately from selector-wide dependencies. */
+            exactPosition,
+          }),
         });
         const currentHead = await storage.readSegmentedStockHead();
         if (currentHead.worldRevision !== head.worldRevision || currentHead.recordSequence !== head.recordSequence) continue;
@@ -373,13 +382,25 @@ export async function commitInventoryCountOperation(input: CommitInventoryCountO
   return { receipt: result.receipt, count, ...(result.event === undefined ? {} : { event: result.event }), replayed: result.replayed };
 }
 
+/** Accepted count-history scope and journal boundary for one dependency traversal. */
+interface ReadScopedCountEventsInput {
+  /** Native adapter supplying filtered event pages and exact resource postings. */
+  readonly storage: InventorySegmentedCountStorageCapability;
+  /** Physical stock scope whose facts and dependencies the reducer needs. */
+  readonly selector: InventoryStockSelector;
+  /** Inclusive durable journal cut captured by the count planning attempt. */
+  readonly recordSequence: number;
+  /** Exact physical row when requested; undefined retains selector-wide history. */
+  readonly exactPosition: InventoryStockPositionKey | undefined;
+}
+
 /** Load ordinary count facts with serial, transfer, provenance and historical placement dependencies. */
-async function readScopedCountEvents(
-  storage: InventorySegmentedCountStorageCapability,
-  selector: InventoryStockSelector,
-  recordSequence: number,
-  exactPosition?: InventoryStockPositionKey,
-): Promise<readonly InventoryCommittedEvent[]> {
+async function readScopedCountEvents({
+  storage,
+  selector,
+  recordSequence,
+  exactPosition,
+}: ReadScopedCountEventsInput): Promise<readonly InventoryCommittedEvent[]> {
   /** Direct filters remain independent of the topology reconstructed by the count reducer. */
   const { withinPlacementNodeIds, ...directSelector } = selector;
   /** Deduplicate complete retained facts reached through overlapping resource indexes. */

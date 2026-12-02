@@ -1436,8 +1436,29 @@ describe("migration operation namespace", () => {
     expect(await resumeInventoryMigrationManifest(storage, valid.migrationId)).toEqual(manifest);
     expect(await storage.readWorld()).toEqual(published);
     expect(await storage.readOperation(opening.operationId)).toEqual(retained);
-    expect(Object.values(published.projection.positions).map((row) => row.measurements.primary.quantity))
-      .toEqual([parseQuantity("2", "piece")]);
+    expect(Object.values(published.projection.positions)).toEqual([{
+      /** The valid opening publishes at its authored item revision and placement. */
+      key: {
+        /** Preserve the imported stable item identity. */
+        itemId: "item-a",
+        /** Equal units on another revision must not hide a changed opening. */
+        itemRevisionId: "item-a-v2",
+        /** Preserve the migration's exact destination. */
+        placementNodeId: "migration-store",
+      },
+      /** Compare the entire measurement vector without losing unit or scale. */
+      measurements: {
+        /** The authored revision measures these two pieces on its primary axis. */
+        primary: {
+          /** Exact primary axis retained by item-a-v2. */
+          axisId: "pieces",
+          /** Exact quantity authored by the opening. */
+          quantity: parseQuantity("2", "piece"),
+        },
+        /** This scalar opening has no independent dimensions. */
+        independent: [],
+      },
+    }]);
     begin.mockRestore();
   });
 });

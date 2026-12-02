@@ -9,7 +9,7 @@ import { inventoryCatalogForCapturedWorld, inventoryPublicationHeadsMatch, prepa
 import { commitInventoryOperation, resumeInventoryDurableOperation, assertReservationConsumptionMatchesIssue, inventoryReservationConsumptionDoesNotIncreaseShortage, type InventoryClock } from "./coordinator.js";
 import { assertInventoryEpochMilliseconds, commitInventoryEvent, type InventoryEventDraft } from "./events.js";
 import { createInventoryReservationBookDelta } from "./integrity.js";
-import { inventoryStockPositionIdentity, type InventoryStockPositionKey } from "./model.js";
+import { inventoryStockPositionIdentity, type InventoryStockPosition, type InventoryStockPositionKey } from "./model.js";
 import { inventoryMeasurementAt } from "./measurements.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import { InventoryDeficitPolicy } from "./projection.js";
@@ -620,7 +620,8 @@ export async function readInventoryScopedGlobalAvailability(input: ReadInventory
           revisions: revisionIds.map(/** Build this revision's availability from its captured signed pool. */ (revisionId) => {
             const poolSelector = inventoryRecordedDeficitPoolSelector(selector, revisionId);
             const signedRows: InventoryScopedStockPosition[] = [];
-            const positions = [];
+            /** Positive and signed rows inside the caller's exact selector for this revision. */
+            const positions: InventoryStockPosition[] = [];
             for (const row of rowsByRevision.get(revisionId) ?? []) {
               if (inventoryScopedStockMatches(row.position.key, poolSelector, row.ancestry)) signedRows.push(row);
               if (inventoryScopedStockMatches(row.position.key, selector, row.ancestry)) positions.push(row.position);
