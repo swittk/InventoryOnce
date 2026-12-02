@@ -6967,11 +6967,17 @@ it("intersects declared qualified dimensions before visiting reservation interva
   if (firstPosition === undefined) throw new Error("Expected the first qualified stock position.");
   /** One narrow position provides a one-candidate positive control before the complete frontier query. */
   const narrowQuery = { positions: [{ position: firstPosition, ancestry: ["dimension-store"] }], atEpochMs: time1 };
-  /** Observe the existing first placement-group check after an interval is yielded and before residual matching. */
+  /** This actual published interval identifies a present placement alternative in the shared index recipe. */
+  const namedInterval = measuredIndex["intervals"].get("dimension-reserve-0");
+  if (namedInterval === undefined) throw new Error("Expected the publicly reserved first dimension interval.");
+  /** Count a real membership check on both unfiltered and active-alternative index implementations. */
   const entryKey = inventoryReservationIndexClauses(narrowQuery,
     (revisionId) => catalog.itemRevision(revisionId).qualifiedDimensions.map((dimension) => dimension.dimensionId))
-    .find((clause) => clause.groups.length > 1)?.groups[0]?.keys[0];
-  if (entryKey === undefined) throw new Error("Expected the broad-claim placement membership boundary.");
+    .find((clause) => clause.groups.length > 1)?.groups[0]?.keys.find(
+      /** An absent wildcard is not an observable candidate check after active filtering. */
+      (key) => namedInterval.keys.has(key),
+    );
+  if (entryKey === undefined) throw new Error("Expected a present broad-claim placement membership boundary.");
   /** Count only this index's interval-local first-group checks, not unrelated Set operations or iterator internals. */
   let intervalVisits = 0;
   const checks = [...measuredIndex["intervals"].values()].map(
@@ -6979,7 +6985,7 @@ it("intersects declared qualified dimensions before visiting reservation interva
     (interval) => {
       const has = interval.keys.has.bind(interval.keys);
       return vi.spyOn(interval.keys, "has").mockImplementation(
-        /** The first alternative in the first group is tested once for every unvisited yielded candidate. */
+        /** The present placement alternative is tested once for each unvisited yielded candidate in this fixture. */
         (key) => {
           if (key === entryKey) intervalVisits += 1;
           return has(key);
@@ -7230,9 +7236,20 @@ it("filters expired reservation intervals before residual membership checks", /*
     position: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "P", lotId }, ancestry: ["P"],
   }));
   const query = { positions, atEpochMs: time3 };
+  /** Choose actual retained representatives from both physical cohorts used by the temporal controls. */
+  const liveInterval = index["intervals"].get("reserve-" + currentLots[0]);
+  const endedInterval = index["intervals"].get("reserve-" + endedIds[0]);
+  if (liveInterval === undefined || endedInterval === undefined) throw new Error("Expected both publicly produced temporal cohorts.");
+  /** A shared present posting remains observable when absent wildcard alternatives are omitted. */
   const entryKey = inventoryReservationIndexClauses(query, () => [])
-    .find((clause) => clause.groups.length > 1)?.groups[0]?.keys[0];
-  if (entryKey === undefined) throw new Error("Expected a real broad placement membership check.");
+    .find((clause) => clause.groups.length > 1)?.groups.flatMap(
+      /** Preserve the public core recipe's order while selecting a genuine common membership. */
+      (group) => group.keys,
+    ).find(
+      /** Both the eight current and seventy-two historical intervals must reach this same check. */
+      (key) => liveInterval.keys.has(key) && endedInterval.keys.has(key),
+    );
+  if (entryKey === undefined) throw new Error("Expected a present membership shared by both temporal cohorts.");
   /** Count membership checks after expiry filtering, not private posting-tree node visits. */
   let residualMembershipChecks = 0;
   /** Keep each observation local to its real retained interval. */

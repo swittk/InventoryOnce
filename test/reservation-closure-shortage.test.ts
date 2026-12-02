@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import * as selectorRules from "../src/selectors.js";
 
 import {
   InventoryDeficitPolicy,
@@ -219,7 +220,9 @@ it.each([
       nowEpochMs: () => recordedAtEpochMs,
     }, InventoryDeficitPolicy.Record);
     const store = { itemId: item.itemId, placementNodeId: "store" };
+    /** Zero reservation-axis capacity must not consume the later real debt bridge. */
     const neutralLot = "m-neutral-debt";
+    /** Move the genuine negative reservation-axis row before or after the neutral control. */
     const realLot = realDebtFirst ? "a-real-debt" : "z-real-debt";
     const hasRealDebt = realDebtFirst !== undefined;
     await inventory.stock.issue({
@@ -266,9 +269,18 @@ it.each([
       independent: [{ axisId: "weight", quantity: parseQuantity("-1", "kg") }],
     });
     const command = {
-      operationId: "axis-reserve-b", reservationId: "B", itemRevisionId: item.revisionId,
+      /** Retry the same authored admission after the conflicting hold is released. */
+      operationId: "axis-reserve-b",
+      /** The second claim competes through shared signed backing. */
+      reservationId: "B",
+      /** Retain the exact weight-reservation schema. */
+      itemRevisionId: item.revisionId,
+      /** Limit prospective positive stock to B's own real lot. */
       selector: { itemId: item.itemId, placementNodeIds: ["store"], lotIds: ["claim-b"] },
-      requested: parseQuantity("1", "kg"), createdAtEpochMs: time3,
+      /** The claim needs one exact kilogram on its independent reservation axis. */
+      requested: parseQuantity("1", "kg"),
+      /** Preserve admission chronology through rejection, release and exact replay. */
+      createdAtEpochMs: time3,
     };
     const before = storage.readSegmentedStockHead();
     /** Observe actual native query results so zero-axis rows cannot silently hydrate unrelated claims. */
@@ -1854,3 +1866,104 @@ it.each([false, true].flatMap(
     }
   },
 );
+
+/** Receiving shared loose stock may connect previously independent admitted claims without changing their fulfillment. */
+it.each([
+  { canonical: false, perClaimRows: 1 }, { canonical: true, perClaimRows: 1 },
+  { canonical: false, perClaimRows: 4 }, { canonical: true, perClaimRows: 4 },
+])("reports admitted divisible claims after a receipt joins their components (canonical=$canonical, rowsPerClaim=$perClaimRows)", async ({ canonical, perClaimRows }) => {
+  const storage = createInMemoryInventoryDurableStorage();
+  /** Advance the report cut only after the claims have all been admitted independently. */
+  let now = time1;
+  const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage, createTabletCatalog(), {
+    /** Read the same occurrence cut for the report and rich availability. */
+    nowEpochMs: () => now,
+  }, InventoryDeficitPolicy.Record);
+  /** Each claim owns an eligible lot before the empty common lot receives capacity. */
+  const ids = Array.from({ length: 129 }, (_, index) => `joined-${String(index).padStart(3, "0")}`);
+  /** The larger case has 516 real rows before the common receipt, beyond the whole-stock row bound. */
+  const placementNodeIds = Array.from({ length: perClaimRows }, (_, index) => "joined-store-" + index);
+  const totalRequested = String(ids.length * perClaimRows);
+  await inventory.stock.receiveMany({
+    /** One supported receipt seeds the independent physical resources. */
+    operationId: "joined-report-initial",
+    /** All original stock predates claim admission. */
+    occurredAtEpochMs: time0,
+    /** Every claim initially has separate, exactly sufficient private capacity. */
+    lines: ids.flatMap(
+      /** A claim retains its distinct lot while its ordinary stock spans several bins. */
+      (lotId) => placementNodeIds.map(
+        /** Every row is a separate publicly received physical position. */
+        (placementNodeId) => ({
+          /** Exact item, lot and direct placement for this capacity. */
+          to: loosePosition(placementNodeId, { lotId }),
+          /** One divisible piece funds this part of the claim. */
+          amount: stockAmount("1", "piece"),
+        }),
+      ),
+    ),
+  });
+  for (const id of ids) await inventory.reservations.reserve({
+    /** Freeze one ordinary admission identity per claim. */
+    operationId: "reserve-" + id,
+    /** Keep all admitted identities visible in the resulting report. */
+    reservationId: id,
+    /** The original claims and the later receipt use the same immutable revision. */
+    itemRevisionId: "item-a-v2",
+    /** The shared lot is eligible but has no capacity during admission. */
+    selector: { itemId: "item-a", placementNodeIds, lotIds: [id, "shared"] },
+    /** Each admitted claim continues to require its full original private capacity. */
+    requested: parseQuantity(String(perClaimRows), "piece"),
+    /** All claims are admitted before the ordinary receive joins their scopes. */
+    createdAtEpochMs: time1,
+  });
+  const before = await inventory.read.reservationFeasibility(time1);
+  expect(before.status).toBe(InventoryReservationFeasibilityStatus.Feasible);
+  expect(before.groups).toEqual([{
+    /** Every independently admitted claim belongs to the same public item report. */
+    itemId: "item-a",
+    /** Loose scalar pieces use this shared reservation axis. */
+    axisId: "pieces",
+    /** No claim can disappear when the component graph changes. */
+    reservationIds: ids,
+    /** Preserve the complete admitted demand. */
+    requested: parseQuantity(totalRequested, "piece"),
+    /** Existing private lots fully satisfy every claim. */
+    fulfillable: parseQuantity(totalRequested, "piece"),
+    /** There is no original shortage. */
+    shortage: parseQuantity("0", "piece"),
+  }]);
+  now = time2;
+  const world = vi.spyOn(storage, "readWorld");
+  if (!canonical) world.mockRejectedValue(new Error("Connected native report requested the complete world."));
+  /** Observe actual selector work without replacing the shared matcher or its return values. */
+  const matches = vi.spyOn(selectorRules, "inventoryStockPositionMatchesSelector");
+  try {
+    await inventory.stock.receive({
+      /** This is physical work, not a new admission or claim mutation. */
+      operationId: "joined-report-shared-receipt",
+      /** The common capacity appears only after all independent admissions. */
+      occurredAtEpochMs: time2,
+      /** One eligible lot connects all existing claims. */
+      to: loosePosition("joined-store-0", { lotId: "shared" }),
+      /** Additional loose supply cannot reduce feasible fulfillment. */
+      amount: stockAmount("1", "piece"),
+    });
+    const head = storage.readSegmentedStockHead();
+    matches.mockClear();
+    const after = await inventory.read.reservationFeasibility(time2);
+    /** Each claim has its private rows and one common capacity edge, not a full claim-by-row product. */
+    const eligibleEdges = ids.length * (perClaimRows + 1);
+    expect(matches.mock.calls.length).toBeLessThanOrEqual(eligibleEdges * 8);
+    expect(after.status).toBe(InventoryReservationFeasibilityStatus.Feasible);
+    expect(after.groups).toEqual(before.groups);
+    const availability = await inventory.read.availability({ itemId: "item-a", placementNodeIds }, time2);
+    expect(availability.revisions[0]?.physicalOnHand.primary.quantity).toEqual(parseQuantity(String(ids.length * perClaimRows + 1), "piece"));
+    expect(availability.reservationFeasibility).toEqual(after);
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+    if (!canonical) expect(world).not.toHaveBeenCalled();
+  } finally {
+    matches.mockRestore();
+    world.mockRestore();
+  }
+}, 30_000);

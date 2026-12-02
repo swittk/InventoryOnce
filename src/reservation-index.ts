@@ -73,10 +73,15 @@ export function inventoryReservationIndexClauses(input: QueryInventorySegmentedR
   }];
   if (input.selection === InventoryReservationQuerySelection.ExactAllocations) {
     const clauses: InventoryReservationIndexClause[] = [];
-    for (const positionQuery of input.positions) clauses.push({
-      groups: [{ keys: [reservationIndexKey("exact", inventoryStockPositionIdentity(positionQuery.position))] }],
-      positionQuery,
-    });
+    for (const positionQuery of input.positions) {
+      if (input.itemRevisionId !== undefined && positionQuery.position.itemRevisionId !== input.itemRevisionId) continue;
+      clauses.push({
+        /** Exact bindings need only this selected physical posting. */
+        groups: [{ keys: [reservationIndexKey("exact", inventoryStockPositionIdentity(positionQuery.position))] }],
+        /** Preserve the captured row for the existing semantic matcher. */
+        positionQuery,
+      });
+    }
     return clauses;
   }
   if (input.positions === undefined) return [{
@@ -86,9 +91,12 @@ export function inventoryReservationIndexClauses(input: QueryInventorySegmentedR
   const clauses: InventoryReservationIndexClause[] = [];
   /** Immutable definitions are read once per revision, even when many frontier rows share it. */
   const dimensionsByRevision = new Map<string, readonly string[]>();
+  /** Lots at one accepted placement share the same immutable ancestry and subtree alternatives. */
+  const subtreeGroupsByRevision = new Map<string, Map<readonly string[], InventoryReservationIndexKeyGroup>>();
   for (const positionQuery of input.positions) {
     const { position, ancestry, deficitPool } = positionQuery;
     const revisionId = position.itemRevisionId;
+    if (input.itemRevisionId !== undefined && revisionId !== input.itemRevisionId) continue;
     /** Intersect dimension postings for broad claims competing for this position. */
     const groups: InventoryReservationIndexKeyGroup[] = [];
     /** Optional physical identities select wildcard, presence and exact-value postings. */
@@ -124,12 +132,22 @@ export function inventoryReservationIndexClauses(input: QueryInventorySegmentedR
           : [reservationIndexKey("broad", revisionId, "qualified", dimensionId, "any"), reservationIndexKey("broad", revisionId, "qualified", dimensionId, "present"), reservationIndexKey("broad", revisionId, "qualified", dimensionId, "value", value)] });
       }
     }
-    groups.push({ keys: [
-      reservationIndexKey("broad", revisionId, "within", "any"),
-      ...ancestry.map(
-        /** Every accepted ancestor can own a broad subtree claim. */
-        (nodeId) => reservationIndexKey("broad", revisionId, "within", "value", nodeId)),
-    ] });
+    let subtreeGroups = subtreeGroupsByRevision.get(revisionId);
+    if (subtreeGroups === undefined) {
+      subtreeGroups = new Map();
+      subtreeGroupsByRevision.set(revisionId, subtreeGroups);
+    }
+    let subtreeGroup = subtreeGroups.get(ancestry);
+    if (subtreeGroup === undefined) {
+      const keys = [reservationIndexKey("broad", revisionId, "within", "any")];
+      for (const nodeId of ancestry) keys.push(reservationIndexKey("broad", revisionId, "within", "value", nodeId));
+      subtreeGroup = {
+        /** One complete wildcard/ancestor union shared by rows at this accepted path. */
+        keys,
+      };
+      subtreeGroups.set(ancestry, subtreeGroup);
+    }
+    groups.push(subtreeGroup);
     groups.push({ keys: [
       reservationIndexKey("broad", revisionId, "whereabouts-state", "any"),
       ...(position.whereaboutsState === undefined ? [] : [reservationIndexKey("broad", revisionId, "whereabouts-state", "value", position.whereaboutsState)]),
@@ -142,14 +160,20 @@ export function inventoryReservationIndexClauses(input: QueryInventorySegmentedR
   return clauses;
 }
 
+/** Indexed physical memberships captured from the same immutable reservation lifecycle row. */
+interface InventoryReservationAllocationMembership {
+  /** Exact position identities avoid visiting unrelated allocations. */
+  readonly allocationsByPosition?: Pick<ReadonlySet<string>, "has">;
+  /** Direct-placement identities support shared deficit-pool queries. */
+  readonly allocationPlacementNodes?: Pick<ReadonlySet<string | undefined>, "has">;
+}
+
 /** Apply the current selector and lifecycle semantics to an indexed candidate at the requested cut. */
 export function inventoryReservationMatchesQuery(
   operation: InventoryReservationOperation,
   input: QueryInventorySegmentedReservationsInput,
-  /** Optional exact membership indexed from this same lifecycle row, avoiding unrelated allocation visits. */
-  allocationPositions?: Pick<ReadonlySet<string>, "has">,
-  /** Optional direct-placement membership from the same lifecycle row for shared deficit-pool queries. */
-  allocationPlacementNodes?: Pick<ReadonlySet<string | undefined>, "has">,
+  /** Name the two physical index domains at each optimized call site. */
+  { allocationsByPosition: allocationPositions, allocationPlacementNodes }: InventoryReservationAllocationMembership = {},
 ): boolean {
   const reservation = operation.reservationAfter;
   if (reservation.lastChangedAtEpochMs > input.atEpochMs || !inventoryReservationIsActiveAt(reservation, input.atEpochMs)) return false;
@@ -448,6 +472,8 @@ export class InMemoryInventoryReservationIndex {
     const countsAtCut = new Map<string, InventoryReservationPostingCount>();
     /** Reuse intersections with no remaining unmatched candidates within this fixed-cut query. */
     const exhaustedIntersections = new Set<string>();
+    /** Shared subtree groups resolve their active alternatives only once at this occurrence cut. */
+    const activeGroups = new Map<InventoryReservationIndexKeyGroup, InventoryReservationIndexKeyGroup>();
     /** Count only far enough to prove whether a posting can improve the current candidate bound. */
     const postingCountAtCut = (key: string, limit: number): number => {
       /** Retain traversal progress when a later clause needs a larger bound for this posting. */
@@ -472,11 +498,27 @@ export class InMemoryInventoryReservationIndex {
     for (const clause of inventoryReservationIndexClauses(input, this.qualifiedDimensionIdsForRevision)) {
       const residualInput = input.selection === InventoryReservationQuerySelection.BroadRepresentatives || clause.positionQuery === undefined
         ? input : { ...input, positions: [clause.positionQuery] };
+      /** Only alternatives active at this cut can affect membership or the intersection identity. */
+      const groups: InventoryReservationIndexKeyGroup[] = [];
+      for (const group of clause.groups) {
+        let active = activeGroups.get(group);
+        if (active === undefined) {
+          const keys: string[] = [];
+          for (const key of group.keys) if (postingCountAtCut(key, 1) > 0) keys.push(key);
+          active = {
+            /** Omit ended or future subtree postings without rescanning the captured path. */
+            keys,
+          };
+          activeGroups.set(group, active);
+        }
+        groups.push(active);
+        if (active.keys.length === 0) break;
+      }
       /** Retained sizes provide a cheap initial upper bound, never the final active comparison. */
       let smallest: InventoryReservationIndexKeyGroup | undefined;
       /** Every selected candidate group's actual active count is at most this current bound. */
       let smallestCount = Infinity;
-      for (const group of clause.groups) {
+      for (const group of groups) {
         /** Sum alternative posting sizes without traversing their retained history. */
         let retainedCount = 0;
         for (const key of group.keys) retainedCount += this.postings.get(key)?.size ?? 0;
@@ -485,7 +527,7 @@ export class InMemoryInventoryReservationIndex {
       if (smallestCount === 0) continue;
       /** Ordered eligible groups identify repeated intersections independently of inactive alternatives. */
       const eligibleGroups: string[][] = [];
-      for (const group of clause.groups) {
+      for (const group of groups) {
         /** Exact when smaller than the current bound, otherwise sufficient to reject this candidate. */
         let count = 0;
         /** Only alternatives with an interval active at this cut contribute to the group's identity. */
@@ -512,7 +554,7 @@ export class InMemoryInventoryReservationIndex {
           // Already returned claims cannot contribute another result from any remaining position.
           if (seen.has(interval.operation.reservationId)) continue;
           let matches = true;
-          for (const group of clause.groups) {
+          for (const group of groups) {
             let matchedGroup = false;
             for (const otherKey of group.keys) {
               if (interval.keys.has(otherKey)) { matchedGroup = true; break; }
@@ -521,7 +563,7 @@ export class InMemoryInventoryReservationIndex {
           }
           if (!matches) continue;
           // An unmatched residual still needs a later position even when its posting groups repeat.
-          if (!inventoryReservationMatchesQuery(interval.operation, residualInput, interval.allocationsByPosition, interval.allocationPlacementNodes)) {
+          if (!inventoryReservationMatchesQuery(interval.operation, residualInput, interval)) {
             intersectionIsExhausted = false;
             continue;
           }

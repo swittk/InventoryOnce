@@ -421,6 +421,10 @@ interface ReservationCompetitionComponent {
   readonly positionIds: Set<string>;
   /** Whether a changed claim or pre-event physical resource reaches this component. */
   seeded: boolean;
+  /** Diagnostic-only eligible claim edges, captured by the same indexed physical discovery. */
+  readonly claimsByPosition?: Map<string, ReadonlySet<InventoryReservation>>;
+  /** Number of real positive edges already retained for this diagnostic component. */
+  edgeCount: number;
 }
 
 /** A current or prior scope fragment sharing one logical claim component. */
@@ -474,7 +478,22 @@ function reservationCompetitionComponents(
   function componentFor(id: string): ReservationCompetitionComponent {
     let component = components.get(id);
     if (component === undefined) {
-      component = { size: 1, groups: new Map(), positionIds: new Set(), seeded: input.allActiveClaims === true || id === input.reservationId };
+      component = {
+        /** One logical claim starts this component. */
+        size: 1,
+        /** Competing-axis counts bound explicit admission before broad expansion. */
+        groups: new Map(),
+        /** Signed backing is retained only for diagnostic partitioning. */
+        positionIds: new Set(),
+        /** Reports select every active component; admissions select their changed claim. */
+        seeded: input.allActiveClaims === true || id === input.reservationId,
+        ...(input.allActiveClaims ? {
+          /** Reuse indexed eligibility instead of rebuilding a claim-by-stock matrix. */
+          claimsByPosition: new Map<string, ReadonlySet<InventoryReservation>>(),
+        } : {}),
+        /** No capacity row has connected this claim yet. */
+        edgeCount: 0,
+      };
       components.set(id, component);
     }
     return component;
@@ -491,9 +510,9 @@ function reservationCompetitionComponents(
     }
     return root;
   }
-  /** Reject only a reached component, preserving unrelated large groups for their own admissions. */
+  /** Bound new admissions before expansion; reports decide from actual divisible or whole-stock capacity. */
   function checkReachedLimit(component: ReservationCompetitionComponent): void {
-    if (!component.seeded) return;
+    if (!component.seeded || input.allActiveClaims) return;
     for (const count of component.groups.values()) {
       if (count > MAXIMUM_RESERVATION_FEASIBILITY_RESERVATIONS) {
         throw new InventoryReservationFeasibilityLimitError("Reservation feasibility group has too many claims; narrow or partition the scope.");
@@ -510,6 +529,11 @@ function reservationCompetitionComponents(
     first.size += second.size;
     first.seeded ||= second.seeded;
     for (const identity of second.positionIds) first.positionIds.add(identity);
+    if (first.claimsByPosition !== undefined && second.claimsByPosition !== undefined) {
+      for (const [identity, claims] of second.claimsByPosition) first.claimsByPosition.set(identity, claims);
+      first.edgeCount += second.edgeCount;
+      assertReservationFeasibilityEdgeCount(first.edgeCount);
+    }
     for (const [group, count] of second.groups) first.groups.set(group, (first.groups.get(group) ?? 0) + count);
     checkReachedLimit(first);
     return first;
@@ -538,11 +562,15 @@ function reservationCompetitionComponents(
   }
   /** Narrow physical candidate postings refer to scope fragments, never invented lifecycle rows. */
   const postings = new Map<string, Set<ReservationCompetitionScope>>();
+  /** A physical seed without a current or prior claim needs no revision-stock walk. */
+  const postedRevisionIds = new Set<string>();
   /** Ancestry is needed only if an actual broad claim constrains a subtree. */
   let needsAncestry = false;
   /** Index a real current or prior fragment under its shared logical claim identity. */
   function addScope(claim: InventoryReservation): void {
     const keys = new Set(inventoryReservationIndexKeys(claim, claim.allocations.length > 0 ? [] : qualifiedDimensions(claim.itemRevisionId)));
+    if (keys.size === 0) return;
+    postedRevisionIds.add(claim.itemRevisionId);
     const scope: ReservationCompetitionScope = {
       claim, keys, component: componentFor(claim.reservationId),
       allocationPositions: new Set(claim.allocations.map(
@@ -582,6 +610,8 @@ function reservationCompetitionComponents(
   ): ReservationCompetitionComponent | undefined {
     let connected: ReservationCompetitionComponent | undefined;
     const identity = inventoryStockPositionIdentity(query.position);
+    /** Only reports retain positive eligibility; admissions keep their original streaming graph. */
+    const eligibleClaims = input.allActiveClaims && !query.deficitPool ? new Set<InventoryReservation>() : undefined;
     /** A fragment may occur in several alternative postings but contributes one edge here. */
     const seen = new Set<ReservationCompetitionScope>();
     for (const clause of inventoryReservationIndexClauses({ positions: [query], atEpochMs: input.atEpochMs }, qualifiedDimensions)) {
@@ -613,10 +643,19 @@ function reservationCompetitionComponents(
         // Exact measured bindings and direct-pool debt retain their existing capacity edges.
         if (!query.deficitPool && claim.allocations.length === 0 && issue !== undefined &&
             !reservationClaimCanUseStockIncrement(claim.requested, issue.capacity, issue.restrictions)) continue;
+        if (eligibleClaims !== undefined) {
+          eligibleClaims.add(claim);
+          assertReservationFeasibilityEdgeCount(eligibleClaims.size);
+        }
         const component = rootOf(scope.component);
         if (seed) { component.seeded = true; checkReachedLimit(component); }
         connected = connected === undefined ? component : join(connected, component);
       }
+    }
+    if (connected?.claimsByPosition !== undefined && eligibleClaims !== undefined) {
+      connected.claimsByPosition.set(identity, eligibleClaims);
+      connected.edgeCount += eligibleClaims.size;
+      assertReservationFeasibilityEdgeCount(connected.edgeCount);
     }
     return connected;
   }
@@ -625,6 +664,8 @@ function reservationCompetitionComponents(
   /** Global components retain every signed backing row when a real negative pool joins their claims. */
   const debtPools: ReservationCompetitionDebtPool[] = [];
   for (const revisionId of revisionIds) {
+    // A protected physical row cannot reach a claim when this revision has no posted scope.
+    if (!postedRevisionIds.has(revisionId)) continue;
     const item = input.catalog.itemRevision(revisionId);
     const axis = input.catalog.measurementAxis(item, item.reservationAxisId);
     for (const identity of projection.positionIdsByItemRevisionId[revisionId] ?? []) {
@@ -774,7 +815,14 @@ export function inspectWorkingInventoryReservationFeasibility({
       (reservations.length === 1 || (rowCount <= MAXIMUM_RESERVATION_FEASIBILITY_POSITIONS &&
         (allClaimsExactlyAllocated || reservations.length * rowCount <= MAXIMUM_RESERVATION_FEASIBILITY_EDGES)));
     const feasibility = fitsSingleSolver
-      ? reservationGroupFeasibility(catalog, projection, reservations, atEpochMs, allocationsByReservation)
+      ? reservationGroupFeasibility({
+          /** Preserve the selected immutable catalogue and captured physical authority. */
+          catalog, projection,
+          /** Evaluate the same ordered claims at the accepted occurrence cut. */
+          reservations, atEpochMs,
+          /** Reuse allocation lists already inspected for route selection. */
+          capturedAllocations: allocationsByReservation,
+        })
       : partitionedReservationGroupFeasibility({ catalog, projection, book, atEpochMs }, reservations);
     const shortage = {
       amountMinor: feasibility.requestedMinor - feasibility.fulfillableMinor,
@@ -829,8 +877,20 @@ function partitionedReservationGroupFeasibility(
   const requested: ExactQuantityDigits = { minor: 0n, decimals: 0 };
   const fulfillable: ExactQuantityDigits = { minor: 0n, decimals: 0 };
   for (const [component, claims] of partitions) {
-    const result = reservationGroupFeasibility(input.catalog,
-      selectInventoryReservationStockContext(projection, component.positionIds), claims, input.atEpochMs);
+    const result = reservationGroupFeasibility({
+      /** Preserve the exact catalogue used by indexed component discovery. */
+      catalog: input.catalog,
+      /** Retain complete signed backing and the accepted ancestry/expiry readers. */
+      projection: selectInventoryReservationStockContext(projection, component.positionIds),
+      /** Preserve every admitted claim in this connected component. */
+      reservations: claims,
+      /** Eligibility and fulfillment share the same occurrence cut. */
+      atEpochMs: input.atEpochMs,
+      ...(component.claimsByPosition === undefined ? {} : {
+        /** Reuse indexed positive eligibility instead of repeating all claim/row comparisons. */
+        capturedEligibility: component.claimsByPosition,
+      }),
+    });
     addExactQuantityDigits(requested, result.requestedMinor, result.decimals);
     addExactQuantityDigits(fulfillable, result.fulfillableMinor, result.decimals);
   }
@@ -1584,14 +1644,23 @@ interface ReservationGroupFeasibility {
   readonly fulfillableMinor: bigint;
 }
 
-/** Maximum claims accepted in one competing feasibility group. */
+/** Maximum claims admitted together or evaluated by one whole-stock assignment search. */
 export const MAXIMUM_RESERVATION_FEASIBILITY_RESERVATIONS = 128;
-/** Maximum positive stock rows accepted in one competing feasibility group. */
+/** Maximum positive stock rows evaluated by one whole-stock assignment search. */
 export const MAXIMUM_RESERVATION_FEASIBILITY_POSITIONS = 512;
 /** Maximum claim-to-position eligibility edges accepted before failing closed. */
 export const MAXIMUM_RESERVATION_FEASIBILITY_EDGES = 8_192;
 /** Maximum real integer-assignment states explored before asking the caller to narrow scope. */
 export const MAXIMUM_RESERVATION_FEASIBILITY_STATES = 100_000;
+
+/** Bound actual eligibility edges before retaining a larger flow or assignment graph. */
+function assertReservationFeasibilityEdgeCount(edgeCount: number): void {
+  if (edgeCount > MAXIMUM_RESERVATION_FEASIBILITY_EDGES) {
+    throw new InventoryReservationFeasibilityLimitError(
+      "Reservation feasibility graph has too many eligible claim/stock pairs; narrow the selectors."
+    );
+  }
+}
 
 /** Return whether one current position may back this claim at the supplied authority time. */
 function reservationPositionEligible(
@@ -1619,33 +1688,42 @@ function reservationPositionEligible(
   );
 }
 
+/** Captured physical authority and optional indexed eligibility for one competing group. */
+interface ReservationGroupFeasibilityInput {
+  /** Immutable item, measurement and package definitions. */
+  readonly catalog: InventoryCatalogLookup;
+  /** Complete signed backing of the selected claims. */
+  readonly projection: InventoryReservationStockContext;
+  /** Distinct active claims in deterministic group order. */
+  readonly reservations: readonly InventoryReservation[];
+  /** Shared occurrence cut for eligibility and expiry. */
+  readonly atEpochMs: number;
+  /** Allocation lists already captured for routing in this same claim order. */
+  readonly capturedAllocations?: readonly (readonly InventoryReservationAllocation[])[];
+  /** Real positive edges retained by indexed diagnostic component discovery. */
+  readonly capturedEligibility?: ReadonlyMap<string, ReadonlySet<InventoryReservation>>;
+}
+
 /** Return the exact maximum simultaneous assignment for one competing group. */
-function reservationGroupFeasibility(
-  catalog: InventoryCatalogLookup,
-  projection: InventoryReservationStockContext,
-  reservations: readonly InventoryReservation[],
-  atEpochMs: number,
-  /** Reuse allocation lists captured for routing, in the same reservation order. */
-  capturedAllocations?: readonly (readonly InventoryReservationAllocation[])[]
-): ReservationGroupFeasibility {
+function reservationGroupFeasibility({
+  catalog, projection, reservations, atEpochMs, capturedAllocations, capturedEligibility,
+}: ReservationGroupFeasibilityInput): ReservationGroupFeasibility {
   const first = reservations[0];
   if (first === undefined) {
     return { decimals: 0, requestedMinor: 0n, fulfillableMinor: 0n };
   }
   const item = catalog.itemRevision(first.itemRevisionId);
   const axis = catalog.measurementAxis(item, item.reservationAxisId);
-  if (reservations.length > MAXIMUM_RESERVATION_FEASIBILITY_RESERVATIONS) {
-    throw new InventoryReservationFeasibilityLimitError(
-      "Reservation feasibility group has too many claims; narrow or partition the scope."
-    );
-  }
   // Freeze each allocation list once. Exact claims do not need broad selector × position scans.
   const allocationsByReservation = capturedAllocations ?? reservations.map(
     /** Freeze one reservation's exact allocation list before graph construction. */
     (reservation) => reservation.allocations
   );
   const broadReservations: InventoryReservation[] = [];
-  const candidatePositionIdentities = new Set<string>();
+  /** Captured positive eligibility already proved candidate membership at this cut. */
+  const candidatePositionIdentities = new Set<string>(capturedEligibility?.keys());
+  /** Resolve indexed claim references to their original allocation and graph slots. */
+  const indexByReservation = new Map<InventoryReservation, number>();
   /** Common scale includes requested, allocated and remaining stock quantities. */
   let decimals = 0;
   for (
@@ -1656,6 +1734,7 @@ function reservationGroupFeasibility(
     const reservation = reservations[reservationIndex];
     const allocations = allocationsByReservation[reservationIndex];
     if (reservation === undefined || allocations === undefined) continue;
+    indexByReservation.set(reservation, reservationIndex);
     decimals = Math.max(decimals, reservation.requested.decimals);
     if (allocations.length === 0) {
       broadReservations.push(reservation);
@@ -1666,14 +1745,14 @@ function reservationGroupFeasibility(
       const identity = inventoryStockPositionIdentity(allocation.position);
       const position = projection.positions[identity];
       if (
-        position !== undefined &&
+        capturedEligibility === undefined && position !== undefined &&
         reservationPositionEligible(reservation, projection, position.key, atEpochMs)
       ) {
         candidatePositionIdentities.add(identity);
       }
     }
   }
-  if (broadReservations.length > 0) {
+  if (broadReservations.length > 0 && capturedEligibility === undefined) {
     for (const identity of inventorySparseRecordValue(
       projection.positionIdsByItemRevisionId,
       first.itemRevisionId
@@ -1733,15 +1812,14 @@ function reservationGroupFeasibility(
     let frozenWeightClaims: number[] | undefined;
     /** Whether an eligible prospective claim could draw the whole unfixed row. */
     let broadCanUseWholeRow = false;
-    for (
-      let reservationIndex = 0;
-      reservationIndex < reservations.length;
-      reservationIndex += 1
-    ) {
-      const reservation = reservations[reservationIndex];
+    /** Diagnostic edges have already passed the same selector, expiry and legal-increment checks. */
+    const eligibleClaims = capturedEligibility === undefined ? reservations : capturedEligibility.get(identity) ?? [];
+    for (const reservation of eligibleClaims) {
+      // Discovery and this group share the same immutable claim objects.
+      const reservationIndex = indexByReservation.get(reservation)!;
       const allocations = allocationsByReservation[reservationIndex];
-      if (reservation === undefined || allocations === undefined) continue;
-      if (
+      if (allocations === undefined) continue;
+      if (capturedEligibility !== undefined || (
         allocations.length === 0
           ? reservationPositionEligible(
               reservation,
@@ -1761,7 +1839,7 @@ function reservationGroupFeasibility(
                   atEpochMs
                 )
             )
-      ) {
+      )) {
         // A prospective claim needs at least one legal increment; retained measured bindings keep their own evidence.
         if (indivisibleIncrement !== undefined && allocations.length === 0 &&
             compareQuantity(reservation.requested, indivisibleIncrement) < 0) continue;
@@ -1839,12 +1917,6 @@ function reservationGroupFeasibility(
         : { stockSplit: position.stockSplit }),
     });
   }
-  if (positions.length > MAXIMUM_RESERVATION_FEASIBILITY_POSITIONS) {
-    throw new InventoryReservationFeasibilityLimitError(
-      "Reservation feasibility group has too many stock rows; narrow or partition the scope."
-    );
-  }
-
   if (decimals > 0) {
     for (const [index, position] of positions.entries()) {
       if (position.indivisibleIncrement !== undefined) continue;
@@ -1875,76 +1947,98 @@ function reservationGroupFeasibility(
     });
   }
 
+  // Exact bindings above do not search assignments; loose-only reports use the existing flow below.
+  if (hasWholeStock && reservations.length > MAXIMUM_RESERVATION_FEASIBILITY_RESERVATIONS) {
+    throw new InventoryReservationFeasibilityLimitError(
+      "Reservation feasibility group has too many claims; narrow or partition the scope."
+    );
+  }
+  if (hasWholeStock && positions.length > MAXIMUM_RESERVATION_FEASIBILITY_POSITIONS) {
+    throw new InventoryReservationFeasibilityLimitError(
+      "Reservation feasibility group has too many stock rows; narrow or partition the scope."
+    );
+  }
   let totalRequested = 0n;
+  /** Exact demand at the single scale shared by this component. */
   const requestedByReservation: bigint[] = [];
+  /** Whole-stock searches keep dense rows; divisible flow retains only actual positive cells. */
   const edgeCapacityByReservation: bigint[][] = [];
+  /** Exact allocations are keyed once, not rescanned for each capacity row. */
+  const allocatedByPositionByReservation: (ReadonlyMap<string, bigint> | undefined)[] = [];
+  /** Loose flow visits its actual edges instead of every possible claim/position pair. */
+  const positivePositionsByReservation: number[][] | undefined = hasWholeStock ? undefined : [];
   /** Reuse scaled divisible capacities across eligible edges and the total capacity bound. */
   const divisibleCapacityByPosition: bigint[] = [];
   /** Upper limit on divisible stock each claim can draw through its own edges. */
   const divisibleCapacityByReservation: bigint[] = [];
-  let edgeCount = 0;
-  for (
-    let reservationIndex = 0;
-    reservationIndex < reservations.length;
-    reservationIndex += 1
-  ) {
+  for (let reservationIndex = 0; reservationIndex < reservations.length; reservationIndex += 1) {
     const reservation = reservations[reservationIndex];
     const allocations = allocationsByReservation[reservationIndex];
     if (reservation === undefined || allocations === undefined) continue;
     const requested = quantityAtDecimals(reservation.requested, decimals);
     totalRequested += requested;
     requestedByReservation.push(requested);
+    edgeCapacityByReservation.push(hasWholeStock ? new Array<bigint>(positions.length).fill(0n) : []);
+    positivePositionsByReservation?.push([]);
+    divisibleCapacityByReservation.push(0n);
+    if (allocations.length === 0) {
+      allocatedByPositionByReservation.push(undefined);
+      continue;
+    }
     const allocatedByPosition = new Map<string, bigint>();
     for (const allocation of allocations) {
-      allocatedByPosition.set(
-        inventoryStockPositionIdentity(allocation.position),
-        quantityAtDecimals(allocation.quantity, decimals)
-      );
+      allocatedByPosition.set(inventoryStockPositionIdentity(allocation.position), quantityAtDecimals(allocation.quantity, decimals));
     }
-    const edgeCapacities: bigint[] = [];
-    let divisibleDemand = 0n;
-    for (
-      let positionIndex = 0;
-      positionIndex < positions.length;
-      positionIndex += 1
-    ) {
-      const candidate = positions[positionIndex];
-      if (candidate === undefined) continue;
-      const edgeCapacity =
-        allocations.length === 0
-          ? candidate.frozenWeightOnly !== true && reservationPositionEligible(
-              reservation,
-              projection,
-              candidate.position,
-              atEpochMs
-            )
-            ? requested
-            : 0n
-          : reservationPositionEligible(
-              reservation,
-              projection,
-              candidate.position,
-              atEpochMs
-            )
-          ? allocatedByPosition.get(candidate.identity) ?? 0n
-          : 0n;
-      edgeCapacities.push(edgeCapacity);
-      if (edgeCapacity > 0n) {
-        edgeCount += 1;
-        if (hasWholeStock && candidate.indivisibleIncrement === undefined) {
-          const capacity = divisibleCapacityByPosition[positionIndex] ??= quantityAtDecimals(candidate.capacity, decimals);
-          divisibleDemand += edgeCapacity < capacity ? edgeCapacity : capacity;
-        }
+    allocatedByPositionByReservation.push(allocatedByPosition);
+  }
+  let edgeCount = 0;
+  for (let positionIndex = 0; positionIndex < positions.length; positionIndex += 1) {
+    const candidate = positions[positionIndex];
+    if (candidate === undefined) continue;
+    /** Large diagnostic components reuse the indexed eligible owners of this exact physical row. */
+    const eligibleClaims = capturedEligibility === undefined ? reservations : capturedEligibility.get(candidate.identity) ?? [];
+    for (const reservation of eligibleClaims) {
+      // Every captured claim belongs to this same immutable group.
+      const reservationIndex = indexByReservation.get(reservation)!;
+      const allocated = allocatedByPositionByReservation[reservationIndex];
+      const requested = requestedByReservation[reservationIndex] ?? 0n;
+      const eligible = capturedEligibility !== undefined ||
+        reservationPositionEligible(reservation, projection, candidate.position, atEpochMs);
+      const edgeCapacity = !eligible ? 0n : allocated === undefined
+        ? candidate.frozenWeightOnly === true ? 0n : requested
+        : allocated.get(candidate.identity) ?? 0n;
+      if (edgeCapacity <= 0n) continue;
+      edgeCount += 1;
+      assertReservationFeasibilityEdgeCount(edgeCount);
+      edgeCapacityByReservation[reservationIndex]![positionIndex] = edgeCapacity;
+      positivePositionsByReservation?.[reservationIndex]!.push(positionIndex);
+      if (hasWholeStock && candidate.indivisibleIncrement === undefined) {
+        const capacity = divisibleCapacityByPosition[positionIndex] ??= quantityAtDecimals(candidate.capacity, decimals);
+        divisibleCapacityByReservation[reservationIndex]! += edgeCapacity < capacity ? edgeCapacity : capacity;
       }
     }
-    edgeCapacityByReservation.push(edgeCapacities);
-    divisibleCapacityByReservation.push(divisibleDemand);
   }
-  if (edgeCount > MAXIMUM_RESERVATION_FEASIBILITY_EDGES) {
-    throw new InventoryReservationFeasibilityLimitError(
-      "Reservation feasibility graph has too many eligible claim/stock pairs; narrow the selectors."
-    );
-  }
+  if (!hasWholeStock) return {
+    /** Preserve the common exact scale used by every demand and stock edge. */
+    decimals,
+    /** Include every admitted claim even when it currently has no eligible stock. */
+    requestedMinor: totalRequested,
+    /** Reuse exact max-flow with only the captured positive graph edges. */
+    fulfillableMinor: maximumContinuousReservationFlow({
+      /** Loose capacities were prepared with the same debt and precision rules as whole-stock search. */
+      positions,
+      /** No whole-stock branch has consumed any original claim demand. */
+      remainingDemand: requestedByReservation,
+      /** Sparse positive capacity cells are indexed by their original claim and position slots. */
+      edgeCapacityByReservation,
+      /** All demand and capacity values share this exact scale. */
+      decimals,
+      ...(positivePositionsByReservation === undefined ? {} : {
+        /** Visit only actual positive edges in the existing flow network. */
+        positivePositionsByReservation,
+      }),
+    }),
+  };
 
   /** Merged package/serial capacities; ordinary package count does not create search nodes. */
   const indivisibleGroups: ReservationIndivisibleGroup[] = [];
@@ -2929,12 +3023,16 @@ function maximumReservationAssignmentWithIndivisibleGroups({
     if (previousPrefix !== undefined && previousPrefix >= assignedMinor) return;
     seen.set(stateIdentity, assignedMinor);
     if (groupIndex === groups.length) {
-      const continuous = maximumContinuousReservationFlow(
+      const continuous = maximumContinuousReservationFlow({
+        /** Whole-stock choices leave the same accepted physical rows available to the leaf. */
         positions,
+        /** Only demand not yet satisfied by whole picks reaches the continuous flow. */
         remainingDemand,
-        edgeMatrix,
-        decimals
-      );
+        /** Preserve the original bounded matrix with all branch-specific exact ceilings. */
+        edgeCapacityByReservation: edgeMatrix,
+        /** Reuse the common scale of the full assignment problem. */
+        decimals,
+      });
       const fulfillable = assignedMinor + continuous;
       if (fulfillable > best) best = fulfillable;
       return;
@@ -3170,13 +3268,24 @@ function maximumBoundedReservationFulfillmentFlow({
   return network.maximumFlow(source, sink, target);
 }
 
+/** Exact loose-stock capacities and claim edges at one common decimal scale. */
+interface ContinuousReservationFlowInput {
+  /** Physical positions retaining their original divisible or whole-stock classification. */
+  readonly positions: readonly ReservationFeasibilityPosition[];
+  /** Demand remaining after any already selected whole-stock assignments. */
+  readonly remainingDemand: readonly bigint[];
+  /** Exact ceilings on each eligible claim-to-position edge. */
+  readonly edgeCapacityByReservation: readonly (readonly bigint[])[];
+  /** Shared scale used by the edge capacities and remaining demand. */
+  readonly decimals: number;
+  /** Divisible diagnostics enumerate actual positive edges; bounded whole-stock leaves retain their matrix. */
+  readonly positivePositionsByReservation?: readonly (readonly number[])[];
+}
+
 /** Run ordinary exact max-flow only across stock rows legal to divide on the reservation axis. */
-function maximumContinuousReservationFlow(
-  positions: readonly ReservationFeasibilityPosition[],
-  remainingDemand: readonly bigint[],
-  edgeCapacityByReservation: readonly (readonly bigint[])[],
-  decimals: number
-): bigint {
+function maximumContinuousReservationFlow({
+  positions, remainingDemand, edgeCapacityByReservation, decimals, positivePositionsByReservation,
+}: ContinuousReservationFlowInput): bigint {
   const source = 0;
   const firstReservationNode = 1;
   const firstPositionNode = firstReservationNode + remainingDemand.length;
@@ -3191,11 +3300,11 @@ function maximumContinuousReservationFlow(
     const demand = remainingDemand[reservationIndex] ?? 0n;
     target += demand;
     network.addEdge(source, firstReservationNode + reservationIndex, demand);
-    for (
-      let positionIndex = 0;
-      positionIndex < positions.length;
-      positionIndex += 1
-    ) {
+    /** Sparse positive membership is already complete for this claim at the accepted cut. */
+    const positivePositions = positivePositionsByReservation?.[reservationIndex];
+    const candidateCount = positivePositions?.length ?? positions.length;
+    for (let index = 0; index < candidateCount; index += 1) {
+      const positionIndex = positivePositions?.[index] ?? index;
       const position = positions[positionIndex];
       if (position === undefined || position.indivisibleIncrement !== undefined)
         continue;

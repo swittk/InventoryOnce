@@ -943,6 +943,12 @@ describe("indexed physical count lifecycle", () => {
       const observedCount = await reopened.read.count(command.countId);
       expect(observedCount?.status).toBe(InventoryCountStatus.Observed);
       expect(observedCount?.metadata).toEqual(frozenMetadata);
+      expect(observedCount?.observations).toEqual([{
+        /** The rejected retry must retain the complete original counted bucket. */
+        position: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "store" },
+        /** Preserve the exact authored observation, not a replacement that hides the changed discrepancy. */
+        measurements: observed(quantity),
+      }]);
       expect(await reopened.read.positions({ itemId: "item-a" })).toEqual(beforePositions);
       /** Only the observation is retained; neither completion path may publish the changed discrepancy. */
       const beforeDirectReconcile = storage.readSegmentedStockHead();

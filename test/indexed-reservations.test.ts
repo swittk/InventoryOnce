@@ -4,6 +4,8 @@ import { createInMemoryInventoryDurableStorage, InventoryDurableOperationState, 
   inventoryReservationExactEvidencePostings, inventoryReservationExactEvidenceForPool,
   type InventorySegmentedStockPlanningCapability } from "../src/storage-api.js";
 import { InMemoryInventoryReservationIndex } from "../src/reservation-index.js";
+import { inventoryReservationCompetitionBookForPositions } from "../src/reservations.js";
+import * as measurementRules from "../src/measurements.js";
 import { planInventoryReservationBindingInPool, resolveAllocationItemAndSelector } from "../src/picking.js";
 import { inventoryStorageSupportsSegmentedReservations, type InventorySegmentedReservationStorageCapability } from "../src/reservation-storage.js";
 import { canonicalForwardingStorage, createTabletCatalog, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
@@ -95,7 +97,9 @@ describe("indexed ordinary reservation lifecycle", () => {
         }));
       expect(exact.operations.map(
         /** Inspect the actual latest eligible allocation, including equal-time replacement quantities. */
-        ({ reservationId, reservationAfter }) => ({
+        ({ operationId, reservationId, reservationAfter }) => ({
+          /** Bind the winning immutable operation to its own claim and allocations. */
+          operationId,
           /** Compare the winning immutable fact's stable claim identity. */
           reservationId,
           /** Inspect its actual complete allocation vector. */
@@ -103,7 +107,15 @@ describe("indexed ordinary reservation lifecycle", () => {
         }))
         .sort(
           /** Stable claim order permits direct comparison of both complete hold vectors. */
-          (left, right) => left.reservationId.localeCompare(right.reservationId))).toEqual(expectedHolds);
+          (left, right) => left.reservationId.localeCompare(right.reservationId))).toEqual(expectedHolds.map(
+            /** Each fixture pair names the exact immutable operation that owns this hold. */
+            (hold, index) => ({
+              /** Preserve the complete expected claim and allocation vector. */
+              ...hold,
+              /** Reject swapped operation identities even when both quantities are equal. */
+              operationId: operationIds[index],
+            }),
+          ));
       /** Compact pool reads must agree with full temporal allocation queries. */
       const pool = storage.readSegmentedStockPool({
         /** Select the same direct physical pool used by the full interval query. */
@@ -1551,3 +1563,161 @@ it.each([12, 24])("chooses active posting counts across %i distinct retained lot
   },
   30_000,
 );
+
+/** Real lots at one accepted path must share subtree-key preparation and active alternative reads. */
+it("reuses a captured subtree path and excludes other revisions before posting work", async () => {
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({ catalog: createTabletCatalog(), storage, clock: { nowEpochMs: () => time3 } });
+  const depth = 24;
+  const lotCount = 32;
+  /** Publish the actual ancestry before receiving stock at its deepest bin. */
+  for (let index = 0; index < depth; index += 1) {
+    await inventory.placement.define({
+      /** Give each current path node its own immutable setup operation. */
+      operationId: "shared-path-define-" + index,
+      /** The path exists before stock and claims. */
+      occurredAtEpochMs: time0,
+      /** This is an ordinary placement node, not a fixture-only graph record. */
+      nodeId: "shared-path-" + index,
+      /** Every published node can accept the next bin or actual stock. */
+      placementNode: { acceptsPlacement: true },
+    });
+    if (index > 0) await inventory.placement.move({
+      /** Each real parent edge is published through the normal facade. */
+      operationId: "shared-path-move-" + index,
+      /** Keep the complete path at the original setup occurrence. */
+      occurredAtEpochMs: time0,
+      /** Move the newly defined child under its predecessor. */
+      nodeId: "shared-path-" + index,
+      /** Retain one shared accepted rootward path for every received lot. */
+      into: "shared-path-" + (index - 1),
+    });
+  }
+  const bin = "shared-path-" + (depth - 1);
+  await inventory.stock.receiveMany({
+    /** One actual receipt creates all selected lots. */
+    operationId: "shared-path-stock",
+    /** Stock predates the claim. */
+    occurredAtEpochMs: time0,
+    /** Distinct lots share their immutable revision and captured placement path. */
+    lines: Array.from({ length: lotCount }, (_, index) => ({
+      /** Preserve the unique lot while keeping the common physical bin. */
+      to: loosePosition(bin, { lotId: "shared-path-lot-" + index }),
+      /** One real loose piece exists at each position. */
+      amount: stockAmount("1", "piece"),
+    })),
+  });
+  await inventory.reservations.reserve({
+    /** One genuine broad claim keeps matching intervals present. */
+    operationId: "shared-path-reserve",
+    /** The query returns this exact single claim. */
+    reservationId: "shared-path-claim",
+    /** Keep the exact current stock schema. */
+    itemRevisionId: "item-a-v2",
+    /** No subtree predicate exists, so ancestor alternatives should resolve once to empty. */
+    selector: { itemId: "item-a", placementNodeIds: [bin] },
+    /** The first real piece can satisfy the claim. */
+    requested: parseQuantity("1", "piece"),
+    /** All queried rows and claims exist at this cut. */
+    createdAtEpochMs: time1,
+  });
+  const pool = storage.readSegmentedStockPool({
+    /** Capture real current stock at the selected bin. */
+    selector: { itemId: "item-a", placementNodeIds: [bin] },
+    /** The pool and query use the same immutable revision. */
+    itemRevisionId: "item-a-v2",
+    /** Preserve the accepted claim cut even though this physical-only recipe omits payloads. */
+    reservationAtEpochMs: time1,
+    /** Ignore claim payload acquisition while obtaining actual shared ancestry rows. */
+    physicalOnly: true,
+  });
+  const positions = pool.positions.map(
+    /** Preserve each accepted physical row and its actual shared ancestry. */
+    (row) => ({ position: row.position.key, ancestry: row.ancestry }),
+  );
+  expect(positions).toHaveLength(lotCount);
+  expect(positions[0]?.ancestry).toHaveLength(depth);
+  expect(new Set(positions.map(({ ancestry }) => ancestry)).size).toBe(1);
+  const stringify = vi.spyOn(JSON, "stringify");
+  /** Count reads of the real subtree posting keys without replacing any returned value. */
+  let subtreeReads = 0;
+  const get = Map.prototype.get;
+  const reads = vi.spyOn(Map.prototype, "get").mockImplementation(
+    /** Delegate intrinsic membership exactly while observing only subtree-key traffic. */
+    function <Key, Value>(this: Map<Key, Value>, key: Key): Value | undefined {
+      if (typeof key === "string" && key.startsWith('["broad","item-a-v2","within",')) subtreeReads += 1;
+      return get.call(this, key);
+    },
+  );
+  try {
+    expect(storage.querySegmentedReservations({ positions, atEpochMs: time1 }).operations.map(
+      /** Compare complete selected claim membership. */
+      ({ reservationId }) => reservationId,
+    )).toEqual(["shared-path-claim"]);
+    /** Observe key construction directly, including inactive ancestor alternatives. */
+    const subtreeSerializations = stringify.mock.calls.filter(
+      /** Distinguish actual posting-key creation from ordinary result/intersection serialization. */
+      ([value]) => Array.isArray(value) && value[0] === "broad" && value[2] === "within",
+    ).length;
+    expect(subtreeSerializations).toBeLessThanOrEqual(depth + 1);
+    expect(subtreeReads).toBeLessThanOrEqual(depth * 3 + lotCount * 4);
+    stringify.mockClear();
+    subtreeReads = 0;
+    expect(storage.querySegmentedReservations({
+      /** No selected physical row belongs to this requested retained revision. */
+      itemRevisionId: "item-a-v1",
+      /** Keep the genuine current-revision rows unchanged. */
+      positions,
+      /** Preserve the same active claim cut. */
+      atEpochMs: time1,
+    }).operations).toEqual([]);
+    expect(stringify).not.toHaveBeenCalled();
+    expect(subtreeReads).toBe(0);
+  } finally {
+    reads.mockRestore();
+    stringify.mockRestore();
+  }
+});
+
+/** A real protected source needs no capacity graph when its revision has no current or prior claim scope. */
+it("skips revision stock capacities for an empty claim component", async () => {
+  const catalog = createTabletCatalog();
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({ catalog, storage, clock: { nowEpochMs: () => time3 } });
+  await inventory.stock.receiveMany({
+    /** One real operation creates a large revision with no reservations. */
+    operationId: "empty-claim-stock",
+    /** All physical source rows are present before preparation. */
+    occurredAtEpochMs: time0,
+    /** Different lots make the avoided revision scan measurable. */
+    lines: Array.from({ length: 1024 }, (_, index) => ({
+      /** Distinct real capacities share the same direct signed pool. */
+      to: loosePosition("empty-claim-store", { lotId: "empty-claim-lot-" + index }),
+      /** Every row is valid positive loose stock. */
+      amount: stockAmount("1", "piece"),
+    })),
+  });
+  /** Use the actual canonical published projection and empty book as the planner's supported input. */
+  const world = await storage.readWorld();
+  const rows = await inventory.read.positions({ itemId: "item-a", lotIds: ["empty-claim-lot-0"] });
+  const source = rows[0];
+  if (source === undefined) throw new Error("Missing publicly received protected source.");
+  const capacity = vi.spyOn(measurementRules, "inventoryMeasurementAt");
+  try {
+    expect(inventoryReservationCompetitionBookForPositions({
+      /** Resolve the exact current item schema. */
+      catalog,
+      /** Preserve genuine committed stock rather than fabricated reducer input. */
+      projection: world.projection,
+      /** The public producer has created no reservation scope. */
+      book: world.reservations,
+      /** Select the real source capacity affected by protection. */
+      positions: [source.key],
+      /** Inspect current claim state at the preparation occurrence. */
+      atEpochMs: time1,
+    })).toEqual(world.reservations);
+    expect(capacity).not.toHaveBeenCalled();
+  } finally {
+    capacity.mockRestore();
+  }
+});
