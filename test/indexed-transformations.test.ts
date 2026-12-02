@@ -54,8 +54,28 @@ describe("indexed ordinary transformations", () => {
     /** Freeze only the admission reads made by this original public transformation. */
     const admissionKeys = resources.mock.calls.flatMap(([query]) => query.resourceKeys);
     expect(result.receipt.worldRevision).toBe(2);
-    expect((await inventory.read.positions({ itemId: "item-a", lotIds: ["A"] }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("2", "piece"));
-    expect((await inventory.read.positions({ itemId: "item-a", lotIds: ["B"] }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("3", "piece"));
+    for (const [lotId, quantity] of [["A", "2"], ["B", "3"]] as const) {
+      expect(await inventory.read.positions({
+        /** Keep each complete lot partition within its owning item. */
+        itemId: "item-a",
+        /** Assert every retained row for this exact source or output lot. */
+        lotIds: [lotId],
+      })).toEqual([{
+        /** No extra location, revision or dimension partition may survive the transformation. */
+        key: {
+          /** Source and product retain the same physical item. */
+          itemId: "item-a",
+          /** The conversion's selected immutable definition is explicit. */
+          itemRevisionId: "item-a-v2",
+          /** Both physical lots remain at the intended direct location. */
+          placementNodeId: "store",
+          /** Distinguish the remaining input from the newly produced output. */
+          lotId,
+        },
+        /** Require the complete exact quantity vector of the one expected row. */
+        measurements: scalarInventoryMeasurements("pieces", parseQuantity(quantity, "piece")),
+      }]);
+    }
     expect(storage.readSegmentedLotDefinition({ itemId: "item-a", lotId: "B" })?.definition.expiresAtEpochMs).toBe(time3);
     expect(resources).toHaveBeenCalled();
     expect([...new Set(admissionKeys)]).toEqual([

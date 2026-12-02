@@ -218,18 +218,29 @@ describe("reusable physical transformation definitions", () => {
     const canonical = createInventoryOnce({ storage: canonicalForwardingStorage(backing) });
     const expected = await canonical.transformations.plan(input);
     expect(expected.applicable).toBe(true);
+    /** Capture the fixed stock segment used by both supported and unsupported selector checks. */
     const segment = backing.readPositionSegment();
     /** A real direct index explicitly declines the hierarchy dimension it cannot resolve. */
     const query = vi.fn((selector: Parameters<typeof segment.queryPositions>[0]) =>
       selector.withinPlacementNodeIds === undefined ? segment.queryPositions(selector) : undefined);
+    /** Observe the canonical fallback only when the direct stock index declines a hierarchy query. */
     const world = vi.fn(backing.readWorld.bind(backing));
     const storage = {
       ...canonicalForwardingStorage(backing),
+      /** Forward real fallback reads while distinguishing them from supported empty selections. */
       readWorld: world,
+      /** Keep catalogue and stock reads bound to the real published head. */
       readSegmentedStockHead: backing.readSegmentedStockHead.bind(backing),
+      /** Resolve exact catalogue records from that same backing adapter. */
       readInventoryCatalogRecords: backing.readInventoryCatalogRecords.bind(backing),
+      /** Forward selected catalogue relationship queries without materializing a world. */
       queryInventoryCatalogRecords: backing.queryInventoryCatalogRecords.bind(backing),
-      readPositionSegment: () => ({ ...segment, queryPositions: query }),
+      /** Reuse the captured stock segment and replace only its selector capability. */
+      readPositionSegment: () => ({
+        ...segment,
+        /** Preserve the explicit unsupported-versus-empty result of the direct index. */
+        queryPositions: query,
+      }),
     };
     const reader = createInventoryOnce({ storage });
     expect(await reader.transformations.plan(input)).toEqual(expected);

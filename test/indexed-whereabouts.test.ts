@@ -552,7 +552,8 @@ describe("indexed item whereabouts reads", () => {
     });
     /** Retain the real resource-query owner for the selected cohort's committed history. */
     const query = storage.queryInventoryEventsByResourceKeys.bind(storage);
-    vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(
+    /** Retain call evidence so the exact-cohort check cannot pass without a history read. */
+    const cohortHistory = vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(
       /** Only the cohort found by the current physical selector may hydrate history. */
       (request) => {
       expect(request.resourceKeys).toEqual(["whereabouts:" + currentA.whereaboutsId]);
@@ -581,6 +582,10 @@ describe("indexed item whereabouts reads", () => {
       (cohort) => cohort.whereaboutsId === currentA.whereaboutsId,
     );
     expect(missing).toBeDefined();
+    expect(cohortHistory).toHaveBeenCalledWith(expect.objectContaining({
+      /** Require history acquisition through this exact selected cohort posting. */
+      resourceKeys: ["whereabouts:" + currentA.whereaboutsId],
+    }));
     expect(missing?.history.map(
       /** The retained missing assertion must survive the item/state/time filter. */
       ({ event }) => event.operationId,

@@ -21,11 +21,27 @@ describe("indexed placement subtree contents", () => {
         { to: loosePosition("TRAY", { ...dimensions, lotId: "ROOT" }), amount: stockAmount("2", "piece") },
         { to: loosePosition("INNER", { ...dimensions, lotId: "CHILD", packagingRevisionId: "item-a-box-20-v1" }), amount: packageAmount(1, "item-a-box-20-v1") },
         { to: loosePosition("SCRAP", { ...dimensions, lotId: "DESTROYED", statusId: "damaged" }), amount: stockAmount("3", "piece") },
+        {
+          /** A distinct stocked descendant must be destroyed by the same subtree operation. */
+          to: loosePosition("SCRAP-INNER", { ...dimensions, lotId: "DESTROYED-CHILD", statusId: "damaged" }),
+          /** Its different exact quantity detects a direct-only or duplicated-root debit. */
+          amount: stockAmount("5", "piece"),
+        },
         { to: loosePosition("ELSEWHERE", { ownerId: "outside-owner", custodianId: "outside-custodian", lotId: "OUTSIDE" }), amount: stockAmount("7", "piece") },
       ],
     });
     await configured.placement.move({ operationId: "inner-in-middle", occurredAtEpochMs: time0, nodeId: "INNER", into: "MIDDLE" });
     await configured.placement.move({ operationId: "middle-in-tray", occurredAtEpochMs: time0, nodeId: "MIDDLE", into: "TRAY" });
+    await configured.placement.move({
+      /** Seed a real descendant edge for the scrap subtree. */
+      operationId: "inner-in-scrap",
+      /** Place the stocked descendant before the disposition cut. */
+      occurredAtEpochMs: time0,
+      /** This child holds a separate physical lot and amount. */
+      nodeId: "SCRAP-INNER",
+      /** The scrap command addresses this parent, not the child directly. */
+      into: "SCRAP",
+    });
     const selector = { itemId: "item-a", withinPlacementNodeIds: ["TRAY"] };
     const selected = await configured.read.positions(selector);
     expect(selected).toHaveLength(2);
@@ -47,8 +63,14 @@ describe("indexed placement subtree contents", () => {
       key: { ...loosePosition("ELSEWHERE", { ownerId: "outside-owner", custodianId: "outside-custodian", lotId: "OUTSIDE" }), itemRevisionId: "item-a-v2" },
       measurements: scalarInventoryMeasurements("pieces", parseQuantity("7", "piece")),
     }]);
-    const scrapSelector = { itemId: "item-a", placementNodeIds: ["SCRAP"] };
+    const scrapSelector = {
+      /** Select the same item in both independently stocked nodes. */
+      itemId: "item-a",
+      /** Inspect the complete physical subtree after scrap, including its descendant. */
+      withinPlacementNodeIds: ["SCRAP"],
+    };
     const scrapRows = await configured.read.positions(scrapSelector);
+    expect(scrapRows).toHaveLength(2);
     const before = storage.readSegmentedStockHead();
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Subtree disposition read the complete world."));
     const catalogue = vi.spyOn(storage, "queryInventoryCatalogRecords").mockImplementation(() => { throw new Error("Subtree disposition enumerated catalogue definitions."); });
@@ -155,9 +177,16 @@ describe("indexed placement subtree contents", () => {
     };
     const scrapped = await inventory.placement.scrapContents(scrapCommand);
     expect(scrapped.event.kind).toBe(InventoryEventKind.Scrap);
-    expect(scrapped.event.stockEffects).toHaveLength(1);
-    expect(scrapped.event.stockEffects[0]?.position).toEqual(scrapRows[0]?.key);
-    expect(scrapped.event.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("-3", "piece"));
+    expect(scrapped.event.stockEffects).toHaveLength(2);
+    expect(scrapped.event.stockEffects).toEqual(expect.arrayContaining(scrapRows.map(
+      /** Each exact physical row contributes its own complete negative measurement vector. */
+      (position) => expect.objectContaining({
+        /** Preserve the direct node, lot, status and independent ownership dimensions. */
+        position: position.key,
+        /** Destroy exactly the known pre-scrap quantity at this node. */
+        measurementsDelta: negateInventoryMeasurements(position.measurements),
+      }),
+    )));
     expect(await inventory.read.positions(scrapSelector)).toEqual([]);
     expect(await inventory.read.positions(outsideSelector)).toEqual(outside);
     expect(await inventory.read.reservation("retained-claim")).toEqual(claim);

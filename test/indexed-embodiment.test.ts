@@ -14,11 +14,99 @@ import {
 } from "../src/index.js";
 import { inventorySerialIdentity, inventoryEventIntentFingerprint, createInventoryPlacementNodeMetadataEvent, createInventoryTransferPrepareEvent, createInventoryTransferDispatchEvent, createInventoryTransferReceiveEvent, createInventoryTransferReleaseEvent } from "../src/kernel.js";
 import type { InventoryEventDraft } from "../src/events.js";
+import type { InventoryStockPosition } from "../src/model.js";
 import { InventoryDurableOperationState } from "../src/storage.js";
 import { createInMemoryInventoryDurableStorage, type InMemoryInventoryDurableStorage, InMemoryInventorySegmentedPlacementStore, InventoryStorageWriteStage, repairInventoryDurableOperations } from "../src/storage-api.js";
 import { canonicalForwardingStorage, clockAt, createTabletCatalog, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 describe("indexed embodied resource lifecycle", () => {
+  /** Loose stock needs its direct acceptance policy without any placement-path traversal. */
+  it("keeps loose lot receipt ancestry work independent of destination depth", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    for (let depth = 1; depth <= 8; depth += 1) {
+      await inventory.placement.move({
+        /** Give each existing topology edge its own durable operation. */
+        operationId: "receipt-path-" + depth,
+        /** Seed all ancestors before the tested receipt. */
+        occurredAtEpochMs: time0,
+        /** The final bin is eight edges below the root. */
+        nodeId: "receipt-node-" + depth,
+        /** Each bin has one direct ancestor from the prior depth. */
+        into: "receipt-node-" + (depth - 1),
+      });
+    }
+    await inventory.placement.define({
+      /** Keep a real non-accepting destination as the admission control. */
+      operationId: "receipt-blocked-node",
+      /** Establish the acceptance policy before receiving stock. */
+      occurredAtEpochMs: time0,
+      /** Exact prohibited destination. */
+      nodeId: "receipt-blocked",
+      /** Ordinary stock still obeys direct node metadata. */
+      placementNode: {
+        /** Reject stock without requiring any topology traversal. */
+        acceptsPlacement: false,
+      },
+    });
+    /** Observe the real placement store boundary used by native embodiment planning. */
+    const parents = vi.spyOn(InMemoryInventorySegmentedPlacementStore.prototype, "parentNodeId");
+    /** A scoped lot receipt must stay on the indexed native path. */
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Loose lot receipt read the world."));
+    try {
+      const receipt = await inventory.stock.receive({
+        /** Retain this physical receipt for exact replay. */
+        operationId: "deep-loose-lot-receipt",
+        /** The receipt follows the topology setup. */
+        occurredAtEpochMs: time1,
+        /** Loose stock changes no embodied node or placement edge. */
+        to: loosePosition("receipt-node-8", { lotId: "deep-lot" }),
+        /** The complete published stock is exactly two pieces. */
+        amount: stockAmount("2", "piece"),
+        /** A real lot declaration selects native metadata/stock publication. */
+        lot: {
+          /** Preserve this lot's exact expiry independently of placement depth. */
+          expiresAtEpochMs: time3,
+        },
+      });
+      expect(receipt.event.lotDefinitions).toEqual([{
+        /** Retain the public item's exact lot namespace. */
+        itemId: "item-a",
+        /** The newly declared physical lot survives publication. */
+        lotId: "deep-lot",
+        /** The declared expiry is not changed by stock placement. */
+        expiresAtEpochMs: time3,
+      }]);
+      expect(parents).not.toHaveBeenCalled();
+      await expect(inventory.stock.receive({
+        /** Rejected placement must not leave a durable operation. */
+        operationId: "blocked-loose-lot-receipt",
+        /** Keep the rejection at the same valid physical cut. */
+        occurredAtEpochMs: time1,
+        /** This direct node is explicitly non-accepting. */
+        to: loosePosition("receipt-blocked", { lotId: "blocked-lot" }),
+        /** Positive physical stock requires acceptance. */
+        amount: stockAmount("1", "piece"),
+        /** Exercise the same native lot-publication route. */
+        lot: {
+          /** Lot metadata cannot bypass the placement policy. */
+          expiresAtEpochMs: time3,
+        },
+      })).rejects.toThrow("does not accept stock");
+      expect(await storage.readOperation("blocked-loose-lot-receipt")).toBeUndefined();
+      expect(world).not.toHaveBeenCalled();
+    } finally {
+      parents.mockRestore();
+      world.mockRestore();
+    }
+    expect(await inventory.read.positions({ itemId: "item-a" })).toEqual([{
+      /** The receipt has one complete current stock position at the selected deep bin. */
+      key: { ...loosePosition("receipt-node-8", { lotId: "deep-lot" }), itemRevisionId: "item-a-v2" },
+      /** Metadata planning preserves the exact received quantity. */
+      measurements: scalarInventoryMeasurements("pieces", parseQuantity("2", "piece")),
+    }]);
+  });
+
   it.each([false, true].flatMap(
     /** Compare a still-live replacement with one legitimately depleted after the original definition. */
     (canonical) => [{ canonical, depleted: false }, { canonical, depleted: true }],
@@ -560,6 +648,10 @@ describe("native metadata and lifecycle publication", () => {
       readonly ancestryA: readonly string[];
       /** Observe B independently so a partial reversal cannot satisfy the same snapshot. */
       readonly ancestryB: readonly string[];
+      /** Read the physical A serial at the same cut as its visible topology. */
+      readonly stockA: InventoryStockPosition | undefined;
+      /** Read B separately so a half-applied stock movement cannot hide behind A's row. */
+      readonly stockB: InventoryStockPosition | undefined;
     }[] = [];
     /** Keep the real native publisher; the supported failpoint performs only read observations. */
     const storage: InMemoryInventoryDurableStorage = createInMemoryInventoryDurableStorage({
@@ -568,6 +660,8 @@ describe("native metadata and lifecycle publication", () => {
         if (point.operationId !== "reverse-nesting" || point.stage !== InventoryStorageWriteStage.PublishWorld) return;
         /** The existing reader observes the actual native forest at this physical boundary. */
         const placement = storage.readPlacementSegment();
+        /** Stock and topology are captured within the same non-mutating publication callback. */
+        const positions = storage.readPositionSegment();
         boundaries.push({
           /** Retain the actual adapter boundary rather than inferring it from the final result. */
           timing: point.timing,
@@ -579,6 +673,10 @@ describe("native metadata and lifecycle publication", () => {
           ancestryA: await placement.ancestry("A"),
           /** A partial forest would disagree with this independently read ancestry. */
           ancestryB: await placement.ancestry("B"),
+          /** The public serial index must already agree with the captured A ancestry. */
+          stockA: await positions.positivePositionBySerial("item-a", "A"),
+          /** The public serial index must already agree with B at this same cut. */
+          stockB: await positions.positivePositionBySerial("item-a", "B"),
         });
       },
     });
@@ -645,6 +743,38 @@ describe("native metadata and lifecycle publication", () => {
         ancestryA: ["A", "store"],
         /** B remains entirely nested inside A before publication. */
         ancestryB: ["B", "A", "store"],
+        /** A remains one physical carrier at the original store before publication. */
+        stockA: {
+          /** Pin the entire original serial stock key, independently of the live reader. */
+          key: {
+            /** Both carriers belong to the same stock item. */
+            itemId: "item-a",
+            /** Preserve its exact seeded immutable revision. */
+            itemRevisionId: "item-a-v2",
+            /** A starts directly at the store. */
+            placementNodeId: "store",
+            /** Exact outer physical carrier. */
+            serialId: "A",
+          },
+          /** The original stock row contains exactly one carrier. */
+          measurements: scalarInventoryMeasurements("pieces", parseQuantity("1", "piece")),
+        },
+        /** B's stock is still inside A at the prepublication cut. */
+        stockB: {
+          /** Pin the complete original inner-carrier position. */
+          key: {
+            /** Retain B's stable stock item. */
+            itemId: "item-a",
+            /** The original revision remains unchanged by placement. */
+            itemRevisionId: "item-a-v2",
+            /** The inner carrier initially belongs to A. */
+            placementNodeId: "A",
+            /** Exact inner physical carrier. */
+            serialId: "B",
+          },
+          /** Retain one whole B serial before the move. */
+          measurements: scalarInventoryMeasurements("pieces", parseQuantity("1", "piece")),
+        },
       }, {
         /** The only postpublication observation sees the final complete forest. */
         timing: "after",
@@ -662,6 +792,38 @@ describe("native metadata and lifecycle publication", () => {
         ancestryA: ["A", "B", "store"],
         /** B's final ancestry has already left A. */
         ancestryB: ["B", "store"],
+        /** A's physical row moves under B in the same publication as its edge. */
+        stockA: {
+          /** Pin every physical dimension of the new inner carrier. */
+          key: {
+            /** Preserve the stable item through the transfer. */
+            itemId: "item-a",
+            /** Placement cannot reinterpret the retained item revision. */
+            itemRevisionId: "item-a-v2",
+            /** A is now directly inside B. */
+            placementNodeId: "B",
+            /** Physical A identity is unchanged. */
+            serialId: "A",
+          },
+          /** Conserve the one moved carrier exactly. */
+          measurements: scalarInventoryMeasurements("pieces", parseQuantity("1", "piece")),
+        },
+        /** B's physical row reaches the store before the after-publication observer runs. */
+        stockB: {
+          /** Pin every physical dimension of the new outer carrier. */
+          key: {
+            /** Preserve B's stable item. */
+            itemId: "item-a",
+            /** Preserve the original immutable revision. */
+            itemRevisionId: "item-a-v2",
+            /** B is already outside A at the store. */
+            placementNodeId: "store",
+            /** Physical B identity is unchanged. */
+            serialId: "B",
+          },
+          /** One complete B carrier is published alongside A. */
+          measurements: scalarInventoryMeasurements("pieces", parseQuantity("1", "piece")),
+        },
       }]);
       expect(await inventory.read.placementAncestry("A")).toEqual(["A", "B", "store"]);
       expect(await inventory.read.placementAncestry("B")).toEqual(["B", "store"]);

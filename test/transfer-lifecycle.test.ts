@@ -1390,7 +1390,7 @@ describe("custody collapse is atomically rejected at the publishing boundary", (
     expect(sourceRows[0]?.key.transferId).toBeUndefined();
   });
 
-  it("replays authored prepare intent before catalogue and clock reads after an active revision changes", async () => {
+  it("replays authored prepare intent without active-item resolution or clock reads after a revision changes", async () => {
     const backing = createInMemoryInventoryDurableStorage();
     const storage = canonicalForwardingStorage(backing);
     const dimensions = [
@@ -1527,6 +1527,7 @@ describe("custody collapse is atomically rejected at the publishing boundary", (
         ...line, from: { ...line.from, qualifiedDimensions: [...line.from.qualifiedDimensions].reverse() },
       })),
     };
+    // Canonical replay reads its current world for transfer state; it does not resolve the active item again.
     const activeReads = vi.spyOn(InventoryCatalog.prototype, "activeItem");
     const clockReads = vi.spyOn(clock, "nowEpochMs").mockImplementation(() => {
       throw new Error("Prepare retry consulted the clock.");

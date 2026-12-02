@@ -669,8 +669,14 @@ describe("indexed first-class transfer lifecycle", () => {
       expect(await storage.readSegmentedStockHead()).toEqual(afterPrepare);
 
       const dispatched = await inventory.transfers.dispatch({
-        operationId: "native-transfer-dispatch", occurredAtEpochMs: time2,
-        transferId: "NATIVE-T", carrierCustodianId: "carrier",
+        /** Durable identity of this transfer's exact Dispatch and its retries. */
+        operationId: "native-transfer-dispatch",
+        /** Physical departure follows Prepare and precedes receipt. */
+        occurredAtEpochMs: time2,
+        /** Advance the same retained prepared transfer. */
+        transferId: "NATIVE-T",
+        /** Change transit custody while preserving the stock's owner. */
+        carrierCustodianId: "carrier",
       });
       expect(dispatched.transfer.status).toBe(InventoryTransferStatus.InTransit);
       expect(dispatched.event.kind).toBe(InventoryEventKind.Transfer);
@@ -804,6 +810,7 @@ describe("indexed first-class transfer lifecycle", () => {
       await expect(inventory.transfers.dispatch({
         operationId: "native-dispatch-released", occurredAtEpochMs: time3, transferId: "NATIVE-REL",
       })).rejects.toThrow("Only a prepared transfer can be dispatched.");
+      expect(await storage.readOperation("native-dispatch-released")).toBeUndefined();
       expect(await storage.readSegmentedStockHead()).toEqual(afterRelease);
       expect(await inventory.transfers.find({ transferId: "NATIVE-REL" })).toEqual(released.transfer);
       expect(await inventory.read.positions(selector)).toEqual(sourceRows);

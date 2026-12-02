@@ -1,6 +1,6 @@
 import { performance } from "node:perf_hooks";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   createInMemoryInventorySegmentedEventJournal,
@@ -26,6 +26,7 @@ import {
 } from "../src/measurements.js";
 import { parseQuantity } from "../src/quantity.js";
 import { stockAmount } from "../src/amounts.js";
+import { defineInventoryCatalog, defineScalarInventoryItem, InventoryEventQueryDirection } from "../src/index.js";
 import {
   createTabletCatalog,
   createTestInventory,
@@ -100,6 +101,115 @@ function benchmarkJournalAppend(
 }
 
 describe("segmented inventory event journal", () => {
+  /** Intersect selected resource dimensions before loading their retained event bodies. */
+  it("rejects disjoint posting groups without hydrating events and preserves matching pages", async () => {
+    /** Two real item namespaces make each filter common while their conjunction is empty. */
+    const itemRevisions = ["query-a", "query-b"].map(
+      /** Every public receipt names one exact scalar item revision. */
+      (itemId) => defineScalarInventoryItem({
+        /** Stable item namespace used by its lot posting. */
+        itemId,
+        /** Immutable definition retained by every receipt. */
+        revisionId: itemId + "-v1",
+        /** Both fixtures use the ordinary piece stock axis. */
+        axisId: "pieces",
+        /** Physical pieces need no conversion. */
+        unit: "piece",
+      }),
+    );
+    const catalog = defineInventoryCatalog({
+      /** Supply both definitions before the first stock operation. */
+      itemRevisions,
+      /** Public receipt input resolves each stable item to its explicit revision. */
+      activeItemRevisionIds: { "query-a": "query-a-v1", "query-b": "query-b-v1" },
+    });
+    const inventory = createTestInventory(undefined, catalog);
+    const journal = createInMemoryInventorySegmentedEventJournal();
+    for (let round = 0; round < 16; round += 1) {
+      for (const itemId of ["query-a", "query-b"]) {
+        const receipt = await inventory.stock.receiveMany({
+          /** Independent real deliveries populate both retained posting groups. */
+          operationId: itemId + "-receipt-" + round,
+          /** Keep receipt occurrence within the fixed test clock. */
+          occurredAtEpochMs: time0 + round,
+          /** Each envelope contains several stock effects, so body hydration does real work. */
+          lines: Array.from({ length: 8 },
+            /** Distinct direct bins keep the receipt effects physically independent. */
+            (_, bin) => ({
+              /** The lot remains item-qualified across all bins. */
+              to: {
+                /** Select the current real item's scalar definition. */
+                itemId,
+                /** Preserve one exact lot posting for all this item's deliveries. */
+                lotId: itemId + "-lot",
+                /** Multiple physical rows make each retained receipt wider than one fact. */
+                placementNodeId: "query-bin-" + bin,
+              },
+              /** Every delivery adds exactly one physical piece to this bin. */
+              amount: stockAmount("1", "piece"),
+            }),
+          ),
+        });
+        journal.append(receipt.event);
+      }
+    }
+    /** Canonical results are an independent full-state oracle obtained before measured reads. */
+    const snapshot = await inventory.read.snapshot();
+    // The reference adapter keeps event bodies in one Map; observe its reads without changing records.
+    const eventRows: unknown = Reflect.get(journal, "eventsById");
+    if (!(eventRows instanceof Map)) throw new Error("Expected the reference journal event-row Map.");
+    /** Count actual retained body acquisitions, not only result rows or elapsed time. */
+    const eventReads = vi.spyOn(eventRows, "get");
+    try {
+      for (const direction of [InventoryEventQueryDirection.Ascending, InventoryEventQueryDirection.Descending]) {
+        /** Both posting groups are populated, but no event can touch these different item namespaces. */
+        const disjoint = {
+          /** Select all query-a receipt sequences. */
+          itemIds: ["query-a"],
+          /** Select all query-b lot sequences as a conjunctive filter. */
+          lots: [{ itemId: "query-b", lotId: "query-b-lot" }],
+          /** Exercise both cursor traversal directions. */
+          direction,
+          /** Bounded page size cannot justify hydrating rejected candidates. */
+          limit: 3,
+        };
+        eventReads.mockClear();
+        expect(journal.queryEvents(disjoint)).toEqual(snapshot.events(disjoint));
+        expect(eventReads).not.toHaveBeenCalled();
+        /** The item alternatives overlap the selected lot posting and must retain every real match. */
+        const matching = {
+          /** Alternatives within a dimension remain a union. */
+          itemIds: ["query-a", "query-b"],
+          /** Conjunction with this exact lot selects query-b only. */
+          lots: [{ itemId: "query-b", lotId: "query-b-lot" }],
+          /** Kind is another indexed conjunction that must retain all receipts. */
+          kinds: [InventoryEventKind.Receipt],
+          /** Preserve ascending and descending page semantics. */
+          direction,
+          /** The fourth matching event establishes continuation. */
+          limit: 3,
+        };
+        eventReads.mockClear();
+        const first = journal.queryEvents(matching);
+        expect(first).toEqual(snapshot.events(matching));
+        expect(eventReads).toHaveBeenCalledTimes(4);
+        /** The extra matching row must expose an actual continuation, not an optional empty value. */
+        const cursor = first.nextCursor;
+        if (cursor === undefined) throw new Error("Expected a matching posting continuation.");
+        eventReads.mockClear();
+        const next = {
+          ...matching,
+          /** Continue from the exact captured journal window. */
+          cursor,
+        };
+        expect(journal.queryEvents(next)).toEqual(snapshot.events(next));
+        expect(eventReads).toHaveBeenCalledTimes(4);
+      }
+    } finally {
+      eventReads.mockRestore();
+    }
+  });
+
   it("indexes operation, sequence, whereabouts, and current correction without flat-world scans", () => {
     const journal = createInMemoryInventorySegmentedEventJournal();
     const root = committedEvent(1, { whereaboutsId: "W-1" });

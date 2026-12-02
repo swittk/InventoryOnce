@@ -230,7 +230,23 @@ export async function planInventorySegmentedEmbodiment({
       nodeId = parent;
     }
   }
-  for (const nodeId of nodeIds) await includeAncestry(nodeId);
+  /** Only explicit edges and touched embodiments can change the placement forest. */
+  const explicitChanges = event.placementChanges ?? [];
+  for (const change of explicitChanges) {
+    await includeAncestry(change.nodeId);
+    if (change.toParentNodeId !== undefined) await includeAncestry(change.toParentNodeId);
+  }
+  for (const nodeId of touchedEmbodiedNodeIds) {
+    await includeAncestry(nodeId);
+    /** Final live stock determines this embodied node's derived destination. */
+    const embodiment = node(nodeId)?.definition.embodiedBy;
+    if (embodiment === undefined) continue;
+    /** Resolve only the already captured serial position; no new stock read is needed. */
+    const positionId = positivePositionIds.get(inventorySerialIdentity(embodiment.itemId, embodiment.serialId));
+    /** The final destination path is required for the shared cycle check. */
+    const destination = positionId === undefined ? undefined : finalPositions.get(positionId)?.key.placementNodeId;
+    if (destination !== undefined) await includeAncestry(destination);
+  }
   /** Direct occupancy is needed only for potential retirements and changed accepting policies. */
   const occupancyNodeIds = new Set<string>();
   for (const nodeId of touchedEmbodiedNodeIds) {
@@ -286,7 +302,6 @@ export async function planInventorySegmentedEmbodiment({
       if (change.toParentNodeId !== undefined) children.get(change.toParentNodeId)?.add(change.nodeId);
     }
   }
-  const explicitChanges = event.placementChanges ?? [];
   assertInventoryExplicitPlacementChanges({ changes: explicitChanges, node });
   applyChanges({
     eventId: event.eventId, changes: explicitChanges,

@@ -492,6 +492,36 @@ describe("scoped fungibility dependency capture", () => {
       [position.itemId, position.serialId, position.placementNodeId, measurementsDelta.primary.quantity]))
       .toEqual([["first", "carrier", "destination", parseQuantity("1", "piece")], ["first", "carrier", "store", parseQuantity("-1", "piece")]]);
     expect(await readPlacement().ancestry("shelf")).toEqual(["shelf", "carrier", "destination"]);
+    expect(await inventory.read.positions({
+      /** Select every current row of the exact carrier item. */
+      itemId: "first",
+      /** This serial must have moved physically with its placement node. */
+      serialIds: ["carrier"],
+    })).toEqual([{
+      /** A full key excludes any leftover source partition or changed dimension. */
+      key: {
+        /** Retain the item selected by the fungibility pool. */
+        itemId: "first",
+        /** Movement cannot rebind the immutable item definition. */
+        itemRevisionId: "first-v1",
+        /** The unique stock resource follows its node to the destination. */
+        placementNodeId: "destination",
+        /** Preserve the carrier's exact physical identity. */
+        serialId: "carrier",
+      },
+      /** Exactly one complete physical piece remains live. */
+      measurements: {
+        /** This scalar carrier has one stock axis. */
+        primary: {
+          /** Retain the original piece axis. */
+          axisId: "pieces",
+          /** Conserve the one serialized carrier. */
+          quantity: parseQuantity("1", "piece"),
+        },
+        /** The scalar fixture has no independent measurements. */
+        independent: [],
+      },
+    }]);
     expect(await Promise.all(["carrier", "shelf"].map((nodeId) => backing.readPositionSegment().positionsByPlacement(nodeId))))
       .toEqual(cargoBefore);
     expect(bindings).toHaveBeenCalledWith({ itemId: "first", serialId: "carrier" });

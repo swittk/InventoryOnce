@@ -341,14 +341,31 @@ export class InMemoryInventorySegmentedEventJournal
         if (visit(sequence)) break;
       }
     } else {
-      // Seek this page directly; the shared semantic matcher still applies every other filter.
+      // Seek this page directly, intersect retained indexes, then apply remaining semantic predicates.
       for (const sequence of inventoryJournalPostingSequences({
         /** Only the smallest in-window posting group needs hydration. */
         postings: selectedPostings,
         /** Preserve direction, explicit bounds and the captured continuation head. */
         window,
       })) {
-        if (visit(sequence)) break;
+        /** Every dimension is conjunctive, while its retained posting alternatives form a union. */
+        let inEveryGroup = true;
+        for (const postings of candidateGroups) {
+          if (postings === selectedPostings) continue;
+          /** Binary membership probes avoid hydrating bodies rejected by another indexed filter. */
+          let inGroup = false;
+          for (const rows of postings) {
+            if (rows[inventoryJournalPostingLowerBound(rows, sequence)] === sequence) {
+              inGroup = true;
+              break;
+            }
+          }
+          if (!inGroup) {
+            inEveryGroup = false;
+            break;
+          }
+        }
+        if (inEveryGroup && visit(sequence)) break;
       }
     }
     return createInventoryEventPage(
