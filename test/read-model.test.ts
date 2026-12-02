@@ -365,12 +365,24 @@ describe("native selected summary acquisition and read contention", () => {
   it("passes the accepted world revision with the captured rows after real publication contention", async () => {
     const { backing, writer, canonical } = await nativeSummaryFixture();
     const selector = inventoryStockSelector("native-member", { ...nativeSummaryScope, itemRevisionIds: ["native-member-v1"] });
-    const beforeRevision = (await backing.readSegmentedStockHead()).worldRevision;
+    /** This active pointer's value changes, so returning the discarded lookup is observable. */
+    const replacement = defineScalarInventoryItem({
+      /** Preserve the existing stable item. */
+      itemId: "native-member",
+      /** Publish a distinct immutable definition during the acquisition. */
+      revisionId: "native-member-v2",
+      /** Keep measurement semantics unchanged while testing catalogue selection. */
+      axisId: "pieces",
+      /** The historical selected rows remain measured in pieces. */
+      unit: "piece",
+    });
+    const beforeHead = await backing.readSegmentedStockHead();
+    expect((await writer.catalog.activeItem("native-member")).revisionId).toBe("native-member-v1");
     let changed = false;
     let callbackCalls = 0;
     const world = vi.fn(async () => { throw new Error("Shared selected acquisition requested the whole world."); });
     const reader = new Proxy(backing, {
-      /** Publish actual stock after the first captured rows, forcing the callback to receive the later fence. */
+      /** Publish catalogue and stock after the first captured rows, forcing one accepted later lookup and fence. */
       get(target, property, receiver) {
         if (property === "readWorld") return world;
         if (property === "readPositionSegment") return () => {
@@ -381,8 +393,31 @@ describe("native selected summary acquisition and read contention", () => {
               const rows = await segment.queryPositions(selected);
               if (!changed) {
                 changed = true;
-                await writer.stock.receive({ operationId: "native-callback-revision", occurredAtEpochMs: time2,
-                  to: { itemId: "native-member", placementNodeId: "native-zeta", ownerId: "clinic" }, amount: stockAmount("3", "piece") });
+                await writer.catalog.extend({
+                  /** One real publication changes the prepared active pointer. */
+                  operationId: "native-callback-catalogue",
+                  /** Retain the fixture's ordinary publication time. */
+                  occurredAtEpochMs: time2,
+                  /** Keep historical v1 while selecting the newly published v2. */
+                  extension: {
+                    /** The new active pointer resolves this exact item definition. */
+                    itemRevisions: [replacement],
+                    /** Change the same stable item used by the callback. */
+                    activeItemRevisionIds: { "native-member": replacement.revisionId },
+                  },
+                });
+                await writer.stock.receive({
+                  /** A distinct real receipt changes the selected historical rows too. */
+                  operationId: "native-callback-revision",
+                  /** Match the fixture's later physical occurrence. */
+                  occurredAtEpochMs: time2,
+                  /** Keep the receipt inside the selected hierarchy and owner. */
+                  to: { itemId: "native-member", placementNodeId: "native-zeta", ownerId: "clinic" },
+                  /** Exact historical stock remains v1 after the active pointer changes. */
+                  itemRevisionId: "native-member-v1",
+                  /** Add an independently visible physical change to the accepted rows. */
+                  amount: stockAmount("3", "piece"),
+                });
               }
               return rows;
             },
@@ -394,21 +429,29 @@ describe("native selected summary acquisition and read contention", () => {
     });
     const accepted = await readInventoryScopedPositionSelection({
       storage: reader,
-      catalogKeys: [{ kind: InventoryCatalogRecordKind.ItemRevision, id: "native-member-v1" }],
+      catalogKeys: [{ kind: InventoryCatalogRecordKind.ActiveItem, id: "native-member" }],
       /** This consumer requests one exact retained revision in the shared hierarchy scope. */
       selectorsForCatalog: () => [selector],
       /** Keep the accepted catalogue, physical rows, and publication revision together for the consumer. */
       read: (catalog, positionsForSelector, worldRevision) => {
         callbackCalls += 1;
-        return { item: catalog.itemRevision("native-member-v1"), positions: positionsForSelector(selector), worldRevision };
+        return {
+          /** The accepted active definition must come from the same later catalogue capture. */
+          item: catalog.activeItem("native-member"),
+          /** Keep the independently selected historical rows from that accepted publication. */
+          positions: positionsForSelector(selector),
+          /** Tie the callback result to the shared accepted world cut. */
+          worldRevision,
+        };
       },
     });
     expect(changed).toBe(true);
     expect(callbackCalls).toBe(1);
     expect(accepted?.worldRevision).toBe((await backing.readSegmentedStockHead()).worldRevision);
-    expect(accepted?.worldRevision).toBeGreaterThan(beforeRevision);
+    expect(accepted?.worldRevision).toBeGreaterThan(beforeHead.worldRevision);
+    expect((await backing.readSegmentedStockHead()).catalogRoot).not.toBe(beforeHead.catalogRoot);
     expect(accepted?.positions).toEqual(await canonical.read.positions(selector));
-    expect(accepted?.item.revisionId).toBe("native-member-v1");
+    expect(accepted?.item).toEqual(replacement);
     expect(world).not.toHaveBeenCalled();
   });
 

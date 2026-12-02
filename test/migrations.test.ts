@@ -1513,7 +1513,10 @@ describe("reviewed catalogue identity across migration retries", () => {
     expect(completed.catalog).toEqual(dryRun.resultWorld.catalog);
     expect(completed.catalogCommitment).toBe(dryRun.resultWorld.catalogCommitment);
     expect(await applyInventoryMigrationPlan({ catalog, storage, plan, dryRun, clock: clockAt(time3) })).toEqual(completed);
-    expect((await storage.readMigrationManifest(plan.migrationId))?.plan).toBeUndefined();
+    /** Compaction removes the completed plan, while retaining the durable migration identity. */
+    const replayedManifest = await storage.readMigrationManifest(plan.migrationId);
+    expect(replayedManifest?.state).toBe(InventoryMigrationManifestState.Completed);
+    expect(replayedManifest?.plan).toBeUndefined();
   });
 
   it("rejects the losing valid catalogue at the shared concurrent begin owner", async () => {

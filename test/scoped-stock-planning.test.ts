@@ -174,7 +174,15 @@ describe("indexed stock planning and availability", () => {
         });
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Normalized transfer requested the complete world."));
     const result = await transfer(" ward ");
-    expect(result.event.stockEffects.some(({ position }) => position.placementNodeId === "ward")).toBe(true);
+    /** Both public verbs must move exactly one piece and leave the other piece in the source. */
+    expect(result.event.stockEffects).toHaveLength(2);
+    expect(result.event.stockEffects.map(
+      /** Keep each full position and its signed primary amount without requiring a particular effect order. */
+      (effect) => [effect.position, effect.measurementsDelta.primary.quantity],
+    )).toEqual(expect.arrayContaining([
+      [{ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "store" }, parseQuantity("-1", "piece")],
+      [{ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "ward" }, parseQuantity("1", "piece")],
+    ]));
     const head = storage.readSegmentedStockHead();
     expect(await transfer("ward")).toEqual({ ...result, replayed: true });
     await expect(transfer("elsewhere")).rejects.toThrow("changed intent");

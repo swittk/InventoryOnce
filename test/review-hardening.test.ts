@@ -2228,8 +2228,9 @@ describe("retained policy catalogue-root reads", () => {
           if (!canonical) await publishPeer();
           return records;
         });
-        /** Canonical controls retain their captured catalogue through the same public race. */
+        /** Canonical controls retain their captured world; native replay must use only keyed catalogue reads. */
         const worldRead = vi.spyOn(storage, "readWorld").mockImplementation(async () => {
+          if (!canonical) throw new Error("Native retained-policy replay requested the whole world.");
           const world = await readWorld();
           if (canonical) await publishPeer();
           return world;
@@ -2240,6 +2241,7 @@ describe("retained policy catalogue-root reads", () => {
             /** Exact committed effects decode to their original result. */
             replayed: true,
           });
+          if (!canonical) expect(worldRead).not.toHaveBeenCalled();
         } finally {
           keyedRead.mockRestore();
           worldRead.mockRestore();
