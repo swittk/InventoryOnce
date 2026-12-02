@@ -2249,7 +2249,7 @@ function commitInventoryPhysicalCommand(input: CommitInventoryPhysicalCommandInp
         /** Direct package amounts fix the owner of their own physical line. */
         lines: input.lines,
         /** Both durable plan formats retain the same immutable physical event. */
-        event: retained.event ?? retained.plan?.event ?? retained.segmentedPlan?.event,
+        event: inventoryRetainedOperationEvent(retained),
       });
     },
     ...(input.recordedTransfer === true && internals.deficitPolicy === InventoryDeficitPolicy.Record ? {} : { exactEvent: input.buildEvent }),
@@ -2466,7 +2466,7 @@ async function commitInventoryTransferOperation(
     ...(prepare === undefined ? {} : {
       /** Reject a mismatching package owner before completed replay or frozen Applying repair resumes. */
       assertRetainedIntent: (retained: InventoryDurableOperation) => assertInventoryTransferPrepareRetainedIntent(
-        prepare, retained.event ?? retained.plan?.event ?? retained.segmentedPlan?.event),
+        prepare, inventoryRetainedOperationEvent(retained)),
     }),
     clock: internals.clock,
     deficitPolicy: internals.deficitPolicy,
@@ -2607,7 +2607,9 @@ function inventoryItemCatalogInspection({
 }: InventoryItemCatalogInspectionInput): InventoryOnceItemCatalogInspection {
   const itemRevisions = catalog.itemRevisionsForItem(input.itemId);
   const packagingRevisions: InventoryPackagingDefinitionRevision[] = [];
-  for (const item of itemRevisions) packagingRevisions.push(...catalog.packagingRevisionsForItemRevision(item.revisionId));
+  for (const item of itemRevisions) {
+    for (const packaging of catalog.packagingRevisionsForItemRevision(item.revisionId)) packagingRevisions.push(packaging);
+  }
   packagingRevisions.sort(/** Order immutable definitions by exact revision identity. */ (left, right) => compareInventoryIdentityText(left.revisionId, right.revisionId));
   /** Deduplicate composition outputs by their exact item revision identity. */
   const outputItems = new Map<string, InventoryItemDefinitionRevision>();
@@ -3626,7 +3628,7 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
         authoredIntents.length = 0;
         selectedPlans.length = 0;
         return buildInventoryHistoricalAssertions(
-          "retained" in source ? { retained: source.retained.event?.historicalRepair?.assertions ?? [] } : source.catalog,
+          "retained" in source ? { retained: source.retained?.historicalRepair?.assertions ?? [] } : source.catalog,
           input, authoredIntents, selectedPlans,
         );
       },
@@ -3800,7 +3802,7 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
     const opaqueReplacement = await prepareInventoryHistoricalCallback(internals, input.operationId,
       /** Capture authored replacement intent without resolving new active revisions on retained retry. */
       (source) => input.replaceWith(new InventoryOnceReplacementPlansImplementation(
-        "retained" in source ? { retained: source.retained.event?.correctionReplacement ?? undefined } : source.catalog,
+        "retained" in source ? { retained: source.retained?.correctionReplacement ?? undefined } : source.catalog,
         `${input.operationId}:replacement`,
       )),
     );
@@ -7007,9 +7009,14 @@ type InventoryHistoricalCallbackSource =
       readonly catalog: InventoryCatalog;
     }
   | {
-      /** Applying/completed operation whose frozen event supplies earlier assertion positions. */
-      readonly retained: InventoryDurableOperation;
+      /** Frozen event retained by a completed operation or either current Applying plan. */
+      readonly retained: InventoryCommittedEvent | undefined;
     };
+
+/** Read the one immutable event from its completed or Applying operation owner. */
+function inventoryRetainedOperationEvent(operation: InventoryDurableOperation): InventoryCommittedEvent | undefined {
+  return operation.event ?? operation.plan?.event ?? operation.segmentedPlan?.event;
+}
 
 /** Capture callback intent before mutable planning; a racing retained publication remains authoritative for retry. */
 async function prepareInventoryHistoricalCallback<T>(
@@ -7018,13 +7025,13 @@ async function prepareInventoryHistoricalCallback<T>(
   build: (source: InventoryHistoricalCallbackSource) => T,
 ): Promise<T> {
   const retained = await internals.storage.readOperation(operationId);
-  if (retained !== undefined) return build({ retained });
+  if (retained !== undefined) return build({ retained: inventoryRetainedOperationEvent(retained) });
   try {
     const world = await internals.storage.readWorld();
     return build({ catalog: inventoryCatalogForPublishedWorld(world, internals.configuredCatalog) });
   } catch (error) {
     const concurrent = await internals.storage.readOperation(operationId);
-    if (concurrent !== undefined) return build({ retained: concurrent });
+    if (concurrent !== undefined) return build({ retained: inventoryRetainedOperationEvent(concurrent) });
     throw error;
   }
 }

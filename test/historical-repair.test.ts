@@ -21,7 +21,7 @@ import {
   stockAmount,
   type InventoryOnceHistoricalRepairInput,
 } from "../src/index.js";
-import { createInMemoryInventoryDurableStorage, createInMemoryInventorySegmentedPositionStore, InventoryDurableOperationState } from "../src/storage-api.js";
+import { createInMemoryInventoryDurableStorage, createInMemoryInventorySegmentedPositionStore, InventoryDurableOperationState, InventoryStorageWriteStage } from "../src/storage-api.js";
 import { applyInventoryCommittedEvent, projectInventoryEvents } from "../src/projection.js";
 import {
   createInventoryIssueEvent,
@@ -59,6 +59,141 @@ function requiredReplaySequence(sequences: ReadonlyMap<string, number>, identity
 }
 
 describe("late historical repair", () => {
+
+
+
+  it.each([false, true])("resumes plan-only historical and correction retries (canonical=%s)", async (canonical) => {
+    /** Interrupt each real operation once after its plan has been stored. */
+    const interrupted = new Set<string>();
+    const backing = createInMemoryInventoryDurableStorage({
+      /** Freeze genuine producer plans before any publication. */
+      failpoint: ({ operationId, stage, timing }) => {
+        if ((operationId === "plan-only-repair" || operationId === "plan-only-correction") &&
+            stage === InventoryStorageWriteStage.Begin && timing === "after" && !interrupted.has(operationId)) {
+          interrupted.add(operationId);
+          throw new Error("Interrupted retained historical plan.");
+        }
+      },
+    });
+    /** Exercise canonical-only and native-capable adapters through their actual chosen plan. */
+    const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+    /** Retain producer state while exposing the Applying event only through its plan. */
+    const readOperation = storage.readOperation.bind(storage);
+    vi.spyOn(storage, "readOperation").mockImplementation(async (operationId) => {
+      const operation = await readOperation(operationId);
+      if (operation?.state !== InventoryDurableOperationState.Applying) return operation;
+      // A conforming adapter need not duplicate the event already retained in its Applying plan.
+      const { event: _duplicatedEvent, ...planOnly } = operation;
+      return planOnly;
+    });
+    const inventory = createTestInventory(storage);
+    const original = await inventory.stock.receive({
+      /** Ordinary receipt precedes the discovered movement. */
+      operationId: "plan-only-receipt",
+      /** Original physical receipt time. */
+      occurredAtEpochMs: time0,
+      /** Exact original partition. */
+      to: loosePosition("plan-only-store"),
+      /** Leave sufficient stock for the movement and later correction. */
+      amount: stockAmount("5", "piece"),
+    });
+    const command: InventoryOnceHistoricalRepairInput = {
+      /** One identity survives interrupted and completed retries. */
+      operationId: "plan-only-repair",
+      /** Declare both earlier assertions at this record cut. */
+      occurredAtEpochMs: time3,
+      /** Preserve the authored explanation in changed-intent checks. */
+      reason: "Record a missing piece and its return.",
+      /** The return requires the exact cohort created by the earlier assertion. */
+      assertions: [{
+        /** Own the generated missing-stock cohort. */
+        assertionId: "plan-only-missing",
+        /** Freeze one ordinary missing-stock command. */
+        assert: (plans) => plans.markMissing({
+          /** Loss follows receipt. */
+          occurredAtEpochMs: time1,
+          /** Exact source of the missing piece. */
+          from: loosePosition("plan-only-store"),
+          /** One physical piece becomes missing. */
+          amount: stockAmount("1", "piece"),
+        }),
+      }, {
+        /** Consume the first assertion's output. */
+        assertionId: "plan-only-return",
+        /** Resolve the retained cohort without reacquiring catalogue definitions. */
+        assert: (plans) => plans.place({
+          /** Return follows the loss. */
+          occurredAtEpochMs: time2,
+          /** Preserve the kernel-generated cohort identity across retries. */
+          from: plans.outputOf("plan-only-missing"),
+          /** Restore the original location. */
+          into: "plan-only-store",
+          /** Return the entire cohort. */
+          amount: stockAmount("1", "piece"),
+        }),
+      }],
+    };
+    await expect(inventory.stock.recordHistorical(command)).rejects.toThrow("Interrupted retained historical plan.");
+    const applying = await storage.readOperation(command.operationId);
+    expect(applying?.state).toBe(InventoryDurableOperationState.Applying);
+    expect(applying?.event).toBeUndefined();
+    const frozen = applying?.plan?.event ?? applying?.segmentedPlan?.event;
+    expect(frozen?.historicalRepair?.assertions).toHaveLength(2);
+    /** Both retry and repair must use the retained event without a current world read. */
+    const worldRead = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Retained retry loaded the world."));
+    try {
+      const repaired = await inventory.stock.recordHistorical(command);
+      expect(repaired).toEqual({ receipt: applying?.receipt, event: frozen, replayed: true });
+      const head = backing.readSegmentedStockHead();
+      const completed = await storage.readOperation(command.operationId);
+      expect(await inventory.stock.recordHistorical(command)).toEqual(repaired);
+      await expect(inventory.stock.recordHistorical({ ...command, reason: "Different repair." })).rejects.toThrow("changed intent");
+      expect(backing.readSegmentedStockHead()).toEqual(head);
+      expect(await storage.readOperation(command.operationId)).toEqual(completed);
+      expect(worldRead).not.toHaveBeenCalled();
+    } finally {
+      worldRead.mockRestore();
+    }
+    const correction: Parameters<typeof inventory.stock.correct>[0] = {
+      /** Correct the original receipt with a distinct retained identity. */
+      operationId: "plan-only-correction",
+      /** Record the correction after the repaired history. */
+      occurredAtEpochMs: time3,
+      /** Preserve the actual original receipt as the correction root. */
+      correctsEventId: original.event.eventId,
+      /** The original delivery contained four rather than five pieces. */
+      reason: "Correct the delivered quantity.",
+      /** Reuse this replacement from the plan while Applying. */
+      replaceWith: (plans) => plans.receive({
+        /** Preserve the original receipt time. */
+        occurredAtEpochMs: time0,
+        /** Preserve its exact physical partition. */
+        to: loosePosition("plan-only-store"),
+        /** Correct only its received amount. */
+        amount: stockAmount("4", "piece"),
+      }),
+    };
+    await expect(inventory.stock.correct(correction)).rejects.toThrow("Interrupted retained historical plan.");
+    const correcting = await storage.readOperation(correction.operationId);
+    expect(correcting?.state).toBe(InventoryDurableOperationState.Applying);
+    expect(correcting?.event).toBeUndefined();
+    const correctionEvent = correcting?.plan?.event ?? correcting?.segmentedPlan?.event;
+    expect(correctionEvent?.correctionReplacement).toBeDefined();
+    const correctionWorldRead = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Correction retry loaded the world."));
+    try {
+      const corrected = await inventory.stock.correct(correction);
+      expect(corrected).toEqual({ receipt: correcting?.receipt, event: correctionEvent, replayed: true });
+      const head = backing.readSegmentedStockHead();
+      expect(await inventory.stock.correct(correction)).toEqual(corrected);
+      expect(backing.readSegmentedStockHead()).toEqual(head);
+      expect(correctionWorldRead).not.toHaveBeenCalled();
+    } finally {
+      correctionWorldRead.mockRestore();
+    }
+    expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["plan-only-store"] }))
+      .map((position) => position.measurements.primary.quantity)).toEqual([parseQuantity("4", "piece")]);
+  });
+
   it("loads the retained genealogy creator for an indexed repair envelope invalidation", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
@@ -912,16 +1047,28 @@ describe("late historical repair", () => {
       };
       const readOperation = storage.readOperation.bind(storage);
       let committed: Awaited<ReturnType<typeof inventory.stock.recordHistorical>> | undefined;
+      /** Capture the last peer publication before the racing outer retry can return. */
+      let peerHead: ReturnType<typeof backing.readSegmentedStockHead> | undefined;
+      /** Preserve the exact completed repair row independently of the returned retry result. */
+      let peerOperation: Awaited<ReturnType<typeof readOperation>>;
       vi.spyOn(storage, "readOperation").mockImplementationOnce(async (operationId) => {
         const prior = await readOperation(operationId);
         if (published) committed = await inventory.stock.recordHistorical(command);
         await updated.catalog.publish({ operationId: "new-catalog", occurredAtEpochMs: time3 });
+        peerHead = backing.readSegmentedStockHead();
+        peerOperation = await readOperation(command.operationId);
         return prior;
       });
       if (published) {
         expect(await inventory.stock.recordHistorical(command)).toEqual({ ...committed, replayed: true });
         expect(committed).toBeDefined();
+        expect(peerHead).toBeDefined();
+        expect(peerOperation?.state).toBe(InventoryDurableOperationState.Completed);
+        expect(backing.readSegmentedStockHead()).toEqual(peerHead);
+        expect(await readOperation(command.operationId)).toEqual(peerOperation);
         await expect(inventory.stock.recordHistorical({ ...command, reason: "Changed intent." })).rejects.toThrow("changed intent");
+        expect(backing.readSegmentedStockHead()).toEqual(peerHead);
+        expect(await readOperation(command.operationId)).toEqual(peerOperation);
       } else {
         const recorded = await inventory.stock.recordHistorical(command);
         expect(recorded.replayed).toBe(false);
@@ -940,8 +1087,15 @@ describe("late historical repair", () => {
           state: InventoryDurableOperationState.Completed,
           receipt: recorded.receipt, event: recorded.event,
         });
+        /** Snapshot actual durable publication before either exact or changed-intent retry. */
+        const retryHead = backing.readSegmentedStockHead();
+        const completed = await readOperation(command.operationId);
         expect(await inventory.stock.recordHistorical(command)).toEqual({ ...recorded, replayed: true });
+        expect(backing.readSegmentedStockHead()).toEqual(retryHead);
+        expect(await readOperation(command.operationId)).toEqual(completed);
         await expect(inventory.stock.recordHistorical({ ...command, reason: "Changed intent." })).rejects.toThrow("changed intent");
+        expect(backing.readSegmentedStockHead()).toEqual(retryHead);
+        expect(await readOperation(command.operationId)).toEqual(completed);
       }
     }
   );
