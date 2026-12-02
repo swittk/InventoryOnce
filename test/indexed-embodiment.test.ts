@@ -209,13 +209,17 @@ describe("indexed embodied resource lifecycle", () => {
     const metadataList = canonical ? undefined : vi.spyOn(backing, "listSegmentedPlacementNodes").mockImplementation(() => {
       throw new Error("Selected placement requested unrelated node metadata.");
     });
-    const placementReader = backing.readPlacementSegment();
+    /** Keep non-child methods bound to the currently published placement segment. */
+    const realPlacementRead = backing.readPlacementSegment.bind(backing);
     const childRead = vi.fn(() => {
       throw new Error("Live carrier movement enumerated its cargo or siblings.");
     });
-    const placementRead = canonical ? undefined : vi.spyOn(backing, "readPlacementSegment").mockReturnValue({
-      ...placementReader, childNodeIds: childRead,
-    });
+    /** Resolve the latest published segment on every access while guarding child enumeration. */
+    const placementRead = canonical ? undefined : vi.spyOn(backing, "readPlacementSegment").mockImplementation(() => ({
+      ...realPlacementRead(),
+      /** Native carrier movement must still avoid enumerating cargo and siblings. */
+      childNodeIds: childRead,
+    }));
     try {
       const command = {
         operationId: "selected-carrier-move", occurredAtEpochMs: time1,
@@ -225,6 +229,8 @@ describe("indexed embodied resource lifecycle", () => {
       };
       const moved = await inventory.placement.move(command);
       expect(moved.event.kind).toBe(InventoryEventKind.Transfer);
+      expect(await inventory.read.placementAncestry("SELECTED-NODE")).toEqual(["SELECTED-NODE", "room"]);
+      expect(await backing.readPlacementSegment().parentNodeId("SELECTED-NODE")).toBe("room");
       expect(await inventory.read.placementNode("SELECTED-NODE")).toMatchObject({
         definition: { metadata: { assetTag: "original" }, embodiedBy: { itemId: "item-a", serialId: "SELECTED-CARRIER" } },
         rootEventId: defined.event.eventId, assertedByEventId: defined.event.eventId,
@@ -602,9 +608,35 @@ describe("native metadata and lifecycle publication", () => {
       const retained = await storage.readOperation(event.operationId);
       expect(retained?.segmentedPlan?.transfer?.status).toBe(InventoryTransferStatus.Prepared);
       expect((await inventory.transfers.find({ transferId: "shipment" })) !== undefined).toBe(published);
+      /** Prepare partitions one source row without relocating either portion. */
+      const sourcePosition = {
+        ...loosePosition("source"),
+        /** Both partitions retain the receipt's active item definition. */
+        itemRevisionId: "item-a-v2",
+      };
+      /** The complete accepted row set excludes duplicate or misplaced shipment stock. */
+      const preparedRows = [{
+        /** Six pieces stay at the same source under the shipment's exact partition. */
+        key: {
+          ...sourcePosition,
+          /** The committed transfer owns only this partition. */
+          transferId: "shipment",
+        },
+        /** Transfer ownership changes no measurement axis. */
+        measurements: scalarInventoryMeasurements("pieces", parseQuantity("6", "piece")),
+      }, {
+        /** Four pieces remain ordinary stock at the original source. */
+        key: sourcePosition,
+        /** Preserve the full exact scalar measurement, including unit and scale. */
+        measurements: scalarInventoryMeasurements("pieces", parseQuantity("4", "piece")),
+      }];
       const rows = await inventory.read.positions({ itemId: "item-a" });
-      expect(rows.find((row) => row.key.transferId === undefined)?.measurements.primary.quantity.amountMinor).toBe(published ? 4 : 10);
-      expect(rows.find((row) => row.key.transferId === "shipment")?.measurements.primary.quantity.amountMinor).toBe(published ? 6 : undefined);
+      expect(rows).toEqual(published ? preparedRows : [{
+        /** Before publication, the full unpartitioned source remains visible. */
+        key: sourcePosition,
+        /** No half-published transfer may consume any of the original ten pieces. */
+        measurements: scalarInventoryMeasurements("pieces", parseQuantity("10", "piece")),
+      }]);
       expect(await storage.readSegmentedStockHead()).toEqual({
         catalogRoot: input.catalogRoot,
         worldRevision: input.expectedWorldRevision + (published ? 1 : 0),
@@ -614,8 +646,7 @@ describe("native metadata and lifecycle publication", () => {
       expect((await storage.readOperation(event.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
       expect((await inventory.transfers.find({ transferId: "shipment" }))?.status).toBe(InventoryTransferStatus.Prepared);
       const repairedRows = await inventory.read.positions({ itemId: "item-a" });
-      expect(repairedRows.find((row) => row.key.placementNodeId === "source" && row.key.transferId === undefined)?.measurements.primary.quantity.amountMinor).toBe(4);
-      expect(repairedRows.find((row) => row.key.transferId === "shipment")?.measurements.primary.quantity.amountMinor).toBe(6);
+      expect(repairedRows).toEqual(preparedRows);
       const repairedHead = await storage.readSegmentedStockHead();
       expect(repairedHead).toEqual({ catalogRoot: input.catalogRoot,
         worldRevision: input.expectedWorldRevision + 1, recordSequence: input.expectedRecordSequence + 1 });

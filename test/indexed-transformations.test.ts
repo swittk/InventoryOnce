@@ -106,7 +106,14 @@ describe("indexed ordinary transformations", () => {
     const command = { operationId: "convert", occurredAtEpochMs: time1, consume: [line("A")], produce: [{ ...line("B"), lot: { expiresAtEpochMs: time3 } }] };
     await expect(inventory.stock.transform(command)).rejects.toThrow("Interrupted transformation.");
     expect(storage.readSegmentedStockHead().worldRevision).toBe(published ? 2 : 1);
-    expect(storage.readSegmentedLotDefinition({ itemId: "item-a", lotId: "B" }) !== undefined).toBe(published);
+    /** Output-lot metadata observed at the interruption cut before repair can alter it. */
+    const outputLotBeforeRepair = storage.readSegmentedLotDefinition({
+      /** Stable item identity owning the selected physical stock or claim. */
+      itemId: "item-a",
+      /** Exact lot identity selected for this physical publication. */
+      lotId: "B" });
+    if (published) expect(outputLotBeforeRepair?.definition.expiresAtEpochMs).toBe(time3);
+    else expect(outputLotBeforeRepair).toBeUndefined();
     // Both physical legs must agree with the publication cut before recovery changes either row.
     const sources = await inventory.read.positions({ itemId: "item-a", lotIds: ["A"] });
     const outputs = await inventory.read.positions({ itemId: "item-a", lotIds: ["B"] });

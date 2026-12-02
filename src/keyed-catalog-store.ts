@@ -220,36 +220,65 @@ export class InMemoryInventoryKeyedCatalogStore implements InventoryCatalogKeyed
     return { records, ...(nextAfterRevisionId === undefined ? {} : { nextAfterRevisionId }) };
   }
 
-  /** Publish an already admitted frozen delta atomically with the adapter's other components. */
+  /** Publish admitted records and merge each affected bucket before advancing the shared commitment. */
   publish(delta: InventoryCatalogDelta): void {
     this.assertRoot(delta.baseCatalogRoot);
-    for (const record of delta.records) this.publishRecord(record);
+    /** Only newly indexed identities need ordering; retained rows keep their existing bucket slots. */
+    const additionsByBucket = new Map<InventoryCatalogIndexBucket, string[]>();
+    for (const record of delta.records) {
+      this.records.set(inventoryCatalogKeyIdentity(record), record);
+      for (const membership of inventoryCatalogRecordIndexMemberships(record)) {
+        const identity = catalogIndexIdentity(membership);
+        let bucket = this.indexes.get(identity);
+        if (bucket === undefined) {
+          bucket = {
+            /** Publish new revision identities in deterministic sorted order. */
+            revisionIds: [],
+            /** Retain the accepted definition for each indexed identity. */
+            records: new Map(),
+          };
+          this.indexes.set(identity, bucket);
+        }
+        if (!bucket.records.has(record.id)) {
+          const additions = additionsByBucket.get(bucket);
+          if (additions === undefined) additionsByBucket.set(bucket, [record.id]);
+          else additions.push(record.id);
+        }
+        bucket.records.set(record.id, record);
+      }
+    }
+    for (const [bucket, additions] of additionsByBucket) {
+      if (additions.length === 1) {
+        // Preserve the existing binary-search insertion for one newly indexed revision.
+        for (const id of additions) {
+          bucket.revisionIds.splice(catalogRevisionInsertionIndex(bucket.revisionIds, id, false), 0, id);
+        }
+        continue;
+      }
+      additions.sort(/** Merge from the largest new identity so unread retained IDs are never overwritten. */
+        (left, right) => compareInventoryIdentityText(right, left));
+      /** Read each retained suffix identity at most once during this bucket's complete merge. */
+      let retainedIndex = bucket.revisionIds.length - 1;
+      /** Fill the final sorted array backwards without repeatedly shifting the retained suffix. */
+      let writeIndex = bucket.revisionIds.length + additions.length - 1;
+      for (const id of additions) {
+        let retainedId = bucket.revisionIds[retainedIndex];
+        while (retainedId !== undefined && compareInventoryIdentityText(retainedId, id) > 0) {
+          bucket.revisionIds[writeIndex] = retainedId;
+          writeIndex -= 1;
+          retainedIndex -= 1;
+          retainedId = bucket.revisionIds[retainedIndex];
+        }
+        bucket.revisionIds[writeIndex] = id;
+        writeIndex -= 1;
+      }
+    }
     this.catalogRoot = delta.catalogRoot;
   }
 
   /** Materialize every current definition only for an explicit complete-world/export request. */
   materialize(): InventoryCatalogSnapshot {
     return inventoryCatalogSnapshotFromRecords([...this.records.values()]);
-  }
-
-  /**
-   * Install one changed record in its affected item/revision relationship buckets.
-   * Binary search finds each slot; array insertion can shift O(bucket-size) related revision IDs.
-   */
-  private publishRecord(record: InventoryCatalogRecord): void {
-    this.records.set(inventoryCatalogKeyIdentity(record), record);
-    for (const membership of inventoryCatalogRecordIndexMemberships(record)) {
-      const identity = catalogIndexIdentity(membership);
-      let bucket = this.indexes.get(identity);
-      if (bucket === undefined) {
-        bucket = { revisionIds: [], records: new Map() };
-        this.indexes.set(identity, bucket);
-      }
-      if (!bucket.records.has(record.id)) {
-        bucket.revisionIds.splice(catalogRevisionInsertionIndex(bucket.revisionIds, record.id, false), 0, record.id);
-      }
-      bucket.records.set(record.id, record);
-    }
   }
 
   /** Reject a read/publication whose captured catalogue no longer owns the current rows. */

@@ -1772,6 +1772,36 @@ it.each([false, true])("keeps effective genealogy creators in the effective even
   expect(Object.values(world.projection.traceability.relations).map((relation) => relation.createdByEventId))
     .toEqual([creator.event.eventId]);
   expect(createInventoryProjectionDelta(replay.actualProjection, replay.projection).traceabilityChanges).toEqual([]);
+  /** Both replay modes must retain the durable envelope owner when this exact assertion is omitted. */
+  const omittedReplay = replayInventoryHistoricalScenario({
+    /** Use the same current immutable catalogue as the original retained history. */
+    catalog,
+    /** Start from the committed envelope and its complete projection. */
+    projection: world.projection,
+    /** Omission may restore the consumed input without rejecting the replay. */
+    deficitPolicy: InventoryDeficitPolicy.Record,
+    /** Name the actual assertion authored above, independently of either event identity. */
+    omittedAssertionIds: ["effective-conversion"],
+    ...(scoped ? {
+      /** The selected replay receives the complete retained component, including its envelope. */
+      sourceEvents,
+    } : {}),
+  });
+  /** Correction construction consumes durable traceability, not the effective projection's embedded creators. */
+  const invalidations = createInventoryProjectionDelta(
+    omittedReplay.actualProjection, omittedReplay.projection, omittedReplay.actualTraceability,
+  ).traceabilityChanges;
+  expect(invalidations).toHaveLength(1);
+  expect(invalidations[0]).toMatchObject({
+    /** Omission removes the one real conversion relation. */
+    action: InventoryTraceabilityRelationAction.Invalidate,
+    /** Durable application must address the envelope that published the original relation. */
+    invalidatesCreatedByEventId: creator.event.eventId,
+  });
+  expect(invalidations[0]).not.toMatchObject({
+    /** Effective replay event IDs must never replace the durable envelope owner. */
+    invalidatesCreatedByEventId: embeddedEventId,
+  });
   const removal = await inventory.stock.recordHistorical({
     operationId: "effective-remove", occurredAtEpochMs: time3, reason: "The conversion did not occur.",
     assertions: [], omittedAssertionIds: ["effective-conversion"],

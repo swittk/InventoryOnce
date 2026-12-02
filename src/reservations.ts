@@ -29,7 +29,7 @@ import {
   type ItemId,
   type PartyId,
 } from "./model.js";
-import { inventoryReservationStockContext, type InventoryReservationStockContext, type InventoryReservationStockSource } from "./reservation-stock.js";
+import { inventoryReservationStockContext, selectInventoryReservationStockContext, type InventoryReservationStockContext, type InventoryReservationStockSource } from "./reservation-stock.js";
 import { InventoryReservationFeasibilityLimitError } from "./reservation-feasibility-limit.js";
 import {
   MAXIMUM_STORED_QUANTITY_MINOR,
@@ -572,8 +572,8 @@ function reservationCompetitionComponents(
   function connectResource(
     query: InventoryReservationPositionQuery,
     seed: boolean,
-    /** Positive capacity uses the solver's legal increment; debt bridges have no draw increment. */
-    indivisibleIncrement?: Quantity,
+    /** Positive capacity uses the solver's exact issue restrictions; debt bridges have no draw constraint. */
+    issueRestrictions?: ReservationPositionIssueRestrictions,
   ): ReservationCompetitionComponent | undefined {
     let connected: ReservationCompetitionComponent | undefined;
     const identity = inventoryStockPositionIdentity(query.position);
@@ -604,10 +604,10 @@ function reservationCompetitionComponents(
           : (claim.allocations.length === 0 || scope.allocationPositions.has(identity)) &&
             reservationPositionEligible(claim, projection, query.position, input.atEpochMs);
         if (!eligible) continue;
-        // A broad claim below one legal increment cannot compete for this positive row.
+        // Broad claims compete only when an exact storable draw fits within their request.
         // Exact measured bindings and direct-pool debt retain their existing capacity edges.
-        if (!query.deficitPool && claim.allocations.length === 0 && indivisibleIncrement !== undefined &&
-            compareQuantity(claim.requested, indivisibleIncrement) < 0) continue;
+        if (!query.deficitPool && claim.allocations.length === 0 && issueRestrictions !== undefined &&
+            !reservationClaimCanUseStockIncrement(claim.requested, issueRestrictions)) continue;
         const component = rootOf(scope.component);
         if (seed) { component.seeded = true; checkReachedLimit(component); }
         connected = connected === undefined ? component : join(connected, component);
@@ -632,8 +632,9 @@ function reservationCompetitionComponents(
       const ancestry = !needsAncestry ? [] : typeof projection.placement === "function"
         ? projection.placement(position.key.placementNodeId) : inventoryPlacementAncestry(projection.placement, position.key.placementNodeId);
       if (capacity.amountMinor > 0) {
-        const increment = createIndivisibleReservationIncrement(input.catalog, position, axis.axisId, capacity, false).indivisibleIncrement;
-        const connected = connectResource({ position: position.key, ancestry }, positionSeeds.has(identity), increment);
+        /** Reuse one exact split description for every prospective claim on this accepted row. */
+        const issueRestrictions = createIndivisibleReservationIncrement(input.catalog, position, axis.axisId, capacity, true);
+        const connected = connectResource({ position: position.key, ancestry }, positionSeeds.has(identity), issueRestrictions);
         if (input.allActiveClaims) connected?.positionIds.add(identity);
       } else {
         const pool = JSON.stringify([revisionId, position.key.placementNodeId]);
@@ -792,52 +793,6 @@ export function inspectWorkingInventoryReservationFeasibility({
   return { status, groups: results };
 }
 
-/** Retain only a component's eligible stock and complete genuine debt pools for its bounded solver. */
-function reservationComponentStock(
-  projection: InventoryReservationStockContext,
-  identities: ReadonlySet<string>,
-): InventoryReservationStockContext {
-  const positions = createInventorySparseRecord<InventoryStockPosition>();
-  /** Exact selected revision postings prevent repeated scans of unrelated diagnostic components. */
-  const positionIdsByItemRevisionId = createInventorySparseRecord<string[]>();
-  /** Complete selected direct-pool postings preserve shared deficit attribution. */
-  const positionIdsByPlacementNodeId = createInventorySparseRecord<string[]>();
-  for (const identity of identities) {
-    // The shared graph captures identities only from these exact accepted physical rows.
-    const position = projection.positions[identity]!;
-    setInventorySparseRecordValue(positions, identity, position);
-    const revisionIds = positionIdsByItemRevisionId[position.key.itemRevisionId];
-    if (revisionIds === undefined) setInventorySparseRecordValue(positionIdsByItemRevisionId, position.key.itemRevisionId, [identity]);
-    else revisionIds.push(identity);
-    const nodeId = position.key.placementNodeId;
-    if (nodeId !== undefined) {
-      const poolIds = positionIdsByPlacementNodeId[nodeId];
-      if (poolIds === undefined) setInventorySparseRecordValue(positionIdsByPlacementNodeId, nodeId, [identity]);
-      else poolIds.push(identity);
-    }
-  }
-  // Deficit membership uses binary searches over exact identity order.
-  for (const ids of Object.values(positionIdsByItemRevisionId)) ids.sort();
-  for (const ids of Object.values(positionIdsByPlacementNodeId)) ids.sort();
-  return {
-    positions, positionIdsByItemRevisionId, positionIdsByPlacementNodeId,
-    placement: projection.placement, isExpiredAt: projection.isExpiredAt,
-    /** Resolve only this component's occupied signed pools under the existing shared spatial predicate. */
-    deficitPlacementNodeIds: (selector, revisionId) => {
-      if (selector.withinPlacementNodeIds === undefined) return selector.placementNodeIds ?? [];
-      const selected = new Set<string>(selector.placementNodeIds === undefined ? selector.withinPlacementNodeIds : []);
-      const poolSelector = inventoryRecordedDeficitPoolSelector(selector, revisionId);
-      for (const identity of positionIdsByItemRevisionId[revisionId] ?? []) {
-        // Revision postings were built above from the same accepted selected rows.
-        const position = positions[identity]!;
-        if (position.key.placementNodeId !== undefined &&
-            inventoryStockPositionMatchesSelector(position.key, poolSelector, projection.placement)) selected.add(position.key.placementNodeId);
-      }
-      return [...selected].sort();
-    },
-  };
-}
-
 /** Sum independently admitted components without replacing the original public axis-group identity. */
 function partitionedReservationGroupFeasibility(
   input: AssertInventoryReservationsFeasibleInput,
@@ -859,7 +814,7 @@ function partitionedReservationGroupFeasibility(
   const fulfillable: ExactQuantityDigits = { minor: 0n, decimals: 0 };
   for (const [component, claims] of partitions) {
     const result = reservationGroupFeasibility(input.catalog,
-      reservationComponentStock(projection, component.positionIds), claims, input.atEpochMs);
+      selectInventoryReservationStockContext(projection, component.positionIds), claims, input.atEpochMs);
     addExactQuantityDigits(requested, result.requestedMinor, result.decimals);
     addExactQuantityDigits(fulfillable, result.fulfillableMinor, result.decimals);
   }
@@ -2747,6 +2702,21 @@ function reservationFeasibilityPlacementNodeIds(
 interface ReservationPositionIssueRestrictions extends Pick<ReservationFeasibilityPosition, "indivisibleIncrement" | "stockSplit"> {
   /** A multi-package row can have a frozen claim on less than its current unfixed weight. */
   readonly frozenWeightSplit?: true;
+}
+
+/** Keep a prospective capacity edge only when the row can supply a positive exact draw within the request. */
+function reservationClaimCanUseStockIncrement(
+  requested: Quantity,
+  { indivisibleIncrement, stockSplit }: ReservationPositionIssueRestrictions,
+): boolean {
+  if (indivisibleIncrement === undefined) return true;
+  if (compareQuantity(requested, indivisibleIncrement) < 0) return false;
+  if (stockSplit === undefined) return true;
+  /** Shared decimal scale preserves the exact whole-package count without floating-point division. */
+  const decimals = Math.max(requested.decimals, indivisibleIncrement.decimals);
+  /** A claim may use no more whole increments than its requested reservation-axis quantity. */
+  const requestedCount = quantityAtDecimals(requested, decimals) / quantityAtDecimals(indivisibleIncrement, decimals);
+  return greatestStorableReservationStockSplit(stockSplit, requestedCount) > 0n;
 }
 
 /** Determine nominal indivisibility and any additional package issue count restrictions. */

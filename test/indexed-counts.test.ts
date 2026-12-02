@@ -589,7 +589,13 @@ describe("indexed physical count lifecycle", () => {
     const inventory = createTestInventory(storage);
     await inventory.stock.receive({ operationId: "receive", occurredAtEpochMs: time0, to: loosePosition("store"), amount: stockAmount("10", "piece") });
     await inventory.counts.start({ operationId: "start", countId: "count", selector: { itemId: "item-a", placementNodeIds: ["store"] }, startedAtEpochMs: time1 });
-    const position = (await inventory.read.positions({ itemId: "item-a" }))[0]!.key;
+    /** Retain the actual seeded row for a fixture-specific missing-position diagnostic. */
+    const receivedPosition = (await inventory.read.positions({
+      /** Stable item identity owning the selected physical stock or claim. */
+      itemId: "item-a" }))[0];
+    if (receivedPosition === undefined) throw new Error("Missing received store position for movement reconciliation.");
+    /** Pass the exact published stock key to observation without reconstructing it. */
+    const position = receivedPosition.key;
     await inventory.counts.observe({ operationId: "observe", countId: "count", observedAtEpochMs: time1, observations: [{ position, measurements: observed("8") }] });
     await inventory.stock.issue({ operationId: "later", occurredAtEpochMs: time2, from: loosePosition("store"), amount: stockAmount("3", "piece") });
     await inventory.stock.issue({ operationId: "late-record", occurredAtEpochMs: time1, from: loosePosition("store"), amount: stockAmount("1", "piece") });
@@ -646,7 +652,13 @@ describe("indexed physical count lifecycle", () => {
     const inventory = createTestInventory(storage);
     await inventory.stock.receive({ operationId: "receive", occurredAtEpochMs: time0, to: loosePosition("store"), amount: stockAmount("10", "piece") });
     await inventory.counts.start({ operationId: "start", countId: "count", selector: { itemId: "item-a", placementNodeIds: ["store"] }, startedAtEpochMs: time1 });
-    const position = (await inventory.read.positions({ itemId: "item-a" }))[0]!.key;
+    /** Retain the actual seeded row for a fixture-specific missing-position diagnostic. */
+    const receivedPosition = (await inventory.read.positions({
+      /** Stable item identity owning the selected physical stock or claim. */
+      itemId: "item-a" }))[0];
+    if (receivedPosition === undefined) throw new Error("Missing received store position for interrupted reconciliation.");
+    /** Pass the exact published stock key to observation without reconstructing it. */
+    const position = receivedPosition.key;
     await inventory.counts.observe({ operationId: "observe", countId: "count", observedAtEpochMs: time1, observations: [{ position, measurements: observed("8") }] });
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Repair requested the complete world."));
     const before = storage.readSegmentedStockHead();
@@ -1058,7 +1070,13 @@ describe("indexed physical count lifecycle", () => {
     const position = loosePosition("store", { lotId: "physical-lot" });
     await inventory.stock.receive({ operationId: "receive", occurredAtEpochMs: time0, to: position, amount: stockAmount("10", "piece"), lot: { expiresAtEpochMs: time3 } });
     await inventory.counts.start({ operationId: "start", countId: "count", selector: { itemId: "item-a", placementNodeIds: ["store"] }, startedAtEpochMs: time1 });
-    const key = (await inventory.read.positions({ itemId: "item-a" }))[0]!.key;
+    /** Retain the actual seeded row for a fixture-specific missing-position diagnostic. */
+    const receivedPosition = (await inventory.read.positions({
+      /** Stable item identity owning the selected physical stock or claim. */
+      itemId: "item-a" }))[0];
+    if (receivedPosition === undefined) throw new Error("Missing received physical-lot position for open-count movements.");
+    /** Keep the published lot-qualified key throughout the open-count movement fixture. */
+    const key = receivedPosition.key;
     await inventory.counts.observe({ operationId: "observe", countId: "count", observedAtEpochMs: time1, observations: [{ position: key, measurements: observed("8") }] });
     await inventory.stock.receive({ operationId: "later-receipt", occurredAtEpochMs: time2, to: position, amount: stockAmount("3", "piece"), lot: { expiresAtEpochMs: time3 } });
     await inventory.stock.issue({ operationId: "later-issue", occurredAtEpochMs: time2, from: position, amount: stockAmount("1", "piece") });
@@ -1137,7 +1155,14 @@ describe("indexed physical count lifecycle", () => {
     const peerCommand = matchingIntent ? command : { ...command, observedMeasurements: observed("9") };
     const first = inventory.counts.replaceAbsolute(command);
     try {
-      await firstPreparationEntered;
+      /** Observe preparation entry or early caller settlement before starting the peer. */
+      await Promise.race([
+        firstPreparationEntered,
+        first.then(
+          /** A settled caller cannot participate in the intended paused-preparation race. */
+          () => { throw new Error("First count completed before reaching preparation."); },
+        ),
+      ]);
       await expect(createTestInventory(storage).counts.replaceAbsolute(peerCommand)).rejects.toThrow("Lost peer count-start response.");
       const peerHead = storage.readSegmentedStockHead();
       const peerCount = await inventory.read.count(command.countId);

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createInventoryOnce, InventoryAllocationMethod, InventoryDeficitPolicy, InventoryReservationFeasibilityStatus, InventoryReservationStatus, parseQuantity, stockAmount } from "../src/index.js";
-import { createInMemoryInventoryDurableStorage, InventoryReservationQuerySelection,
+import { createInMemoryInventoryDurableStorage, InventoryDurableOperationState, InventoryReservationQuerySelection,
   inventoryReservationExactEvidencePostings, inventoryReservationExactEvidenceForPool,
   type InventorySegmentedStockPlanningCapability } from "../src/storage-api.js";
 import { InMemoryInventoryReservationIndex } from "../src/reservation-index.js";
@@ -512,6 +512,168 @@ describe("indexed ordinary reservation lifecycle", () => {
     }
   });
 
+  it.each([16, 64])("reuses empty posting intersections across %i selected positions", /** Exercise repeated empty intersections through public history and adjacent semantic controls. */ async (size) => {
+    /** Retained item and dimension definitions shared by producers and index adoption. */
+    const catalog = createTabletCatalog();
+    /** Publish actual physical stock and claim history before reference-index adoption. */
+    const storage = createInMemoryInventoryDurableStorage();
+    /** Public producer facade for the actual stock and reservation fixture. */
+    const inventory = createInventoryOnce({
+      /** Retained definitions shared by public publication and explicit index adoption. */
+      catalog,
+      /** Durable authority holding the real fixture stock and claim history. */
+      storage,
+      /** Deterministic recording time later than the fixture occurrences. */
+      clock: {
+        /** Return the fixed accepted recording instant. */
+        nowEpochMs: /** Return the fixed later recording instant for the public fixture. */ () => time2 },
+        /** Keep the ordinary physical-truth deficit policy for these public producers. */
+        deficitPolicy: InventoryDeficitPolicy.Record });
+    await inventory.stock.receiveMany({
+      /** Stable identity of this fixture's public command. */
+      operationId: "intersection-stock",
+      /** Physical occurrence time declared by this public command. */
+      occurredAtEpochMs: time0,
+      /** Selected cross-family rows plus independent backing for both claim families. */
+      lines: [
+        ...Array.from({
+          /** Number of distinct selected physical positions at this scale. */
+          length: size },
+          /** Different placements are unconstrained by either family of broad claims. */
+          (_, index) => ({
+            /** Physical destination and dimension combination produced by the public receipt. */
+            to: loosePosition("selected-" + index, {
+              /** Exact lot identity selected for this physical publication. */
+              lotId: "L",
+              /** Exact owner identity distinguishing the claim intersections. */
+              ownerId: "O" }),
+            /** Exact stock amount backing this public fixture position. */
+            amount: stockAmount("1", "piece") })),
+        {
+          /** Physical destination and dimension combination produced by the public receipt. */
+          to: loosePosition("positive-lot", {
+            /** Exact lot identity selected for this physical publication. */
+            lotId: "L",
+            /** Exact owner identity distinguishing the claim intersections. */
+            ownerId: "X" }),
+          /** Exact stock amount backing this public fixture position. */
+          amount: stockAmount(String(size), "piece") },
+        {
+          /** Physical destination and dimension combination produced by the public receipt. */
+          to: loosePosition("positive-owner", {
+            /** Exact lot identity selected for this physical publication. */
+            lotId: "M",
+            /** Exact owner identity distinguishing the claim intersections. */
+            ownerId: "O" }),
+          /** Exact stock amount backing this public fixture position. */
+          amount: stockAmount(String(size), "piece") },
+      ] });
+    /** Exact distinct claim identities expected from the adjacent positive-owner control. */
+    const expectedLotClaims: string[] = [];
+    for (let index = 0; index < size / 2; index += 1) {
+      for (const [lotId, ownerId] of [["L", "X"], ["M", "O"]] as const) {
+        /** Stable identity for this claim family and publication index. */
+        const reservationId = lotId + "-" + index;
+        await inventory.reservations.reserve({
+          /** Stable identity of this fixture's public command. */
+          operationId: "reserve-" + reservationId,
+          /** Published claim identity retained throughout the lifecycle query. */
+          reservationId,
+          /** Exact retained item revision required by this request. */
+          itemRevisionId: "item-a-v2",
+          /** Physical scope that distinguishes this claim from the opposite family. */
+          selector: {
+            /** Stable item identity owning the selected physical stock or claim. */
+            itemId: "item-a",
+            /** Constrain the claim to its family's retained lot. */
+            lotIds: [lotId],
+            /** Constrain the claim to its family's owner. */
+            ownerIds: [ownerId] },
+          /** Exact one-piece demand admitted from the family's independent backing. */
+          requested: parseQuantity("1", "piece"),
+          /** Shared reservation occurrence cut after the stock receipt. */
+          createdAtEpochMs: time1 });
+        if (lotId === "L") expectedLotClaims.push(reservationId);
+      }
+    }
+    expectedLotClaims.sort();
+    /** Capture the actual retained rows and lifecycle history once for index adoption. */
+    const world = await storage.readWorld();
+    /** Adopt real public lifecycle history while counting candidate identity reads transparently. */
+    let candidateVisits = 0;
+    /** Observe identity access while preserving every published operation payload. */
+    const observedOperations = Object.fromEntries(Object.entries(world.reservations.operations).map(
+      /** Preserve every published operation field and its ordinary identity value. */
+      ([operationId, operation]) => [operationId, {
+        ...operation,
+        /** The index reads this identity once for every candidate before intersection matching. */
+        get reservationId() { candidateVisits += 1; return operation.reservationId; },
+      }],
+    ));
+    /** Ordinary reference index over real publicly produced lifecycle history. */
+    const index = new InMemoryInventoryReservationIndex({ ...world.reservations,
+      /** Actual public operation payloads with transparent identity-read observation. */
+      operations: observedOperations },
+      /** Use the actual retained revision's declared dimensions during ordinary snapshot adoption. */
+      (revisionId) => catalog.itemRevision(revisionId).qualifiedDimensions.map(/** Extract each immutable qualified-dimension identity for posting construction. */ ({ dimensionId }) => dimensionId));
+    /** Exact physical keys published by the ordinary receive command. */
+    const stock = Object.values(world.projection.positions);
+    /** Cross-family rows whose eligible lot and owner postings never intersect. */
+    const selected = stock.filter(/** Select the cross-family lot and owner from actual published rows. */ ({ key }) => key.lotId === "L" && key.ownerId === "O").map(
+      /** Query the exact stock keys produced by the public receive command. */
+      ({ key }) => ({
+        /** Complete accepted stock key whose publication is being checked. */
+        position: key,
+        /** Accepted direct placement path belonging to this exact stock position. */
+        ancestry: key.placementNodeId === undefined ? [] : [key.placementNodeId] }));
+    /** Nearby supported owner alternative whose matching claims must remain visible. */
+    const positive = stock.filter(/** Select the nearby owner alternative with genuine matching capacity. */ ({ key }) => key.lotId === "L" && key.ownerId === "X").map(
+      /** The adjacent owner alternative must still reach the matching broad claims. */
+      ({ key }) => ({
+        /** Complete accepted stock key whose publication is being checked. */
+        position: key,
+        /** Accepted direct placement path belonging to this exact stock position. */
+        ancestry: key.placementNodeId === undefined ? [] : [key.placementNodeId] }));
+    expect(selected).toHaveLength(size);
+    expect(positive).toHaveLength(1);
+    candidateVisits = 0;
+    expect(index.query({
+      /** Actual selected position queries supplied to the lifecycle index. */
+      positions: selected,
+      /** Occurrence cut selecting the relevant active reservation lifecycle rows. */
+      atEpochMs: time1 }).operations).toEqual([]);
+    /** Freeze empty-query visits before later semantic controls inspect the same index. */
+    const emptyIntersectionVisits = candidateVisits;
+    expect(index.query({
+      /** Actual selected position queries supplied to the lifecycle index. */
+      positions: [...selected, ...positive],
+      /** Occurrence cut selecting the relevant active reservation lifecycle rows. */
+      atEpochMs: time1 }).operations.map(
+      /** Compare complete distinct identity membership after the repeated empty alternatives. */
+      ({ reservationId }) => reservationId)).toEqual(expectedLotClaims);
+    // A nonempty physical intersection must still honor the separate semantic revision restriction.
+    expect(index.query({
+      /** Exact retained item revision required by this request. */
+      itemRevisionId: "item-a-v1",
+      /** Actual selected position queries supplied to the lifecycle index. */
+      positions: positive,
+      /** Occurrence cut selecting the relevant active reservation lifecycle rows. */
+      atEpochMs: time1 }).operations).toEqual([]);
+    expect(index.query({
+      /** Actual selected position queries supplied to the lifecycle index. */
+      positions: positive,
+      /** Occurrence cut selecting the relevant active reservation lifecycle rows. */
+      atEpochMs: time0 }).operations).toEqual([]);
+    expect(index.query({
+      /** Actual selected position queries supplied to the lifecycle index. */
+      positions: positive,
+      /** Occurrence cut selecting the relevant active reservation lifecycle rows. */
+      atEpochMs: time1 }).operations.map(
+      /** Neither a prior residual rejection nor a different time cut may poison a later query. */
+      ({ reservationId }) => reservationId)).toEqual(expectedLotClaims);
+    expect(emptyIntersectionVisits).toBeLessThanOrEqual(size);
+  });
+
   it.each([InventoryReservationQuerySelection.Matching, InventoryReservationQuerySelection.ExactAllocations] as const)(
     "bounds selected-position property reads in indexed reservation queries (%s)", async (selection) => {
       const storage = createInMemoryInventoryDurableStorage();
@@ -681,6 +843,8 @@ describe("indexed ordinary reservation lifecycle", () => {
       const reserved = await inventory.reservations.reserve({ operationId: "reserve", reservationId: "claim", itemRevisionId: "item-a-v2",
         selector: { itemId: "item-a", placementNodeIds: ["a"] }, requested: parseQuantity("1", "piece"), createdAtEpochMs: time1 });
       expect(reserved.reservation.status).toBe(InventoryReservationStatus.Active);
+      expect((await storage.readOperation("reserve"))?.state).toBe(InventoryDurableOperationState.Completed);
+      expect(await inventory.read.reservation("claim")).toEqual(reserved.reservation);
       expect(publication).toHaveBeenCalledTimes(1);
       expect(world).toHaveBeenCalled();
     } finally {

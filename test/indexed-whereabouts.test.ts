@@ -16,11 +16,17 @@ import { canonicalForwardingStorage, clockAt, time0, time1, time2, time3 } from 
 
 afterEach(() => vi.restoreAllMocks());
 
-/** Resolve the kernel-owned cohort position emitted by a physical detach or missing assertion. */
-function whereaboutsPosition(event: Pick<InventoryOnceEventResult["event"], "stockEffects">) {
+/** Resolve the kernel-owned position and checked cohort identity emitted by a physical detach or missing assertion. */
+function whereaboutsCohort(event: Pick<InventoryOnceEventResult["event"], "stockEffects">) {
+  /** The public event supplies the physical key whose cohort identity the fixture checks below. */
   const position = event.stockEffects.find((effect) => effect.position.whereaboutsId !== undefined)?.position;
   if (position?.whereaboutsId === undefined) throw new Error("Fixture did not create an unresolved cohort.");
-  return position;
+  return {
+    /** Preserve the complete emitted position for later physical commands. */
+    position,
+    /** Carry the checked cohort identity without an optional type. */
+    whereaboutsId: position.whereaboutsId,
+  };
 }
 
 /** Retain live, resolved, corrected and omitted cohorts alongside unrelated same-item stock history. */
@@ -40,21 +46,21 @@ async function whereaboutsFixture() {
     operationId: "seed", occurredAtEpochMs: time0,
     lines: [{ to: a, amount: stockAmount("12", "piece") }, { to: b, amount: stockAmount("8", "piece") }],
   });
-  const resolvedA = whereaboutsPosition((await inventory.stock.detach({
+  const resolvedA = whereaboutsCohort((await inventory.stock.detach({
     operationId: "resolved-a", occurredAtEpochMs: time1, from: a, amount: stockAmount("2", "piece"),
   })).event);
-  const resolvedB = whereaboutsPosition((await inventory.stock.detach({
+  const resolvedB = whereaboutsCohort((await inventory.stock.detach({
     operationId: "resolved-b", occurredAtEpochMs: time1, from: b, amount: stockAmount("2", "piece"),
   })).event);
   await inventory.stock.issueMany({
     operationId: "resolve-wide", occurredAtEpochMs: time2,
-    lines: [{ from: resolvedA, amount: stockAmount("2", "piece") }, { from: resolvedB, amount: stockAmount("2", "piece") }],
+    lines: [{ from: resolvedA.position, amount: stockAmount("2", "piece") }, { from: resolvedB.position, amount: stockAmount("2", "piece") }],
   });
-  const currentA = whereaboutsPosition((await inventory.stock.detach({
+  const currentA = whereaboutsCohort((await inventory.stock.detach({
     operationId: "current-a", occurredAtEpochMs: time1, from: a, amount: stockAmount("3", "piece"),
   })).event);
   await inventory.stock.markMissing({
-    operationId: "missing-a", occurredAtEpochMs: time2, from: currentA, amount: stockAmount("1", "piece"),
+    operationId: "missing-a", occurredAtEpochMs: time2, from: currentA.position, amount: stockAmount("1", "piece"),
   });
   await inventory.stock.detach({
     operationId: "unmatched-a", occurredAtEpochMs: time1, from: a, amount: stockAmount("1", "piece"),
@@ -62,7 +68,7 @@ async function whereaboutsFixture() {
   const corrected = await inventory.stock.detach({
     operationId: "corrected-a", occurredAtEpochMs: time1, from: a, amount: stockAmount("1", "piece"),
   });
-  const correctedA = whereaboutsPosition(corrected.event);
+  const correctedA = whereaboutsCohort(corrected.event);
   await inventory.stock.correct({
     operationId: "correct-to-issue", occurredAtEpochMs: time2, correctsEventId: corrected.event.eventId,
     reason: "The unit was issued.",
@@ -81,7 +87,7 @@ async function whereaboutsFixture() {
   });
   const assertion = historical.event.historicalRepair?.assertions[0];
   if (assertion === undefined) throw new Error("Fixture lost its historical assertion.");
-  const omittedA = whereaboutsPosition(assertion.event);
+  const omittedA = whereaboutsCohort(assertion.event);
   await inventory.stock.recordHistorical({
     operationId: "history-omit", occurredAtEpochMs: time3, reason: "Omit the superseded pair.",
     omittedAssertionIds: ["historical-missing", "historical-place"], assertions: [],
@@ -117,15 +123,14 @@ describe("indexed item whereabouts reads", () => {
     const { storage, resolvedA, resolvedB } = await whereaboutsFixture();
     const projection = (await storage.readWorld()).projection;
     const derive = vi.spyOn(whereaboutsMembership, "inventoryEventWhereaboutsItemMembership");
-    // The fixture helper has already proved both emitted positions carry cohort identities.
     const lifecycles = inventoryWhereaboutsLifecycles(
-      projection, new Set([resolvedA.whereaboutsId!, resolvedB.whereaboutsId!]),
+      projection, new Set([resolvedA.whereaboutsId, resolvedB.whereaboutsId]),
     );
     expect(lifecycles).toHaveLength(2);
-    for (const [position, itemId, origin] of [
+    for (const [cohort, itemId, origin] of [
       [resolvedA, "item-a", "resolved-a"], [resolvedB, "item-b", "resolved-b"],
     ] as const) {
-      const lifecycle = lifecycles.find((row) => row.whereaboutsId === position.whereaboutsId);
+      const lifecycle = lifecycles.find((row) => row.whereaboutsId === cohort.whereaboutsId);
       expect(lifecycle).toMatchObject({ itemIds: [itemId], currentPositions: [], resolved: true });
       expect(lifecycle?.history.map(({ event }) => event.operationId)).toEqual([origin, "resolve-wide"]);
     }
@@ -137,19 +142,18 @@ describe("indexed item whereabouts reads", () => {
     const { storage, inventory, cold, currentA } = await whereaboutsFixture();
     const placed = await inventory.stock.place({
       operationId: "neutral-placement", occurredAtEpochMs: time2,
-      from: currentA, into: "shelf", amount: stockAmount("1", "piece"),
+      from: currentA.position, into: "shelf", amount: stockAmount("1", "piece"),
     });
     const corrected = await inventory.stock.correct({
       operationId: "neutral-placement-correction", occurredAtEpochMs: time3,
       correctsEventId: placed.event.eventId, reason: "Confirm the same physical placement.",
       replaceWith: (plans) => plans.place({
-        occurredAtEpochMs: time2, from: currentA, into: "shelf", amount: stockAmount("1", "piece"),
+        occurredAtEpochMs: time2, from: currentA.position, into: "shelf", amount: stockAmount("1", "piece"),
       }),
     });
     expect(corrected.event.stockEffects).toEqual([]);
     expect(corrected.event.historicalImpact?.whereaboutsIds ?? []).toEqual([]);
     const whereaboutsId = currentA.whereaboutsId;
-    if (whereaboutsId === undefined) throw new Error("Expected the retained current cohort.");
     const snapshot = await inventory.read.snapshot();
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Neutral correction history requested the whole world."));
     try {
@@ -201,17 +205,17 @@ describe("indexed item whereabouts reads", () => {
 
   it("reads cross-item last-placement cohorts without placed-stock history or unrelated cohort expansion", async () => {
     const { storage, inventory, cold, currentA } = await whereaboutsFixture();
-    const currentB = whereaboutsPosition((await inventory.stock.markMissing({
+    const currentB = whereaboutsCohort((await inventory.stock.markMissing({
       operationId: "current-b", occurredAtEpochMs: time2,
       from: { itemId: "item-b", placementNodeId: "shelf" }, amount: stockAmount("2", "piece"),
     })).event);
-    const outside = whereaboutsPosition((await inventory.stock.markMissing({
+    const outside = whereaboutsCohort((await inventory.stock.markMissing({
       operationId: "outside-scope", occurredAtEpochMs: time2,
       from: { itemId: "item-a", placementNodeId: "other-0" }, amount: stockAmount("1", "piece"),
     })).event);
     await inventory.stock.issueMany({
       operationId: "wide-current-outcome", occurredAtEpochMs: time3,
-      lines: [{ from: currentB, amount: stockAmount("1", "piece") }, { from: outside, amount: stockAmount("1", "piece") }],
+      lines: [{ from: currentB.position, amount: stockAmount("1", "piece") }, { from: outside.position, amount: stockAmount("1", "piece") }],
     });
     await inventory.stock.receive({
       operationId: "noise-at-shelf", occurredAtEpochMs: time3,
@@ -350,7 +354,7 @@ describe("indexed item whereabouts reads", () => {
               operationId: "concurrent-detach", occurredAtEpochMs: time3,
               from: { itemId: "item-a", placementNodeId: "shelf" }, amount: stockAmount("1", "piece"),
             });
-            addedWhereaboutsId = whereaboutsPosition(detached.event).whereaboutsId;
+            addedWhereaboutsId = whereaboutsCohort(detached.event).whereaboutsId;
           }
         }
         return rows;
@@ -387,7 +391,7 @@ describe("indexed item whereabouts reads", () => {
       return page;
     });
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Unexpected whole-world read"));
-    const input = selection === "item" ? { itemIds: ["item-a"] } : { whereaboutsIds: [currentA.whereaboutsId!] };
+    const input = selection === "item" ? { itemIds: ["item-a"] } : { whereaboutsIds: [currentA.whereaboutsId] };
     await expect(cold.read.whereaboutsHistory(input)).rejects.toThrow("could not capture one published revision after 3 attempts");
     expect(publications).toBe(3);
     expect(world).not.toHaveBeenCalled();

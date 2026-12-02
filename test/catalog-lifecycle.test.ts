@@ -909,12 +909,16 @@ it.each([false, true])("returns the prepared scalar catalogue after fresh public
   const initialHead = backing.readSegmentedStockHead();
   /** Fail only catalogue acquisition after the real shared publication has completed. */
   let publicationCompleted = false;
-  /** Canonical publication keeps its established coordinator result-world acquisition. */
+  /** Only canonical publication permits its one established coordinator result-world acquisition. */
   let completedWorldReads = 0;
   /** Count actual attempts to reacquire catalogue rows after native publication succeeds. */
   let completedCatalogueReads = 0;
   const readWorld = storage.readWorld.bind(storage);
   const world = vi.spyOn(storage, "readWorld").mockImplementation(async () => {
+    if (!canonical && publicationCompleted) {
+      completedWorldReads += 1;
+      throw new Error("Catalogue acquisition after completed scalar publication failed.");
+    }
     if (canonical && (await backing.readOperation(operationId))?.state === InventoryDurableOperationState.Completed) {
       completedWorldReads += 1;
       if (completedWorldReads > 1) throw new Error("Catalogue acquisition after completed scalar publication failed.");

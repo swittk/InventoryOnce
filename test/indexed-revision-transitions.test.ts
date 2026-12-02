@@ -267,8 +267,39 @@ describe("indexed revision transition", () => {
     const stale = await inventory.stock.planRevisionTransition(request);
     await inventory.stock.receive({ operationId: "change-before-approval", occurredAtEpochMs: time3,
       to: { itemId: "unrelated", placementNodeId: "elsewhere" }, amount: stockAmount("1", "piece") });
-    await expect(inventory.stock.transitionRevision({ operationId: "stale-transition", occurredAtEpochMs: time3, plan: stale }))
+    /** Accepted publication cut after the real competing change and before stale approval. */
+    const headBeforeApproval = storage.readSegmentedStockHead();
+    /** Complete source partition that stale approval must leave unchanged. */
+    const sourceBeforeApproval = await inventory.read.positions({
+      /** Stable item identity owning the selected physical stock or claim. */
+      itemId: "subject",
+      /** Exact retained revision partition compared at the rejected approval cut. */
+      itemRevisionIds: [request.fromRevisionId] });
+    /** Complete target partition that stale approval must not populate or change. */
+    const targetBeforeApproval = await inventory.read.positions({
+      /** Stable item identity owning the selected physical stock or claim. */
+      itemId: "subject",
+      /** Exact retained revision partition compared at the rejected approval cut. */
+      itemRevisionIds: [request.toRevisionId] });
+    await expect(inventory.stock.transitionRevision({
+      /** Stable identity of this fixture's public command. */
+      operationId: "stale-transition",
+      /** Physical occurrence time declared by this public command. */
+      occurredAtEpochMs: time3,
+      /** Previously accepted preview that the stale approval must reject. */
+      plan: stale }))
       .rejects.toThrow("Revision-transition preview is stale");
+    expect(storage.readSegmentedStockHead()).toEqual(headBeforeApproval);
+    expect(await inventory.read.positions({
+      /** Stable item identity owning the selected physical stock or claim. */
+      itemId: "subject",
+      /** Exact retained revision partition compared at the rejected approval cut. */
+      itemRevisionIds: [request.fromRevisionId] })).toEqual(sourceBeforeApproval);
+    expect(await inventory.read.positions({
+      /** Stable item identity owning the selected physical stock or claim. */
+      itemId: "subject",
+      /** Exact retained revision partition compared at the rejected approval cut. */
+      itemRevisionIds: [request.toRevisionId] })).toEqual(targetBeforeApproval);
     expect(await storage.readOperation("stale-transition")).toBeUndefined();
     const planningStorage: InventoryDurableStorage & InventorySegmentedStockPlanningCapability = storage;
     const readPool = planningStorage.readSegmentedStockPool.bind(planningStorage);

@@ -46,7 +46,12 @@ function observeStockPublicationRoute(storage: InMemoryInventoryDurableStorage, 
 function observed(quantity: string) {
   return {
     /** Count exactly this many pieces on the fixture's primary axis. */
-    primary: { axisId: "pieces", quantity: parseQuantity(quantity, "piece") },
+    primary: {
+      /** Select the fixture's piece-count axis. */
+      axisId: "pieces",
+      /** Retain the exact parsed quantity observed on that axis. */
+      quantity: parseQuantity(quantity, "piece"),
+    },
     /** This scalar item has no independently measured axes to observe. */
     independent: [],
   };
@@ -63,7 +68,9 @@ async function clinicalWorkflow(storage: InMemoryInventoryDurableStorage) {
   ] });
   const start = await inventory.counts.start({ operationId: "start", countId: "count", startedAtEpochMs: time1,
     selector: { itemId: "item-a", placementNodeIds: ["store"], lotIds: ["lot-a"] } });
-  const key = (await inventory.read.positions({ itemId: "item-a", lotIds: ["lot-a"] }))[0]!.key;
+  /** Count the exact lot position published by the receipt before accepting its measurement. */
+  const key = (await inventory.read.positions({ itemId: "item-a", lotIds: ["lot-a"] }))[0]?.key;
+  if (key === undefined) throw new Error("Clinical receipt did not create the lot-a position.");
   const observe = await inventory.counts.observe({ operationId: "observe", countId: "count", observedAtEpochMs: time1,
     observations: [{ position: key, measurements: observed("8") }] });
   await inventory.stock.issue({ operationId: "later-issue", occurredAtEpochMs: time2, from: firstPosition, amount: stockAmount("1", "piece") });

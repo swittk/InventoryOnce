@@ -6,7 +6,7 @@ import {
 } from "../src/index.js";
 import {
   createInMemoryInventoryDurableStorage, InMemoryInventoryDurableStorage,
-  InventoryCatalogQueryIndex, InventoryCatalogRecordKind,
+  InventoryCatalogQueryIndex, InventoryCatalogRecordKind, InventoryCatalogRevisionConflictError,
   inventoryStorageSupportsSegmentedCatalog, InventoryDurableOperationState, InventoryStorageWriteStage, repairInventoryDurableOperations,
   type CommitInventorySegmentedCatalogOperationInput, type InventoryDurableStorage,
 } from "../src/storage-api.js";
@@ -347,7 +347,7 @@ it.each([false, true])("resolves a canonical stock command from published defini
     to: { itemId: "canonical-new", placementNodeId: "store" }, itemRevisionId: "canonical-new-v1", amount: stockAmount("5", "piece") };
   const received = await inventory.stock.receive(command);
   expect((await inventory.stock.receive(command)).receipt).toEqual(received.receipt);
-  expect((await inventory.read.positions({ itemId: "canonical-new" }))[0]?.measurements.primary.quantity.amountMinor).toBe(5);
+  expect((await inventory.read.positions({ itemId: "canonical-new" }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("5", "piece"));
 });
 
 it.each([false, true])("builds a snapshot from published definitions with configured catalogue %s", async (configured) => {
@@ -381,7 +381,7 @@ it("rebases a canonical stock command after another declaration wins its first p
   const received = await inventory.stock.receive({ operationId: "canonical-race-receive", occurredAtEpochMs: time1,
     to: { itemId: "item-a", placementNodeId: "store" }, amount: stockAmount("3", "piece") });
   expect(received.receipt.worldRevision).toBe(3);
-  expect((await inventory.read.positions({ itemId: "item-a" }))[0]?.measurements.primary.quantity.amountMinor).toBe(3);
+  expect((await inventory.read.positions({ itemId: "item-a" }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("3", "piece"));
   expect((await inventory.catalog.activeItem("canonical-race-new")).revisionId).toBe("canonical-race-new-v1");
 });
 
@@ -527,7 +527,8 @@ it.each(["grouped", "standalone"])("shares catalogue extension retry identity ac
 });
 
 
-it("bootstraps inverse-order transformation buckets with stable pages and later incremental insertion", async () => {
+/** Both publication routes preserve complete sorted relationship buckets across bootstrap and later additions. */
+it.each([false, true])("bootstraps transformation buckets and publishes single and bulk additions with stable pages (canonical=%s)", async (canonical) => {
   const from = defineScalarInventoryItem({
     itemId: "bootstrap-from", revisionId: "bootstrap-from-v1", axisId: "pieces", unit: "piece",
   });
@@ -575,7 +576,7 @@ it("bootstraps inverse-order transformation buckets with stable pages and later 
   const expectedIds = Array.from({ length: 33 }, (_, index) =>
     "bootstrap-revision-" + String(index * 2).padStart(3, "0"));
   /** Check complete pages and their exclusive continuation cursor on the actual adapter buckets. */
-  const expectPages = async (catalogRoot: string, ids: readonly string[]): Promise<void> => {
+  const expectPages = async (catalogRoot: string, ids: readonly string[], lastId: string): Promise<void> => {
     for (const membership of memberships) {
       /** Feed each returned cursor into the next page without reconstructing a cursor from its rows. */
       let cursor: string | undefined;
@@ -589,11 +590,17 @@ it("bootstraps inverse-order transformation buckets with stable pages and later 
         cursor = page.nextAfterRevisionId;
       }
       expect(await storage.queryInventoryCatalogRecords({
-        catalogRoot, ...membership, afterRevisionId: "bootstrap-revision-064", limit: 7,
+        /** Read the same accepted commitment that produced the preceding pages. */
+        catalogRoot,
+        ...membership,
+        /** The caller supplies the actual last retained revision for this complete bucket. */
+        afterRevisionId: lastId,
+        /** A terminal page remains empty at the normal bounded page size. */
+        limit: 7,
       })).toEqual({ records: [] });
     }
   };
-  await expectPages(before.catalogRoot, expectedIds);
+  await expectPages(before.catalogRoot, expectedIds, "bootstrap-revision-064");
   for (const membership of memberships) {
     const page = await storage.queryInventoryCatalogRecords({
       catalogRoot: before.catalogRoot, ...membership, afterRevisionId: "bootstrap-revision-031", limit: 1,
@@ -603,7 +610,12 @@ it("bootstraps inverse-order transformation buckets with stable pages and later 
 
   /** A real later append inserts an odd identity into the middle of each already sorted bootstrap bucket. */
   const inserted = recipe("bootstrap-recipe-later", "bootstrap-revision-031");
-  await createInventoryOnce({ storage }).catalog.extend({
+  /** Exercise the same public declarations through canonical and native admission. */
+  const publisher = createInventoryOnce({
+    /** Both routes share the same accepted catalogue and exact keyed store. */
+    storage: canonical ? canonicalForwardingStorage(storage) : storage,
+  });
+  await publisher.catalog.extend({
     operationId: "bootstrap-later", occurredAtEpochMs: time1,
     extension: {
       transformationRevisions: [inserted],
@@ -614,7 +626,9 @@ it("bootstraps inverse-order transformation buckets with stable pages and later 
   expect(after.worldRevision).toBe(before.worldRevision + 1);
   expect(after.recordSequence).toBe(before.recordSequence + 1);
   expect(after.catalogRoot).not.toBe(before.catalogRoot);
-  await expectPages(after.catalogRoot, [...expectedIds.slice(0, 16), inserted.revisionId, ...expectedIds.slice(16)]);
+  /** The one inserted odd identity belongs between its two retained even neighbors. */
+  const singleIds = [...expectedIds.slice(0, 16), inserted.revisionId, ...expectedIds.slice(16)];
+  await expectPages(after.catalogRoot, singleIds, "bootstrap-revision-064");
   const [exact] = await storage.readInventoryCatalogRecords({
     catalogRoot: after.catalogRoot,
     keys: [{ kind: InventoryCatalogRecordKind.TransformationRevision, id: inserted.revisionId }],
@@ -622,4 +636,134 @@ it("bootstraps inverse-order transformation buckets with stable pages and later 
   expect(exact).toMatchObject({
     kind: InventoryCatalogRecordKind.TransformationRevision, id: inserted.revisionId, definition: inserted,
   });
+
+  /** One supported bulk declaration adds IDs before, within and after every retained relationship bucket. */
+  const leadingIds = Array.from({
+    /** Supply enough leading identities to exercise the merge threshold. */
+    length: 17,
+  }, /** Name each new leading revision independently of caller insertion order. */ (_, index) => "bootstrap-before-" + String(index).padStart(3, "0"));
+  /** Interleave three new odd identities with existing even revisions. */
+  const middleIds = ["bootstrap-revision-001", "bootstrap-revision-003", "bootstrap-revision-005"];
+  /** Extend the sorted suffix beyond every retained revision. */
+  const trailingIds = ["bootstrap-tail-000", "bootstrap-tail-001"];
+  /** Submit the complete new definition set in reverse order to exercise the merge. */
+  const additions = [...leadingIds, ...middleIds, ...trailingIds].reverse().map(
+    /** Caller order is inverse to revision order; retained rows included below must not be indexed twice. */
+    (revisionId) => recipe("bootstrap-recipe-" + revisionId, revisionId));
+  /** Reuse one complete authored bulk declaration for exact replay and no-op controls. */
+  const bulkCommand = {
+    /** Retain the bulk publication under one stable retry identity. */
+    operationId: "bootstrap-bulk",
+    /** Publish after the earlier single-revision declaration. */
+    occurredAtEpochMs: time2,
+    /** Add immutable definitions and their matching active pointers together. */
+    extension: {
+      /** Include one retained definition to prove existing memberships are not duplicated. */
+      transformationRevisions: [...additions, ...transformations.slice(0, 1)],
+      /** Activate each new recipe under the exact revision supplied above. */
+      activeTransformationRevisionIds: Object.fromEntries(additions.map(
+        /** Activate each newly declared recipe while leaving retained active definitions untouched. */
+        (definition) => [definition.transformationId, definition.revisionId])),
+    },
+  };
+  /** Retain the successful result for receipt replay without another publication. */
+  const bulk = await publisher.catalog.extend(bulkCommand);
+  /** Bind every following page and exact read to the accepted bulk commitment. */
+  const bulkHead = storage.readSegmentedStockHead();
+  expect(bulkHead.worldRevision).toBe(after.worldRevision + 1);
+  expect(bulkHead.recordSequence).toBe(after.recordSequence + 1);
+  expect(bulkHead.catalogRoot).not.toBe(after.catalogRoot);
+  /** Independently interleave the three new odd IDs with the original first three even IDs. */
+  const bulkIds = [...leadingIds,
+    "bootstrap-revision-000", "bootstrap-revision-001", "bootstrap-revision-002",
+    "bootstrap-revision-003", "bootstrap-revision-004", "bootstrap-revision-005",
+    ...singleIds.slice(3), ...trailingIds];
+  await expectPages(bulkHead.catalogRoot, bulkIds, "bootstrap-tail-001");
+  /** Compare all newly published immutable definitions independently of their index order. */
+  const exactAdditions = await storage.readInventoryCatalogRecords({
+    /** Read under the commitment that accepted the whole bulk declaration. */
+    catalogRoot: bulkHead.catalogRoot,
+    /** Address every new transformation revision by its exact retained key. */
+    keys: additions.map(
+      /** Read every exact revision introduced by the public bulk declaration. */
+      (definition) => ({
+        /** Query the immutable transformation-definition record family. */
+        kind: InventoryCatalogRecordKind.TransformationRevision,
+        /** Read the same exact identity declared by the public extension. */
+        id: definition.revisionId,
+      })),
+  });
+  expect(exactAdditions.map(
+    /** Compare complete normalized recipe definitions, not only their bucket identities. */
+    (record) => record?.kind === InventoryCatalogRecordKind.TransformationRevision ? record.definition : undefined))
+    .toEqual(additions);
+  for (const membership of memberships) {
+    expect(() => storage.queryInventoryCatalogRecords({
+      /** The earlier commitment no longer owns the updated relationship bucket. */
+      catalogRoot: after.catalogRoot,
+      ...membership,
+      /** Retain the normal bounded page size while checking the stale fence. */
+      limit: 7,
+    }))
+      .toThrow(InventoryCatalogRevisionConflictError);
+    expect(storage.queryInventoryCatalogRecords({
+      /** Query the accepted bulk commitment. */
+      catalogRoot: bulkHead.catalogRoot,
+      ...membership,
+      /** Resume immediately after an inserted revision in the middle of the bucket. */
+      afterRevisionId: "bootstrap-revision-001",
+      /** Observe both the retained neighbor and next new identity. */
+      limit: 2,
+    }).records.map((record) => record.id)).toEqual(["bootstrap-revision-002", "bootstrap-revision-003"]);
+  }
+  expect(await publisher.catalog.extend(bulkCommand)).toEqual({
+    ...bulk,
+    /** Reuse the original completed publication and receipt. */
+    replayed: true,
+  });
+  expect(storage.readSegmentedStockHead()).toEqual(bulkHead);
+
+  /** A fresh identity with identical declarations advances only the receipt, leaving every bucket unchanged. */
+  const noOp = await publisher.catalog.extend({
+    ...bulkCommand,
+    /** A fresh authored identity tests an unchanged declaration independently of replay. */
+    operationId: "bootstrap-bulk-no-op",
+  });
+  /** A no-op declaration retains the catalogue root while recording its fresh receipt. */
+  const noOpHead = storage.readSegmentedStockHead();
+  expect(noOp.published).toBe(false);
+  expect(noOpHead).toEqual({
+    ...bulkHead,
+    /** Record only the fresh operation receipt without changing catalogue membership. */
+    worldRevision: bulkHead.worldRevision + 1,
+  });
+  await expectPages(noOpHead.catalogRoot, bulkIds, "bootstrap-tail-001");
+
+  /** A valid recipe shape cannot replace the immutable meaning of an already published exact ID. */
+  const collision = recipe("bootstrap-recipe-bootstrap-before-000", "bootstrap-before-000");
+  await expect(publisher.catalog.extend({
+    /** Attempt the conflicting immutable definition under a fresh operation identity. */
+    operationId: "bootstrap-bulk-collision",
+    /** Keep the occurrence valid while testing only definition collision. */
+    occurredAtEpochMs: time2,
+    /** Request the otherwise well-formed conflicting declaration through the public API. */
+    extension: {
+      /** Reuse a retained exact ID with different output meaning. */
+      transformationRevisions: [{
+        ...collision,
+        /** A changed output quantity conflicts with the already retained recipe. */
+        outputs: [{
+          /** Preserve the recipe output line identity. */
+          lineId: "output",
+          /** Preserve its retained item definition while changing quantity. */
+          itemRevisionId: to.revisionId,
+          /** The complete exact amount differs from the original immutable recipe. */
+          amount: scalarInventoryMeasurements("pieces", parseQuantity("2", "piece")),
+        }],
+      }],
+    },
+  })).rejects.toThrow("cannot be redefined");
+  expect(storage.readSegmentedStockHead()).toEqual(noOpHead);
+  expect(await storage.readOperation("bootstrap-bulk-collision")).toBeUndefined();
+  await expectPages(noOpHead.catalogRoot, bulkIds, "bootstrap-tail-001");
 });

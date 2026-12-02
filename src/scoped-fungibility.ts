@@ -111,8 +111,8 @@ export async function readInventoryScopedFungibilityContext(input: ReadInventory
     if (retained !== undefined) return retained;
     const path = await placement.ancestry(nodeId);
     paths.set(nodeId, path);
-    for (let index = 0; index < path.length; index += 1) {
-      const id = path[index]!;
+    /** Retain each accepted node and its next parent through typed path entries. */
+    for (const [index, id] of path.entries()) {
       parents.set(id, path[index + 1]);
       await captureNode(id);
     }
@@ -164,8 +164,8 @@ export async function readInventoryScopedFungibilityContext(input: ReadInventory
   const cargoPositions = new Map<string, InventoryStockPosition>();
   /** Visit the candidate carrier subtrees once to capture affected cargo. */
   const pending = [...carrierIds];
-  while (pending.length > 0) {
-    const nodeId = pending.pop()!;
+  /** Pop actual nodes while preserving depth-first order for appended descendants. */
+  for (let nodeId = pending.pop(); nodeId !== undefined; nodeId = pending.pop()) {
     if (cargoNodes.has(nodeId)) continue;
     cargoNodes.add(nodeId);
     // Empty descendants need metadata and direct edges; only actual stock and claims need full ancestry paths.
@@ -175,14 +175,16 @@ export async function readInventoryScopedFungibilityContext(input: ReadInventory
     for (const childId of childIds) parents.set(childId, nodeId);
     for (const position of await positions.positionsByPlacement(nodeId)) cargoPositions.set(inventoryStockPositionIdentity(position.key), position);
     // Depletion only tests direct emptiness; a carrier transfer can change every descendant's claim scope and expiry.
+    // The placement reader returns a dense child vector; this in-bounds reverse cursor preserves DFS order without copying it.
     if (destination !== undefined) for (let index = childIds.length - 1; index >= 0; index -= 1) pending.push(childIds[index]!);
   }
   for (const position of cargoPositions.values()) {
     await capturePosition(position.key);
     const ancestry = position.key.placementNodeId === undefined ? [] : paths.get(position.key.placementNodeId) ?? [];
     if (destination !== undefined) {
-      for (let index = 0; index < ancestry.length; index += 1) {
-        if (!carrierIds.has(ancestry[index]!)) continue;
+      /** Replace only a selected carrier's ancestry suffix while retaining its cargo path. */
+      for (const [index, nodeId] of ancestry.entries()) {
+        if (!carrierIds.has(nodeId)) continue;
         additionalQueries.push({ position: position.key, ancestry: [...ancestry.slice(0, index + 1), ...destinationPath] });
       }
     } else if (!rows.has(inventoryStockPositionIdentity(position.key))) {

@@ -1531,7 +1531,10 @@ interface CreatePolicyAllocationCandidatesInput {
   readonly allowAllocatedStock: boolean;
 }
 
-/** Resolve one request to exactly one immutable item revision and optional package revision. */
+/**
+ * Resolve the package-owned revision, otherwise the explicit revision or active item revision.
+ * Validate that the selector and optional explicit revision agree with that exact choice.
+ */
 export function resolveAllocationItemAndSelector(
   catalog: InventoryCatalogLookup,
   rawSelector: InventoryStockSelector,
@@ -1698,7 +1701,7 @@ export function inventoryPolicyPositionMeasurement(
   return total === undefined ? zeroQuantity(unit) : { amountMinor: total.minor, decimals: total.decimals, unit: total.unit };
 }
 
-/** Test whether a private or published row must be picked whole to retain its measured axes. */
+/** Test whether unfixed independent measured contents require this private or published row to remain intact. */
 function policyPositionHasUnfixedContents(
   position: InventoryPolicyWorkingRow["position"],
   item: InventoryItemDefinitionRevision,
@@ -1753,7 +1756,7 @@ export function assertInventoryPolicyCanPickAroundIndependentHold(selectedIndepe
   }
 }
 
-/** Convert an independent-axis allocation to exact primary quantity when packaging fixes both axes. */
+/** Convert a hold to primary quantity only for whole packages with positive fixed contents on both axes. */
 function convertedIndependentPackagePrimaryQuantity(
   catalog: InventoryCatalogLookup,
   item: InventoryItemDefinitionRevision,
@@ -1871,7 +1874,7 @@ function createExactPrimaryReservationSummary({
   };
 }
 
-/** Mark serial, measured, and intact-package rows with the smallest legal automatic issue increment. */
+/** Choose intact-row increments for serial or unfixed measured contents, otherwise whole fixed-package increments. */
 function allocationIncrementForPosition(
   catalog: InventoryCatalogLookup,
   position: InventoryPolicyWorkingRow["position"],

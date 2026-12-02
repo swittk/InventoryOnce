@@ -2614,6 +2614,7 @@ function inventoryItemCatalogInspection(
   const packagingRevisions: InventoryPackagingDefinitionRevision[] = [];
   for (const item of itemRevisions) packagingRevisions.push(...catalog.packagingRevisionsForItemRevision(item.revisionId));
   packagingRevisions.sort(/** Order immutable definitions by exact revision identity. */ (left, right) => compareInventoryIdentityText(left.revisionId, right.revisionId));
+  /** Deduplicate composition outputs by their exact item revision identity. */
   const outputItems = new Map<string, InventoryItemDefinitionRevision>();
   for (const composition of compositions) for (const output of composition.outputs) {
     outputItems.set(output.itemRevisionId, catalog.itemRevision(output.itemRevisionId));
@@ -2659,6 +2660,7 @@ async function inspectInventoryItemCatalog(
       let catalog = prepared.catalog;
       for (const item of catalog.itemRevisionsForItem(input.itemId)) indexes.push({ index: InventoryCatalogQueryIndex.PackagingByItemRevision, id: item.revisionId });
       catalog = await prepared.catalogForIndexes(indexes);
+      /** Source package revision identities resolve their uniquely bound compositions below. */
       const compositionSources: string[] = [];
       if (input.includeCompositions === true) {
         const sourceKeys: InventoryCatalogKey[] = [];

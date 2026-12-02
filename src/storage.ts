@@ -1044,10 +1044,24 @@ export class InMemoryInventoryDurableStorage
     // Reject journal collisions before retaining an Applying plan that would block other writers.
     if (event !== undefined) this.eventJournal.validateAppend(event);
     const segmentedPlan: InventorySegmentedOperationPlan = {
-      format: "inventoryonce-segmented-plan-v1", baseCatalogRoot: input.catalogDelta.baseCatalogRoot, catalogRoot: input.catalogDelta.catalogRoot,
+      /** Identify the retained native repair-plan format. */
+      format: "inventoryonce-segmented-plan-v1",
+      /** Catalogue commitment accepted before this operation publishes its delta. */
+      baseCatalogRoot: input.catalogDelta.baseCatalogRoot,
+      /** Catalogue commitment repair must publish after applying that delta. */
+      catalogRoot: input.catalogDelta.catalogRoot,
+      /** Retain the exact keyed catalogue mutations accepted by Begin. */
       catalogDelta: input.catalogDelta,
-      baseRecordSequence: input.expectedRecordSequence, deficitPolicy: InventoryDeficitPolicy.Reject,
-      receipt, ...(event === undefined ? {} : { event }),
+      /** Last committed journal sequence at Begin, before any event in this plan. */
+      baseRecordSequence: input.expectedRecordSequence,
+      /** Catalogue-only publication cannot introduce a physical stock deficit. */
+      deficitPolicy: InventoryDeficitPolicy.Reject,
+      /** Replay returns the same receipt reserved for this accepted head. */
+      receipt,
+      ...(event === undefined ? {} : {
+        /** Optional committed event follows baseRecordSequence by one. */
+        event,
+      }),
     };
     const value: InventoryDurableOperation = {
       operationId: input.operationId, intentFingerprint: input.intentFingerprint,
@@ -1203,13 +1217,36 @@ export class InMemoryInventoryDurableStorage
     const embodiment = event === undefined ? undefined : await this.planSegmentedStockEvent(
       event, input.expectedWorldRevision, receipt.worldRevision, input.deficitPolicy);
     const segmentedPlan: InventorySegmentedOperationPlan = {
-      format: "inventoryonce-segmented-plan-v1", baseCatalogRoot: input.catalogRoot, catalogRoot: nextCatalogRoot,
-      ...(input.initialCatalog === undefined ? {} : { initialCatalog: input.initialCatalog }),
-      baseRecordSequence: input.expectedRecordSequence, deficitPolicy: input.deficitPolicy,
-      countDelta: input.countDelta, receipt,
-      ...(event === undefined ? {} : { event }),
-      ...(input.preflightEvent === undefined ? {} : { preflightEvent: input.preflightEvent }),
-      ...(embodiment === undefined ? {} : { embodiment }),
+      /** Identify the retained native repair-plan format. */
+      format: "inventoryonce-segmented-plan-v1",
+      /** Catalogue commitment accepted from the current published head. */
+      baseCatalogRoot: input.catalogRoot,
+      /** Repair publishes this commitment, including an accepted initial catalogue. */
+      catalogRoot: nextCatalogRoot,
+      ...(input.initialCatalog === undefined ? {} : {
+        /** Retain the exact initial catalogue accepted by the bootstrap path. */
+        initialCatalog: input.initialCatalog,
+      }),
+      /** Last committed sequence before this operation's optional event. */
+      baseRecordSequence: input.expectedRecordSequence,
+      /** Repair preserves the stock-deficit policy used during admission. */
+      deficitPolicy: input.deficitPolicy,
+      /** Publish the same accepted count transition during repair. */
+      countDelta: input.countDelta,
+      /** Replay returns the receipt reserved by this Begin. */
+      receipt,
+      ...(event === undefined ? {} : {
+        /** Optional committed event follows baseRecordSequence by one. */
+        event,
+      }),
+      ...(input.preflightEvent === undefined ? {} : {
+        /** Preserve the accepted count preflight used to validate repair. */
+        preflightEvent: input.preflightEvent,
+      }),
+      ...(embodiment === undefined ? {} : {
+        /** Keep derived embodied placement changes with their stock event. */
+        embodiment,
+      }),
     };
     const value: InventoryDurableOperation = {
       operationId: input.operationId, intentFingerprint: input.intentFingerprint,
@@ -1286,12 +1323,32 @@ export class InMemoryInventoryDurableStorage
     const embodiment = event === undefined ? undefined : await this.planSegmentedStockEvent(
       event, input.expectedWorldRevision, receipt.worldRevision, input.deficitPolicy);
     const segmentedPlan: InventorySegmentedOperationPlan = {
-      format: "inventoryonce-segmented-plan-v1", baseCatalogRoot: input.catalogRoot, catalogRoot: nextCatalogRoot,
-      ...(input.initialCatalog === undefined ? {} : { initialCatalog: input.initialCatalog }),
-      baseRecordSequence: input.expectedRecordSequence, deficitPolicy: input.deficitPolicy,
-      reservationDelta: input.reservationDelta, receipt,
-      ...(event === undefined ? {} : { event }),
-      ...(embodiment === undefined ? {} : { embodiment }),
+      /** Identify the retained native repair-plan format. */
+      format: "inventoryonce-segmented-plan-v1",
+      /** Catalogue commitment accepted from the current published head. */
+      baseCatalogRoot: input.catalogRoot,
+      /** Repair publishes this commitment, including an accepted initial catalogue. */
+      catalogRoot: nextCatalogRoot,
+      ...(input.initialCatalog === undefined ? {} : {
+        /** Retain the exact initial catalogue accepted by the bootstrap path. */
+        initialCatalog: input.initialCatalog,
+      }),
+      /** Last committed sequence before this operation's optional event. */
+      baseRecordSequence: input.expectedRecordSequence,
+      /** Repair preserves the stock-deficit policy used during admission. */
+      deficitPolicy: input.deficitPolicy,
+      /** Publish the same accepted reservation transition during repair. */
+      reservationDelta: input.reservationDelta,
+      /** Replay returns the receipt reserved by this Begin. */
+      receipt,
+      ...(event === undefined ? {} : {
+        /** Optional committed event follows baseRecordSequence by one. */
+        event,
+      }),
+      ...(embodiment === undefined ? {} : {
+        /** Keep derived embodied placement changes with their stock event. */
+        embodiment,
+      }),
     };
     const value: InventoryDurableOperation = {
       operationId: input.operationId, intentFingerprint: input.intentFingerprint,
@@ -1387,12 +1444,36 @@ export class InMemoryInventoryDurableStorage
     const transfer = this.planSegmentedTransfer(event);
     const embodiment = await this.planSegmentedStockEvent(event, baseRevision, receipt.worldRevision, input.deficitPolicy);
     const segmentedPlan: InventorySegmentedOperationPlan = {
-      format: "inventoryonce-segmented-plan-v1", baseCatalogRoot: input.catalogRoot, catalogRoot: nextCatalogRoot,
-      ...(input.initialCatalog === undefined ? {} : { initialCatalog: input.initialCatalog }),
-      baseRecordSequence, deficitPolicy: input.deficitPolicy,
-      lots: [...lots.values()], event, receipt, embodiment,
-      ...(transfer === undefined ? {} : { transfer }),
-      ...(traceability === undefined || traceability.length === 0 ? {} : { traceability }),
+      /** Identify the retained native repair-plan format. */
+      format: "inventoryonce-segmented-plan-v1",
+      /** Catalogue commitment accepted from the current published head. */
+      baseCatalogRoot: input.catalogRoot,
+      /** Repair publishes this commitment, including an accepted initial catalogue. */
+      catalogRoot: nextCatalogRoot,
+      ...(input.initialCatalog === undefined ? {} : {
+        /** Retain the exact initial catalogue accepted by the bootstrap path. */
+        initialCatalog: input.initialCatalog,
+      }),
+      /** Last committed journal sequence before this plan's event. */
+      baseRecordSequence,
+      /** Repair preserves the stock-deficit policy used during admission. */
+      deficitPolicy: input.deficitPolicy,
+      /** Accepted lot masters publish with the stock facts that use them. */
+      lots: [...lots.values()],
+      /** Committed event carries baseRecordSequence plus one. */
+      event,
+      /** Replay returns the receipt reserved for this accepted head. */
+      receipt,
+      /** Derived placement changes stay atomic with embodied stock changes. */
+      embodiment,
+      ...(transfer === undefined ? {} : {
+        /** Retain the lifecycle partition planned from the same stock event. */
+        transfer,
+      }),
+      ...(traceability === undefined || traceability.length === 0 ? {} : {
+        /** Publish the admitted genealogy relations with their producing event. */
+        traceability,
+      }),
     };
     const value: InventoryDurableOperation = {
       operationId: input.operationId, intentFingerprint: input.intentFingerprint,

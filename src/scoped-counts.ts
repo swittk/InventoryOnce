@@ -675,10 +675,11 @@ async function readScopedCountEvents(
          nextTransfer < pendingTransfers.length || nextDescendant < pendingDescendantNodes.length ||
          nextAncestor < pendingAncestorNodes.length) {
     // Close all known role, route and lifecycle activations before freezing the next resource frontier.
+    // These internal push-only queues are dense; cursor reads narrow identities and still observe appended entries.
     while (nextDestination < pendingDestinationKeys.length || nextTransfer < pendingTransfers.length ||
            nextDescendant < pendingDescendantNodes.length || nextAncestor < pendingAncestorNodes.length) {
-      while (nextAncestor < pendingAncestorNodes.length) {
-        const nodeId = pendingAncestorNodes[nextAncestor]!;
+      /** Drain each ancestor while observing parents appended during activation. */
+      for (let nodeId = pendingAncestorNodes[nextAncestor]; nodeId !== undefined; nodeId = pendingAncestorNodes[nextAncestor]) {
         nextAncestor += 1;
         const parents = waitingParentNodesByNode.get(nodeId);
         waitingParentNodesByNode.delete(nodeId);
@@ -688,8 +689,8 @@ async function readScopedCountEvents(
           enqueueSerialParents(identity);
         }
       }
-      while (nextDescendant < pendingDescendantNodes.length) {
-        const nodeId = pendingDescendantNodes[nextDescendant]!;
+      /** Drain each descendant promotion and its waiting physical dependencies once. */
+      for (let nodeId = pendingDescendantNodes[nextDescendant]; nodeId !== undefined; nodeId = pendingDescendantNodes[nextDescendant]) {
         nextDescendant += 1;
         const children = waitingChildNodesByParent.get(nodeId);
         waitingChildNodesByParent.delete(nodeId);
@@ -704,15 +705,15 @@ async function readScopedCountEvents(
         waitingTransfersByNode.delete(nodeId);
         for (const transferId of transfers ?? []) enqueueTransfer(transferId);
       }
-      while (nextDestination < pendingDestinationKeys.length) {
-        const destinationKey = pendingDestinationKeys[nextDestination]!;
+      /** Resolve sources waiting on each newly activated destination. */
+      for (let destinationKey = pendingDestinationKeys[nextDestination]; destinationKey !== undefined; destinationKey = pendingDestinationKeys[nextDestination]) {
         nextDestination += 1;
         const waiting = waitingSourcesByDestination.get(destinationKey);
         waitingSourcesByDestination.delete(destinationKey);
         for (const source of waiting ?? []) enqueueStockPosition(source);
       }
-      while (nextTransfer < pendingTransfers.length) {
-        const transferId = pendingTransfers[nextTransfer]!;
+      /** Expand each newly activated transfer into its retained physical positions. */
+      for (let transferId = pendingTransfers[nextTransfer]; transferId !== undefined; transferId = pendingTransfers[nextTransfer]) {
         nextTransfer += 1;
         for (const position of positionsByTransfer.get(transferId)?.values() ?? []) enqueueStockPosition(position);
       }

@@ -132,6 +132,7 @@ describe("indexed placement subtree contents", () => {
     };
     const issued = await inventory.placement.issueContents(issueCommand);
     expect(issued.event.kind).toBe(InventoryEventKind.Issue);
+    expect(issued.event.destinationPartyId).toBe("patient");
     expect(issued.event.stockEffects).toHaveLength(2);
     for (const position of selected) {
       const effect = issued.event.stockEffects.find(/** Match the full row consumed at this unique selected node. */ (candidate) => candidate.position.placementNodeId === position.key.placementNodeId);

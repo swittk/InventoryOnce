@@ -81,7 +81,7 @@ export interface InventoryWhereaboutsHistoryQuery {
   readonly resolved?: boolean;
 }
 
-/** Build indexed whereabouts lifecycles from retained cohort event sequences plus current stock. */
+/** Build lifecycles from current stock and complete retained history for each selected cohort, including correction roots. */
 export function inventoryWhereaboutsLifecycles(
   projection: InventoryWhereaboutsReadState,
   onlyWhereaboutsIds?: ReadonlySet<string>
@@ -224,7 +224,7 @@ export function inventoryWhereaboutsLifecycles(
   return result;
 }
 
-/** Filter complete lifecycle history without rescanning application-owned storage. */
+/** Filter cohort lifecycles; scoped callers must supply each selected cohort's complete retained history, including correction roots. */
 export function findInventoryWhereaboutsHistory(
   projection: InventoryWhereaboutsReadState,
   query: InventoryWhereaboutsHistoryQuery = {}

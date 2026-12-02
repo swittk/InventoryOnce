@@ -437,9 +437,68 @@ describe("scoped fungibility dependency capture", () => {
     const command = { ...request, operationId: "scrap-nested-carriers", occurredAtEpochMs: time2, reason: "Discard both empty carriers." };
     const scrapped = await inventory.fungibility.scrap(command);
     expect(scrapped.event.stockEffects).toHaveLength(2);
+    expect(scrapped.event.stockEffects.map(
+      /** Both selected serials must publish their complete one-piece stock debit with their original placement. */
+      ({ position, measurementsDelta }) => ({
+        /** Complete accepted stock key whose publication is being checked. */
+        position,
+        /** Complete exact physical debit published for the selected serial. */
+        measurementsDelta }))).toEqual([
+        {
+          /** Complete accepted stock key whose publication is being checked. */
+          position: {
+            /** Stable item identity owning the selected physical stock or claim. */
+            itemId: "first",
+            /** Exact retained item revision required by this request. */
+            itemRevisionId: "first-v1",
+            /** Retained serial identity of the selected carrier. */
+            serialId: "A-parent",
+            /** Original physical location debited by the scrap publication. */
+            placementNodeId: "store" },
+          /** Complete exact physical debit published for the selected serial. */
+          measurementsDelta: {
+            /** Exact primary measurement on the retained item definition. */
+            primary: {
+              /** Frozen primary measurement-axis identity. */
+              axisId: "pieces",
+              /** Exact one-piece stock debit on this measured axis. */
+              quantity: parseQuantity("-1", "piece") },
+            /** The scalar fixture has no independent measured contents. */
+            independent: [] } },
+        {
+          /** Complete accepted stock key whose publication is being checked. */
+          position: {
+            /** Stable item identity owning the selected physical stock or claim. */
+            itemId: "second",
+            /** Exact retained item revision required by this request. */
+            itemRevisionId: "second-v1",
+            /** Retained serial identity of the selected carrier. */
+            serialId: "Z-child",
+            /** Original physical location debited by the scrap publication. */
+            placementNodeId: "A-parent" },
+          /** Complete exact physical debit published for the selected serial. */
+          measurementsDelta: {
+            /** Exact primary measurement on the retained item definition. */
+            primary: {
+              /** Frozen primary measurement-axis identity. */
+              axisId: "pieces",
+              /** Exact one-piece stock debit on this measured axis. */
+              quantity: parseQuantity("-1", "piece") },
+            /** The scalar fixture has no independent measured contents. */
+            independent: [] } },
+      ]);
     for (const [itemId, nodeId] of [["first", "A-parent"], ["second", "Z-child"]] as const) {
+      expect(await inventory.read.positions({
+        /** Stable item identity owning the selected physical stock or claim. */
+        itemId,
+        /** The selected retained serial must have no live stock row after scrap. */
+        serialIds: [nodeId] })).toEqual([]);
       expect(backing.readSegmentedPlacementNode(nodeId)?.retiredByEventId).toBe(scrapped.event.eventId);
-      expect(backing.readSegmentedEmbodimentNodeId({ itemId, serialId: nodeId })).toBe(nodeId);
+      expect(backing.readSegmentedEmbodimentNodeId({
+        /** Stable item identity owning the selected physical stock or claim. */
+        itemId,
+        /** Retained serial identity of the selected carrier. */
+        serialId: nodeId })).toBe(nodeId);
       expect(await readPlacement().parentNodeId(nodeId)).toBeUndefined();
     }
     const committedHead = backing.readSegmentedStockHead();

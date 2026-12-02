@@ -70,7 +70,10 @@ describe("atomic conserved split/merge/reclassification", () => {
     /** Exact final clearing intent reused after publication to prove receipt replay. */
     const command = { operationId: "clear-grade", occurredAtEpochMs: time1, from: withoutAuthority, amount, dimensionId: "grade" };
     const cleared = await inventory.stock.clearQualifiedDimension(command);
+    /** Replaying the clear must preserve every component of the accepted stock head. */
+    const clearedHead = storage.readSegmentedStockHead();
     expect(await inventory.stock.clearQualifiedDimension(command)).toEqual({ ...cleared, replayed: true });
+    expect(storage.readSegmentedStockHead()).toEqual(clearedHead);
     const rows = await inventory.read.positions({ itemId: "item-a" });
     expect(rows).toHaveLength(1);
     expect(rows[0]?.key).toEqual({ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "store", lotId: "retained-lot" });

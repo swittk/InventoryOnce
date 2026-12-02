@@ -56,6 +56,183 @@ async function receivePackageOwnerStock(inventory: ReturnType<typeof createTestI
 }
 
 describe("indexed first-class transfer lifecycle", () => {
+  /** Both storage routes retain the first authored measured-revision choice across every retry. */
+  it.each([
+    [false, false], [false, true], [true, false], [true, true],
+  ] as const)("freezes measured Prepare revision selection (canonical=%s, explicit first=%s)", async (canonical, explicitFirst) => {
+    /** Retain both real stock revisions and the completed operation across reopen. */
+    const storage = createInMemoryInventoryDurableStorage();
+    /** Exercise canonical publication and the native capability on the same backing adapter. */
+    const route = canonical ? canonicalForwardingStorage(storage) : storage;
+    /** Use the current catalogue and public commands to create each supported revision choice. */
+    const inventory = createTestInventory(route);
+    await inventory.stock.receive({
+      /** Supply the active item revision selected by an omitted Prepare revision. */
+      operationId: "measured-active-stock",
+      /** The supply exists before either Prepare. */
+      occurredAtEpochMs: time0,
+      /** Both revisions share a physical source but remain separate stock rows. */
+      to: loosePosition("measured-source"),
+      /** Leave ordinary stock beside the prepared piece. */
+      amount: stockAmount("2", "piece"),
+    });
+    await inventory.stock.receive({
+      /** Supply the distinct non-active revision through the public receipt API. */
+      operationId: "measured-exact-stock",
+      /** Exact-revision supply also predates preparation. */
+      occurredAtEpochMs: time0,
+      /** The caller selects the retained definition independently of the active pointer. */
+      itemRevisionId: "item-a-v1",
+      /** Keep physical placement equal so revision choice is the meaningful difference. */
+      to: loosePosition("measured-source"),
+      /** Supply a real piece for a later fresh exact-revision Prepare. */
+      amount: stockAmount("1", "piece"),
+    });
+    /** A measured amount does not fix an immutable package owner. */
+    const line = {
+      /** Stable identity shared by every retry of the first Prepare. */
+      lineId: "measured",
+      /** The exact stock revision is selected separately from this physical key. */
+      from: loosePosition("measured-source"),
+      /** One piece leaves one active-revision piece uncommitted. */
+      amount: stockAmount("1", "piece"),
+    };
+    /** Reuse the exact first-attempt payload while varying only deliberate conflicting selectors. */
+    const command = {
+      /** Freeze one authored default-or-exact selection under this identity. */
+      operationId: "measured-prepare",
+      /** Preparation occurs after both real receipts. */
+      occurredAtEpochMs: time1,
+      /** Keep retry checks on the original transfer lifecycle. */
+      transferId: "MEASURED",
+      /** Both attempts retain the same eventual transit placement. */
+      transitPlacementNodeId: "measured-transit",
+      /** Both attempts retain the same physical destination. */
+      destinationPlacementNodeId: "measured-destination",
+      /** An explicit active revision and an omitted selector are authored choices. */
+      lines: [{ ...line, ...(explicitFirst ? {
+        /** First-attempt exact selection happens to match the active revision. */
+        itemRevisionId: "item-a-v2",
+      } : {}) }],
+    };
+    /** Observe actual publication before Completed compacts the native repair plan. */
+    const nativeCommit = vi.spyOn(storage, "commitSegmentedStockEvent");
+    /** Observe canonical admission independently of native stock publication. */
+    const canonicalBegin = vi.spyOn(storage, "begin");
+    /** Keep the committed result for exact replay and stock-partition comparisons. */
+    const first = await inventory.transfers.prepare(command);
+    try {
+      if (canonical) {
+        expect(nativeCommit).not.toHaveBeenCalled();
+        expect(canonicalBegin.mock.calls.map(/** Compare the admitted operation identities. */ ([input]) => input.operationId)).toEqual([command.operationId]);
+      } else {
+        /** Inspect the actual native publication result before the repair plan is compacted. */
+        const accepted = nativeCommit.mock.results[0];
+        if (accepted?.type !== "return") throw new Error("Measured Prepare did not return a native publication.");
+        expect(await accepted.value).toMatchObject({
+          /** Native acceptance returns the same committed event as the public command. */
+          event: first.event,
+          /** The first publication is a new commit, not retained replay. */
+          replayed: false,
+        });
+        expect(canonicalBegin).not.toHaveBeenCalled();
+      }
+    } finally {
+      nativeCommit.mockRestore();
+      canonicalBegin.mockRestore();
+    }
+    expect(first.transfer.lines[0]?.sourcePosition).toEqual({
+      ...line.from,
+      /** The unchanged catalogue resolves either first-attempt choice to this stock row. */
+      itemRevisionId: "item-a-v2",
+    });
+    expect(first.transfer.lines[0]?.preparedMeasurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
+    /** Conflicting retries must preserve the completed operation accepted by the first Prepare. */
+    const retained = await storage.readOperation(command.operationId);
+    expect(retained?.state).toBe(InventoryDurableOperationState.Completed);
+    /** Retry and conflict checks must not publish another stock revision. */
+    const head = storage.readSegmentedStockHead();
+    /** Keep the full prepared and ordinary row set for comparison after every retry. */
+    const positions = await inventory.read.positions({
+      /** Include both real revisions of the selected item. */
+      itemId: "item-a"
+    });
+    /** Reopening must preserve the authored choice without resolving the current catalogue again. */
+    const reopened = createTestInventory(route);
+    /** Completed retries must use their retained intent without fetching current definitions. */
+    const definitions = vi.spyOn(storage, "readInventoryCatalogRecords").mockImplementation(
+      () => { throw new Error("Measured Prepare retry read current catalogue definitions."); });
+    /** Current catalogue discovery must also remain unnecessary during replay or conflict rejection. */
+    const buckets = vi.spyOn(storage, "queryInventoryCatalogRecords").mockImplementation(
+      () => { throw new Error("Measured Prepare retry queried catalogue buckets."); });
+    /** Preserve the real canonical result reader while the native route forbids whole-world reads. */
+    const readWorld = storage.readWorld.bind(storage);
+    /** Observe the allowed canonical replay read and reject any native whole-world fallback. */
+    const world = vi.spyOn(storage, "readWorld").mockImplementation(async () => {
+      if (!canonical) throw new Error("Native measured Prepare retry requested a whole world.");
+      return readWorld();
+    });
+    try {
+      expect(await reopened.transfers.prepare(command)).toEqual({
+        ...first,
+        /** Completed replay returns the original result with only its replay indicator changed. */
+        replayed: true
+      });
+      expect(world).toHaveBeenCalledTimes(canonical ? 1 : 0);
+      world.mockClear();
+      await expect(reopened.transfers.prepare({
+        ...command,
+        /** Changing between active selection and exact selection changes the retained intent. */
+        lines: [{ ...line, ...(explicitFirst ? {} : {
+          /** Equal current resolution does not replace the original authored selector. */
+          itemRevisionId: "item-a-v2",
+        }) }],
+      })).rejects.toThrow("changed intent");
+      await expect(reopened.transfers.prepare({
+        ...command,
+        /** Naming another real revision also conflicts with the original intent. */
+        lines: [{ ...line,
+          /** This revision has real supply but was not selected by the original Prepare. */
+          itemRevisionId: "item-a-v1",
+        }],
+      })).rejects.toThrow("changed intent");
+      expect(world).not.toHaveBeenCalled();
+      expect(definitions).not.toHaveBeenCalled();
+      expect(buckets).not.toHaveBeenCalled();
+      expect(await storage.readOperation(command.operationId)).toEqual(retained);
+      expect(storage.readSegmentedStockHead()).toEqual(head);
+    } finally {
+      definitions.mockRestore();
+      buckets.mockRestore();
+      world.mockRestore();
+    }
+    expect(await inventory.read.positions({
+      /** Compare the same complete item partition retained before reopening. */
+      itemId: "item-a"
+    })).toEqual(positions);
+    /** A fresh identity can deliberately select the separately supplied non-active revision. */
+    const exact = await inventory.transfers.prepare({
+      ...command,
+      /** A fresh operation may select a different exact revision. */
+      operationId: "measured-non-active-prepare",
+      /** Use an independent lifecycle instead of changing the retained one. */
+      transferId: "MEASURED-NON-ACTIVE",
+      /** The exact non-active row was supplied by the earlier public receipt. */
+      lines: [{ ...line,
+        /** Explicit selection remains available even while item-a-v2 is active. */
+        itemRevisionId: "item-a-v1",
+      }],
+    });
+    expect(exact.replayed).toBe(false);
+    expect(exact.transfer.lines[0]?.sourcePosition).toEqual({
+      ...line.from,
+      /** Fresh explicit selection consumes the retained non-active revision. */
+      itemRevisionId: "item-a-v1",
+    });
+    expect(exact.transfer.lines[0]?.preparedMeasurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
+    expect(storage.readSegmentedStockHead().worldRevision).toBe(head.worldRevision + 1);
+  });
+
   /** Equivalent authored source packaging must share the retained public Prepare intent on both routes. */
   it.each([
     [false, false], [false, true], [true, false], [true, true],
@@ -122,6 +299,8 @@ describe("indexed first-class transfer lifecycle", () => {
         /** Only the redundant source declaration changes; the package amount still fixes the same identity. */
         lines: [{ ...line, from: explicitFirst ? omitted : explicit }],
       })).toEqual({ ...first, replayed: true });
+      expect(world).toHaveBeenCalledTimes(canonical ? 1 : 0);
+      world.mockClear();
       await expect(reopened.transfers.prepare({
         ...command,
         /** A different retained package definition is a real conflict, not an equivalent spelling. */
@@ -132,7 +311,7 @@ describe("indexed first-class transfer lifecycle", () => {
       expect(definitions).not.toHaveBeenCalled();
       expect(buckets).not.toHaveBeenCalled();
       /** The conflicting retry must reject before acquiring even the canonical result world. */
-      expect(world).toHaveBeenCalledTimes(canonical ? 1 : 0);
+      expect(world).not.toHaveBeenCalled();
     } finally {
       definitions.mockRestore(); buckets.mockRestore(); world.mockRestore();
     }

@@ -10,8 +10,10 @@ import {
   InventoryReservationStatus,
   defineInventoryCatalog,
   defineInventoryItem,
+  defineInventoryPackaging,
   defineScalarInventoryItem,
   defineScalarInventoryPackaging,
+  inventoryMeasurementVector,
   measuredStockAmount,
   packageAmount,
   parseQuantity,
@@ -1306,6 +1308,239 @@ it("partitions two disconnected claims with 514 eligible rows in a global report
     expect(storage.readSegmentedStockHead()).toEqual(head);
     expect(world).not.toHaveBeenCalled();
   } finally {
+    world.mockRestore();
+  }
+});
+
+
+/** Only a storable package take may connect otherwise independent reservation claims. */
+it.each([[false, "1"], [true, "1"], [false, "11"], [true, "11"]] as const)("uses exact package split capacity for competition (canonical=%s, requested=%s)",
+/** Exercise both supported publication routes with the same exact stock restrictions. */
+async (canonical, requestedText) => {
+  /** Require an independent volume whose exact split restricts whole-package issue counts. */
+  const item = defineInventoryItem({
+    ...defineScalarInventoryItem({
+      /** Select the retained item identity supplied by this fixture. */
+      itemId: "split-component",
+      /** Give this immutable definition its exact retained identity. */
+      revisionId: "split-component-v1",
+      /** Select the conserved measurement axis for this exact quantity. */
+      axisId: "pieces",
+      /** Name the physical unit for this measurement axis. */
+      unit: "piece"
+    }),
+    /** Retain the measured volume that constrains exact package splits. */
+    independentAxes: [{
+        /** Select the conserved measurement axis for this exact quantity. */
+        axisId: "volume",
+        /** Conserve this measured axis independently of the primary piece count. */
+        role: InventoryMeasurementAxisRole.Independent,
+        /** Name the physical unit for this measurement axis. */
+        unit: unitCode("L"),
+        /** Require this independent measurement on every public stock receipt. */
+        requirement: InventoryMeasurementRequirement.Required,
+      }],
+  });
+  /** Twenty packages are storable, but a one-package debit and nineteen-package remainder are not. */
+  const packaging = defineInventoryPackaging({
+    /** Select the retained item identity supplied by this fixture. */
+    itemId: item.itemId,
+    /** Bind this definition, row or command to its exact immutable item revision. */
+    itemRevisionId: item.revisionId,
+    /** Give this immutable definition its exact retained identity. */
+    revisionId: "split-component-box",
+    /** Name the package count unit while retaining exact revision identity. */
+    packageUnit: unitCode("box"),
+    /** Freeze the per-package quantities on both measurement axes. */
+    fixedContents: inventoryMeasurementVector({
+      /** Select the conserved measurement axis for this exact quantity. */
+      axisId: "pieces",
+      /** Retain the complete exact amount, decimal scale and unit. */
+      quantity: parseQuantity("1", "piece")
+    }, [{
+        /** Select the conserved measurement axis for this exact quantity. */
+        axisId: "volume",
+        /** Retain the complete exact amount, decimal scale and unit. */
+        quantity: parseQuantity("1.000000000000001", "L"),
+      }]),
+  }, item);
+  /** One current item and package definition serves both publication routes. */
+  const catalog = defineInventoryCatalog({
+    /** Supply the fixture's immutable item definition. */
+    itemRevisions: [item],
+    /** Choose the same current item definition on both publication routes. */
+    activeItemRevisionIds: {
+      /** Select this item's one active immutable revision. */
+      [item.itemId]: item.revisionId
+    },
+    /** Supply the exact package definition used by the shared stock. */
+    packagingRevisions: [packaging],
+  });
+  /** Retain the same durable publisher for public operations and atomicity observations. */
+  const storage = createInMemoryInventoryDurableStorage();
+  /** Cross the accepted expiry with the real durable publication clock. */
+  let recordedAtEpochMs = time1;
+  /** Advance only the accepted publication clock after the first claim is admitted. */
+  const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage, catalog, {
+    /** Read the accepted durable clock for this operation. */
+    nowEpochMs: () => recordedAtEpochMs,
+  });
+  /** All rows share one pool while their lots keep the loose claims disjoint. */
+  const store = {
+    /** Select the retained item identity supplied by this fixture. */
+    itemId: item.itemId,
+    /** Place this exact row in the named physical stock pool. */
+    placementNodeId: "store"
+  };
+  /** Each loose row satisfies one piece without drawing from the shared package row. */
+  const loose = measuredStockAmount("1", "piece", [{
+      /** Select the conserved measurement axis for this exact quantity. */
+      axisId: "volume",
+      /** Supply the exact authored decimal value for this independent measurement. */
+      value: "1",
+      /** Name the physical unit for this measurement axis. */
+      unit: "L"
+    }]);
+  await inventory.stock.receive({
+    /** Give this authored operation its stable retry identity. */
+    operationId: "split-a",
+    /** Retain the physical occurrence cut independently of publication time. */
+    occurredAtEpochMs: time0,
+    /** Credit this exact physical row through the public receipt API. */
+    to: { ...store,
+      /** Keep this loose or packaged supply in its own retained lot. */
+      lotId: "a" },
+    /** Supply the exact measured amount or package count. */
+    amount: loose,
+    /** Retain the accepted lot metadata that determines expiry. */
+    lot: {
+      /** Expire the selected lot at this inclusive boundary. */
+      expiresAtEpochMs: time2
+    }
+  });
+  await inventory.stock.receive({
+    /** Give this authored operation its stable retry identity. */
+    operationId: "split-b",
+    /** Retain the physical occurrence cut independently of publication time. */
+    occurredAtEpochMs: time0,
+    /** Credit this exact physical row through the public receipt API. */
+    to: { ...store,
+      /** Keep this loose or packaged supply in its own retained lot. */
+      lotId: "b" },
+    /** Supply the exact measured amount or package count. */
+    amount: loose
+  });
+  await inventory.stock.receive({
+    /** Give this authored operation its stable retry identity. */
+    operationId: "split-pack",
+    /** Retain the physical occurrence cut independently of publication time. */
+    occurredAtEpochMs: time0,
+    /** Credit this exact physical row through the public receipt API. */
+    to: { ...store,
+      /** Keep this loose or packaged supply in its own retained lot. */
+      lotId: "pack" },
+    /** Supply the exact measured amount or package count. */
+    amount: packageAmount(20, packaging.revisionId)
+  });
+  /** The larger control genuinely requires the legal ten-package debit. */
+  const requested = parseQuantity(requestedText, "piece");
+  /** This accepted claim becomes short after its own loose lot expires. */
+  const first = await inventory.reservations.reserve({
+    /** Give this authored operation its stable retry identity. */
+    operationId: "split-reserve-a",
+    /** Identify the same retained claim across lifecycle changes. */
+    reservationId: "A",
+    /** Bind this definition, row or command to its exact immutable item revision. */
+    itemRevisionId: item.revisionId,
+    /** Limit the claim to its stated item, lot and placement scope. */
+    selector: {
+      /** Select the retained item identity supplied by this fixture. */
+      itemId: item.itemId,
+      /** Constrain eligibility to these direct physical stock pools. */
+      placementNodeIds: ["store"],
+      /** Keep the loose claims disjoint while allowing the shared package lot. */
+      lotIds: ["a", "pack"]
+    },
+    /** Retain the exact reservation-axis quantity authored by the caller. */
+    requested,
+    /** Make this claim active at its authored occurrence cut. */
+    createdAtEpochMs: time1,
+  });
+  expect(first.receipt.recordedAtEpochMs).toBe(time1);
+  recordedAtEpochMs = time3;
+  expect((await inventory.read.reservationFeasibility(time3)).status).toBe(InventoryReservationFeasibilityStatus.Shortage);
+  /** Rejected admission must leave the exact accepted authority unchanged. */
+  const before = storage.readSegmentedStockHead();
+  /** Reservation admission leaves stock and its exact independent measure unchanged. */
+  const physical = await inventory.read.positions({
+    /** Select the retained item identity supplied by this fixture. */
+    itemId: item.itemId
+  });
+  expect(physical).toHaveLength(3);
+  expect(physical.find(({ key }) => key.lotId === "pack")?.measurements.independent).toEqual([{
+      /** Select the conserved measurement axis for this exact quantity. */
+      axisId: "volume",
+      /** Retain the complete exact amount, decimal scale and unit. */
+      quantity: parseQuantity("20.00000000000002", "L"),
+    }]);
+  /** The second claim selects its own usable loose lot and the shared package row. */
+  const command = {
+    /** Give this authored operation its stable retry identity. */
+    operationId: "split-reserve-b",
+    /** Identify the same retained claim across lifecycle changes. */
+    reservationId: "B",
+    /** Bind this definition, row or command to its exact immutable item revision. */
+    itemRevisionId: item.revisionId,
+    /** Limit the claim to its stated item, lot and placement scope. */
+    selector: {
+      /** Select the retained item identity supplied by this fixture. */
+      itemId: item.itemId,
+      /** Constrain eligibility to these direct physical stock pools. */
+      placementNodeIds: ["store"],
+      /** Keep the loose claims disjoint while allowing the shared package lot. */
+      lotIds: ["b", "pack"]
+    },
+    /** Retain the exact reservation-axis quantity authored by the caller. */
+    requested,
+    /** Make this claim active at its authored occurrence cut. */
+    createdAtEpochMs: time3,
+  };
+  /** Native admission and retries must retain the bounded captured component. */
+  const world = vi.spyOn(storage, "readWorld");
+  if (!canonical)
+    world.mockRejectedValue(new Error("Native exact-split admission requested the complete world."));
+  try {
+    if (requestedText === "1") {
+      /** Exact split restrictions keep this claim independent of the expired claim. */
+      const accepted = await inventory.reservations.reserve(command);
+      expect(accepted.reservation.requested).toEqual(requested);
+      expect(accepted.receipt.recordedAtEpochMs).toBe(time3);
+      expect(await inventory.read.reservation("B")).toEqual(accepted.reservation);
+      expect(storage.readSegmentedStockHead()).toEqual({ ...before,
+        /** Advance the accepted world exactly once for this new publication. */
+        worldRevision: before.worldRevision + 1 });
+      /** An unchanged retry retains the receipt without advancing publication. */
+      const completed = storage.readSegmentedStockHead();
+      expect(await inventory.reservations.reserve(command)).toEqual({ ...accepted,
+        /** Report reuse of the completed operation's original receipt. */
+        replayed: true });
+      expect(storage.readSegmentedStockHead()).toEqual(completed);
+    }
+    else {
+      await expect(inventory.reservations.reserve(command)).rejects.toThrow("cannot all be fulfilled");
+      expect(await storage.readOperation(command.operationId)).toBeUndefined();
+      expect(await inventory.read.reservation("B")).toBeUndefined();
+      expect(storage.readSegmentedStockHead()).toEqual(before);
+    }
+    expect(await inventory.read.reservation("A")).toEqual(first.reservation);
+    expect(await inventory.read.positions({
+      /** Select the retained item identity supplied by this fixture. */
+      itemId: item.itemId
+    })).toEqual(physical);
+    if (!canonical)
+      expect(world).not.toHaveBeenCalled();
+  }
+  finally {
     world.mockRestore();
   }
 });
