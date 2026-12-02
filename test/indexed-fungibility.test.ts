@@ -122,9 +122,17 @@ describe("scoped fungibility dependency capture", () => {
     const catalog = definitions();
     const backing = createInMemoryInventoryDurableStorage();
     const inventory = createInventoryOnce({ catalog, storage: backing, clock: clockAt(time3) });
-    for (const [itemId, amount] of [["first", "4"], ["second", "3"], ["unrelated", "1"]]) {
+    /** Each seed names one exact item and its complete piece quantity. */
+    type StockSeed = readonly [
+      /** Stable item identity selected by this receipt. */
+      itemId: string,
+      /** Exact piece quantity supplied for the same receipt. */
+      amount: string,
+    ];
+    const seeds: readonly StockSeed[] = [["first", "4"], ["second", "3"], ["unrelated", "1"]];
+    for (const [itemId, amount] of seeds) {
       await inventory.stock.receive({ operationId: `receive-${itemId}`, occurredAtEpochMs: itemId === "first" ? time0 : time1,
-        to: { itemId: itemId!, placementNodeId: itemId === "unrelated" ? "elsewhere" : "store" }, amount: stockAmount(amount!, "piece") });
+        to: { itemId, placementNodeId: itemId === "unrelated" ? "elsewhere" : "store" }, amount: stockAmount(amount, "piece") });
     }
     await inventory.reservations.reserve({ operationId: "hold-first", reservationId: "first-claim", itemRevisionId: "first-v1",
       createdAtEpochMs: time1, selector: { itemId: "first", placementNodeIds: ["store"] }, requested: parseQuantity("2", "piece") });

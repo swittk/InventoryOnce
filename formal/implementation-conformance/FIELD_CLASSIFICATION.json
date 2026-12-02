@@ -4,11 +4,11 @@
     "callableFields": 25,
     "callbackArgumentFields": 534,
     "callbackResultFields": 491,
-    "fields": 3287,
-    "inputFields": 2628,
+    "fields": 3297,
+    "inputFields": 2636,
     "nullableFields": 9,
-    "optionalFields": 1252,
-    "outputFields": 1358,
+    "optionalFields": 1260,
+    "outputFields": 1360,
     "recursiveTypeReferences": 6,
     "truncatedTypes": 0,
     "types": 577,
@@ -36986,6 +36986,54 @@
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
     "InventoryMigrationManifest.baseWorldRoot": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "identity/retry-semantic",
+      "declaration": "src/storage.ts",
+      "directions": [
+        "output"
+      ],
+      "discoveredType": "string",
+      "executableEvidence": [
+        "test/formal-storage-refinement.test.ts",
+        "test/storage-conformance.test.ts"
+      ],
+      "formalModels": [
+        "InventoryOperation",
+        "PublishedHeadCAS",
+        "RepairLiveness"
+      ],
+      "gaps": [],
+      "optional": false,
+      "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
+    },
+    "InventoryMigrationManifest.catalogCommitment": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "abstract-semantic",
+      "declaration": "src/storage.ts",
+      "directions": [
+        "output"
+      ],
+      "discoveredType": "string",
+      "executableEvidence": [
+        "test/formal-storage-refinement.test.ts",
+        "test/storage-conformance.test.ts"
+      ],
+      "formalModels": [
+        "InventoryOperation",
+        "PublishedHeadCAS",
+        "RepairLiveness"
+      ],
+      "gaps": [],
+      "optional": false,
+      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
+    },
+    "InventoryMigrationManifest.catalogRoot": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -74738,6 +74786,29 @@
       "optional": true,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
+    "PublishInventoryCatalogExtensionInput.actorId": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "observational/audit-only",
+      "declaration": "src/commands.ts",
+      "directions": [
+        "input"
+      ],
+      "discoveredType": "string",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "InventoryOperation",
+        "PublishedHeadCAS"
+      ],
+      "gaps": [],
+      "optional": true,
+      "rationale": "Retained for audit, provenance, or explanation; it may participate in retry identity but does not alter conserved physical resources."
+    },
     "PublishInventoryCatalogExtensionInput.clock": {
       "allowsNull": false,
       "allowsUndefined": false,
@@ -74762,6 +74833,29 @@
       ],
       "optional": true,
       "rationale": "Injected clock implementation is an environment assumption; canonical emitted times remain modeled inputs."
+    },
+    "PublishInventoryCatalogExtensionInput.destinationPartyId": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "observational/audit-only",
+      "declaration": "src/commands.ts",
+      "directions": [
+        "input"
+      ],
+      "discoveredType": "string",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "InventoryOperation",
+        "PublishedHeadCAS"
+      ],
+      "gaps": [],
+      "optional": true,
+      "rationale": "Retained for audit, provenance, or explanation; it may participate in retry identity but does not alter conserved physical resources."
     },
     "PublishInventoryCatalogExtensionInput.extension": {
       "allowsNull": false,
@@ -74840,7 +74934,7 @@
       "callSignatures": [],
       "callable": false,
       "classification": "abstract-semantic",
-      "declaration": "src/facade.ts",
+      "declaration": "src/commands.ts",
       "directions": [
         "input"
       ],
@@ -74863,7 +74957,7 @@
       "callSignatures": [],
       "callable": false,
       "classification": "identity/retry-semantic",
-      "declaration": "src/facade.ts",
+      "declaration": "src/commands.ts",
       "directions": [
         "input"
       ],
@@ -74881,6 +74975,52 @@
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
     "PublishInventoryCatalogExtensionInput.reason": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "observational/audit-only",
+      "declaration": "src/commands.ts",
+      "directions": [
+        "input"
+      ],
+      "discoveredType": "string",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "InventoryOperation",
+        "PublishedHeadCAS"
+      ],
+      "gaps": [],
+      "optional": true,
+      "rationale": "Retained for audit, provenance, or explanation; it may participate in retry identity but does not alter conserved physical resources."
+    },
+    "PublishInventoryCatalogExtensionInput.sourcePartyId": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "observational/audit-only",
+      "declaration": "src/commands.ts",
+      "directions": [
+        "input"
+      ],
+      "discoveredType": "string",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "InventoryOperation",
+        "PublishedHeadCAS"
+      ],
+      "gaps": [],
+      "optional": true,
+      "rationale": "Retained for audit, provenance, or explanation; it may participate in retry identity but does not alter conserved physical resources."
+    },
+    "PublishInventoryCatalogExtensionInput.sourceReference": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -74925,6 +75065,29 @@
       "gaps": [],
       "optional": false,
       "rationale": "Injected protocol implementation must refine the modeled durable/authority port and pass the shared conformance suite."
+    },
+    "PublishInventoryCatalogIfChangedInput.actorId": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "observational/audit-only",
+      "declaration": "src/commands.ts",
+      "directions": [
+        "input"
+      ],
+      "discoveredType": "string",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "InventoryOperation",
+        "PublishedHeadCAS"
+      ],
+      "gaps": [],
+      "optional": true,
+      "rationale": "Retained for audit, provenance, or explanation; it may participate in retry identity but does not alter conserved physical resources."
     },
     "PublishInventoryCatalogIfChangedInput.catalog": {
       "allowsNull": false,
@@ -74974,6 +75137,29 @@
       "optional": true,
       "rationale": "Injected clock implementation is an environment assumption; canonical emitted times remain modeled inputs."
     },
+    "PublishInventoryCatalogIfChangedInput.destinationPartyId": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "observational/audit-only",
+      "declaration": "src/commands.ts",
+      "directions": [
+        "input"
+      ],
+      "discoveredType": "string",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "InventoryOperation",
+        "PublishedHeadCAS"
+      ],
+      "gaps": [],
+      "optional": true,
+      "rationale": "Retained for audit, provenance, or explanation; it may participate in retry identity but does not alter conserved physical resources."
+    },
     "PublishInventoryCatalogIfChangedInput.metadata": {
       "allowsNull": false,
       "allowsUndefined": false,
@@ -75005,7 +75191,7 @@
       "callSignatures": [],
       "callable": false,
       "classification": "abstract-semantic",
-      "declaration": "src/facade.ts",
+      "declaration": "src/commands.ts",
       "directions": [
         "input"
       ],
@@ -75028,7 +75214,7 @@
       "callSignatures": [],
       "callable": false,
       "classification": "identity/retry-semantic",
-      "declaration": "src/facade.ts",
+      "declaration": "src/commands.ts",
       "directions": [
         "input"
       ],
@@ -75046,6 +75232,52 @@
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
     "PublishInventoryCatalogIfChangedInput.reason": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "observational/audit-only",
+      "declaration": "src/commands.ts",
+      "directions": [
+        "input"
+      ],
+      "discoveredType": "string",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "InventoryOperation",
+        "PublishedHeadCAS"
+      ],
+      "gaps": [],
+      "optional": true,
+      "rationale": "Retained for audit, provenance, or explanation; it may participate in retry identity but does not alter conserved physical resources."
+    },
+    "PublishInventoryCatalogIfChangedInput.sourcePartyId": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "observational/audit-only",
+      "declaration": "src/commands.ts",
+      "directions": [
+        "input"
+      ],
+      "discoveredType": "string",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "InventoryOperation",
+        "PublishedHeadCAS"
+      ],
+      "gaps": [],
+      "optional": true,
+      "rationale": "Retained for audit, provenance, or explanation; it may participate in retry identity but does not alter conserved physical resources."
+    },
+    "PublishInventoryCatalogIfChangedInput.sourceReference": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -77691,7 +77923,7 @@
       "optional": false,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/catalog.ts:3459:13.lotId": {
+    "anonymous@src/catalog.ts:3461:13.lotId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -77714,7 +77946,7 @@
       "optional": true,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/catalog.ts:3459:13.qualifiedDimensions": {
+    "anonymous@src/catalog.ts:3461:13.qualifiedDimensions": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -77737,7 +77969,7 @@
       "optional": true,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/catalog.ts:3459:13.serialId": {
+    "anonymous@src/catalog.ts:3461:13.serialId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -77760,7 +77992,7 @@
       "optional": true,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/catalog.ts:3465:45.dimensionId": {
+    "anonymous@src/catalog.ts:3467:45.dimensionId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -77783,7 +78015,7 @@
       "optional": false,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/catalog.ts:3465:45.valueId": {
+    "anonymous@src/catalog.ts:3467:45.valueId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78288,7 +78520,7 @@
       "optional": false,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/facade.ts:794:5.deficitPosition": {
+    "anonymous@src/facade.ts:786:5.deficitPosition": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78313,7 +78545,7 @@
       "optional": true,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/facade.ts:794:5.groupId": {
+    "anonymous@src/facade.ts:786:5.groupId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78337,7 +78569,7 @@
       "optional": true,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/facade.ts:794:5.requestId": {
+    "anonymous@src/facade.ts:786:5.requestId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -79195,5 +79427,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "3dd6e1a4e2d47ed42d917bab7389229d50648ad254aed22bc3654a0226313065"
+  "surfaceSha256": "bd6c8d997feb303855869347d972904ebacb6c92ed05ad7b1b18d208324ab452"
 }

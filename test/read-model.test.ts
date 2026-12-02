@@ -443,18 +443,19 @@ describe("native selected summary acquisition and read contention", () => {
         /** Use this one typed collection result for both parity and exact-total assertions. */
         const summary = await native.collections.summary({ collectionRevisionId: "native-collection-v1", scope: nativeSummaryScope });
         expect(summary).toEqual(expected);
-        expect(summary.rollups[0]?.total.amountMinor).toBe(8);
-        expect(summary.rollups[0]?.physicalTotal.amountMinor).toBe(9);
-        expect(summary.rollups[0]?.deficitTotal.amountMinor).toBe(1);
+        expect(summary.rollups[0]?.total).toEqual(parseQuantity("8", "piece"));
+        expect(summary.rollups[0]?.physicalTotal).toEqual(parseQuantity("9", "piece"));
+        expect(summary.rollups[0]?.deficitTotal).toEqual(parseQuantity("1", "piece"));
         expect(summary.members.find((member) => member.itemRevisionId === "native-zero-v1")?.physical.positions).toEqual([]);
       } else {
         /** Use this one typed fungibility result for both parity and exact-total assertions. */
         const summary = await native.fungibility.summary({ fungibilityRevisionId: "native-pool-v1", scope: nativeSummaryScope });
         expect(summary).toEqual(expected);
-        expect(summary.total.amountMinor).toBe(11);
-        expect(summary.physicalTotal.amountMinor).toBe(13);
-        expect(summary.deficitTotal.amountMinor).toBe(2);
-        expect(summary.members.find((member) => member.member.itemRevisionId === "native-zero-v1")?.memberQuantity.amountMinor).toBe(0);
+        expect(summary.total).toEqual(parseQuantity("11", "piece"));
+        expect(summary.physicalTotal).toEqual(parseQuantity("13", "piece"));
+        expect(summary.deficitTotal).toEqual(parseQuantity("2", "piece"));
+        expect(summary.members.find((member) => member.member.itemRevisionId === "native-zero-v1")?.memberQuantity)
+          .toEqual(parseQuantity("0", "piece"));
       }
       expect(query).toHaveBeenCalledTimes(3);
       expect(query.mock.calls.map(([selector]) => selector.itemRevisionIds?.[0]).sort())

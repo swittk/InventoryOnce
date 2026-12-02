@@ -118,6 +118,11 @@ function holdScalarCatalogPublication({
       ]);
       await publishPeer();
       return backing.readSegmentedStockHead();
+    } catch (error) {
+      // Peer failure must not leave the released real publisher writing after this test finishes.
+      release();
+      await Promise.allSettled([pending]);
+      throw error;
     } finally {
       release();
       restore();
@@ -765,19 +770,33 @@ it.each([
 it("reuses completed same-root item and package buckets while inspecting composition bindings", async () => {
   const storage = createInMemoryInventoryDurableStorage();
   const inventory = createInventoryOnce({ storage });
-  /** More than one page makes a repeated family read visible without timing the test process. */
-  const items = Array.from({ length: 257 }, (_, index) => defineScalarInventoryItem({
-    itemId: "inspection-family", revisionId: "inspection-family-v" + String(index).padStart(3, "0"), unit: "piece",
-  }));
-  /** Only two retained revisions have packages; all other complete empty buckets must also stay cached. */
-  const packaging = [items[0]!, items[256]!].map((item) => defineScalarInventoryPackaging({
-    revisionId: item.revisionId + "-box", item, packageUnit: "box", contains: "10",
-  }));
+  /** The first retained revision owns a package on the first item-history page. */
+  const firstRevision = defineScalarInventoryItem({
+    itemId: "inspection-family", revisionId: "inspection-family-v000", unit: "piece",
+  });
+  /** The active last revision and its composition source package lie beyond the first page. */
+  const lastRevision = defineScalarInventoryItem({
+    itemId: "inspection-family", revisionId: "inspection-family-v256", unit: "piece",
+  });
+  /** Preserve all 257 ordered revisions so repeated family reads remain visible without timing the process. */
+  const items = [firstRevision, ...Array.from({ length: 255 }, (_, index) => defineScalarInventoryItem({
+    itemId: "inspection-family", revisionId: "inspection-family-v" + String(index + 1).padStart(3, "0"), unit: "piece",
+  })), lastRevision];
+  /** The first-page package remains a complete bucket without a composition binding. */
+  const firstPackage = defineScalarInventoryPackaging({
+    revisionId: firstRevision.revisionId + "-box", item: firstRevision, packageUnit: "box", contains: "10",
+  });
+  /** This second-page package owns the composition requested by the inspection. */
+  const lastPackage = defineScalarInventoryPackaging({
+    revisionId: lastRevision.revisionId + "-box", item: lastRevision, packageUnit: "box", contains: "10",
+  });
+  /** Only the boundary revisions have packages; all other complete empty buckets must stay cached. */
+  const packaging = [firstPackage, lastPackage];
   const output = defineScalarInventoryItem({ itemId: "inspection-output", revisionId: "inspection-output-v1", unit: "piece" });
   const unrelated = defineScalarInventoryItem({ itemId: "inspection-unrelated", revisionId: "inspection-unrelated-v1", unit: "piece" });
   const composition: InventoryCompositionDefinitionRevision = {
     compositionId: "inspection-composition", revisionId: "inspection-composition-v1",
-    sourcePackagingRevisionId: packaging[1]!.revisionId,
+    sourcePackagingRevisionId: lastPackage.revisionId,
     outputs: [{
       outputId: "component", itemRevisionId: output.revisionId, lotPolicy: InventoryCompositionOutputLotPolicy.InheritSource,
       amount: { kind: InventoryCompositionOutputAmountKind.Measured,
@@ -787,7 +806,7 @@ it("reuses completed same-root item and package buckets while inspecting composi
   await inventory.catalog.extend({
     operationId: "inspection-family-publish", occurredAtEpochMs: time0,
     extension: { itemRevisions: [...items, output, unrelated], packagingRevisions: packaging,
-      activeItemRevisionIds: { "inspection-family": items[256]!.revisionId,
+      activeItemRevisionIds: { "inspection-family": lastRevision.revisionId,
         [output.itemId]: output.revisionId, [unrelated.itemId]: unrelated.revisionId },
       compositionRevisions: [composition],
       activeCompositionRevisionIds: { [composition.compositionId]: composition.revisionId } },
@@ -797,7 +816,7 @@ it("reuses completed same-root item and package buckets while inspecting composi
   const queries = vi.spyOn(storage, "queryInventoryCatalogRecords");
   const result = await inventory.catalog.inspectItem({ itemId: "inspection-family", includeCompositions: true });
   expect(result.itemRevisions.map(({ revisionId }) => revisionId)).toEqual(items.map(({ revisionId }) => revisionId));
-  expect(result.activeItem?.revisionId).toBe(items[256]!.revisionId);
+  expect(result.activeItem?.revisionId).toBe(lastRevision.revisionId);
   expect(result.packagingRevisions).toEqual(packaging);
   expect(result.compositions).toEqual([composition]);
   expect(result.compositionOutputItemRevisions).toEqual([output]);
@@ -822,7 +841,7 @@ it("reuses completed same-root item and package buckets while inspecting composi
     }
   }
   expect({ itemPages, packagePages }).toEqual({ itemPages: 2, packagePages: 257 });
-  expect(itemPageCursors).toEqual([undefined, items[255]!.revisionId]);
+  expect(itemPageCursors).toEqual([undefined, "inspection-family-v255"]);
   expect([...packageReadsByRevision.keys()].sort()).toEqual(items.map(({ revisionId }) => revisionId));
   expect([...packageReadsByRevision.values()].every((count) => count === 1)).toBe(true);
   expect(readWorld).not.toHaveBeenCalled();

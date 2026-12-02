@@ -635,6 +635,10 @@ export async function applyInventoryMigrationPlan({
       "Inventory migration dry-run belongs to a different compiled plan."
     );
   }
+  // Catalogue selection remains authored intent on retries, including after the repair plan is compacted.
+  if (inventoryCatalogSnapshot(catalog).digest !== dryRun.resultWorld.catalog.digest) {
+    throw new Error("Inventory migration catalogue differs from the reviewed dry-run.");
+  }
   const operationIds = plan.events.map(
     /** Keep the frozen batch in the same deterministic order as the compiled plan. */
     (event) => event.operationId
@@ -644,6 +648,10 @@ export async function applyInventoryMigrationPlan({
   );
   if (existingManifest !== undefined) {
     assertMigrationManifestMatchesPlan(existingManifest, plan, operationIds);
+    if (existingManifest.catalogRoot !== dryRun.resultWorld.catalog.digest ||
+        existingManifest.catalogCommitment !== dryRun.resultWorld.catalogCommitment) {
+      throw new Error("Inventory migrationId was retried with a changed reviewed catalogue.");
+    }
     if (
       existingManifest.baseRevision !== dryRun.baseRevision ||
       existingManifest.baseWorldRoot !== dryRun.baseWorldRoot

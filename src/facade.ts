@@ -11,7 +11,7 @@ import { inventoryStorageSupportsSegmentedReservations } from "./reservation-sto
 import type { InventoryPackagingDefinitionRevision } from "./catalog.js";
 import { InventoryApplyingOperationConflictError, InventoryWorldRevisionConflictError, type InventoryDurableOperation } from "./storage.js";
 import { prepareInventoryExtensibleCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
-import { inventoryCatalogBootstrapIsAvailable, prepareInventoryScopedCatalog, inventoryStorageSupportsKeyedCatalog, inventoryCatalogKeysForStockLines, inventoryCatalogKeysForEvent, inventoryCatalogKeysForSelector, type InventoryScopedCatalogContext, type InventoryCatalogStockLine } from "./scoped-catalog-context.js";
+import { inventoryCatalogForCapturedWorld as inventoryCatalogForPublishedWorld, inventoryCatalogBootstrapIsAvailable, prepareInventoryScopedCatalog, inventoryStorageSupportsKeyedCatalog, inventoryCatalogKeysForStockLines, inventoryCatalogKeysForEvent, inventoryCatalogKeysForSelector, type InventoryScopedCatalogContext, type InventoryCatalogStockLine } from "./scoped-catalog-context.js";
 import { InventoryCatalogRecordKind, InventoryCatalogQueryIndex, InventoryCatalogRevisionConflictError, type InventoryCatalogKey, type InventoryCatalogExtension, type QueryInventoryCatalogRecordsInput } from "./keyed-catalog-contract.js";
 import { prepareInventoryCompositionOpen, inventoryStorageSupportsSegmentedComposition, type InventoryCompositionOpenPreview } from "./scoped-compositions.js";
 export type { InventoryCompositionOpenPreview } from "./scoped-compositions.js";
@@ -157,7 +157,6 @@ import {
   assertInventoryRevisionTransitionPlanIntent,
   assertInventoryRevisionTransitionPlanCurrent,
   inventoryRevisionTransitionContextFromWorld,
-  planInventoryRevisionTransition,
   type InventoryRevisionTransitionPlan,
   type InventoryRevisionTransitionRequest,
 } from "./revision-transitions.js";
@@ -452,26 +451,20 @@ export async function readPublishedInventorySnapshot(
   );
 }
 
-/** Inputs for publishing one already-prepared append-only catalogue only when durable truth differs. */
-export interface PublishInventoryCatalogIfChangedInput
-  extends Pick<InventoryCommandHeader, "reason" | "metadata"> {
+/** Complete command header and prepared catalogue for publication only when durable truth differs. */
+export interface PublishInventoryCatalogIfChangedInput extends InventoryCommandHeader {
   /** Durable InventoryOnce storage owning the published catalogue snapshot. */
   readonly storage: InventoryDurableStorage;
   /** Complete proposed catalogue retaining every current durable revision. */
   readonly catalog: InventoryCatalog;
-  /** Stable publication retry identity. */
-  readonly operationId: string;
-  /** Physical/approval time of this catalogue declaration. */
-  readonly occurredAtEpochMs: number;
   /** Optional deterministic record-time clock. */
   readonly clock?: InventoryClock;
 }
 
-/** Publish one complete append-only catalogue, retaining an exact receipt when it already matches. */
+/** Publish a complete catalogue with its full command attribution, retaining an exact receipt when unchanged. */
 export async function publishInventoryCatalogIfChanged({
-  storage, catalog, operationId, occurredAtEpochMs, clock, reason, metadata,
+  storage, catalog, clock, ...header
 }: PublishInventoryCatalogIfChangedInput): Promise<InventoryCatalogPublicationResult> {
-  const header = { operationId, occurredAtEpochMs, ...(reason === undefined ? {} : { reason }), ...(metadata === undefined ? {} : { metadata }) };
   return commitInventoryCatalogOperation({
     storage, header, allowUnchanged: true,
     intentFingerprint: inventoryIntentFingerprint(["catalog-if-changed", inventoryEventIntentFingerprint(createInventoryCatalogPublicationEvent({ ...header, catalog }))]),
@@ -493,11 +486,10 @@ export interface PublishInventoryCatalogExtensionInput
   readonly maxRevisionRetries?: number;
 }
 
-/** Rebase the original append/activation declaration, retaining exact intent even when unchanged. */
+/** Rebase an append/activation declaration with the same full command header as the grouped interface. */
 export function publishInventoryCatalogExtension({
-  storage, operationId, occurredAtEpochMs, clock, reason, metadata, extension, maxRevisionRetries = 8,
+  storage, clock, extension, maxRevisionRetries = 8, ...header
 }: PublishInventoryCatalogExtensionInput): Promise<InventoryCatalogPublicationResult> {
-  const header = { operationId, occurredAtEpochMs, ...(reason === undefined ? {} : { reason }), ...(metadata === undefined ? {} : { metadata }) };
   const intentFingerprint = inventoryCatalogExtensionIntentFingerprint({ ...header, extension });
   return commitInventoryCatalogOperation({
     storage, header, intentFingerprint, allowUnchanged: true, maxRevisionRetries,
@@ -3398,10 +3390,9 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
     request: InventoryRevisionTransitionRequest
   ): Promise<InventoryRevisionTransitionPlan> {
     const { storage, configuredCatalog } = requireInventoryOnceInternals(this.owner);
-    const selected = await readInventoryScopedRevisionTransitionPlan({
+    return readInventoryScopedRevisionTransitionPlan({
       storage, request, ...(configuredCatalog === undefined ? {} : { configuredCatalog }),
     });
-    return selected ?? planInventoryRevisionTransition(await storage.readWorld(), request);
   }
 
   /** Apply one exact, reviewed revision transition with normal atomic/idempotent durability. */
@@ -12060,16 +12051,6 @@ async function readInventoryCatalogForFacade(
     ...(internals.configuredCatalog === undefined ? {} : { configuredCatalog: internals.configuredCatalog }),
   });
   return prepared.catalog;
-}
-
-/** Use configured definitions only before any catalogue or journal fact is published. */
-function inventoryCatalogForPublishedWorld(
-  world: InventoryWorldState,
-  configuredCatalog?: InventoryCatalog
-): InventoryCatalog {
-  return inventoryCatalogBootstrapIsAvailable(world.catalogCommitment, world.projection.lastRecordSequence) && configuredCatalog !== undefined
-    ? configuredCatalog
-    : inventoryCatalogFromSnapshot(world.catalog);
 }
 
 /** Sort frozen composition revisions by immutable revision identity. */

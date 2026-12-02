@@ -207,10 +207,11 @@ export async function commitInventoryCountOperation(input: CommitInventoryCountO
       const event = completed?.event;
       return { receipt, count: state.count, ...(event === undefined ? {} : { event }), replayed: true };
     };
-    const retained = await replay();
-    if (retained !== undefined) return retained;
     let attempt = 0;
     for (; attempt < 8; attempt += 1) {
+      // A peer may retain an eventless start between attempts without advancing the journal.
+      const retained = await replay();
+      if (retained !== undefined) return retained;
       const head = await storage.readSegmentedStockHead();
       const state = await storage.readSegmentedCountState({ countId, operationId });
       const book = inventorySegmentedCountBook(state);

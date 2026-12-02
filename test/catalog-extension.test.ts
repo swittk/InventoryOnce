@@ -6,10 +6,17 @@ import {
   publishInventoryCatalogExtension,
   publishInventoryCatalogIfChanged,
   readPublishedInventoryCatalog,
+  inventoryStockSelector,
+  InventoryOptionalIdentityConstraintKind,
 } from "../src/index.js";
 import { inventoryCatalogFromSnapshot } from "../src/catalog.js";
-import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
-import { createTabletCatalog, time0, time1 } from "./test-fixtures.js";
+import {
+  createInMemoryInventoryDurableStorage,
+  inventoryCatalogKeysForSelector,
+  prepareInventoryCatalogLookup,
+  InventoryCatalogRecordKind,
+} from "../src/storage-api.js";
+import { canonicalForwardingStorage, createTabletCatalog, time0, time1 } from "./test-fixtures.js";
 
 describe("append-only native catalogue publication", () => {
   it("reads a catalogue only from the exact published world snapshot", async () => {
@@ -74,6 +81,14 @@ describe("append-only native catalogue publication", () => {
     });
     expect(replayed).toEqual({ ...noOp, replayed: true });
     expect(await storage.readWorld()).toEqual(beforeRetry);
+    /** An eventless receipt still freezes the original declaration and command metadata. */
+    const retainedNoOp = await storage.readOperation("unused-no-op-identity");
+    await expect(publishInventoryCatalogIfChanged({
+      storage, catalog, operationId: "unused-no-op-identity", occurredAtEpochMs: time1,
+      reason: "Different approval for an unchanged catalogue.",
+    })).rejects.toThrow("changed intent");
+    expect(storage.readSegmentedStockHead()).toEqual(afterNoOp);
+    expect(await storage.readOperation("unused-no-op-identity")).toEqual(retainedNoOp);
   });
 
   it("rebases compatible concurrent extensions so neither publisher erases the other", async () => {
@@ -212,4 +227,71 @@ describe("append-only native catalogue publication", () => {
       })
     ).toBe(extendedCatalog);
   });
+});
+
+it.each(["raw", "normalized"])("prepares package keys from a public %s selector", async (form) => {
+  const storage = createInMemoryInventoryDurableStorage();
+  const item = defineScalarInventoryItem({ itemId: "selector-item", revisionId: "selector-item-v1", unit: "piece" });
+  const box = defineScalarInventoryPackaging({ revisionId: "selector-box", item, packageUnit: "box", contains: "10" });
+  const carton = defineScalarInventoryPackaging({ revisionId: "selector-carton", item, packageUnit: "carton", contains: "20" });
+  await publishInventoryCatalogExtension({
+    storage, operationId: "selector-catalogue", occurredAtEpochMs: time0,
+    extension: {
+      itemRevisions: [item], packagingRevisions: [box, carton],
+      activeItemRevisionIds: { [item.itemId]: item.revisionId },
+    },
+  });
+  const constraints = { itemRevisionIds: [item.revisionId], packagingRevisionIds: [box.revisionId, carton.revisionId] };
+  const selector = form === "raw" ? { itemId: item.itemId, ...constraints } : inventoryStockSelector(item.itemId, constraints);
+  const keys = inventoryCatalogKeysForSelector(selector);
+  const catalog = await prepareInventoryCatalogLookup({
+    reader: storage, catalogRoot: storage.readSegmentedStockHead().catalogRoot, keys,
+  });
+  expect(catalog.activeItem(item.itemId)).toEqual(item);
+  expect(catalog.itemRevision(item.revisionId)).toEqual(item);
+  expect(catalog.packagingRevision(box.revisionId)).toEqual(box);
+  expect(catalog.packagingRevision(carton.revisionId)).toEqual(carton);
+  expect(keys).toEqual([
+    { kind: InventoryCatalogRecordKind.ActiveItem, id: item.itemId },
+    { kind: InventoryCatalogRecordKind.ItemRevision, id: item.revisionId },
+    { kind: InventoryCatalogRecordKind.PackagingRevision, id: box.revisionId },
+    { kind: InventoryCatalogRecordKind.PackagingRevision, id: carton.revisionId },
+  ]);
+});
+
+it.each([undefined, InventoryOptionalIdentityConstraintKind.Present, InventoryOptionalIdentityConstraintKind.Absent])(
+  "does not invent exact package keys for a %s package constraint",
+  (kind) => {
+    const selector = inventoryStockSelector("selector-item", {
+      itemRevisionIds: ["selector-item-v1"],
+      ...(kind === undefined ? {} : { packagingRevision: { kind } }),
+    });
+    expect(inventoryCatalogKeysForSelector(selector)).toEqual([
+      { kind: InventoryCatalogRecordKind.ActiveItem, id: "selector-item" },
+      { kind: InventoryCatalogRecordKind.ItemRevision, id: "selector-item-v1" },
+    ]);
+  },
+);
+
+it.each([false, true])("retains complete catalogue command headers through standalone publication (canonical=%s)", async (canonical) => {
+  const backing = createInMemoryInventoryDurableStorage();
+  const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+  const catalog = createTabletCatalog();
+  /** The complete shared command header must retain its attribution and exact retry identity. */
+  const header = {
+    operationId: "complete-command-header", occurredAtEpochMs: time0,
+    actorId: "catalogue-author", sourcePartyId: "catalogue-source", destinationPartyId: "catalogue-destination",
+    sourceReference: "catalogue:reviewed", reason: "Approve these retained definitions.",
+    metadata: { approvalId: "catalogue-approval" },
+  };
+  const command = { storage, catalog, ...header };
+  const published = await publishInventoryCatalogIfChanged(command);
+  expect(published.event).toMatchObject(header);
+  const head = backing.readSegmentedStockHead();
+  const retained = await storage.readOperation(header.operationId);
+  expect(await publishInventoryCatalogIfChanged(command)).toEqual({ ...published, replayed: true });
+  const changedActor = { ...command, actorId: "another-author" };
+  await expect(publishInventoryCatalogIfChanged(changedActor)).rejects.toThrow("changed intent");
+  expect(backing.readSegmentedStockHead()).toEqual(head);
+  expect(await storage.readOperation(header.operationId)).toEqual(retained);
 });

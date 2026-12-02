@@ -150,13 +150,14 @@ export function inventoryRevisionTransitionSelector(request: InventoryRevisionTr
   return { ...request.selector, itemId: request.itemId, itemRevisionIds: [request.fromRevisionId] };
 }
 
-/** Read the real canonical world's selected rows and retained current lifecycle books. */
+/** Read a real canonical world's facts with the caller's captured catalogue when supplied. */
 export function inventoryRevisionTransitionContextFromWorld(
   world: InventoryWorldState,
   request: InventoryRevisionTransitionRequest,
+  catalog: InventoryCatalogLookup = inventoryCatalogFromSnapshot(world.catalog),
 ): InventoryRevisionTransitionContext {
   return {
-    catalog: inventoryCatalogFromSnapshot(world.catalog),
+    catalog,
     worldRevision: world.revision,
     positions: findInventoryPositions(world.projection, inventoryRevisionTransitionSelector(request)),
     reservations: Object.values(world.reservations.reservations),

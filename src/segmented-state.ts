@@ -850,6 +850,7 @@ export class InMemoryInventorySegmentedPositionStore
       }
       if (positiveLayerStarts.has(positionId)) {
         if (!positive) {
+          // The stock-effect loop records nextKeys before every matching nextRows entry, including depleted rows.
           const arrivalKey = nextKeys.get(positionId)!;
           const arrivalSerial = arrivalKey.serialId;
           const embodiedNodeId = arrivalSerial === undefined ? undefined :

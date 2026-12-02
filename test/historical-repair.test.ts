@@ -83,7 +83,8 @@ describe("late historical repair", () => {
       assertions: [], omittedAssertionIds: ["genealogy-conversion"],
     });
     expect(removal.event.traceabilityChanges).toHaveLength(1);
-    const invalidation = removal.event.traceabilityChanges[0]!;
+    const invalidation = removal.event.traceabilityChanges[0];
+    if (invalidation === undefined) throw new Error("Expected one retained genealogy invalidation.");
     expect(invalidation).toMatchObject({
       action: InventoryTraceabilityRelationAction.Invalidate,
       invalidatesCreatedByEventId: creator.event.eventId,

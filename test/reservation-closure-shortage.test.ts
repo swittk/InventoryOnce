@@ -1120,3 +1120,192 @@ describe("reservation closure through an existing shortage", () => {
     }]);
   });
 });
+
+
+/** Global diagnostics keep independently admitted claim components separate at the solver boundary. */
+it.each([false, true])("reports more than128 disjoint admitted claims at current and historical cuts (canonical=%s)", async (canonical) => {
+  const catalog = createTabletCatalog();
+  const storage = createInMemoryInventoryDurableStorage();
+  /** A later public read observes an actual expiry without rewriting claim history. */
+  let now = time1;
+  const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage, catalog,
+    { nowEpochMs: () => now }, InventoryDeficitPolicy.Record);
+  const ids = Array.from({ length: 129 }, (_, index) => `component-${String(index).padStart(3, "0")}`);
+  await inventory.stock.receiveMany({ operationId: "independent-report-stock", occurredAtEpochMs: time0,
+    lines: ids.map((id, index) => ({
+      to: { ...loosePosition("store"), lotId: id }, amount: stockAmount("1", "piece"),
+      ...(index === 0 ? { lot: { expiresAtEpochMs: time2 } } : {}),
+    })),
+  });
+  for (const id of ids) await inventory.reservations.reserve({
+    operationId: `reserve-${id}`, reservationId: id, itemRevisionId: "item-a-v2",
+    selector: { itemId: "item-a", placementNodeIds: ["store"], lotIds: [id] },
+    requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+  });
+  const before = storage.readSegmentedStockHead();
+  const world = vi.spyOn(storage, "readWorld");
+  if (!canonical) world.mockRejectedValue(new Error("Global native report requested the complete world."));
+  try {
+    const first = await inventory.read.reservationFeasibility(time1);
+    expect(first.status).toBe(InventoryReservationFeasibilityStatus.Feasible);
+    expect(first.groups).toHaveLength(1);
+    expect(first.groups[0]).toMatchObject({ reservationIds: ids,
+      requested: parseQuantity("129", "piece"), fulfillable: parseQuantity("129", "piece"), shortage: parseQuantity("0", "piece") });
+    now = time3;
+    const later = await inventory.read.reservationFeasibility();
+    expect(later.status).toBe(InventoryReservationFeasibilityStatus.Shortage);
+    expect(later.groups[0]).toMatchObject({ reservationIds: ids,
+      requested: parseQuantity("129", "piece"), fulfillable: parseQuantity("128", "piece"), shortage: parseQuantity("1", "piece") });
+    expect(await inventory.read.reservationFeasibility(time1)).toEqual(first);
+    expect(storage.readSegmentedStockHead()).toEqual(before);
+    if (!canonical) expect(world).not.toHaveBeenCalled();
+  } finally { world.mockRestore(); }
+});
+
+
+/** A genuine shared debt pool retains backing excluded by both claims when global reporting partitions. */
+it("retains unselected debt backing and exact allocations in a partitioned global report", async () => {
+  const item = defineScalarInventoryItem({ itemId: "report-debt", revisionId: "report-debt-v1", axisId: "pieces", unit: "piece" });
+  const catalog = defineInventoryCatalog({ itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId } });
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createTestInventory(storage, catalog, clockAt(time1), InventoryDeficitPolicy.Record);
+  const pool = { itemId: item.itemId, placementNodeId: "debt-pool" };
+  /** These unrelated scopes force the same axis group past 128 independently admitted claims. */
+  const peers = Array.from({ length: 127 }, (_, index) => `debt-peer-${String(index).padStart(3, "0")}`);
+  await inventory.stock.receiveMany({
+    operationId: "report-debt-receive", occurredAtEpochMs: time0,
+    lines: [
+      { to: { ...pool, lotId: "selected-a" }, amount: stockAmount("5", "piece") },
+      { to: { ...pool, lotId: "selected-b" }, amount: stockAmount("3", "piece") },
+      { to: { ...pool, lotId: "unselected-backing" }, amount: stockAmount("4", "piece") },
+      ...peers.map((placementNodeId) => ({ to: { itemId: item.itemId, placementNodeId }, amount: stockAmount("1", "piece") })),
+    ],
+  });
+  await inventory.stock.issue({
+    operationId: "report-debt-physical-loss", occurredAtEpochMs: time0,
+    from: { ...pool, lotId: "recorded-debt" }, amount: stockAmount("2", "piece"),
+  });
+  for (const [reservationId, lotId, requested] of [["debt-a", "selected-a", "5"], ["debt-b", "selected-b", "3"]] as const) {
+    await inventory.reservations.reserve({
+      operationId: `reserve-${reservationId}`, reservationId, itemRevisionId: item.revisionId,
+      selector: { itemId: item.itemId, placementNodeIds: [pool.placementNodeId], lotIds: [lotId] },
+      requested: parseQuantity(requested, "piece"), createdAtEpochMs: time1,
+    });
+  }
+  const selected = await inventory.read.positions({ itemId: item.itemId, placementNodeIds: [pool.placementNodeId], lotIds: ["selected-b"] });
+  expect(selected).toHaveLength(1);
+  const selectedPosition = selected[0];
+  if (selectedPosition === undefined) throw new Error("Expected the selected debt-pool allocation row.");
+  const bound = await inventory.reservations.allocate({
+    operationId: "bind-debt-b", reservationId: "debt-b", occurredAtEpochMs: time1,
+    allocations: [{ position: selectedPosition.key, quantity: parseQuantity("3", "piece") }],
+  });
+  for (const reservationId of peers) {
+    await inventory.reservations.reserve({
+      operationId: `reserve-${reservationId}`, reservationId, itemRevisionId: item.revisionId,
+      selector: { itemId: item.itemId, placementNodeIds: [reservationId] },
+      requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+    });
+  }
+  /** The public physical projection retains both real debt and its noneligible positive backing. */
+  const poolRows = await inventory.read.positions({ itemId: item.itemId, placementNodeIds: [pool.placementNodeId] });
+  expect(poolRows.find(({ key }) => key.lotId === "recorded-debt")?.measurements.primary.quantity).toEqual(parseQuantity("-2", "piece"));
+  expect(poolRows.find(({ key }) => key.lotId === "unselected-backing")?.measurements.primary.quantity).toEqual(parseQuantity("4", "piece"));
+  expect(bound.reservation.allocations).toEqual([{ position: selectedPosition.key, quantity: parseQuantity("3", "piece") }]);
+  const head = storage.readSegmentedStockHead();
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Partitioned debt reporting requested the complete world."));
+  try {
+    expect(await inventory.read.reservationFeasibility(time1)).toEqual({
+      atEpochMs: time1, status: InventoryReservationFeasibilityStatus.Feasible,
+      groups: [{ itemId: item.itemId, axisId: "pieces", reservationIds: ["debt-a", "debt-b", ...peers].sort(),
+        requested: parseQuantity("135", "piece"), fulfillable: parseQuantity("135", "piece"), shortage: parseQuantity("0", "piece") }],
+    });
+    expect(await inventory.read.reservation("debt-b")).toEqual(bound.reservation);
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+    expect(world).not.toHaveBeenCalled();
+  } finally {
+    world.mockRestore();
+  }
+});
+
+/** Independently scaled components must retain exact report digits when fractional stock expires. */
+it("sums mixed decimal components exactly across expiry in a partitioned global report", async () => {
+  const item = defineScalarInventoryItem({ itemId: "report-decimals", revisionId: "report-decimals-v1", axisId: "volume", unit: "ml" });
+  const catalog = defineInventoryCatalog({ itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId } });
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createTestInventory(storage, catalog, clockAt(time1));
+  /** Distinct placement pools create 129 components at three actual decimal scales. */
+  const components = [
+    ...Array.from({ length: 127 }, (_, index) => ({ id: `decimal-${String(index).padStart(3, "0")}`, amount: "1", expiring: false })),
+    { id: "decimal-tenth", amount: "0.1", expiring: true },
+    { id: "decimal-hundredth", amount: "0.01", expiring: true },
+  ];
+  await inventory.stock.receiveMany({
+    operationId: "report-decimals-receive", occurredAtEpochMs: time0,
+    lines: components.map(({ id, amount, expiring }) => ({
+      to: { itemId: item.itemId, placementNodeId: id, lotId: id }, amount: stockAmount(amount, "ml"),
+      ...(expiring ? { lot: { expiresAtEpochMs: time2 } } : {}),
+    })),
+  });
+  for (const { id, amount } of components) {
+    await inventory.reservations.reserve({
+      operationId: `reserve-${id}`, reservationId: id, itemRevisionId: item.revisionId,
+      selector: { itemId: item.itemId, placementNodeIds: [id] },
+      requested: parseQuantity(amount, "ml"), createdAtEpochMs: time1,
+    });
+  }
+  const reservationIds = components.map(({ id }) => id).sort();
+  const head = storage.readSegmentedStockHead();
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Partitioned decimal reporting requested the complete world."));
+  try {
+    expect(await inventory.read.reservationFeasibility(time1)).toEqual({
+      atEpochMs: time1, status: InventoryReservationFeasibilityStatus.Feasible,
+      groups: [{ itemId: item.itemId, axisId: "volume", reservationIds,
+        requested: parseQuantity("127.11", "ml"), fulfillable: parseQuantity("127.11", "ml"), shortage: parseQuantity("0.00", "ml") }],
+    });
+    expect(await inventory.read.reservationFeasibility(time2)).toEqual({
+      atEpochMs: time2, status: InventoryReservationFeasibilityStatus.Shortage,
+      groups: [{ itemId: item.itemId, axisId: "volume", reservationIds,
+        requested: parseQuantity("127.11", "ml"), fulfillable: parseQuantity("127.00", "ml"), shortage: parseQuantity("0.11", "ml") }],
+    });
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+    expect(world).not.toHaveBeenCalled();
+  } finally {
+    world.mockRestore();
+  }
+});
+
+/** Total eligible rows can cross the single-solver limit even when just two claims are disconnected. */
+it("partitions two disconnected claims with 514 eligible rows in a global report", async () => {
+  const item = defineScalarInventoryItem({ itemId: "report-rows", revisionId: "report-rows-v1", axisId: "pieces", unit: "piece" });
+  const catalog = defineInventoryCatalog({ itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId } });
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createTestInventory(storage, catalog, clockAt(time1));
+  const scopes = ["row-left", "row-right"];
+  /** Each independent admission needs all 257 distinct lot rows inside its own direct placement scope. */
+  const lines = scopes.flatMap((placementNodeId) => Array.from({ length: 257 }, (_, index) => ({
+    to: { itemId: item.itemId, placementNodeId, lotId: `${placementNodeId}-${index}` }, amount: stockAmount("1", "piece"),
+  })));
+  await inventory.stock.receiveMany({ operationId: "report-rows-receive", occurredAtEpochMs: time0, lines });
+  for (const reservationId of scopes) {
+    expect(await inventory.read.positions({ itemId: item.itemId, placementNodeIds: [reservationId] })).toHaveLength(257);
+    await inventory.reservations.reserve({
+      operationId: `reserve-${reservationId}`, reservationId, itemRevisionId: item.revisionId,
+      selector: { itemId: item.itemId, placementNodeIds: [reservationId] },
+      requested: parseQuantity("257", "piece"), createdAtEpochMs: time1,
+    });
+  }
+  const head = storage.readSegmentedStockHead();
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Partitioned row reporting requested the complete world."));
+  try {
+    expect(await inventory.read.reservationFeasibility(time1)).toEqual({
+      atEpochMs: time1, status: InventoryReservationFeasibilityStatus.Feasible,
+      groups: [{ itemId: item.itemId, axisId: "pieces", reservationIds: scopes,
+        requested: parseQuantity("514", "piece"), fulfillable: parseQuantity("514", "piece"), shortage: parseQuantity("0", "piece") }],
+    });
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+    expect(world).not.toHaveBeenCalled();
+  } finally {
+    world.mockRestore();
+  }
+});

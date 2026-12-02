@@ -1420,3 +1420,102 @@ describe("migration operation namespace", () => {
     begin.mockRestore();
   });
 });
+
+
+/** Retry identity remains complete after the large durable plan is compacted. */
+describe("reviewed catalogue identity across migration retries", () => {
+  it.each([false, true])("rejects changed catalogue and reviewed result before resuming (applying=%s)", async (applying) => {
+    const catalog = createTabletCatalog();
+    const alternate = defineInventoryCatalog({
+      itemRevisions: catalog.itemRevisions, packagingRevisions: catalog.packagingRevisions,
+      activeItemRevisionIds: { "item-a": "item-a-v1" },
+    });
+    /** A supported failpoint leaves the real first batch ready for planner-free repair. */
+    let stop = applying;
+    const storage = createInMemoryInventoryDurableStorage({
+      failpoint: ({ stage, timing }) => {
+        if (stop && stage === InventoryStorageWriteStage.MigrationPublishWorld && timing === "before") {
+          stop = false;
+          throw new Error("Pause reviewed catalogue migration.");
+        }
+      },
+    });
+    const plan = defineInventoryMigration({ catalog, declaration: {
+      migrationId: "reviewed-catalogue-retry", sourceSystem: "reviewed-source", cutoverAtEpochMs: time0,
+      openingStock: [{ openingId: "opening", position: { itemId: "item-a", placementNodeId: "store" },
+        itemRevisionId: "item-a-v2", amount: stockAmount("2", "piece"),
+        source: { sourceType: "stock", sourceId: "opening" } }],
+    } });
+    const targetWorld = await storage.readWorld();
+    const dryRun = dryRunInventoryMigration({ catalog, plan, targetWorld });
+    const alternateDryRun = dryRunInventoryMigration({ catalog: alternate, plan, targetWorld });
+    const first = applyInventoryMigrationPlan({ catalog, storage, plan, dryRun, clock: clockAt(time1) });
+    if (applying) await expect(first).rejects.toThrow("Pause reviewed catalogue migration");
+    else await first;
+    const manifest = await storage.readMigrationManifest(plan.migrationId);
+    const world = await storage.readWorld();
+    await expect(applyInventoryMigrationPlan({ catalog: alternate, storage, plan, dryRun, clock: clockAt(time2) }))
+      .rejects.toThrow("catalogue differs from the reviewed dry-run");
+    expect(await storage.readMigrationManifest(plan.migrationId)).toEqual(manifest);
+    expect(await storage.readWorld()).toEqual(world);
+    await expect(applyInventoryMigrationPlan({ catalog: alternate, storage, plan, dryRun: alternateDryRun, clock: clockAt(time2) }))
+      .rejects.toThrow("changed reviewed catalogue");
+    expect(await storage.readMigrationManifest(plan.migrationId)).toEqual(manifest);
+    expect(await storage.readWorld()).toEqual(world);
+    const completed = await applyInventoryMigrationPlan({ catalog, storage, plan, dryRun, clock: clockAt(time3) });
+    expect(completed.catalog).toEqual(dryRun.resultWorld.catalog);
+    expect(completed.catalogCommitment).toBe(dryRun.resultWorld.catalogCommitment);
+    expect(await applyInventoryMigrationPlan({ catalog, storage, plan, dryRun, clock: clockAt(time3) })).toEqual(completed);
+    expect((await storage.readMigrationManifest(plan.migrationId))?.plan).toBeUndefined();
+  });
+
+  it("rejects the losing valid catalogue at the shared concurrent begin owner", async () => {
+    const catalog = createTabletCatalog();
+    const alternate = defineInventoryCatalog({
+      itemRevisions: catalog.itemRevisions, packagingRevisions: catalog.packagingRevisions,
+      activeItemRevisionIds: { "item-a": "item-a-v1" },
+    });
+    const storage = createInMemoryInventoryDurableStorage();
+    const targetWorld = await storage.readWorld();
+    const plan = defineInventoryMigration({ catalog, declaration: {
+      migrationId: "concurrent-reviewed-catalogue", sourceSystem: "reviewed-source", cutoverAtEpochMs: time0,
+      openingStock: [{ openingId: "opening", position: { itemId: "item-a", placementNodeId: "store" },
+        itemRevisionId: "item-a-v2", amount: stockAmount("2", "piece"),
+        source: { sourceType: "stock", sourceId: "opening" } }],
+    } });
+    const dryRun = dryRunInventoryMigration({ catalog, plan, targetWorld });
+    const alternateDryRun = dryRunInventoryMigration({ catalog: alternate, plan, targetWorld });
+    /** Both public attempts capture the same base before either freezes the manifest. */
+    let releaseBoth = (): void => {};
+    const bothReached = new Promise<void>((resolve) => { releaseBoth = resolve; });
+    /** The original reviewed catalogue deterministically wins the real adapter begin lock. */
+    let releaseWinner = (): void => {};
+    const winnerFrozen = new Promise<void>((resolve) => { releaseWinner = resolve; });
+    let reached = 0;
+    const original = storage.beginMigrationManifest.bind(storage);
+    const begin = vi.spyOn(storage, "beginMigrationManifest").mockImplementation(async (input) => {
+      reached += 1;
+      if (reached === 2) releaseBoth();
+      await bothReached;
+      if (input.plan.catalogRoot === dryRun.resultWorld.catalog.digest) {
+        try { return await original(input); } finally { releaseWinner(); }
+      }
+      await winnerFrozen;
+      return original(input);
+    });
+    try {
+      const [winner, loser] = await Promise.allSettled([
+        applyInventoryMigrationPlan({ catalog, storage, plan, dryRun, clock: clockAt(time1) }),
+        applyInventoryMigrationPlan({ catalog: alternate, storage, plan, dryRun: alternateDryRun, clock: clockAt(time1) }),
+      ]);
+      expect(winner.status).toBe("fulfilled");
+      expect(loser.status).toBe("rejected");
+      if (loser.status !== "rejected") throw new Error("Changed reviewed catalogue won the same migration identity.");
+      expect(String(loser.reason)).toContain("changed reviewed catalogue");
+      expect((await storage.readWorld()).catalog).toEqual(dryRun.resultWorld.catalog);
+      expect((await storage.readMigrationManifest(plan.migrationId))?.state).toBe(InventoryMigrationManifestState.Completed);
+    } finally {
+      releaseBoth(); releaseWinner(); begin.mockRestore();
+    }
+  });
+});

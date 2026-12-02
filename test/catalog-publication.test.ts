@@ -816,7 +816,7 @@ it.each(["catalogue", "stock"] as const)("rebases a canonical catalogue append a
   if (competitor === "catalogue") {
     expect((await inventory.catalog.activeItem("append-second")).revisionId).toBe("append-second-v1");
   } else {
-    expect((await inventory.read.positions({ itemId: "item-a" }))[0]?.measurements.primary.quantity.amountMinor).toBe(3);
+    expect((await inventory.read.positions({ itemId: "item-a" }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("3", "piece"));
   }
   const beforeReplay = await storage.readWorld();
   expect((await storage.readOperation(command.operationId))?.receipt).toEqual(published.receipt);

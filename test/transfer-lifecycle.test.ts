@@ -208,6 +208,84 @@ describe("first-class physical transfer lifecycle", () => {
     expect(await inventory.read.world()).toEqual(beforeRejected);
   });
 
+  it.each([false, true])("keeps embodied contents in their original claim scope while preparing a carrier (canonical=%s)", async (canonical) => {
+    const carrier = defineScalarInventoryItem({ itemId: "carrier", revisionId: "carrier-v1", unit: "piece" });
+    const contents = defineScalarInventoryItem({ itemId: "contents", revisionId: "contents-v1", unit: "piece" });
+    const catalog = defineInventoryCatalog({
+      itemRevisions: [carrier, contents],
+      activeItemRevisionIds: { carrier: carrier.revisionId, contents: contents.revisionId },
+    });
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({
+      catalog, storage: canonical ? canonicalForwardingStorage(storage) : storage,
+      clock: clockAt(time3), deficitPolicy: InventoryDeficitPolicy.Record,
+    });
+    const carrierPosition = { itemId: "carrier", placementNodeId: "origin", serialId: "CART" };
+    await inventory.stock.receive({ operationId: "carrier-stock", occurredAtEpochMs: time0,
+      to: carrierPosition, amount: stockAmount("1", "piece") });
+    await inventory.placement.define({
+      operationId: "carrier-node", occurredAtEpochMs: time0 + 1, nodeId: "cart",
+      placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "carrier", serialId: "CART" } },
+    });
+    await inventory.placement.define({
+      operationId: "inner-node", occurredAtEpochMs: time0 + 2, nodeId: "inner",
+      placementNode: { acceptsPlacement: true },
+    });
+    await inventory.placement.move({ operationId: "nest-inner", occurredAtEpochMs: time0 + 3,
+      nodeId: "inner", into: "cart" });
+    await inventory.stock.receiveMany({ operationId: "contents-stock", occurredAtEpochMs: time0 + 4,
+      lines: [
+        { to: { itemId: "contents", placementNodeId: "inner" }, amount: stockAmount("1", "piece") },
+        { to: { itemId: "contents", placementNodeId: "unrelated" }, amount: stockAmount("1", "piece") },
+      ],
+    });
+    await inventory.reservations.reserve({
+      operationId: "contents-claim", reservationId: "inside", itemRevisionId: contents.revisionId,
+      selector: { itemId: "contents", withinPlacementNodeIds: ["origin"] },
+      requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+    });
+    await inventory.reservations.reserve({
+      operationId: "unrelated-claim", reservationId: "unrelated", itemRevisionId: contents.revisionId,
+      selector: { itemId: "contents", placementNodeIds: ["unrelated"] },
+      requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+    });
+    await inventory.stock.issue({ operationId: "unrelated-shortage", occurredAtEpochMs: time2,
+      from: { itemId: "contents", placementNodeId: "unrelated" }, amount: stockAmount("1", "piece") });
+    /** The unrelated claim is already short; the nested contents still fulfill their own claim. */
+    const before = await inventory.read.reservationFeasibility();
+    expect(before.groups.find((group) => group.reservationIds.includes("inside"))?.shortage)
+      .toEqual(parseQuantity("1", "piece"));
+    const contentsBefore = await inventory.read.positions({ itemId: "contents" });
+    const ancestryBefore = await inventory.read.placementAncestry("inner");
+    expect(ancestryBefore).toEqual(["inner", "cart", "origin"]);
+    const world = canonical ? undefined : vi.spyOn(storage, "readWorld")
+      .mockRejectedValue(new Error("Native carrier Prepare requested the whole world."));
+    try {
+      const prepared = await inventory.transfers.prepare({
+        operationId: "prepare-carrier", occurredAtEpochMs: time2, transferId: "carrier-transfer",
+        transitPlacementNodeId: "transit", destinationPlacementNodeId: "destination",
+        lines: [{ lineId: "carrier", from: carrierPosition, amount: stockAmount("1", "piece") }],
+      });
+      expect(prepared.transfer.status).toBe(InventoryTransferStatus.Prepared);
+      expect(prepared.transfer.lines[0]?.sourcePosition).toMatchObject(carrierPosition);
+      expect(prepared.event.stockEffects.map(({ position }) => position.placementNodeId))
+        .toEqual(["origin", "origin"]);
+      if (world !== undefined) expect(world).not.toHaveBeenCalled();
+    } finally { world?.mockRestore(); }
+    expect(await inventory.read.placementAncestry("inner")).toEqual(ancestryBefore);
+    expect(await inventory.read.positions({ itemId: "contents" })).toEqual(contentsBefore);
+    expect(await inventory.read.reservationFeasibility()).toEqual(before);
+    /** Dispatch is the actual physical move; ordinary recording retains the newly short claim. */
+    await inventory.transfers.dispatch({ operationId: "dispatch-carrier", occurredAtEpochMs: time3,
+      transferId: "carrier-transfer" });
+    expect(await inventory.read.placementAncestry("inner")).toEqual(["inner", "cart", "transit"]);
+    const after = await inventory.read.reservationFeasibility();
+    expect(after.groups.find((group) => group.reservationIds.includes("inside"))).toMatchObject({
+      reservationIds: ["inside", "unrelated"],
+      fulfillable: parseQuantity("0", "piece"), shortage: parseQuantity("2", "piece"),
+    });
+  });
+
   it("never manufactures prepared stock through Record-mode deficits", async () => {
     const inventory = createInventoryOnce({
       catalog: createTabletCatalog(),

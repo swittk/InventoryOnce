@@ -1864,7 +1864,7 @@ function positionHasUnfixedIndependentMeasuredContents(
   return hasUnfixedIndependentMeasuredContents(position, item, packaging);
 }
 
-/** Build one exact member selector from common orthogonal dimensions. */
+/** Apply the common scope to one immutable member revision, rather than every revision of its stable item. */
 export function inventoryFungibilityMemberSelector(
   item: InventoryItemDefinitionRevision,
   scope: InventoryFungibilityScope

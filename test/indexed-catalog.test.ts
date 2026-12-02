@@ -492,19 +492,37 @@ it.each(["grouped", "standalone"])("shares catalogue extension retry identity ac
     operationId: "cross-interface-extension",
     /** Authored declaration time, independent of the retry time. */
     occurredAtEpochMs: time0,
+    /** Actor attribution must survive both public entry points. */
+    actorId: "catalogue-author",
+    /** Original source party remains part of the retained command intent. */
+    sourcePartyId: "catalogue-source",
+    /** Original destination party remains part of the retained command intent. */
+    destinationPartyId: "catalogue-destination",
+    /** External document attribution is shared by grouped and standalone calls. */
+    sourceReference: "catalogue:cross-interface",
+    /** The authored approval reason is identical through either entry point. */
+    reason: "Approve the same retained catalogue.",
+    /** Application audit facts remain part of the shared command header. */
+    metadata: { approvalId: "cross-interface-approval" },
     /** One retained definition and its explicit active pointer. */
     extension: itemExtension("cross-interface"),
   };
   const first = firstInterface === "grouped"
     ? await inventory.catalog.extend(command)
     : await publishInventoryCatalogExtension({ storage, ...command });
+  const { extension, ...header } = command;
+  expect(first.event).toMatchObject(header);
   const head = storage.readSegmentedStockHead();
+  const retained = await storage.readOperation(command.operationId);
   const retry = firstInterface === "grouped"
     ? await publishInventoryCatalogExtension({ storage, ...command })
     : await inventory.catalog.extend(command);
   expect(retry).toEqual({ ...first, replayed: true });
-  await expect(inventory.catalog.extend({ ...command, actorId: "different-actor" })).rejects.toThrow("changed intent");
+  const changedActor = { ...command, actorId: "different-actor" };
+  await expect(inventory.catalog.extend(changedActor)).rejects.toThrow("changed intent");
+  await expect(publishInventoryCatalogExtension({ storage, ...changedActor })).rejects.toThrow("changed intent");
   expect(storage.readSegmentedStockHead()).toEqual(head);
+  expect(await storage.readOperation(command.operationId)).toEqual(retained);
   expect(world).not.toHaveBeenCalled();
 });
 

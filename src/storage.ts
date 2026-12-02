@@ -416,6 +416,10 @@ export interface InventoryMigrationManifest {
   readonly migrationId: string;
   /** Fingerprint of the full normalized ordered migration plan. */
   readonly planDigest: string;
+  /** Reviewed complete catalogue content digest, retained after the repair plan is compacted. */
+  readonly catalogRoot: string;
+  /** Reviewed versioned catalogue publication commitment, including an existing incremental chain. */
+  readonly catalogCommitment: string;
   /** Target world revision reviewed and fenced before the first migration event. */
   readonly baseRevision: number;
   /** Exact target world content root reviewed before the first migration event. */
@@ -1087,6 +1091,7 @@ export class InMemoryInventoryDurableStorage
       inventorySparseRecordValue(this.world.projection.lotIdentitiesByItemId, itemId) ?? []);
     for (const identity of itemId === undefined ? this.pendingLots.keys() : this.pendingLotIdentitiesByItem.get(itemId) ?? []) identities.add(identity);
     const result: InventoryProjectedLotDefinition[] = [];
+    // Each indexed identity has a pending or published lot row; pending rows take precedence over their published masters.
     for (const identity of identities) result.push(this.pendingLots.get(identity) ?? this.world.projection.lots[identity]!);
     result.sort(
       /** Preserve stable item/lot metadata order. */
@@ -1755,6 +1760,8 @@ export class InMemoryInventoryDurableStorage
     const manifest: InventoryMigrationManifest = {
       migrationId: input.migrationId,
       planDigest: input.planDigest,
+      catalogRoot: input.plan.catalogRoot,
+      catalogCommitment: input.plan.catalogCommitment,
       baseRevision: input.baseRevision,
       baseWorldRoot: input.baseWorldRoot,
       operationIds: [...input.operationIds],
@@ -3668,7 +3675,7 @@ function assertPublishedInventoryMigrationTarget(
   }
 }
 
-/** Reject reuse of one migration identity with a changed digest or ordered operation list. */
+/** Enforce the frozen plan, reviewed catalogue and predecessor on every repeated migration begin. */
 function assertSameInventoryMigrationManifest(
   existing: InventoryMigrationManifest,
   input: BeginInventoryMigrationManifestInput
@@ -3680,6 +3687,10 @@ function assertSameInventoryMigrationManifest(
   }
   if (existing.state === InventoryMigrationManifestState.Aborted) {
     throw new Error("Aborted inventory migration identity cannot be reused.");
+  }
+  if (existing.catalogRoot !== input.plan.catalogRoot ||
+      existing.catalogCommitment !== input.plan.catalogCommitment) {
+    throw new Error("Inventory migrationId was retried with a changed reviewed catalogue.");
   }
   if (
     existing.baseRevision !== input.baseRevision ||

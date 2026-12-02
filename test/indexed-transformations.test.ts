@@ -165,15 +165,41 @@ describe("indexed ordinary transformations", () => {
           },
         }],
       };
-      /** Retain the actual public event and receipt rather than relying on optional stored rows. */
-      const first = await inventory.stock.transform(command);
-      /** An exact retry must leave the complete publication fence unchanged. */
-      const beforeReplay = backing.readSegmentedStockHead();
-      const replayed = await inventory.stock.transform(command);
-      expect(replayed.replayed).toBe(true);
-      expect(replayed.receipt).toEqual(first.receipt);
-      expect(replayed.event).toEqual(first.event);
-      expect(backing.readSegmentedStockHead()).toEqual(beforeReplay);
+      /** Setup receipts cannot satisfy these first-transformation publication checks. */
+      const nativePublication = vi.spyOn(backing, "commitSegmentedStockEvent");
+      const canonicalBegin = vi.spyOn(backing, "begin");
+      try {
+        /** Retain the actual public event and receipt rather than relying on optional stored rows. */
+        const first = await inventory.stock.transform(command);
+        if (backing === native) {
+          expect(nativePublication).toHaveBeenCalledTimes(1);
+          expect(await nativePublication.mock.results[0]?.value).toEqual({
+            /** The native publication reports the revision used by the public receipt. */
+            worldRevision: first.receipt.worldRevision,
+            /** The original durable time is shared by the public receipt. */
+            recordedAtEpochMs: first.receipt.recordedAtEpochMs,
+            /** The native result retains the exact first public event. */
+            event: first.event,
+            /** This call publishes the original conversion before the explicit retry below. */
+            replayed: false,
+          });
+          expect(canonicalBegin).not.toHaveBeenCalled();
+        } else {
+          expect(nativePublication).not.toHaveBeenCalled();
+          expect(canonicalBegin).toHaveBeenCalledTimes(1);
+          expect(canonicalBegin.mock.calls[0]?.[0].operationId).toBe(command.operationId);
+        }
+        /** An exact retry must leave the complete publication fence unchanged. */
+        const beforeReplay = backing.readSegmentedStockHead();
+        const replayed = await inventory.stock.transform(command);
+        expect(replayed.replayed).toBe(true);
+        expect(replayed.receipt).toEqual(first.receipt);
+        expect(replayed.event).toEqual(first.event);
+        expect(backing.readSegmentedStockHead()).toEqual(beforeReplay);
+      } finally {
+        nativePublication.mockRestore();
+        canonicalBegin.mockRestore();
+      }
     }
     expect(await native.readWorld()).toEqual(await canonical.readWorld());
     expect((await native.readOperation("convert"))?.receipt).toEqual((await canonical.readOperation("convert"))?.receipt);
@@ -216,8 +242,8 @@ describe("indexed ordinary transformations", () => {
       transformationRevisionId: definition.revisionId,
       /** Deliberately overlap both independent input selections. */
       selectorsByInputLine: {
-        "first-six": { itemId: item.itemId, placementNodeIds: ["shared-store"] },
-        "second-six": { itemId: item.itemId, placementNodeIds: ["shared-store"] },
+        "first-six": { itemId: item.itemId, placementNodeIds: ["empty-store", "shared-store"] },
+        "second-six": { itemId: item.itemId, placementNodeIds: ["shared-store", "empty-store", "shared-store"] },
       },
     };
     /** An empty second selection remains insufficient even though the first line has ten pieces. */
@@ -229,6 +255,10 @@ describe("indexed ordinary transformations", () => {
     const expected = await canonical.transformations.plan(request);
     const expectedUnavailable = await canonical.transformations.plan(unavailableRequest);
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Native transformation preview requested the whole world."));
+    /** Count actual backend queries over the same accepted physical reader. */
+    const positionSegment = await storage.readPositionSegment();
+    const queryPositions = vi.fn(positionSegment.queryPositions.bind(positionSegment));
+    const positionReads = vi.spyOn(storage, "readPositionSegment").mockReturnValue({ ...positionSegment, queryPositions });
     try {
       const planned = await native.transformations.plan(request);
       expect(planned).toEqual(expected);
@@ -242,7 +272,12 @@ describe("indexed ordinary transformations", () => {
         expect(input.positions).toEqual(beforeRows);
       }
       expect(planned.outputs).toEqual(definition.outputs);
+      /** Equivalent normalized selectors acquire their shared rows once. */
+      const sharedSelectorQueries = queryPositions.mock.calls.length;
+      queryPositions.mockClear();
       const unavailable = await native.transformations.plan(unavailableRequest);
+      /** A genuinely distinct empty selection still receives its own backend query. */
+      const distinctSelectorQueries = queryPositions.mock.calls.length;
       expect(unavailable).toEqual(expectedUnavailable);
       expect(unavailable.applicable).toBe(false);
       expect(unavailable.inputs[0]?.sufficient).toBe(true);
@@ -254,7 +289,10 @@ describe("indexed ordinary transformations", () => {
       expect(nativePublication).not.toHaveBeenCalled();
       expect(canonicalBegin).not.toHaveBeenCalled();
       expect(world).not.toHaveBeenCalled();
+      expect(sharedSelectorQueries).toBe(1);
+      expect(distinctSelectorQueries).toBe(2);
     } finally {
+      positionReads.mockRestore();
       world.mockRestore(); nativePublication.mockRestore(); canonicalBegin.mockRestore();
     }
   });

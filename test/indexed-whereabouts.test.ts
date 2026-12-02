@@ -133,6 +133,45 @@ describe("indexed item whereabouts reads", () => {
     expect(derive.mock.calls.filter(([event]) => event.operationId === "resolve-wide")).toHaveLength(1);
   });
 
+  it("retains physically unchanged placement corrections in exact, item and last-placement whereabouts history", async () => {
+    const { storage, inventory, cold, currentA } = await whereaboutsFixture();
+    const placed = await inventory.stock.place({
+      operationId: "neutral-placement", occurredAtEpochMs: time2,
+      from: currentA, into: "shelf", amount: stockAmount("1", "piece"),
+    });
+    const corrected = await inventory.stock.correct({
+      operationId: "neutral-placement-correction", occurredAtEpochMs: time3,
+      correctsEventId: placed.event.eventId, reason: "Confirm the same physical placement.",
+      replaceWith: (plans) => plans.place({
+        occurredAtEpochMs: time2, from: currentA, into: "shelf", amount: stockAmount("1", "piece"),
+      }),
+    });
+    expect(corrected.event.stockEffects).toEqual([]);
+    expect(corrected.event.historicalImpact?.whereaboutsIds ?? []).toEqual([]);
+    const whereaboutsId = currentA.whereaboutsId;
+    if (whereaboutsId === undefined) throw new Error("Expected the retained current cohort.");
+    const snapshot = await inventory.read.snapshot();
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Neutral correction history requested the whole world."));
+    try {
+      for (const resourceKey of ["whereabouts-item:item-a", "whereabouts-last-placement:shelf", "dep:whereabouts:" + whereaboutsId]) {
+        const page = await storage.queryInventoryEventsByResourceKeys({ resourceKeys: [resourceKey] });
+        expect(page.events.map((event) => event.eventId)).toContain(corrected.event.eventId);
+      }
+      for (const input of [{ itemIds: ["item-a"] }, { whereaboutsIds: [whereaboutsId] }]) {
+        const actual = await cold.read.whereaboutsHistory(input);
+        expect(actual).toEqual(snapshot.whereaboutsHistory(input));
+        expect(actual.find((cohort) => cohort.whereaboutsId === whereaboutsId)?.history.map(({ event }) => event.eventId))
+          .toContain(corrected.event.eventId);
+      }
+      const lastPlacement = { lastPlacementNodeIds: ["shelf"] };
+      const actual = await cold.read.whereabouts(lastPlacement);
+      expect(actual).toEqual(snapshot.whereabouts(lastPlacement));
+      expect(actual.find((cohort) => cohort.whereaboutsId === whereaboutsId)?.history.map(({ event }) => event.eventId))
+        .toContain(corrected.event.eventId);
+      expect(world).not.toHaveBeenCalled();
+    } finally { world.mockRestore(); }
+  });
+
   it("reads current item/state/time cohorts without catalogue, claim, whole-world or all-item history reads", async () => {
     const { storage, inventory, cold, currentA } = await whereaboutsFixture();
     const input = {
@@ -289,26 +328,29 @@ describe("indexed item whereabouts reads", () => {
   });
 
   it("restarts item cohort discovery when publication crosses the current-position read", async () => {
-    const { storage, inventory, cold, currentA } = await whereaboutsFixture();
+    const { storage, inventory, cold } = await whereaboutsFixture();
     const reader = storage.readPositionSegment();
     const capability: InventorySegmentedPositionStorageCapability = storage;
-    /** Publish one recovery after the first position query that discovers item cohorts. */
+    /** Publish a new detached cohort after the first item-cohort discovery query. */
     let injected = false;
+    /** New cohort identity must be discovered again after the first captured read loses its fence. */
+    let addedWhereaboutsId: string | undefined;
     /** Count cohort discovery queries across discarded and accepted capture attempts. */
     let discoveries = 0;
     vi.spyOn(capability, "readPositionSegment").mockReturnValue({
       ...reader,
-      /** Return the selected rows from before a real recovery publication. */
+      /** Return the selected rows from before a real new-cohort publication. */
       queryPositions: async (selector) => {
         const rows = await reader.queryPositions(selector);
         if (selector.itemId === "item-a" && selector.whereaboutsIds === undefined) {
           discoveries += 1;
           if (!injected) {
             injected = true;
-            await inventory.stock.place({
-              operationId: "concurrent-place", occurredAtEpochMs: time3,
-              from: currentA, into: "shelf", amount: stockAmount("1", "piece"),
+            const detached = await inventory.stock.detach({
+              operationId: "concurrent-detach", occurredAtEpochMs: time3,
+              from: { itemId: "item-a", placementNodeId: "shelf" }, amount: stockAmount("1", "piece"),
             });
+            addedWhereaboutsId = whereaboutsPosition(detached.event).whereaboutsId;
           }
         }
         return rows;
@@ -318,7 +360,10 @@ describe("indexed item whereabouts reads", () => {
     const input = { itemIds: ["item-a"] };
     const actual = await cold.read.whereabouts(input);
     expect(discoveries).toBe(2);
-    expect(actual[0]?.history.some(({ event }) => event.operationId === "concurrent-place")).toBe(true);
+    if (addedWhereaboutsId === undefined) throw new Error("The interleave did not create its new cohort.");
+    expect(actual.map((cohort) => cohort.whereaboutsId)).toContain(addedWhereaboutsId);
+    expect(actual.find((cohort) => cohort.whereaboutsId === addedWhereaboutsId)?.history
+      .some(({ event }) => event.operationId === "concurrent-detach")).toBe(true);
     expect(world).not.toHaveBeenCalled();
     world.mockRestore();
     expect(actual).toEqual((await inventory.read.snapshot()).whereabouts(input));

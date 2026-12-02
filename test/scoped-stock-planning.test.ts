@@ -7099,13 +7099,13 @@ describe("captured reservation authority after a public clock rollback", /** Com
     ] });
     await seed.reservations.reserve({ operationId: "clock-peer", reservationId: "peer", itemRevisionId: "item-a-v2",
       selector: inventoryStockSelector("item-a", { itemRevisionIds: ["item-a-v2"], placementNodeIds: ["A", "B"] }),
-      requested: parseQuantity("2", "piece"), createdAtEpochMs: time1 });
+      requested: parseQuantity("1", "piece"), createdAtEpochMs: time1 });
     await seed.reservations.allocate({ operationId: "clock-peer-a", reservationId: "peer", occurredAtEpochMs: time1,
-      allocations: [{ position: a, quantity: parseQuantity("2", "piece") }] });
+      allocations: [{ position: a, quantity: parseQuantity("1", "piece") }] });
     await seed.reservations.reserve({ operationId: "clock-target", reservationId: "target", itemRevisionId: "item-a-v2",
       selector: selected, requested: parseQuantity("8", "piece"), createdAtEpochMs: time1 });
     await seed.reservations.allocate({ operationId: "clock-peer-b", reservationId: "peer", occurredAtEpochMs: time2,
-      allocations: [{ position: b, quantity: parseQuantity("2", "piece") }] });
+      allocations: [{ position: b, quantity: parseQuantity("1", "piece") }] });
     await seed.reservations.release({ operationId: "clock-peer-release", reservationId: "peer", occurredAtEpochMs: time4 });
     await seed.reservations.reserve({ operationId: "clock-replacement", reservationId: "replacement", itemRevisionId: "item-a-v2",
       selector: selected, requested: parseQuantity("2", "piece"), createdAtEpochMs: time3 });
@@ -7117,8 +7117,9 @@ describe("captured reservation authority after a public clock rollback", /** Com
     const publication = await oracle.read.reservationFeasibility(time3);
     expect(occurrence.groups).toHaveLength(1);
     expect(publication.groups).toHaveLength(1);
-    expect(occurrence.groups[0]?.requested).toEqual(parseQuantity("10", "piece"));
-    expect(publication.groups[0]?.requested).toEqual(parseQuantity("12", "piece"));
+    expect(occurrence.groups[0]?.requested).toEqual(parseQuantity("9", "piece"));
+    expect(occurrence.groups[0]?.shortage).toEqual(parseQuantity("0", "piece"));
+    expect(publication.groups[0]?.requested).toEqual(parseQuantity("11", "piece"));
     expect(publication.groups[0]?.shortage).toEqual(parseQuantity(shortage ? "1" : "0", "piece"));
     const reopened = createTestInventory(storage, undefined, clockAt(time3));
     const before = await backing.readSegmentedStockHead();

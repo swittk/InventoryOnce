@@ -3142,7 +3142,9 @@ export function normalizeInventoryCatalogAdmission({
     /** Only nested dependencies reachable from a new collection need normalization. */
     const collectionsById = inventoryCatalogRevisionsById([...context.collectionRevisions, ...rawCollections]);
     const collectionDependencies: InventoryCollectionDefinitionRevision[] = [];
+    /** Definitions whose nested dependencies still need gathering before shared normalization. */
     const pending = [...rawCollections];
+    /** Expand each revision once here; the shared normalizer remains responsible for detecting cycles. */
     const visited = new Set<string>();
     while (pending.length > 0) {
       const collection = pending.pop();

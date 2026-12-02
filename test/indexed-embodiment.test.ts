@@ -9,6 +9,7 @@ import {
   defineScalarInventoryItem,
   extendInventoryCatalog,
   parseQuantity,
+  scalarInventoryMeasurements,
   stockAmount,
 } from "../src/index.js";
 import { inventorySerialIdentity, inventoryEventIntentFingerprint, createInventoryPlacementNodeMetadataEvent, createInventoryTransferPrepareEvent, createInventoryTransferDispatchEvent, createInventoryTransferReceiveEvent, createInventoryTransferReleaseEvent } from "../src/kernel.js";
@@ -637,6 +638,8 @@ describe("native metadata and lifecycle publication", () => {
       to: loosePosition("source"), amount: stockAmount("10", "piece"),
     });
     const trap = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Transfer lifecycle requested a whole world."));
+    /** Preserve the indexed receipt line before materialization can rebuild lifecycle state. */
+    let partialTransfer: ReturnType<typeof storage.readSegmentedTransfer>;
     try {
       for (const transferId of ["receive", "release"]) {
         const preparedEvent = createInventoryTransferPrepareEvent({
@@ -679,7 +682,14 @@ describe("native metadata and lifecycle publication", () => {
         lines: [{ lineId: "line", amount: stockAmount("1", "piece") }],
       });
       await storage.commitSegmentedStockEvent(await nativeEventInput(storage, receive));
-      expect(storage.readSegmentedTransfer("receive")?.status).toBe(InventoryTransferStatus.PartiallyReceived);
+      partialTransfer = storage.readSegmentedTransfer("receive");
+      expect(partialTransfer?.status).toBe(InventoryTransferStatus.PartiallyReceived);
+      expect(partialTransfer?.lines).toEqual([{
+        lineId: "line",
+        sourcePosition: { ...loosePosition("source"), itemRevisionId: "item-a-v2" },
+        preparedMeasurements: scalarInventoryMeasurements("pieces", parseQuantity("4", "piece")),
+        receivedMeasurements: scalarInventoryMeasurements("pieces", parseQuantity("1", "piece")),
+      }]);
       const rows = await inventory.read.positions({ itemId: "item-a" });
       /** The competing receipt remains; release and dispatch consume their source-tagged partitions to zero. */
       expect(rows).toHaveLength(4);
@@ -696,6 +706,7 @@ describe("native metadata and lifecycle publication", () => {
     } finally { trap.mockRestore(); }
     const world = await storage.readWorld();
     expect(world.projection.transfers.receive?.status).toBe(InventoryTransferStatus.PartiallyReceived);
+    expect(world.projection.transfers.receive?.lines).toEqual(partialTransfer?.lines);
     expect(world.projection.transfers.release?.status).toBe(InventoryTransferStatus.Released);
   });
 });

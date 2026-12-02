@@ -139,8 +139,8 @@ export async function planInventorySegmentedEmbodiment({
     includeNode(change.nodeId);
     includeNode(change.toParentNodeId);
   }
-  for (let offset = 0; offset < nodeIds.length; offset += 1) {
-    const nodeId = nodeIds[offset]!;
+  // Array iteration also visits nodes that includeSerial appends while resolving this frontier.
+  for (const nodeId of nodeIds) {
     const projected = await reader.node(nodeId);
     previousNodes.set(nodeId, projected);
     roots.set(nodeId, await reader.rootEventId(nodeId));

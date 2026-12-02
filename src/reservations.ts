@@ -405,6 +405,8 @@ interface InventoryReservationCompetitionSeedsInput extends AssertInventoryReser
   readonly previousReservation?: InventoryReservation;
   /** Exact pre-event resources affected by physical preparation. */
   readonly positions?: readonly InventoryStockPositionKey[];
+  /** Global diagnostics retain every active component and its exact signed backing once. */
+  readonly allActiveClaims?: boolean;
 }
 
 /** One disjoint claim component, joined only by actual eligible stock or negative backing pools. */
@@ -415,6 +417,8 @@ interface ReservationCompetitionComponent {
   size: number;
   /** Active claim counts under the existing exact competing-axis group identity. */
   readonly groups: Map<string, number>;
+  /** Eligible positive rows and complete genuine debt pools retained only for global partitioning. */
+  readonly positionIds: Set<string>;
   /** Whether a changed claim or pre-event physical resource reaches this component. */
   seeded: boolean;
 }
@@ -433,8 +437,22 @@ interface ReservationCompetitionScope {
   readonly component: ReservationCompetitionComponent;
 }
 
-/** Follow shared capacity once per physical row, joining only the component reached by the admission seeds. */
-function reservationCompetitionBookFromSeeds(input: InventoryReservationCompetitionSeedsInput): InventoryReservationBook {
+/** One genuine negative pool whose complete signed backing belongs to a diagnostic component. */
+interface ReservationCompetitionDebtPool {
+  /** Claim component reached by this pool before final graph compression. */
+  readonly component: ReservationCompetitionComponent;
+  /** Exact retained item revision that owns this signed pool. */
+  readonly revisionId: string;
+  /** Direct placement whose complete backing must survive component selection. */
+  readonly placementNodeId: string;
+}
+
+/** Follow shared capacity once per physical row for admission seeds or a complete diagnostic. */
+function reservationCompetitionComponents(
+  input: InventoryReservationCompetitionSeedsInput,
+  /** A diagnostic already captured these active historical rows at the requested cut. */
+  capturedClaims?: readonly InventoryReservation[],
+): ReadonlyMap<string, ReservationCompetitionComponent> {
   const projection = inventoryReservationStockContext(input.projection);
   const changed = input.reservationId === undefined ? undefined : inventorySparseRecordValue(input.book.reservations, input.reservationId);
   /** Only retained revisions touched by this admission can connect its claim graph. */
@@ -444,8 +462,10 @@ function reservationCompetitionBookFromSeeds(input: InventoryReservationCompetit
   for (const position of input.positions ?? []) revisionIds.add(position.itemRevisionId);
   /** Current authority rows supply distinct claim identities and the final selected book. */
   const claims = new Map<string, InventoryReservation>();
-  for (const claim of inventoryReservationsAt(input.book, input.atEpochMs)) {
-    if (inventoryReservationIsActiveAt(claim, input.atEpochMs) && revisionIds.has(claim.itemRevisionId)) claims.set(claim.reservationId, claim);
+  for (const claim of capturedClaims ?? inventoryReservationsAt(input.book, input.atEpochMs)) {
+    if (!inventoryReservationIsActiveAt(claim, input.atEpochMs)) continue;
+    if (input.allActiveClaims) revisionIds.add(claim.itemRevisionId);
+    if (revisionIds.has(claim.itemRevisionId)) claims.set(claim.reservationId, claim);
   }
   if (changed !== undefined) claims.set(changed.reservationId, changed);
   /** Prior and current fragments share this identity map and are never counted twice. */
@@ -454,7 +474,7 @@ function reservationCompetitionBookFromSeeds(input: InventoryReservationCompetit
   function componentFor(id: string): ReservationCompetitionComponent {
     let component = components.get(id);
     if (component === undefined) {
-      component = { size: 1, groups: new Map(), seeded: id === input.reservationId };
+      component = { size: 1, groups: new Map(), positionIds: new Set(), seeded: input.allActiveClaims === true || id === input.reservationId };
       components.set(id, component);
     }
     return component;
@@ -489,6 +509,7 @@ function reservationCompetitionBookFromSeeds(input: InventoryReservationCompetit
     second.parent = first;
     first.size += second.size;
     first.seeded ||= second.seeded;
+    for (const identity of second.positionIds) first.positionIds.add(identity);
     for (const [group, count] of second.groups) first.groups.set(group, (first.groups.get(group) ?? 0) + count);
     checkReachedLimit(first);
     return first;
@@ -553,7 +574,7 @@ function reservationCompetitionBookFromSeeds(input: InventoryReservationCompetit
     seed: boolean,
     /** Positive capacity uses the solver's legal increment; debt bridges have no draw increment. */
     indivisibleIncrement?: Quantity,
-  ): void {
+  ): ReservationCompetitionComponent | undefined {
     let connected: ReservationCompetitionComponent | undefined;
     const identity = inventoryStockPositionIdentity(query.position);
     /** A fragment may occur in several alternative postings but contributes one edge here. */
@@ -592,9 +613,12 @@ function reservationCompetitionBookFromSeeds(input: InventoryReservationCompetit
         connected = connected === undefined ? component : join(connected, component);
       }
     }
+    return connected;
   }
   /** Each negative direct-placement pool contributes its bridge once, independent of its number of deficit rows. */
   const visitedDebtPools = new Set<string>();
+  /** Global components retain every signed backing row when a real negative pool joins their claims. */
+  const debtPools: ReservationCompetitionDebtPool[] = [];
   for (const revisionId of revisionIds) {
     const item = input.catalog.itemRevision(revisionId);
     const axis = input.catalog.measurementAxis(item, item.reservationAxisId);
@@ -609,21 +633,41 @@ function reservationCompetitionBookFromSeeds(input: InventoryReservationCompetit
         ? projection.placement(position.key.placementNodeId) : inventoryPlacementAncestry(projection.placement, position.key.placementNodeId);
       if (capacity.amountMinor > 0) {
         const increment = createIndivisibleReservationIncrement(input.catalog, position, axis.axisId, capacity, false).indivisibleIncrement;
-        connectResource({ position: position.key, ancestry }, positionSeeds.has(identity), increment);
+        const connected = connectResource({ position: position.key, ancestry }, positionSeeds.has(identity), increment);
+        if (input.allActiveClaims) connected?.positionIds.add(identity);
       } else {
         const pool = JSON.stringify([revisionId, position.key.placementNodeId]);
         if (visitedDebtPools.has(pool)) continue;
         visitedDebtPools.add(pool);
-        connectResource({ position: position.key, ancestry, deficitPool: true }, poolSeeds.has(pool));
+        const connected = connectResource({ position: position.key, ancestry, deficitPool: true }, poolSeeds.has(pool));
+        if (input.allActiveClaims && connected !== undefined) debtPools.push({ component: connected, revisionId, placementNodeId: position.key.placementNodeId });
       }
     }
   }
-  /** Preserve the existing downstream solver limit over the final union of all selected components. */
-  const selected = new Set<string>();
-  for (const [id, component] of components) if (rootOf(component).seeded) selected.add(id);
+  for (const pool of debtPools) {
+    const component = rootOf(pool.component);
+    for (const identity of projection.positionIdsByPlacementNodeId[pool.placementNodeId] ?? []) {
+      const position = projection.positions[identity];
+      if (position !== undefined && position.key.itemRevisionId === pool.revisionId && position.key.transferId === undefined) {
+        component.positionIds.add(identity);
+      }
+    }
+  }
+  /** Resolve every reached identity once after all real capacity and debt edges have joined. */
+  const selected = new Map<string, ReservationCompetitionComponent>();
+  for (const [id, component] of components) {
+    const root = rootOf(component);
+    if (root.seeded) selected.set(id, root);
+  }
+  return selected;
+}
+
+/** Keep the existing admission book shape while sharing its physical component authority with reports. */
+function reservationCompetitionBookFromSeeds(input: InventoryReservationCompetitionSeedsInput): InventoryReservationBook {
+  const selected = reservationCompetitionComponents(input);
   const reservations = createInventorySparseRecord<InventoryReservation>();
   const operations = createInventorySparseRecord<InventoryReservationOperation>();
-  for (const id of selected) {
+  for (const id of selected.keys()) {
     const row = inventorySparseRecordValue(input.book.reservations, id);
     if (row !== undefined) setInventorySparseRecordValue(reservations, id, row);
   }
@@ -696,12 +740,15 @@ export function inspectWorkingInventoryReservationFeasibility({
     if (first === undefined) continue;
     const item = catalog.itemRevision(first.itemRevisionId);
     const axis = catalog.measurementAxis(item, item.reservationAxisId);
-    const feasibility = reservationGroupFeasibility(
-      catalog,
-      projection,
-      reservations,
-      atEpochMs
-    );
+    // Index lengths give a conservative bound without building a second eligibility graph.
+    // One claim cannot contain disconnected claim components and keeps the existing solver limits.
+    const rowCount = projection.positionIdsByItemRevisionId[first.itemRevisionId]?.length ?? 0;
+    const fitsSingleSolver = reservations.length <= MAXIMUM_RESERVATION_FEASIBILITY_RESERVATIONS &&
+      (reservations.length === 1 || (rowCount <= MAXIMUM_RESERVATION_FEASIBILITY_POSITIONS &&
+        reservations.length * rowCount <= MAXIMUM_RESERVATION_FEASIBILITY_EDGES));
+    const feasibility = fitsSingleSolver
+      ? reservationGroupFeasibility(catalog, projection, reservations, atEpochMs)
+      : partitionedReservationGroupFeasibility({ catalog, projection, book, atEpochMs }, reservations);
     const shortage = {
       amountMinor: feasibility.requestedMinor - feasibility.fulfillableMinor,
       decimals: feasibility.decimals,
@@ -733,6 +780,80 @@ export function inspectWorkingInventoryReservationFeasibility({
   }
   results.sort(compareReservationFeasibilityGroup);
   return { status, groups: results };
+}
+
+/** Retain only a component's eligible stock and complete genuine debt pools for its bounded solver. */
+function reservationComponentStock(
+  projection: InventoryReservationStockContext,
+  identities: ReadonlySet<string>,
+): InventoryReservationStockContext {
+  const positions = createInventorySparseRecord<InventoryStockPosition>();
+  /** Exact selected revision postings prevent repeated scans of unrelated diagnostic components. */
+  const positionIdsByItemRevisionId = createInventorySparseRecord<string[]>();
+  /** Complete selected direct-pool postings preserve shared deficit attribution. */
+  const positionIdsByPlacementNodeId = createInventorySparseRecord<string[]>();
+  for (const identity of identities) {
+    // The shared graph captures identities only from these exact accepted physical rows.
+    const position = projection.positions[identity]!;
+    setInventorySparseRecordValue(positions, identity, position);
+    const revisionIds = positionIdsByItemRevisionId[position.key.itemRevisionId];
+    if (revisionIds === undefined) setInventorySparseRecordValue(positionIdsByItemRevisionId, position.key.itemRevisionId, [identity]);
+    else revisionIds.push(identity);
+    const nodeId = position.key.placementNodeId;
+    if (nodeId !== undefined) {
+      const poolIds = positionIdsByPlacementNodeId[nodeId];
+      if (poolIds === undefined) setInventorySparseRecordValue(positionIdsByPlacementNodeId, nodeId, [identity]);
+      else poolIds.push(identity);
+    }
+  }
+  // Deficit membership uses binary searches over exact identity order.
+  for (const ids of Object.values(positionIdsByItemRevisionId)) ids.sort();
+  for (const ids of Object.values(positionIdsByPlacementNodeId)) ids.sort();
+  return {
+    positions, positionIdsByItemRevisionId, positionIdsByPlacementNodeId,
+    placement: projection.placement, isExpiredAt: projection.isExpiredAt,
+    /** Resolve only this component's occupied signed pools under the existing shared spatial predicate. */
+    deficitPlacementNodeIds: (selector, revisionId) => {
+      if (selector.withinPlacementNodeIds === undefined) return selector.placementNodeIds ?? [];
+      const selected = new Set<string>(selector.placementNodeIds === undefined ? selector.withinPlacementNodeIds : []);
+      const poolSelector = inventoryRecordedDeficitPoolSelector(selector, revisionId);
+      for (const identity of positionIdsByItemRevisionId[revisionId] ?? []) {
+        // Revision postings were built above from the same accepted selected rows.
+        const position = positions[identity]!;
+        if (position.key.placementNodeId !== undefined &&
+            inventoryStockPositionMatchesSelector(position.key, poolSelector, projection.placement)) selected.add(position.key.placementNodeId);
+      }
+      return [...selected].sort();
+    },
+  };
+}
+
+/** Sum independently admitted components without replacing the original public axis-group identity. */
+function partitionedReservationGroupFeasibility(
+  input: AssertInventoryReservationsFeasibleInput,
+  reservations: readonly InventoryReservation[],
+): ReservationGroupFeasibility {
+  const projection = inventoryReservationStockContext(input.projection);
+  const components = reservationCompetitionComponents({ ...input, projection, allActiveClaims: true }, reservations);
+  /** One real component has one bounded solver invocation, never one graph traversal per claim. */
+  const partitions = new Map<ReservationCompetitionComponent, InventoryReservation[]>();
+  for (const reservation of reservations) {
+    // Every supplied active claim was entered into the shared all-active graph above.
+    const component = components.get(reservation.reservationId)!;
+    const claims = partitions.get(component);
+    if (claims === undefined) partitions.set(component, [reservation]);
+    else claims.push(reservation);
+  }
+  /** Exact working totals remain unrestricted until the public report materializes quantities. */
+  const requested: ExactQuantityDigits = { minor: 0n, decimals: 0 };
+  const fulfillable: ExactQuantityDigits = { minor: 0n, decimals: 0 };
+  for (const [component, claims] of partitions) {
+    const result = reservationGroupFeasibility(input.catalog,
+      reservationComponentStock(projection, component.positionIds), claims, input.atEpochMs);
+    addExactQuantityDigits(requested, result.requestedMinor, result.decimals);
+    addExactQuantityDigits(fulfillable, result.fulfillableMinor, result.decimals);
+  }
+  return { decimals: requested.decimals, requestedMinor: requested.minor, fulfillableMinor: fulfillable.minor };
 }
 
 /** Rebuild every reservation row as it existed at one lifecycle occurrence time. */

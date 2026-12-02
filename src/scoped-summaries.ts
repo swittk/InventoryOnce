@@ -154,6 +154,9 @@ export async function readInventoryScopedPositionSelection<Result>(
       /** A declined selector still requires an unchanged fence before canonical acquisition can begin. */
       let unsupportedSelector = false;
       for (const selector of selectors) {
+        const identity = inventoryStockSelectorIdentity(selector);
+        // Distinct input lines can share one normalized selection while keeping independent calculations.
+        if (selectedRows.has(identity)) continue;
         const rows = await segment.queryPositions(selector);
         if (rows === undefined) {
           unsupportedSelector = true;
@@ -161,7 +164,7 @@ export async function readInventoryScopedPositionSelection<Result>(
         }
         /** Adapter index order must not change physical member order in any summary. */
         const ordered = [...rows].sort(compareSummaryPositionIdentity);
-        selectedRows.set(inventoryStockSelectorIdentity(selector), ordered);
+        selectedRows.set(identity, ordered);
         for (const position of ordered) positions.push(position);
       }
       const catalog = unsupportedSelector ? context.catalog : await context.catalogForKeys(

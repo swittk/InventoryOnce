@@ -7,13 +7,14 @@ import type { InventoryDeficitPolicy } from "./projection.js";
 import { inventoryStorageSupportsSegmentedReservations, type InventorySegmentedReservationStorageCapability } from "./reservation-storage.js";
 import { assertInventoryReservationsFeasible, inventoryReservationCompetitionBookForPositions } from "./reservations.js";
 import {
+  inventoryRevisionTransitionContextFromWorld,
   inventoryRevisionTransitionSelector,
   planInventoryRevisionTransitionInContext,
   type InventoryRevisionTransitionContext,
   type InventoryRevisionTransitionPlan,
   type InventoryRevisionTransitionRequest,
 } from "./revision-transitions.js";
-import { inventoryPublicationHeadsMatch, prepareInventoryScopedCatalog, type InventoryScopedCatalogContext } from "./scoped-catalog-context.js";
+import { inventoryCatalogForCapturedWorld, inventoryPublicationHeadsMatch, prepareInventoryScopedCatalog, type InventoryScopedCatalogContext } from "./scoped-catalog-context.js";
 import { applyInventoryReservationStockEvent, readInventoryReservationDependencies } from "./scoped-reservations.js";
 import { inventoryStorageSupportsSegmentedMetadata, type InventorySegmentedMetadataStorageCapability } from "./segmented-metadata.js";
 import {
@@ -122,7 +123,7 @@ export async function assertInventoryScopedRevisionTransitionClaims({
 
 /** Read-only public preview request with optional deliberate genesis catalogue configuration. */
 export interface ReadInventoryScopedRevisionTransitionPlanInput {
-  /** Durable adapter; explicit canonical adapters decline before selected planning starts. */
+  /** Durable adapter; canonical adapters supply one coherent world for the same planner. */
   readonly storage: InventoryDurableStorage;
   /** Complete definitions only for an intentionally configured revision-zero bootstrap. */
   readonly configuredCatalog?: InventoryCatalog;
@@ -130,12 +131,19 @@ export interface ReadInventoryScopedRevisionTransitionPlanInput {
   readonly request: InventoryRevisionTransitionRequest;
 }
 
-/** Reuse the shared transition planner only after every selected read agrees on one published head. */
+/** Reuse the shared transition planner over one canonical world or one accepted native head. */
 export async function readInventoryScopedRevisionTransitionPlan(
   input: ReadInventoryScopedRevisionTransitionPlanInput,
-): Promise<InventoryRevisionTransitionPlan | undefined> {
+): Promise<InventoryRevisionTransitionPlan> {
   const { storage, request } = input;
-  if (!inventoryStorageSupportsScopedRevisionTransitions(storage)) return undefined;
+  if (!inventoryStorageSupportsScopedRevisionTransitions(storage)) {
+    // The shared bootstrap owner chooses definitions from this same captured canonical world.
+    const world = await storage.readWorld();
+    const catalog = inventoryCatalogForCapturedWorld(world, input.configuredCatalog);
+    return planInventoryRevisionTransitionInContext({
+      request, context: inventoryRevisionTransitionContextFromWorld(world, request, catalog),
+    });
+  }
   for (let attempt = 0; attempt < 8; attempt += 1) {
     const catalogContext = await prepareInventoryScopedCatalog({
       storage,

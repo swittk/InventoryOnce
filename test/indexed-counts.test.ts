@@ -905,15 +905,18 @@ describe("indexed physical count lifecycle", () => {
       const matches = vi.spyOn(selectors, "inventoryStockPositionMatchesNormalizedSelector");
       /** Exact retry retains the discrepancy from the complete incoming provenance closure. */
       const command = { operationId: "count", countId: "count", selector: { itemId: "item-a", placementNodeIds: ["store"] }, observedMeasurements: observed("8"), occurredAtEpochMs: time1 };
-      const result = await inventory.counts.replaceAbsolute(command);
-      routeChecks.push(matches.mock.calls.length);
-      matches.mockRestore();
-      expect(result.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("-2", "piece"));
-      expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["store"] }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("8", "piece"));
-      expect(await inventory.counts.replaceAbsolute(command)).toEqual({ ...result, replayed: true });
-      expect(world).not.toHaveBeenCalled();
-      expect(broad).not.toHaveBeenCalled();
-      rowCounts.push(returnedRows);
+      try {
+        const result = await inventory.counts.replaceAbsolute(command);
+        routeChecks.push(matches.mock.calls.length);
+        expect(result.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("-2", "piece"));
+        expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["store"] }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("8", "piece"));
+        expect(await inventory.counts.replaceAbsolute(command)).toEqual({ ...result, replayed: true });
+        expect(world).not.toHaveBeenCalled();
+        expect(broad).not.toHaveBeenCalled();
+        rowCounts.push(returnedRows);
+      } finally {
+        matches.mockRestore();
+      }
     }
     const shorterChainRows = rowCounts[0];
     if (shorterChainRows === undefined) throw new Error("Missing shorter-chain returned-row observation.");
@@ -1088,6 +1091,88 @@ describe("indexed physical count lifecycle", () => {
     expect(await inventory.read.count("count")).toBeUndefined();
     expect(await storage.readOperation("start")).toBeUndefined();
     expect(world).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("reuses a retained peer start before replanning an absolute count (matchingIntent=%s)", async (matchingIntent) => {
+    /** Let the first fresh preparation hold while another public facade freezes its start. */
+    let releaseFirstPreparation = (): void => undefined;
+    /** Notify the test after the losing caller reaches its side-effect-free hook. */
+    let markFirstPreparation = (): void => undefined;
+    const firstPreparationEntered = new Promise<void>((resolve) => { markFirstPreparation = resolve; });
+    const firstPreparationGate = new Promise<void>((resolve) => { releaseFirstPreparation = resolve; });
+    /** Real adapter publications race while preparation itself remains side-effect-free. */
+    class CompetingStartStorage extends InMemoryInventoryDurableStorage {
+      /** Fresh attempts may prepare; a retained start must skip the hook. */
+      preparations = 0;
+      /** Lose only the peer's response after its real eventless start becomes durable. */
+      lostStartResponse = false;
+      /** Pause one fresh attempt without adding optional adapter-owned metadata. */
+      async prepareSegmentedCountStart(_input: PrepareInventorySegmentedCountStartInput) {
+        const preparation = ++this.preparations;
+        if (preparation === 1) {
+          markFirstPreparation();
+          await firstPreparationGate;
+        }
+        return undefined;
+      }
+      /** A lost completed-start response leaves the public peer retryable before observation. */
+      override async commitSegmentedCountOperation(input: CommitInventorySegmentedCountOperationInput): Promise<CommitInventoryCountOperationResult | undefined> {
+        const committed = await super.commitSegmentedCountOperation(input);
+        if (!this.lostStartResponse && input.operationId === "peer-count" && committed !== undefined) {
+          this.lostStartResponse = true;
+          throw new Error("Lost peer count-start response.");
+        }
+        return committed;
+      }
+    }
+    const storage = new CompetingStartStorage();
+    const inventory = createTestInventory(storage);
+    await inventory.stock.receive({ operationId: "peer-count-stock", occurredAtEpochMs: time0,
+      to: loosePosition("store"), amount: stockAmount("10", "piece") });
+    const before = storage.readSegmentedStockHead();
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Count-start race requested the whole world."));
+    /** The original and competing caller share the lifecycle identity; only the control changes intent. */
+    const command = { operationId: "peer-count", countId: "peer-count",
+      selector: { itemId: "item-a", placementNodeIds: ["store"] }, observedMeasurements: observed("10"), occurredAtEpochMs: time1 };
+    const peerCommand = matchingIntent ? command : { ...command, observedMeasurements: observed("9") };
+    const first = inventory.counts.replaceAbsolute(command);
+    try {
+      await firstPreparationEntered;
+      await expect(createTestInventory(storage).counts.replaceAbsolute(peerCommand)).rejects.toThrow("Lost peer count-start response.");
+      const peerHead = storage.readSegmentedStockHead();
+      const peerCount = await inventory.read.count(command.countId);
+      expect(peerHead.worldRevision).toBe(before.worldRevision + 1);
+      expect(peerHead.recordSequence).toBe(before.recordSequence);
+      expect(peerCount?.status).toBe(InventoryCountStatus.Started);
+      expect(peerCount?.observations).toEqual([]);
+      expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
+      releaseFirstPreparation();
+      if (matchingIntent) {
+        const completed = await first;
+        expect(completed.count.status).toBe(InventoryCountStatus.Completed);
+        expect(completed.count.metadata).toEqual(peerCount?.metadata);
+        expect(completed.event).toBeUndefined();
+        expect(storage.readSegmentedStockHead().recordSequence).toBe(before.recordSequence);
+        const completedHead = storage.readSegmentedStockHead();
+        expect(await createTestInventory(storage).counts.replaceAbsolute(command)).toEqual({ ...completed, replayed: true });
+        expect(storage.readSegmentedStockHead()).toEqual(completedHead);
+      } else {
+        await expect(first).rejects.toThrow("changed intent");
+        expect(storage.readSegmentedStockHead()).toEqual(peerHead);
+        expect(await inventory.read.count(command.countId)).toEqual(peerCount);
+        const completedPeer = await createTestInventory(storage).counts.replaceAbsolute(peerCommand);
+        expect(completedPeer.count.status).toBe(InventoryCountStatus.Completed);
+        expect(completedPeer.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("-1", "piece"));
+      }
+      expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["store"] }))[0]?.measurements.primary.quantity)
+        .toEqual(parseQuantity(matchingIntent ? "10" : "9", "piece"));
+      expect(world).not.toHaveBeenCalled();
+      expect(storage.preparations).toBe(2);
+    } finally {
+      releaseFirstPreparation();
+      await Promise.allSettled([first]);
+      world.mockRestore();
+    }
   });
 
   it("converges concurrent absolute retries on one retained discrepancy", async () => {

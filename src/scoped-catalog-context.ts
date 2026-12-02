@@ -11,9 +11,10 @@ import {
 import { InventoryAmountKind, type InventoryAmount } from "./amounts.js";
 import type { InventoryEventDraft } from "./events.js";
 import type { InventoryStockPositionInput } from "./model.js";
-import type { InventoryStockSelector } from "./selectors.js";
+import { InventoryOptionalIdentityConstraintKind, normalizeInventoryStockSelector, type InventoryStockSelector } from "./selectors.js";
 import type { InventoryDurableStorage, InventorySegmentedStockHead } from "./storage.js";
 import type { InventorySegmentedResult } from "./segmented-state.js";
+import type { InventoryWorldState } from "./world.js";
 
 /** Exact catalogue reads and their constant-size publication head. */
 export interface InventoryKeyedCatalogStorageCapability extends InventoryCatalogKeyedReader {
@@ -57,13 +58,23 @@ export function inventoryCatalogBootstrapIsAvailable(catalogRoot: string, record
   return catalogRoot === INVENTORY_EMPTY_CATALOG_ROOT && recordSequence === 0;
 }
 
+/** Select complete definitions from an already captured world, using configured genesis only before published facts. */
+export function inventoryCatalogForCapturedWorld(
+  world: InventoryWorldState,
+  configuredCatalog?: InventoryCatalog,
+): InventoryCatalog {
+  return inventoryCatalogBootstrapIsAvailable(world.catalogCommitment, world.projection.lastRecordSequence) && configuredCatalog !== undefined
+    ? configuredCatalog
+    : inventoryCatalogFromSnapshot(world.catalog);
+}
+
 /** Resolve requested definitions and dependencies at one head without loading unrelated catalogue rows. */
 export async function prepareInventoryScopedCatalog(input: PrepareInventoryScopedCatalogInput): Promise<InventoryScopedCatalogContext> {
   const { storage } = input;
   if (!inventoryStorageSupportsKeyedCatalog(storage)) {
     // A caller that deliberately binds a complete canonical adapter supplies its real world.
     const world = await storage.readWorld();
-    const catalog = inventoryCatalogBootstrapIsAvailable(world.catalogCommitment, world.projection.lastRecordSequence) && input.configuredCatalog !== undefined ? input.configuredCatalog : inventoryCatalogFromSnapshot(world.catalog);
+    const catalog = inventoryCatalogForCapturedWorld(world, input.configuredCatalog);
     return {
       catalog,
       /** Keep canonical lookup requests on this captured complete catalogue. */
@@ -163,12 +174,15 @@ export function inventoryCatalogKeysForEvent(event: InventoryEventDraft): readon
   return [...keys.values()];
 }
 
-/** Collect exact or active item identities selected by a normal scoped read/count. */
+/** Collect selected item identities and exact Allowed package identities through the shared selector normalizer. */
 export function inventoryCatalogKeysForSelector(selector: InventoryStockSelector): readonly InventoryCatalogKey[] {
+  const normalized = normalizeInventoryStockSelector(selector);
   const keys = new Map<string, InventoryCatalogKey>();
-  if (selector.itemId !== undefined) addCatalogKey(keys, InventoryCatalogRecordKind.ActiveItem, selector.itemId);
-  for (const revisionId of selector.itemRevisionIds ?? []) addCatalogKey(keys, InventoryCatalogRecordKind.ItemRevision, revisionId);
-  for (const revisionId of selector.packagingRevisionIds ?? []) addCatalogKey(keys, InventoryCatalogRecordKind.PackagingRevision, revisionId);
+  if (normalized.itemId !== undefined) addCatalogKey(keys, InventoryCatalogRecordKind.ActiveItem, normalized.itemId);
+  for (const revisionId of normalized.itemRevisionIds ?? []) addCatalogKey(keys, InventoryCatalogRecordKind.ItemRevision, revisionId);
+  if (normalized.packagingRevision?.kind === InventoryOptionalIdentityConstraintKind.Allowed) {
+    for (const revisionId of normalized.packagingRevision.valueIds ?? []) addCatalogKey(keys, InventoryCatalogRecordKind.PackagingRevision, revisionId);
+  }
   return [...keys.values()];
 }
 

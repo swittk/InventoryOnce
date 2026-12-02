@@ -27,6 +27,7 @@ function observeStockPublicationRoute(storage: InMemoryInventoryDurableStorage, 
   /** Check only the command under test; fixture setup may use the same adapter. */
   return async (operationId: string): Promise<void> => {
     if (canonical) {
+      expect(begun.mock.calls.some(([input]) => input.operationId === operationId)).toBe(true);
       const index = completed.mock.calls.findIndex(([id]) => id === operationId);
       const result = completed.mock.results[index];
       if (result?.type !== "return") throw new Error("Canonical stock publication did not complete.");

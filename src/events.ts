@@ -553,7 +553,7 @@ function normalizeInventoryHistoricalRepairEvidence(
   return cloneInventoryRetainedData({ assertions, omittedAssertionIds });
 }
 
-/** Normalize typed replay consequences retained on correction/repair events. */
+/** Validate deficit intervals against exact retained item revisions and order historical-impact evidence deterministically. */
 function normalizeInventoryHistoricalImpact(
   catalog: InventoryCatalogLookup,
   kind: InventoryEventKind,

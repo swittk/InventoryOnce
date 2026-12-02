@@ -57,6 +57,45 @@ const request = {
 };
 
 describe("indexed revision transition", () => {
+  it.each([false, true])("uses the configured genesis catalogue for an empty revision preview (canonical=%s)", async (canonical) => {
+    const source = defineScalarInventoryItem({ itemId: "subject", revisionId: "subject-v1", axisId: "count", unit: "piece" });
+    const target = defineInventoryItem({ ...source, revisionId: "subject-v2",
+      primaryAxis: { ...source.primaryAxis, unit: unitCode("box") } });
+    const catalog = defineInventoryCatalog({ itemRevisions: [source, target],
+      activeItemRevisionIds: { subject: target.revisionId } });
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({ catalog, storage: canonical ? canonicalForwardingStorage(storage) : storage, clock: clockAt(time3) });
+    const before = await storage.readWorld();
+    const world = vi.spyOn(storage, "readWorld");
+    try {
+      const plan = await inventory.stock.planRevisionTransition(request);
+      expect(plan.applicable).toBe(false);
+      expect(plan.blockers.map(({ code }) => code)).toEqual(["no-stock"]);
+      expect(plan.worldRevision).toBe(before.revision);
+      expect(world).toHaveBeenCalledTimes(canonical ? 1 : 0);
+    } finally {
+      world.mockRestore();
+    }
+    expect(await storage.readWorld()).toEqual(before);
+  });
+
+  it.each([false, true])("keeps the published catalogue after genesis despite stale configuration (canonical=%s)", async (canonical) => {
+    const { oldInventory, inventory, storage } = await revisionFixture(canonical);
+    await inventory.catalog.publish({ operationId: "publish-target-preview", occurredAtEpochMs: time1 });
+    const before = await storage.readWorld();
+    const expected = planInventoryRevisionTransition(before, request);
+    const world = vi.spyOn(storage, "readWorld");
+    try {
+      const plan = await oldInventory.stock.planRevisionTransition(request);
+      expect(plan).toEqual(expected);
+      expect(plan.blockers.map(({ code }) => code)).toEqual(["no-stock"]);
+      expect(world).toHaveBeenCalledTimes(canonical ? 1 : 0);
+    } finally {
+      world.mockRestore();
+    }
+    expect(await storage.readWorld()).toEqual(before);
+  });
+
   it.each([false, true])("protects source claims at an earlier durable cut after a later recorded release (canonical=%s)", async (canonical) => {
     const { oldInventory, inventory, storage, route, firstCatalog } = await revisionFixture(canonical);
     await oldInventory.stock.receive({ operationId: "receive-source", occurredAtEpochMs: time1,

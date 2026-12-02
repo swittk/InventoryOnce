@@ -468,7 +468,12 @@ describe("indexed ordinary reservation lifecycle", () => {
     let ancestryReads = 0;
     const positions = pool.positions.map(
       /** Preserve the captured row while making its optional lazy ancestry access observable. */
-      (row) => ({ ...row,
+      (row) => ({
+        /** Retain the actual signed stock and policy evidence without reading the lazy ancestry property. */
+        position: row.position,
+        ...(row.layerStartedAtEpochMs === undefined ? {} : { layerStartedAtEpochMs: row.layerStartedAtEpochMs }),
+        ...(row.effectiveUseByEpochMs === undefined ? {} : { effectiveUseByEpochMs: row.effectiveUseByEpochMs }),
+        ...(row.embodiedPlacementNodeId === undefined ? {} : { embodiedPlacementNodeId: row.embodiedPlacementNodeId }),
         /** A direct-placement selector needs no ancestry materialization. */
         get ancestry() { ancestryReads += 1; return row.ancestry; },
       }));
