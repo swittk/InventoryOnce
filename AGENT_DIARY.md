@@ -3147,3 +3147,10 @@ All 47 findings have private source-linked dispositions: 36 implemented, one val
 The coherent integrated focus passed strict source and test TypeScript checks and all 1,991 runtime cases across 37 actual files, with no failed, skipped or todo cases. All 307 selected source inputs and the complete dirty patch remained unchanged during that run. These results include all 39 owning count cases and all 21 owning transfer cases, with 13 new package-owner controls. The generated API, call-chain and field-classification ledgers were refreshed from the resulting implementation. The first generation attempt exceeded a coordinator-supplied 20-second process timeout; the retained second attempt completed successfully, without claiming either attempt as runtime qualification.
 
 This checkpoint freezes the coherent source for the established full qualification, immutable package, fresh installed consumer and successor review. The application owner retains the original six-stage Mongo/SQLite and scale gate and sole exact-SHA merge authority. No release, deployment or live-data operation is part of this change.
+
+
+## 2026-12-02 — Synchronize the generated conformance report before qualification
+
+The frozen c9089a8 candidate completed the full conformance command successfully: 2,484 runtime cases across 81 files, the overlapping 1,445-case trace subset across 25 files, 39 Node self-tests, and all seven internal stages passed. Its enclosing qualification failed because the command regenerated the tracked implementation-conformance Markdown report. The prefreeze generation had refreshed the three JSON ledgers but omitted the report-writing audit. Exactly this report changed among the 352 frozen inputs; the source and test bytes remained unchanged. The final outer report command was not started, and this run is not candidate qualification.
+
+The failed receipt, logs, before/after hashes and generated report are preserved. This successor commits the generated report and this append-only explanation, then runs the unchanged full gate on the new clean SHA. No implementation, test expectation, workload or acceptance bound changes accompany the refreeze.
