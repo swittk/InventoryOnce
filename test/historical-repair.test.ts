@@ -947,85 +947,104 @@ describe("late historical repair", () => {
   );
 
 
-  /** A genuine active-revision publication after callback capture must not reinterpret the frozen assertion. */
-  it.each([false, true])("keeps the captured historical revision across a later activation (canonical=%s)", async (canonical) => {
-    const backing = createInMemoryInventoryDurableStorage();
-    const storage = canonical ? canonicalForwardingStorage(backing) : backing;
-    const catalog = createTabletCatalog();
-    const inventory = createTestInventory(storage, catalog);
-    await inventory.catalog.publish({ operationId: "captured-base-catalog", occurredAtEpochMs: time0 });
-    /** Keep the unit compatible while changing the active identity that an uncaptured callback would resolve. */
-    const nextItem = defineScalarInventoryItem({ itemId: "item-a", revisionId: "item-a-v3", axisId: "pieces", unit: "piece" });
-    const updated = createTestInventory(storage, extendInventoryCatalog({
-      catalog, itemRevisions: [nextItem], activeItemRevisionIds: { "item-a": nextItem.revisionId },
-    }));
-    /** The read hook may publish only after the public callback has built its first assertion. */
-    let callbackCalls = 0;
-    /** Publish the competing catalogue once, before any repair operation is retained. */
-    let activatedAfterCapture = false;
-    const command: InventoryOnceHistoricalRepairInput = {
-      /** One durable repair identity reused after the active revision changes. */
-      operationId: "captured-revision-repair",
-      /** Time this late receipt assertion is declared. */
-      occurredAtEpochMs: time2,
-      /** Explain why the earlier physical receipt enters history now. */
-      reason: "Record the earlier receipt using the captured item revision.",
-      /** The ordinary producer resolves the active item once during callback capture. */
-      assertions: [{
-        /** Stable assertion identity within the repair envelope. */
-        assertionId: "captured-revision-receipt",
-        /** Build the receipt before the subsequent operation lookup publishes another revision. */
-        assert: (plans) => {
-          callbackCalls += 1;
-          return plans.receive({ occurredAtEpochMs: time1, to: loosePosition("captured-repair"), amount: stockAmount("1", "piece") });
-        },
-      }],
-    };
-    const readOperation = storage.readOperation.bind(storage);
-    const race = vi.spyOn(storage, "readOperation").mockImplementation(
-      /** Advance the real catalogue after callback capture and before the repair publication starts. */
-      async (operationId) => {
-        const prior = await readOperation(operationId);
-        if (operationId === command.operationId && callbackCalls > 0 && !activatedAfterCapture) {
-          expect(prior).toBeUndefined();
+  /** Fresh omitted revision choices are fenced at publication, while explicit revision authority remains stable. */
+  it.each([[false, false], [false, true], [true, false], [true, true]] as const)(
+    "enforces fresh historical revision authority across activation (canonical=%s, explicit revision=%s)",
+    async (canonical, explicitRevision) => {
+      const backing = createInMemoryInventoryDurableStorage();
+      const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+      const catalog = createTabletCatalog();
+      const inventory = createTestInventory(storage, catalog);
+      await inventory.catalog.publish({ operationId: "captured-base-catalog", occurredAtEpochMs: time0 });
+      /** Keep the unit compatible while changing the active identity that an uncaptured callback would resolve. */
+      const nextItem = defineScalarInventoryItem({ itemId: "item-a", revisionId: "item-a-v3", axisId: "pieces", unit: "piece" });
+      const updated = createTestInventory(storage, extendInventoryCatalog({
+        catalog, itemRevisions: [nextItem], activeItemRevisionIds: { "item-a": nextItem.revisionId },
+      }));
+      /** The read hook may publish only after the public callback has built its first assertion. */
+      let callbackCalls = 0;
+      /** Publish the competing catalogue once, before any repair operation is retained. */
+      let activatedAfterCapture = false;
+      /** Capture the exact peer publication so a rejected fresh command cannot hide any write. */
+      let activatedHead: ReturnType<typeof backing.readSegmentedStockHead> | undefined;
+      const command: InventoryOnceHistoricalRepairInput = {
+        /** One durable repair identity reused after the active revision changes. */
+        operationId: "captured-revision-repair",
+        /** Time this late receipt assertion is declared. */
+        occurredAtEpochMs: time2,
+        /** Explain why the earlier physical receipt enters history now. */
+        reason: "Record the earlier receipt under its declared revision authority.",
+        /** Only an omitted revision depends on the active item selected during callback capture. */
+        assertions: [{
+          /** Stable assertion identity within the repair envelope. */
+          assertionId: "captured-revision-receipt",
+          /** Build the receipt before the subsequent operation lookup publishes another revision. */
+          assert: (plans) => {
+            callbackCalls += 1;
+            return plans.receive({ occurredAtEpochMs: time1, to: loosePosition("captured-repair"), amount: stockAmount("1", "piece"),
+              ...(explicitRevision ? { itemRevisionId: "item-a-v2" } : {}) });
+          },
+        }],
+      };
+      const readOperation = storage.readOperation.bind(storage);
+      const race = vi.spyOn(storage, "readOperation").mockImplementation(
+        /** Advance the real catalogue after callback capture and before the repair publication starts. */
+        async (operationId) => {
+          const prior = await readOperation(operationId);
+          if (operationId === command.operationId && callbackCalls > 0 && !activatedAfterCapture) {
+            expect(prior).toBeUndefined();
+            expect(callbackCalls).toBe(1);
+            activatedAfterCapture = true;
+            await updated.catalog.publish({ operationId: "captured-next-catalog", occurredAtEpochMs: time3 });
+            activatedHead = backing.readSegmentedStockHead();
+          }
+          return prior;
+        });
+      try {
+        if (!explicitRevision) {
+          await expect(inventory.stock.recordHistorical(command)).rejects.toThrow(
+            "Historical command active item revision changed after its callback was captured.");
+          expect(activatedAfterCapture).toBe(true);
           expect(callbackCalls).toBe(1);
-          activatedAfterCapture = true;
-          await updated.catalog.publish({ operationId: "captured-next-catalog", occurredAtEpochMs: time3 });
+          expect(activatedHead).toBeDefined();
+          expect(await readOperation(command.operationId)).toBeUndefined();
+          expect(backing.readSegmentedStockHead()).toEqual(activatedHead);
+          expect(await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["captured-repair"] })).toEqual([]);
+          expect((await backing.readWorld()).catalog?.activeItemRevisionIds["item-a"]).toBe(nextItem.revisionId);
+          return;
         }
-        return prior;
-      });
-    try {
-      const recorded = await inventory.stock.recordHistorical(command);
-      expect(activatedAfterCapture).toBe(true);
-      expect(callbackCalls).toBe(1);
-      expect(recorded.replayed).toBe(false);
-      expect(recorded.event.historicalRepair?.assertions).toHaveLength(1);
-      expect(recorded.event.historicalRepair?.assertions[0]).toMatchObject({
-        assertionId: "captured-revision-receipt",
-        event: {
-          kind: InventoryEventKind.Receipt,
-          stockEffects: [{
-            itemRevisionId: "item-a-v2",
-            position: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "captured-repair" },
-            measurementsDelta: { primary: { quantity: parseQuantity("1", "piece") } },
-          }],
-        },
-      });
-      expect((await backing.readWorld()).catalog?.activeItemRevisionIds["item-a"]).toBe(nextItem.revisionId);
-      const rows = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["captured-repair"] });
-      expect(rows).toHaveLength(1);
-      expect(rows[0]?.key.itemRevisionId).toBe("item-a-v2");
-      expect(rows[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
-      expect(await readOperation(command.operationId)).toMatchObject({
-        state: InventoryDurableOperationState.Completed, receipt: recorded.receipt, event: recorded.event,
-      });
-      const head = backing.readSegmentedStockHead();
-      expect(await inventory.stock.recordHistorical(command)).toEqual({ ...recorded, replayed: true });
-      expect(backing.readSegmentedStockHead()).toEqual(head);
-    } finally {
-      race.mockRestore();
-    }
-  });
+        const recorded = await inventory.stock.recordHistorical(command);
+        expect(activatedAfterCapture).toBe(true);
+        expect(callbackCalls).toBe(1);
+        expect(recorded.replayed).toBe(false);
+        expect(recorded.event.historicalRepair?.assertions).toHaveLength(1);
+        expect(recorded.event.historicalRepair?.assertions[0]).toMatchObject({
+          assertionId: "captured-revision-receipt",
+          event: {
+            kind: InventoryEventKind.Receipt,
+            stockEffects: [{
+              itemRevisionId: "item-a-v2",
+              position: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "captured-repair" },
+              measurementsDelta: { primary: { quantity: parseQuantity("1", "piece") } },
+            }],
+          },
+        });
+        expect((await backing.readWorld()).catalog?.activeItemRevisionIds["item-a"]).toBe(nextItem.revisionId);
+        const rows = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["captured-repair"] });
+        expect(rows).toHaveLength(1);
+        expect(rows[0]?.key.itemRevisionId).toBe("item-a-v2");
+        expect(rows[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
+        expect(await readOperation(command.operationId)).toMatchObject({
+          state: InventoryDurableOperationState.Completed, receipt: recorded.receipt, event: recorded.event,
+        });
+        const head = backing.readSegmentedStockHead();
+        expect(await inventory.stock.recordHistorical(command)).toEqual({ ...recorded, replayed: true });
+        expect(backing.readSegmentedStockHead()).toEqual(head);
+      } finally {
+        race.mockRestore();
+      }
+    },
+  );
 
   it.each([false, true].flatMap((canonical) =>
     [InventoryDeficitPolicy.Reject, InventoryDeficitPolicy.Record].flatMap((policy) =>
