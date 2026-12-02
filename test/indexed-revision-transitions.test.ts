@@ -169,6 +169,13 @@ describe("indexed revision transition", () => {
       requested: parseQuantity("2", "box"), createdAtEpochMs: time2 });
     await inventory.stock.issue({ operationId: "shorten-target-B", occurredAtEpochMs: time2,
       from: { itemId: "subject", placementNodeId: "store", lotId: "B" }, amount: stockAmount("1", "box") });
+    /** Retain the complete disconnected shortage claim before preview or publication can affect it. */
+    const disconnectedClaim = storage.readSegmentedReservationState({
+      /** The lot B claim must survive a transition confined to lot A. */
+      reservationId: "disconnected-claim",
+    }).reservation;
+    if (disconnectedClaim === undefined) throw new Error("Missing the disconnected target-revision claim.");
+    expect(disconnectedClaim.requested).toEqual(parseQuantity("2", "box"));
     const selectedRequest = { ...request, selector: { itemId: "subject", placementNodeIds: ["store"], lotIds: ["A"] } };
     const expected = planInventoryRevisionTransition(await storage.readWorld(), selectedRequest);
     const readPool = storage.readSegmentedStockPool.bind(storage);
@@ -192,6 +199,10 @@ describe("indexed revision transition", () => {
     expect(storage.readSegmentedStockHead()).toEqual(before);
     const command = { operationId: "transition-selected", occurredAtEpochMs: time3, plan };
     const result = await inventory.stock.transitionRevision(command);
+    expect(storage.readSegmentedReservationState({
+      /** Compare the full retained claim, including status and allocation state, immediately after transition. */
+      reservationId: "disconnected-claim",
+    }).reservation).toEqual(disconnectedClaim);
     expect(result.event.kind).toBe(InventoryEventKind.RevisionTransition);
     expect(result.event.stockEffects.map(({ position, measurementsDelta }) => [position.itemRevisionId, position.lotId, measurementsDelta.primary.quantity]))
       .toEqual([["subject-v1", "A", parseQuantity("-20", "piece")], ["subject-v2", "A", parseQuantity("2", "box")]]);
@@ -200,8 +211,6 @@ describe("indexed revision transition", () => {
       .toEqual([["B", parseQuantity("10", "piece")]]);
     expect(storage.readPositionSegment().positionsByItemRevision("subject-v2").map(({ key, measurements }) => [key.lotId, measurements.primary.quantity]))
       .toEqual([["A", parseQuantity("2", "box")], ["B", parseQuantity("1", "box")]]);
-    expect(storage.readSegmentedReservationState({ reservationId: "disconnected-claim" }).reservation?.requested)
-      .toEqual(parseQuantity("2", "box"));
     if (!canonical) expect(pools).toHaveBeenCalled();
     pools.mockRestore();
     await inventory.stock.receive({ operationId: "later-unrelated-receipt", occurredAtEpochMs: time3,

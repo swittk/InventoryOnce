@@ -138,6 +138,73 @@ describe("indexed item whereabouts reads", () => {
     expect(derive.mock.calls.filter(([event]) => event.operationId === "resolve-wide")).toHaveLength(1);
   });
 
+  /** A public exact read must not allocate intermediate membership for the other cohort in a wide event. */
+  it("collects only the requested cohort when indexed history contains a wide public issue", async () => {
+    /** Public issueMany retains one event that names two independently detached cohorts. */
+    const { storage, inventory, cold, resolvedA } = await whereaboutsFixture();
+    /** Exact history selects one side of the real shared issue. */
+    const input = {
+      /** Keep the other resolved cohort outside both hydration and lifecycle membership. */
+      whereaboutsIds: [resolvedA.whereaboutsId],
+    };
+    /** Canonical semantics are captured before prohibiting whole-world fallback. */
+    const expected = (await inventory.read.snapshot()).whereaboutsHistory(input);
+    /** Inspect intermediate membership bounds while allowing the real implementation to execute. */
+    const derive = vi.spyOn(whereaboutsMembership, "inventoryEventWhereaboutsItemMembership");
+    /** The indexed query must remain native throughout history construction and hydration. */
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Exact history requested the whole world."));
+    /** The public query retains the selected cohort's complete history. */
+    const actual = await cold.read.whereaboutsHistory(input);
+    expect(actual).toEqual(expected);
+    expect(actual).toHaveLength(1);
+    expect(actual[0]?.itemIds).toEqual(["item-a"]);
+    expect(actual[0]?.history.map(
+      /** The shared issue remains visible even though its other cohort is not selected. */
+      ({ event }) => event.operationId,
+    )).toEqual(["resolved-a", "resolve-wide"]);
+    expect(derive.mock.calls.some(
+      /** Establish that the actual multi-cohort event exercised the selected membership path. */
+      ([event]) => event.operationId === "resolve-wide",
+    )).toBe(true);
+    for (const result of derive.mock.results) {
+      if (result.type !== "return") throw new Error("Exact history membership did not return normally.");
+      expect([...result.value.keys()]).toEqual([resolvedA.whereaboutsId]);
+    }
+    expect(world).not.toHaveBeenCalled();
+  });
+
+  /** History-only impact survives reuse of a membership map that has no item/cohort pair. */
+  it("retains omission-only whereabouts history without item membership", async () => {
+    /** Omitting the public missing/recovery pair changes retained history without a physical delta. */
+    const { storage, inventory, cold, omittedA } = await whereaboutsFixture();
+    /** Locate the actual committed omission, rather than constructing an adapter-only envelope. */
+    const omission = Object.values((await storage.readWorld()).projection.events).find(
+      /** This operation was authored by stock.recordHistorical in the shared fixture. */
+      (event) => event.operationId === "history-omit",
+    );
+    if (omission === undefined) throw new Error("Public fixture lost its historical omission.");
+    expect(whereaboutsMembership.inventoryEventWhereaboutsItemMembership(omission).size).toBe(0);
+    expect(omission.historicalImpact?.whereaboutsIds).toContain(omittedA.whereaboutsId);
+    /** The historical cohort remains queryable after both embedded assertions are omitted. */
+    const input = {
+      /** Select the real missing cohort named only by retained impact on the omission event. */
+      whereaboutsIds: [omittedA.whereaboutsId],
+    };
+    /** Compare complete retained history independently of the indexed builder. */
+    const expected = (await inventory.read.snapshot()).whereaboutsHistory(input);
+    /** A history-only membership must not cause an ordinary query to materialize the world. */
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Omission history requested the whole world."));
+    /** The exact scoped result includes the event with no item/cohort pair. */
+    const actual = await cold.read.whereaboutsHistory(input);
+    expect(actual).toEqual(expected);
+    expect(actual).toHaveLength(1);
+    expect(actual[0]?.history.map(
+      /** Retain both publication envelopes in their durable journal order. */
+      ({ event }) => event.operationId,
+    )).toEqual(["history-add", "history-omit"]);
+    expect(world).not.toHaveBeenCalled();
+  });
+
   it("retains physically unchanged placement corrections in exact, item and last-placement whereabouts history", async () => {
     const { storage, inventory, cold, currentA } = await whereaboutsFixture();
     const placed = await inventory.stock.place({
@@ -196,7 +263,19 @@ describe("indexed item whereabouts reads", () => {
     vi.spyOn(storage, "readInventoryCatalogRecords").mockImplementation(() => { throw new Error("Whereabouts does not need catalogue reads"); });
     vi.spyOn(storage, "readSegmentedStockPool").mockImplementation(() => { throw new Error("Whereabouts does not need claims"); });
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Unexpected whole-world read"));
-    expect(await cold.read.whereabouts(input)).toEqual(expected);
+    /** The public result must contain the known missing cohort as well as match canonical replay. */
+    const actual = await cold.read.whereabouts(input);
+    expect(actual).toEqual(expected);
+    /** A positive identity check keeps parity from passing when both readers drop the cohort. */
+    const missing = actual.find(
+      /** Match the cohort emitted by the real detach, not an unrelated missing row. */
+      (cohort) => cohort.whereaboutsId === currentA.whereaboutsId,
+    );
+    expect(missing).toBeDefined();
+    expect(missing?.history.map(
+      /** The retained missing assertion must survive the item/state/time filter. */
+      ({ event }) => event.operationId,
+    )).toContain("missing-a");
     expect(queryPositions).toHaveBeenCalledWith({
       itemId: "item-a", whereaboutsStates: [InventoryStockWhereaboutsState.Detached, InventoryStockWhereaboutsState.Missing],
     });

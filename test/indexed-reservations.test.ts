@@ -39,13 +39,20 @@ describe("indexed ordinary reservation lifecycle", () => {
           quantity: parseQuantity("1", "piece"),
         }],
       });
-    /** Compare the direct temporal index and compact physical-pool read for one position. */
-    const expectHolds = (placementNodeId: string, atEpochMs: number, expected: readonly string[]) => {
+    /** Compare complete holds on both readers and the exact temporal index's winning operation identities. */
+    const expectHolds = (
+      placementNodeId: string, atEpochMs: number, expected: readonly string[],
+      expectedOperationIds: readonly string[],
+    ) => {
       const position = { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId };
       const exact = storage.querySegmentedReservations({
         selection: InventoryReservationQuerySelection.ExactAllocations,
         positions: [{ position, ancestry: [placementNodeId] }], atEpochMs,
       });
+      expect(exact.operations.map(
+        /** Equal allocation quantities cannot substitute for the latest eligible immutable binding fact. */
+        (operation) => operation.operationId,
+      ).sort()).toEqual([...expectedOperationIds].sort());
       const expectedHolds = expected.map(
         /** Every retained exact hold must preserve both its selected identity and one-piece amount. */
         (reservationId) => ({ reservationId, allocations: [{ position, quantity: parseQuantity("1", "piece") }] }));
@@ -74,22 +81,22 @@ describe("indexed ordinary reservation lifecycle", () => {
     now = time2;
     await bind("expires", "b", "rebind-expires");
     await bind("releases", "b", "rebind-releases");
-    expectHolds("a", time2 - 1, ["expires", "releases"]);
-    expectHolds("b", time2 - 1, []);
-    expectHolds("a", time2, []);
-    expectHolds("b", time2, ["expires", "releases"]);
+    expectHolds("a", time2 - 1, ["expires", "releases"], ["first-expires", "first-releases"]);
+    expectHolds("b", time2 - 1, [], []);
+    expectHolds("a", time2, [], []);
+    expectHolds("b", time2, ["expires", "releases"], ["rebind-expires", "rebind-releases"]);
     await bind("releases", "a", "equal-time-rebind");
-    expectHolds("a", time2, ["releases"]);
-    expectHolds("b", time2, ["expires"]);
+    expectHolds("a", time2, ["releases"], ["equal-time-rebind"]);
+    expectHolds("b", time2, ["expires"], ["rebind-expires"]);
     now = time3;
     expect((await inventory.read.reservation("expires"))?.status).toBe(InventoryReservationStatus.Active);
-    expectHolds("b", time3 - 1, ["expires"]);
-    expectHolds("b", time3, []);
+    expectHolds("b", time3 - 1, ["expires"], ["rebind-expires"]);
+    expectHolds("b", time3, [], []);
     await inventory.reservations.release({ operationId: "terminal-release", reservationId: "releases", occurredAtEpochMs: now });
-    expectHolds("a", time3 - 1, ["releases"]);
-    expectHolds("a", time3, []);
-    expectHolds("a", time1, ["expires", "releases"]);
-    expectHolds("b", time1, []);
+    expectHolds("a", time3 - 1, ["releases"], ["equal-time-rebind"]);
+    expectHolds("a", time3, [], []);
+    expectHolds("a", time1, ["expires", "releases"], ["first-expires", "first-releases"]);
+    expectHolds("b", time1, [], []);
     expect(world).not.toHaveBeenCalled();
   });
 

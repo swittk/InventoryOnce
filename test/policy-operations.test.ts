@@ -1396,6 +1396,13 @@ it("keeps a canonical subtree binding on its already selected signed pool", asyn
       Array.from({ length: 8 }, (_, index) => "binding-chain-" + index),
     );
     expect(plan.lines.map((line) => line.allocatedPrimary)).toEqual([parseQuantity("1", "piece")]);
+    expect(Array.from({
+      /** Preserve the eight placements explicitly populated by this fixture. */
+      length: 8,
+    },
+      /** Every permitted result must be one of the eight authored subtree stock placements. */
+      (_, index) => "binding-chain-" + index,
+    )).toContain(plan.lines[0]?.position.placementNodeId);
     expect(plan.shortfall).toEqual(parseQuantity("0", "piece"));
   } finally {
     factory.mockRestore();

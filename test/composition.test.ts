@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { publishInventoryCatalogExtension } from "../src/index.js";
-import { InventoryCatalogRecordKind, InventoryCatalogRevisionConflictError, InventoryDurableOperationState, InventoryStorageWriteStage, type CommitInventorySegmentedStockEventInput, type ReadInventorySegmentedLotDefinitionInput } from "../src/storage-api.js";
+import { InventoryCatalogRecordKind, InventoryCatalogRevisionConflictError, InventoryDurableOperationState, InventoryStorageWriteStage, type CommitInventorySegmentedStockEventInput, type InventorySegmentedCompositionStorageCapability } from "../src/storage-api.js";
 import {
   InventoryCompositionOutputAmountKind,
   InventoryCompositionOutputLotPolicy,
@@ -1300,32 +1300,57 @@ describe("indexed composition preview and opening", () => {
     const before = storage.readSegmentedStockHead();
     /** Publish the peer on the first lot read and prove the preview reads again after rebasing. */
     let lotReads = 0;
-    const racing = new Proxy(storage, {
-      /** A conformant asynchronous metadata reader races once with a real shared-head publication. */
-      get(target, property) {
-        if (property === "readSegmentedLotDefinition") return async (input: ReadInventorySegmentedLotDefinitionInput) => {
-          const current = target.readSegmentedLotDefinition(input);
-          lotReads += 1;
-          if (lotReads === 1) {
-            const other = defineScalarInventoryItem({ itemId: "preview-peer", revisionId: "preview-peer-v1", axisId: "pieces", unit: "piece" });
-            await publishInventoryCatalogExtension({ storage: target, operationId: "catalog-peer", occurredAtEpochMs: time0,
-              extension: { itemRevisions: [other], activeItemRevisionIds: { [other.itemId]: other.revisionId } } });
-          }
-          return current;
-        };
-        const value = Reflect.get(target, property);
-        return typeof value === "function" ? value.bind(target) : value;
+    /** Intercept only the async-capable lot method declared by the supported adapter contract. */
+    const lotReader: Pick<InventorySegmentedCompositionStorageCapability, "readSegmentedLotDefinition"> = storage;
+    /** Capture the real metadata read before installing the one-method race. */
+    const readLot = storage.readSegmentedLotDefinition.bind(storage);
+    /** Retain the one-method interception so it can be restored after every assertion outcome. */
+    const lot = vi.spyOn(lotReader, "readSegmentedLotDefinition").mockImplementation(
+      /** Publish one real competing catalogue after reading the first lot, before returning it. */
+      async (input) => {
+        /** Capture the lot from the preview's original cut before the competing publication. */
+        const current = readLot(input);
+        lotReads += 1;
+        if (lotReads === 1) {
+          /** The independent peer definition changes only catalogue publication authority. */
+          const other = defineScalarInventoryItem({ itemId: "preview-peer", revisionId: "preview-peer-v1", axisId: "pieces", unit: "piece" });
+          await publishInventoryCatalogExtension({
+            /** Use the same real publisher whose head the preview captured. */
+            storage,
+            /** This independent operation wins only during the first lot read. */
+            operationId: "catalog-peer",
+            /** Retain the original peer occurrence time. */
+            occurredAtEpochMs: time0,
+            /** Append one compatible item without altering the preview's definitions. */
+            extension: {
+              /** Retain the peer's exact immutable item definition. */
+              itemRevisions: [other],
+              /** Activate the new peer through ordinary catalogue admission. */
+              activeItemRevisionIds: { [other.itemId]: other.revisionId },
+            },
+          });
+        }
+        return current;
       },
-    });
+    );
+    /** The native preview must retry its captured head without a complete-world fallback. */
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Preview race fell back to a whole world."));
-    const inventory = createInventoryOnce({ storage: racing, catalog: fixture.catalog, clock: clockAt(time3) });
-    const preview = await inventory.compositions.previewOpen({ operationId: "preview", occurredAtEpochMs: time1, from, packageCount: 1 });
-    const published = storage.readSegmentedStockHead();
-    expect(published).toMatchObject({ worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1 });
-    expect(published.catalogRoot).not.toBe(before.catalogRoot);
-    expect(preview).toMatchObject({ worldRevision: published.worldRevision, recordSequence: published.recordSequence });
-    expect(lotReads).toBe(2);
-    expect(world).not.toHaveBeenCalled();
+    try {
+      /** Exercise the native facade through the supported asynchronous metadata method. */
+      const inventory = createInventoryOnce({ storage, catalog: fixture.catalog, clock: clockAt(time3) });
+      /** The preview must retry after detecting the peer's changed captured head. */
+      const preview = await inventory.compositions.previewOpen({ operationId: "preview", occurredAtEpochMs: time1, from, packageCount: 1 });
+      /** Compare the returned preview with the actual head published by the peer. */
+      const published = storage.readSegmentedStockHead();
+      expect(published).toMatchObject({ worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1 });
+      expect(published.catalogRoot).not.toBe(before.catalogRoot);
+      expect(preview).toMatchObject({ worldRevision: published.worldRevision, recordSequence: published.recordSequence });
+      expect(lotReads).toBe(2);
+      expect(world).not.toHaveBeenCalled();
+    } finally {
+      lot.mockRestore();
+      world.mockRestore();
+    }
   });
 
   it("keeps a routine absolute count of transformed outputs indexed", /** Require exactly one complete active-tablet debit without disturbing the placebo output. */ async () => {

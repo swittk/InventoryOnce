@@ -404,6 +404,13 @@ describe("indexed embodied resource lifecycle", () => {
         /** Read indexed retirement before any full-world materialization can rebuild it from the journal. */
         expect((await inventory.read.placementNode(serialId + "-NODE"))?.retiredByEventId).toBe(retirementEventId);
       }
+      /** Both serialized debits must already be visible through native position indexes. */
+      expect(await inventory.read.positions({
+        /** Select the carrier item independently of either retired placement node. */
+        itemId: "item-a",
+        /** Include both carriers so an unretired stock row cannot hide in the other partition. */
+        serialIds,
+      })).toEqual([]);
       const completedHead = await storage.readSegmentedStockHead();
       expect(completedHead.worldRevision).toBe(beforeCompletion.worldRevision + 1);
       expect(completedHead.recordSequence).toBe(beforeCompletion.recordSequence + 1);
@@ -480,6 +487,13 @@ describe("indexed embodied resource lifecycle", () => {
         /** Read indexed retirement before any full-world materialization can rebuild it from the journal. */
         expect((await inventory.read.placementNode(serialId + "-NODE"))?.retiredByEventId).toBe(retirementEventId);
       }
+      /** Both serialized debits must already be visible through native position indexes. */
+      expect(await inventory.read.positions({
+        /** Select the carrier item independently of either retired placement node. */
+        itemId: "item-a",
+        /** Include both carriers so an unretired stock row cannot hide in the other partition. */
+        serialIds,
+      })).toEqual([]);
       const completedHead = await storage.readSegmentedStockHead();
       expect(completedHead.worldRevision).toBe(beforeCompletion.worldRevision + 1);
       expect(completedHead.recordSequence).toBe(beforeCompletion.recordSequence + 1);
@@ -696,18 +710,24 @@ describe("native metadata and lifecycle publication", () => {
         }
         await storage.commitSegmentedStockEvent(await nativeEventInput(storage, preparedEvent));
       }
-      const released = storage.readSegmentedTransfer("release")!;
+      /** Release consumes the actual row published by the preceding native prepare. */
+      const released = storage.readSegmentedTransfer("release");
+      if (released === undefined) throw new Error("Transfer release is missing after native prepare.");
       const releaseEvent = createInventoryTransferReleaseEvent({
         catalog, operationId: "release-shipment", occurredAtEpochMs: time2, transfer: released,
       });
       await storage.commitSegmentedStockEvent(await nativeEventInput(storage, releaseEvent));
       expect(storage.readSegmentedTransfer("release")?.status).toBe(InventoryTransferStatus.Released);
-      const prepared = storage.readSegmentedTransfer("receive")!;
+      /** Dispatch requires the independently prepared receive shipment. */
+      const prepared = storage.readSegmentedTransfer("receive");
+      if (prepared === undefined) throw new Error("Transfer receive is missing after native prepare.");
       const dispatch = createInventoryTransferDispatchEvent({
         catalog, operationId: "dispatch-shipment", occurredAtEpochMs: time2, transfer: prepared,
       });
       await storage.commitSegmentedStockEvent(await nativeEventInput(storage, dispatch));
-      const receiving = storage.readSegmentedTransfer("receive")!;
+      /** Receive must observe the row retained by the completed native dispatch. */
+      const receiving = storage.readSegmentedTransfer("receive");
+      if (receiving === undefined) throw new Error("Transfer receive is missing after native dispatch.");
       const receive = createInventoryTransferReceiveEvent({
         catalog, operationId: "partial-shipment", occurredAtEpochMs: time3, transfer: receiving,
         lines: [{ lineId: "line", amount: stockAmount("1", "piece") }],

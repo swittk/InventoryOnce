@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import * as selectors from "../src/selectors.js";
 import { defineInventoryCatalog, defineScalarInventoryItem, InventoryCountStatus, InventoryTrackingRequirement, parseQuantity, stockAmount } from "../src/index.js";
 import { inventorySerialIdentity, inventoryStockPositionIdentity } from "../src/kernel.js";
-import { createInMemoryInventoryDurableStorage, InMemoryInventoryDurableStorage, InventoryDurableOperationState, InventoryStorageWriteStage, repairInventoryDurableOperations, type PrepareInventorySegmentedCountStartInput, type CommitInventorySegmentedCountOperationInput, type CommitInventoryCountOperationResult } from "../src/storage-api.js";
+import { createInMemoryInventoryDurableStorage, InMemoryInventoryDurableStorage, InventoryDurableOperationState, InventoryStorageWriteStage, repairInventoryDurableOperations, type PrepareInventorySegmentedCountStartInput, type CommitInventorySegmentedCountOperationInput, type CommitInventoryCountOperationResult, type InventorySegmentedCountStorageCapability } from "../src/storage-api.js";
 import { canonicalForwardingStorage, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 /** One exact physical observation in the retained scalar measurement schema. */
@@ -555,7 +555,16 @@ describe("indexed physical count lifecycle", () => {
     expect(await inventory.read.count("count")).toEqual(count);
     expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["cart"] }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("2", "piece"));
     expect((await inventory.placement.move(command)).replayed).toBe(true);
-    const position = (await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["store"] }))[0]!.key;
+    /** The open count must still select the received store row after the unrelated cart moves. */
+    const storePosition = (await inventory.read.positions({
+      /** Count the same item that was received at store. */
+      itemId: "item-a",
+      /** Keep the cart's independent stock outside this observation. */
+      placementNodeIds: ["store"],
+    }))[0];
+    if (storePosition === undefined) throw new Error("Missing received store position for the open count after moving the cart.");
+    /** Observe the complete published key rather than reconstructing its optional dimensions. */
+    const position = storePosition.key;
     await inventory.counts.observe({ operationId: "observe", countId: "count", observedAtEpochMs: time1, observations: [{ position, measurements: observed("5") }] });
     const reconciled = await inventory.counts.reconcile({ operationId: "reconcile", countId: "count", completedAtEpochMs: time3 });
     expect(reconciled.event).toBeUndefined();
@@ -748,6 +757,35 @@ describe("indexed physical count lifecycle", () => {
     expect(started?.metadata?.frozenCost).toEqual(frozenCost);
     expect(storage.readSegmentedStockHead().recordSequence).toBe(before.recordSequence);
     const result = await createTestInventory(storage).counts.replaceAbsolute(command);
+    expect(result.count.status).toBe(InventoryCountStatus.Completed);
+    expect(result.event?.stockEffects.map(
+      /** The retry must publish exactly the originally priced surplus at its complete stock identity. */
+      ({ position, measurementsDelta }) => [position, measurementsDelta],
+    )).toEqual([[
+      {
+        /** The surplus belongs to the received item. */
+        itemId: "item-a",
+        /** Keep the exact scalar revision frozen by the count. */
+        itemRevisionId: "item-a-v2",
+        /** The counted bucket is store, with no other stock dimensions. */
+        placementNodeId: "store",
+      },
+      observed("2"),
+    ]]);
+    expect((await inventory.read.positions(command.selector)).map(
+      /** Check the live bucket and full vector before a later retry could repair missing stock. */
+      ({ key, measurements }) => [key, measurements],
+    )).toEqual([[
+      {
+        /** The resulting stock still belongs to the received item. */
+        itemId: "item-a",
+        /** Reconciliation cannot reinterpret the retained item revision. */
+        itemRevisionId: "item-a-v2",
+        /** The surplus must be visible at the original counted placement. */
+        placementNodeId: "store",
+      },
+      observed("12"),
+    ]]);
     expect(result.count.metadata?.frozenCost).toEqual({ quantity: 2, total: 12, currency: "THB" });
     expect(storage.preparations).toBe(1);
     await expect(inventory.counts.replaceAbsolute({ ...command, metadata: { declaredTotal: 13 } })).rejects.toThrow("changed intent");
@@ -1199,6 +1237,250 @@ describe("indexed physical count lifecycle", () => {
       world.mockRestore();
     }
   });
+
+  it.each([false, true].flatMap(
+    /** Exercise both accepted start routes with unpriced replay, frozen pricing and changed-intent controls. */
+    (canonical) => [
+      {
+        /** Canonical start fallback uses the same public count planner. */
+        canonical,
+        /** No derived metadata means the count reducer can recognize the retained start directly. */
+        preparedMetadata: false,
+        /** Both callers declare the same physical observation. */
+        matchingIntent: true,
+      },
+      {
+        /** Keep the priced control on each supported start route. */
+        canonical,
+        /** Prepared pricing must remain frozen while the outer coordinator resolves the retained start. */
+        preparedMetadata: true,
+        /** The retry repeats the peer's original public declaration. */
+        matchingIntent: true,
+      },
+      {
+        /** Retain changed-intent rejection on each supported start route. */
+        canonical,
+        /** Keep pricing absent so only the authored observation distinguishes the callers. */
+        preparedMetadata: false,
+        /** The peer observes eleven pieces while the waiting caller declares twelve. */
+        matchingIntent: false,
+      },
+    ],
+  ))(
+    "skips pricing after a peer publishes between replay and head reads (canonical=$canonical, preparedMetadata=$preparedMetadata, matchingIntent=$matchingIntent)",
+    /** Retain a genuine public start while a second caller waits before its real snapshot read. */
+    async ({ canonical, preparedMetadata, matchingIntent }) => {
+      /** A successful fresh preparation may return no metadata or freeze the exact discrepancy price. */
+      class RetainedHeadCountStorage extends InMemoryInventoryDurableStorage {
+        /** Count pure pricing calls without changing durable stock or lifecycle records. */
+        preparations = 0;
+
+        /** Derive optional price facts solely from the original core-owned preflight. */
+        prepareSegmentedCountStart(input: PrepareInventorySegmentedCountStartInput) {
+          this.preparations += 1;
+          if (!preparedMetadata) return undefined;
+          /** The priced control must retain its actual two-piece positive discrepancy. */
+          const effect = input.preflightEvent?.stockEffects[0];
+          if (effect === undefined) throw new Error("Expected the priced peer's surplus preflight.");
+          return {
+            /** Retained price evidence must not be recomputed by the waiting caller. */
+            frozenCost: {
+              /** Exact primary quantity accepted by the first fresh preparation. */
+              quantity: effect.measurementsDelta.primary.quantity.amountMinor,
+              /** Adapter-authored total frozen with that discrepancy. */
+              total: 12,
+              /** Currency used by the fixture's retained price. */
+              currency: "THB",
+            },
+          };
+        }
+      }
+      /** Both facades share the real reference adapter and its publication coordinator. */
+      const storage = new RetainedHeadCountStorage();
+      /** The protocol permits an asynchronous head read even though the reference implementation is synchronous. */
+      const indexed: InventorySegmentedCountStorageCapability = storage;
+      /** The first caller will pause only after its operation replay lookup has missed. */
+      const inventory = createTestInventory(storage);
+      await inventory.placement.move({
+        /** Establish a real subtree so an ancestry-free reader may legitimately decline it. */
+        operationId: "lookup-race-place",
+        /** Publish the parent before the physical count time. */
+        occurredAtEpochMs: time0,
+        /** The received stock remains directly anchored at store. */
+        nodeId: "store",
+        /** Both native and canonical starts select this same enclosing root. */
+        into: "count-root",
+      });
+      await inventory.stock.receive({
+        /** Seed one real receipt without editing retained operation state. */
+        operationId: "lookup-race-stock",
+        /** The receipt belongs to the count's physical history. */
+        occurredAtEpochMs: time0,
+        /** Keep all ten pieces at the one selected placement. */
+        to: loosePosition("store"),
+        /** Twelve observed pieces will later require an exact two-piece surplus. */
+        amount: stockAmount("10", "piece"),
+      });
+      /** Original public declaration shared by the matching peer. */
+      const command = {
+        /** Stable start identity held across the replay-to-head race. */
+        operationId: "lookup-race-count",
+        /** One count lifecycle must be completed by either matching caller. */
+        countId: "lookup-race-count",
+        /** Select the real subtree; canonical fallback is legitimate only when ancestry is unavailable. */
+        selector: {
+          /** Retain the received scalar item. */
+          itemId: "item-a",
+          /** Store is the sole stocked descendant of this public placement root. */
+          withinPlacementNodeIds: ["count-root"],
+        },
+        /** The waiting caller declares twelve pieces at the observation cut. */
+        observedMeasurements: observed("12"),
+        /** All lifecycle stages retain this physical observation time. */
+        occurredAtEpochMs: time1,
+      };
+      /** The negative control changes only the peer's original observed quantity. */
+      const peerCommand = matchingIntent ? command : {
+        ...command,
+        /** A different observation must not be accepted as an exact retry. */
+        observedMeasurements: observed("11"),
+      };
+      /** Preserve the actual publication cut before either count caller starts. */
+      const readHead = storage.readSegmentedStockHead.bind(storage);
+      /** Canonical planning must still read the real published world after the peer commits. */
+      const readWorld = storage.readWorld.bind(storage);
+      /** Exact initial stock is compared before and after the rejected changed-intent caller. */
+      const beforePositions = await inventory.read.positions(command.selector);
+      expect(beforePositions).toHaveLength(1);
+      /** Use the complete received identity for later exact effect and live-stock assertions. */
+      const position = beforePositions[0];
+      if (position === undefined) throw new Error("Missing received store position for the count-start race.");
+      expect(position.key).toEqual({
+        /** The authored receipt belongs to this item. */
+        itemId: "item-a",
+        /** The fixture's active scalar definition is pinned by the received row. */
+        itemRevisionId: "item-a-v2",
+        /** No cart, transit or other placement may substitute for store. */
+        placementNodeId: "store",
+      });
+      /** Eventless start publication must advance only the shared revision. */
+      const before = readHead();
+      /** A segment can serve direct selectors while lacking the ancestry needed by this subtree query. */
+      const positionReader = storage.readPositionSegment();
+      /** Preserve its original direct-position implementation for every supported selector. */
+      const queryPositions = positionReader.queryPositions.bind(positionReader);
+      /** Expose an adapter-owned ancestry-free view without mutating the frozen reference reader. */
+      const declinedReader = canonical ? vi.spyOn(storage, "readPositionSegment").mockReturnValue({
+        ...positionReader,
+        /** An unavailable placement index may decline subtree selectors while direct queries still delegate. */
+        queryPositions: (selector) => selector.withinPlacementNodeIds === undefined ? queryPositions(selector) : undefined,
+      }) : undefined;
+      /** Release the waiting caller even when an earlier assertion fails. */
+      let releaseRead = (): void => undefined;
+      /** Signal that the first caller has passed replay lookup and reached its snapshot read. */
+      let markReadEntered = (): void => undefined;
+      /** Wait for actual snapshot-read entry instead of relying on scheduler timing. */
+      const readEntered = new Promise<void>(
+        /** Retain the entry notifier until the adapter call arrives. */
+        (resolve) => { markReadEntered = resolve; },
+      );
+      /** The peer publishes while this first snapshot read is still pending. */
+      const readGate = new Promise<void>(
+        /** Retain the release callback for normal progress and failure cleanup. */
+        (resolve) => { releaseRead = resolve; },
+      );
+      /** Pause before taking the snapshot; the returned data is the real post-peer state. */
+      async function waitForPeer(): Promise<void> {
+        markReadEntered();
+        await readGate;
+      }
+      /** Native planning must avoid complete-world reads; canonical fallback pauses its first real world read. */
+      const world = vi.spyOn(storage, "readWorld");
+      if (canonical) world.mockImplementationOnce(
+        /** Capture the peer's actual published count in the canonical planner's accepted world. */
+        async () => { await waitForPeer(); return readWorld(); },
+      );
+      else world.mockRejectedValue(new Error("Native count-start replay requested the complete world."));
+      /** Pause only the first native snapshot after its replay miss. */
+      const headRead = canonical ? undefined : vi.spyOn(indexed, "readSegmentedStockHead").mockImplementationOnce(
+        /** Read the true shared head after the peer publishes its eventless start. */
+        async () => { await waitForPeer(); return readHead(); },
+      );
+      /** A second public facade publishes a valid start before observation is interrupted. */
+      const peer = createTestInventory(storage);
+      /** Stop at the next public lifecycle call without constructing or changing retained records. */
+      const peerObserve = vi.spyOn(peer.counts, "observe").mockRejectedValueOnce(new Error("Peer stopped after publishing count start."));
+      /** Begin the original caller before the peer can publish. */
+      const first = inventory.counts.replaceAbsolute(command);
+      try {
+        await Promise.race([
+          readEntered,
+          first.then(
+            /** An early settlement means the intended replay-to-head race never happened. */
+            () => { throw new Error("Count settled before reaching its gated snapshot read."); },
+          ),
+        ]);
+        await expect(peer.counts.replaceAbsolute(peerCommand)).rejects.toThrow("Peer stopped after publishing count start.");
+        /** This is the retained public start that the waiting planner will now encounter. */
+        const peerCount = await inventory.read.count(command.countId);
+        if (peerCount === undefined) throw new Error("Missing the peer's published count start.");
+        /** Capture the complete eventless publication cut for the changed-intent rejection control. */
+        const peerHead = readHead();
+        expect(peerHead).toEqual({ ...before,
+          /** A real count start advances only the shared publication revision. */
+          worldRevision: before.worldRevision + 1,
+        });
+        expect(peerCount.status).toBe(InventoryCountStatus.Started);
+        expect(peerCount.observations).toEqual([]);
+        expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
+        expect(await inventory.read.positions(command.selector)).toEqual(beforePositions);
+        expect(storage.preparations).toBe(1);
+        releaseRead();
+        if (!matchingIntent) {
+          await expect(first).rejects.toThrow("changed intent");
+          expect(readHead()).toEqual(peerHead);
+          expect(await inventory.read.count(command.countId)).toEqual(peerCount);
+          expect(await inventory.read.positions(command.selector)).toEqual(beforePositions);
+        }
+        /** The matching caller or an exact peer retry must finish the retained lifecycle. */
+        const completed = matchingIntent ? await first : await createTestInventory(storage).counts.replaceAbsolute(peerCommand);
+        expect(completed.count.status).toBe(InventoryCountStatus.Completed);
+        expect(completed.count.metadata).toEqual(peerCount.metadata);
+        expect(completed.event?.stockEffects.map(
+          /** Compare the complete selected identity and exact signed vector, independent of pricing calls. */
+          ({ position: effectPosition, measurementsDelta }) => [effectPosition, measurementsDelta],
+        )).toEqual([[position.key, observed(matchingIntent ? "2" : "1")]]);
+        expect(await inventory.read.positions(command.selector)).toEqual([{
+          ...position,
+          /** Only the authored observation changes the live stock vector. */
+          measurements: observed(matchingIntent ? "12" : "11"),
+        }]);
+        /** Exact replay after completion must leave both physical publication counters unchanged. */
+        const completedHead = readHead();
+        expect(completedHead).toEqual({ ...before,
+          /** Start, observation and reconciliation publish exactly once each. */
+          worldRevision: before.worldRevision + 3,
+          /** Only the final positive discrepancy appends a physical event. */
+          recordSequence: before.recordSequence + 1,
+        });
+        expect(await createTestInventory(storage).counts.replaceAbsolute(peerCommand)).toEqual({ ...completed,
+          /** Every lifecycle stage is already retained by this final exact retry. */
+          replayed: true,
+        });
+        expect(readHead()).toEqual(completedHead);
+        expect(storage.preparations).toBe(1);
+        if (canonical) expect(world).toHaveBeenCalled();
+        else expect(world).not.toHaveBeenCalled();
+      } finally {
+        releaseRead();
+        await Promise.allSettled([first]);
+        peerObserve.mockRestore();
+        headRead?.mockRestore();
+        world.mockRestore();
+        declinedReader?.mockRestore();
+      }
+    },
+  );
 
   it("converges concurrent absolute retries on one retained discrepancy", async () => {
     const storage = createInMemoryInventoryDurableStorage();

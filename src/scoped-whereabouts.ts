@@ -10,7 +10,7 @@ import {
   type InventoryDurableStorage,
   type InventoryEventQueryStorageCapability,
 } from "./storage.js";
-import { inventoryEventWhereaboutsItemMembership, inventoryEventWhereaboutsLastPlacementMembership, inventoryEventWhereaboutsMembership } from "./whereabouts-membership.js";
+import { inventoryEventWhereaboutsItemMembership, inventoryEventWhereaboutsLastPlacementMembership, inventoryEventWhereaboutsMembershipFromItems } from "./whereabouts-membership.js";
 import type { InventoryWhereaboutsReadState, InventoryWhereaboutsPositionReadState } from "./whereabouts.js";
 
 /** Selected cohort acquisition for the existing current/history semantic owners. */
@@ -175,25 +175,33 @@ function buildIndexedWhereaboutsReadState(
   /** Hydration pairs include inherited correction-root membership from the same retained events. */
   cohortsByItemId: Map<string, Set<string>>,
 ): InventoryWhereaboutsReadState {
+  /** Retain exact journal envelopes so corrections can resolve their original roots. */
   const events = createInventorySparseRecord<InventoryCommittedEvent>();
+  /** Preserve durable sequence lookup for the shared lifecycle reducer. */
   const eventIdsBySequence = createInventorySparseRecord<string>();
+  /** Index only the requested cohort histories, including history-only impacts. */
   const eventSequencesByWhereaboutsId = createInventorySparseRecord<readonly number[]>();
   /** Group durable event sequences by inherited cohort membership for the shared lifecycle reducer. */
   const sequencesByCohort = new Map<string, number[]>();
   for (const event of orderedEvents) {
     setInventorySparseRecordValue(events, event.eventId, event);
     setInventorySparseRecordValue(eventIdsBySequence, String(event.recordSequence), event.eventId);
+    /** Corrections with no physical delta inherit their retained root's cohort membership. */
     const rootId = event.correction?.correctsEventId;
+    /** Journal order makes the original committed root available before its correction. */
     const root = rootId === undefined ? undefined : inventorySparseRecordValue(events, rootId);
-    for (const whereaboutsId of inventoryEventWhereaboutsMembership(event, root)) {
+    /** Derive selected position evidence once for both lifecycle indexing and current hydration. */
+    const itemMembership = inventoryEventWhereaboutsItemMembership(event, root, whereaboutsIds);
+    for (const whereaboutsId of inventoryEventWhereaboutsMembershipFromItems(event, itemMembership)) {
       if (!whereaboutsIds.has(whereaboutsId)) continue;
+      /** Keep every retained envelope in the selected cohort's durable sequence order. */
       const sequences = sequencesByCohort.get(whereaboutsId);
       if (sequences === undefined) sequencesByCohort.set(whereaboutsId, [event.recordSequence]);
       else sequences.push(event.recordSequence);
     }
-    for (const [whereaboutsId, itemIds] of inventoryEventWhereaboutsItemMembership(event, root)) {
-      if (!whereaboutsIds.has(whereaboutsId)) continue;
+    for (const [whereaboutsId, itemIds] of itemMembership) {
       for (const itemId of itemIds) {
+        /** Hydrate only exact item/cohort pairs retained by the selected history. */
         let cohorts = cohortsByItemId.get(itemId);
         if (cohorts === undefined) cohortsByItemId.set(itemId, cohorts = new Set());
         cohorts.add(whereaboutsId);
@@ -202,9 +210,17 @@ function buildIndexedWhereaboutsReadState(
   }
   for (const [id, sequences] of sequencesByCohort) setInventorySparseRecordValue(eventSequencesByWhereaboutsId, id, sequences);
   return {
-    events, eventIdsBySequence, eventSequencesByWhereaboutsId,
+    /** Retained envelopes include the original roots needed by correction history. */
+    events,
+    /** Resolve durable journal sequence to the exact retained envelope. */
+    eventIdsBySequence,
+    /** Preserve history-only cohorts even when no hydration pair was collected. */
+    eventSequencesByWhereaboutsId,
+    /** Current rows are filled from the fenced native position reader after history indexing. */
     positions: createInventorySparseRecord<InventoryStockPosition>(),
+    /** Current cohort postings are populated by the same subsequent hydration. */
     positionIdsByWhereaboutsId: createInventorySparseRecord<readonly string[]>(),
+    /** Current item postings remain separate from retained historical membership. */
     positionIdsByItemId: createInventorySparseRecord<readonly string[]>(),
   };
 }

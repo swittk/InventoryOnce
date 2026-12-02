@@ -108,8 +108,8 @@ export function inventoryWhereaboutsLifecycles(
   const itemMembershipByEventId = lifecycleIds.length > 1
     ? new Map<string, ReadonlyMap<string, ReadonlySet<string>>>()
     : undefined;
-  /** Retain only selected membership entries across shared events in this read. */
-  const selectedCohorts = itemMembershipByEventId === undefined ? undefined : new Set(lifecycleIds);
+  /** Bound membership collection before allocation for both exact and multi-cohort reads. */
+  const selectedCohorts = onlyWhereaboutsIds ?? new Set(lifecycleIds);
   for (const whereaboutsId of lifecycleIds) {
     const sequences =
       inventorySparseRecordValue(
@@ -143,20 +143,15 @@ export function inventoryWhereaboutsLifecycles(
         event,
         actions: inventoryWhereaboutsActionsForEvent(event, whereaboutsId),
       });
+      /** Reuse a shared event only when another selected lifecycle can consume the same membership. */
       let itemMembership = itemMembershipByEventId?.get(eventId);
       if (itemMembership === undefined) {
+        /** Corrections retain the physical membership of their original committed event. */
         const rootId = event.correction?.correctsEventId;
+        /** Resolve the retained root from the same immutable history cut. */
         const root = rootId === undefined ? undefined : inventorySparseRecordValue(projection.events, rootId);
-        itemMembership = inventoryEventWhereaboutsItemMembership(event, root);
-        if (itemMembershipByEventId !== undefined && selectedCohorts !== undefined) {
-          /** Wide events contribute only the requested cohort entries to the reusable cache. */
-          const selectedMembership = new Map<string, ReadonlySet<string>>();
-          for (const [cohortId, itemIds] of itemMembership) {
-            if (selectedCohorts.has(cohortId)) selectedMembership.set(cohortId, itemIds);
-          }
-          itemMembership = selectedMembership;
-          itemMembershipByEventId.set(eventId, itemMembership);
-        }
+        itemMembership = inventoryEventWhereaboutsItemMembership(event, root, selectedCohorts);
+        itemMembershipByEventId?.set(eventId, itemMembership);
       }
       for (const itemId of itemMembership.get(whereaboutsId) ?? []) {
         builder.itemIds.add(itemId);

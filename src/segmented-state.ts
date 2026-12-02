@@ -839,7 +839,10 @@ export class InMemoryInventorySegmentedPositionStore
       /** Preserve the unknown start of a seeded positive destination. */
       positionIsPositive: (positionId) => (this.positions.get(positionId)?.measurements.primary.quantity.amountMinor ?? 0) > 0,
     });
-    for (const [positionId, position] of nextRows) {
+    /** Both maps have the same insertion order; affected keys remain available for depleted rows. */
+    for (const [positionId, arrivalKey] of nextKeys) {
+      /** A zero final balance intentionally has no live row. */
+      const position = nextRows.get(positionId);
       const positive = position !== undefined && position.measurements.primary.quantity.amountMinor > 0;
       const serialId = position?.key.serialId;
       if (positive && serialId !== undefined) {
@@ -850,8 +853,6 @@ export class InMemoryInventorySegmentedPositionStore
       }
       if (positiveLayerStarts.has(positionId)) {
         if (!positive) {
-          // The stock-effect loop records nextKeys before every matching nextRows entry, including depleted rows.
-          const arrivalKey = nextKeys.get(positionId)!;
           const arrivalSerial = arrivalKey.serialId;
           const embodiedNodeId = arrivalSerial === undefined ? undefined :
             input.boundNodeId?.(inventorySerialIdentity(arrivalKey.itemId, arrivalSerial));

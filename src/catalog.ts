@@ -3668,7 +3668,7 @@ function compareTransformationLine(
   return compareInventoryIdentityText(left.lineId, right.lineId);
 }
 
-/** Sort transformation revisions by stable transformation then exact revision identity. */
+/** Sort by stable transformation ID, then exact revision ID, so canonical and captured lookups agree. */
 export function compareTransformationRevision(
   left: InventoryTransformationDefinitionRevision,
   right: InventoryTransformationDefinitionRevision

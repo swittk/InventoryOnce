@@ -656,6 +656,8 @@ describe("indexed first-class transfer lifecycle", () => {
       expect(sourceAfterDispatch).toHaveLength(1);
       expect(sourceAfterDispatch[0]?.key.transferId).toBeUndefined();
       expect(sourceAfterDispatch[0]?.measurements.primary.quantity).toEqual(parseQuantity("4", "piece"));
+      // Dispatch credits transit; the destination remains empty until receive publishes.
+      expect(await at("B")).toEqual([]);
       expect((await storage.readSegmentedStockHead()).worldRevision).toBe(before.worldRevision + 2);
 
       const received = await inventory.transfers.receive(receive);

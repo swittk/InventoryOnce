@@ -10537,7 +10537,7 @@ interface CommitAbsoluteCountStartInput {
   readonly intentFingerprint: string;
 }
 
-/** Freeze exact bucket selection and preflight the later lifecycle stages in the durable start planner. */
+/** Freeze exact selection and preflight later stages; a retained start keeps its original preparation. */
 async function commitAbsoluteCountStart({
   internals,
   input,
@@ -10689,7 +10689,9 @@ async function commitAbsoluteCountStart({
           ? {}
           : { reconciliationEventId: reconciliation.event.eventId }),
       });
-      const derivedMetadata = await prepareStartMetadata(started.count, reconciliation.event);
+      /** A peer may retain this eventless start after replay lookup; its preparation must not run again. */
+      const derivedMetadata = started.replayed
+        ? undefined : await prepareStartMetadata(started.count, reconciliation.event);
       if (derivedMetadata !== undefined) {
         // Retain the derived metadata and its discrepancy together; retries never reprice this start.
         started = startInventoryCount({

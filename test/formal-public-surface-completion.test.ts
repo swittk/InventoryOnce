@@ -388,10 +388,27 @@ describe("remaining public implementation surfaces", () => {
     expect(detachedStock[0]?.measurements.primary.quantity).toEqual(parseQuantity("2", "piece"));
     /** Inspect the published Missing state before the following scrap can consume it. */
     const beforeScrap = projectInventoryEvents({ catalog, deficitPolicy: InventoryDeficitPolicy.Reject, events: committed.slice(0, -1) });
+    /** Select the unresolved live row before Scrap can remove the lifecycle evidence. */
     const missingStock = Object.values(beforeScrap.positions).filter((position) =>
       position.key.whereaboutsState === InventoryStockWhereaboutsState.Missing &&
       position.measurements.primary.quantity.amountMinor !== 0);
     expect(missingStock).toHaveLength(1);
+    expect(missingStock[0]?.key).toEqual({
+      /** Stable item carried through the authored whereabouts transition. */
+      itemId: "item-a",
+      /** Exact active revision used by the fixture's physical events. */
+      itemRevisionId: "item-a-v2",
+      /** Cohort created by the authored MarkMissing operation. */
+      whereaboutsId: "inventory:whereabouts:pure-missing",
+      /** The row is unresolved Missing stock before Scrap. */
+      whereaboutsState: InventoryStockWhereaboutsState.Missing,
+      /** MarkMissing loses track of stock placed in the room. */
+      lastPlacementNodeId: "room",
+      /** Leaving known placement establishes the departure time. */
+      detachedAtEpochMs: time1,
+      /** The same authored operation records when stock became missing. */
+      missingAtEpochMs: time1,
+    });
     expect(missingStock[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
     /** Exact source identity stays independent of the builders whose reversible effects are under test. */
     const sourceKey = { ...source, itemRevisionId: "item-a-v2" };

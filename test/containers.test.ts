@@ -1641,6 +1641,8 @@ it.each(["stable", "peer", "failure"] as const)("reads subtree postings concurre
   try {
     if (mode === "failure") {
       await expect(inventory.placement.issueContents(command)).rejects.toThrow("Direct posting unavailable.");
+      // Observe the rejection boundary before another await can drain unfinished siblings.
+      expect(active).toBe(0);
       expect(storage.readSegmentedStockHead()).toEqual(initial);
       expect(await storage.readOperation(command.operationId)).toBeUndefined();
       expect(positions.positionsByPlacement("subtree-root")[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));

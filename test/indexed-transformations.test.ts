@@ -141,6 +141,46 @@ describe("indexed ordinary transformations", () => {
       [{ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "store", lotId: "B" }, parseQuantity("1", "piece")],
     ]);
     expect(storage.readSegmentedLotDefinition({ itemId: "item-a", lotId: "B" })?.definition.expiresAtEpochMs).toBe(time3);
+    /** Repair's own receipt identifies the event before a public retry can supply or restore genealogy. */
+    const repairedEventId = repairReceipts.find(
+      /** Select the real interrupted transformation among all repaired operations. */
+      (receipt) => receipt.operationId === command.operationId,
+    )?.eventId;
+    if (repairedEventId === undefined) throw new Error("Missing repaired transformation event identity.");
+    /** The complete A-to-B edge must already belong to the repaired transformation. */
+    const genealogyAfterRepair = await storage["segmentedOutgoingGenealogy"]({
+      /** The consumed source is a lot rather than a serial or container. */
+      kind: InventoryTraceabilityNodeKind.Lot,
+      /** Genealogy remains within the converted item. */
+      itemId: "item-a",
+      /** Read the consumed source lot's outgoing edges. */
+      id: "A",
+    });
+    expect(genealogyAfterRepair.map(
+      /** Require both exact endpoints and the repair event's creator identity before replay. */
+      ({ kind, from, to, createdByEventId }) => [
+        kind, from, to, createdByEventId,
+      ],
+    )).toEqual([[
+      InventoryTraceabilityRelationKind.Genealogy,
+      {
+        /** The source endpoint is the consumed lot. */
+        kind: InventoryTraceabilityNodeKind.Lot,
+        /** Keep the source item's exact identity. */
+        itemId: "item-a",
+        /** The transformation consumes A. */
+        id: "A",
+      },
+      {
+        /** The output endpoint is the produced lot. */
+        kind: InventoryTraceabilityNodeKind.Lot,
+        /** Keep the output item's exact identity. */
+        itemId: "item-a",
+        /** The transformation produces B. */
+        id: "B",
+      },
+      repairedEventId,
+    ]]);
     const result = await createTestInventory(storage).stock.transform(command);
     expect(result).toMatchObject({ replayed: true, receipt: { worldRevision: 2 } });
     await expect(inventory.stock.transform({ operationId: "reverse-cycle", occurredAtEpochMs: time2, consume: [line("B")], produce: [line("A")] })).rejects.toThrow(/cycl/i);
