@@ -141,8 +141,8 @@ export function planInventoryPlacementChanges({
   /** Cycle checks see every final edge, including explicit removal of a current parent. */
   const finalParentNodeId = (nodeId: PlacementNodeId): PlacementNodeId | undefined =>
     nextParentByNodeId.has(nodeId) ? nextParentByNodeId.get(nodeId) : parentNodeId(nodeId);
-  /** Completed paths share this fixed final-edge overlay, so sibling changes reuse proven acyclic suffixes. */
-  const completedFinalPaths = new Set<PlacementNodeId>();
+  /** Only multi-change batches can reuse acyclic suffixes under this fixed final-edge overlay. */
+  const completedFinalPaths = normalizedChanges.length > 1 ? new Set<PlacementNodeId>() : undefined;
   for (const change of normalizedChanges) {
     const destinationNodeId = change.toParentNodeId;
     if (destinationNodeId === undefined) continue;
@@ -376,18 +376,20 @@ export function inventoryPlacementSubtreeNodeIds(
 function assertPlacementChangeHasNoCycle(
   parentNodeId: (nodeId: PlacementNodeId) => PlacementNodeId | undefined,
   changedNodeId: PlacementNodeId,
-  /** Nodes whose complete path was already proven acyclic under this same final-edge overlay. */
-  completedFinalPaths: Set<PlacementNodeId>,
+  /** Multi-change batches retain nodes proven acyclic under this same final-edge overlay. */
+  completedFinalPaths: Set<PlacementNodeId> | undefined,
 ): void {
   /** Only this changed node and its final ancestor path participate in the cycle check. */
   const visited = new Set<PlacementNodeId>();
   let current: PlacementNodeId | undefined = changedNodeId;
-  while (current !== undefined && !completedFinalPaths.has(current)) {
+  while (current !== undefined && !completedFinalPaths?.has(current)) {
     if (visited.has(current)) {
       throw new Error(`Placement graph contains a cycle at '${current}'.`);
     }
     visited.add(current);
     current = parentNodeId(current);
   }
-  for (const nodeId of visited) completedFinalPaths.add(nodeId);
+  if (completedFinalPaths !== undefined) {
+    for (const nodeId of visited) completedFinalPaths.add(nodeId);
+  }
 }

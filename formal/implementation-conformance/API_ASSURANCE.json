@@ -12770,7 +12770,7 @@
           "path": "src/picking.ts"
         },
         {
-          "occurrences": 2,
+          "occurrences": 1,
           "path": "src/placement.ts"
         },
         {
@@ -27519,7 +27519,7 @@
               "column": 1,
               "file": "src/placement.ts",
               "hasBody": true,
-              "id": "src/placement.ts:6863:applyInventoryPlacementChanges",
+              "id": "src/placement.ts:6893:applyInventoryPlacementChanges",
               "kind": "FunctionDeclaration",
               "line": 158,
               "name": "applyInventoryPlacementChanges",
@@ -27530,7 +27530,7 @@
             "column": 1,
             "file": "src/placement.ts",
             "hasBody": true,
-            "id": "src/placement.ts:6863:applyInventoryPlacementChanges",
+            "id": "src/placement.ts:6893:applyInventoryPlacementChanges",
             "kind": "FunctionDeclaration",
             "line": 158,
             "name": "applyInventoryPlacementChanges"
@@ -27559,7 +27559,7 @@
           "column": 1,
           "file": "src/placement.ts",
           "hasBody": true,
-          "id": "src/placement.ts:6863:applyInventoryPlacementChanges",
+          "id": "src/placement.ts:6893:applyInventoryPlacementChanges",
           "kind": "FunctionDeclaration",
           "line": 158,
           "name": "applyInventoryPlacementChanges"
@@ -46535,7 +46535,7 @@
               "column": 1,
               "file": "src/placement.ts",
               "hasBody": true,
-              "id": "src/placement.ts:14458:inventoryPlacementAncestry",
+              "id": "src/placement.ts:14488:inventoryPlacementAncestry",
               "kind": "FunctionDeclaration",
               "line": 323,
               "name": "inventoryPlacementAncestry",
@@ -46546,7 +46546,7 @@
             "column": 1,
             "file": "src/placement.ts",
             "hasBody": true,
-            "id": "src/placement.ts:14458:inventoryPlacementAncestry",
+            "id": "src/placement.ts:14488:inventoryPlacementAncestry",
             "kind": "FunctionDeclaration",
             "line": 323,
             "name": "inventoryPlacementAncestry"
@@ -46575,7 +46575,7 @@
           "column": 1,
           "file": "src/placement.ts",
           "hasBody": true,
-          "id": "src/placement.ts:14458:inventoryPlacementAncestry",
+          "id": "src/placement.ts:14488:inventoryPlacementAncestry",
           "kind": "FunctionDeclaration",
           "line": 323,
           "name": "inventoryPlacementAncestry"
@@ -47023,7 +47023,7 @@
               "column": 1,
               "file": "src/placement.ts",
               "hasBody": true,
-              "id": "src/placement.ts:13645:inventoryPlacementNodeIsWithin",
+              "id": "src/placement.ts:13675:inventoryPlacementNodeIsWithin",
               "kind": "FunctionDeclaration",
               "line": 299,
               "name": "inventoryPlacementNodeIsWithin",
@@ -47034,7 +47034,7 @@
             "column": 1,
             "file": "src/placement.ts",
             "hasBody": true,
-            "id": "src/placement.ts:13645:inventoryPlacementNodeIsWithin",
+            "id": "src/placement.ts:13675:inventoryPlacementNodeIsWithin",
             "kind": "FunctionDeclaration",
             "line": 299,
             "name": "inventoryPlacementNodeIsWithin"
@@ -47059,7 +47059,7 @@
           "column": 1,
           "file": "src/placement.ts",
           "hasBody": true,
-          "id": "src/placement.ts:13645:inventoryPlacementNodeIsWithin",
+          "id": "src/placement.ts:13675:inventoryPlacementNodeIsWithin",
           "kind": "FunctionDeclaration",
           "line": 299,
           "name": "inventoryPlacementNodeIsWithin"
@@ -47171,7 +47171,7 @@
               "column": 1,
               "file": "src/placement.ts",
               "hasBody": true,
-              "id": "src/placement.ts:11148:inventoryPlacementNodesChildrenFirst",
+              "id": "src/placement.ts:11178:inventoryPlacementNodesChildrenFirst",
               "kind": "FunctionDeclaration",
               "line": 245,
               "name": "inventoryPlacementNodesChildrenFirst",
@@ -47182,7 +47182,7 @@
             "column": 1,
             "file": "src/placement.ts",
             "hasBody": true,
-            "id": "src/placement.ts:11148:inventoryPlacementNodesChildrenFirst",
+            "id": "src/placement.ts:11178:inventoryPlacementNodesChildrenFirst",
             "kind": "FunctionDeclaration",
             "line": 245,
             "name": "inventoryPlacementNodesChildrenFirst"
@@ -47211,7 +47211,7 @@
           "column": 1,
           "file": "src/placement.ts",
           "hasBody": true,
-          "id": "src/placement.ts:11148:inventoryPlacementNodesChildrenFirst",
+          "id": "src/placement.ts:11178:inventoryPlacementNodesChildrenFirst",
           "kind": "FunctionDeclaration",
           "line": 245,
           "name": "inventoryPlacementNodesChildrenFirst"
@@ -47309,7 +47309,7 @@
               "column": 1,
               "file": "src/placement.ts",
               "hasBody": true,
-              "id": "src/placement.ts:11662:inventoryPlacementNodesChildrenFirstFromParents",
+              "id": "src/placement.ts:11692:inventoryPlacementNodesChildrenFirstFromParents",
               "kind": "FunctionDeclaration",
               "line": 257,
               "name": "inventoryPlacementNodesChildrenFirstFromParents",
@@ -47320,7 +47320,7 @@
             "column": 1,
             "file": "src/placement.ts",
             "hasBody": true,
-            "id": "src/placement.ts:11662:inventoryPlacementNodesChildrenFirstFromParents",
+            "id": "src/placement.ts:11692:inventoryPlacementNodesChildrenFirstFromParents",
             "kind": "FunctionDeclaration",
             "line": 257,
             "name": "inventoryPlacementNodesChildrenFirstFromParents"
@@ -47349,7 +47349,7 @@
           "column": 1,
           "file": "src/placement.ts",
           "hasBody": true,
-          "id": "src/placement.ts:11662:inventoryPlacementNodesChildrenFirstFromParents",
+          "id": "src/placement.ts:11692:inventoryPlacementNodesChildrenFirstFromParents",
           "kind": "FunctionDeclaration",
           "line": 257,
           "name": "inventoryPlacementNodesChildrenFirstFromParents"
@@ -47465,7 +47465,7 @@
               "column": 1,
               "file": "src/placement.ts",
               "hasBody": true,
-              "id": "src/placement.ts:9914:inventoryPlacementParentNodeId",
+              "id": "src/placement.ts:9944:inventoryPlacementParentNodeId",
               "kind": "FunctionDeclaration",
               "line": 220,
               "name": "inventoryPlacementParentNodeId",
@@ -47476,7 +47476,7 @@
             "column": 1,
             "file": "src/placement.ts",
             "hasBody": true,
-            "id": "src/placement.ts:9914:inventoryPlacementParentNodeId",
+            "id": "src/placement.ts:9944:inventoryPlacementParentNodeId",
             "kind": "FunctionDeclaration",
             "line": 220,
             "name": "inventoryPlacementParentNodeId"
@@ -47501,7 +47501,7 @@
           "column": 1,
           "file": "src/placement.ts",
           "hasBody": true,
-          "id": "src/placement.ts:9914:inventoryPlacementParentNodeId",
+          "id": "src/placement.ts:9944:inventoryPlacementParentNodeId",
           "kind": "FunctionDeclaration",
           "line": 220,
           "name": "inventoryPlacementParentNodeId"
@@ -47608,7 +47608,7 @@
               "column": 1,
               "file": "src/placement.ts",
               "hasBody": true,
-              "id": "src/placement.ts:15211:inventoryPlacementSubtreeNodeIds",
+              "id": "src/placement.ts:15241:inventoryPlacementSubtreeNodeIds",
               "kind": "FunctionDeclaration",
               "line": 346,
               "name": "inventoryPlacementSubtreeNodeIds",
@@ -47619,7 +47619,7 @@
             "column": 1,
             "file": "src/placement.ts",
             "hasBody": true,
-            "id": "src/placement.ts:15211:inventoryPlacementSubtreeNodeIds",
+            "id": "src/placement.ts:15241:inventoryPlacementSubtreeNodeIds",
             "kind": "FunctionDeclaration",
             "line": 346,
             "name": "inventoryPlacementSubtreeNodeIds"
@@ -47648,7 +47648,7 @@
           "column": 1,
           "file": "src/placement.ts",
           "hasBody": true,
-          "id": "src/placement.ts:15211:inventoryPlacementSubtreeNodeIds",
+          "id": "src/placement.ts:15241:inventoryPlacementSubtreeNodeIds",
           "kind": "FunctionDeclaration",
           "line": 346,
           "name": "inventoryPlacementSubtreeNodeIds"
@@ -116311,7 +116311,7 @@
           "path": "src/picking.ts"
         },
         {
-          "occurrences": 2,
+          "occurrences": 1,
           "path": "src/placement.ts"
         },
         {
@@ -120120,5 +120120,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "c24abf77ca7c603d8eb53978fd1ff4cb787796f52f6839b7a86c13be5cd7f267"
+  "surfaceSha256": "cc657eff370847727cfdce928d337358fde83116b9b6deab274d7d87dc94dafe"
 }
