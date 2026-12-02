@@ -740,14 +740,24 @@ export function inspectWorkingInventoryReservationFeasibility({
     if (first === undefined) continue;
     const item = catalog.itemRevision(first.itemRevisionId);
     const axis = catalog.measurementAxis(item, item.reservationAxisId);
+    /** Capture each list once for routing and the existing exact-allocation solver. */
+    const allocationsByReservation = reservations.map(
+      /** Retain the same immutable list that the selected solver will consume. */
+      (reservation) => reservation.allocations
+    );
+    /** Exact-only groups return before constructing the bounded broad-claim edge graph. */
+    const allClaimsExactlyAllocated = allocationsByReservation.every(
+      /** A nonempty retained allocation list selects the existing exact-claim path. */
+      (allocations) => allocations.length > 0
+    );
     // Index lengths give a conservative bound without building a second eligibility graph.
     // One claim cannot contain disconnected claim components and keeps the existing solver limits.
     const rowCount = projection.positionIdsByItemRevisionId[first.itemRevisionId]?.length ?? 0;
     const fitsSingleSolver = reservations.length <= MAXIMUM_RESERVATION_FEASIBILITY_RESERVATIONS &&
       (reservations.length === 1 || (rowCount <= MAXIMUM_RESERVATION_FEASIBILITY_POSITIONS &&
-        reservations.length * rowCount <= MAXIMUM_RESERVATION_FEASIBILITY_EDGES));
+        (allClaimsExactlyAllocated || reservations.length * rowCount <= MAXIMUM_RESERVATION_FEASIBILITY_EDGES)));
     const feasibility = fitsSingleSolver
-      ? reservationGroupFeasibility(catalog, projection, reservations, atEpochMs)
+      ? reservationGroupFeasibility(catalog, projection, reservations, atEpochMs, allocationsByReservation)
       : partitionedReservationGroupFeasibility({ catalog, projection, book, atEpochMs }, reservations);
     const shortage = {
       amountMinor: feasibility.requestedMinor - feasibility.fulfillableMinor,
@@ -1643,7 +1653,9 @@ function reservationGroupFeasibility(
   catalog: InventoryCatalogLookup,
   projection: InventoryReservationStockContext,
   reservations: readonly InventoryReservation[],
-  atEpochMs: number
+  atEpochMs: number,
+  /** Reuse allocation lists captured for routing, in the same reservation order. */
+  capturedAllocations?: readonly (readonly InventoryReservationAllocation[])[]
 ): ReservationGroupFeasibility {
   const first = reservations[0];
   if (first === undefined) {
@@ -1657,7 +1669,7 @@ function reservationGroupFeasibility(
     );
   }
   // Freeze each allocation list once. Exact claims do not need broad selector × position scans.
-  const allocationsByReservation = reservations.map(
+  const allocationsByReservation = capturedAllocations ?? reservations.map(
     /** Freeze one reservation's exact allocation list before graph construction. */
     (reservation) => reservation.allocations
   );
