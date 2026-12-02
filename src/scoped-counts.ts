@@ -38,7 +38,7 @@ export interface ReadInventorySegmentedCountStateInput {
 export interface CommitInventorySegmentedCountOperationInput {
   /** Captured versioned catalogue commitment used by the semantic count planner. */
   readonly catalogRoot: string;
-  /** Complete definitions only for an explicitly configured revision-zero bootstrap. */
+  /** Configured genesis definitions while the catalogue root is empty and no journal record exists; eventless world revisions may already exist. */
   readonly initialCatalog?: InventoryCatalogSnapshot;
   /** Stable public lifecycle retry identity. */
   readonly operationId: string;

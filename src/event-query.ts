@@ -488,7 +488,9 @@ export function inventoryEventResourceKeys(
 ): readonly string[] {
   const keys = new Set<string>(["event:" + event.eventId]);
   // Cohort discovery excludes ordinary item stock history and unrelated cohorts in a wide event.
-  for (const itemIds of inventoryEventWhereaboutsItemMembership(event).values()) {
+  for (const [whereaboutsId, itemIds] of inventoryEventWhereaboutsItemMembership(event)) {
+    // The same public posting covers stock and provenance-only evidence for the exact cohort.
+    keys.add(inventoryWhereaboutsEventKey(whereaboutsId));
     for (const itemId of itemIds) keys.add(inventoryWhereaboutsItemEventKey(itemId));
   }
   for (const nodeIds of inventoryEventWhereaboutsLastPlacementMembership(event).values()) {

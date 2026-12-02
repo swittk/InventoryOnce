@@ -307,8 +307,18 @@ interface InventoryReservationIntervalNode {
   height: number;
   /** Greatest interval end in this subtree; expired branches can be skipped. */
   latestUntil: number;
-  /** Retained interval count used after excluding postings empty at the query cut. */
+  /** Retained interval count supplying a cheap upper bound before cut-specific counting. */
   size: number;
+}
+
+/** Query-local progress counting eligible intervals without repeating an already visited prefix. */
+interface InventoryReservationPostingCount {
+  /** One cut-bound traversal over the existing augmented interval tree. */
+  readonly intervals: Iterator<InventoryReservationInterval>;
+  /** Eligible intervals already observed; a lower bound until traversal completes. */
+  count: number;
+  /** Whether count is exact because the posting's eligible traversal ended. */
+  complete: boolean;
 }
 
 /** Reference interval postings updated only for one published reservation transition. */
@@ -434,40 +444,58 @@ export class InMemoryInventoryReservationIndex {
     if (this.intervals.size === 0) return;
     /** A claim may be reached by several selected positions or alternative postings. */
     const seen = new Set<string>();
-    /** Cache cut eligibility across the same physical postings repeated by different selected rows. */
-    const retainedSizesAtCut = new Map<string, number>();
+    /** Reuse bounded active counts across postings shared by distinct selected positions. */
+    const countsAtCut = new Map<string, InventoryReservationPostingCount>();
     /** Reuse intersections with no remaining unmatched candidates within this fixed-cut query. */
     const exhaustedIntersections = new Set<string>();
-    /** Keep the existing size estimate only when the interval tree proves at least one active row. */
-    const postingSizeAtCut = (key: string): number => {
-      let size = retainedSizesAtCut.get(key);
-      if (size === undefined) {
-        const root = this.postings.get(key);
-        size = 0;
-        // Stop at the first eligible interval; do not enumerate every group's active membership.
-        if (root !== undefined) for (const _interval of reservationIntervalsAt(root, input.atEpochMs)) {
-          size = root.size;
-          break;
-        }
-        retainedSizesAtCut.set(key, size);
+    /** Count only far enough to prove whether a posting can improve the current candidate bound. */
+    const postingCountAtCut = (key: string, limit: number): number => {
+      /** Retain traversal progress when a later clause needs a larger bound for this posting. */
+      let counted = countsAtCut.get(key);
+      if (counted === undefined) {
+        counted = {
+          /** The existing tree skips ended and future intervals at this exact occurrence cut. */
+          intervals: reservationIntervalsAt(this.postings.get(key), input.atEpochMs)[Symbol.iterator](),
+          /** No eligible interval has been observed for this posting yet. */
+          count: 0,
+          /** An empty tree is established by the same iterator as every other posting. */
+          complete: false,
+        };
+        countsAtCut.set(key, counted);
       }
-      return size;
+      while (!counted.complete && counted.count < limit) {
+        if (counted.intervals.next().done) counted.complete = true;
+        else counted.count += 1;
+      }
+      return counted.count;
     };
     for (const clause of inventoryReservationIndexClauses(input, this.qualifiedDimensionIdsForRevision)) {
       const residualInput = input.selection === InventoryReservationQuerySelection.BroadRepresentatives || clause.positionQuery === undefined
         ? input : { ...input, positions: [clause.positionQuery] };
+      /** Retained sizes provide a cheap initial upper bound, never the final active comparison. */
       let smallest: InventoryReservationIndexKeyGroup | undefined;
+      /** Every selected candidate group's actual active count is at most this current bound. */
       let smallestCount = Infinity;
+      for (const group of clause.groups) {
+        /** Sum alternative posting sizes without traversing their retained history. */
+        let retainedCount = 0;
+        for (const key of group.keys) retainedCount += this.postings.get(key)?.size ?? 0;
+        if (retainedCount < smallestCount) { smallest = group; smallestCount = retainedCount; }
+      }
+      if (smallestCount === 0) continue;
       /** Ordered eligible groups identify repeated intersections independently of inactive alternatives. */
       const eligibleGroups: string[][] = [];
       for (const group of clause.groups) {
+        /** Exact when smaller than the current bound, otherwise sufficient to reject this candidate. */
         let count = 0;
         /** Only alternatives with an interval active at this cut contribute to the group's identity. */
         const eligibleKeys: string[] = [];
         for (const key of group.keys) {
-          /** Reuse the cut-specific retained candidate estimate for this alternative. */
-          const size = postingSizeAtCut(key);
-          if (size > 0) { count += size; eligibleKeys.push(key); }
+          /** Single-group queries need presence only, preserving early bounded representative reads. */
+          const limit = clause.groups.length === 1 ? 1 : Math.max(1, smallestCount - count);
+          /** Continue at most to the current best bound and retain this work for later clauses. */
+          const activeCount = postingCountAtCut(key, limit);
+          if (activeCount > 0) { count += activeCount; eligibleKeys.push(key); }
         }
         eligibleGroups.push(eligibleKeys);
         if (count < smallestCount) { smallest = group; smallestCount = count; }

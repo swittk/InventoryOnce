@@ -458,8 +458,10 @@ describe("native selected summary acquisition and read contention", () => {
           .toEqual(parseQuantity("0", "piece"));
       }
       expect(query).toHaveBeenCalledTimes(3);
-      expect(query.mock.calls.map(([selector]) => selector.itemRevisionIds?.[0]).sort())
-        .toEqual(["native-member-v1", "native-shared-v1", "native-zero-v1"]);
+      expect(query.mock.calls.map(
+        /** Reject any extra inactive or unrelated revision after the expected first entry. */
+        ([selector]) => selector.itemRevisionIds,
+      ).sort()).toEqual([["native-member-v1"], ["native-shared-v1"], ["native-zero-v1"]]);
       expect(keys.mock.calls.flatMap(([input]) => input.keys).some((key) => key.id === "native-cold-v1" || key.id === "native-shared-v2")).toBe(false);
       expect(indexes).not.toHaveBeenCalled();
       expect(claims).not.toHaveBeenCalled();

@@ -136,14 +136,43 @@ describe("indexed ordinary transformations", () => {
     const genealogyBeforeRepair = await storage["segmentedOutgoingGenealogy"]({
       kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: "A",
     });
-    expect(genealogyBeforeRepair.map(
-      /** Endpoints establish the retained edge without requiring a result from the interrupted call. */
-      (relation) => ({ kind: relation.kind, from: relation.from, to: relation.to }))).toEqual(published ? [{
-        kind: InventoryTraceabilityRelationKind.Genealogy,
-        from: { kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: "A" },
-        to: { kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: "B" },
-      }] : []);
+    /** The retained receipt identifies the real conversion even though its public call was interrupted. */
+    const retainedEventId = (await storage.readOperation(command.operationId))?.receipt.eventId;
+    if (retainedEventId === undefined) throw new Error("Missing retained transformation event before repair.");
+    expect(genealogyBeforeRepair).toEqual(published ? [{
+      /** The physical conversion creates a genealogy edge. */
+      kind: InventoryTraceabilityRelationKind.Genealogy,
+      /** The complete consumed-lot endpoint must already be published. */
+      from: {
+        /** Conversion consumes a lot rather than a serial or placement. */
+        kind: InventoryTraceabilityNodeKind.Lot,
+        /** The source lot belongs to the converted item. */
+        itemId: "item-a",
+        /** A is the physically consumed lot. */
+        id: "A",
+      },
+      /** The produced-lot endpoint becomes visible at the same cut. */
+      to: {
+        /** Conversion produces a lot in the same traceability domain. */
+        kind: InventoryTraceabilityNodeKind.Lot,
+        /** The output remains within the converted item. */
+        itemId: "item-a",
+        /** B is the newly produced lot. */
+        id: "B",
+      },
+      /** Before repair, the edge already belongs to this conversion rather than the seed receipt. */
+      createdByEventId: retainedEventId,
+    }] : []);
+    /** Recovery publishes one conversion regardless of which original publication cut was interrupted. */
+    const completedHead = {
+      ...seedHead,
+      /** Advance physical publication exactly once. */
+      worldRevision: seedHead.worldRevision + 1,
+      /** Append exactly the retained conversion event. */
+      recordSequence: seedHead.recordSequence + 1,
+    };
     const repairReceipts = await repairInventoryDurableOperations({ storage });
+    expect(storage.readSegmentedStockHead()).toEqual(completedHead);
     expect(repairReceipts.map(({ operationId }) => operationId)).toContain(command.operationId);
     expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
     expect(await inventory.read.positions({ itemId: "item-a", lotIds: ["A"] })).toEqual([]);
@@ -195,6 +224,7 @@ describe("indexed ordinary transformations", () => {
     ]]);
     const result = await createTestInventory(storage).stock.transform(command);
     expect(result).toMatchObject({ replayed: true, receipt: { worldRevision: 2 } });
+    expect(storage.readSegmentedStockHead()).toEqual(completedHead);
     await expect(inventory.stock.transform({ operationId: "reverse-cycle", occurredAtEpochMs: time2, consume: [line("B")], produce: [line("A")] })).rejects.toThrow(/cycl/i);
     expect(storage.readSegmentedStockHead().worldRevision).toBe(2);
     expect(world).not.toHaveBeenCalled();

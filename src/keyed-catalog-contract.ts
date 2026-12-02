@@ -178,7 +178,7 @@ export interface QueryInventoryCatalogRecordsInput {
   readonly index: InventoryCatalogQueryIndex;
   /** Stable item or exact revision identity owning the bucket. */
   readonly id: string;
-  /** Exclusive last revision identity from the prior page. */
+  /** Exclusive last revision identity; compare with the same locale-independent UTF-16 code-unit order as page records. */
   readonly afterRevisionId?: string;
   /** Maximum returned records in this page; callers supply a positive safe integer. */
   readonly limit: number;
@@ -186,9 +186,9 @@ export interface QueryInventoryCatalogRecordsInput {
 
 /** One indexed catalogue page at the requested published root. */
 export interface InventoryCatalogRecordPage {
-  /** Complete committed records sorted by immutable revision identity. */
+  /** Complete committed records sorted by immutable revision identity in locale-independent UTF-16 code-unit order. */
   readonly records: readonly InventoryCatalogRecord[];
-  /** Exclusive continuation when the bucket has more records. */
+  /** Exclusive continuation in that same UTF-16 code-unit order when the bucket has more records. */
   readonly nextAfterRevisionId?: string;
 }
 

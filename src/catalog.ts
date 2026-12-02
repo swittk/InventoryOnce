@@ -3184,42 +3184,54 @@ export function normalizeInventoryCatalogAdmission({
   fungibilityRevisions.sort(compareFungibilityRevision);
 
   return {
+    /** New immutable item definitions; already-retained equal revisions are omitted. */
     itemRevisions,
+    /** New immutable packaging definitions admitted with their exact dependencies. */
     packagingRevisions,
+    /** New immutable composition definitions after dependency validation. */
     compositionRevisions,
+    /** New immutable transformation definitions after exact-vector validation. */
     transformationRevisions,
+    /** New immutable collection definitions; visited retained dependencies are omitted. */
     collectionRevisions,
+    /** New immutable fungibility definitions after member and quantity validation. */
     fungibilityRevisions,
+    /** Changed active item pointers only. */
     activeItemRevisionIds: normalizeInventoryCatalogActiveChanges({
       family: "item", retained: context.activeItemRevisionIds, requested: extension.activeItemRevisionIds ?? {},
       revisions: itemByRevisionId, appended: itemRevisions,
       /** An item revision retains its stable item identity. */
       stableIdentity: (revision) => revision.itemId,
     }),
+    /** Changed active composition pointers only. */
     activeCompositionRevisionIds: normalizeInventoryCatalogActiveChanges({
       family: "composition", retained: context.activeCompositionRevisionIds, requested: extension.activeCompositionRevisionIds ?? {},
       revisions: inventoryCatalogRevisionsById([...context.compositionRevisions, ...compositionRevisions]), appended: compositionRevisions,
       /** A composition revision retains its stable composition identity. */
       stableIdentity: (revision) => revision.compositionId,
     }),
+    /** Changed active transformation pointers only. */
     activeTransformationRevisionIds: normalizeInventoryCatalogActiveChanges({
       family: "transformation", retained: context.activeTransformationRevisionIds, requested: extension.activeTransformationRevisionIds ?? {},
       revisions: inventoryCatalogRevisionsById([...context.transformationRevisions, ...transformationRevisions]), appended: transformationRevisions,
       /** A transformation revision retains its stable transformation identity. */
       stableIdentity: (revision) => revision.transformationId,
     }),
+    /** Changed active collection pointers only. */
     activeCollectionRevisionIds: normalizeInventoryCatalogActiveChanges({
       family: "collection", retained: context.activeCollectionRevisionIds, requested: extension.activeCollectionRevisionIds ?? {},
       revisions: inventoryCatalogRevisionsById([...context.collectionRevisions, ...collectionRevisions]), appended: collectionRevisions,
       /** A collection revision retains its stable collection identity. */
       stableIdentity: (revision) => revision.collectionId,
     }),
+    /** Changed active fungibility-pool pointers only. */
     activeFungibilityRevisionIds: normalizeInventoryCatalogActiveChanges({
       family: "fungibility", retained: context.activeFungibilityRevisionIds, requested: extension.activeFungibilityRevisionIds ?? {},
       revisions: inventoryCatalogRevisionsById([...context.fungibilityRevisions, ...fungibilityRevisions]), appended: fungibilityRevisions,
       /** A fungibility revision retains its stable pool identity. */
       stableIdentity: (revision) => revision.poolId,
     }),
+    /** New source-package ownership bindings; retained bindings are not re-emitted. */
     sourceCompositionRevisionIds,
   };
 }

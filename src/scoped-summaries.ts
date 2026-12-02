@@ -163,7 +163,7 @@ export async function readInventoryScopedPositionSelection<Result>(
           break;
         }
         /** Adapter index order must not change physical member order in any summary. */
-        const ordered = [...rows].sort(compareSummaryPositionIdentity);
+        const ordered = orderedSummaryPositions(rows);
         selectedRows.set(identity, ordered);
         for (const position of ordered) positions.push(position);
       }
@@ -193,7 +193,33 @@ export async function readInventoryScopedPositionSelection<Result>(
   throw new Error("Inventory summary read could not capture one published revision after 3 attempts.");
 }
 
-/** Preserve the canonical physical row order without depending on adapter index traversal. */
-function compareSummaryPositionIdentity(left: InventoryStockPosition, right: InventoryStockPosition): number {
-  return compareInventoryIdentityText(inventoryStockPositionIdentity(left.key), inventoryStockPositionIdentity(right.key));
+/** Normalize each row identity once and sort only when the adapter's rows need canonical ordering. */
+function orderedSummaryPositions(rows: readonly InventoryStockPosition[]): readonly InventoryStockPosition[] {
+  /** One cached canonical identity accompanies each actual selected physical row. */
+  const identified = rows.map(
+    /** Keep exact row references while computing the shared identity once per selected row. */
+    (position) => ({
+      /** Canonical comparison key independent of the adapter's index order. */
+      identity: inventoryStockPositionIdentity(position.key),
+      /** Complete signed physical row retained for the semantic summary owner. */
+      position,
+    }),
+  );
+  /** Canonical adapters can retain their existing immutable row order. */
+  let ordered = true;
+  /** Compare adjacent identities without indexing assumptions or repeated normalization. */
+  let previous: string | undefined;
+  for (const { identity } of identified) {
+    if (previous !== undefined && compareInventoryIdentityText(previous, identity) > 0) ordered = false;
+    previous = identity;
+  }
+  if (ordered) return rows;
+  identified.sort(
+    /** Compare cached canonical identities while retaining the existing ordering owner. */
+    (left, right) => compareInventoryIdentityText(left.identity, right.identity),
+  );
+  return identified.map(
+    /** Restore the complete physical rows after ordering their cached keys. */
+    ({ position }) => position,
+  );
 }

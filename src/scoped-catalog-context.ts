@@ -68,8 +68,25 @@ export function inventoryCatalogForCapturedWorld(
     : inventoryCatalogFromSnapshot(world.catalog);
 }
 
-/** Resolve requested definitions and dependencies at one head without loading unrelated catalogue rows. */
-export async function prepareInventoryScopedCatalog(input: PrepareInventoryScopedCatalogInput): Promise<InventoryScopedCatalogContext> {
+/** Keep the publication fence explicit while sharing catalogue capture and conflict handling. */
+interface CaptureInventoryScopedCatalogInput extends PrepareInventoryScopedCatalogInput {
+  /** Stock planners require the entire head; catalogue-only readers require its catalogue commitment. */
+  readonly requireStockFence: boolean;
+}
+
+/** Resolve requested definitions and dependencies at one published stock head. */
+export function prepareInventoryScopedCatalog(input: PrepareInventoryScopedCatalogInput): Promise<InventoryScopedCatalogContext> {
+  return captureInventoryScopedCatalog({ ...input, requireStockFence: true });
+}
+
+/** Read immutable definitions and current pointers without waiting for unrelated stock publications. */
+export async function readInventoryScopedCatalog(input: PrepareInventoryScopedCatalogInput): Promise<InventoryCatalogLookup> {
+  const captured = await captureInventoryScopedCatalog({ ...input, requireStockFence: false });
+  return captured.catalog;
+}
+
+/** Capture the selected catalogue once per attempt, retaining real catalogue conflicts and read errors. */
+async function captureInventoryScopedCatalog(input: CaptureInventoryScopedCatalogInput): Promise<InventoryScopedCatalogContext> {
   const { storage } = input;
   if (!inventoryStorageSupportsKeyedCatalog(storage)) {
     // A caller that deliberately binds a complete canonical adapter supplies its real world.
@@ -88,7 +105,9 @@ export async function prepareInventoryScopedCatalog(input: PrepareInventoryScope
     try {
       if (inventoryCatalogBootstrapIsAvailable(head.catalogRoot, head.recordSequence) && input.configuredCatalog !== undefined) {
         const after = await storage.readSegmentedStockHead();
-        if (after.worldRevision !== head.worldRevision || after.catalogRoot !== head.catalogRoot) continue;
+        // Eventless stock revisions may advance while the same configured genesis remains available.
+        if (!inventoryCatalogBootstrapIsAvailable(after.catalogRoot, after.recordSequence) ||
+            (input.requireStockFence && !inventoryPublicationHeadsMatch(head, after))) continue;
         const catalog = input.configuredCatalog;
         return {
           catalog,
@@ -103,7 +122,9 @@ export async function prepareInventoryScopedCatalog(input: PrepareInventoryScope
         ...(input.indexes === undefined ? {} : { indexes: input.indexes }),
       });
       const after = await storage.readSegmentedStockHead();
-      if (after.worldRevision !== head.worldRevision || after.recordSequence !== head.recordSequence || after.catalogRoot !== head.catalogRoot) continue;
+      // Immutable catalogue rows remain valid through a stock-only publication at the same root.
+      if (after.catalogRoot !== head.catalogRoot ||
+          (input.requireStockFence && !inventoryPublicationHeadsMatch(head, after))) continue;
       return { catalog: prepared.catalog, catalogForKeys: prepared.catalogForKeys, head };
     } catch (error) {
       if (error instanceof InventoryCatalogRevisionConflictError) continue;

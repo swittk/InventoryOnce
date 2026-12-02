@@ -89,10 +89,27 @@ it.each([
   const physical = await inventory.read.positions({ itemId: item.itemId });
   expect(physical).toHaveLength(3);
   const before = storage.readSegmentedStockHead();
+  /** Reuse exactly this public intent for the failed admission and its later retry. */
   const command = {
-    operationId: "weight-reserve-b", reservationId: "B", itemRevisionId: item.revisionId,
-    selector: { itemId: item.itemId, placementNodeIds: ["store"], lotIds: ["b", "shared"] },
-    requested: parseQuantity(requestedB, "kg"), createdAtEpochMs: time3,
+    /** The same operation identity proves failure atomicity before a retry. */
+    operationId: "weight-reserve-b",
+    /** Distinguish B from the already short active claim A. */
+    reservationId: "B",
+    /** Keep the exact schema whose reservation axis is weight. */
+    itemRevisionId: item.revisionId,
+    /** B may select only its own lot and the genuinely shared row. */
+    selector: {
+      /** Select the measured item produced above. */
+      itemId: item.itemId,
+      /** Keep the real common direct stock pool. */
+      placementNodeIds: ["store"],
+      /** Exclude A's expired physical lot. */
+      lotIds: ["b", "shared"],
+    },
+    /** Retain the exact requested weight for both attempts. */
+    requested: parseQuantity(requestedB, "kg"),
+    /** Evaluate the second claim after A's physical lot has expired. */
+    createdAtEpochMs: time3,
   };
   const world = vi.spyOn(storage, "readWorld");
   if (!canonical) world.mockRejectedValue(new Error("Native weight admission requested the complete world."));
@@ -1224,11 +1241,19 @@ it.each([false, true])("reports more than128 disjoint admitted claims at current
 
 
 /** A genuine shared debt pool retains backing excluded by both claims when global reporting partitions. */
-it("retains unselected debt backing and exact allocations in a partitioned global report", async () => {
+it.each(["2", "5"])("retains unselected debt backing and exact allocations in a partitioned global report (debt=%s)",
+  /** Retain the original feasible case and expose a real one-piece shortage after accepted claims. */
+  async (debt) => {
   const item = defineScalarInventoryItem({ itemId: "report-debt", revisionId: "report-debt-v1", axisId: "pieces", unit: "piece" });
   const catalog = defineInventoryCatalog({ itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId } });
   const storage = createInMemoryInventoryDurableStorage();
-  const inventory = createTestInventory(storage, catalog, clockAt(time1), InventoryDeficitPolicy.Record);
+  /** Advance accepted time only when new physical loss is published after all claims are admitted. */
+  let now = time1;
+  /** Use the real public producer with explicit Record policy for physical loss. */
+  const inventory = createTestInventory(storage, catalog, {
+    /** The stronger scenario publishes loss after the original admission cut. */
+    nowEpochMs: () => now,
+  }, InventoryDeficitPolicy.Record);
   const pool = { itemId: item.itemId, placementNodeId: "debt-pool" };
   /** These unrelated scopes force the same axis group past 128 independently admitted claims. */
   const peers = Array.from({ length: 127 }, (_, index) => `debt-peer-${String(index).padStart(3, "0")}`);
@@ -1267,18 +1292,54 @@ it("retains unselected debt backing and exact allocations in a partitioned globa
       requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
     });
   }
+  if (debt === "5") {
+    now = time2;
+    await inventory.stock.scrap({
+      /** One accepted physical-truth event deepens the existing debt after every admission. */
+      operationId: "report-debt-later-loss",
+      /** Preserve the original feasible historical cut. */
+      occurredAtEpochMs: time2,
+      /** Add real loss to the same unbacked lot in the shared direct-placement pool. */
+      from: {
+        /** Retain the item and direct placement whose positive backing is excluded by both claims. */
+        ...pool,
+        /** Keep the extra physical loss in the existing debt row. */
+        lotId: "recorded-debt",
+      },
+      /** Five units of debt exceed four units of unselected backing by exactly one piece. */
+      amount: stockAmount("3", "piece"),
+      /** Explain this accepted physical loss without disguising it as a new admission. */
+      reason: "Additional physical loss after accepted claims.",
+    });
+  }
   /** The public physical projection retains both real debt and its noneligible positive backing. */
   const poolRows = await inventory.read.positions({ itemId: item.itemId, placementNodeIds: [pool.placementNodeId] });
-  expect(poolRows.find(({ key }) => key.lotId === "recorded-debt")?.measurements.primary.quantity).toEqual(parseQuantity("-2", "piece"));
+  expect(poolRows.find(({ key }) => key.lotId === "recorded-debt")?.measurements.primary.quantity).toEqual(parseQuantity("-" + debt, "piece"));
   expect(poolRows.find(({ key }) => key.lotId === "unselected-backing")?.measurements.primary.quantity).toEqual(parseQuantity("4", "piece"));
   expect(bound.reservation.allocations).toEqual([{ position: selectedPosition.key, quantity: parseQuantity("3", "piece") }]);
   const head = storage.readSegmentedStockHead();
   const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Partitioned debt reporting requested the complete world."));
   try {
-    expect(await inventory.read.reservationFeasibility(time1)).toEqual({
-      atEpochMs: time1, status: InventoryReservationFeasibilityStatus.Feasible,
-      groups: [{ itemId: item.itemId, axisId: "pieces", reservationIds: ["debt-a", "debt-b", ...peers].sort(),
-        requested: parseQuantity("135", "piece"), fulfillable: parseQuantity("135", "piece"), shortage: parseQuantity("0", "piece") }],
+    expect(await inventory.read.reservationFeasibility(now)).toEqual({
+      /** Inspect the accepted physical-loss cut for the shortage variant. */
+      atEpochMs: now,
+      /** Ignoring the shared debt would incorrectly report the stronger case feasible. */
+      status: debt === "5" ? InventoryReservationFeasibilityStatus.Shortage : InventoryReservationFeasibilityStatus.Feasible,
+      /** Preserve all claims in the same global reservation-axis report. */
+      groups: [{
+        /** Keep the complete item identity. */
+        itemId: item.itemId,
+        /** All claims conserve the scalar piece axis. */
+        axisId: "pieces",
+        /** Every independent peer and both debt-connected claims must remain represented. */
+        reservationIds: ["debt-a", "debt-b", ...peers].sort(),
+        /** All 129 admitted claims retain their full exact demand. */
+        requested: parseQuantity("135", "piece"),
+        /** Unselected backing funds four of the five debt units before affecting selected capacity. */
+        fulfillable: parseQuantity(debt === "5" ? "134" : "135", "piece"),
+        /** The stronger case distinguishes retained debt from a debt-free mistaken report. */
+        shortage: parseQuantity(debt === "5" ? "1" : "0", "piece"),
+      }],
     });
     expect(await inventory.read.reservation("debt-b")).toEqual(bound.reservation);
     expect(storage.readSegmentedStockHead()).toEqual(head);
@@ -1399,7 +1460,7 @@ async (canonical, requestedText) => {
         requirement: InventoryMeasurementRequirement.Required,
       }],
   });
-  /** Twenty packages are storable, but a one-package debit and nineteen-package remainder are not. */
+  /** Twenty packages and the 1.000000000000001 L one-package debit are storable; the 19.000000000000019 L remainder is not. */
   const packaging = defineInventoryPackaging({
     /** Select the retained item identity supplied by this fixture. */
     itemId: item.itemId,
@@ -1602,3 +1663,194 @@ async (canonical, requestedText) => {
     world.mockRestore();
   }
 });
+
+
+it.each([false, true].flatMap(
+  /** Keep the same plain-data producer on native and canonical storage routes. */
+  (canonical) => [false, true].map(
+    /** A small shared row is a genuine competing control beside the precision-restricted row. */
+    (usableShared) => ({
+      /** Select the supported publication route. */
+      canonical,
+      /** Keep real competition when a positive exact shared draw is possible. */
+      usableShared,
+    }),
+  ),
+))("uses exact loose split capacity for competition (canonical=$canonical, usableShared=$usableShared)",
+  /** Publish all stock and claims through public operations before crossing the lot expiry. */
+  async ({ canonical, usableShared }) => {
+    /** One scalar loose-stock item retains the exact decimal quantities in this fixture. */
+    const item = defineScalarInventoryItem({
+      /** Stable item owning all three lots. */
+      itemId: "loose-split",
+      /** One retained schema removes catalogue selection from the witness. */
+      revisionId: "loose-split-v1",
+      /** Claims and physical rows compete on this conserved scalar axis. */
+      axisId: "pieces",
+      /** The supported scalar unit permits exact fractional quantities. */
+      unit: "piece",
+    });
+    /** Both public routes use the same immutable item definition. */
+    const catalog = defineInventoryCatalog({
+      /** Retain the sole item schema. */
+      itemRevisions: [item],
+      /** Select that exact schema for ordinary receipt defaults. */
+      activeItemRevisionIds: {
+        /** This fixture has one current revision for its item. */
+        [item.itemId]: item.revisionId,
+      },
+    });
+    /** Actual durable storage retains the public producer history and atomicity cuts. */
+    const storage = createInMemoryInventoryDurableStorage();
+    /** Accepted publication time advances past A's expiry after its real admission. */
+    let now = time1;
+    /** Select only a supported facade route; no adapter rows are manufactured. */
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage, catalog, {
+      /** Return the accepted clock shared by occurrence-sensitive admission. */
+      nowEpochMs: () => now,
+    });
+    /** A and B can each draw their own tenth without touching the common row. */
+    const localQuantity = "0.1";
+    for (const lotId of ["a", "b", "shared"]) {
+      await inventory.stock.receive({
+        /** Every retained stock event has its own public command identity. */
+        operationId: "loose-receive-" + lotId,
+        /** All stock exists before the first claim is admitted. */
+        occurredAtEpochMs: time0,
+        /** One shelf is the genuine physical competition pool. */
+        to: {
+          /** Retain the same scalar item for every lot. */
+          itemId: item.itemId,
+          /** Share only the direct placement, while preserving the different lots. */
+          placementNodeId: "loose-store",
+          /** The two independent lots and common row remain distinguishable. */
+          lotId,
+        },
+        /** The large row stores exactly but cannot leave a storable remainder after a tenth-unit debit. */
+        amount: stockAmount(lotId === "shared" && !usableShared ? "9007199254740991" : localQuantity, "piece"),
+        /** Only A expires; B and the common row retain their ordinary eligibility. */
+        ...(lotId === "a" ? { lot: {
+          /** Cross this accepted expiry before the second admission. */
+          expiresAtEpochMs: time2,
+        } } : {}),
+      });
+    }
+    /** The control genuinely needs the small common row in addition to its local tenth. */
+    const requested = parseQuantity(usableShared ? "0.2" : "0.1", "piece");
+    /** Admit A while its own physical lot remains eligible. */
+    const first = await inventory.reservations.reserve({
+      /** Freeze the first real claim's public admission. */
+      operationId: "loose-reserve-a",
+      /** Keep the first claim identity unchanged after expiry. */
+      reservationId: "loose-a",
+      /** Bind both claims to the same immutable measurement schema. */
+      itemRevisionId: item.revisionId,
+      /** A can use only its own lot and the actual common stock. */
+      selector: {
+        /** Select the fixture item. */
+        itemId: item.itemId,
+        /** Select its genuine shared shelf. */
+        placementNodeIds: ["loose-store"],
+        /** Retain both physical alternatives before checking exact draw eligibility. */
+        lotIds: ["a", "shared"],
+      },
+      /** Preserve the exact prospective demand. */
+      requested,
+      /** The first admission occurs before A expires. */
+      createdAtEpochMs: time1,
+    });
+    expect(first.receipt.recordedAtEpochMs).toBe(time1);
+    now = time3;
+    /** The first claim is genuinely short at this later cut in both scenarios. */
+    const shortage = await inventory.read.reservationFeasibility(time3);
+    expect(shortage.status).toBe(InventoryReservationFeasibilityStatus.Shortage);
+    expect(shortage.groups[0]?.shortage).toEqual(parseQuantity("0.1", "piece"));
+    /** Admission must not change any real physical row. */
+    const physical = await inventory.read.positions({
+      /** Include the exact large row and both local lots. */
+      itemId: item.itemId,
+    });
+    expect(physical.find(({ key }) => key.lotId === "shared")?.measurements.primary.quantity)
+      .toEqual(parseQuantity(usableShared ? "0.1" : "9007199254740991", "piece"));
+    /** Capture complete publication authority before the second admission. */
+    const before = storage.readSegmentedStockHead();
+    /** B remains physically independent only when neither claim can draw the common row. */
+    const command = {
+      /** Retain this exact intent for successful retries or failed-attempt atomicity. */
+      operationId: "loose-reserve-b",
+      /** A different stable claim selects B's own local stock. */
+      reservationId: "loose-b",
+      /** Use the same already retained scalar schema. */
+      itemRevisionId: item.revisionId,
+      /** Preserve B and the common row as the original caller's exact alternatives. */
+      selector: {
+        /** Select the item whose physical lots were published above. */
+        itemId: item.itemId,
+        /** Keep both claims in the same real placement pool. */
+        placementNodeIds: ["loose-store"],
+        /** Exclude A while retaining the alleged common stock edge. */
+        lotIds: ["b", "shared"],
+      },
+      /** No precision, unit or magnitude is weakened for the second claim. */
+      requested,
+      /** The new claim must be evaluated after A's lot expires. */
+      createdAtEpochMs: time3,
+    };
+    /** Preserve the existing native bounded-read contract alongside canonical parity. */
+    const world = vi.spyOn(storage, "readWorld");
+    if (!canonical) world.mockRejectedValue(new Error("Loose split admission requested the complete world."));
+    try {
+      if (usableShared) {
+        await expect(inventory.reservations.reserve(command)).rejects.toThrow("cannot all be fulfilled");
+        expect(await storage.readOperation(command.operationId)).toBeUndefined();
+        expect(await inventory.read.reservation(command.reservationId)).toBeUndefined();
+        expect(storage.readSegmentedStockHead()).toEqual(before);
+      } else {
+        /** B's own exact tenth is available even though the unrelated A claim remains short. */
+        const accepted = await inventory.reservations.reserve(command);
+        expect(accepted.reservation.requested).toEqual(requested);
+        expect(accepted.reservation.selector).toEqual({
+          /** Admission retains the exact item authority. */
+          itemId: item.itemId,
+          /** The public reservation binds its selected immutable item revision. */
+          itemRevisionIds: [item.revisionId],
+          /** Preserve the canonical direct-placement convenience field. */
+          placementNodeIds: ["loose-store"],
+          /** Normalize the caller's placement syntax without broadening its scope. */
+          placement: {
+            /** Select only the explicitly allowed direct placement. */
+            kind: InventoryOptionalIdentityConstraintKind.Allowed,
+            /** No other shelf can fund this claim. */
+            valueIds: ["loose-store"],
+          },
+          /** Normalize both genuine physical alternatives into the retained selector. */
+          lot: {
+            /** Preserve exactly the caller's allowed lots. */
+            kind: InventoryOptionalIdentityConstraintKind.Allowed,
+            /** Keep B and the precision-restricted shared row as authored. */
+            valueIds: ["b", "shared"],
+          },
+        });
+        expect(await inventory.read.reservation(command.reservationId)).toEqual(accepted.reservation);
+        /** Retained replay must preserve the exact accepted authority. */
+        const head = storage.readSegmentedStockHead();
+        expect(head.worldRevision).toBe(before.worldRevision + 1);
+        expect(await inventory.reservations.reserve(command)).toEqual({
+          /** Keep the frozen successful result. */
+          ...accepted,
+          /** Attribute only reuse of the same operation identity. */
+          replayed: true,
+        });
+        expect(storage.readSegmentedStockHead()).toEqual(head);
+      }
+      expect(await inventory.read.reservation("loose-a")).toEqual(first.reservation);
+      expect(await inventory.read.positions({
+        /** Admission and rejection both leave the complete physical item unchanged. */
+        itemId: item.itemId,
+      })).toEqual(physical);
+      if (!canonical) expect(world).not.toHaveBeenCalled();
+    } finally {
+      world.mockRestore();
+    }
+  },
+);

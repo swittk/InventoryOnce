@@ -1300,7 +1300,7 @@ interface UnwitnessedPostingTotal {
 
 /** Reported portions and the normalized postings that bound them. */
 interface NormalizeUnwitnessedStockMovementsInput {
-  /** Exact catalogue used by the event. */
+  /** Exact item and package revisions named by the unwitnessed movement positions. */
   readonly catalog: InventoryCatalogLookup;
   /** Event kind determining whether each portion must have a destination. */
   readonly kind: InventoryEventKind;
@@ -1393,7 +1393,7 @@ function addUnwitnessedEffect(
   addInventoryMeasurementTotals(current.remainder, measurements, -1n);
 }
 
-/** Validate conserved FIFO provenance transfers and return stable destination ordering. */
+/** Validate conserved FIFO provenance transfers using both endpoint item revisions, then return stable destination ordering. */
 function normalizePositiveLayerProvenanceTransfers(
   catalog: InventoryCatalogLookup,
   kind: InventoryEventKind,
@@ -1531,7 +1531,7 @@ function unwrapNormalizedPositiveLayerProvenanceTransfer(
   return entry.transfer;
 }
 
-/** Prove every cross-revision stock effect belongs to one complete, exact pair. */
+/** Use the two exact item revisions named by the transition evidence to prove complete paired stock effects. */
 function assertInventoryRevisionTransitionEvidence(
   catalog: InventoryCatalogLookup,
   kind: InventoryEventKind,
@@ -1617,7 +1617,7 @@ function assertInventoryRevisionTransitionEvidence(
   }
 }
 
-/** Validate correction-only FIFO provenance replacements and return stable position ordering. */
+/** Validate correction/repair FIFO replacements using each position’s exact item and optional package revisions. */
 function normalizePositiveLayerProvenanceOverrides(
   catalog: InventoryCatalogLookup,
   kind: InventoryEventKind,
@@ -1681,7 +1681,7 @@ function comparePositiveLayerProvenanceOverride(
   return compareInventoryIdentityText(inventoryStockPositionIdentity(left.position), inventoryStockPositionIdentity(right.position));
 }
 
-/** Validate each effect against catalogue truth and return stable position ordering. */
+/** Validate effects using their exact item revisions and optional position package revisions, then order by position. */
 function normalizeStockEffects(
   catalog: InventoryCatalogLookup,
   effects: readonly InventoryStockEffect[],
@@ -1762,7 +1762,7 @@ function normalizeStockEffects(
   return normalized.map(unwrapNormalizedStockEffect);
 }
 
-/** Validate item-scoped lot facts and return deterministic identity ordering. */
+/** Validate lot facts using an active-item row for every named stable item, then return deterministic identity ordering. */
 function normalizeLotDefinitions(
   catalog: InventoryCatalogLookup,
   definitions: readonly InventoryLotDefinition[]

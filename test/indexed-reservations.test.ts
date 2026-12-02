@@ -40,34 +40,97 @@ describe("indexed ordinary reservation lifecycle", () => {
         }],
       });
     /** Compare complete holds on both readers and the exact temporal index's winning operation identities. */
-    const expectHolds = (
-      placementNodeId: string, atEpochMs: number, expected: readonly string[],
-      expectedOperationIds: readonly string[],
-    ) => {
-      const position = { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId };
+    const expectHolds = ({
+      placementNodeId, atEpochMs, reservationIds, operationIds,
+    }: {
+      /** Complete direct placement whose exact holds are inspected. */
+      readonly placementNodeId: string;
+      /** Historical or current occurrence cut of the same retained lifecycle. */
+      readonly atEpochMs: number;
+      /** Expected claim identities, distinct from their immutable allocation operations. */
+      readonly reservationIds: readonly string[];
+      /** Expected winning immutable allocation facts at this exact cut. */
+      readonly operationIds: readonly string[];
+    }) => {
+      /** Both read routes inspect this complete exact stock identity. */
+      const position = {
+        /** Keep the originally received item. */
+        itemId: "item-a",
+        /** Exact allocations cannot reinterpret the retained item revision. */
+        itemRevisionId: "item-a-v2",
+        /** Select the direct placement named by this assertion. */
+        placementNodeId,
+      };
+      /** The interval index returns immutable winning operations at the requested cut. */
       const exact = storage.querySegmentedReservations({
+        /** Query exact binding facts rather than broad representatives. */
         selection: InventoryReservationQuerySelection.ExactAllocations,
-        positions: [{ position, ancestry: [placementNodeId] }], atEpochMs,
+        /** Keep the complete selected physical identity and direct ancestry together. */
+        positions: [{
+          /** The allocation must address this complete stock key. */
+          position,
+          /** The direct placement is its own selected ancestry root. */
+          ancestry: [placementNodeId],
+        }],
+        /** Resolve the latest eligible lifecycle row at the requested cut. */
+        atEpochMs,
       });
       expect(exact.operations.map(
         /** Equal allocation quantities cannot substitute for the latest eligible immutable binding fact. */
         (operation) => operation.operationId,
-      ).sort()).toEqual([...expectedOperationIds].sort());
-      const expectedHolds = expected.map(
+      ).sort()).toEqual([...operationIds].sort());
+      /** Keep exact allocation quantities alongside their stable claim identities. */
+      const expectedHolds = reservationIds.map(
         /** Every retained exact hold must preserve both its selected identity and one-piece amount. */
-        (reservationId) => ({ reservationId, allocations: [{ position, quantity: parseQuantity("1", "piece") }] }));
+        (reservationId) => ({
+          /** Stable claim identity expected to hold this exact row. */
+          reservationId,
+          /** Complete expected binding keeps quantity and physical identity inseparable. */
+          allocations: [{
+            /** Use the actual selected immutable stock key. */
+            position,
+            /** Every admitted claim in this fixture binds exactly one piece. */
+            quantity: parseQuantity("1", "piece"),
+          }],
+        }));
       expect(exact.operations.map(
         /** Inspect the actual latest eligible allocation, including equal-time replacement quantities. */
-        ({ reservationId, reservationAfter }) => ({ reservationId, allocations: reservationAfter.allocations }))
-        .sort((left, right) => left.reservationId.localeCompare(right.reservationId))).toEqual(expectedHolds);
+        ({ reservationId, reservationAfter }) => ({
+          /** Compare the winning immutable fact's stable claim identity. */
+          reservationId,
+          /** Inspect its actual complete allocation vector. */
+          allocations: reservationAfter.allocations,
+        }))
+        .sort(
+          /** Stable claim order permits direct comparison of both complete hold vectors. */
+          (left, right) => left.reservationId.localeCompare(right.reservationId))).toEqual(expectedHolds);
+      /** Compact pool reads must agree with full temporal allocation queries. */
       const pool = storage.readSegmentedStockPool({
-        selector: { itemId: "item-a", placementNodeIds: [placementNodeId] },
-        itemRevisionId: "item-a-v2", reservationAtEpochMs: atEpochMs,
+        /** Select the same direct physical pool used by the full interval query. */
+        selector: {
+          /** Keep the original received item. */
+          itemId: "item-a",
+          /** Preserve the exact direct placement requested by this assertion. */
+          placementNodeIds: [placementNodeId],
+        },
+        /** Bind the compact read to the same immutable item schema. */
+        itemRevisionId: "item-a-v2",
+        /** Match the full temporal query's occurrence cut. */
+        reservationAtEpochMs: atEpochMs,
       });
-      expect(pool.reservations.filter(({ allocations }) => allocations.length > 0).map(
+      expect(pool.reservations.filter(
+        /** Broad representatives do not contribute exact physical holds. */
+        ({ allocations }) => allocations.length > 0).map(
         /** The compact physical-pool route must retain the same complete exact allocations. */
-        ({ reservationId, allocations }) => ({ reservationId, allocations }))
-        .sort((left, right) => left.reservationId.localeCompare(right.reservationId))).toEqual(expectedHolds);
+        ({ reservationId, allocations }) => ({
+          /** Keep the stable claim identity from compact evidence. */
+          reservationId,
+          /** Compare its full physical binding and quantity. */
+          allocations,
+        }))
+        .sort(
+          /** Stable claim order permits direct comparison of both complete hold vectors. */
+          (left, right) => left.reservationId.localeCompare(right.reservationId))).toEqual(expectedHolds);
     };
     now = time1;
     for (const reservationId of ["expires", "releases"]) {
@@ -81,22 +144,130 @@ describe("indexed ordinary reservation lifecycle", () => {
     now = time2;
     await bind("expires", "b", "rebind-expires");
     await bind("releases", "b", "rebind-releases");
-    expectHolds("a", time2 - 1, ["expires", "releases"], ["first-expires", "first-releases"]);
-    expectHolds("b", time2 - 1, [], []);
-    expectHolds("a", time2, [], []);
-    expectHolds("b", time2, ["expires", "releases"], ["rebind-expires", "rebind-releases"]);
+    expectHolds({
+      /** Direct placement whose complete holds are compared. */
+      placementNodeId: "a",
+      /** Occurrence cut selecting the winning retained lifecycle fact. */
+      atEpochMs: time2 - 1,
+      /** Expected claim identities in the exact hold set. */
+      reservationIds: ["expires", "releases"],
+      /** Exact immutable allocation operations responsible for those claims. */
+      operationIds: ["first-expires", "first-releases"],
+    });
+    expectHolds({
+      /** Direct placement whose complete holds are compared. */
+      placementNodeId: "b",
+      /** Occurrence cut selecting the winning retained lifecycle fact. */
+      atEpochMs: time2 - 1,
+      /** Expected claim identities in the exact hold set. */
+      reservationIds: [],
+      /** Exact immutable allocation operations responsible for those claims. */
+      operationIds: [],
+    });
+    expectHolds({
+      /** Direct placement whose complete holds are compared. */
+      placementNodeId: "a",
+      /** Occurrence cut selecting the winning retained lifecycle fact. */
+      atEpochMs: time2,
+      /** Expected claim identities in the exact hold set. */
+      reservationIds: [],
+      /** Exact immutable allocation operations responsible for those claims. */
+      operationIds: [],
+    });
+    expectHolds({
+      /** Direct placement whose complete holds are compared. */
+      placementNodeId: "b",
+      /** Occurrence cut selecting the winning retained lifecycle fact. */
+      atEpochMs: time2,
+      /** Expected claim identities in the exact hold set. */
+      reservationIds: ["expires", "releases"],
+      /** Exact immutable allocation operations responsible for those claims. */
+      operationIds: ["rebind-expires", "rebind-releases"],
+    });
     await bind("releases", "a", "equal-time-rebind");
-    expectHolds("a", time2, ["releases"], ["equal-time-rebind"]);
-    expectHolds("b", time2, ["expires"], ["rebind-expires"]);
+    expectHolds({
+      /** Direct placement whose complete holds are compared. */
+      placementNodeId: "a",
+      /** Occurrence cut selecting the winning retained lifecycle fact. */
+      atEpochMs: time2,
+      /** Expected claim identities in the exact hold set. */
+      reservationIds: ["releases"],
+      /** Exact immutable allocation operations responsible for those claims. */
+      operationIds: ["equal-time-rebind"],
+    });
+    expectHolds({
+      /** Direct placement whose complete holds are compared. */
+      placementNodeId: "b",
+      /** Occurrence cut selecting the winning retained lifecycle fact. */
+      atEpochMs: time2,
+      /** Expected claim identities in the exact hold set. */
+      reservationIds: ["expires"],
+      /** Exact immutable allocation operations responsible for those claims. */
+      operationIds: ["rebind-expires"],
+    });
     now = time3;
     expect((await inventory.read.reservation("expires"))?.status).toBe(InventoryReservationStatus.Active);
-    expectHolds("b", time3 - 1, ["expires"], ["rebind-expires"]);
-    expectHolds("b", time3, [], []);
+    expectHolds({
+      /** Direct placement whose complete holds are compared. */
+      placementNodeId: "b",
+      /** Occurrence cut selecting the winning retained lifecycle fact. */
+      atEpochMs: time3 - 1,
+      /** Expected claim identities in the exact hold set. */
+      reservationIds: ["expires"],
+      /** Exact immutable allocation operations responsible for those claims. */
+      operationIds: ["rebind-expires"],
+    });
+    expectHolds({
+      /** Direct placement whose complete holds are compared. */
+      placementNodeId: "b",
+      /** Occurrence cut selecting the winning retained lifecycle fact. */
+      atEpochMs: time3,
+      /** Expected claim identities in the exact hold set. */
+      reservationIds: [],
+      /** Exact immutable allocation operations responsible for those claims. */
+      operationIds: [],
+    });
     await inventory.reservations.release({ operationId: "terminal-release", reservationId: "releases", occurredAtEpochMs: now });
-    expectHolds("a", time3 - 1, ["releases"], ["equal-time-rebind"]);
-    expectHolds("a", time3, [], []);
-    expectHolds("a", time1, ["expires", "releases"], ["first-expires", "first-releases"]);
-    expectHolds("b", time1, [], []);
+    expectHolds({
+      /** Direct placement whose complete holds are compared. */
+      placementNodeId: "a",
+      /** Occurrence cut selecting the winning retained lifecycle fact. */
+      atEpochMs: time3 - 1,
+      /** Expected claim identities in the exact hold set. */
+      reservationIds: ["releases"],
+      /** Exact immutable allocation operations responsible for those claims. */
+      operationIds: ["equal-time-rebind"],
+    });
+    expectHolds({
+      /** Direct placement whose complete holds are compared. */
+      placementNodeId: "a",
+      /** Occurrence cut selecting the winning retained lifecycle fact. */
+      atEpochMs: time3,
+      /** Expected claim identities in the exact hold set. */
+      reservationIds: [],
+      /** Exact immutable allocation operations responsible for those claims. */
+      operationIds: [],
+    });
+    expectHolds({
+      /** Direct placement whose complete holds are compared. */
+      placementNodeId: "a",
+      /** Occurrence cut selecting the winning retained lifecycle fact. */
+      atEpochMs: time1,
+      /** Expected claim identities in the exact hold set. */
+      reservationIds: ["expires", "releases"],
+      /** Exact immutable allocation operations responsible for those claims. */
+      operationIds: ["first-expires", "first-releases"],
+    });
+    expectHolds({
+      /** Direct placement whose complete holds are compared. */
+      placementNodeId: "b",
+      /** Occurrence cut selecting the winning retained lifecycle fact. */
+      atEpochMs: time1,
+      /** Expected claim identities in the exact hold set. */
+      reservationIds: [],
+      /** Exact immutable allocation operations responsible for those claims. */
+      operationIds: [],
+    });
     expect(world).not.toHaveBeenCalled();
   });
 
@@ -1065,3 +1236,253 @@ describe("indexed ordinary reservation lifecycle", () => {
   });
 
 });
+
+
+it.each([12, 24])("chooses active posting counts across %i distinct retained lot histories",
+  /** Create every claim interval with ordinary public reservation and release commands. */
+  async (size) => {
+    /** Public storage owns all real claim intervals and stock positions measured below. */
+    const storage = createInMemoryInventoryDurableStorage();
+    /** A fixed later recording clock admits the explicitly ordered historical intervals. */
+    const inventory = createInventoryOnce({
+      /** Reuse the ordinary tablet item and its retained current revision. */
+      catalog: createTabletCatalog(),
+      /** Native publication builds the unmodified reference reservation index. */
+      storage,
+      /** Every occurrence in the fixture precedes this accepted publication instant. */
+      clock: {
+        /** Return the same deterministic later recording time. */
+        nowEpochMs: () => time3,
+      },
+      /** Retain the ordinary physical-truth policy used by adjacent index witnesses. */
+      deficitPolicy: InventoryDeficitPolicy.Record,
+    });
+    /** Real lot identities distinguish every selected posting intersection. */
+    const lotIds = Array.from({
+      /** Scale independent lot histories and live placement claims together. */
+      length: size,
+    }, /** Keep lexical identity order deterministic at both fixture sizes. */ (_, index) => "posting-lot-" + String(index).padStart(2, "0"));
+    for (const placementNodeId of ["posting-P", "posting-Q"]) {
+      await inventory.stock.receiveMany({
+        /** Each real shelf has its own public stock receipt. */
+        operationId: "posting-stock-" + placementNodeId,
+        /** Stock predates every claim's occurrence interval. */
+        occurredAtEpochMs: time0,
+        /** Both shelves retain the selected lots plus independent peer backing. */
+        lines: [
+          ...lotIds.map(
+            /** Keep each selected lot physically available without any synthesized index rows. */
+            (lotId) => ({
+              /** An ordinary loose row at the current shelf. */
+              to: loosePosition(placementNodeId, {
+                /** Exact lot identity shared only across the two real shelves. */
+                lotId,
+              }),
+              /** One piece backs each independently admitted Q claim. */
+              amount: stockAmount("1", "piece"),
+            }),
+          ),
+          {
+            /** Live P peers select an unrelated physical lot. */
+            to: loosePosition(placementNodeId, {
+              /** This lot never matches the selected P lot alternatives. */
+              lotId: "posting-peer-lot",
+            }),
+            /** Give every P peer its own fully funded piece. */
+            amount: stockAmount(String(size), "piece"),
+          },
+        ],
+      });
+    }
+    /** Each old interval ends before the next begins and before the live claims. */
+    const firstHistoricalCut = time1 - 2 * (size + 1);
+    for (const lotId of lotIds) {
+      for (let prior = 0; prior <= size; prior += 1) {
+        /** This public claim has one independently retained, nonoverlapping lifecycle interval. */
+        const reservationId = "ended-" + lotId + "-" + prior;
+        await inventory.reservations.reserve({
+          /** Preserve the exact reserve operation for historical assertions. */
+          operationId: "reserve-" + reservationId,
+          /** Keep every ended interval on its own stable claim identity. */
+          reservationId,
+          /** Use the published current measurement schema. */
+          itemRevisionId: "item-a-v2",
+          /** These claims belong only to Q and this one selected lot. */
+          selector: {
+            /** Retain the ordinary item identity. */
+            itemId: "item-a",
+            /** Exclude the P shelf queried by the empty-result witness. */
+            placementNodeIds: ["posting-Q"],
+            /** Each lot retains more ended rows than P has live peers. */
+            lotIds: [lotId],
+          },
+          /** The stock row can fund this claim independently. */
+          requested: parseQuantity("1", "piece"),
+          /** Never overlap successive historical claims on the same one-piece stock. */
+          createdAtEpochMs: firstHistoricalCut + 2 * prior,
+        });
+        await inventory.reservations.release({
+          /** A distinct public lifecycle fact closes the interval. */
+          operationId: "release-" + reservationId,
+          /** Close exactly the claim just admitted above. */
+          reservationId,
+          /** The interval ends before its successor starts. */
+          occurredAtEpochMs: firstHistoricalCut + 2 * prior + 1,
+        });
+      }
+      await inventory.reservations.reserve({
+        /** One live Q claim makes this lot posting nonempty at the current cut. */
+        operationId: "reserve-live-" + lotId,
+        /** Retain a distinct live identity beside the ended history. */
+        reservationId: "live-" + lotId,
+        /** Use the same physical measurement schema. */
+        itemRevisionId: "item-a-v2",
+        /** Q's live claim remains disjoint from every selected P row. */
+        selector: {
+          /** Select the actual receipt item. */
+          itemId: "item-a",
+          /** Only the other shelf is eligible. */
+          placementNodeIds: ["posting-Q"],
+          /** Keep the lot posting active without broadening the selector. */
+          lotIds: [lotId],
+        },
+        /** One real piece remains reserved after all old claims ended. */
+        requested: parseQuantity("1", "piece"),
+        /** Publish the live interval after the retained historical sequence. */
+        createdAtEpochMs: time1,
+      });
+    }
+    /** Complete identity membership for the adjacent positive P query. */
+    const peerIds: string[] = [];
+    for (let index = 0; index < size; index += 1) {
+      /** This prefix also identifies actual candidate checks without changing any stored field. */
+      const reservationId = "placement-live-" + String(index).padStart(2, "0");
+      peerIds.push(reservationId);
+      await inventory.reservations.reserve({
+        /** Freeze one ordinary P admission. */
+        operationId: "reserve-" + reservationId,
+        /** Retain the exact public identity counted by the observer. */
+        reservationId,
+        /** Keep the published item revision. */
+        itemRevisionId: "item-a-v2",
+        /** P peers are funded by their own unrelated lot. */
+        selector: {
+          /** Select the same item whose lot postings are queried. */
+          itemId: "item-a",
+          /** These are the live placement candidates the old chooser repeatedly scanned. */
+          placementNodeIds: ["posting-P"],
+          /** None of the selected lots can satisfy this selector. */
+          lotIds: ["posting-peer-lot"],
+        },
+        /** Preserve one-piece demand for each independently funded peer. */
+        requested: parseQuantity("1", "piece"),
+        /** All peers are live at the later current query cut. */
+        createdAtEpochMs: time1,
+      });
+    }
+    /** Read real public P positions to build the conforming adapter query. */
+    const selected = await inventory.read.positions({
+      /** Select the actual stock item. */
+      itemId: "item-a",
+      /** Query only P while each selected lot's live claim belongs to Q. */
+      placementNodeIds: ["posting-P"],
+      /** Distinct lot alternatives prevent reuse of an identical intersection identity. */
+      lotIds,
+    });
+    expect(selected).toHaveLength(size);
+    /** Only actual candidate identity checks for P peers count toward this witness. */
+    let peerVisits = 0;
+    /** Preserve intrinsic membership behavior for every Set in the real query. */
+    const has = Set.prototype.has;
+    /** Observe real internal candidate identities without getters, proxies or edited adapter records. */
+    const visits = vi.spyOn(Set.prototype, "has").mockImplementation(
+      /** Count the P peer identity checks and otherwise delegate exactly. */
+      function <Value>(this: Set<Value>, value: Value): boolean {
+        if (typeof value === "string" && value.startsWith("placement-live-")) peerVisits += 1;
+        return has.call(this, value);
+      },
+    );
+    try {
+      expect(storage.querySegmentedReservations({
+        /** Every query row is copied from actual publicly received stock. */
+        positions: selected.map(
+          /** No explicit parent placement exists in this direct-shelf fixture. */
+          ({ key }) => ({
+            /** Retain the complete public stock key. */
+            position: key,
+            /** Direct shelf selectors need no invented ancestry. */
+            ancestry: [],
+          }),
+        ),
+        /** All ended Q intervals are excluded at this current cut. */
+        atEpochMs: time2,
+      }).operations).toEqual([]);
+    } finally {
+      visits.mockRestore();
+    }
+    /** A real matching P row must still return every live peer. */
+    const positive = await inventory.read.positions({
+      /** Use the same public item and direct shelf. */
+      itemId: "item-a",
+      /** Keep the positive control in P. */
+      placementNodeIds: ["posting-P"],
+      /** This is the actual peer backing lot. */
+      lotIds: ["posting-peer-lot"],
+    });
+    expect(storage.querySegmentedReservations({
+      /** Query genuine matching physical rows. */
+      positions: positive.map(
+        /** Preserve the direct position and empty explicit ancestry. */
+        ({ key }) => ({
+          /** Preserve the complete publicly produced stock key. */
+          position: key,
+          /** No explicit parent placement exists in this direct-shelf fixture. */
+          ancestry: [],
+        }),
+      ),
+      /** Current active peers are eligible at this cut. */
+      atEpochMs: time2,
+    }).operations.map(
+      /** Compare the complete distinct result membership. */
+      ({ reservationId }) => reservationId,
+    )).toEqual(peerIds);
+    expect(storage.querySegmentedReservations({
+      /** Exact revision remains a separate residual condition. */
+      itemRevisionId: "item-a-v1",
+      /** These actual positions belong to v2, so the query must decline them. */
+      positions: positive.map(
+        /** Keep the same conforming physical query rows. */
+        ({ key }) => ({
+          /** Preserve the complete publicly produced stock key. */
+          position: key,
+          /** No explicit parent placement exists in this direct-shelf fixture. */
+          ancestry: [],
+        }),
+      ),
+      /** A residual mismatch must not poison a subsequent query at this cut. */
+      atEpochMs: time2,
+    }).operations).toEqual([]);
+    /** Retained ended intervals remain queryable at their genuine earlier occurrence. */
+    const historical = storage.querySegmentedReservations({
+      /** Query all claims in the same retained item revision at the first old cut. */
+      itemRevisionId: "item-a-v2",
+      /** Exactly the first historical interval for every Q lot is active. */
+      atEpochMs: firstHistoricalCut,
+    });
+    expect(historical.operations.map(
+      /** Preserve exact operation identities, not only a row count. */
+      ({ operationId }) => operationId,
+    ).sort()).toEqual(lotIds.map(
+      /** Every first historical reserve is independently retained. */
+      (lotId) => "reserve-ended-" + lotId + "-0",
+    ).sort());
+    console.info("active posting candidate visits", JSON.stringify({
+      /** Number of real selected lots and live P peers. */
+      size,
+      /** Actual live P candidate identity checks in the empty-result query. */
+      peerVisits,
+    }));
+    expect(peerVisits).toBeLessThanOrEqual(size * 2);
+  },
+  30_000,
+);

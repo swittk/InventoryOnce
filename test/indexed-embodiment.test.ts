@@ -15,7 +15,7 @@ import {
 import { inventorySerialIdentity, inventoryEventIntentFingerprint, createInventoryPlacementNodeMetadataEvent, createInventoryTransferPrepareEvent, createInventoryTransferDispatchEvent, createInventoryTransferReceiveEvent, createInventoryTransferReleaseEvent } from "../src/kernel.js";
 import type { InventoryEventDraft } from "../src/events.js";
 import { InventoryDurableOperationState } from "../src/storage.js";
-import { createInMemoryInventoryDurableStorage, type InMemoryInventoryDurableStorage, InventoryStorageWriteStage, repairInventoryDurableOperations } from "../src/storage-api.js";
+import { createInMemoryInventoryDurableStorage, type InMemoryInventoryDurableStorage, InMemoryInventorySegmentedPlacementStore, InventoryStorageWriteStage, repairInventoryDurableOperations } from "../src/storage-api.js";
 import { canonicalForwardingStorage, clockAt, createTabletCatalog, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 describe("indexed embodied resource lifecycle", () => {
@@ -299,9 +299,14 @@ describe("indexed embodied resource lifecycle", () => {
       definition: { metadata: { assetTag: "original" }, embodiedBy: { itemId: "item-a", serialId: "SELECTED-CARRIER" } },
       rootEventId: defined.event.eventId,
     });
-    expect(Object.values(world.projection.positions).filter((position) =>
-      position.key.serialId === undefined && position.measurements.primary.quantity.amountMinor > 0
-    )).toMatchObject([{ key: { placementNodeId: "SELECTED-NODE" }, measurements: { primary: { quantity: { amountMinor: 2 } } } }]);
+    /** Compare full cargo quantity independently of the serial carrier's movement. */
+    const cargo = Object.values(world.projection.positions).filter(
+      /** Positive nonserial payload rows constitute the retained cargo. */
+      (position) => position.key.serialId === undefined && position.measurements.primary.quantity.amountMinor > 0,
+    );
+    expect(cargo).toHaveLength(1);
+    expect(cargo[0]?.key.placementNodeId).toBe("SELECTED-NODE");
+    expect(cargo[0]?.measurements.primary.quantity).toEqual(parseQuantity("2", "piece"));
   });
 
   it("rejects occupied count depletion atomically, then retires the empty carriers with one completed count", /** Inspect both serialized native partitions before world materialization can hide a rejected partial depletion. */ async () => {
@@ -380,7 +385,7 @@ describe("indexed embodied resource lifecycle", () => {
     }
     expect(await storage.readWorld()).toEqual(beforeSignedRejection);
     expect(await storage.readOperation(completion.operationId)).toBeUndefined();
-    expect((await inventory.read.positions({ itemId: "item-b", placementNodeIds: ["Z-BLOCKED-NODE"] }))[0]?.measurements.primary.quantity.amountMinor).toBe(-3);
+    expect((await inventory.read.positions({ itemId: "item-b", placementNodeIds: ["Z-BLOCKED-NODE"] }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("-3", "piece"));
 
     await inventory.stock.receive({
       operationId: "settle-signed-payload", occurredAtEpochMs: time2 + 1,
@@ -396,7 +401,7 @@ describe("indexed embodied resource lifecycle", () => {
       expect(result.event?.kind).toBe(InventoryEventKind.CountAdjustment);
       expect(result.event?.stockEffects).toHaveLength(2);
       for (const effect of result.event?.stockEffects ?? []) {
-        expect(effect.measurementsDelta.primary.quantity).toMatchObject({ amountMinor: -1, unit: "piece" });
+        expect(effect.measurementsDelta.primary.quantity).toEqual(parseQuantity("-1", "piece"));
       }
       retirementEventId = result.event?.eventId;
       expect(retirementEventId).toBeDefined();
@@ -479,7 +484,7 @@ describe("indexed embodied resource lifecycle", () => {
       expect(result.event?.stockEffects).toHaveLength(2);
       expect(result.event?.stockEffects.map((effect) => effect.position.serialId)).toEqual(serialIds);
       for (const effect of result.event?.stockEffects ?? []) {
-        expect(effect.measurementsDelta.primary.quantity).toMatchObject({ amountMinor: -1, unit: "piece" });
+        expect(effect.measurementsDelta.primary.quantity).toEqual(parseQuantity("-1", "piece"));
       }
       retirementEventId = result.event?.eventId;
       expect(retirementEventId).toBeDefined();
@@ -543,7 +548,40 @@ async function nativeEventInput(storage: InMemoryInventoryDurableStorage, event:
 
 describe("native metadata and lifecycle publication", () => {
   it("publishes a final nested forest without exposing a transient parent cycle", async () => {
-    const storage = createInMemoryInventoryDurableStorage();
+    /** Observe both published forests at the real adapter's one atomic publication boundary. */
+    const boundaries: {
+      /** Record the two sides of the same durable publication. */
+      readonly timing: "before" | "after";
+      /** Bind ancestry to the stock and journal publication visible at that boundary. */
+      readonly head: ReturnType<InMemoryInventoryDurableStorage["readSegmentedStockHead"]>;
+      /** A complete final-forest batch advances placement publication once. */
+      readonly placementRevision: number;
+      /** Observe A's complete ancestry without flattening placement state. */
+      readonly ancestryA: readonly string[];
+      /** Observe B independently so a partial reversal cannot satisfy the same snapshot. */
+      readonly ancestryB: readonly string[];
+    }[] = [];
+    /** Keep the real native publisher; the supported failpoint performs only read observations. */
+    const storage: InMemoryInventoryDurableStorage = createInMemoryInventoryDurableStorage({
+      /** Inspect the committed forest immediately before and after this batch becomes visible. */
+      failpoint: async (point) => {
+        if (point.operationId !== "reverse-nesting" || point.stage !== InventoryStorageWriteStage.PublishWorld) return;
+        /** The existing reader observes the actual native forest at this physical boundary. */
+        const placement = storage.readPlacementSegment();
+        boundaries.push({
+          /** Retain the actual adapter boundary rather than inferring it from the final result. */
+          timing: point.timing,
+          /** Stock and journal visibility must agree with this forest snapshot. */
+          head: storage.readSegmentedStockHead(),
+          /** Distinguish one batch publication from two separately visible edge publications. */
+          placementRevision: await placement.revision(),
+          /** Any visible A/B cycle would make this real ancestry read fail. */
+          ancestryA: await placement.ancestry("A"),
+          /** A partial forest would disagree with this independently read ancestry. */
+          ancestryB: await placement.ancestry("B"),
+        });
+      },
+    });
     const inventory = createTestInventory(storage);
     await inventory.stock.receiveMany({
       operationId: "receive-forest", occurredAtEpochMs: time0,
@@ -563,6 +601,12 @@ describe("native metadata and lifecycle publication", () => {
       expect((await inventory.read.placementNode(serialId))?.rootEventId).toBe(defined?.event.eventId);
     }
     await inventory.placement.move({ operationId: "nest-B", occurredAtEpochMs: time1, nodeId: "B", into: "A" });
+    /** Capture the complete publication fence before either edge is changed. */
+    const before = storage.readSegmentedStockHead();
+    /** The original nested forest must advance as one placement batch. */
+    const placementRevision = await storage.readPlacementSegment().revision();
+    /** Preserve the real complete-batch owner while counting its publication plans. */
+    const forestBatch = vi.spyOn(InMemoryInventorySegmentedPlacementStore.prototype, "prepareChanges");
     const trap = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Final-forest movement requested a whole world."));
     try {
       const moved = await inventory.stock.transferMany({
@@ -573,6 +617,52 @@ describe("native metadata and lifecycle publication", () => {
         ],
       });
       expect(moved.replayed).toBe(false);
+      expect(forestBatch).toHaveBeenCalledTimes(1);
+      expect(forestBatch.mock.calls[0]?.[0]).toBe(moved.event.eventId);
+      expect(new Set(forestBatch.mock.calls[0]?.[1])).toEqual(new Set([{
+        /** Move the original outer carrier under its former child. */
+        nodeId: "A",
+        /** A was directly placed in the store before the batch. */
+        fromParentNodeId: "store",
+        /** Its final parent is B, after B leaves A in the same batch. */
+        toParentNodeId: "B",
+      }, {
+        /** Move the original inner carrier out in that same complete plan. */
+        nodeId: "B",
+        /** B initially belongs to A. */
+        fromParentNodeId: "A",
+        /** B's final direct parent is the store. */
+        toParentNodeId: "store",
+      }]));
+      expect(boundaries).toEqual([{
+        /** The only prepublication observation sees the original complete forest. */
+        timing: "before",
+        /** No stock or journal part is visible before the batch publication. */
+        head: before,
+        /** No edge has advanced the published placement revision yet. */
+        placementRevision,
+        /** A remains the outer carrier before publication. */
+        ancestryA: ["A", "store"],
+        /** B remains entirely nested inside A before publication. */
+        ancestryB: ["B", "A", "store"],
+      }, {
+        /** The only postpublication observation sees the final complete forest. */
+        timing: "after",
+        /** Both physical movements share one stock/journal publication. */
+        head: {
+          ...before,
+          /** Advance the stock head exactly once for the complete transfer. */
+          worldRevision: before.worldRevision + 1,
+          /** Retain one journal event for the same complete operation. */
+          recordSequence: before.recordSequence + 1,
+        },
+        /** Both edges become visible in one placement revision. */
+        placementRevision: placementRevision + 1,
+        /** A's final ancestry includes B without a cycle. */
+        ancestryA: ["A", "B", "store"],
+        /** B's final ancestry has already left A. */
+        ancestryB: ["B", "store"],
+      }]);
       expect(await inventory.read.placementAncestry("A")).toEqual(["A", "B", "store"]);
       expect(await inventory.read.placementAncestry("B")).toEqual(["B", "store"]);
       expect(await inventory.read.positions({ itemId: "item-a", serialIds: ["A"] })).toEqual([{
@@ -584,7 +674,7 @@ describe("native metadata and lifecycle publication", () => {
         measurements: { primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") }, independent: [] },
       }]);
       expect(trap).not.toHaveBeenCalled();
-    } finally { trap.mockRestore(); }
+    } finally { trap.mockRestore(); forestBatch.mockRestore(); }
     const world = await storage.readWorld();
     expect(world.projection.placement.relationByNodeId.A?.parentNodeId).toBe("B");
     expect(world.projection.placement.relationByNodeId.B?.parentNodeId).toBe("store");
@@ -621,7 +711,15 @@ describe("native metadata and lifecycle publication", () => {
       await expect(storage.commitSegmentedStockEvent(input)).rejects.toThrow("Interrupted native transfer.");
       const retained = await storage.readOperation(event.operationId);
       expect(retained?.segmentedPlan?.transfer?.status).toBe(InventoryTransferStatus.Prepared);
-      expect((await inventory.transfers.find({ transferId: "shipment" })) !== undefined).toBe(published);
+      /** Inspect published lifecycle state before repair can restore the retained plan. */
+      const liveTransfer = await inventory.transfers.find({
+        /** Select the interrupted preparation rather than its staged operation record. */
+        transferId: "shipment",
+      });
+      if (published) {
+        expect(liveTransfer?.status).toBe(InventoryTransferStatus.Prepared);
+        expect(liveTransfer).toEqual(retained?.segmentedPlan?.transfer);
+      } else expect(liveTransfer).toBeUndefined();
       /** Prepare partitions one source row without relocating either portion. */
       const sourcePosition = {
         ...loosePosition("source"),

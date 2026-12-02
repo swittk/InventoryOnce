@@ -359,7 +359,7 @@ it.each([false, true])("builds a snapshot from published definitions with config
   await inventory.stock.receive({ operationId: "snapshot-receipt", occurredAtEpochMs: time1,
     to: { itemId: "snapshot-new", placementNodeId: "store" }, amount: stockAmount("7", "piece") });
   const snapshot = await inventory.read.snapshot();
-  expect((await snapshot.positions({ itemId: "snapshot-new" }))[0]?.measurements.primary.quantity.amountMinor).toBe(7);
+  expect((await snapshot.positions({ itemId: "snapshot-new" }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("7", "piece"));
   /** Summary resolution must use the captured published definition absent from the configured catalogue. */
   const summary = snapshot.summary({ itemId: "snapshot-new" });
   expect(summary.revisions.map((revision) => [revision.itemRevisionId, revision.total.primary.quantity]))

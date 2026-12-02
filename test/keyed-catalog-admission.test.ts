@@ -807,6 +807,7 @@ describe("prepared keyed catalogue lookup", () => {
   it("keeps From, To and Between active-only while ForItem includes retained transformations", async () => {
     const from = pieceItem("medicine", "medicine-source");
     const to = pieceItem("medicine", "medicine-output");
+    const alternateTo = pieceItem("medicine", "medicine-alternate");
     const otherFrom = pieceItem("other", "other-source");
     const otherTo = pieceItem("other", "other-output");
     const historical = lookupTransformation({
@@ -814,6 +815,10 @@ describe("prepared keyed catalogue lookup", () => {
     });
     const active = lookupTransformation({
       transformationId: "convert", revisionId: "convert-v2", from, to, outputQuantity: "2",
+    });
+    /** This active same-source recipe must remain outside Between's exact output constraint. */
+    const differentOutput = lookupTransformation({
+      transformationId: "divert", revisionId: "divert-v1", from, to: alternateTo, outputQuantity: "1",
     });
     const reverse = lookupTransformation({
       transformationId: "reverse", revisionId: "reverse-v1", from: to, to: from, outputQuantity: "1",
@@ -823,11 +828,11 @@ describe("prepared keyed catalogue lookup", () => {
       from: otherFrom, to: otherTo, outputQuantity: "1",
     });
     const catalog = defineInventoryCatalog({
-      itemRevisions: [from, to, otherFrom, otherTo],
+      itemRevisions: [from, to, alternateTo, otherFrom, otherTo],
       activeItemRevisionIds: { medicine: to.revisionId, other: otherTo.revisionId },
-      transformationRevisions: [historical, active, reverse, unrelated],
+      transformationRevisions: [historical, active, differentOutput, reverse, unrelated],
       activeTransformationRevisionIds: {
-        convert: active.revisionId, reverse: reverse.revisionId, unrelated: unrelated.revisionId,
+        convert: active.revisionId, divert: differentOutput.revisionId, reverse: reverse.revisionId, unrelated: unrelated.revisionId,
       },
     });
     const fixture = lookupCatalogFixture(catalog);
@@ -846,10 +851,12 @@ describe("prepared keyed catalogue lookup", () => {
     expect(lookup.transformationsBetweenRevisions(from.revisionId, to.revisionId))
       .toEqual(catalog.transformationsBetweenRevisions(from.revisionId, to.revisionId));
     expect(lookup.transformationsFromRevision(from.revisionId).map((definition) => definition.revisionId))
+      .toEqual(["convert-v2", "divert-v1"]);
+    expect(lookup.transformationsBetweenRevisions(from.revisionId, to.revisionId).map((definition) => definition.revisionId))
       .toEqual(["convert-v2"]);
     expect(lookup.transformationsForItem("medicine")).toEqual(catalog.transformationsForItem("medicine"));
     expect(lookup.transformationsForItem("medicine").map((definition) => definition.revisionId))
-      .toEqual(["convert-v1", "convert-v2", "reverse-v1"]);
+      .toEqual(["convert-v1", "convert-v2", "divert-v1", "reverse-v1"]);
     expect(lookup.transformationRevision(historical.revisionId)).toEqual(catalog.transformationRevision(historical.revisionId));
     expect(lookup.activeTransformation("convert")).toEqual(catalog.activeTransformation("convert"));
     expect(() => lookup.transformationsToRevision(from.revisionId)).toThrow();

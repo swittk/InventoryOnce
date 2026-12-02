@@ -1,3 +1,4 @@
+import * as stockModel from "../src/model.js";
 import * as selectorRules from "../src/selectors.js";
 import { createInventoryReservation } from "../src/reservations.js";
 import { describe, expect, it, vi } from "vitest";
@@ -10,6 +11,7 @@ import {
   defineScalarInventoryPackaging,
   extendInventoryCatalog,
   InventoryAllocationMethod,
+  InventoryCollectionMemberKind,
   InventoryCountStatus,
   InventoryDeficitPolicy,
   InventoryMeasurementAxisRole,
@@ -188,6 +190,7 @@ describe("indexed stock planning and availability", () => {
     const before = storage.readSegmentedStockHead();
     /** Preserve the order of opening heads and exact catalogue reads across the single publication race. */
     const reads: Array<readonly ["head" | "catalog", string]> = [];
+    /** Publish once, clearing the flag before nested writes so retries cannot publish again. */
     let publish = true;
     const racing: InventorySegmentedStockPlanningCapability = {
       readSegmentedStockHead: () => {
@@ -7477,3 +7480,230 @@ it.each([
     worldRead.mockRestore();
   }
 });
+
+
+it("retries a stock-only publication after capturing the old availability pool", async () => {
+  /** Real public writes preserve one unchanged retained catalogue throughout the interleave. */
+  const storage = createInMemoryInventoryDurableStorage();
+  /** The writer and selected reader share the exact physical publication authority. */
+  const inventory = createTestInventory(storage);
+  await inventory.stock.receive({
+    /** Publish the original three-piece pool. */
+    operationId: "stock-only-seed",
+    /** The original supply predates the selected read cut. */
+    occurredAtEpochMs: time0,
+    /** Use the direct placement selected by the reader. */
+    to: loosePosition("stock-only-store"),
+    /** The stale captured value must be observably different from the accepted retry. */
+    amount: stockAmount("3", "piece"),
+  });
+  /** Freeze the catalogue root and exact publication counters before racing stock alone. */
+  const before = storage.readSegmentedStockHead();
+  /** Delegate every capture to the real indexed pool. */
+  const readPool = storage.readSegmentedStockPool.bind(storage);
+  /** Clear before nested public writes so the retry cannot publish additional stock. */
+  let publish = true;
+  /** Record the actual first pool and interleave only after it has been captured. */
+  const pool = vi.fn(async (input: Parameters<typeof readPool>[0]) => {
+    /** This exact result still describes three pieces even after the publication below. */
+    const captured = await readPool(input);
+    if (publish) {
+      publish = false;
+      await inventory.stock.receive({
+        /** One real stock event is the sole revision change. */
+        operationId: "stock-only-interleave",
+        /** The extra supply belongs to the reader's physical cut. */
+        occurredAtEpochMs: time1,
+        /** Keep both receipts in the selected stock pool. */
+        to: loosePosition("stock-only-store"),
+        /** The correct accepted result is five pieces. */
+        amount: stockAmount("2", "piece"),
+      });
+    }
+    return captured;
+  });
+  /** Native stock-only contention must remain on the selected acquisition path. */
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Stock-only availability requested the whole world."));
+  try {
+    /** Accept only a recaptured pool whose stock head agrees with the returned rows. */
+    const result = await readInventoryScopedStockAvailability({
+      /** Forward the genuine capabilities with one transparent stock-pool interleave. */
+      storage: {
+        /** Read the real publication head on every fence. */
+        readSegmentedStockHead: () => storage.readSegmentedStockHead(),
+        /** Preserve the actual position index. */
+        readPositionSegment: () => storage.readPositionSegment(),
+        /** Preserve the actual placement index. */
+        readPlacementSegment: () => storage.readPlacementSegment(),
+        /** Capture the old pool, then publish stock exactly once. */
+        readSegmentedStockPool: pool,
+        /** Preserve genuine direct contents. */
+        readSegmentedDirectContents: (selected) => storage.readSegmentedDirectContents(selected),
+        /** Preserve the original event publication capability. */
+        commitSegmentedStockEvent: (event) => storage.commitSegmentedStockEvent(event),
+        /** Read the actual retained catalogue indexes. */
+        queryInventoryCatalogRecords: (selected) => storage.queryInventoryCatalogRecords(selected),
+        /** Read exact retained catalogue records. */
+        readInventoryCatalogRecords: (selected) => storage.readInventoryCatalogRecords(selected),
+      },
+      /** Select the exact originally captured direct pool. */
+      selector: inventoryStockSelector("item-a", {
+        /** Both old and newly published stock use this direct placement. */
+        placementNodeIds: ["stock-only-store"],
+      }),
+      /** Freeze the same item definition for both attempted reads. */
+      itemRevisionId: "item-a-v2",
+      /** Include the new receipt without changing the catalogue. */
+      atEpochMs: time2,
+    });
+    /** The interleave publishes exactly once and never changes catalogue authority. */
+    const after = storage.readSegmentedStockHead();
+    expect(after.catalogRoot).toBe(before.catalogRoot);
+    expect(after.worldRevision).toBe(before.worldRevision + 1);
+    expect(after.recordSequence).toBe(before.recordSequence + 1);
+    expect(result.unallocatedUsablePhysical).toEqual(parseQuantity("5", "piece"));
+    expect(pool.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(publish).toBe(false);
+    expect(world).not.toHaveBeenCalled();
+  } finally {
+    world.mockRestore();
+  }
+});
+
+it.each([false, true])("normalizes each summary row identity once (reordered=%s)",
+  /** Both compliant adapter orders must produce the same exact canonical member rows. */
+  async (reordered) => {
+    /** Retain many physical lots so comparison work can be distinguished from one normalization per row. */
+    const size = 64;
+    /** One scalar member supplies all selected physical rows. */
+    const item = defineScalarInventoryItem({
+      /** Keep the public stock producer independent of the tablet fixture. */
+      itemId: "summary-sort",
+      /** Retain one exact item definition. */
+      revisionId: "summary-sort-v1",
+      /** The member total conserves this scalar axis. */
+      axisId: "pieces",
+      /** Use a supported ordinary scalar unit. */
+      unit: "piece",
+    });
+    /** A real collection read exercises the shared selected-summary acquisition owner. */
+    const catalog = defineInventoryCatalog({
+      /** The collection has one retained member schema. */
+      itemRevisions: [item],
+      /** Ordinary stock receipt defaults use the same retained schema. */
+      activeItemRevisionIds: {
+        /** Keep the single item current. */
+        [item.itemId]: item.revisionId,
+      },
+      /** Public catalogue validity requires a current pointer for every retained collection. */
+      activeCollectionRevisionIds: {
+        /** Both exact readers retain this single current collection revision. */
+        "summary-sort": "summary-sort-collection-v1",
+      },
+      /** Define the exact public collection whose member order is compared. */
+      collectionRevisions: [{
+        /** Stable collection identity. */
+        collectionId: "summary-sort",
+        /** Immutable collection selected by both readers. */
+        revisionId: "summary-sort-collection-v1",
+        /** One member selects every publicly received lot. */
+        members: [{
+          /** Interpret the retained member as an item schema. */
+          kind: InventoryCollectionMemberKind.ItemRevision,
+          /** Point at the exact scalar item above. */
+          revisionId: item.revisionId,
+        }],
+      }],
+    });
+    /** Actual durable state is shared by native and canonical reads. */
+    const storage = createInMemoryInventoryDurableStorage();
+    /** Public production writes every position before observation starts. */
+    const inventory = createTestInventory(storage, catalog);
+    for (let index = 0; index < size; index += 1) {
+      await inventory.stock.receive({
+        /** Each ordinary receipt contributes one distinct lot row. */
+        operationId: "summary-sort-" + index,
+        /** All stock precedes the summary cut. */
+        occurredAtEpochMs: time0,
+        /** Keep one item and shelf while varying only the real lot. */
+        to: {
+          /** Select the collection's item. */
+          itemId: item.itemId,
+          /** One direct placement removes hierarchy from the ordering witness. */
+          placementNodeId: "summary-sort-store",
+          /** Padded identities have an unambiguous canonical order. */
+          lotId: "lot-" + String(index).padStart(3, "0"),
+        },
+        /** Preserve exact positive physical supply in each row. */
+        amount: stockAmount("1", "piece"),
+      });
+    }
+    /** Canonical acquisition independently determines the complete public expected result. */
+    const canonical = createTestInventory(canonicalForwardingStorage(storage), catalog);
+    /** Both readers select the same retained collection. */
+    const input = {
+      /** Avoid active-pointer decisions during the ordering comparison. */
+      collectionRevisionId: "summary-sort-collection-v1",
+    };
+    /** Capture the oracle before installing any observation. */
+    const expected = await canonical.collections.summary(input);
+    /** Retain the real indexed segment and its immutable publication revision. */
+    const segment = storage.readPositionSegment();
+    /** Count normalizations only after actual query rows have been returned. */
+    const returnedKeys = new WeakSet<Parameters<typeof stockModel.inventoryStockPositionIdentity>[0]>();
+    /** Preserve the canonical identity implementation for every observed call. */
+    const identity = stockModel.inventoryStockPositionIdentity;
+    /** Number of real selected-row identity normalizations during summary acquisition. */
+    let identityCalls = 0;
+    /** Reorder only a copy of genuine rows; no selector or record semantics change. */
+    const query = (selector: Parameters<typeof segment.queryPositions>[0]) => {
+      /** Real indexed selection supplies every row and predicate. */
+      const rows = segment.queryPositions(selector);
+      if (rows === undefined) return undefined;
+      for (const row of rows) returnedKeys.add(row.key);
+      return reordered
+        ? [...rows.filter(
+          /** The first sorted run contains alternating real rows. */
+          (_, index) => index % 2 === 0,
+        ), ...rows.filter(
+          /** The second sorted run requires an actual merge into canonical order. */
+          (_, index) => index % 2 === 1,
+        )]
+        : rows;
+    };
+    /** The adapter contract permits arbitrary row order while retaining exact data and revision. */
+    const readSegment = vi.spyOn(storage, "readPositionSegment").mockReturnValue({
+      /** Preserve every actual segment capability and revision. */
+      ...segment,
+      /** Return either canonical rows or two interleaved sorted runs. */
+      queryPositions: query,
+    });
+    /** Observe exact identity work without changing the identity function or caller records. */
+    const identities = vi.spyOn(stockModel, "inventoryStockPositionIdentity").mockImplementation((key) => {
+      if (returnedKeys.has(key)) identityCalls += 1;
+      return identity(key);
+    });
+    /** Native collection acquisition must remain bounded to its member selectors. */
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Summary ordering requested the complete world."));
+    try {
+      /** Compare the whole public result, including exact quantities and canonical position order. */
+      const actual = await inventory.collections.summary(input);
+      expect(actual).toEqual(expected);
+      expect(actual.members[0]?.physical.positions).toHaveLength(size);
+      expect(world).not.toHaveBeenCalled();
+      console.info("summary row identity normalizations", JSON.stringify({
+        /** The adapter-order variant keeps both semantic and fast-path controls. */
+        reordered,
+        /** Actual number of distinct physical positions. */
+        size,
+        /** Actual calls on keys already returned by the selected query. */
+        identityCalls,
+      }));
+      expect(identityCalls).toBeLessThanOrEqual(size);
+    } finally {
+      readSegment.mockRestore();
+      identities.mockRestore();
+      world.mockRestore();
+    }
+  },
+);

@@ -14,7 +14,8 @@ import {
   unitCode,
 } from "./quantity.js";
 import type { InventoryDurableStorage } from "./storage.js";
-import { commitInventoryCatalogOperation, inventoryCatalogExtensionIntentFingerprint } from "./scoped-catalog.js";
+import { commitInventoryCatalogOperation } from "./scoped-catalog.js";
+import { inventoryIntentFingerprint } from "./canonical.js";
 
 /** One exact package unit expressed as a quantity of the scalar item's primary unit. */
 export interface InventoryScalarPackageLevel {
@@ -84,7 +85,11 @@ export interface EnsureInventoryScalarCatalogRevisionInput {
   readonly defineRevision?: (
     declaration: InventoryScalarCatalogDeclaration
   ) => InventoryScalarCatalogDefinitions;
-  /** Optional application audit reason selected after the native transition kind is known. */
+  /**
+   * Optional audit text selected after the publication kind is known.
+   * Constant text belongs to retained intent. A kind callback runs once per selected publication path,
+   * including replay; the retained operation keeps its original emitted text.
+   */
   readonly reason?:
     | string
     | ((kind: InventoryScalarCatalogPublicationKind) => string);
@@ -208,6 +213,8 @@ export async function ensureInventoryScalarCatalogRevision({
       itemId: normalizedItemId,
       requestedUnit: normalizedRequestedUnit,
       selectedItemRevisionId: selected.revisionId,
+      declaration, allowCreate, activateRevision,
+      ...(typeof reason === "string" ? { authoredReason: reason } : {}),
       ...(inheritedActiveRevisionId === undefined ? {} : { expectedActiveItemRevisionId: inheritedActiveRevisionId }),
       operationId,
       occurredAtEpochMs,
@@ -236,6 +243,8 @@ export async function ensureInventoryScalarCatalogRevision({
     itemId: normalizedItemId,
     requestedUnit: normalizedRequestedUnit,
     selectedItemRevisionId: definitions.item.revisionId,
+    declaration, allowCreate, activateRevision,
+    ...(typeof reason === "string" ? { authoredReason: reason } : {}),
     operationId,
     occurredAtEpochMs,
     requireAbsentActiveItem: activeItem === undefined &&
@@ -290,6 +299,14 @@ interface PublishScalarCatalogInput {
   readonly requestedUnit: string;
   /** Exact revision selected after publication. */
   readonly selectedItemRevisionId: string;
+  /** Complete normalized physical meaning selected by this scalar command. */
+  readonly declaration: InventoryScalarCatalogDeclaration;
+  /** Whether the caller permits appending an unretained physical meaning. */
+  readonly allowCreate: boolean;
+  /** Whether the caller permits changing the active revision. */
+  readonly activateRevision: boolean;
+  /** Caller-authored constant audit text, independent of a selected kind's callback/default text. */
+  readonly authoredReason?: string;
   /** Stable publication retry identity. */
   readonly operationId: string;
   /** Canonical publication occurrence time. */
@@ -314,6 +331,10 @@ async function publishScalarCatalog({
   itemId,
   requestedUnit,
   selectedItemRevisionId,
+  declaration,
+  allowCreate,
+  activateRevision,
+  authoredReason,
   operationId,
   occurredAtEpochMs,
   itemRevisions = [],
@@ -331,9 +352,18 @@ async function publishScalarCatalog({
   };
   const header = { operationId: requireCatalogIdentity(operationId, "operationId"), occurredAtEpochMs, reason };
   const extension = { itemRevisions, packagingRevisions, activeItemRevisionIds };
+  /** Selection may turn an append into activation; the scalar meaning and selected identity stay the same. */
+  const intentFingerprint = inventoryIntentFingerprint([
+    "scalar-catalog", header.operationId, occurredAtEpochMs, itemId, requestedUnit, selectedItemRevisionId,
+    declaration.primaryUnit,
+    declaration.packageLevels.map(
+      /** Retain exact canonical package meaning independently of which rows still need publication. */
+      (level) => [level.unit, level.primaryQuantity],
+    ),
+    allowCreate, activateRevision, authoredReason ?? null,
+  ]);
   const publication = await commitInventoryCatalogOperation({
-    storage, header, allowUnchanged: true,
-    intentFingerprint: inventoryCatalogExtensionIntentFingerprint({ ...header, extension }),
+    storage, header, allowUnchanged: true, intentFingerprint,
     declaration: { kind: "extension", extension },
     /** Keep this attempt's complete selected family and exact packages without acquiring the published world. */
     prepareCatalog: async ({ reader, catalogDelta }) => {
@@ -346,6 +376,15 @@ async function publishScalarCatalog({
         /** Include retained historical and newly admitted packages for every revision in the selected family. */
         (item) => ({ index: InventoryCatalogQueryIndex.PackagingByItemRevision, id: item.revisionId }),
       ));
+      /** Recheck complete packages and exact-match ambiguity against this attempt's admitted family. */
+      const selected = selectScalarPhysicalRevision(
+        matchingScalarPhysicalRevisions(catalog, declaration), catalog.activeItem(itemId).revisionId, itemId,
+      );
+      if (selected?.revisionId !== selectedItemRevisionId) {
+        throw new Error(
+          "Inventory revision '" + selectedItemRevisionId + "' no longer matches the complete scalar declaration for '" + itemId + "'; select the scalar declaration again.",
+        );
+      }
       return selectedCatalog(catalog);
     },
     ...(requireAbsentActiveItem ? { requireAbsentActiveItemId: itemId } : {}),

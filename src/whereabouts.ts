@@ -1,4 +1,4 @@
-import { inventoryEventWhereaboutsItemMembership } from "./whereabouts-membership.js";
+import { inventoryEventWhereaboutsItemMembership, inventoryEventWhereaboutsMembershipFromItems } from "./whereabouts-membership.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import {
   InventoryEventKind,
@@ -81,6 +81,14 @@ export interface InventoryWhereaboutsHistoryQuery {
   readonly resolved?: boolean;
 }
 
+/** Reuse a shared event only until its last selected cohort consumes it. */
+interface InventoryWhereaboutsSharedItemMembership {
+  /** Exact selected item sets derived once from the retained event and its correction root. */
+  readonly itemsByCohort: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Selected cohorts, including history-only impacts, that occur later in the lifecycle traversal. */
+  remainingConsumers: number;
+}
+
 /** Build lifecycles from current stock and complete retained history for each selected cohort, including correction roots. */
 export function inventoryWhereaboutsLifecycles(
   projection: InventoryWhereaboutsReadState,
@@ -106,11 +114,14 @@ export function inventoryWhereaboutsLifecycles(
   >();
   /** Multiple selected cohorts can reuse one event derivation; an exact single cohort cannot. */
   const itemMembershipByEventId = lifecycleIds.length > 1
-    ? new Map<string, ReadonlyMap<string, ReadonlySet<string>>>()
+    ? new Map<string, InventoryWhereaboutsSharedItemMembership>()
     : undefined;
+  /** Determine future consumers without retaining a counter for every disjoint event. */
+  const remainingCohorts = itemMembershipByEventId === undefined ? undefined : new Set(lifecycleIds);
   /** Bound membership collection before allocation for both exact and multi-cohort reads. */
   const selectedCohorts = onlyWhereaboutsIds ?? new Set(lifecycleIds);
   for (const whereaboutsId of lifecycleIds) {
+    remainingCohorts?.delete(whereaboutsId);
     const sequences =
       inventorySparseRecordValue(
         projection.eventSequencesByWhereaboutsId,
@@ -143,15 +154,33 @@ export function inventoryWhereaboutsLifecycles(
         event,
         actions: inventoryWhereaboutsActionsForEvent(event, whereaboutsId),
       });
-      /** Reuse a shared event only when another selected lifecycle can consume the same membership. */
-      let itemMembership = itemMembershipByEventId?.get(eventId);
+      /** A retained entry always has another selected history consumer. */
+      const cachedMembership = itemMembershipByEventId?.get(eventId);
+      /** A disjoint event's map remains local to this one event iteration. */
+      let itemMembership = cachedMembership?.itemsByCohort;
       if (itemMembership === undefined) {
         /** Corrections retain the physical membership of their original committed event. */
         const rootId = event.correction?.correctsEventId;
         /** Resolve the retained root from the same immutable history cut. */
         const root = rootId === undefined ? undefined : inventorySparseRecordValue(projection.events, rootId);
         itemMembership = inventoryEventWhereaboutsItemMembership(event, root, selectedCohorts);
-        itemMembershipByEventId?.set(eventId, itemMembership);
+        if (itemMembershipByEventId !== undefined &&
+            itemMembership.size + (event.historicalImpact?.whereaboutsIds.length ?? 0) > 1) {
+          /** Only later selected cohorts justify retention, including consumers of an empty history-only membership. */
+          let remainingConsumers = 0;
+          for (const cohortId of inventoryEventWhereaboutsMembershipFromItems(event, itemMembership)) {
+            if (remainingCohorts?.has(cohortId)) remainingConsumers += 1;
+          }
+          if (remainingConsumers > 0) itemMembershipByEventId.set(eventId, {
+            /** Reuse the existing immutable result without copying its maps or sets. */
+            itemsByCohort: itemMembership,
+            /** Release the entry immediately after these remaining consumers have used it. */
+            remainingConsumers,
+          });
+        }
+      } else if (cachedMembership !== undefined) {
+        cachedMembership.remainingConsumers -= 1;
+        if (cachedMembership.remainingConsumers === 0) itemMembershipByEventId?.delete(eventId);
       }
       for (const itemId of itemMembership.get(whereaboutsId) ?? []) {
         builder.itemIds.add(itemId);

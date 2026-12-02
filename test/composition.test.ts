@@ -1102,12 +1102,32 @@ describe("indexed composition preview and opening", () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createInventoryOnce({ storage, catalog: fixture.catalog, clock: clockAt(time3) });
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Composition requested the complete world."));
-    const from = { itemId: fixture.oldPackItem.itemId, placementNodeId: "room", lotId: "PACK-LOT", packagingRevisionId: fixture.oldPack.revisionId };
+    /** Select the retained package whose immutable recipe produces 21 active and 7 placebo tablets. */
+    const from = {
+      /** The package item keeps its earlier exact composition binding. */
+      itemId: fixture.oldPackItem.itemId,
+      /** Opening leaves both component outputs in the source room. */
+      placementNodeId: "room",
+      /** Outputs inherit this exact source lot and its expiry. */
+      lotId: "PACK-LOT",
+      /** Freeze the earlier package recipe independently of the current active composition. */
+      packagingRevisionId: fixture.oldPack.revisionId,
+    };
     await inventory.stock.receive({
       operationId: "receive-pack", occurredAtEpochMs: time0, to: from, amount: packageAmount(1, fixture.oldPack.revisionId),
       lot: { manufacturedAtEpochMs: time0, expiresAtEpochMs: time3, metadata: { source: "clinical-receipt" } },
     });
-    const command = { operationId: "open-pack", occurredAtEpochMs: time1, from, packageCount: 1 };
+    /** Preview and publication interpret the same retained package opening. */
+    const command = {
+      /** The opening identity is reused by completed-operation replay. */
+      operationId: "open-pack",
+      /** Record the physical opening after its source receipt. */
+      occurredAtEpochMs: time1,
+      /** Preserve the exact source package, placement and lot. */
+      from,
+      /** Open one package under its immutable 21+7 recipe. */
+      packageCount: 1,
+    };
     expect((await inventory.compositions.forSourcePackagingRevision(fixture.oldPack.revisionId)).revisionId).toBe("brand-x-composition-v1");
     const before = storage.readSegmentedStockHead();
     const preview = await inventory.compositions.previewOpen(command);
@@ -1490,6 +1510,52 @@ it.each([false, true])("opens composition at an attached source without consumin
   ]);
   expect(await inventory.read.placementParent("S")).toBe("W");
   expect(await inventory.read.placementChildren("S")).toEqual(["CHILD"]);
+  /** Read published source-lot rows before replay can restore a missing debit or credit. */
+  const publishedAtSource = async (itemId: string) => (await inventory.read.positions({
+    /** Inspect this exact package or output item independently. */
+    itemId,
+    /** Every component remains at the attached source. */
+    placementNodeIds: ["S"],
+    /** The package and both outputs retain the source lot. */
+    lotIds: ["SOURCE"],
+  })).map(
+    /** Compare complete physical keys and exact quantities, including unit and decimal scale. */
+    ({ key, measurements }) => [key, measurements.primary.quantity],
+  );
+  expect(await publishedAtSource(fixture.oldPackItem.itemId)).toEqual([[
+    {
+      ...from,
+      /** The unopened remainder retains its original item revision. */
+      itemRevisionId: fixture.oldPackItem.revisionId,
+    },
+    parseQuantity("1", "pack"),
+  ]]);
+  expect(await publishedAtSource("active-a")).toEqual([[
+    {
+      /** The retained recipe produces the active component. */
+      itemId: "active-a",
+      /** Its immutable output revision comes from the original recipe. */
+      itemRevisionId: "active-a-v1",
+      /** Opening leaves the output at its attached source. */
+      placementNodeId: "S",
+      /** The output inherits the physical source lot. */
+      lotId: "SOURCE",
+    },
+    parseQuantity("21", "tablet"),
+  ]]);
+  expect(await publishedAtSource("placebo-a")).toEqual([[
+    {
+      /** The other retained output is the placebo item. */
+      itemId: "placebo-a",
+      /** The original recipe also fixes this output revision. */
+      itemRevisionId: "placebo-a-v1",
+      /** Both outputs share the source location. */
+      placementNodeId: "S",
+      /** Both outputs retain the same source lot. */
+      lotId: "SOURCE",
+    },
+    parseQuantity("7", "tablet"),
+  ]]);
   const published = backing.readSegmentedStockHead();
   expect(await inventory.compositions.open(command)).toEqual({ ...opened, replayed: true });
   expect(backing.readSegmentedStockHead()).toEqual(published);

@@ -8,9 +8,10 @@ import {
   InventoryStockWhereaboutsState,
   InventoryWhereaboutsAction,
   stockAmount,
+  parseQuantity,
   type InventoryOnceEventResult,
 } from "../src/index.js";
-import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
+import { createInMemoryInventoryDurableStorage, inventoryEventResourceKeys, type InventorySegmentedResourceEventPage } from "../src/storage-api.js";
 import type { InventorySegmentedPositionStorageCapability } from "../src/segmented-state.js";
 import { canonicalForwardingStorage, clockAt, time0, time1, time2, time3 } from "./test-fixtures.js";
 
@@ -119,6 +120,161 @@ async function whereaboutsFixture() {
 }
 
 describe("indexed item whereabouts reads", () => {
+
+  /** A native adapter can index the public helper's keys without inventing undocumented dependency postings. */
+  it.each([false, true])("reads an ordinary detached cohort from public resource postings (canonical=%s)", async (canonical) => {
+    /** One scalar revision supplies exact immutable quantity semantics on both read routes. */
+    const item = defineScalarInventoryItem({
+      /** Stable item retained by the two independently detached cohorts. */
+      itemId: "public-cohort",
+      /** Explicit revision makes the catalogue identity independent of adapter routing. */
+      revisionId: "public-cohort-v1",
+      /** One primary axis carries every piece quantity in this witness. */
+      axisId: "pieces",
+      /** The exact physical unit is compared in the current result. */
+      unit: "piece",
+    });
+    /** Both the native publisher and canonical control use the same accepted catalogue. */
+    const catalog = defineInventoryCatalog({
+      /** Retain the single declared immutable definition. */
+      itemRevisions: [item],
+      /** Ordinary receipts select that revision through the current active pointer. */
+      activeItemRevisionIds: { "public-cohort": item.revisionId },
+    });
+    /** The reference publisher supplies genuine committed events and current position indexes. */
+    const storage = createInMemoryInventoryDurableStorage();
+    /** All fixture stock is authored through ordinary public verbs before the reader is replaced. */
+    const writer = createInventoryOnce({
+      /** Publish the declared definition through the normal bootstrap path. */
+      catalog,
+      /** Retain actual native publication and position authority. */
+      storage,
+      /** Keep record-time cuts fixed while the public operations have distinct occurrence times. */
+      clock: clockAt(time3),
+    });
+    /** Both detaches draw from the same ordinary placed position. */
+    const from = {
+      /** The source belongs to the declared scalar item. */
+      itemId: item.itemId,
+      /** A direct placement keeps the later detached cohorts physically distinct. */
+      placementNodeId: "public-shelf",
+    };
+    /** This real receipt supplies enough stock for the selected and unselected cohorts. */
+    const received = await writer.stock.receive({
+      /** Retain the receipt's durable identity in the resource index. */
+      operationId: "public-posting-receive",
+      /** The receipt precedes both physical detaches. */
+      occurredAtEpochMs: time0,
+      /** Publish stock at the ordinary source position. */
+      to: from,
+      /** Six exact pieces leave an independent placed remainder. */
+      amount: stockAmount("6", "piece"),
+    });
+    /** The selected cohort is created by a supported ordinary detach. */
+    const detached = await writer.stock.detach({
+      /** This operation must be the exact history's only originating event. */
+      operationId: "public-posting-detach",
+      /** The selected detach happens after the receipt. */
+      occurredAtEpochMs: time1,
+      /** Draw from the genuinely funded source position. */
+      from,
+      /** One piece remains unresolved in the selected cohort. */
+      amount: stockAmount("1", "piece"),
+    });
+    /** A second real cohort is the negative control for exact resource selection. */
+    const unrelated = await writer.stock.detach({
+      /** Distinguish the unselected lifecycle from the requested one. */
+      operationId: "public-posting-unselected",
+      /** The later occurrence must not broaden the exact history query. */
+      occurredAtEpochMs: time2,
+      /** Draw independently from the same placed remainder. */
+      from,
+      /** Two pieces remain outside the selected cohort. */
+      amount: stockAmount("2", "piece"),
+    });
+    /** Read the kernel-authored cohort identity without fabricating a stock key. */
+    const cohort = whereaboutsCohort(detached.event);
+    /** Canonical semantics are captured before prohibiting native whole-world fallback. */
+    const expected = (await writer.read.snapshot()).whereaboutsHistory({
+      /** Only the first real detached cohort belongs to this exact read. */
+      whereaboutsIds: [cohort.whereaboutsId],
+    });
+    /** All public postings describe this one fully published journal cut. */
+    const head = storage.readSegmentedStockHead();
+    /** The adapter builds its resource index exclusively through the exported shared helper. */
+    const postings = new Map<string, InventoryOnceEventResult["event"][]>();
+    for (const event of [received.event, detached.event, unrelated.event]) {
+      for (const key of inventoryEventResourceKeys(event)) {
+        /** Preserve journal order in each independently stored resource posting. */
+        const events = postings.get(key);
+        if (events === undefined) postings.set(key, [event]);
+        else events.push(event);
+      }
+    }
+    expect(postings.get("whereabouts:" + cohort.whereaboutsId)).toEqual([detached.event]);
+    /** Replace only the optional resource-query capability with a typed adapter over those public postings. */
+    const resources = vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(
+      /** Union exact requested postings and page their real committed events in durable order. */
+      async (request): Promise<InventorySegmentedResourceEventPage> => {
+        /** A retained event appears once even when several requested resources name it. */
+        const selected = new Map<number, InventoryOnceEventResult["event"]>();
+        for (const key of request.resourceKeys) {
+          for (const event of postings.get(key) ?? []) {
+            if (event.recordSequence > (request.afterRecordSequence ?? 0)) selected.set(event.recordSequence, event);
+          }
+        }
+        /** This adapter keeps the documented durable ordering and exclusive sequence cursor. */
+        const ordered = [...selected.values()].sort(
+          /** Sorting committed sequence numbers does not reinterpret event content. */
+          (left, right) => left.recordSequence - right.recordSequence,
+        );
+        /** Keep the optional capability's documented page cap without scanning unrelated postings. */
+        const page = ordered.slice(0, Math.min(request.limit ?? 1_000, 1_000));
+        /** A nonterminal page resumes strictly after its final returned event. */
+        const last = page[page.length - 1];
+        return {
+          /** Return the exact retained events selected by the public resource index. */
+          events: page,
+          /** Bind the page to the same published head used by the real position reader. */
+          throughRecordSequence: head.recordSequence,
+          ...(page.length < ordered.length && last !== undefined
+            ? {
+                /** Continue only when more matching events remain beyond this page. */
+                nextAfterRecordSequence: last.recordSequence,
+              }
+            : {}),
+        };
+      },
+    );
+    /** Reopen the reader without configured catalogue state on the requested supported route. */
+    const reader = createInventoryOnce({
+      /** The canonical control uses its normal current-contract forwarding adapter. */
+      storage: canonical ? canonicalForwardingStorage(storage) : storage,
+      /** Both routes observe the same fixed record-time cut. */
+      clock: clockAt(time3),
+    });
+    /** The native route must succeed without falling back to complete-world materialization. */
+    const world = vi.spyOn(storage, "readWorld");
+    if (!canonical) world.mockRejectedValue(new Error("Public resource history requested the whole world."));
+    /** Read the same exact public cohort through the selected route. */
+    const actual = await reader.read.whereaboutsHistory({
+      /** Keep the second detached lifecycle outside the result. */
+      whereaboutsIds: [cohort.whereaboutsId],
+    });
+    expect(actual).toEqual(expected);
+    expect(actual).toHaveLength(1);
+    expect(actual[0]?.history.map(
+      /** The unrelated detach must not leak through a shared item identity. */
+      ({ event }) => event.operationId,
+    )).toEqual(["public-posting-detach"]);
+    expect(actual[0]?.currentPositions[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
+    expect(resources).toHaveBeenCalledTimes(canonical ? 0 : 1);
+    if (!canonical) {
+      expect(resources.mock.calls[0]?.[0].resourceKeys).toEqual(["whereabouts:" + cohort.whereaboutsId]);
+      expect(world).not.toHaveBeenCalled();
+    }
+  });
+
   it("reuses each wide event's item membership across selected whereabouts lifecycles", async () => {
     const { storage, resolvedA, resolvedB } = await whereaboutsFixture();
     const projection = (await storage.readWorld()).projection;
@@ -136,6 +292,97 @@ describe("indexed item whereabouts reads", () => {
     }
     expect(derive).toHaveBeenCalledTimes(3);
     expect(derive.mock.calls.filter(([event]) => event.operationId === "resolve-wide")).toHaveLength(1);
+  });
+
+  /** Shared history-only envelopes must retain derivation reuse even when their item-membership map is empty. */
+  it("reuses omission-only membership across two real historical cohorts", async () => {
+    /** The existing public fixture supplies both funded source items and the current canonical journal. */
+    const { storage, inventory } = await whereaboutsFixture();
+    /** One real historical envelope introduces independent missing/recovery pairs for both items. */
+    const added = await inventory.stock.recordHistorical({
+      /** Retain one publication identity for both historical cohort origins. */
+      operationId: "shared-history-add",
+      /** Record the discovered history at the existing final cut. */
+      occurredAtEpochMs: time3,
+      /** Explain why these already-resolved physical intervals are being retained. */
+      reason: "Retain two independently recovered missing intervals.",
+      /** Keep each missing assertion immediately paired with its public recovery recipe. */
+      assertions: ["item-a", "item-b"].flatMap<NonNullable<Parameters<typeof inventory.stock.recordHistorical>[0]["assertions"]>[number]>(
+        /** Both supported recipes restore their source stock before the later ordinary fixture events. */
+        (itemId) => [{
+          /** Stable identity lets the later omission name this exact assertion. */
+          assertionId: itemId + "-shared-missing",
+          /** Ordinary missing semantics generate the cohort rather than a hand-built event row. */
+          assert: (plans) => plans.markMissing({
+            /** The historical loss follows the genuine source receipt. */
+            occurredAtEpochMs: time0 + 1,
+            /** Each item draws from its own funded source position. */
+            from: {
+              /** Select this independent source item. */
+              itemId,
+              /** Both original receipts were placed at the shelf. */
+              placementNodeId: "shelf",
+            },
+            /** One exact piece enters the historical missing cohort. */
+            amount: stockAmount("1", "piece"),
+          }),
+        }, {
+          /** Keep the recovery independently addressable for the same omission. */
+          assertionId: itemId + "-shared-place",
+          /** Ordinary place semantics resolve the actual preceding assertion output. */
+          assert: (plans) => plans.place({
+            /** Recovery follows that item's historical missing assertion. */
+            occurredAtEpochMs: time0 + 2,
+            /** Select the cohort generated by the matching public missing recipe. */
+            from: plans.outputOf(itemId + "-shared-missing"),
+            /** Restore the genuine original source location. */
+            into: "shelf",
+            /** Recover the entire one-piece cohort. */
+            amount: stockAmount("1", "piece"),
+          }),
+        }],
+      ),
+    });
+    /** Retain the two real cohort identities generated by the public assertion recipes. */
+    const cohorts: string[] = [];
+    for (const assertion of added.event.historicalRepair?.assertions ?? []) {
+      if (assertion.assertionId.endsWith("-shared-missing")) cohorts.push(whereaboutsCohort(assertion.event).whereaboutsId);
+    }
+    expect(cohorts).toHaveLength(2);
+    /** Omitting both resolved pairs changes their histories without inventing current stock. */
+    const omitted = await inventory.stock.recordHistorical({
+      /** One envelope omits both real intervals. */
+      operationId: "shared-history-omit",
+      /** Keep the omission at the same accepted record-time cut. */
+      occurredAtEpochMs: time3,
+      /** Retain the reason for replacing the historical interpretation. */
+      reason: "Omit both superseded intervals.",
+      /** The second envelope adds no replacement assertions. */
+      assertions: [],
+      /** Omit all four exact earlier assertions together. */
+      omittedAssertionIds: ["item-a-shared-missing", "item-a-shared-place", "item-b-shared-missing", "item-b-shared-place"],
+    });
+    expect(whereaboutsMembership.inventoryEventWhereaboutsItemMembership(omitted.event).size).toBe(0);
+    expect(omitted.event.historicalImpact?.whereaboutsIds).toEqual(expect.arrayContaining(cohorts));
+    /** Materialize the actual immutable journal before measuring only the shared lifecycle reducer. */
+    const projection = (await storage.readWorld()).projection;
+    /** Count semantic derivations while leaving every actual membership result unchanged. */
+    const derive = vi.spyOn(whereaboutsMembership, "inventoryEventWhereaboutsItemMembership");
+    /** Both selected histories consume the same addition and the same empty-membership omission. */
+    const lifecycles = inventoryWhereaboutsLifecycles(projection, new Set(cohorts));
+    expect(lifecycles).toHaveLength(2);
+    for (const lifecycle of lifecycles) {
+      expect(lifecycle.currentPositions).toEqual([]);
+      expect(lifecycle.history.map(
+        /** Both shared envelopes remain in durable order for each resolved cohort. */
+        ({ event }) => event.operationId,
+      )).toEqual(["shared-history-add", "shared-history-omit"]);
+    }
+    expect(derive).toHaveBeenCalledTimes(2);
+    expect(derive.mock.calls.filter(
+      /** The empty omission membership is shared rather than recomputed for the second cohort. */
+      ([event]) => event.operationId === "shared-history-omit",
+    )).toHaveLength(1);
   });
 
   /** A public exact read must not allocate intermediate membership for the other cohort in a wide event. */
@@ -166,6 +413,11 @@ describe("indexed item whereabouts reads", () => {
       /** Establish that the actual multi-cohort event exercised the selected membership path. */
       ([event]) => event.operationId === "resolve-wide",
     )).toBe(true);
+    for (const [event, , requestedCohorts] of derive.mock.calls) {
+      if (event.operationId === "resolve-wide") {
+        expect(requestedCohorts).toEqual(new Set([resolvedA.whereaboutsId]));
+      }
+    }
     for (const result of derive.mock.results) {
       if (result.type !== "return") throw new Error("Exact history membership did not return normally.");
       expect([...result.value.keys()]).toEqual([resolvedA.whereaboutsId]);
@@ -224,7 +476,7 @@ describe("indexed item whereabouts reads", () => {
     const snapshot = await inventory.read.snapshot();
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Neutral correction history requested the whole world."));
     try {
-      for (const resourceKey of ["whereabouts-item:item-a", "whereabouts-last-placement:shelf", "dep:whereabouts:" + whereaboutsId]) {
+      for (const resourceKey of ["whereabouts-item:item-a", "whereabouts-last-placement:shelf", "whereabouts:" + whereaboutsId, "dep:whereabouts:" + whereaboutsId]) {
         const page = await storage.queryInventoryEventsByResourceKeys({ resourceKeys: [resourceKey] });
         expect(page.events.map((event) => event.eventId)).toContain(corrected.event.eventId);
       }
@@ -256,7 +508,7 @@ describe("indexed item whereabouts reads", () => {
     vi.spyOn(capability, "readPositionSegment").mockReturnValue({ ...reader, queryPositions });
     const query = storage.queryInventoryEventsByResourceKeys.bind(storage);
     vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation((request) => {
-      expect(request.resourceKeys).toEqual(["dep:whereabouts:" + currentA.whereaboutsId]);
+      expect(request.resourceKeys).toEqual(["whereabouts:" + currentA.whereaboutsId]);
       return query(request);
     });
     vi.spyOn(storage, "queryInventoryEvents").mockImplementation(() => { throw new Error("Unexpected general event query"); });
@@ -311,8 +563,8 @@ describe("indexed item whereabouts reads", () => {
     const query = storage.queryInventoryEventsByResourceKeys.bind(storage);
     const resources = vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(async (request) => {
       for (const key of request.resourceKeys) {
-        expect(key === "whereabouts-last-placement:shelf" || key === "dep:whereabouts:" + currentA.whereaboutsId ||
-          key === "dep:whereabouts:" + currentB.whereaboutsId).toBe(true);
+        expect(key === "whereabouts-last-placement:shelf" || key === "whereabouts:" + currentA.whereaboutsId ||
+          key === "whereabouts:" + currentB.whereaboutsId).toBe(true);
       }
       const page = await query(request);
       for (const event of page.events) expect(["seed", "noise-at-shelf", "noise-same-item"]).not.toContain(event.operationId);
@@ -343,8 +595,8 @@ describe("indexed item whereabouts reads", () => {
     const query = storage.queryInventoryEventsByResourceKeys.bind(storage);
     const resources = vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(async (request) => {
       for (const key of request.resourceKeys) {
-        expect(key === "whereabouts-item:item-a" || key.startsWith("dep:whereabouts:")).toBe(true);
-        expect(key).not.toBe("dep:whereabouts:" + resolvedB.whereaboutsId);
+        expect(key === "whereabouts-item:item-a" || key.startsWith("whereabouts:")).toBe(true);
+        expect(key).not.toBe("whereabouts:" + resolvedB.whereaboutsId);
       }
       const page = await query(request);
       for (const event of page.events) expect(event.operationId).not.toBe("noise-same-item");
@@ -455,7 +707,7 @@ describe("indexed item whereabouts reads", () => {
 
   it.each(["item", "exact"] as const)("rejects exhausted %s cohort capture without a late world fallback", async (selection) => {
     const { storage, inventory, cold, currentA } = await whereaboutsFixture();
-    const trigger = selection === "item" ? "whereabouts-item:item-a" : "dep:whereabouts:" + currentA.whereaboutsId;
+    const trigger = selection === "item" ? "whereabouts-item:item-a" : "whereabouts:" + currentA.whereaboutsId;
     const query = storage.queryInventoryEventsByResourceKeys.bind(storage);
     /** Advance the head after each selected cohort journal read to exhaust capture attempts. */
     let publications = 0;

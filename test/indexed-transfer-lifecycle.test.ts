@@ -630,6 +630,9 @@ describe("indexed first-class transfer lifecycle", () => {
         key: { ownerId: "clinic", custodianId: "source-custodian" },
       });
       expect(sourceRows.find(row => row.key.transferId === "NATIVE-T")?.measurements.primary.quantity).toEqual(parseQuantity("6", "piece"));
+      // Prepare changes ownership at A; neither later destination receives an early physical credit.
+      expect(await at("TRANSIT")).toEqual([]);
+      expect(await at("B")).toEqual([]);
       const afterPrepare = await storage.readSegmentedStockHead();
       expect(afterPrepare.worldRevision).toBe(before.worldRevision + 1);
       const replayedPrepare = await inventory.transfers.prepare(prepare);

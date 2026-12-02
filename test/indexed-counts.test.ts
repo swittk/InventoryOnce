@@ -694,9 +694,22 @@ describe("indexed physical count lifecycle", () => {
     expect(world).not.toHaveBeenCalled();
   });
 
-  it("freezes derived pricing before an interrupted start and does not price the retry again", async () => {
+  it.each([{
+    /** Original whole-piece pricing control. */
+    observedText: "12",
+    /** Whole surplus shares minor digits with the decimal case. */
+    surplusText: "2",
+  }, {
+    /** Decimal observation distinguishes scale while preserving all retry controls. */
+    observedText: "10.2",
+    /** This has the same minor digit as two pieces but a different exact quantity. */
+    surplusText: "0.2",
+  }])("freezes derived pricing for $surplusText pieces before an interrupted start and does not price the retry again",
+    /** Price each exact discrepancy once and retain it through repair and changed-intent rejection. */
+    async ({ observedText, surplusText }) => {
     /** Stop once while freezing the start so generic recovery can finish without another interruption. */
     let interrupted = false;
+    /** Real storage derives metadata through its supported count preparation hook. */
     class CostedStorage extends InMemoryInventoryDurableStorage {
       /** Number of side-effect-free pricing attempts before a start is frozen. */
       preparations = 0;
@@ -709,7 +722,10 @@ describe("indexed physical count lifecycle", () => {
           /** Application cost facts derived once from the original positive discrepancy. */
           frozenCost: {
             /** Exact quantity priced by this preparation. */
-            quantity: effect.measurementsDelta.primary.quantity.amountMinor,
+            quantity: {
+              /** Preserve magnitude, decimal scale and unit together in retained metadata. */
+              ...effect.measurementsDelta.primary.quantity,
+            },
             /** Total cost retained through repair and retry. */
             total: 12,
             /** Currency associated with the retained total. */
@@ -736,8 +752,8 @@ describe("indexed physical count lifecycle", () => {
       countId: "costed",
       /** Only the received item at store is counted. */
       selector: { itemId: "item-a", placementNodeIds: ["store"] },
-      /** Twelve pieces physically observed imply a two-piece surplus. */
-      observedMeasurements: observed("12"),
+      /** The exact observation implies the selected whole or fractional surplus. */
+      observedMeasurements: observed(observedText),
       /** Physical observation cut, distinct from durable write time. */
       occurredAtEpochMs: time1,
       /** Caller-authored total participates in intent before adapter-derived frozenCost. */
@@ -748,7 +764,14 @@ describe("indexed physical count lifecycle", () => {
     await expect(inventory.counts.replaceAbsolute(command)).rejects.toThrow("Interrupted start.");
     /** Repair must publish the exact cost already retained by the interrupted start. */
     const frozenCost = (await storage.readOperation("costed"))?.segmentedPlan?.countDelta?.count.metadata?.frozenCost;
-    expect(frozenCost).toEqual({ quantity: 2, total: 12, currency: "THB" });
+    expect(frozenCost).toEqual({
+      /** Preserve complete original magnitude, scale and unit. */
+      quantity: parseQuantity(surplusText, "piece"),
+      /** Retain the adapter-authored total through repair. */
+      total: 12,
+      /** Preserve its exact currency alongside quantity. */
+      currency: "THB",
+    });
     expect(await inventory.read.count("costed")).toBeUndefined();
     await repairInventoryDurableOperations({ storage });
     expect((await storage.readOperation("costed"))?.state).toBe(InventoryDurableOperationState.Completed);
@@ -770,7 +793,7 @@ describe("indexed physical count lifecycle", () => {
         /** The counted bucket is store, with no other stock dimensions. */
         placementNodeId: "store",
       },
-      observed("2"),
+      observed(surplusText),
     ]]);
     expect((await inventory.read.positions(command.selector)).map(
       /** Check the live bucket and full vector before a later retry could repair missing stock. */
@@ -784,9 +807,16 @@ describe("indexed physical count lifecycle", () => {
         /** The surplus must be visible at the original counted placement. */
         placementNodeId: "store",
       },
-      observed("12"),
+      observed(observedText),
     ]]);
-    expect(result.count.metadata?.frozenCost).toEqual({ quantity: 2, total: 12, currency: "THB" });
+    expect(result.count.metadata?.frozenCost).toEqual({
+      /** Preserve complete original magnitude, scale and unit. */
+      quantity: parseQuantity(surplusText, "piece"),
+      /** Retain the adapter-authored total through repair. */
+      total: 12,
+      /** Preserve its exact currency alongside quantity. */
+      currency: "THB",
+    });
     expect(storage.preparations).toBe(1);
     await expect(inventory.counts.replaceAbsolute({ ...command, metadata: { declaredTotal: 13 } })).rejects.toThrow("changed intent");
     expect(world).not.toHaveBeenCalled();
@@ -840,7 +870,10 @@ describe("indexed physical count lifecycle", () => {
             /** Eventless and eventful preflights remain different observations. */
             eventPresent: input.preflightEvent !== undefined,
             /** Preserve the sign so equal-magnitude opposite effects are distinguishable. */
-            quantity: input.preflightEvent?.stockEffects[0]?.measurementsDelta.primary.quantity.amountMinor ?? 0,
+            quantity: {
+              /** Keep exact zero quantity separately from whether the preflight contains an event. */
+              ...(input.preflightEvent?.stockEffects[0]?.measurementsDelta.primary.quantity ?? parseQuantity("0", "piece")),
+            },
           },
         };
       }
@@ -865,7 +898,12 @@ describe("indexed physical count lifecycle", () => {
     await expect(inventory.counts.replaceAbsolute(command)).rejects.toThrow("Interrupted derived start.");
     /** Capture the exact published start before any receipt can change its preflight discrepancy. */
     const frozenMetadata = (await inventory.read.count(command.countId))?.metadata;
-    expect(frozenMetadata?.derivedDiscrepancy).toEqual({ eventPresent: quantity !== "10", quantity: Number(quantity) - 10 });
+    expect(frozenMetadata?.derivedDiscrepancy).toEqual({
+      /** Eventless preflight remains distinct from a present zero-valued observation. */
+      eventPresent: quantity !== "10",
+      /** Assert the complete signed quantity, including scale and unit. */
+      quantity: parseQuantity(String(Number(quantity) - 10), "piece"),
+    });
     await inventory.stock.receive({ operationId: "derived-late-receive", occurredAtEpochMs: lateOccurredAtEpochMs, to: loosePosition("store"), amount: stockAmount(lateQuantity, "piece") });
     /** Reopening must use the retained start instead of preparing metadata from the new head. */
     const reopened = createTestInventory(storage);
@@ -1436,7 +1474,10 @@ describe("indexed physical count lifecycle", () => {
             /** Retained price evidence must not be recomputed by the waiting caller. */
             frozenCost: {
               /** Exact primary quantity accepted by the first fresh preparation. */
-              quantity: effect.measurementsDelta.primary.quantity.amountMinor,
+              quantity: {
+              /** Preserve magnitude, decimal scale and unit together in retained metadata. */
+              ...effect.measurementsDelta.primary.quantity,
+            },
               /** Adapter-authored total frozen with that discrepancy. */
               total: 12,
               /** Currency used by the fixture's retained price. */
@@ -1607,7 +1648,7 @@ describe("indexed physical count lifecycle", () => {
         expect(storage.preparations).toBe(1);
         if (preparedMetadata) expect(peerCount.metadata?.frozenCost).toEqual({
           /** The peer freezes the actual two-piece surplus before the waiting caller continues. */
-          quantity: 2,
+          quantity: parseQuantity("2", "piece"),
           /** The application price is retained with that exact discrepancy. */
           total: 12,
           /** The frozen amount retains its authored currency. */
@@ -1705,5 +1746,149 @@ describe("indexed physical count lifecycle", () => {
     expect(storage.readSegmentedStockHead().worldRevision).toBe(2);
     expect(world).not.toHaveBeenCalled();
   });
+
+  it.each([1_000, 4_000])("pages %i publicly received count events without rebuilding every posting",
+    /** Exercise actual paginated item counts at two retained-history sizes. */
+    async (eventCount) => {
+    /** Public durable storage owns the ordinary receipt history and its real journal index. */
+    const storage = createInMemoryInventoryDurableStorage();
+    /** All history is produced by the same supported stock facade used by applications. */
+    const inventory = createTestInventory(storage);
+    for (let index = 0; index < eventCount; index += 1) {
+      await inventory.stock.receive({
+        /** Each ordinary receipt contributes one distinct durable event. */
+        operationId: "paged-count-receipt-" + index,
+        /** Every receipt precedes the count observation. */
+        occurredAtEpochMs: time0,
+        /** Repeated receipts accumulate in the same physical bucket. */
+        to: loosePosition("paged-count-store"),
+        /** One piece per event gives an exact independently known final quantity. */
+        amount: stockAmount("1", "piece"),
+      });
+    }
+    /** An item-wide start deliberately exercises the public seed query rather than exact resource replay. */
+    const selector = {
+      /** The public count selects every physical row of this one retained item. */
+      itemId: "item-a",
+    };
+    await inventory.counts.start({
+      /** Retain the public eventless start before measuring reconciliation. */
+      operationId: "paged-count-start",
+      /** Stable lifecycle identity shared by the observation and reconciliation. */
+      countId: "paged-count",
+      /** Count the ordinary item history selected above. */
+      selector,
+      /** Observe after all receipts have physically occurred. */
+      startedAtEpochMs: time1,
+    });
+    await inventory.counts.observe({
+      /** Publish one immutable physical observation. */
+      operationId: "paged-count-observe",
+      /** Associate the observation with the genuine public count start. */
+      countId: "paged-count",
+      /** The observation cut includes every receipt and no later adjustment. */
+      observedAtEpochMs: time1,
+      /** Match the independently known accumulated stock exactly. */
+      observations: [{
+        /** Publicly authored receipt bucket, including its retained revision. */
+        position: {
+          /** The item selected by the public count. */
+          itemId: "item-a",
+          /** Exact immutable schema used by every receipt. */
+          itemRevisionId: "item-a-v2",
+          /** Physical bucket receiving every piece. */
+          placementNodeId: "paged-count-store",
+        },
+        /** Full exact quantity expected from the public receipt count. */
+        measurements: observed(String(eventCount)),
+      }],
+    });
+    /** Eventless count state changes must not change the selected journal cut. */
+    const before = storage.readSegmentedStockHead();
+    /** Observe only returned immutable page identities; never substitute event or adapter data. */
+    const returnedSequences: number[] = [];
+    /** Every seed page must retain the same accepted journal head. */
+    const cuts: number[] = [];
+    /** Delegate every query to the unmodified reference storage implementation. */
+    const query = storage.queryInventoryEvents.bind(storage);
+    /** Capture real public seed pages without changing their filters or results. */
+    const pages = vi.spyOn(storage, "queryInventoryEvents").mockImplementation(async (input) => {
+      /** This exact page was returned by the real journal query. */
+      const page = await query(input);
+      cuts.push(page.throughRecordSequence);
+      for (const event of page.events) returnedSequences.push(event.recordSequence);
+      return page;
+    });
+    /** Whole-world fallback must not conceal the direct indexed history path. */
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Paged count requested the complete world."));
+    /** Numeric Set admissions count actual sequence-posting visits during reconciliation. */
+    let postingAdmissions = 0;
+    /** Preserve the intrinsic behavior while observing numeric sequence membership work. */
+    const add = Set.prototype.add;
+    /** This observer changes no input, stored row, posting array or returned result. */
+    const admissions = vi.spyOn(Set.prototype, "add").mockImplementation(
+      /** Count real sequence admissions while retaining ordinary Set semantics for every value. */
+      function <Value>(this: Set<Value>, value: Value): Set<Value> {
+        if (typeof value === "number") postingAdmissions += 1;
+        return add.call(this, value);
+      },
+    );
+    try {
+      /** Reconciliation reads all item history but should publish no physical discrepancy. */
+      const command = {
+        /** Freeze one reconciliation identity for the subsequent cold retry. */
+        operationId: "paged-count-reconcile",
+        /** Complete the genuinely observed lifecycle. */
+        countId: "paged-count",
+        /** Complete after the physical observation cut. */
+        completedAtEpochMs: time2,
+      };
+      /** Run the actual public count planner while the posting observer is installed. */
+      const result = await inventory.counts.reconcile(command);
+      admissions.mockRestore();
+      expect(result.count.status).toBe(InventoryCountStatus.Completed);
+      expect(result.event).toBeUndefined();
+      expect(returnedSequences).toEqual(Array.from({
+        /** Every published receipt must occur exactly once in the paged seed. */
+        length: eventCount,
+      }, /** Durable sequences start at one and retain public publication order. */ (_, index) => index + 1));
+      expect(cuts).toEqual(Array.from({
+        /** The unchanged public page limit determines the exact number of captures. */
+        length: Math.ceil(eventCount / 1_000),
+      }, /** Every page must retain the same real journal head. */ () => before.recordSequence));
+      for (const [input] of pages.mock.calls) {
+        expect(input.itemIds).toEqual(["item-a"]);
+        expect(input.limit).toBe(1_000);
+      }
+      expect((await inventory.read.positions(selector))[0]?.measurements).toEqual(observed(String(eventCount)));
+      /** A retained retry must neither re-read the history nor publish another revision. */
+      const accepted = storage.readSegmentedStockHead();
+      /** Page count before cold-facade replay. */
+      const pageCount = pages.mock.calls.length;
+      expect(await createTestInventory(storage).counts.reconcile(command)).toEqual({
+        /** A retry returns the frozen original result. */
+        ...result,
+        /** Only replay attribution changes. */
+        replayed: true,
+      });
+      expect(storage.readSegmentedStockHead()).toEqual(accepted);
+      expect(pages.mock.calls).toHaveLength(pageCount);
+      expect(world).not.toHaveBeenCalled();
+      console.info("count history posting admissions", JSON.stringify({
+        /** Real ordinary receipt population in this fixture. */
+        eventCount,
+        /** Observed numeric sequence admissions during the public reconciliation. */
+        postingAdmissions,
+        /** Actual public seed pages, excluding publication-free retry. */
+        pageCount,
+      }));
+      // A constant number of visits per retained event permits page overlap without repeated whole-history unions.
+      expect(postingAdmissions).toBeLessThanOrEqual(eventCount * 3);
+    } finally {
+      admissions.mockRestore();
+      pages.mockRestore();
+      world.mockRestore();
+    }
+  }, 30_000);
 
 });

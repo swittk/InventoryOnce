@@ -38,6 +38,7 @@ import {
   assertInventoryEpochMilliseconds,
 } from "../src/kernel.js";
 import type { InventoryIntentFingerprintValue } from "../src/canonical.js";
+import type { InventoryCatalogKeyedReader } from "../src/keyed-catalog-contract.js";
 import { applyInventoryRecordedDeficitBurden } from "../src/deficits.js";
 import {
   applyInventoryCountBookDelta,
@@ -1638,7 +1639,19 @@ describe("unpack destination intent", () => {
     const from = loosePosition("shelf", { packagingRevisionId: "item-a-box-24-v1" });
     await inventory.stock.receive({ operationId: "unpack-seed", occurredAtEpochMs: time0,
       to: from, amount: packageAmount(2, "item-a-box-24-v1") });
-    const command = { operationId: "unpack-one", occurredAtEpochMs: time1, from, packageCount: 1, toPlacementNodeId: "shelf" };
+    /** Retry the original opening while changing only the destination spelling in the rejection control. */
+    const command = {
+      /** Retain the same durable opening identity on retry. */
+      operationId: "unpack-one",
+      /** Preserve the physical occurrence after the seed receipt. */
+      occurredAtEpochMs: time1,
+      /** Open the exact retained package at its original source. */
+      from,
+      /** Consume one of the two intact packages. */
+      packageCount: 1,
+      /** The valid explicit destination is the original shelf. */
+      toPlacementNodeId: "shelf",
+    };
     const first = await inventory.stock.unpack(command);
     const head = storage.readSegmentedStockHead();
     const physical = await inventory.read.positions({ itemId: "item-a" });
@@ -2052,19 +2065,24 @@ describe("policy issue replay catalogue authority", () => {
       const head = storage.readSegmentedStockHead();
       /** The original durable record is retained through both failing and healthy replay. */
       const retained = await storage.readOperation(command.operationId);
-      /** Actual catalogue failure must remain visible when deficit decoding needs definitions. */
-      const unavailable = new Error("Catalogue lookup unavailable for retained deficit evidence.");
+      /** Identify a native definition failure independently of a canonical world failure. */
+      const keyedUnavailable = new Error("Keyed catalogue unavailable for retained deficit evidence.");
+      /** A separate error proves which supported decoding route actually failed. */
+      const worldUnavailable = new Error("Canonical world unavailable for retained deficit evidence.");
       /** Native replay needs exact keyed definitions. */
-      const failedKeyedRead = vi.spyOn(storage, "readInventoryCatalogRecords").mockRejectedValue(unavailable);
+      const failedKeyedRead = vi.spyOn(storage, "readInventoryCatalogRecords").mockRejectedValue(keyedUnavailable);
       /** Canonical replay needs its declared complete catalogue reader. */
-      const failedWorldRead = vi.spyOn(storage, "readWorld").mockRejectedValue(unavailable);
+      const failedWorldRead = vi.spyOn(storage, "readWorld").mockRejectedValue(worldUnavailable);
       try {
-        await expect(inventory.stock.issueByPolicy(command)).rejects.toThrow(unavailable.message);
+        await expect(inventory.stock.issueByPolicy(command)).rejects.toThrow(canonical ? worldUnavailable.message : keyedUnavailable.message);
         expect(canonical ? failedWorldRead : failedKeyedRead).toHaveBeenCalled();
+        expect(canonical ? failedKeyedRead : failedWorldRead).not.toHaveBeenCalled();
       } finally {
         failedKeyedRead.mockRestore();
         failedWorldRead.mockRestore();
       }
+      expect(await storage.readOperation(command.operationId)).toEqual(retained);
+      expect(storage.readSegmentedStockHead()).toEqual(head);
       /** A healthy replay must still perform the real evidence lookup, not return an unchecked payload. */
       const keyedRead = vi.spyOn(storage, "readInventoryCatalogRecords");
       /** Observe only the canonical route's supported full-world lookup. */
@@ -2098,4 +2116,347 @@ describe("policy issue replay catalogue authority", () => {
       expect(storage.readSegmentedStockHead()).toEqual(head);
     },
   );
+});
+
+describe("retained policy catalogue-root reads", () => {
+  for (const canonical of [false, true]) {
+    for (const batch of [false, true]) {
+      it(`decodes retained policy results across stock-only publications (canonical=${canonical}, batch=${batch})`, async () => {
+      /** The reference adapter retains genuine producer-authored deficit evidence. */
+      const storage = createInMemoryInventoryDurableStorage();
+      /** Record policy admits the actual two-piece shortage on either storage route. */
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage,
+        undefined, undefined, InventoryDeficitPolicy.Record);
+      /** Reuse the positive source as the exact settlement identity. */
+      const source = loosePosition("policy-store");
+      await inventory.stock.receive({
+        /** Seed a real positive witness before admitting debt. */
+        operationId: "policy-replay-deficit-seed",
+        /** Stock arrives before the shortage-producing issue. */
+        occurredAtEpochMs: time0,
+        /** Witness and deficit share this exact source. */
+        to: source,
+        /** Three witnessed pieces leave a two-piece shortfall. */
+        amount: stockAmount("3", "piece"),
+      });
+      /** The full original request is replayed without editing durable evidence. */
+      const command = {
+        /** Stable operation identity names the committed shortage. */
+        operationId: "policy-replay-deficit",
+        /** Original physical occurrence remains fixed. */
+        occurredAtEpochMs: time1,
+        /** Match the one real source pool. */
+        selector: {
+          /** Read this exact item. */
+          itemId: "item-a",
+          /** Scope witnesses to the settlement placement. */
+          placementNodeIds: ["policy-store"],
+        },
+        /** Five requested pieces exceed the genuine three-piece witness. */
+        amount: stockAmount("5", "piece"),
+        /** Stable FIFO semantics participate in retry intent. */
+        method: InventoryAllocationMethod.Fifo,
+        /** Attribute the genuine shortage to the exact witnessed source. */
+        deficitPosition: source,
+      };
+
+        /** Both public policy APIs retain the same authored request. */
+        const { operationId, occurredAtEpochMs, ...request } = command;
+        /** Batch decoding and single-deficit decoding share the catalogue read owner. */
+        const issue = () => batch ? inventory.stock.issueManyByPolicy({
+          /** Reuse the original durable identity. */
+          operationId,
+          /** Preserve its original physical occurrence. */
+          occurredAtEpochMs,
+          /** One genuine shortage request supplies a retained allocation. */
+          requests: [{
+            ...request,
+            /** Stable request identity is part of batch intent. */
+            requestId: "retained-request",
+          }],
+        }) : inventory.stock.issueByPolicy(command);
+        /** Capture the complete producer result before interleaving any reads. */
+        const first = await issue();
+        /** Require a real Completed operation rather than fabricated retained state. */
+        const retained = await storage.readOperation(operationId);
+        expect(retained).toMatchObject({
+          /** This test exercises completed result decoding. */
+          state: InventoryDurableOperationState.Completed,
+        });
+        /** Compare the exact stock partition before and after replay. */
+        const physical = await inventory.read.positions(request.selector);
+        /** Keep catalogue identity separate from subsequent stock sequence advances. */
+        const initialHead = storage.readSegmentedStockHead();
+        /** Independent public receipts change another physical partition. */
+        const peer = createTestInventory(storage);
+        /** Capture actual readers before installing transparent async interleaves. */
+        const readRecords = storage.readInventoryCatalogRecords.bind(storage);
+        /** Canonical controls still return a real coherent published world. */
+        const readWorld = storage.readWorld.bind(storage);
+        /** Avoid recursively publishing during the peer's own reads. */
+        let publishingPeer = false;
+        /** Count only completed ordinary public receipts. */
+        let peerPublications = 0;
+        /** The last peer head must survive replay without another publication. */
+        let peerHead = initialHead;
+        /** Advance stock after definitions were captured, without changing the catalogue. */
+        const publishPeer = async () => {
+          if (publishingPeer) return;
+          publishingPeer = true;
+          try {
+            peerPublications += 1;
+            await peer.stock.receive({
+              /** Every interleave is a distinct ordinary operation. */
+              operationId: `policy-root-peer-${peerPublications}`,
+              /** Peer stock arrives after the retained policy operation. */
+              occurredAtEpochMs: time2,
+              /** Keep the peer outside the original policy selector. */
+              to: loosePosition("policy-root-peer"),
+              /** Each publication contributes one exact piece. */
+              amount: stockAmount("1", "piece"),
+            });
+            peerHead = storage.readSegmentedStockHead();
+          } finally {
+            publishingPeer = false;
+          }
+        };
+        /** The public adapter contract permits asynchronous keyed reads. */
+        const keyedStorage: InventoryCatalogKeyedReader = storage;
+        /** Return genuine keyed rows after allowing unrelated stock publication. */
+        const keyedRead = vi.spyOn(keyedStorage, "readInventoryCatalogRecords").mockImplementation(async (input) => {
+          const records = await readRecords(input);
+          if (!canonical) await publishPeer();
+          return records;
+        });
+        /** Canonical controls retain their captured catalogue through the same public race. */
+        const worldRead = vi.spyOn(storage, "readWorld").mockImplementation(async () => {
+          const world = await readWorld();
+          if (canonical) await publishPeer();
+          return world;
+        });
+        try {
+          expect(await issue()).toEqual({
+            ...first,
+            /** Exact committed effects decode to their original result. */
+            replayed: true,
+          });
+        } finally {
+          keyedRead.mockRestore();
+          worldRead.mockRestore();
+        }
+        expect(peerPublications).toBeGreaterThan(0);
+        expect(peerHead.catalogRoot).toBe(initialHead.catalogRoot);
+        expect(peerHead.recordSequence).toBe(initialHead.recordSequence + peerPublications);
+        expect(storage.readSegmentedStockHead()).toEqual(peerHead);
+        expect(await storage.readOperation(operationId)).toEqual(retained);
+        expect(await inventory.read.positions(request.selector)).toEqual(physical);
+      });
+    }
+  }
+});
+
+describe("physical package-owner retry equivalence", () => {
+  for (const canonical of [false, true]) {
+    for (const explicitFirst of [false, true]) {
+      for (const applying of [false, true]) {
+        it(`replays equivalent physical package owners (canonical=${canonical}, explicitFirst=${explicitFirst}, applying=${applying})`, async () => {
+          /** Interrupt only the first genuine Begin when this case exercises repair. */
+          let interrupted = false;
+          /** The ordinary adapter retains the real plan at the public failure boundary. */
+          const storage = createInMemoryInventoryDurableStorage({
+            /** A rejected retry must leave this plan untouched until an equivalent request resumes it. */
+            failpoint: (point) => {
+              if (applying && !interrupted && point.operationId === "physical-package-owner" &&
+                  point.stage === InventoryStorageWriteStage.Begin && point.timing === "after") {
+                interrupted = true;
+                throw new Error("Interrupted physical package receipt.");
+              }
+            },
+          });
+          /** Both current storage routes use the same public receipt builder. */
+          const route = canonical ? canonicalForwardingStorage(storage) : storage;
+          /** The configured catalogue gives the exact package its immutable v2 owner. */
+          const inventory = createTestInventory(route);
+          /** Vary only the redundant explicit owner assertion. */
+          const command = (itemRevisionId?: string) => ({
+            /** Reuse one durable identity for every retry. */
+            operationId: "physical-package-owner",
+            /** Preserve the original physical occurrence. */
+            occurredAtEpochMs: time0,
+            /** Receive into one exact package partition. */
+            to: loosePosition("package-owner-shelf"),
+            /** This immutable package always belongs to item-a-v2. */
+            amount: packageAmount(1, "item-a-box-24-v1"),
+            ...(itemRevisionId === undefined ? {} : { itemRevisionId }),
+          });
+          /** The fresh conflicting assertion must be rejected before any publication. */
+          const before = storage.readSegmentedStockHead();
+          await expect(inventory.stock.receive({
+            ...command("item-a-v1"),
+            /** Keep fresh rejection distinct from the retained operation. */
+            operationId: "physical-package-owner-wrong-new",
+          })).rejects.toThrow("item revision differs from exact package revision");
+          expect(await storage.readOperation("physical-package-owner-wrong-new")).toBeUndefined();
+          expect(storage.readSegmentedStockHead()).toEqual(before);
+          /** The first caller may omit or explicitly repeat the same immutable owner. */
+          const initial = command(explicitFirst ? "item-a-v2" : undefined);
+          /** Completed cases retain the complete public result as their replay oracle. */
+          const first = applying ? undefined : await inventory.stock.receive(initial);
+          if (applying) await expect(inventory.stock.receive(initial)).rejects.toThrow("Interrupted physical package receipt.");
+          /** Capture the actual operation, including its original receipt and event evidence. */
+          const retained = await storage.readOperation(initial.operationId);
+          if (retained === undefined) throw new Error("Expected a public physical receipt operation.");
+          expect(retained.state).toBe(applying ? InventoryDurableOperationState.Applying : InventoryDurableOperationState.Completed);
+          /** Applying and Completed store the same owner in their respective retained event slots. */
+          const event = retained.event ?? retained.plan?.event ?? retained.segmentedPlan?.event;
+          if (event === undefined) throw new Error("Expected retained physical receipt event.");
+          /** The failed changed retry must not advance this exact published head. */
+          const retainedHead = storage.readSegmentedStockHead();
+          /** Preserve the complete physical rows at the rejection boundary. */
+          const retainedRows = storage.readPositionSegment().positionsByItemRevision("item-a-v2");
+          /** Reopening prevents a process-local command cache from supplying the owner. */
+          const reopened = createTestInventory(route);
+          /** Retained owner validation must not consult mutable catalogue definitions. */
+          const definitions = vi.spyOn(storage, "readInventoryCatalogRecords").mockImplementation(
+            () => { throw new Error("Package receipt replay read current definitions."); });
+          /** Retained package ownership needs no relationship bucket discovery. */
+          const buckets = vi.spyOn(storage, "queryInventoryCatalogRecords").mockImplementation(
+            () => { throw new Error("Package receipt replay queried catalogue buckets."); });
+          /** Native and canonical physical replay both have the retained event directly. */
+          const world = vi.spyOn(storage, "readWorld").mockImplementation(
+            async () => { throw new Error("Package receipt replay read the current world."); });
+          try {
+            await expect(reopened.stock.receive(command("item-a-v1"))).rejects.toThrow("changed intent");
+            expect(await storage.readOperation(initial.operationId)).toEqual(retained);
+            expect(storage.readSegmentedStockHead()).toEqual(retainedHead);
+            expect(storage.readPositionSegment().positionsByItemRevision("item-a-v2")).toEqual(retainedRows);
+            expect(world).not.toHaveBeenCalled();
+            /** The opposite accepted spelling must replay or repair the exact original operation. */
+            const replayed = await reopened.stock.receive(command(explicitFirst ? undefined : "item-a-v2"));
+            expect(replayed.replayed).toBe(true);
+            expect(replayed.receipt).toEqual(retained.receipt);
+            expect(replayed.event).toEqual(event);
+            if (first !== undefined) expect(replayed).toEqual({ ...first, replayed: true });
+            expect((await storage.readOperation(initial.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
+            expect(definitions).not.toHaveBeenCalled();
+            expect(buckets).not.toHaveBeenCalled();
+            expect(world).not.toHaveBeenCalled();
+          } finally {
+            definitions.mockRestore();
+            buckets.mockRestore();
+            world.mockRestore();
+          }
+          /** Exactly one real package is published, even after Applying repair. */
+          const rows = storage.readPositionSegment().positionsByItemRevision("item-a-v2");
+          expect(rows).toHaveLength(1);
+          expect(rows[0]?.key).toEqual({
+            /** Stable item is unchanged by the redundant assertion. */
+            itemId: "item-a",
+            /** Exact package ownership freezes this revision. */
+            itemRevisionId: "item-a-v2",
+            /** The requested destination remains the only stock partition. */
+            placementNodeId: "package-owner-shelf",
+            /** One intact package remains identified by its immutable revision. */
+            packagingRevisionId: "item-a-box-24-v1",
+          });
+          expect(rows[0]?.measurements.primary.quantity).toEqual(parseQuantity("24", "piece"));
+          expect(storage.readSegmentedStockHead()).toEqual({
+            ...retainedHead,
+            /** An Applying operation publishes once; Completed replay never publishes again. */
+            worldRevision: before.worldRevision + 1,
+            /** The single receipt contributes exactly one journal event. */
+            recordSequence: before.recordSequence + 1,
+            /** Genesis catalogue publication is retained in the original receipt plan. */
+            catalogRoot: applying ? retained.segmentedPlan?.catalogRoot ?? retained.plan?.catalogCommitment : retainedHead.catalogRoot,
+          });
+        });
+      }
+    }
+    it(`retains explicit measured revision intent (canonical=${canonical})`, async () => {
+      /** Measured amounts still select active definitions when the caller omits a revision. */
+      const storage = createInMemoryInventoryDurableStorage();
+      /** Use the same route control as the package cases. */
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage);
+      /** The absent revision is an authored selection policy for measured receipt. */
+      const command = {
+        /** Stable identity allows the changed policy to be checked. */
+        operationId: "measured-revision-intent",
+        /** Keep the physical occurrence fixed. */
+        occurredAtEpochMs: time0,
+        /** One loose partition avoids any exact package owner. */
+        to: loosePosition("measured-owner-shelf"),
+        /** Measured quantity does not itself freeze a revision identity. */
+        amount: stockAmount("1", "piece"),
+      };
+      await inventory.stock.receive(command);
+      /** Compare durable evidence immediately after changed-intent rejection. */
+      const retained = await storage.readOperation(command.operationId);
+      /** No second publication is permitted for the changed revision-selection policy. */
+      const head = storage.readSegmentedStockHead();
+      await expect(inventory.stock.receive({ ...command, itemRevisionId: "item-a-v2" })).rejects.toThrow("changed intent");
+      expect(await storage.readOperation(command.operationId)).toEqual(retained);
+      expect(storage.readSegmentedStockHead()).toEqual(head);
+    });
+  }
+});
+
+describe("physical package-owner Begin race", () => {
+  it("replays the canonical Begin winner with an equivalent explicit package owner", async () => {
+    /** Canonical publication exposes the existing shared coordinator's Begin race. */
+    const storage = createInMemoryInventoryDurableStorage();
+    /** Both competitors use public receipts against the same durable adapter. */
+    const inventory = createTestInventory(canonicalForwardingStorage(storage));
+    /** Stable package receipt used by the winner and the equivalent caller. */
+    const command = {
+      /** Both requests compete for this exact operation identity. */
+      operationId: "physical-package-owner-begin",
+      /** Preserve the common physical occurrence. */
+      occurredAtEpochMs: time0,
+      /** The immutable package is received into one partition. */
+      to: loosePosition("package-owner-race"),
+      /** Exact package identity freezes item-a-v2 independently of active pointers. */
+      amount: packageAmount(1, "item-a-box-24-v1"),
+    };
+    /** Delegate each Begin to the real storage implementation. */
+    const begin = storage.begin.bind(storage);
+    /** Publish the peer only once, before delegating the original Begin. */
+    let racing = false;
+    /** Count actual existing-operation results instead of inferring them from replay. */
+    let retainedBegins = 0;
+    /** Preserve the peer's complete public result as the exact replay oracle. */
+    const peers: Awaited<ReturnType<typeof inventory.stock.receive>>[] = [];
+    /** Preserve the publication cut reached by the real winner. */
+    let peerHead = storage.readSegmentedStockHead();
+    /** A single event write proves the caller did not publish an additional receipt. */
+    const writes = vi.spyOn(storage, "writeEvent");
+    /** The outer Begin must encounter the genuine completed peer operation. */
+    const publication = vi.spyOn(storage, "begin").mockImplementation(async (input) => {
+      if (input.operationId === command.operationId && !racing) {
+        racing = true;
+        peers.push(await inventory.stock.receive(command));
+        peerHead = storage.readSegmentedStockHead();
+      }
+      const result = await begin(input);
+      if (input.operationId === command.operationId && !result.created) retainedBegins += 1;
+      return result;
+    });
+    try {
+      /** Repeat the package's exact owner while the peer omits the redundant assertion. */
+      const result = await inventory.stock.receive({ ...command, itemRevisionId: "item-a-v2" });
+      expect(peers).toHaveLength(1);
+      expect(retainedBegins).toBe(1);
+      expect(result).toEqual({ ...peers[0], replayed: true });
+      expect(writes).toHaveBeenCalledTimes(1);
+      expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
+      expect(storage.readSegmentedStockHead()).toEqual(peerHead);
+    } finally {
+      publication.mockRestore();
+      writes.mockRestore();
+    }
+    /** Verify the published stock independently of the returned receipt. */
+    const rows = storage.readPositionSegment().positionsByItemRevision("item-a-v2");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.key.packagingRevisionId).toBe("item-a-box-24-v1");
+    expect(rows[0]?.measurements.primary.quantity).toEqual(parseQuantity("24", "piece"));
+  });
 });

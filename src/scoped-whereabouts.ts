@@ -1,5 +1,5 @@
 import type { InventoryCommittedEvent } from "./events.js";
-import { inventoryWhereaboutsItemEventKey, inventoryWhereaboutsLastPlacementEventKey } from "./event-query.js";
+import { inventoryWhereaboutsEventKey, inventoryWhereaboutsItemEventKey, inventoryWhereaboutsLastPlacementEventKey } from "./event-query.js";
 import { InventoryStockWhereaboutsState, inventoryStockPositionIdentity, type InventoryStockPosition } from "./model.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import { inventoryStorageSupportsSegmentedPositions, type InventorySegmentedPositionReader } from "./segmented-state.js";
@@ -61,9 +61,14 @@ export async function readInventoryScopedWhereabouts<Result>(
           if (position.key.whereaboutsId !== undefined) selectedCohorts.add(position.key.whereaboutsId);
         }
       } else {
+        // Cross-item last-placement discovery needs retained postings because current rows alone do not name resolved cohorts.
+        /** Choose retained placement evidence when no item posting can bound discovery. */
         const lastPlacementDiscovery = input.itemIds === undefined;
+        /** Exact item or last-placement identities accepted by the same discovery pass. */
         const selectedIdentities = lastPlacementDiscovery ? new Set(input.lastPlacementNodeIds) : selectedItems;
+        /** Build public resource keys for that one discovery identity domain. */
         const eventKey = lastPlacementDiscovery ? inventoryWhereaboutsLastPlacementEventKey : inventoryWhereaboutsItemEventKey;
+        /** Interpret the matching identity domain through the shared retained membership owner. */
         const membership = lastPlacementDiscovery ? inventoryEventWhereaboutsLastPlacementMembership : inventoryEventWhereaboutsItemMembership;
         const membershipEvents = await readScopedWhereaboutsEvents(storage,
           [...selectedIdentities].map(eventKey), head.recordSequence);
@@ -110,7 +115,7 @@ export async function readInventoryScopedWhereabouts<Result>(
     /** Exact cohort postings retain complete history without scanning unrelated item events. */
     const resourceKeys: string[] = [];
     for (const whereaboutsId of [...selectedCohorts].sort(compareInventoryIdentityText)) {
-      resourceKeys.push("dep:whereabouts:" + whereaboutsId);
+      resourceKeys.push(inventoryWhereaboutsEventKey(whereaboutsId));
     }
     const events = await readScopedWhereaboutsEvents(storage, resourceKeys, head.recordSequence);
     if (events === undefined) continue;
@@ -136,6 +141,7 @@ async function readScopedWhereaboutsPositions(
   cohortsByItemId: ReadonlyMap<string, ReadonlySet<string>>,
   selectedCohorts: ReadonlySet<string>
 ): Promise<readonly InventoryStockPosition[] | undefined> {
+  /** Retain only current rows for the selected item/cohort pairs under this publication fence. */
   const positions: InventoryStockPosition[] = [];
   for (const [itemId, cohortIds] of cohortsByItemId) {
     const selected = await segment.queryPositions({ itemId, whereaboutsIds: [...cohortIds] });
@@ -155,7 +161,9 @@ async function readScopedWhereaboutsEvents(
   recordSequence: number
 ): Promise<readonly InventoryCommittedEvent[] | undefined> {
   if (resourceKeys.length === 0) return [];
+  /** Deduplicate envelopes returned through overlapping selected resource postings. */
   const events = new Map<string, InventoryCommittedEvent>();
+  /** Resume only after the final durable sequence of the preceding selected page. */
   let afterRecordSequence: number | undefined;
   do {
     const page = await storage.queryInventoryEventsByResourceKeys({
@@ -227,8 +235,11 @@ function buildIndexedWhereaboutsReadState(
 
 /** Build only the current indexes needed by the existing cohort and item filters. */
 function indexScopedWhereaboutsPositions(rows: readonly InventoryStockPosition[]): InventoryWhereaboutsPositionReadState {
+  /** Keep the actual captured current rows, independent of temporary history candidates. */
   const positions = createInventorySparseRecord<InventoryStockPosition>();
+  /** Resolve current cohort filters to those captured row identities. */
   const positionIdsByWhereaboutsId = createInventorySparseRecord<readonly string[]>();
+  /** Resolve current item filters without adding unrelated item rows. */
   const positionIdsByItemId = createInventorySparseRecord<readonly string[]>();
   /** Index each captured position under its unresolved cohort for exact-cohort filters. */
   const cohortPositionIds = new Map<string, string[]>();

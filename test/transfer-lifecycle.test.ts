@@ -22,7 +22,7 @@ import {
   scalarInventoryMeasurements,
   stockAmount,
 } from "../src/index.js";
-import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
+import { createInMemoryInventoryDurableStorage, InventoryWorldRevisionConflictError } from "../src/storage-api.js";
 import {
   abstractInventoryState,
   abstractOperationResult,
@@ -206,6 +206,7 @@ describe("first-class physical transfer lifecycle", () => {
       lines: [{ lineId: "claimed-line", from: loosePosition("claimed"), amount: stockAmount("1", "piece") }],
     })).rejects.toThrow(/cannot all be fulfilled/);
     expect(await inventory.read.world()).toEqual(beforeRejected);
+    expect(await backing.readOperation("prepare-claimed")).toBeUndefined();
   });
 
   it.each([false, true])("keeps embodied contents in their original claim scope while preparing a carrier (canonical=%s)", async (canonical) => {
@@ -1053,14 +1054,60 @@ describe("custody collapse is atomically rejected at the publishing boundary", (
     const peer = defineScalarInventoryItem({
       itemId: "transfer-peer", revisionId: "transfer-peer-v1", axisId: "pieces", unit: "piece",
     });
-    /** Interleave one supported publication at the first canonical begin fence, as existing catalogue tests do. */
+    /** Capture the publication fence used by the first prepare attempt. */
+    const beforePrepare = backing.readSegmentedStockHead();
+    /** Retain the genuine peer publication's new fence before the prepare can retry. */
+    let peerHead: ReturnType<typeof backing.readSegmentedStockHead> | undefined;
+    /** Count prepare attempts independently of the peer's own canonical begin call. */
+    const prepareFences: {
+      /** World revision captured by this prepare plan. */
+      readonly baseRevision: number;
+      /** Definition commitment captured by the same plan. */
+      readonly catalogCommitment: string;
+    }[] = [];
+    /** Retain actual stale-publication errors instead of inferring a conflict from final stock. */
+    const prepareConflicts: InventoryWorldRevisionConflictError[] = [];
+    /** Exactly one later prepare attempt should create its durable operation. */
+    const prepareCreates: boolean[] = [];
+    /** Preserve the real adapter's atomic admission and conflict behavior. */
     const begin = storage.begin.bind(storage);
-    const interleaving = vi.spyOn(storage, "begin").mockImplementationOnce(async input => {
-      await inventory.catalog.extend({
-        operationId: "transfer-catalog-peer", occurredAtEpochMs: time0,
-        extension: { itemRevisions: [peer], activeItemRevisionIds: { "transfer-peer": peer.revisionId } },
+    /** Interleave one public catalogue extension before the first prepare admission. */
+    const interleaving = vi.spyOn(storage, "begin").mockImplementation(async input => {
+      if (input.operationId !== "transfer-catalog-prepare") return begin(input);
+      prepareFences.push({
+        /** Record the authored prepare's captured physical publication. */
+        baseRevision: input.baseRevision,
+        /** Record the exact catalogue used to interpret that attempt. */
+        catalogCommitment: input.plan.catalogCommitment,
       });
-      return begin(input);
+      if (prepareFences.length === 1) {
+        await inventory.catalog.extend({
+          /** The peer has a separate operation identity and is excluded from prepare accounting. */
+          operationId: "transfer-catalog-peer",
+          /** A valid earlier occurrence still creates a later durable publication. */
+          occurredAtEpochMs: time0,
+          /** Add a real unrelated item while changing the publication fence. */
+          extension: {
+            /** Retain the peer's new immutable definition. */
+            itemRevisions: [peer],
+            /** Activate the newly published item in the same atomic extension. */
+            activeItemRevisionIds: {
+              /** The new pointer belongs only to the peer item. */
+              "transfer-peer": peer.revisionId,
+            },
+          },
+        });
+        peerHead = backing.readSegmentedStockHead();
+      }
+      try {
+        /** A successful second attempt must retain the original transfer operation exactly once. */
+        const result = await begin(input);
+        prepareCreates.push(result.created);
+        return result;
+      } catch (error) {
+        if (error instanceof InventoryWorldRevisionConflictError) prepareConflicts.push(error);
+        throw error;
+      }
     });
     try {
       const prepared = await inventory.transfers.prepare({
@@ -1070,6 +1117,24 @@ describe("custody collapse is atomically rejected at the publishing boundary", (
       });
       expect(prepared.transfer.status).toBe(InventoryTransferStatus.Prepared);
       expect(prepared.transfer.lines[0]?.sourcePosition.itemRevisionId).toBe(item.revisionId);
+      if (peerHead === undefined) throw new Error("The catalogue peer did not publish.");
+      expect(peerHead.worldRevision).toBe(beforePrepare.worldRevision + 1);
+      expect(prepareFences).toEqual([{
+        /** The first prepare used the actual pre-peer publication. */
+        baseRevision: beforePrepare.worldRevision,
+        /** Its catalogue commitment was captured before the peer's extension. */
+        catalogCommitment: beforePrepare.catalogRoot,
+      }, {
+        /** The admitted attempt replanned against the peer's published revision. */
+        baseRevision: peerHead.worldRevision,
+        /** The successful attempt uses the post-extension catalogue commitment. */
+        catalogCommitment: peerHead.catalogRoot,
+      }]);
+      expect(prepareConflicts.map(
+        /** The real adapter must reject the stale attempt at its original publication fence. */
+        (error) => [error.expectedRevision, error.actualRevision],
+      )).toEqual([[beforePrepare.worldRevision, peerHead.worldRevision]]);
+      expect(prepareCreates).toEqual([true]);
     } finally {
       interleaving.mockRestore();
     }
@@ -1130,15 +1195,47 @@ describe("custody collapse is atomically rejected at the publishing boundary", (
         to: source, amount: stockAmount("2", "piece"),
       });
     }
+    /** These authored fields stay fixed while active definitions, lifecycle state and semantic set order change. */
     const command = {
-      operationId: "prepare-authored", occurredAtEpochMs: time1, transferId: "AUTHORED-T",
-      transitPlacementNodeId: "TRANSIT", destinationPlacementNodeId: "B",
-      destinationCustodianId: "destination", actorId: "operator",
-      sourcePartyId: "source-party", destinationPartyId: "destination-party",
-      sourceReference: "shipping-note", reason: "dispatch stock", metadata: { purpose: "authored-prepare" },
-      lines: sources.map((from, index) => ({
-        lineId: index === 0 ? "line-b" : "line-a", from, amount: stockAmount("1", "piece"),
-      })),
+      /** Retained prepare identity reused by exact and changed-intent retries. */
+      operationId: "prepare-authored",
+      /** Original physical preparation time remains independent of the later record clock. */
+      occurredAtEpochMs: time1,
+      /** The same transfer lifecycle owns every retry. */
+      transferId: "AUTHORED-T",
+      /** Dispatch moves the prepared stock through this exact transit placement. */
+      transitPlacementNodeId: "TRANSIT",
+      /** The receiving destination remains part of frozen intent. */
+      destinationPlacementNodeId: "B",
+      /** The rejection control deliberately changes this destination custody identity. */
+      destinationCustodianId: "destination",
+      /** Actor attribution belongs to the retained command. */
+      actorId: "operator",
+      /** Preserve authored source-party attribution. */
+      sourcePartyId: "source-party",
+      /** Preserve authored receiving-party attribution. */
+      destinationPartyId: "destination-party",
+      /** Preserve the original shipping reference. */
+      sourceReference: "shipping-note",
+      /** Preserve the stated reason for preparation. */
+      reason: "dispatch stock",
+      /** Keep the caller's metadata fixed across replay. */
+      metadata: {
+        /** Distinguish this authored-intent witness from other transfer fixtures. */
+        purpose: "authored-prepare",
+      },
+      /** Reordering these records preserves each authored line identity. */
+      lines: sources.map(
+        /** Attach stable line identity to independently owned source rows. */
+        (from, index) => ({
+          /** Line identity survives array and qualified-dimension set reordering. */
+          lineId: index === 0 ? "line-b" : "line-a",
+          /** Preserve source ownership and exact qualified dimensions. */
+          from,
+          /** Prepare one exact piece from each selected source. */
+          amount: stockAmount("1", "piece"),
+        }),
+      ),
     };
     const prepared = await inventory.transfers.prepare(command);
     const nextItem = defineScalarInventoryItem({

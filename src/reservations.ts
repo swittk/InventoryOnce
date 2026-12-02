@@ -573,7 +573,12 @@ function reservationCompetitionComponents(
     query: InventoryReservationPositionQuery,
     seed: boolean,
     /** Positive capacity uses the solver's exact issue restrictions; debt bridges have no draw constraint. */
-    issueRestrictions?: ReservationPositionIssueRestrictions,
+    issue?: {
+      /** Actual unburdened physical quantity whose debit and remainder must both fit storage. */
+      readonly capacity: Quantity;
+      /** Package or serial restrictions already resolved for this exact physical row. */
+      readonly restrictions: ReservationPositionIssueRestrictions;
+    },
   ): ReservationCompetitionComponent | undefined {
     let connected: ReservationCompetitionComponent | undefined;
     const identity = inventoryStockPositionIdentity(query.position);
@@ -606,8 +611,8 @@ function reservationCompetitionComponents(
         if (!eligible) continue;
         // Broad claims compete only when an exact storable draw fits within their request.
         // Exact measured bindings and direct-pool debt retain their existing capacity edges.
-        if (!query.deficitPool && claim.allocations.length === 0 && issueRestrictions !== undefined &&
-            !reservationClaimCanUseStockIncrement(claim.requested, issueRestrictions)) continue;
+        if (!query.deficitPool && claim.allocations.length === 0 && issue !== undefined &&
+            !reservationClaimCanUseStockIncrement(claim.requested, issue.capacity, issue.restrictions)) continue;
         const component = rootOf(scope.component);
         if (seed) { component.seeded = true; checkReachedLimit(component); }
         connected = connected === undefined ? component : join(connected, component);
@@ -634,7 +639,18 @@ function reservationCompetitionComponents(
       if (capacity.amountMinor > 0) {
         /** Reuse one exact split description for every prospective claim on this accepted row. */
         const issueRestrictions = createIndivisibleReservationIncrement(input.catalog, position, axis.axisId, capacity, true);
-        const connected = connectResource({ position: position.key, ancestry }, positionSeeds.has(identity), issueRestrictions);
+        /** Connect only claims able to make a storable positive draw from this real capacity. */
+        const connected = connectResource({
+          /** Preserve the complete physical identity used by all selector predicates. */
+          position: position.key,
+          /** Preserve the captured placement ancestry. */
+          ancestry,
+        }, positionSeeds.has(identity), {
+          /** Loose-stock precision depends on the full physical balance. */
+          capacity,
+          /** Reuse package and serial restrictions already computed for this row. */
+          restrictions: issueRestrictions,
+        });
         if (input.allActiveClaims) connected?.positionIds.add(identity);
       } else {
         const pool = JSON.stringify([revisionId, position.key.placementNodeId]);
@@ -1832,17 +1848,16 @@ function reservationGroupFeasibility(
   if (decimals > 0) {
     for (const [index, position] of positions.entries()) {
       if (position.indivisibleIncrement !== undefined) continue;
+      /** Debt never changes the physical debit/remainder precision required by the real row. */
       const physical = position.beforeBurden ?? position.capacity;
-      if (physical.decimals >= decimals) continue;
-      // An aligned integer within the safe digit range remains exactly divisible.
-      if (Number.isSafeInteger(Number(physical.amountMinor) * 10 ** (decimals - physical.decimals))) continue;
-      const stockCount = quantityAtDecimals(physical, decimals);
-      // At any finer scale at least one side would need to cancel its extra
-      // digits to fit. As the total is on this grid, both sides stay on it.
+      /** Share the same exact loose-stock grid with prospective component admission. */
+      const looseSplit = reservationLooseStockSplit(physical, decimals);
+      if (looseSplit === undefined) continue;
       positions[index] = {
+        /** Retain capacity, exact bindings and any debt or frozen-measure evidence. */
         ...position,
-        indivisibleIncrement: { amountMinor: 1, decimals, unit: axis.unit },
-        stockSplit: { stockCount, limitedAxisDigits: [1n] },
+        /** Add only the shared storage precision restriction. */
+        ...looseSplit,
       };
       hasWholeStock = true;
     }
@@ -2707,8 +2722,13 @@ interface ReservationPositionIssueRestrictions extends Pick<ReservationFeasibili
 /** Keep a prospective capacity edge only when the row can supply a positive exact draw within the request. */
 function reservationClaimCanUseStockIncrement(
   requested: Quantity,
-  { indivisibleIncrement, stockSplit }: ReservationPositionIssueRestrictions,
+  physicalCapacity: Quantity,
+  restrictions: ReservationPositionIssueRestrictions,
 ): boolean {
+  /** Loose stock may also require an exact split grid at the claim's requested scale. */
+  const { indivisibleIncrement, stockSplit } = restrictions.indivisibleIncrement === undefined
+    ? reservationLooseStockSplit(physicalCapacity, requested.decimals) ?? restrictions
+    : restrictions;
   if (indivisibleIncrement === undefined) return true;
   if (compareQuantity(requested, indivisibleIncrement) < 0) return false;
   if (stockSplit === undefined) return true;
@@ -2717,6 +2737,35 @@ function reservationClaimCanUseStockIncrement(
   /** A claim may use no more whole increments than its requested reservation-axis quantity. */
   const requestedCount = quantityAtDecimals(requested, decimals) / quantityAtDecimals(indivisibleIncrement, decimals);
   return greatestStorableReservationStockSplit(stockSplit, requestedCount) > 0n;
+}
+
+/** Reuse the solver's exact loose-stock debit/remainder grid at a finer requested scale. */
+function reservationLooseStockSplit(
+  physical: Quantity | InventoryWorkingQuantity,
+  decimals: number,
+): ReservationPositionIssueRestrictions | undefined {
+  if (physical.decimals >= decimals) return undefined;
+  // An aligned integer within the safe digit range remains exactly divisible.
+  if (Number.isSafeInteger(Number(physical.amountMinor) * 10 ** (decimals - physical.decimals))) return undefined;
+  // At a finer scale both sides must cancel extra digits to fit, so both stay on this exact grid.
+  return {
+    /** One unit of the common decimal grid is the nominal prospective draw. */
+    indivisibleIncrement: {
+      /** Express a single grid unit without rounding. */
+      amountMinor: 1,
+      /** Preserve the finer scale required by the claim or complete feasibility group. */
+      decimals,
+      /** Keep the original physical measurement unit. */
+      unit: physical.unit,
+    },
+    /** Require both the removed quantity and retained balance to fit stored exact digits. */
+    stockSplit: {
+      /** Complete unburdened physical balance expressed on the same grid. */
+      stockCount: quantityAtDecimals(physical, decimals),
+      /** This loose quantity has one stored digit constraint per grid unit. */
+      limitedAxisDigits: [1n],
+    },
+  };
 }
 
 /** Determine nominal indivisibility and any additional package issue count restrictions. */

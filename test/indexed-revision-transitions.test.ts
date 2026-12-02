@@ -116,6 +116,21 @@ describe("indexed revision transition", () => {
       .rejects.toThrow("Inventory reservations cannot all be fulfilled simultaneously: source-claim.");
     expect(storage.readSegmentedStockHead()).toEqual(before);
     expect(await storage.readOperation("transition-before-release")).toBeUndefined();
+    expect(storage.readPositionSegment().positionsByItemRevision("subject-v1").map(
+      /** Rejection preserves every source key and its complete exact quantity. */
+      ({ key, measurements }) => [key, measurements.primary.quantity],
+    )).toEqual([[
+      {
+        /** The rejected operation leaves the original item in stock. */
+        itemId: "subject",
+        /** No source stock has transitioned to v2. */
+        itemRevisionId: "subject-v1",
+        /** The claimed stock remains at the original store. */
+        placementNodeId: "store",
+      },
+      parseQuantity("20", "piece"),
+    ]]);
+    expect(storage.readPositionSegment().positionsByItemRevision("subject-v2")).toEqual([]);
     if (readWorld !== undefined) expect(readWorld).not.toHaveBeenCalled();
   });
 

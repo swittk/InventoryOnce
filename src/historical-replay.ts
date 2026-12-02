@@ -113,7 +113,7 @@ export interface ReplayInventoryHistoricalScenarioInput {
 export interface InventoryHistoricalReplayResult {
   /** Effective current projection for this complete/resource-scoped history component. */
   readonly actualProjection: InventoryProjectionState;
-  /** Published creator identities used only when a correction invalidates durable graph relations. */
+  /** Published relation membership and creators used as the durable baseline for correction and historical-repair graph deltas. */
   readonly actualTraceability: InventoryTraceabilityState;
   /** Rebuilt desired projection after the proposed historical truth. */
   readonly projection: InventoryProjectionState;

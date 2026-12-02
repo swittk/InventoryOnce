@@ -11,7 +11,7 @@ import { inventoryStorageSupportsSegmentedReservations } from "./reservation-sto
 import type { InventoryPackagingDefinitionRevision } from "./catalog.js";
 import { InventoryApplyingOperationConflictError, InventoryWorldRevisionConflictError, type InventoryDurableOperation } from "./storage.js";
 import { prepareInventoryExtensibleCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
-import { inventoryCatalogForCapturedWorld as inventoryCatalogForPublishedWorld, inventoryCatalogBootstrapIsAvailable, prepareInventoryScopedCatalog, inventoryStorageSupportsKeyedCatalog, inventoryCatalogKeysForStockLines, inventoryCatalogKeysForEvent, inventoryCatalogKeysForSelector, type InventoryScopedCatalogContext, type InventoryCatalogStockLine } from "./scoped-catalog-context.js";
+import { inventoryCatalogForCapturedWorld as inventoryCatalogForPublishedWorld, inventoryCatalogBootstrapIsAvailable, prepareInventoryScopedCatalog, readInventoryScopedCatalog, inventoryStorageSupportsKeyedCatalog, inventoryCatalogKeysForStockLines, inventoryCatalogKeysForEvent, inventoryCatalogKeysForSelector, type InventoryScopedCatalogContext, type InventoryCatalogStockLine } from "./scoped-catalog-context.js";
 import { InventoryCatalogRecordKind, InventoryCatalogQueryIndex, InventoryCatalogRevisionConflictError, type InventoryCatalogKey, type InventoryCatalogExtension, type QueryInventoryCatalogRecordsInput } from "./keyed-catalog-contract.js";
 import { prepareInventoryCompositionOpen, inventoryStorageSupportsSegmentedComposition, type InventoryCompositionOpenPreview } from "./scoped-compositions.js";
 export type { InventoryCompositionOpenPreview } from "./scoped-compositions.js";
@@ -2243,6 +2243,15 @@ function commitInventoryPhysicalCommand(input: CommitInventoryPhysicalCommandInp
   return commitInventoryScopedMovement({
     internals, operationId: header.operationId, intentFingerprint, catalogKeys: keys,
     buildRequestedEvent: input.buildEvent,
+    /** Validate redundant package-owner assertions against frozen evidence before replay or repair. */
+    assertRetainedIntent: (retained) => {
+      if (input.kind !== "pack") assertInventoryPhysicalPackageOwners({
+        /** Direct package amounts fix the owner of their own physical line. */
+        lines: input.lines,
+        /** Both durable plan formats retain the same immutable physical event. */
+        event: retained.event ?? retained.plan?.event ?? retained.segmentedPlan?.event,
+      });
+    },
     ...(input.recordedTransfer === true && internals.deficitPolicy === InventoryDeficitPolicy.Record ? {} : { exactEvent: input.buildEvent }),
     ...(input.validateCanonical === undefined ? {} : { validateCanonical: input.validateCanonical }),
     /** The same builder and Record partitioner own both indexed and canonical routes. */
@@ -2277,12 +2286,43 @@ function inventoryPhysicalCommandLineFingerprint(line: InventoryPhysicalCommandL
     line.position, line.amount.kind === InventoryAmountKind.Package ? line.amount.packagingRevisionId : undefined,
   );
   return inventoryIntentFingerprint([
-    line.role, policyDeficitPositionFingerprint(position), line.itemRevisionId ?? null,
+    line.role, policyDeficitPositionFingerprint(position),
+    /** A direct package amount already fixes its owner; measured revision-selection intent stays explicit. */
+    inferAmountPackaging && line.amount?.kind === InventoryAmountKind.Package ? null : line.itemRevisionId ?? null,
     line.amount === undefined ? null : inventoryParsedAmountIntent(line.amount), line.toPlacementNodeId?.trim() ?? null,
     inventoryLotMetadataIntent(line.lot), inventoryPlacementNodeMetadataIntent(line.placementNode),
     line.traceabilityNode === undefined ? null : inventoryTraceabilityNodeIdentity(line.traceabilityNode),
     inventoryMetadataFingerprint(line.metadata),
   ]);
+}
+
+/** Authored package assertions and the original immutable event used to check them. */
+interface AssertInventoryPhysicalPackageOwnersInput {
+  /** Original command lines, with measured and package amounts still distinguished. */
+  readonly lines: readonly InventoryPhysicalCommandLine[];
+  /** Committed event or the event in the retained Applying plan. */
+  readonly event: InventoryEventDraft | undefined;
+}
+
+/** Reject a changed explicit package owner before the retained operation can return or resume. */
+function assertInventoryPhysicalPackageOwners({ lines, event }: AssertInventoryPhysicalPackageOwnersInput): void {
+  /** Build package ownership once, and only when an explicit assertion needs retained evidence. */
+  let packagePositions: ReadonlyMap<string, InventoryStockPositionKey> | undefined;
+  for (const line of lines) {
+    if (line.amount?.kind !== InventoryAmountKind.Package || line.itemRevisionId === undefined) continue;
+    if (packagePositions === undefined) {
+      /** Every genuine packaged effect retains its immutable package and item owner together. */
+      const positions = new Map<string, InventoryStockPositionKey>();
+      for (const effect of event?.stockEffects ?? []) {
+        if (effect.position.packagingRevisionId !== undefined) positions.set(effect.position.packagingRevisionId, effect.position);
+      }
+      packagePositions = positions;
+    }
+    const position = packagePositions.get(line.amount.packagingRevisionId);
+    if (position?.itemId !== line.position.itemId || position.itemRevisionId !== line.itemRevisionId) {
+      throw new Error("Inventory operationId was retried with changed intent.");
+    }
+  }
 }
 
 /** Commit one already-normalized event draft through the durable staged coordinator. */
@@ -2620,14 +2660,27 @@ class InventoryOnceCatalogImplementation implements InventoryOnceCatalogApi {
   }
 }
 
+/** Selected catalogue facts and their named publication fence for one inspection result. */
+interface InventoryItemCatalogInspectionInput {
+  /** Stable item and requested relationship scope. */
+  readonly input: InventoryOnceInspectItemCatalogInput;
+  /** Immutable definitions captured for the selected item and relationships. */
+  readonly catalog: InventoryCatalogLookup;
+  /** Published cut that gives the returned metadata its inspection identity. */
+  readonly fence: {
+    /** Shared world publication revision, including eventless operations. */
+    readonly worldRevision: number;
+    /** Last journal record included in this captured publication. */
+    readonly recordSequence: number;
+  };
+  /** Exact source-owned compositions already resolved at the same cut. */
+  readonly compositions: readonly InventoryCompositionDefinitionRevision[];
+}
+
 /** Build business metadata from the selected immutable lookup and exact relationship results. */
-function inventoryItemCatalogInspection(
-  input: InventoryOnceInspectItemCatalogInput,
-  catalog: InventoryCatalogLookup,
-  worldRevision: number,
-  recordSequence: number,
-  compositions: readonly InventoryCompositionDefinitionRevision[],
-): InventoryOnceItemCatalogInspection {
+function inventoryItemCatalogInspection({
+  input, catalog, fence, compositions,
+}: InventoryItemCatalogInspectionInput): InventoryOnceItemCatalogInspection {
   const itemRevisions = catalog.itemRevisionsForItem(input.itemId);
   const packagingRevisions: InventoryPackagingDefinitionRevision[] = [];
   for (const item of itemRevisions) packagingRevisions.push(...catalog.packagingRevisionsForItemRevision(item.revisionId));
@@ -2638,7 +2691,7 @@ function inventoryItemCatalogInspection(
     outputItems.set(output.itemRevisionId, catalog.itemRevision(output.itemRevisionId));
   }
   return {
-    itemId: input.itemId, worldRevision, recordSequence, lookup: catalog,
+    itemId: input.itemId, worldRevision: fence.worldRevision, recordSequence: fence.recordSequence, lookup: catalog,
     ...(itemRevisions.length === 0 ? {} : { activeItem: catalog.activeItem(input.itemId) }),
     itemRevisions, packagingRevisions, compositions,
     compositionOutputItemRevisions: [...outputItems.values()].sort(/** Order immutable definitions by exact revision identity. */ (left, right) => compareInventoryIdentityText(left.revisionId, right.revisionId)),
@@ -2656,8 +2709,19 @@ async function inspectInventoryItemCatalog(
     const catalog = inventoryCatalogForPublishedWorld(world, internals.configuredCatalog);
     const packageIds = new Set<string>();
     for (const item of catalog.itemRevisionsForItem(input.itemId)) for (const packaging of catalog.packagingRevisionsForItemRevision(item.revisionId)) packageIds.add(packaging.revisionId);
-    return inventoryItemCatalogInspection(input, catalog, world.revision, world.projection.lastRecordSequence,
-      input.includeCompositions === true ? catalog.compositionRevisions.filter(/** Retain only compositions owned by this item’s package revisions. */ (composition) => packageIds.has(composition.sourcePackagingRevisionId)) : []);
+    return inventoryItemCatalogInspection({
+      input, catalog,
+      /** Canonical inspection uses the exact world and journal cut already captured. */
+      fence: {
+        /** Eventless publications are included in this world revision. */
+        worldRevision: world.revision,
+        /** Recorded events are bounded independently by their sequence. */
+        recordSequence: world.projection.lastRecordSequence,
+      },
+      /** Include only compositions owned by this item's exact package family. */
+      compositions: input.includeCompositions === true ? catalog.compositionRevisions.filter(
+        (composition) => packageIds.has(composition.sourcePackagingRevisionId)) : [],
+    });
   }
   for (let attempt = 0; attempt < 8; attempt += 1) {
     const head = await storage.readSegmentedStockHead();
@@ -2666,8 +2730,12 @@ async function inspectInventoryItemCatalog(
         const catalog = internals.configuredCatalog;
         const packageIds = new Set<string>();
         for (const item of catalog.itemRevisionsForItem(input.itemId)) for (const packaging of catalog.packagingRevisionsForItemRevision(item.revisionId)) packageIds.add(packaging.revisionId);
-        const result = inventoryItemCatalogInspection(input, catalog, head.worldRevision, head.recordSequence,
-          input.includeCompositions === true ? catalog.compositionRevisions.filter(/** Retain only compositions owned by this item’s package revisions. */ (composition) => packageIds.has(composition.sourcePackagingRevisionId)) : []);
+        const result = inventoryItemCatalogInspection({
+          input, catalog, fence: head,
+          /** Genesis uses the same selected family from the configured complete catalogue. */
+          compositions: input.includeCompositions === true ? catalog.compositionRevisions.filter(
+            (composition) => packageIds.has(composition.sourcePackagingRevisionId)) : [],
+        });
         if ((await storage.readSegmentedStockHead()).worldRevision !== head.worldRevision) continue;
         return result;
       }
@@ -2694,7 +2762,7 @@ async function inspectInventoryItemCatalog(
       }
       const compositions = compositionSources.map(/** Resolve each selected package’s unique immutable composition. */ (id) => catalog.compositionForSourcePackagingRevision(id));
       compositions.sort(compareCompositionRevision);
-      const result = inventoryItemCatalogInspection(input, catalog, head.worldRevision, head.recordSequence, compositions);
+      const result = inventoryItemCatalogInspection({ input, catalog, fence: head, compositions });
       const after = await storage.readSegmentedStockHead();
       if (after.worldRevision !== head.worldRevision || after.recordSequence !== head.recordSequence || after.catalogRoot !== head.catalogRoot) continue;
       return result;
@@ -4490,6 +4558,8 @@ interface InventoryScopedMovementInput {
   readonly operationId: string;
   /** Frozen command intent before any adapter await. */
   readonly intentFingerprint: string;
+  /** Reject conflicting authored assertions using retained evidence before replay or repair. */
+  readonly assertRetainedIntent?: (operation: InventoryDurableOperation) => void;
   /** Exact normalized command before current-stock planning may rewrite its postings. */
   readonly requestedEvent?: InventoryEventDraft;
   /** Build the original exact command when a retained kernel fact already owns this operation. */
@@ -4524,7 +4594,7 @@ type CommitInventoryScopedMovementInput = InventoryScopedMovementInput & (
 
 /** Commit a scoped event through the existing segmented fence or canonical coordinator. */
 async function commitInventoryScopedMovement({
-  internals, operationId, intentFingerprint, requestedEvent, buildRequestedEvent, exactEvent, catalogKeys = [], validateCanonical, plan, planScoped, planCanonical, reservationProtection,
+  internals, operationId, intentFingerprint, assertRetainedIntent, requestedEvent, buildRequestedEvent, exactEvent, catalogKeys = [], validateCanonical, plan, planScoped, planCanonical, reservationProtection,
 }: CommitInventoryScopedMovementInput): Promise<InventoryOnceEventResult> {
   const { storage, clock, deficitPolicy } = internals;
   /** Exact state-dependent commands retain their current-kernel event identity before planning. */
@@ -4541,6 +4611,7 @@ async function commitInventoryScopedMovement({
       return undefined;
     }
     if (existing.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
+    assertRetainedIntent?.(existing);
     const alreadyCompleted = existing.state === InventoryDurableOperationState.Completed;
     const receipt = alreadyCompleted ? existing.receipt : await resumeInventoryDurableOperation(storage, operationId);
     const completed = alreadyCompleted ? existing : await storage.readOperation(operationId);
@@ -4613,6 +4684,7 @@ async function commitInventoryScopedMovement({
     /** Resolve definitions from this attempt's accepted publication. */
     catalog: (world) => inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
     storage, operationId, intentFingerprint, clock, deficitPolicy,
+    ...(assertRetainedIntent === undefined ? {} : { assertRetainedIntent }),
     /** Compare an existing exact fact before planning new effects from current stock. */
     plan: async ({ world, recordedAtEpochMs }) => {
       const catalog = inventoryCatalogForPublishedWorld(world, internals.configuredCatalog);
@@ -12229,11 +12301,10 @@ async function readInventoryCatalogForFacade(
   keys: readonly InventoryCatalogKey[],
   indexes: readonly Pick<QueryInventoryCatalogRecordsInput, "index" | "id">[] = [],
 ): Promise<InventoryCatalogLookup> {
-  const prepared = await prepareInventoryScopedCatalog({
+  return readInventoryScopedCatalog({
     storage: internals.storage, keys, indexes,
     ...(internals.configuredCatalog === undefined ? {} : { configuredCatalog: internals.configuredCatalog }),
   });
-  return prepared.catalog;
 }
 
 /** Sort frozen composition revisions by immutable revision identity. */

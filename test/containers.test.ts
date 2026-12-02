@@ -1632,8 +1632,14 @@ it.each(["stable", "peer", "failure"] as const)("reads subtree postings concurre
     readPositionSegment: () => reader,
   };
   const inventory = createTestInventory(adapter);
+  /** The same authored subtree issue is retried after a failed direct-posting read. */
   const command = {
-    operationId: "async-subtree-issue", occurredAtEpochMs: time2, nodeId: "subtree-root",
+    /** Reuse this operation identity when the read becomes available. */
+    operationId: "async-subtree-issue",
+    /** Record when the physical subtree issue occurred. */
+    occurredAtEpochMs: time2,
+    /** Scope direct contents and descendants to this exact placement root. */
+    nodeId: "subtree-root",
   };
   const initial = storage.readSegmentedStockHead();
   const native = vi.spyOn(storage, "commitSegmentedStockEvent");
