@@ -1,5 +1,5 @@
 import { compareInventoryIdentityText } from "./ordering.js";
-import { defineInventoryItem, inventoryItemRevisionDigest } from "./catalog.js";
+import { defineInventoryItem, inventoryItemRevisionDigest, inventoryPackagingRevisionDigest } from "./catalog.js";
 import type {
   InventoryItemDefinitionRevision,
   InventoryPackagingDefinitionRevision,
@@ -213,7 +213,12 @@ export async function ensureInventoryScalarCatalogRevision({
       storage,
       itemId: normalizedItemId,
       requestedUnit: normalizedRequestedUnit,
-      selectedItem: selected,
+      selectedDefinitions: {
+        /** Activation selects the retained item without invoking the application factory. */
+        item: selected,
+        /** The complete selected package bucket is already captured by item inspection. */
+        packaging: catalog.packagingRevisionsForItemRevision(selected.revisionId),
+      },
       declaration, allowCreate, activateRevision,
       ...(typeof reason === "string" ? { authoredReason: reason } : {}),
       ...(inheritedActiveRevisionId === undefined ? {} : { expectedActiveItemRevisionId: inheritedActiveRevisionId }),
@@ -243,7 +248,7 @@ export async function ensureInventoryScalarCatalogRevision({
     storage,
     itemId: normalizedItemId,
     requestedUnit: normalizedRequestedUnit,
-    selectedItem: definitions.item,
+    selectedDefinitions: definitions,
     declaration, allowCreate, activateRevision,
     ...(typeof reason === "string" ? { authoredReason: reason } : {}),
     operationId,
@@ -298,8 +303,8 @@ interface PublishScalarCatalogInput {
   readonly itemId: ItemId;
   /** Exact command unit that must resolve inside the selected retained revision. */
   readonly requestedUnit: string;
-  /** Candidate or retained item whose canonical immutable meaning is selected by this publication. */
-  readonly selectedItem: InventoryItemDefinitionRevision;
+  /** Complete candidate or retained item/package meaning selected by this publication. */
+  readonly selectedDefinitions: InventoryScalarCatalogDefinitions;
   /** Complete normalized physical meaning selected by this scalar command. */
   readonly declaration: InventoryScalarCatalogDeclaration;
   /** Whether the caller permits appending an unretained physical meaning. */
@@ -331,7 +336,7 @@ async function publishScalarCatalog({
   storage,
   itemId,
   requestedUnit,
-  selectedItem,
+  selectedDefinitions,
   declaration,
   allowCreate,
   activateRevision,
@@ -346,7 +351,7 @@ async function publishScalarCatalog({
   reason,
 }: PublishScalarCatalogInput): Promise<EnsureInventoryScalarCatalogRevisionResult> {
   /** Candidate and retained activation paths select the same exact immutable revision identity. */
-  const selectedItemRevisionId = selectedItem.revisionId;
+  const selectedItemRevisionId = selectedDefinitions.item.revisionId;
   /** Validate both fresh prepared results and a replay's current selection through the same scalar rules. */
   const selectedCatalog = (catalog: InventoryCatalogLookup): InventoryCatalogLookup => {
     assertScalarRevisionBelongsToItem(catalog, itemId, selectedItemRevisionId);
@@ -356,11 +361,18 @@ async function publishScalarCatalog({
   const header = { operationId: requireCatalogIdentity(operationId, "operationId"), occurredAtEpochMs, reason };
   const extension = { itemRevisions, packagingRevisions, activeItemRevisionIds };
   /** Use admission normalization so raw factory dimension order cannot change retained item meaning. */
-  const selectedItemMeaning = inventoryItemRevisionDigest(defineInventoryItem(selectedItem));
-  /** Selection may turn an append into activation; the scalar meaning and selected identity stay the same. */
+  const selectedItemMeaning = inventoryItemRevisionDigest(defineInventoryItem(selectedDefinitions.item));
+  /** Scalar validation and admission preserve each selected package's complete exact meaning. */
+  const selectedPackageMeanings: string[] = [];
+  for (const packaging of selectedDefinitions.packaging) {
+    selectedPackageMeanings.push(inventoryPackagingRevisionDigest(packaging));
+  }
+  // Factory order may differ from the retained bucket while selecting the same exact package revisions.
+  selectedPackageMeanings.sort(compareInventoryIdentityText);
+  /** Selection may turn an append into activation; the scalar meaning and selected identities stay the same. */
   const intentFingerprint = inventoryIntentFingerprint([
     "scalar-catalog", header.operationId, occurredAtEpochMs, itemId, requestedUnit, selectedItemRevisionId,
-    selectedItemMeaning, declaration.primaryUnit,
+    selectedItemMeaning, selectedPackageMeanings, declaration.primaryUnit,
     declaration.packageLevels.map(
       /** Retain exact canonical package meaning independently of which rows still need publication. */
       (level) => [level.unit, level.primaryQuantity],

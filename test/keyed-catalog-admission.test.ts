@@ -897,6 +897,13 @@ it("does not expand inactive transformation dependencies for active From and To 
   ] });
   expect(lookup.transformationsFromRevision(from.revisionId)).toEqual([]);
   expect(lookup.transformationsToRevision(to.revisionId)).toEqual([]);
+  expect(fixture.queryCalls.map(
+    /** Both selected relationship buckets must be acquired even when their active result is empty. */
+    (call) => [call.index, call.id],
+  )).toEqual(expect.arrayContaining([
+    [InventoryCatalogQueryIndex.TransformationsFromRevision, from.revisionId],
+    [InventoryCatalogQueryIndex.TransformationsToRevision, to.revisionId],
+  ]));
   expect(fixture.readKeys.length).toBeGreaterThan(0);
   expect(fixture.readKeys.every((key) => key.kind === InventoryCatalogRecordKind.ActiveTransformation)).toBe(true);
 });

@@ -1269,9 +1269,10 @@ it.each([
 
 
 it.each([
-  { canonical: false, changed: false }, { canonical: true, changed: false },
-  { canonical: false, changed: true }, { canonical: true, changed: true },
-])("binds overlapping first scalar publications to immutable item meaning (canonical=$canonical, changed=$changed)", async ({ canonical, changed }) => {
+  { canonical: false, changed: "none" }, { canonical: true, changed: "none" },
+  { canonical: false, changed: "item" }, { canonical: true, changed: "item" },
+  { canonical: false, changed: "package" }, { canonical: true, changed: "package" },
+])("binds overlapping first scalar publications to immutable selected meaning (canonical=$canonical, changed=$changed)", async ({ canonical, changed }) => {
   const backing = createInMemoryInventoryDurableStorage();
   const storage = canonical ? canonicalForwardingStorage(backing) : backing;
   const itemId = "scalar-first-meaning";
@@ -1280,19 +1281,71 @@ it.each([
     itemId, revisionId: "scalar-first-meaning-v1", unit: "piece",
     tracking: { lot: InventoryTrackingRequirement.Required },
   });
-  /** The held call independently declares its immutable lot rule before either publication completes. */
+  /** The peer's exact package differs from a changed factory even when its physical quantity is equal. */
+  const winnerPackage = defineScalarInventoryPackaging({
+    /** Exact immutable identity of the peer's ten-piece box. */
+    revisionId: "scalar-first-box-a",
+    /** Both package candidates belong to the same item revision. */
+    item: winnerItem,
+    /** Human units alone cannot identify this package. */
+    packageUnit: "box",
+    /** Physical contents stay equal in every package-identity case. */
+    contains: "10",
+  });
+  /** The held call fixes item and package meaning before either publication completes. */
   const pendingFactory = vi.fn((declaration: InventoryScalarCatalogDeclaration) => ({
+    /** Change only the lot rule in the existing item-meaning opposition. */
     item: defineScalarInventoryItem({
-      itemId: declaration.itemId, revisionId: winnerItem.revisionId, unit: declaration.primaryUnit,
-      tracking: { lot: changed ? InventoryTrackingRequirement.Optional : InventoryTrackingRequirement.Required },
+      /** Preserve the declared stable item identity. */
+      itemId: declaration.itemId,
+      /** The item revision identity itself stays equal in every case. */
+      revisionId: winnerItem.revisionId,
+      /** Preserve the declared scalar unit. */
+      unit: declaration.primaryUnit,
+      /** Equal revision IDs cannot replay a different immutable lot rule. */
+      tracking: { lot: changed === "item" ? InventoryTrackingRequirement.Optional : InventoryTrackingRequirement.Required },
     }),
-    packaging: [],
+    /** Exact package identity is independent of the identical unit and quantity. */
+    packaging: [defineScalarInventoryPackaging({
+      /** Select the alternative identity only for the package-meaning opposition. */
+      revisionId: changed === "package" ? "scalar-first-box-b" : winnerPackage.revisionId,
+      /** Both candidates retain the same exact item ownership. */
+      item: winnerItem,
+      /** The package unit is unchanged between peers. */
+      packageUnit: "box",
+      /** The package contents are unchanged between peers. */
+      contains: "10",
+    })],
   }));
-  /** The peer is a real first publication with the same operation and exact revision identities. */
-  const winnerFactory = vi.fn(() => ({ item: winnerItem, packaging: [] }));
+  /** The peer is a real first publication with the same operation and exact item identity. */
+  const winnerFactory = vi.fn(() => ({
+    /** Original immutable lot rule. */
+    item: winnerItem,
+    /** Original exact ten-piece package. */
+    packaging: [winnerPackage],
+  }));
   const command = {
-    storage, itemId, requestedUnit: "piece", allowCreate: true, activateRevision: true,
-    seed: { primaryUnit: "piece", packageLevels: [] }, operationId, occurredAtEpochMs: time0,
+    /** Exercise the selected native or canonical publication path. */
+    storage,
+    /** Both calls publish the same stable item. */
+    itemId,
+    /** Require their package choice to resolve in the returned catalogue. */
+    requestedUnit: "box",
+    /** Both calls may publish this first revision. */
+    allowCreate: true,
+    /** Both calls select this revision as active. */
+    activateRevision: true,
+    /** Package identities may differ despite this equal physical declaration. */
+    seed: {
+      /** Scalar stock axis. */
+      primaryUnit: "piece",
+      /** Complete equal package meaning for both factories. */
+      packageLevels: [{ unit: "box", primaryQuantity: "10" }],
+    },
+    /** Compete for one durable retry identity. */
+    operationId,
+    /** Both authored occurrences are identical. */
+    occurredAtEpochMs: time0,
   };
   /** Preserve the peer's completed operation before the held publisher is released. */
   let winnerOperation: Awaited<ReturnType<typeof backing.readOperation>>;
@@ -1309,12 +1362,13 @@ it.each([
       winnerOperation = await backing.readOperation(operationId);
       expect(winnerOperation?.state).toBe(InventoryDurableOperationState.Completed);
     });
-    if (changed) {
+    if (changed !== "none") {
       await expect(pending).rejects.toThrow("changed intent");
     } else {
       const replayed = await pending;
       expect(replayed).toMatchObject({ itemRevisionId: winnerItem.revisionId, published: false, replayed: true });
       expect(replayed.catalog.itemRevision(winnerItem.revisionId)).toEqual(winnerItem);
+      expect(replayed.catalog.packagingRevisionsForItemRevision(winnerItem.revisionId)).toEqual([winnerPackage]);
     }
     expect(pendingFactory).toHaveBeenCalledTimes(1);
     expect(winnerFactory).toHaveBeenCalledTimes(1);
@@ -1330,7 +1384,7 @@ it.each([
   }
 });
 
-it.each([false, true])("keeps normalized factory item meaning stable through scalar append activation (canonical=%s)", async (canonical) => {
+it.each([false, true])("keeps normalized factory item and package meaning stable through scalar append activation (canonical=%s)", async (canonical) => {
   const backing = createInMemoryInventoryDurableStorage();
   const storage = canonical ? canonicalForwardingStorage(backing) : backing;
   const first = defineRevision({
@@ -1350,12 +1404,18 @@ it.each([false, true])("keeps normalized factory item meaning stable through sca
         { dimensionId: "z", description: "Later normalized dimension." },
         { dimensionId: "a", description: "Earlier normalized dimension." },
       ] },
-      packaging: definitions.packaging,
+      /** Factory ordering differs from the retained catalogue's canonical package bucket. */
+      packaging: [...definitions.packaging].reverse(),
     };
   });
   const command = {
     storage, itemId: first.item.itemId, requestedUnit: "box", allowCreate: true, activateRevision: true,
-    seed: { primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "20" }] },
+    seed: {
+      /** Keep the existing primary axis. */
+      primaryUnit: "piece",
+      /** Two levels expose the factory-versus-retained package ordering difference. */
+      packageLevels: [{ unit: "box", primaryQuantity: "20" }, { unit: "carton", primaryQuantity: "100" }],
+    },
     operationId: "scalar-normalized-append", occurredAtEpochMs: time1, defineRevision: factory,
   };
   const published = await ensureInventoryScalarCatalogRevision(command);
@@ -1373,6 +1433,8 @@ it.each([false, true])("keeps normalized factory item meaning stable through sca
   const replayed = await ensureInventoryScalarCatalogRevision(command);
   expect(replayed).toMatchObject({ itemRevisionId: published.itemRevisionId, published: false, replayed: true });
   expect(replayed.catalog.itemRevision(published.itemRevisionId)).toEqual(published.catalog.itemRevision(published.itemRevisionId));
+  expect(replayed.catalog.packagingRevisionsForItemRevision(published.itemRevisionId))
+    .toEqual(published.catalog.packagingRevisionsForItemRevision(published.itemRevisionId));
   expect(replayed.catalog.activeItem(first.item.itemId)).toEqual(first.item);
   expect(factory).toHaveBeenCalledTimes(1);
   expect(await backing.readOperation(command.operationId)).toEqual(retained);
@@ -1419,6 +1481,19 @@ it("prepares one admitted scalar package bucket above the argument-count limit",
     expect(packages[packageCount - 1]?.revisionId).toBe("large-package-199999");
     expect(result.catalog.packagingRevision("large-package-100000").fixedContents.primary.quantity)
       .toEqual(parseQuantity("1", "piece"));
+    /** The public listing reacquires this whole valid family through bounded catalogue pages. */
+    const listed = await createInventoryOnce({ storage }).read.packagingRevisions({
+      /** Keep inspection and listing within the already-published large item family. */
+      itemId: "scalar-large",
+    });
+    expect(listed).toHaveLength(packageCount);
+    expect(listed.map(
+      /** Observe the complete published listing order without expanding it into call arguments. */
+      (packaging) => packaging.revisionId,
+    )).toEqual(packages.map(
+      /** The selected catalogue already exposes the exact canonical revision order. */
+      (packaging) => packaging.revisionId,
+    ));
     expect(query).toHaveBeenCalled();
     for (const [input] of query.mock.calls) expect(input.limit).toBe(256);
     expect(storage.readSegmentedStockHead()).toMatchObject({ worldRevision: 1, recordSequence: 1 });

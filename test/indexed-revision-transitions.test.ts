@@ -431,11 +431,18 @@ describe("indexed revision transition", () => {
     expect(storage.readSegmentedStockHead()).toEqual(before);
     expect(storage.readPositionSegment().positionsByItemRevision("subject-v1")).toEqual(source);
     expect(storage.readPositionSegment().positionsByItemRevision("subject-v2")).toEqual([]);
-    expect((await storage.readOperation(command.operationId))?.state).toBe("applying");
+    /** Capture the native event before repair so a regenerated event cannot pass the same transition evidence. */
+    const applying = await storage.readOperation(command.operationId);
+    expect(applying?.state).toBe(InventoryDurableOperationState.Applying);
+    /** The native Applying plan retains the original exact event identity. */
+    const frozenEvent = applying?.segmentedPlan?.event;
+    expect(frozenEvent).toBeDefined();
     const repaired = await inventory.stock.transitionRevision(command);
     expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
     expect(repaired.replayed).toBe(true);
     expect(repaired.event.revisionTransition).toEqual(plan.evidence);
+    expect(repaired.event.eventId).toBe(frozenEvent?.eventId);
+    expect(repaired.receipt.eventId).toBe(frozenEvent?.eventId);
     expect(storage.readSegmentedStockHead().worldRevision).toBe(before.worldRevision + 1);
     expect(storage.readSegmentedStockHead().recordSequence).toBe(before.recordSequence + 1);
     expect(storage.readSegmentedStockHead().catalogRoot).toBe(before.catalogRoot);

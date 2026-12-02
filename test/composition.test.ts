@@ -1116,8 +1116,10 @@ describe("indexed composition preview and opening", () => {
     };
     const opened = await inventory.compositions.open(command);
     expect(opened.event.lotDefinitions?.some((lot) => lot.itemId === "active-a") ?? false).toBe(assertLot);
-    expect((await inventory.compositions.open(command)).replayed).toBe(true);
+    /** Both the exact retry and changed-intent rejection must preserve this already-published head. */
     const before = storage.readSegmentedStockHead();
+    expect(await inventory.compositions.open(command)).toEqual({ ...opened, replayed: true });
+    expect(storage.readSegmentedStockHead()).toEqual(before);
     await expect(inventory.compositions.open({ ...command, outputPlacements: {
       ...command.outputPlacements,
       "active-a": { lotId: "ACTIVE", ...(assertLot ? {} : { lot: {} }) },

@@ -231,7 +231,9 @@ describe("indexed current revision dependencies", () => {
         }, parseQuantity("2", "piece")],
       ] : [[sourcePosition, parseQuantity("4", "piece")]]));
       await repairInventoryDurableOperations({ storage });
-      expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
+      /** The completed release, rather than the earlier Prepare, owns the receipt and event returned on retry. */
+      const repairedOperation = await storage.readOperation(command.operationId);
+      expect(repairedOperation?.state).toBe(InventoryDurableOperationState.Completed);
       /** Repair must leave exactly the original free partition across every item placement. */
       const repairedRows = await inventory.read.positions({
         /** Keep the same item-wide coverage after the generic repair owner completes. */
@@ -249,6 +251,8 @@ describe("indexed current revision dependencies", () => {
       const repairedHead = storage.readSegmentedStockHead();
       const replayed = await inventory.transfers.release(command);
       expect(replayed.replayed).toBe(true);
+      expect(replayed.receipt).toEqual(repairedOperation?.receipt);
+      expect(replayed.event).toEqual(repairedOperation?.event);
       expect(storage.readSegmentedStockHead()).toEqual(repairedHead);
       expect(await inventory.read.positions({
         /** Replay must preserve all item partitions, including absence outside source. */

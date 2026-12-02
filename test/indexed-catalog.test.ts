@@ -474,7 +474,14 @@ it.each(["single", "batch"] as const)("decodes a %s policy winner from its retai
       },
     }] });
   } else {
-    /** The single-policy result must independently retain the one-piece shortage at the winning revision. */
+    /** The single-policy result exposes physical effects and deficit, whose difference is the two-piece allocation. */
+    expect(result.event.stockEffects.map(
+      /** Keep every exact position and signed amount so omitted or duplicate debits cannot hide. */
+      (effect) => [effect.position, effect.measurementsDelta.primary.quantity],
+    )).toEqual([[
+      { itemId: "policy-replay", itemRevisionId: "policy-replay-v2", placementNodeId: "store" },
+      parseQuantity("-3", "piece"),
+    ]]);
     expect(result).toMatchObject({ deficit: {
       position: { itemId: "policy-replay", itemRevisionId: "policy-replay-v2", placementNodeId: "store" },
       amount: stockAmount("1", "piece"), primary: parseQuantity("1", "piece"),
