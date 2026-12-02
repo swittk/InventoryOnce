@@ -97,11 +97,13 @@ describe("adapter-native segmented placement forest", () => {
 
     /** Two valid edge changes consume one revision, with no publication during preparation. */
     const lastBatch = createInMemoryInventorySegmentedPlacementStore({ placement: smallForest(), revision: Number.MAX_SAFE_INTEGER - 1 });
+    const beforeBatchRoot = lastBatch.contentRoot();
     const publish = lastBatch.prepareChanges("last-safe-batch", [
       { nodeId: "b", fromParentNodeId: "a", toParentNodeId: "room" },
       { nodeId: "c", fromParentNodeId: "b", toParentNodeId: "room" },
     ]);
     expect(lastBatch.materialize()).toEqual(before);
+    expect(lastBatch.contentRoot()).toBe(beforeBatchRoot);
     expect(lastBatch.revision()).toBe(Number.MAX_SAFE_INTEGER - 1);
     publish();
     expect(lastBatch.revision()).toBe(Number.MAX_SAFE_INTEGER);

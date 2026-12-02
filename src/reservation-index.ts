@@ -307,7 +307,7 @@ interface InventoryReservationIntervalNode {
   height: number;
   /** Greatest interval end in this subtree; expired branches can be skipped. */
   latestUntil: number;
-  /** Retained interval count used to choose the narrowest physical posting. */
+  /** Retained interval count used after excluding postings empty at the query cut. */
   size: number;
 }
 
@@ -434,6 +434,23 @@ export class InMemoryInventoryReservationIndex {
     if (this.intervals.size === 0) return;
     /** A claim may be reached by several selected positions or alternative postings. */
     const seen = new Set<string>();
+    /** Cache cut eligibility across the same physical postings repeated by different selected rows. */
+    const retainedSizesAtCut = new Map<string, number>();
+    /** Keep the existing size estimate only when the interval tree proves at least one active row. */
+    const postingSizeAtCut = (key: string): number => {
+      let size = retainedSizesAtCut.get(key);
+      if (size === undefined) {
+        const root = this.postings.get(key);
+        size = 0;
+        // Stop at the first eligible interval; do not enumerate every group's active membership.
+        if (root !== undefined) for (const _interval of reservationIntervalsAt(root, input.atEpochMs)) {
+          size = root.size;
+          break;
+        }
+        retainedSizesAtCut.set(key, size);
+      }
+      return size;
+    };
     for (const clause of inventoryReservationIndexClauses(input, this.qualifiedDimensionIdsForRevision)) {
       const residualInput = input.selection === InventoryReservationQuerySelection.BroadRepresentatives || clause.positionQuery === undefined
         ? input : { ...input, positions: [clause.positionQuery] };
@@ -441,8 +458,9 @@ export class InMemoryInventoryReservationIndex {
       let smallestCount = Infinity;
       for (const group of clause.groups) {
         let count = 0;
-        for (const key of group.keys) count += this.postings.get(key)?.size ?? 0;
+        for (const key of group.keys) count += postingSizeAtCut(key);
         if (count < smallestCount) { smallest = group; smallestCount = count; }
+        if (count === 0) break;
       }
       if (smallest === undefined || smallestCount === 0) continue;
       for (const key of smallest.keys) {

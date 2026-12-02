@@ -15,7 +15,7 @@ import {
   type InventoryCatalogDelta, type InventoryCatalogExtension, type InventoryCatalogKeyedReader,
 } from "./keyed-catalog-contract.js";
 import { prepareInventoryCatalogDelta } from "./keyed-catalog-admission.js";
-import { prepareInventoryCatalogLookup } from "./catalog-lookup.js";
+import { prepareInventoryCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
 import { InMemoryInventoryKeyedCatalogStore } from "./keyed-catalog-store.js";
 import { inventoryStorageSupportsKeyedCatalog } from "./scoped-catalog-context.js";
 import { inventoryIntentFingerprint, inventoryMetadataFingerprint } from "./canonical.js";
@@ -126,14 +126,48 @@ export interface CommitInventoryCatalogOperationInput {
   readonly maxRevisionRetries?: number;
 }
 
+/** Captured admission supplied to a caller that needs a prepared semantic result before publication. */
+interface PrepareInventoryCatalogPublicationLookupInput {
+  /** Coherent exact records and relationship buckets at this attempt's predecessor. */
+  readonly reader: InventoryCatalogKeyedReader;
+  /** Normalized changed rows already admitted by the shared catalogue owner. */
+  readonly catalogDelta: InventoryCatalogDelta;
+}
+
+/** Internal publication request that must prepare its selected semantic result before attempting the fence. */
+interface CommitInventoryCatalogOperationWithLookupInput extends CommitInventoryCatalogOperationInput {
+  /** Acquire and validate the result against this attempt's captured reader and admitted rows. */
+  readonly prepareCatalog: (input: PrepareInventoryCatalogPublicationLookupInput) => Promise<InventoryCatalogLookup>;
+}
+
+/** A winning fresh publication carries the lookup that was validated before its commit. */
+interface InventoryPreparedCatalogPublicationResult extends InventoryCatalogPublicationResult {
+  /** This exact attempt, rather than a retained operation, supplied the publication. */
+  readonly replayed: false;
+  /** Fully prepared selected semantics; returning it requires no further storage read. */
+  readonly catalog: InventoryCatalogLookup;
+}
+
+/** Retained replay deliberately leaves current catalogue selection to its caller. */
+interface InventoryReplayedCatalogPublicationResult extends InventoryCatalogPublicationResult {
+  /** No lookup from a losing or later planning attempt may stand in for a retained operation. */
+  readonly replayed: true;
+}
+
+/** Prepare a selected result before each fresh attempt while preserving the separate retained-replay path. */
+export function commitInventoryCatalogOperation(input: CommitInventoryCatalogOperationWithLookupInput): Promise<InventoryPreparedCatalogPublicationResult | InventoryReplayedCatalogPublicationResult>;
+/** Publish an ordinary declaration without changing its receipt/event result shape. */
+export function commitInventoryCatalogOperation(input: CommitInventoryCatalogOperationInput): Promise<InventoryCatalogPublicationResult>;
 /** Publish/rebase the original declaration using exact keyed records and the existing frozen repair owner. */
-export async function commitInventoryCatalogOperation(input: CommitInventoryCatalogOperationInput): Promise<InventoryCatalogPublicationResult> {
+export async function commitInventoryCatalogOperation(
+  input: CommitInventoryCatalogOperationInput | CommitInventoryCatalogOperationWithLookupInput,
+): Promise<InventoryCatalogPublicationResult | InventoryPreparedCatalogPublicationResult> {
   const { storage, header, intentFingerprint, declaration, allowUnchanged, maxRevisionRetries = 8 } = input;
   if (header.operationId.length === 0 || intentFingerprint.length === 0) throw new Error("Inventory operation identity and intent must not be empty.");
   if (!Number.isSafeInteger(maxRevisionRetries) || maxRevisionRetries <= 0) throw new Error("Catalogue extension maxRevisionRetries must be positive.");
   assertInventoryEpochMilliseconds(header.occurredAtEpochMs, "inventory catalogue occurrence time");
   /** Retained intent resolves before any keyed read, complete materialization, clock or rebase. */
-  const replay = async (): Promise<InventoryCatalogPublicationResult | undefined> => {
+  const replay = async (): Promise<InventoryReplayedCatalogPublicationResult | undefined> => {
     const retained = await storage.readOperation(header.operationId);
     if (retained === undefined) return undefined;
     if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
@@ -194,6 +228,8 @@ export async function commitInventoryCatalogOperation(input: CommitInventoryCata
       if (!changed && !allowUnchanged) throw new Error("This inventory catalogue is already the current durable catalogue.");
       const lookup = await prepareInventoryCatalogLookup({ reader, catalogRoot: head.catalogRoot, keys: [] });
       const event = changed ? createInventoryCatalogDeltaPublicationEvent({ ...header, catalog: lookup, catalogDelta }) : undefined;
+      /** A failed result acquisition cannot follow a successful fresh commit; every fence retry prepares again. */
+      const preparedCatalog = "prepareCatalog" in input ? await input.prepareCatalog({ reader, catalogDelta }) : undefined;
       const recordedAtEpochMs = input.clock?.nowEpochMs() ?? Date.now();
       assertInventoryEpochMilliseconds(recordedAtEpochMs, "inventory durable record time");
       publicationAttempted = true;
@@ -203,7 +239,10 @@ export async function commitInventoryCatalogOperation(input: CommitInventoryCata
           expectedWorldRevision: head.worldRevision, expectedRecordSequence: head.recordSequence,
           ...(event === undefined ? {} : { event }),
         });
-        if (result !== undefined) return result;
+        if (result !== undefined) {
+          if (result.replayed || preparedCatalog === undefined) return result;
+          return { ...result, replayed: false, catalog: preparedCatalog };
+        }
         continue;
       }
       if (canonicalReader === undefined) throw new Error("Canonical catalogue publication has no complete source.");
@@ -225,7 +264,9 @@ export async function commitInventoryCatalogOperation(input: CommitInventoryCata
         /** Reuse the prepared event while stock-only conflicts remain within this catalogue root. */
         plan: () => event === undefined ? {} : { event },
       });
-      return { receipt: result.receipt, ...(result.event === undefined ? {} : { event: result.event }), published: result.event !== undefined, replayed: result.replayed };
+      const publication = { receipt: result.receipt, ...(result.event === undefined ? {} : { event: result.event }), published: result.event !== undefined, replayed: result.replayed };
+      if (result.replayed || preparedCatalog === undefined) return publication;
+      return { ...publication, replayed: false, catalog: preparedCatalog };
     } catch (error) {
       if (error instanceof InventoryApplyingOperationConflictError) {
         await resumeInventoryDurableOperation(storage, error.applyingOperationId);

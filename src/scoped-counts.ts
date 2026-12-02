@@ -368,6 +368,18 @@ async function readScopedCountEvents(
   const descendantNodeIds = new Set<string>();
   /** Ancestors need definitions and edges without importing all their sibling subtrees. */
   const ancestorNodeIds = new Set<string>();
+  /** Newly assigned roles activate only the retained dependencies indexed for that node. */
+  const pendingDescendantNodes: string[] = [];
+  /** Upward role activation stays iterative even for a deep retained placement chain. */
+  const pendingAncestorNodes: string[] = [];
+  /** Earlier edge endpoints become relevant when their child gains an ancestor role. */
+  const waitingParentNodesByNode = new Map<string, Set<string>>();
+  /** Earlier children become relevant when their parent gains a descendant role. */
+  const waitingChildNodesByParent = new Map<string, Set<string>>();
+  /** Previously seen carrier positions activate only when their placement enters the subtree. */
+  const waitingCarrierSerialsByNode = new Map<string, Set<string>>();
+  /** A later descendant role can make an already retained lifecycle stage relevant to this count. */
+  const waitingTransfersByNode = new Map<string, Set<string>>();
   /** Definitions can be discovered before their node becomes relevant. */
   const embodiedSerialsByNode = new Map<string, Set<string>>();
   /** A carrier entering a tracked parent can reveal its node through an earlier definition. */
@@ -419,18 +431,14 @@ async function readScopedCountEvents(
   function enqueueNode(nodeId: string, includeContents: boolean): void {
     if (includeContents && !descendantNodeIds.has(nodeId)) {
       descendantNodeIds.add(nodeId);
+      pendingDescendantNodes.push(nodeId);
       enqueueKey("dep:placement-contents:" + nodeId);
-      const destinations = waitingDestinationKeysByNode.get(nodeId);
-      waitingDestinationKeysByNode.delete(nodeId);
-      for (const key of destinations ?? []) activateDestination(key);
     }
     if (!ancestorNodeIds.has(nodeId)) {
       ancestorNodeIds.add(nodeId);
+      pendingAncestorNodes.push(nodeId);
       enqueueKey("dep:placement-definition:" + nodeId);
       enqueueKey("dep:placement-edge:" + nodeId);
-      for (const identity of embodiedSerialsByNode.get(nodeId) ?? []) {
-        enqueueStockKey("dep:serial:" + identity);
-      }
     }
   }
   /** A stock route through a tracked parent may move an embodied descendant without explicit edges. */
@@ -475,6 +483,13 @@ async function readScopedCountEvents(
         let transfers = waitingTransfersByStockKey.get(key);
         if (transfers === undefined) waitingTransfersByStockKey.set(key, transfers = new Set());
         transfers.add(transferId);
+        const nodeId = position.placementNodeId;
+        if (withinPlacementNodeIds !== undefined && nodeId !== undefined &&
+            inventoryStockPositionMatchesNormalizedSelector(position, directSelector)) {
+          let nodeTransfers = waitingTransfersByNode.get(nodeId);
+          if (nodeTransfers === undefined) waitingTransfersByNode.set(nodeId, nodeTransfers = new Set());
+          nodeTransfers.add(transferId);
+        }
       }
     }
   }
@@ -498,39 +513,51 @@ async function readScopedCountEvents(
       if (descendantCarrierSerials.has(identity)) enqueueNode(definition.nodeId, true);
     }
   }
-  /** Follow topology and carrier references whenever a posting list makes their role relevant. */
-  function discoverPlacement(event: InventoryCommittedEvent): void {
-    if (withinPlacementNodeIds === undefined) return;
-    for (const definition of event.placementNodeDefinitions ?? []) {
-      const embodiedBy = definition.embodiedBy;
-      if (embodiedBy !== undefined && ancestorNodeIds.has(definition.nodeId)) {
-        // The definition may have arrived before this node gained an ancestor or descendant role.
-        enqueueSerialParents(inventorySerialIdentity(embodiedBy.itemId, embodiedBy.serialId));
-      }
-    }
-    for (const change of event.placementChanges ?? []) {
-      if ((change.fromParentNodeId !== undefined && descendantNodeIds.has(change.fromParentNodeId)) ||
-          (change.toParentNodeId !== undefined && descendantNodeIds.has(change.toParentNodeId))) {
-        enqueueNode(change.nodeId, true);
-      }
-      if (ancestorNodeIds.has(change.nodeId)) {
-        if (change.fromParentNodeId !== undefined) enqueueNode(change.fromParentNodeId, false);
-        if (change.toParentNodeId !== undefined) enqueueNode(change.toParentNodeId, false);
+  /** Index each event's topology and serial positions once; later node roles activate only their own entries. */
+  function rememberPlacementDependencies(event: InventoryCommittedEvent): void {
+    if (withinPlacementNodeIds !== undefined) {
+      for (const change of event.placementChanges ?? []) {
+        for (const parentNodeId of [change.fromParentNodeId, change.toParentNodeId]) {
+          if (parentNodeId === undefined) continue;
+          if (descendantNodeIds.has(parentNodeId)) {
+            enqueueNode(change.nodeId, true);
+          } else {
+            let children = waitingChildNodesByParent.get(parentNodeId);
+            if (children === undefined) waitingChildNodesByParent.set(parentNodeId, children = new Set());
+            children.add(change.nodeId);
+          }
+          if (ancestorNodeIds.has(change.nodeId)) {
+            enqueueNode(parentNodeId, false);
+          } else {
+            let parents = waitingParentNodesByNode.get(change.nodeId);
+            if (parents === undefined) waitingParentNodesByNode.set(change.nodeId, parents = new Set());
+            parents.add(parentNodeId);
+          }
+        }
       }
     }
     for (const { position } of event.stockEffects) {
       if (position.serialId === undefined) continue;
+      if (withinPlacementNodeIds === undefined) {
+        if (matchesPotentialCountPosition(position)) enqueueStockPosition(position);
+        continue;
+      }
       const identity = inventorySerialIdentity(position.itemId, position.serialId);
       let positions = serialPositions.get(identity);
       if (positions === undefined) serialPositions.set(identity, positions = new Map());
       positions.set(inventoryStockPositionIdentity(position), position);
-      if (position.placementNodeId !== undefined && descendantNodeIds.has(position.placementNodeId)) {
+      const nodeId = position.placementNodeId;
+      if (nodeId === undefined) continue;
+      if (descendantNodeIds.has(nodeId)) {
         enqueueDescendantCarrier(identity);
+      } else {
+        let serials = waitingCarrierSerialsByNode.get(nodeId);
+        if (serials === undefined) waitingCarrierSerialsByNode.set(nodeId, serials = new Set());
+        serials.add(identity);
       }
-      if (position.placementNodeId === undefined) continue;
-      for (const nodeId of embodiedNodesBySerial.get(identity) ?? []) {
-        if (ancestorNodeIds.has(nodeId)) {
-          enqueueNode(position.placementNodeId, false);
+      for (const embodiedNodeId of embodiedNodesBySerial.get(identity) ?? []) {
+        if (ancestorNodeIds.has(embodiedNodeId)) {
+          enqueueNode(nodeId, false);
           break;
         }
       }
@@ -560,52 +587,35 @@ async function readScopedCountEvents(
       }
     }
   }
-  /** Admit ordinary facts while leaving correction and historical assertion ownership unchanged. */
+  /** Admit ordinary facts once; indexed node and stock activation preserves later dependency discovery. */
   function addEvents(values: readonly InventoryCommittedEvent[]): void {
     for (const event of values) {
-      /** Cache immutable evidence once while allowing a later topology role to expose dependencies. */
-      const alreadyRetained = events.has(event.eventId);
-      // Direct selectors never acquire a new topology role. Indexed stock activation owns later funding needs.
-      if (alreadyRetained && withinPlacementNodeIds === undefined) continue;
-      if (!alreadyRetained) {
-        if (event.stockEffects.length === 0 && event.correction === undefined && event.historicalRepair === undefined &&
-            event.transferLifecycle === undefined && (event.placementChanges?.length ?? 0) === 0 &&
-            (event.placementNodeDefinitions?.length ?? 0) === 0) continue;
-        /** An edge subset of ordinary additive genealogy needs no unrelated graph history. */
-        const additiveGenealogy = event.kind === InventoryEventKind.Transformation && event.traceabilityChanges.every(
-          /** Non-genealogy changes retain their existing canonical history requirement. */
-          (change) => change.action === InventoryTraceabilityRelationAction.Add && change.kind === InventoryTraceabilityRelationKind.Genealogy,
-        );
-        if (event.correction !== undefined || event.historicalRepair !== undefined ||
-            (event.traceabilityChanges.length !== 0 && !additiveGenealogy) ||
-            (event.positiveLayerProvenanceOverrides?.length ?? 0) !== 0 ||
-            (event.kind !== InventoryEventKind.Opening && event.kind !== InventoryEventKind.Receipt &&
-             event.kind !== InventoryEventKind.Issue && event.kind !== InventoryEventKind.Transfer &&
-             event.kind !== InventoryEventKind.Reclassification && event.kind !== InventoryEventKind.RevisionTransition &&
-             event.kind !== InventoryEventKind.Pack && event.kind !== InventoryEventKind.Unpack &&
-             event.kind !== InventoryEventKind.Scrap && event.kind !== InventoryEventKind.CountAdjustment &&
-             event.kind !== InventoryEventKind.Transformation && event.kind !== InventoryEventKind.Placement &&
-             event.kind !== InventoryEventKind.PlacementNodeMetadata)) {
-          throw new InventoryCountScopeUnavailableError();
-        }
-        events.set(event.eventId, event);
-        rememberEmbodiments(event);
+      if (events.has(event.eventId)) continue;
+      if (event.stockEffects.length === 0 && event.correction === undefined && event.historicalRepair === undefined &&
+          event.transferLifecycle === undefined && (event.placementChanges?.length ?? 0) === 0 &&
+          (event.placementNodeDefinitions?.length ?? 0) === 0) continue;
+      /** An edge subset of ordinary additive genealogy needs no unrelated graph history. */
+      const additiveGenealogy = event.kind === InventoryEventKind.Transformation && event.traceabilityChanges.every(
+        /** Non-genealogy changes retain their existing canonical history requirement. */
+        (change) => change.action === InventoryTraceabilityRelationAction.Add && change.kind === InventoryTraceabilityRelationKind.Genealogy,
+      );
+      if (event.correction !== undefined || event.historicalRepair !== undefined ||
+          (event.traceabilityChanges.length !== 0 && !additiveGenealogy) ||
+          (event.positiveLayerProvenanceOverrides?.length ?? 0) !== 0 ||
+          (event.kind !== InventoryEventKind.Opening && event.kind !== InventoryEventKind.Receipt &&
+           event.kind !== InventoryEventKind.Issue && event.kind !== InventoryEventKind.Transfer &&
+           event.kind !== InventoryEventKind.Reclassification && event.kind !== InventoryEventKind.RevisionTransition &&
+           event.kind !== InventoryEventKind.Pack && event.kind !== InventoryEventKind.Unpack &&
+           event.kind !== InventoryEventKind.Scrap && event.kind !== InventoryEventKind.CountAdjustment &&
+           event.kind !== InventoryEventKind.Transformation && event.kind !== InventoryEventKind.Placement &&
+           event.kind !== InventoryEventKind.PlacementNodeMetadata)) {
+        throw new InventoryCountScopeUnavailableError();
       }
-      // A fact first found through an ancestor can later arrive through a descendant's contents.
-      discoverPlacement(event);
-      for (const { position } of event.stockEffects) {
-        if (position.serialId !== undefined && matchesPotentialCountPosition(position)) enqueueStockPosition(position);
-      }
-      if (!alreadyRetained) {
-        rememberTransfer(event);
-        admitProvenanceRoutes(event);
-      } else {
-        const transferId = event.transferLifecycle?.transferId;
-        if (transferId !== undefined && !requiredTransferIds.has(transferId) && event.stockEffects.some(
-          /** A later hierarchy role can make one already retained lifecycle stage relevant. */
-          ({ position }) => needsPosition(position),
-        )) enqueueTransfer(transferId);
-      }
+      events.set(event.eventId, event);
+      rememberEmbodiments(event);
+      rememberPlacementDependencies(event);
+      rememberTransfer(event);
+      admitProvenanceRoutes(event);
     }
   }
 
@@ -656,9 +666,43 @@ async function readScopedCountEvents(
   let nextDestination = 0;
   /** Each activated transfer contributes its already retained row keys once. */
   let nextTransfer = 0;
-  while (nextResource < pendingKeys.length || nextDestination < pendingDestinationKeys.length || nextTransfer < pendingTransfers.length) {
-    // Close all currently known routes and lifecycle stages before freezing the next resource frontier.
-    while (nextDestination < pendingDestinationKeys.length || nextTransfer < pendingTransfers.length) {
+  /** A descendant promotion activates earlier children, carriers, provenance and transfers once. */
+  let nextDescendant = 0;
+  /** An ancestor promotion activates earlier parent endpoints and embodied serial routes once. */
+  let nextAncestor = 0;
+  while (nextResource < pendingKeys.length || nextDestination < pendingDestinationKeys.length ||
+         nextTransfer < pendingTransfers.length || nextDescendant < pendingDescendantNodes.length ||
+         nextAncestor < pendingAncestorNodes.length) {
+    // Close all known role, route and lifecycle activations before freezing the next resource frontier.
+    while (nextDestination < pendingDestinationKeys.length || nextTransfer < pendingTransfers.length ||
+           nextDescendant < pendingDescendantNodes.length || nextAncestor < pendingAncestorNodes.length) {
+      while (nextAncestor < pendingAncestorNodes.length) {
+        const nodeId = pendingAncestorNodes[nextAncestor]!;
+        nextAncestor += 1;
+        const parents = waitingParentNodesByNode.get(nodeId);
+        waitingParentNodesByNode.delete(nodeId);
+        for (const parentNodeId of parents ?? []) enqueueNode(parentNodeId, false);
+        for (const identity of embodiedSerialsByNode.get(nodeId) ?? []) {
+          enqueueStockKey("dep:serial:" + identity);
+          enqueueSerialParents(identity);
+        }
+      }
+      while (nextDescendant < pendingDescendantNodes.length) {
+        const nodeId = pendingDescendantNodes[nextDescendant]!;
+        nextDescendant += 1;
+        const children = waitingChildNodesByParent.get(nodeId);
+        waitingChildNodesByParent.delete(nodeId);
+        for (const childNodeId of children ?? []) enqueueNode(childNodeId, true);
+        const serials = waitingCarrierSerialsByNode.get(nodeId);
+        waitingCarrierSerialsByNode.delete(nodeId);
+        for (const identity of serials ?? []) enqueueDescendantCarrier(identity);
+        const destinations = waitingDestinationKeysByNode.get(nodeId);
+        waitingDestinationKeysByNode.delete(nodeId);
+        for (const key of destinations ?? []) activateDestination(key);
+        const transfers = waitingTransfersByNode.get(nodeId);
+        waitingTransfersByNode.delete(nodeId);
+        for (const transferId of transfers ?? []) enqueueTransfer(transferId);
+      }
       while (nextDestination < pendingDestinationKeys.length) {
         const destinationKey = pendingDestinationKeys[nextDestination]!;
         nextDestination += 1;

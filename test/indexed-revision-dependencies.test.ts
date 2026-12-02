@@ -227,8 +227,11 @@ describe("indexed current revision dependencies", () => {
       expect(storage.readSegmentedStockHead()).toEqual({
         ...before, worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1,
       });
+      const repairedHead = storage.readSegmentedStockHead();
       const replayed = await inventory.transfers.release(command);
       expect(replayed.replayed).toBe(true);
+      expect(storage.readSegmentedStockHead()).toEqual(repairedHead);
+      expect(storage.readPositionSegment().positionsByPlacement("source")).toEqual(repairedSourceRows);
       expect(storage.readSegmentedRevisionDependencies("item-a-v2").transfers).toEqual([]);
       expect(worldRead).not.toHaveBeenCalled();
     } finally {

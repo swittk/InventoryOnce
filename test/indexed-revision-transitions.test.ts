@@ -80,6 +80,40 @@ describe("indexed revision transition", () => {
     if (readWorld !== undefined) expect(readWorld).not.toHaveBeenCalled();
   });
 
+  /** A release before the transition cut frees its stock even when the release is recorded later. */
+  it.each([false, true])("uses a backdated source release at an earlier durable cut (canonical=%s)", async (canonical) => {
+    const { oldInventory, inventory, storage, route, firstCatalog } = await revisionFixture(canonical);
+    await oldInventory.stock.receive({ operationId: "backdated-source-stock", occurredAtEpochMs: time1,
+      to: { itemId: "subject", placementNodeId: "store" }, amount: stockAmount("20", "piece") });
+    await oldInventory.reservations.reserve({ operationId: "backdated-source-reserve", reservationId: "source-claim",
+      itemRevisionId: "subject-v1", selector: { itemId: "subject", placementNodeIds: ["store"] },
+      requested: parseQuantity("10", "piece"), createdAtEpochMs: time1 });
+    /** Recording occurs after the transition cut, while the actual release happened before that cut. */
+    const later = createInventoryOnce({ catalog: firstCatalog, storage: route, clock: clockAt(time3 + 1_000) });
+    await later.reservations.release({ operationId: "backdated-release-source", reservationId: "source-claim",
+      occurredAtEpochMs: time2 });
+    await inventory.catalog.publish({ operationId: "backdated-publish-target", occurredAtEpochMs: time2 });
+    expect(storage.readSegmentedReservationState({ reservationId: "source-claim" }).reservation?.lastChangedAtEpochMs).toBe(time2);
+    /** Only the scoped route forbids canonical materialization; both routes must honor occurrence-time release. */
+    const readWorld = canonical ? undefined : vi.spyOn(storage, "readWorld").mockImplementation(() => { throw new Error("Unexpected world read"); });
+    const plan = await inventory.stock.planRevisionTransition(request);
+    expect(plan.applicable).toBe(true);
+    /** The accepted transition must publish both revision legs exactly once at the earlier record clock. */
+    const before = storage.readSegmentedStockHead();
+    const transitioned = await inventory.stock.transitionRevision({
+      operationId: "transition-after-backdated-release", occurredAtEpochMs: time3, plan,
+    });
+    expect(transitioned.replayed).toBe(false);
+    expect(transitioned.event.kind).toBe(InventoryEventKind.RevisionTransition);
+    expect(storage.readSegmentedStockHead()).toEqual({
+      ...before, worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1,
+    });
+    expect(storage.readPositionSegment().positionsByItemRevision("subject-v1")).toEqual([]);
+    expect(storage.readPositionSegment().positionsByItemRevision("subject-v2").map(({ key, measurements }) => [key, measurements.primary.quantity]))
+      .toEqual([[{ itemId: "subject", itemRevisionId: "subject-v2", placementNodeId: "store" }, parseQuantity("2", "box")]]);
+    if (readWorld !== undefined) expect(readWorld).not.toHaveBeenCalled();
+  });
+
   it.each([false, true])("transitions selected stock despite a disconnected target-revision shortage and replays exactly (canonical=%s)", async (canonical) => {
     const { oldInventory, inventory, storage } = await revisionFixture(canonical);
     for (const [lotId, quantity] of [["A", "20"], ["B", "10"]] as const) {
@@ -199,19 +233,25 @@ describe("indexed revision transition", () => {
     expect(await storage.readOperation("stale-transition")).toBeUndefined();
     const planningStorage: InventoryDurableStorage & InventorySegmentedStockPlanningCapability = storage;
     const readPool = planningStorage.readSegmentedStockPool.bind(planningStorage);
-    /** Publish one unrelated receipt during the first preview capture only. */
+    /** Change the selected source quantity after the first pool read so the retry must replace its old rows. */
     let interleave = true;
     const pools = vi.spyOn(planningStorage, "readSegmentedStockPool").mockImplementation(async (input) => {
       const selected = await readPool(input);
       if (interleave) {
         interleave = false;
         await inventory.stock.receive({ operationId: "change-during-preview", occurredAtEpochMs: time3,
-          to: { itemId: "unrelated", placementNodeId: "elsewhere" }, amount: stockAmount("1", "piece") });
+          to: { itemId: "subject", placementNodeId: "store" },
+          itemRevisionId: "subject-v1", amount: stockAmount("10", "piece") });
       }
       return selected;
     });
     const fresh = await inventory.stock.planRevisionTransition(request);
     expect(fresh.applicable).toBe(true);
+    /** The replacement pool has thirty source pieces, converted by the unchanged ten-to-one rule. */
+    expect(fresh.lines).toHaveLength(1);
+    expect(fresh.lines[0]?.from).toEqual({ itemId: "subject", itemRevisionId: "subject-v1", placementNodeId: "store" });
+    expect(fresh.lines[0]?.sourceMeasurements.primary.quantity).toEqual(parseQuantity("30", "piece"));
+    expect(fresh.lines[0]?.targetMeasurements.primary.quantity).toEqual(parseQuantity("3", "box"));
     expect(fresh.worldRevision).toBe(storage.readSegmentedStockHead().worldRevision);
     expect(pools).toHaveBeenCalledTimes(2);
     expect(readWorld).not.toHaveBeenCalled();

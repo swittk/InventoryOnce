@@ -3,7 +3,8 @@ import type {
   InventoryItemDefinitionRevision,
   InventoryPackagingDefinitionRevision,
 } from "./catalog.js";
-import type { InventoryCatalogLookup } from "./catalog-lookup.js";
+import { prepareInventoryExtensibleCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
+import { InventoryCatalogQueryIndex, InventoryCatalogRecordKind } from "./keyed-catalog-contract.js";
 import { createInventoryOnce } from "./facade.js";
 import type { ItemId } from "./model.js";
 import {
@@ -307,7 +308,7 @@ interface PublishScalarCatalogInput {
   readonly reason: string;
 }
 
-/** Publish one exact extension through the shared lifecycle and re-inspect the selected item. */
+/** Publish one exact extension with its selected result prepared before each fresh commit. */
 async function publishScalarCatalog({
   storage,
   itemId,
@@ -322,30 +323,40 @@ async function publishScalarCatalog({
   expectedActiveItemRevisionId,
   reason,
 }: PublishScalarCatalogInput): Promise<EnsureInventoryScalarCatalogRevisionResult> {
-  const inventory = createInventoryOnce({ storage });
+  /** Validate both fresh prepared results and a replay's current selection through the same scalar rules. */
+  const selectedCatalog = (catalog: InventoryCatalogLookup): InventoryCatalogLookup => {
+    assertScalarRevisionBelongsToItem(catalog, itemId, selectedItemRevisionId);
+    assertScalarUnitResolves(catalog, itemId, selectedItemRevisionId, requestedUnit);
+    return catalog;
+  };
   const header = { operationId: requireCatalogIdentity(operationId, "operationId"), occurredAtEpochMs, reason };
   const extension = { itemRevisions, packagingRevisions, activeItemRevisionIds };
   const publication = await commitInventoryCatalogOperation({
     storage, header, allowUnchanged: true,
     intentFingerprint: inventoryCatalogExtensionIntentFingerprint({ ...header, extension }),
     declaration: { kind: "extension", extension },
+    /** Keep this attempt's complete selected family and exact packages without acquiring the published world. */
+    prepareCatalog: async ({ reader, catalogDelta }) => {
+      const prepared = await prepareInventoryExtensibleCatalogLookup({
+        reader, catalogRoot: catalogDelta.baseCatalogRoot, admittedRecords: catalogDelta.records,
+        keys: [{ kind: InventoryCatalogRecordKind.ActiveItem, id: itemId }],
+        indexes: [{ index: InventoryCatalogQueryIndex.ItemRevisionsByItem, id: itemId }],
+      });
+      const catalog = await prepared.catalogForIndexes(prepared.catalog.itemRevisionsForItem(itemId).map(
+        /** Include retained historical and newly admitted packages for every revision in the selected family. */
+        (item) => ({ index: InventoryCatalogQueryIndex.PackagingByItemRevision, id: item.revisionId }),
+      ));
+      return selectedCatalog(catalog);
+    },
     ...(requireAbsentActiveItem ? { requireAbsentActiveItemId: itemId } : {}),
     ...(expectedActiveItemRevisionId === undefined ? {} : {
       expectedActiveItem: { itemId, revisionId: expectedActiveItemRevisionId },
     }),
   });
-  const publishedCatalog = (await inventory.catalog.inspectItem({ itemId })).lookup;
-  assertScalarRevisionBelongsToItem(
-    publishedCatalog,
-    itemId,
-    selectedItemRevisionId
-  );
-  assertScalarUnitResolves(
-    publishedCatalog,
-    itemId,
-    selectedItemRevisionId,
-    requestedUnit
-  );
+  // A retained activation can predate a peer's current selection; never overlay the old intent onto that current view.
+  const publishedCatalog = publication.replayed
+    ? selectedCatalog((await createInventoryOnce({ storage }).catalog.inspectItem({ itemId })).lookup)
+    : publication.catalog;
   return {
     catalog: publishedCatalog,
     itemRevisionId: selectedItemRevisionId,

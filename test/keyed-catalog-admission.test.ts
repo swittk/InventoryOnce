@@ -981,7 +981,11 @@ it.each(["same-key", "new-parent"] as const)("awaits overlapping same-root catal
       { kind: InventoryCatalogRecordKind.ItemRevision, id: item.revisionId },
     ]).then(
       /** Synchronous semantic reads are legal as soon as this call reports that preparation completed. */
-      (prepared) => ({ inner: prepared.packagingRevision(inner.revisionId), item: prepared.itemRevision(item.revisionId) })
+      (prepared) => ({
+        inner: prepared.packagingRevision(inner.revisionId),
+        item: prepared.itemRevision(item.revisionId),
+        selected: prepared.packagingRevision(overlap === "same-key" ? outer.revisionId : parent.revisionId),
+      })
     );
     let secondSettled = false;
     void second.then(
@@ -997,7 +1001,9 @@ it.each(["same-key", "new-parent"] as const)("awaits overlapping same-root catal
     releaseDependency();
     const [firstResult, secondResult] = await results;
     expect(firstResult?.status).toBe("fulfilled");
-    expect(secondResult).toMatchObject({ status: "fulfilled", value: { inner, item } });
+    expect(secondResult).toMatchObject({
+      status: "fulfilled", value: { inner, item, selected: overlap === "same-key" ? outer : parent },
+    });
     expect(settledBeforeDependency).toBe(false);
     expect(await context.catalogForKeys(firstKeys)).toBe(context.catalog);
     expect(new Set(readKeys.map(inventoryCatalogKeyIdentity)).size).toBe(readKeys.length);

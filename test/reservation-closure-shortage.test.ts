@@ -113,6 +113,140 @@ it.each([
   world.mockRestore();
 });
 
+/** Primary-only negative rows do not join weight claims; actual weight debt connects either row order. */
+it.each([
+  [false, undefined, undefined], [true, undefined, undefined],
+  [false, "0", undefined], [true, "0", undefined],
+  [false, undefined, false], [true, undefined, false],
+  [false, undefined, true], [true, undefined, true],
+  [false, "0", false], [true, "0", false],
+  [false, "0", true], [true, "0", true],
+] as const)("uses signed reservation-axis debt before joining a pool (canonical=%s, neutral kg=%s, real debt first=%s)",
+  async (canonical, neutralWeight, realDebtFirst) => {
+    const item = defineInventoryItem({
+      ...defineScalarInventoryItem({ itemId: "signed-weight", revisionId: "signed-weight-v1", axisId: "pieces", unit: "piece" }),
+      reservationAxisId: "weight",
+      independentAxes: [{
+        axisId: "weight", role: InventoryMeasurementAxisRole.Independent,
+        unit: unitCode("kg"), requirement: InventoryMeasurementRequirement.Optional,
+      }],
+    });
+    const catalog = defineInventoryCatalog({
+      itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId },
+    });
+    const storage = createInMemoryInventoryDurableStorage();
+    /** Both publication and authored claim cuts cross the first lot's real expiry. */
+    let recordedAtEpochMs = time1;
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage, catalog, {
+      /** Use one controlled durable clock on both supported routes. */
+      nowEpochMs: () => recordedAtEpochMs,
+    }, InventoryDeficitPolicy.Record);
+    const store = { itemId: item.itemId, placementNodeId: "store" };
+    const neutralLot = "m-neutral-debt";
+    const realLot = realDebtFirst ? "a-real-debt" : "z-real-debt";
+    const hasRealDebt = realDebtFirst !== undefined;
+    await inventory.stock.issue({
+      operationId: "axis-neutral-debt", occurredAtEpochMs: time0, from: { ...store, lotId: neutralLot },
+      amount: neutralWeight === undefined ? stockAmount("1", "piece")
+        : measuredStockAmount("1", "piece", [{ axisId: "weight", value: neutralWeight, unit: "kg" }]),
+    });
+    if (hasRealDebt) await inventory.stock.issue({
+      operationId: "axis-real-debt", occurredAtEpochMs: time0, from: { ...store, lotId: realLot },
+      amount: measuredStockAmount("1", "piece", [{ axisId: "weight", value: "1", unit: "kg" }]),
+    });
+    await inventory.stock.receiveMany({
+      operationId: "axis-stock", occurredAtEpochMs: time0, lines: [
+        { to: { ...store, lotId: "claim-a" },
+          amount: measuredStockAmount("1", "piece", [{ axisId: "weight", value: "1", unit: "kg" }]),
+          lot: { expiresAtEpochMs: time2 } },
+        { to: { ...store, lotId: "claim-b" },
+          amount: measuredStockAmount("2", "piece", [{ axisId: "weight", value: "2", unit: "kg" }]) },
+      ],
+    });
+    const first = await inventory.reservations.reserve({
+      operationId: "axis-reserve-a", reservationId: "A", itemRevisionId: item.revisionId,
+      selector: { itemId: item.itemId, placementNodeIds: ["store"], lotIds: ["claim-a"] },
+      requested: parseQuantity("1", "kg"), createdAtEpochMs: time1,
+    });
+    recordedAtEpochMs = time3;
+    const physical = await inventory.read.positions({ itemId: item.itemId });
+    /** The actual canonical and captured native stock contexts both traverse sorted exact identities. */
+    const published = await storage.readWorld();
+    const negativeLots: (string | undefined)[] = [];
+    for (const identity of published.projection.positionIdsByItemRevisionId[item.revisionId] ?? []) {
+      const row = published.projection.positions[identity];
+      if (row !== undefined && row.measurements.primary.quantity.amountMinor < 0n) negativeLots.push(row.key.lotId);
+    }
+    expect(negativeLots).toEqual(hasRealDebt
+      ? realDebtFirst ? [realLot, neutralLot] : [neutralLot, realLot]
+      : [neutralLot]);
+    expect(physical.find((row) => row.key.lotId === neutralLot)?.measurements).toEqual({
+      primary: { axisId: "pieces", quantity: parseQuantity("-1", "piece") },
+      independent: neutralWeight === undefined ? [] : [{ axisId: "weight", quantity: parseQuantity("0", "kg") }],
+    });
+    if (hasRealDebt) expect(physical.find((row) => row.key.lotId === realLot)?.measurements).toEqual({
+      primary: { axisId: "pieces", quantity: parseQuantity("-1", "piece") },
+      independent: [{ axisId: "weight", quantity: parseQuantity("-1", "kg") }],
+    });
+    const command = {
+      operationId: "axis-reserve-b", reservationId: "B", itemRevisionId: item.revisionId,
+      selector: { itemId: item.itemId, placementNodeIds: ["store"], lotIds: ["claim-b"] },
+      requested: parseQuantity("1", "kg"), createdAtEpochMs: time3,
+    };
+    const before = storage.readSegmentedStockHead();
+    /** Observe actual native query results so zero-axis rows cannot silently hydrate unrelated claims. */
+    const discoveredClaims = new Set<string>();
+    const queryReservations = storage.querySegmentedReservations.bind(storage);
+    const discovery = vi.spyOn(storage, "querySegmentedReservations").mockImplementation((input) => {
+      const result = queryReservations(input);
+      for (const operation of result.operations) discoveredClaims.add(operation.reservationId);
+      return result;
+    });
+    /** Guard the ordinary native command; the full-world inspection above is an explicit oracle. */
+    const world = vi.spyOn(storage, "readWorld");
+    if (!canonical) world.mockRejectedValue(new Error("Native signed-axis admission requested the complete world."));
+    try {
+      if (hasRealDebt) {
+        await expect(inventory.reservations.reserve(command)).rejects.toThrow("cannot all be fulfilled");
+        if (!canonical) expect(discoveredClaims.has("A")).toBe(true);
+        expect(await storage.readOperation(command.operationId)).toBeUndefined();
+        expect(await inventory.read.reservation("B")).toBeUndefined();
+        expect(storage.readSegmentedStockHead()).toEqual(before);
+        expect(await inventory.read.reservation("A")).toEqual(first.reservation);
+        expect(await inventory.read.positions({ itemId: item.itemId })).toEqual(physical);
+        await inventory.reservations.release({ operationId: "axis-release-a", reservationId: "A", occurredAtEpochMs: time3 });
+      }
+      const beforeAccepted = storage.readSegmentedStockHead();
+      const accepted = await inventory.reservations.reserve(command);
+      if (!canonical && !hasRealDebt) expect(discoveredClaims.has("A")).toBe(false);
+      expect(accepted.reservation.requested).toEqual(parseQuantity("1", "kg"));
+      expect(storage.readSegmentedStockHead()).toEqual({ ...beforeAccepted, worldRevision: beforeAccepted.worldRevision + 1 });
+      const acceptedHead = storage.readSegmentedStockHead();
+      await expect(inventory.reservations.reserve({
+        ...command, operationId: "axis-competing-b", reservationId: "competing-B", requested: parseQuantity("2", "kg"),
+      })).rejects.toThrow("cannot all be fulfilled");
+      expect(await storage.readOperation("axis-competing-b")).toBeUndefined();
+      expect(await inventory.read.reservation("competing-B")).toBeUndefined();
+      expect(storage.readSegmentedStockHead()).toEqual(acceptedHead);
+      expect(await inventory.reservations.reserve(command)).toEqual({ ...accepted, replayed: true });
+      expect(storage.readSegmentedStockHead()).toEqual(acceptedHead);
+      expect(await inventory.read.positions({ itemId: item.itemId })).toEqual(physical);
+      expect((await inventory.read.reservation("A"))?.status)
+        .toBe(hasRealDebt ? InventoryReservationStatus.Released : InventoryReservationStatus.Active);
+      if (!canonical) expect(world).not.toHaveBeenCalled();
+    } finally {
+      discovery.mockRestore();
+      world.mockRestore();
+    }
+    /** A global report still includes the unrelated expired claim when it has not been released. */
+    const report = await inventory.read.reservationFeasibility(time3);
+    expect(report.groups).toEqual([{
+      itemId: item.itemId, axisId: "weight", reservationIds: hasRealDebt ? ["B"] : ["A", "B"],
+      requested: parseQuantity(hasRealDebt ? "1" : "2", "kg"),
+      fulfillable: parseQuantity("1", "kg"), shortage: parseQuantity(hasRealDebt ? "0" : "1", "kg"),
+    }]);
+  });
+
 /** Seed real expiring loose stock beside a shared intact ten-piece package on either supported route. */
 async function createExpiryPackageCompetitionFixture(canonical: boolean) {
   const item = defineScalarInventoryItem({

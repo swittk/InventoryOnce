@@ -1360,3 +1360,63 @@ describe("migration catalogue commitments", () => {
       .toEqual([parseQuantity("2", "piece")]);
   });
 });
+
+describe("migration operation namespace", () => {
+  it("rejects a migration opening owned by a completed eventless catalogue extension", async () => {
+    const catalog = createTabletCatalog();
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage, catalog);
+    await inventory.catalog.publish({ operationId: "namespace-base", occurredAtEpochMs: time0 });
+    /** Compile both rejected and valid plans through the real external-source migration producer. */
+    const compile = (migrationId: string) => defineInventoryMigration({
+      catalog,
+      declaration: {
+        migrationId, sourceSystem: "external-stock", cutoverAtEpochMs: time2,
+        openingStock: [{
+          openingId: "opening", position: { itemId: "item-a", placementNodeId: "migration-store" },
+          amount: stockAmount("2", "piece"), itemRevisionId: "item-a-v2",
+          source: { sourceType: "stock", sourceId: "opening" },
+        }],
+      },
+    });
+    const plan = compile("colliding-catalogue-extension");
+    expect(plan.status).toBe(InventoryMigrationPlanStatus.Ready);
+    const opening = plan.events[0];
+    if (opening === undefined) throw new Error("Expected one genuine migration opening.");
+    const noOp = await inventory.catalog.extend({
+      operationId: opening.operationId, occurredAtEpochMs: time1, extension: {},
+    });
+    expect(noOp.published).toBe(false);
+    expect(noOp.event).toBeUndefined();
+    const retained = await storage.readOperation(opening.operationId);
+    expect(retained?.receipt).toEqual(noOp.receipt);
+    expect(retained?.event).toBeUndefined();
+    const beforeWorld = await storage.readWorld();
+    const beforeHead = storage.readSegmentedStockHead();
+    const dryRun = dryRunInventoryMigration({ catalog, plan, targetWorld: beforeWorld });
+    await expect(applyInventoryMigrationPlan({ catalog, storage, plan, dryRun, clock: clockAt(time3) }))
+      .rejects.toThrow("already retained");
+    expect(await storage.readMigrationManifest(plan.migrationId)).toBeUndefined();
+    expect(storage.readSegmentedStockHead()).toEqual(beforeHead);
+    expect(await storage.readWorld()).toEqual(beforeWorld);
+    expect(await storage.readOperation(opening.operationId)).toEqual(retained);
+    /** A distinct migration still publishes; its completed manifest retains ordinary exact replay. */
+    const valid = compile("available-catalogue-extension");
+    const validDryRun = dryRunInventoryMigration({ catalog, plan: valid, targetWorld: beforeWorld });
+    const begin = vi.spyOn(storage, "beginMigrationManifest");
+    const published = await applyInventoryMigrationPlan({
+      catalog, storage, plan: valid, dryRun: validDryRun, clock: clockAt(time3),
+    });
+    const manifest = await storage.readMigrationManifest(valid.migrationId);
+    const admittedInput = begin.mock.calls[0]?.[0];
+    if (admittedInput === undefined || manifest === undefined) throw new Error("Expected an actual published migration manifest.");
+    expect(manifest.state).toBe(InventoryMigrationManifestState.Completed);
+    expect(await storage.beginMigrationManifest(admittedInput)).toEqual({ manifest, created: false });
+    expect(await resumeInventoryMigrationManifest(storage, valid.migrationId)).toEqual(manifest);
+    expect(await storage.readWorld()).toEqual(published);
+    expect(await storage.readOperation(opening.operationId)).toEqual(retained);
+    expect(Object.values(published.projection.positions).map((row) => row.measurements.primary.quantity))
+      .toEqual([parseQuantity("2", "piece")]);
+    begin.mockRestore();
+  });
+});

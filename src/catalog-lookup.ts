@@ -24,6 +24,8 @@ import {
   extendInventoryCatalogClosure,
 } from "./keyed-catalog-admission.js";
 import type { ItemRevisionId } from "./model.js";
+import { compareInventoryIdentityText } from "./ordering.js";
+import { inventoryCatalogRecordIndexMemberships } from "./keyed-catalog-store.js";
 
 /**
  * Synchronous exact catalogue lookups backed by explicitly prepared keys and complete selected buckets.
@@ -50,6 +52,12 @@ export interface PrepareInventoryCatalogLookupInput {
   readonly keys: readonly InventoryCatalogKey[];
   /** Complete selected relationship buckets; other bucket methods remain unavailable. */
   readonly indexes?: readonly Pick<QueryInventoryCatalogRecordsInput, "index" | "id">[];
+}
+
+/** A private captured lookup may include already admitted publication rows before its fence is attempted. */
+interface PrepareInventoryExtensibleCatalogLookupInput extends PrepareInventoryCatalogLookupInput {
+  /** Shared admission's changed rows overlaid on the captured predecessor, never a new declaration. */
+  readonly admittedRecords?: readonly InventoryCatalogRecord[];
 }
 
 /** Bound each page while continuing until the explicitly selected bucket is complete. */
@@ -79,19 +87,32 @@ export async function prepareInventoryCatalogLookup(input: PrepareInventoryCatal
   return (await prepareInventoryExtensibleCatalogLookup(input)).catalog;
 }
 
-/** Prepare a captured-root lookup that can add selected relationship buckets and exact dependencies. */
+/** Prepare selected captured-root relationships, optionally including an admitted publication before its commit. */
 export async function prepareInventoryExtensibleCatalogLookup({
   reader,
   catalogRoot,
   keys,
   indexes = [],
-}: PrepareInventoryCatalogLookupInput): Promise<InventoryExtensibleCatalogLookup> {
+  admittedRecords = [],
+}: PrepareInventoryExtensibleCatalogLookupInput): Promise<InventoryExtensibleCatalogLookup> {
   /** Complete bucket results stay distinct from incidental definition rows in the dependency closure. */
   const buckets = new Map<string, readonly InventoryCatalogRecord[]>();
   /** Exact rows, known absences and visited dependencies survive only within this lookup attempt. */
   const closure = createInventoryCatalogClosureState();
   /** Active pointers are read before deciding which transformation dependencies are relevant. */
   const transformationPointers = new Map<string, InventoryCatalogRecord | undefined>();
+  /** Index only this attempt's admitted rows using the same relationship membership owner as storage. */
+  const admittedBuckets = new Map<string, InventoryCatalogRecord[]>();
+  for (const record of admittedRecords) {
+    closure.retained.set(inventoryCatalogKeyIdentity(record), record);
+    if (record.kind === InventoryCatalogRecordKind.ActiveTransformation) transformationPointers.set(record.id, record);
+    for (const membership of inventoryCatalogRecordIndexMemberships(record)) {
+      const identity = inventoryCatalogLookupBucketIdentity(membership);
+      const records = admittedBuckets.get(identity);
+      if (records === undefined) admittedBuckets.set(identity, [record]);
+      else records.push(record);
+    }
+  }
 
   /** Reuse the same page walker and closure, exposing new buckets only after their dependencies finish. */
   const loadIndexes = async (
@@ -120,6 +141,13 @@ export async function prepareInventoryExtensibleCatalogLookup({
         for (const record of page.records) records.push(record);
         afterRevisionId = page.nextAfterRevisionId;
       } while (afterRevisionId !== undefined);
+      const additions = admittedBuckets.get(identity);
+      if (additions !== undefined) {
+        // Shared admission includes only new immutable definitions, so these cannot duplicate captured bucket rows.
+        records.push(...additions);
+        records.sort(/** Keep exact revision order across captured and newly admitted rows. */ (left, right) =>
+          compareInventoryIdentityText(left.id, right.id));
+      }
       if (selection.index === InventoryCatalogQueryIndex.TransformationsFromRevision ||
           selection.index === InventoryCatalogQueryIndex.TransformationsToRevision) {
         /** Repeated historical rows share one exact active-pointer read. */

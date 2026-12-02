@@ -23,8 +23,9 @@ import {
   inventoryCatalogSnapshot,
   inventoryEventIntentFingerprint,
 } from "../src/kernel.js";
-import { createInMemoryInventoryDurableStorage, InventoryDurableOperationState } from "../src/storage-api.js";
+import { createInMemoryInventoryDurableStorage, InventoryDurableOperationState, type InventoryDurableStorage, type InventorySegmentedStockPlanningCapability, type InventorySegmentedPositionReader } from "../src/storage-api.js";
 import {
+  canonicalForwardingStorage,
   clockAt,
   createTabletCatalog,
   createTestInventory,
@@ -1542,8 +1543,129 @@ it("moves an embodied node with move metadata and no configured catalogue", asyn
     /** Audit metadata belongs to this move; it does not redefine the retained node. */
     metadata: { reason: "relocation" } };
   const moved = await inventory.placement.move(command);
+  const published = storage.readSegmentedStockHead();
   expect((await storage.readOperation(command.operationId))?.event?.metadata).toEqual(command.metadata);
-  expect((await inventory.placement.move(command)).receipt).toEqual(moved.receipt);
+  const replay = await inventory.placement.move(command);
+  expect(replay.replayed).toBe(true);
+  expect(replay.receipt).toEqual(moved.receipt);
+  expect(storage.readSegmentedStockHead()).toEqual(published);
   expect(storage.readPlacementSegment().parentNodeId("metadata-node")).toBe("room");
   expect((await inventory.read.positions({ itemId: "item-a", serialIds: ["metadata-node"] }))[0]?.key.placementNodeId).toBe("room");
+});
+
+
+it.each(["stable", "peer", "failure"] as const)("reads subtree postings concurrently within a bounded publication fence (%s)", async (mode) => {
+  const storage = createInMemoryInventoryDurableStorage();
+  const setup = createTestInventory(storage);
+  /** More direct postings than one read batch prove the operation does not fan out without a bound. */
+  const nodes = ["subtree-root"];
+  for (let index = 0; index < 17; index += 1) {
+    const nodeId = "subtree-bin-" + String(index).padStart(2, "0");
+    nodes.push(nodeId);
+    await setup.placement.move({
+      operationId: "async-subtree-place-" + index, occurredAtEpochMs: time0,
+      nodeId, into: "subtree-root",
+    });
+  }
+  await setup.stock.receiveMany({
+    operationId: "async-subtree-receive", occurredAtEpochMs: time0,
+    lines: [...nodes.map(
+      /** Every selected direct posting contains one real physical row. */
+      (nodeId) => ({ to: loosePosition(nodeId), amount: stockAmount("1", "piece") }),
+    ), { to: loosePosition("unrelated"), amount: stockAmount("3", "piece") }],
+  });
+  /** Forward all actual direct indexes while making their round-trip boundary asynchronous. */
+  const positions = storage.readPositionSegment();
+  /** Count pending reads, independently of total subtree size and completion order. */
+  let active = 0;
+  let maximumActive = 0;
+  /** A single peer changes the publication fence while the first posting batch is in flight. */
+  let peerPublished = false;
+  /** Retain the first failed-read condition until an explicit retry is started. */
+  let failRead = mode === "failure";
+  /** Exactly selected direct-posting identities, including legitimate retry reads. */
+  const readNodes: string[] = [];
+  const reader: InventorySegmentedPositionReader = {
+    ...positions,
+    /** Delay the existing reader without manufacturing any rows or changing its ownership. */
+    positionsByPlacement: async (nodeId) => {
+      readNodes.push(nodeId);
+      active += 1;
+      maximumActive = Math.max(maximumActive, active);
+      const captured = positions.positionsByPlacement(nodeId);
+      try {
+        if (mode === "peer" && !peerPublished) {
+          peerPublished = true;
+          await setup.stock.receive({
+            operationId: "async-subtree-peer", occurredAtEpochMs: time1,
+            to: loosePosition("subtree-root"), amount: stockAmount("1", "piece"),
+          });
+        }
+        await new Promise<void>(
+          /** Let other legitimate posting reads start before completing this round trip. */
+          (resolve) => setImmediate(resolve),
+        );
+        if (failRead && nodeId === "subtree-bin-00") throw new Error("Direct posting unavailable.");
+        return captured;
+      } finally {
+        active -= 1;
+      }
+    },
+  };
+  const adapter: InventoryDurableStorage & InventorySegmentedStockPlanningCapability = {
+    ...canonicalForwardingStorage(storage),
+    /** Preserve exact catalogue ownership and its normal publication fence. */
+    readSegmentedStockHead: storage.readSegmentedStockHead.bind(storage),
+    /** Read only the captured catalogue's exact records. */
+    readInventoryCatalogRecords: storage.readInventoryCatalogRecords.bind(storage),
+    /** Preserve the existing relationship posting query. */
+    queryInventoryCatalogRecords: storage.queryInventoryCatalogRecords.bind(storage),
+    /** Forward the existing native physical planner. */
+    readSegmentedStockPool: storage.readSegmentedStockPool.bind(storage),
+    /** Forward current direct contents without a separate domain owner. */
+    readSegmentedDirectContents: storage.readSegmentedDirectContents.bind(storage),
+    /** Retain the actual atomic native publisher. */
+    commitSegmentedStockEvent: (input) => storage.commitSegmentedStockEvent(input),
+    /** The same real placement reader owns the descendant selection. */
+    readPlacementSegment: storage.readPlacementSegment.bind(storage),
+    /** Only direct-position round trips are asynchronous in this adapter. */
+    readPositionSegment: () => reader,
+  };
+  const inventory = createTestInventory(adapter);
+  const command = {
+    operationId: "async-subtree-issue", occurredAtEpochMs: time2, nodeId: "subtree-root",
+  };
+  const initial = storage.readSegmentedStockHead();
+  const native = vi.spyOn(storage, "commitSegmentedStockEvent");
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Subtree planning requested the world."));
+  try {
+    if (mode === "failure") {
+      await expect(inventory.placement.issueContents(command)).rejects.toThrow("Direct posting unavailable.");
+      expect(storage.readSegmentedStockHead()).toEqual(initial);
+      expect(await storage.readOperation(command.operationId)).toBeUndefined();
+      expect(positions.positionsByPlacement("subtree-root")[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
+      expect(native).not.toHaveBeenCalled();
+      // Retry immediately so unfinished reads from the failed attempt cannot hide outside the bound.
+      failRead = false;
+    }
+    const issued = await inventory.placement.issueContents(command);
+    expect(maximumActive).toBeGreaterThan(1);
+    expect(maximumActive).toBeLessThanOrEqual(8);
+    expect(active).toBe(0);
+    expect(new Set(readNodes)).toEqual(new Set(nodes));
+    expect(issued.event.stockEffects.map(
+      /** Compare complete authored physical effects in the planner's deterministic order. */
+      (effect) => [effect.position.placementNodeId, effect.measurementsDelta.primary.quantity],
+    )).toEqual([...nodes].sort().map(
+      /** The concurrent receipt changes only the root's truthful quantity. */
+      (nodeId) => [nodeId, parseQuantity(mode === "peer" && nodeId === "subtree-root" ? "-2" : "-1", "piece")],
+    ));
+    expect(storage.readSegmentedStockHead().worldRevision).toBe(initial.worldRevision + (mode === "peer" ? 2 : 1));
+    expect(positions.positionsByItem("item-a").map((row) => [row.key.placementNodeId, row.measurements.primary.quantity]))
+      .toEqual([["unrelated", parseQuantity("3", "piece")]]);
+    expect(world).not.toHaveBeenCalled();
+  } finally {
+    native.mockRestore();
+    world.mockRestore();
+  }
 });

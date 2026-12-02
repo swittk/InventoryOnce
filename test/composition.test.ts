@@ -1184,9 +1184,17 @@ describe("indexed composition preview and opening", () => {
     expect(clock.nowEpochMs).not.toHaveBeenCalled();
     expect(world).not.toHaveBeenCalled();
     head.mockRestore();
+    lot.mockRestore();
     expect(storage.readSegmentedStockHead()).toEqual({
       ...beforeOpening, worldRevision: beforeOpening.worldRevision + 1, recordSequence: beforeOpening.recordSequence + 1,
     });
+    // Inspect the published legs after the frozen retry has completed, keeping the no-world guard active.
+    expect(await inventory.read.positions({ itemId: fixture.oldPackItem.itemId })).toEqual([]);
+    expect((await inventory.read.positions({ itemId: "active-a" })).map(({ key, measurements }) => [key, measurements.primary.quantity]))
+      .toEqual([[{ itemId: "active-a", itemRevisionId: "active-a-v1", placementNodeId: "room", lotId: "PACK-LOT" }, parseQuantity("21", "tablet")]]);
+    expect((await inventory.read.positions({ itemId: "placebo-a" })).map(({ key, measurements }) => [key, measurements.primary.quantity]))
+      .toEqual([[{ itemId: "placebo-a", itemRevisionId: "placebo-a-v1", placementNodeId: "room", lotId: "PACK-LOT" }, parseQuantity("7", "tablet")]]);
+    expect(world).not.toHaveBeenCalled();
   });
 
   /** A supported catalogue-first publisher must replan a real root conflict without changing the opening intent. */

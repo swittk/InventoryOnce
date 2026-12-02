@@ -174,8 +174,16 @@ describe("indexed physical count lifecycle", () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
     await inventory.stock.receive({ operationId: "ordinary-receive", occurredAtEpochMs: time0, to: loosePosition("store"), amount: stockAmount("10", "piece") });
-    /** Application facts are not kernel absolute-count replay evidence. */
-    const metadata = { inventoryOnceAbsoluteCount: "external" };
+    await inventory.stock.receive({ operationId: "other-count-receive", occurredAtEpochMs: time0,
+      to: loosePosition("other-store"), amount: stockAmount("4", "piece") });
+    const other = await inventory.counts.replaceAbsolute({
+      operationId: "other-absolute-count", countId: "other-absolute-count", occurredAtEpochMs: time0 + 1,
+      selector: { itemId: "item-a", placementNodeIds: ["other-store"] }, observedMeasurements: observed("4"),
+    });
+    /** Even well-formed replay evidence belongs to its real absolute-count start, not this ordinary declaration. */
+    const metadata = other.count.metadata;
+    expect(metadata?.inventoryOnceAbsoluteCount).toBeDefined();
+    if (metadata === undefined) throw new Error("Expected retained absolute-count replay evidence.");
     await inventory.counts.start({
       operationId: "ordinary-start", countId: "ordinary-count", startedAtEpochMs: time0 + 1,
       selector: { itemId: "item-a", placementNodeIds: ["store"] }, metadata,
@@ -191,6 +199,8 @@ describe("indexed physical count lifecycle", () => {
     expect(result.event?.stockEffects).toHaveLength(1);
     expect(result.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("-1", "piece"));
     expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["store"] }))[0]?.measurements).toEqual(observed("9"));
+    expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["other-store"] }))[0]?.measurements).toEqual(observed("4"));
+    expect(result.event?.stockEffects[0]?.position.placementNodeId).toBe("store");
     expect(world).not.toHaveBeenCalled();
   });
 
@@ -918,6 +928,74 @@ describe("indexed physical count lifecycle", () => {
     expect(shorterChainChecks).toBeGreaterThan(0);
     expect(routeChecks[1]).toBeLessThanOrEqual(shorterChainChecks * 2);
   });
+  it("activates a wide count receipt once as deeper descendants become relevant", async () => {
+    /** Observe real selector work while doubling the public subtree depth and receipt width together. */
+    const matchingCalls: number[] = [];
+    for (const depth of [32, 64]) {
+      const storage = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(storage);
+      const lines = Array.from({ length: depth },
+        /** One immutable public receipt spans every eventual descendant. */
+        (_, index) => ({
+          to: loosePosition("deep-" + index, { serialId: "DEEP-" + index }), amount: stockAmount("1", "piece"),
+        }));
+      const receipt = await inventory.stock.receiveMany({ operationId: "wide-deep-receipt", occurredAtEpochMs: time0, lines });
+      for (let index = 0; index < depth; index += 1) {
+        await inventory.placement.move({
+          operationId: "deep-parent-" + index, occurredAtEpochMs: time0,
+          nodeId: "deep-" + index, into: index === 0 ? "root" : "deep-" + (index - 1),
+        });
+      }
+      const selector = { itemId: "item-a", withinPlacementNodeIds: ["root"] };
+      const beforeRows = await inventory.read.positions(selector);
+      expect(beforeRows).toHaveLength(depth);
+      await inventory.counts.start({ operationId: "deep-start", countId: "deep-count", startedAtEpochMs: time1, selector });
+      await inventory.counts.observe({
+        operationId: "deep-observe", countId: "deep-count", observedAtEpochMs: time1,
+        observations: beforeRows.map(
+          /** Preserve every exact observed serial and its complete measurement vector. */
+          ({ key, measurements }) => ({ position: key, measurements })),
+      });
+      /** Repeated posting hits remain legitimate; only the event's role-dependent scans must be deduplicated. */
+      let receiptReturns = 0;
+      const read = storage.queryInventoryEventsByResourceKeys.bind(storage);
+      const resourceRead = vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(async (input) => {
+        const page = await read(input);
+        for (const event of page.events) if (event.eventId === receipt.event.eventId) receiptReturns += 1;
+        return page;
+      });
+      const broad = vi.spyOn(storage, "queryInventoryEvents");
+      const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Deep subtree count requested the whole world."));
+      const matches = vi.spyOn(selectors, "inventoryStockPositionMatchesNormalizedSelector");
+      try {
+        const command = { operationId: "deep-reconcile", countId: "deep-count", completedAtEpochMs: time2 };
+        const completed = await inventory.counts.reconcile(command);
+        matchingCalls.push(matches.mock.calls.length);
+        expect(completed.count.status).toBe(InventoryCountStatus.Completed);
+        expect(completed.event).toBeUndefined();
+        expect(receiptReturns).toBeGreaterThan(1);
+        expect(await inventory.read.positions(selector)).toEqual(beforeRows);
+        const head = storage.readSegmentedStockHead();
+        const reads = resourceRead.mock.calls.length;
+        expect(await createTestInventory(storage).counts.reconcile(command)).toEqual({ ...completed, replayed: true });
+        expect(storage.readSegmentedStockHead()).toEqual(head);
+        expect(resourceRead.mock.calls).toHaveLength(reads);
+        expect(broad).not.toHaveBeenCalled();
+        expect(world).not.toHaveBeenCalled();
+      } finally {
+        matches.mockRestore();
+        resourceRead.mockRestore();
+        broad.mockRestore();
+        world.mockRestore();
+      }
+    }
+    const smaller = matchingCalls[0];
+    const larger = matchingCalls[1];
+    if (smaller === undefined || larger === undefined) throw new Error("Missing subtree work observations.");
+    expect(smaller).toBeGreaterThan(0);
+    expect(larger).toBeLessThanOrEqual(smaller * 2 + 16);
+  });
+
   it("reads a wide transfer funding frontier with bounded returned stock payload", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);

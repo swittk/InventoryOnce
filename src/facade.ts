@@ -8224,15 +8224,19 @@ async function commitInventoryPlacementTopologyChange(
   const storage = internals.storage;
   if (input.node === undefined && destinationMetadata === undefined &&
       inventoryStorageSupportsSegmentedPlacement(storage) && inventoryStorageSupportsKeyedCatalog(storage)) {
+    /** A matching winner may publish during any conflict, including the final bounded attempt. */
+    const readPlacementReplay = async (): Promise<InventoryOnceEventResult | undefined> => {
+      const retained = await storage.readOperation(input.operationId);
+      if (retained === undefined) return undefined;
+      if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
+      const receipt = await resumeInventoryDurableOperation(storage, input.operationId);
+      const completed = await storage.readOperation(input.operationId);
+      return createInventoryOnceEventResult({ receipt, ...(completed?.event === undefined ? {} : { event: completed.event }), replayed: true });
+    };
     let attempt = 0;
     for (; attempt < 8; attempt += 1) {
-      const retained = await storage.readOperation(input.operationId);
-      if (retained !== undefined) {
-        if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
-        const receipt = await resumeInventoryDurableOperation(storage, input.operationId);
-        const completed = await storage.readOperation(input.operationId);
-        return createInventoryOnceEventResult({ receipt, ...(completed?.event === undefined ? {} : { event: completed.event }), replayed: true });
-      }
+      const replay = await readPlacementReplay();
+      if (replay !== undefined) return replay;
       const head = await storage.readSegmentedStockHead();
       try {
         const committed = await storage.commitSegmentedPlacementChange({
@@ -8255,7 +8259,11 @@ async function commitInventoryPlacementTopologyChange(
         throw error;
       }
     }
-    if (attempt === 8) throw new Error(`Inventory operation '${input.operationId}' could not freeze a current placement revision.`);
+    if (attempt === 8) {
+      const replay = await readPlacementReplay();
+      if (replay !== undefined) return replay;
+      throw new Error(`Inventory operation '${input.operationId}' could not freeze a current placement revision.`);
+    }
   }
   /** Authored embodiment metadata needs only its exact active item definition. */
   const catalogKeys: InventoryCatalogKey[] = [];
@@ -8715,14 +8723,26 @@ async function findInventoryPlacementSubtreeContents(
   const positions: InventoryStockPosition[] = [];
   /** Preserve exact identity deduplication before sorting the selected rows. */
   const seenPositionIds = new Set<string>();
-  for (const includedNodeId of await subtreeNodeIds()) {
-    for (const position of await positionsByPlacement(includedNodeId)) {
-      const positionId = inventoryStockPositionIdentity(position.key);
-      if (seenPositionIds.has(positionId)) continue;
-      seenPositionIds.add(positionId);
-      // Deficits and zero rows are bookkeeping truth, not physical subtree contents.
-      if (position.measurements.primary.quantity.amountMinor <= 0) continue;
-      positions.push(position);
+  /** Keep adapter requests bounded while independent direct postings are in flight. */
+  const readBatchSize = 8;
+  /** The placement owner determines the complete selected subtree at this publication fence. */
+  const includedNodeIds = await subtreeNodeIds();
+  for (let offset = 0; offset < includedNodeIds.length; offset += readBatchSize) {
+    // Settle the whole bounded batch before reporting failure so an immediate retry cannot overlap it.
+    const nodeRows = await Promise.allSettled(includedNodeIds.slice(offset, offset + readBatchSize).map(
+      /** Async wrapping also reports a synchronous adapter read failure through this batch. */
+      async (includedNodeId) => positionsByPlacement(includedNodeId),
+    ));
+    for (const result of nodeRows) {
+      if (result.status === "rejected") throw result.reason;
+      for (const position of result.value) {
+        const positionId = inventoryStockPositionIdentity(position.key);
+        if (seenPositionIds.has(positionId)) continue;
+        seenPositionIds.add(positionId);
+        // Deficits and zero rows are bookkeeping truth, not physical subtree contents.
+        if (position.measurements.primary.quantity.amountMinor <= 0) continue;
+        positions.push(position);
+      }
     }
   }
   if (positions.length === 0) {

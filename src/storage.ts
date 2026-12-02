@@ -1745,6 +1745,13 @@ export class InMemoryInventoryDurableStorage
       );
     }
     validateInventoryDurableMigrationPlanAgainstBase(this.world, input.plan);
+    // Existing-manifest replay returned above; a new migration cannot adopt another operation's receipt.
+    // Eventless publications are retained outside the world projection and own the same operation namespace.
+    for (const operationId of input.operationIds) {
+      if (this.operations.has(operationId) || this.eventJournal.eventByOperation(operationId) !== undefined) {
+        throw new Error(`Inventory migration operation '${operationId}' is already retained.`);
+      }
+    }
     const manifest: InventoryMigrationManifest = {
       migrationId: input.migrationId,
       planDigest: input.planDigest,

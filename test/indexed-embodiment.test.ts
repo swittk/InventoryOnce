@@ -18,6 +18,77 @@ import { createInMemoryInventoryDurableStorage, type InMemoryInventoryDurableSto
 import { canonicalForwardingStorage, clockAt, createTabletCatalog, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 describe("indexed embodied resource lifecycle", () => {
+  it.each([false, true].flatMap(
+    /** Compare a still-live replacement with one legitimately depleted after the original definition. */
+    (canonical) => [{ canonical, depleted: false }, { canonical, depleted: true }],
+  ))("preserves live-resource admission for replacement embodiments (canonical=$canonical, depleted=$depleted)", async ({ canonical, depleted }) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+    const inventory = createTestInventory(storage);
+    await inventory.stock.receiveMany({
+      operationId: "original-carrier-receipt", occurredAtEpochMs: time0,
+      lines: [
+        { to: loosePosition("store", { serialId: "ORIGINAL" }), amount: stockAmount("1", "piece") },
+        { to: loosePosition("replacement-store", { serialId: "REPLACEMENT" }), amount: stockAmount("1", "piece") },
+      ],
+    });
+    const defined = await inventory.placement.define({
+      operationId: "original-carrier-definition", occurredAtEpochMs: time0 + 1, nodeId: "CARRIER",
+      placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "ORIGINAL" } },
+    });
+    if (depleted) {
+      await inventory.stock.issue({
+        operationId: "deplete-unbound-replacement", occurredAtEpochMs: time1,
+        from: loosePosition("replacement-store", { serialId: "REPLACEMENT" }), amount: stockAmount("1", "piece"),
+      });
+    }
+    const before = backing.readSegmentedStockHead();
+    const beforeNode = await inventory.read.placementNode("CARRIER");
+    const beforeRows = await inventory.read.positions({ itemId: "item-a" });
+    const correction = {
+      operationId: "replace-carrier-serial", occurredAtEpochMs: time2, nodeId: "CARRIER",
+      placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "REPLACEMENT" } },
+      reason: "The physical carrier serial was recorded incorrectly.",
+    };
+    if (depleted) {
+      await expect(inventory.placement.correct(correction)).rejects.toThrow("cannot be embodied without one live serialized resource");
+      expect(backing.readSegmentedStockHead()).toEqual(before);
+      expect(await backing.readOperation(correction.operationId)).toBeUndefined();
+      expect(await inventory.read.placementNode("CARRIER")).toEqual(beforeNode);
+      expect(await inventory.read.positions({ itemId: "item-a" })).toEqual(beforeRows);
+      expect(await backing.readSegmentedEmbodimentNodeId({ itemId: "item-a", serialId: "ORIGINAL" })).toBe("CARRIER");
+      expect(await backing.readSegmentedEmbodimentNodeId({ itemId: "item-a", serialId: "REPLACEMENT" })).toBeUndefined();
+      return;
+    }
+
+    // A replacement already live at the original definition and current cuts can take over its node.
+    const replaced = await inventory.placement.correct(correction);
+    expect(replaced.replayed).toBe(false);
+    expect(await inventory.read.placementNode("CARRIER")).toMatchObject({
+      rootEventId: defined.event.eventId, assertedByEventId: replaced.event.eventId,
+      definition: { embodiedBy: { itemId: "item-a", serialId: "REPLACEMENT" } },
+    });
+    expect((await inventory.read.placementNode("CARRIER"))?.retiredByEventId).toBeUndefined();
+    expect(await inventory.read.placementAncestry("CARRIER")).toEqual(["CARRIER", "replacement-store"]);
+    expect(await backing.readSegmentedEmbodimentNodeId({ itemId: "item-a", serialId: "ORIGINAL" })).toBeUndefined();
+    expect(await backing.readSegmentedEmbodimentNodeId({ itemId: "item-a", serialId: "REPLACEMENT" })).toBe("CARRIER");
+    const accepted = backing.readSegmentedStockHead();
+    expect(await inventory.placement.correct(correction)).toEqual({ ...replaced, replayed: true });
+    expect(backing.readSegmentedStockHead()).toEqual(accepted);
+
+    // Depleting that same established serial still retires its empty node and retains its historical binding.
+    const retired = await inventory.stock.issue({
+      operationId: "retire-replacement-carrier", occurredAtEpochMs: time3,
+      from: loosePosition("replacement-store", { serialId: "REPLACEMENT" }), amount: stockAmount("1", "piece"),
+    });
+    expect((await inventory.read.placementNode("CARRIER"))?.retiredByEventId).toBe(retired.event.eventId);
+    expect(await inventory.read.placementAncestry("CARRIER")).toEqual(["CARRIER"]);
+    expect(await backing.readSegmentedEmbodimentNodeId({ itemId: "item-a", serialId: "REPLACEMENT" })).toBe("CARRIER");
+    expect(await inventory.read.positions({ itemId: "item-a", serialIds: ["REPLACEMENT"] })).toEqual([]);
+    expect((await inventory.read.positions({ itemId: "item-a", serialIds: ["ORIGINAL"] }))[0]?.measurements.primary.quantity)
+      .toEqual(parseQuantity("1", "piece"));
+  });
+
   it("declares, moves and retires empty carriers without losing their retained metadata or reserved binding", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
@@ -483,6 +554,14 @@ describe("native metadata and lifecycle publication", () => {
       expect(moved.replayed).toBe(false);
       expect(await inventory.read.placementAncestry("A")).toEqual(["A", "B", "store"]);
       expect(await inventory.read.placementAncestry("B")).toEqual(["B", "store"]);
+      expect(await inventory.read.positions({ itemId: "item-a", serialIds: ["A"] })).toEqual([{
+        key: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "B", serialId: "A" },
+        measurements: { primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") }, independent: [] },
+      }]);
+      expect(await inventory.read.positions({ itemId: "item-a", serialIds: ["B"] })).toEqual([{
+        key: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "store", serialId: "B" },
+        measurements: { primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") }, independent: [] },
+      }]);
       expect(trap).not.toHaveBeenCalled();
     } finally { trap.mockRestore(); }
     const world = await storage.readWorld();

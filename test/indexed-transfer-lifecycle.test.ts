@@ -281,6 +281,13 @@ describe("indexed first-class transfer lifecycle", () => {
       } finally {
         definitions.mockRestore(); buckets.mockRestore(); world.mockRestore();
       }
+      /** Repair must publish both package partitions, beyond returning a completed transfer receipt. */
+      const repairedRows = storage.readPositionSegment().positionsByItemRevision("item-a-v2");
+      expect(repairedRows).toHaveLength(2);
+      expect(repairedRows.map(({ key, measurements }) => [key, measurements.primary.quantity])).toEqual(expect.arrayContaining([
+        [{ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "revision-source", packagingRevisionId: "item-a-box-24-v1" }, parseQuantity("24", "piece")],
+        [{ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "revision-source", packagingRevisionId: "item-a-box-24-v1", transferId: command.transferId }, parseQuantity("24", "piece")],
+      ]));
     });
 
   it.each([false, true].flatMap(

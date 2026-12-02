@@ -395,20 +395,20 @@ describe("remaining public implementation surfaces", () => {
     expect(missingStock[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
     /** Exact source identity stays independent of the builders whose reversible effects are under test. */
     const sourceKey = { ...source, itemRevisionId: "item-a-v2" };
-    /** Check both sides of each reversible step so missing paired effects cannot cancel in the final balance. */
+    /** Check exact units and decimal scales on both sides so paired effects cannot cancel in the final balance. */
     const intermediatePositions = [
-      [2, [[sourceKey, 24], [{ ...sourceKey, packagingRevisionId: "item-a-box-24-v1" }, 24]]],
-      [3, [[sourceKey, 48]]],
-      [4, [[sourceKey, 47], [{ ...sourceKey, serialId: "one" }, 1]]],
-      [5, [[sourceKey, 48]]],
-      [6, [[sourceKey, 47], [{ ...sourceKey, ownerId: "owner" }, 1]]],
-      [7, [[sourceKey, 48]]],
+      [2, [[sourceKey, parseQuantity("24", "piece")], [{ ...sourceKey, packagingRevisionId: "item-a-box-24-v1" }, parseQuantity("24", "piece")]]],
+      [3, [[sourceKey, parseQuantity("48", "piece")]]],
+      [4, [[sourceKey, parseQuantity("47", "piece")], [{ ...sourceKey, serialId: "one" }, parseQuantity("1", "piece")]]],
+      [5, [[sourceKey, parseQuantity("48", "piece")]]],
+      [6, [[sourceKey, parseQuantity("47", "piece")], [{ ...sourceKey, ownerId: "owner" }, parseQuantity("1", "piece")]]],
+      [7, [[sourceKey, parseQuantity("48", "piece")]]],
     ] as const;
     for (const [length, expected] of intermediatePositions) {
       const intermediate = projectInventoryEvents({ catalog, deficitPolicy: InventoryDeficitPolicy.Reject, events: committed.slice(0, length) });
       const positions = Object.values(intermediate.positions).filter((position) => position.measurements.primary.quantity.amountMinor !== 0);
       expect(positions).toHaveLength(expected.length);
-      expect(positions.map((position) => [position.key, position.measurements.primary.quantity.amountMinor]))
+      expect(positions.map((position) => [position.key, position.measurements.primary.quantity]))
         .toEqual(expect.arrayContaining([...expected]));
     }
     const projection = projectInventoryEvents({ catalog, deficitPolicy: InventoryDeficitPolicy.Reject, events: committed });
@@ -467,7 +467,9 @@ describe("remaining public implementation surfaces", () => {
     expect(inventoryPositionIsExpiredAt(projection, laterPosition, time1 - 1)).toBe(false);
     expect(inventoryPositionIsExpiredAt(projection, laterPosition, time1)).toBe(true);
     expect(inventoryPositionIsExpiredAt(projection, earlierPosition, time0 + 1)).toBe(true);
-    expect(Object.values(projection.positions).map((position) => position.measurements.primary.quantity.amountMinor).sort()).toEqual([1, 1]);
+    /** Both retained receipt rows contain one whole piece, including unit and decimal scale. */
+    expect(Object.values(projection.positions).map((position) => position.measurements.primary.quantity))
+      .toEqual([parseQuantity("1", "piece"), parseQuantity("1", "piece")]);
     expect(projection).toEqual(before);
   });
 

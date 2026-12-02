@@ -5,7 +5,7 @@ import {
   measuredStockAmount, packageAmount, parseQuantity, publishInventoryCatalogExtension, stockAmount, unitCode,
   type InventoryOnceCorrectInput,
 } from "../src/index.js";
-import { InMemoryInventoryDurableStorage, InventoryDurableOperationState } from "../src/storage-api.js";
+import { InMemoryInventoryDurableStorage, InventoryDurableOperationState, InventoryWorldRevisionConflictError } from "../src/storage-api.js";
 import { canonicalForwardingStorage, clockAt, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 /** A conforming adapter that deliberately requests the canonical publication owner. */
@@ -14,6 +14,31 @@ class CanonicalPublicationStorage extends InMemoryInventoryDurableStorage {
   override async commitSegmentedStockEvent(): Promise<undefined> { return undefined; }
   /** Decline indexed count publication without writing any state. */
   override async commitSegmentedCountOperation(): Promise<undefined> { return undefined; }
+}
+
+/** Observe the accepted publisher, not merely an optional native method invocation. */
+function observeStockPublicationRoute(storage: InMemoryInventoryDurableStorage, canonical: boolean) {
+  /** Native results identify whether the stock event actually committed there. */
+  const native = vi.spyOn(storage, "commitSegmentedStockEvent");
+  /** Canonical acceptance uses the base Begin rather than the native segmented Begin. */
+  const begun = vi.spyOn(storage, "begin");
+  /** Both native retained plans and canonical plans finish through this durable stage. */
+  const completed = vi.spyOn(storage, "complete");
+  /** Check only the command under test; fixture setup may use the same adapter. */
+  return async (operationId: string): Promise<void> => {
+    if (canonical) {
+      const index = completed.mock.calls.findIndex(([id]) => id === operationId);
+      const result = completed.mock.results[index];
+      if (result?.type !== "return") throw new Error("Canonical stock publication did not complete.");
+      expect(await result.value).toMatchObject({ operationId });
+    } else {
+      const index = native.mock.calls.findIndex(([input]) => input.operationId === operationId);
+      const result = native.mock.results[index];
+      if (result?.type !== "return") throw new Error("Native stock publication did not return.");
+      expect(await result.value).toMatchObject({ event: { operationId }, replayed: false });
+      expect(begun.mock.calls.some(([input]) => input.operationId === operationId)).toBe(false);
+    }
+  };
 }
 
 /** Exact piece observation used by both publication routes. */
@@ -81,7 +106,9 @@ describe("indexed clinical publication parity", () => {
     const inventory = createTestInventory(storage);
     const command = { operationId: "normalized-receive", occurredAtEpochMs: time0,
       to: loosePosition("store"), amount: stockAmount("2", "piece") };
+    const assertPublication = observeStockPublicationRoute(storage, canonical);
     const first = await inventory.stock.receive(command);
+    await assertPublication(command.operationId);
     const head = storage.readSegmentedStockHead();
     expect(await inventory.stock.receive({ ...command, amount: stockAmount("+02", "piece") })).toEqual({ ...first, replayed: true });
     await expect(inventory.stock.receive({ ...command, amount: stockAmount("3", "piece") })).rejects.toThrow("changed intent");
@@ -97,7 +124,9 @@ describe("indexed clinical publication parity", () => {
     const from = (await inventory.read.positions({ itemId: "item-a" }))[0]?.key;
     if (from === undefined) throw new Error("Detached stock was not published.");
     const command = { operationId: "normalized-place", occurredAtEpochMs: time2, from, amount, into: " store-b " };
+    const assertPublication = observeStockPublicationRoute(storage, canonical);
     const first = await inventory.stock.place(command);
+    await assertPublication(command.operationId);
     const head = storage.readSegmentedStockHead();
     expect(await inventory.stock.place({ ...command, into: "store-b" })).toEqual({ ...first, replayed: true });
     await expect(inventory.stock.place({ ...command, into: "store-c" })).rejects.toThrow("changed intent");
@@ -112,7 +141,9 @@ describe("indexed clinical publication parity", () => {
     await inventory.stock.receive({ operationId: "individualize-seed", occurredAtEpochMs: time0, to: loosePosition("store"), amount });
     const command = { operationId: "normalized-individualize", occurredAtEpochMs: time1, from: loosePosition("store"), amount,
       serialId: "SERIAL", asPlacementNode: {} };
+    const assertPublication = observeStockPublicationRoute(storage, canonical);
     const first = await inventory.stock.individualize(command);
+    await assertPublication(command.operationId);
     expect(await inventory.read.placementNode("SERIAL")).toMatchObject({
       definition: { nodeId: "SERIAL", embodiedBy: { itemId: "item-a", serialId: "SERIAL" } },
     });
@@ -173,6 +204,81 @@ function transferMeasuredAmount(primaryValue: string, weightValue: string) {
 }
 
 describe("public retry and read capability parity", () => {
+
+  it.each(["matching", "changed", "absent"] as const)("resolves the terminal native placement conflict from retained intent (%s)", async (outcome) => {
+    const storage = new InMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    await inventory.placement.move({
+      operationId: "terminal-moving-node", occurredAtEpochMs: time0, nodeId: "moving", into: "origin",
+    });
+    await inventory.placement.move({
+      operationId: "terminal-destination-node", occurredAtEpochMs: time0, nodeId: "other", into: "destination",
+    });
+    const command = {
+      /** Every attempted publication must retain this exact requested move. */
+      operationId: "terminal-placement", occurredAtEpochMs: time1, nodeId: "moving", into: "destination",
+    };
+    /** Preserve the real native publisher for accepted concurrent operations. */
+    const commitPlacement = storage.commitSegmentedPlacementChange.bind(storage);
+    /** A competing facade publishes through the same accepted adapter contract. */
+    const peer = createTestInventory(storage);
+    /** Do not inject a second conflict into the peer's own publication. */
+    let publishingPeer = false;
+    /** Count real competing publications observed by the bounded retry owner. */
+    let conflicts = 0;
+    /** Retain the final peer fence to detect any extra publication by the losing caller. */
+    let peerHead = storage.readSegmentedStockHead();
+    const native = vi.spyOn(storage, "commitSegmentedPlacementChange").mockImplementation(async (input) => {
+      if (publishingPeer || input.operationId !== command.operationId) return commitPlacement(input);
+      const before = storage.readSegmentedStockHead();
+      conflicts += 1;
+      publishingPeer = true;
+      try {
+        if (conflicts === 8 && outcome !== "absent") {
+          await peer.placement.move({
+            ...command,
+            ...(outcome === "changed" ? { reason: "Different retained peer intent." } : {}),
+          });
+        } else {
+          await peer.placement.move({
+            operationId: "terminal-peer-" + conflicts, occurredAtEpochMs: time1,
+            nodeId: "peer", into: "peer-room-" + conflicts,
+          });
+        }
+      } finally {
+        publishingPeer = false;
+      }
+      peerHead = storage.readSegmentedStockHead();
+      // The adapter reports the actual competing publication, including the final matching winner.
+      throw new InventoryWorldRevisionConflictError(before.worldRevision, peerHead.worldRevision);
+    });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Native placement retry requested the world."));
+    try {
+      if (outcome === "matching") {
+        const replay = await inventory.placement.move(command);
+        const retained = await storage.readOperation(command.operationId);
+        expect(retained?.state).toBe(InventoryDurableOperationState.Completed);
+        expect(replay.replayed).toBe(true);
+        expect(replay.receipt).toEqual(retained?.receipt);
+        expect(replay.event).toEqual(retained?.event);
+      } else {
+        await expect(inventory.placement.move(command)).rejects.toThrow(
+          outcome === "changed" ? "changed intent" : "could not freeze a current placement revision",
+        );
+        expect((await storage.readOperation(command.operationId))?.state).toBe(
+          outcome === "changed" ? InventoryDurableOperationState.Completed : undefined,
+        );
+      }
+      expect(conflicts).toBe(8);
+      expect(storage.readSegmentedStockHead()).toEqual(peerHead);
+      expect(storage.readPlacementSegment().parentNodeId("moving")).toBe(outcome === "absent" ? "origin" : "destination");
+      expect(world).not.toHaveBeenCalled();
+    } finally {
+      native.mockRestore();
+      world.mockRestore();
+    }
+  });
+
   it.each([
     [false, false], [false, true], [true, false], [true, true],
   ] as const)("replays inferred receipt packaging (canonical=%s, explicit first=%s)", async (canonical, explicitFirst) => {
@@ -404,10 +510,24 @@ describe("public retry and read capability parity", () => {
       /** Exact committed-event lookup. */
       readSegmentedEvent: storage.readSegmentedEvent.bind(storage),
     };
+    const expectedScoped = await createTestInventory(canonicalForwardingStorage(storage)).read.scoped({
+      selector, atEpochMs: time2,
+    });
+    /** Exact revision selection avoids revision discovery through the omitted position reader. */
+    const exactSelector = { ...selector, itemRevisionIds: ["item-a-v2"] };
+    const expectedExact = await createTestInventory(canonicalForwardingStorage(storage)).read.scoped({
+      selector: exactSelector, atEpochMs: time2,
+    });
     const world = vi.spyOn(storage, "readWorld");
     expect(await createTestInventory(partial).read.availability(selector, time2)).toEqual(expected);
     expect(world).toHaveBeenCalledTimes(1);
     world.mockClear();
+    expect(await createTestInventory(partial).read.scoped({ selector, atEpochMs: time2 })).toEqual(expectedScoped);
+    expect(world).toHaveBeenCalledTimes(1);
+    world.mockClear();
+    world.mockRejectedValue(new Error("Explicit-revision scoped availability read the whole world."));
+    expect(await createTestInventory(partial).read.scoped({ selector: exactSelector, atEpochMs: time2 })).toEqual(expectedExact);
+    expect(world).not.toHaveBeenCalled();
     world.mockRejectedValue(new Error("Complete native availability read the whole world."));
     const positions = vi.spyOn(storage, "readPositionSegment");
     const complete = {

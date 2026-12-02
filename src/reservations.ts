@@ -548,20 +548,14 @@ function reservationCompetitionBookFromSeeds(input: InventoryReservationCompetit
     (position) => position.transferId !== undefined || position.placementNodeId === undefined ? [] : [JSON.stringify([position.itemRevisionId, position.placementNodeId])],
   ));
   /** Join the residual-matched owners of one actual capacity or negative backing pool. */
-  function connectResource(query: InventoryReservationPositionQuery, seed: boolean): void {
+  function connectResource(
+    query: InventoryReservationPositionQuery,
+    seed: boolean,
+    /** Positive capacity uses the solver's legal increment; debt bridges have no draw increment. */
+    indivisibleIncrement?: Quantity,
+  ): void {
     let connected: ReservationCompetitionComponent | undefined;
     const identity = inventoryStockPositionIdentity(query.position);
-    /** Positive edges use the solver's legal whole-stock increment; debt pools remain independent of it. */
-    let indivisibleIncrement: Quantity | undefined;
-    const stock = query.deficitPool ? undefined : projection.positions[identity];
-    if (stock !== undefined) {
-      const item = input.catalog.itemRevision(stock.key.itemRevisionId);
-      const axis = input.catalog.measurementAxis(item, item.reservationAxisId);
-      const capacity = inventoryMeasurementAt(stock.measurements, axis.axisId, axis.unit);
-      // Optional missing measurements supply no capacity on the claim axis.
-      if (capacity.amountMinor <= 0n) return;
-      indivisibleIncrement = createIndivisibleReservationIncrement(input.catalog, stock, axis.axisId, capacity, false).indivisibleIncrement;
-    }
     /** A fragment may occur in several alternative postings but contributes one edge here. */
     const seen = new Set<ReservationCompetitionScope>();
     for (const clause of inventoryReservationIndexClauses({ positions: [query], atEpochMs: input.atEpochMs }, qualifiedDimensions)) {
@@ -602,15 +596,21 @@ function reservationCompetitionBookFromSeeds(input: InventoryReservationCompetit
   /** Each negative direct-placement pool contributes its bridge once, independent of its number of deficit rows. */
   const visitedDebtPools = new Set<string>();
   for (const revisionId of revisionIds) {
+    const item = input.catalog.itemRevision(revisionId);
+    const axis = input.catalog.measurementAxis(item, item.reservationAxisId);
     for (const identity of projection.positionIdsByItemRevisionId[revisionId] ?? []) {
       const position = projection.positions[identity];
       if (position === undefined || position.key.transferId !== undefined || position.key.placementNodeId === undefined) continue;
-      const quantity = position.measurements.primary.quantity.amountMinor;
-      if (quantity === 0) continue;
+      // Capacity and debt use the same selected-axis sign as the feasibility solver.
+      // Missing or zero measurements cannot consume the pool's later genuine debt bridge.
+      const capacity = inventoryMeasurementAt(position.measurements, axis.axisId, axis.unit);
+      if (capacity.amountMinor === 0) continue;
       const ancestry = !needsAncestry ? [] : typeof projection.placement === "function"
         ? projection.placement(position.key.placementNodeId) : inventoryPlacementAncestry(projection.placement, position.key.placementNodeId);
-      if (quantity > 0) connectResource({ position: position.key, ancestry }, positionSeeds.has(identity));
-      else {
+      if (capacity.amountMinor > 0) {
+        const increment = createIndivisibleReservationIncrement(input.catalog, position, axis.axisId, capacity, false).indivisibleIncrement;
+        connectResource({ position: position.key, ancestry }, positionSeeds.has(identity), increment);
+      } else {
         const pool = JSON.stringify([revisionId, position.key.placementNodeId]);
         if (visitedDebtPools.has(pool)) continue;
         visitedDebtPools.add(pool);

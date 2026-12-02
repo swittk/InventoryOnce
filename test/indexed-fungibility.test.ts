@@ -68,6 +68,8 @@ describe("scoped fungibility dependency capture", () => {
       { placementNodeId: "A", atEpochMs: time1, reservationAtEpochMs: time1, shortfall: "1" },
       { placementNodeId: "A", atEpochMs: time1, reservationAtEpochMs: time2, shortfall: "0" },
       { placementNodeId: "B", atEpochMs: time1, reservationAtEpochMs: time2, shortfall: "1" },
+      // The last B binding must disappear at its release cut without changing the physical cut.
+      { placementNodeId: "B", atEpochMs: time1, reservationAtEpochMs: time3, shortfall: "0" },
       { placementNodeId: "B", atEpochMs: time1, reservationAtEpochMs: time1, shortfall: "0" },
       { placementNodeId: "A", atEpochMs: time2, reservationAtEpochMs: time1, shortfall: "1" },
       { placementNodeId: "A", atEpochMs: time3, reservationAtEpochMs: time3, shortfall: "0" },

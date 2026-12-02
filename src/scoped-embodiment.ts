@@ -384,7 +384,13 @@ export function reconcileInventoryPlacementEmbodiments(
   }
   for (const [nodeId, projected] of retiringNodes) {
     const previous = input.previousNode(nodeId);
-    if (previous === undefined || previous.definition.embodiedBy === undefined || previous.retiredByEventId !== undefined) {
+    const previousEmbodiment = previous?.definition.embodiedBy;
+    const currentEmbodiment = projected.definition.embodiedBy;
+    // Depletion can retire only the same resource that already embodied this node before the event.
+    if (previousEmbodiment === undefined || previous?.retiredByEventId !== undefined ||
+        currentEmbodiment === undefined ||
+        inventorySerialIdentity(previousEmbodiment.itemId, previousEmbodiment.serialId) !==
+          inventorySerialIdentity(currentEmbodiment.itemId, currentEmbodiment.serialId)) {
       throw new Error("Placement node '" + nodeId + "' cannot be embodied without one live serialized resource.");
     }
     if (input.placement.hasDirectContents(nodeId)) {

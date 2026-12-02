@@ -596,6 +596,19 @@ describe("indexed ordinary reservation lifecycle", () => {
     expect(reserved.reservation.status).toBe(InventoryReservationStatus.Active);
     expect(world).toHaveBeenCalled();
     expect(publication).not.toHaveBeenCalled();
+    world.mockClear();
+    world.mockRejectedValue(new Error("Complete native reservation adapter requested the whole world."));
+    /** A fresh public claim must use the completed capability group and its real native publisher. */
+    const nativeInventory = createInventoryOnce({ storage: completeAdapter, clock: { nowEpochMs: () => time2 },
+      deficitPolicy: InventoryDeficitPolicy.Record });
+    const nativeReserved = await nativeInventory.reservations.reserve({
+      operationId: "reserve-complete", reservationId: "claim-complete", itemRevisionId: "item-a-v2",
+      selector: { itemId: "item-a", placementNodeIds: ["a"] }, requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+    });
+    expect(nativeReserved.reservation.status).toBe(InventoryReservationStatus.Active);
+    expect(nativeReserved.replayed).toBe(false);
+    expect(publication).toHaveBeenCalledTimes(1);
+    expect(world).not.toHaveBeenCalled();
   });
 
   it.each([false, true])("bounds native reservation contention and checks final replay (concurrent receipt=%s)", async (completeAtLimit) => {

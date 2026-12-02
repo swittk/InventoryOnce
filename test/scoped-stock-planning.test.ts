@@ -7147,3 +7147,80 @@ describe("captured reservation authority after a public clock rollback", /** Com
     } finally { worldRead.mockRestore(); }
   });
 });
+
+it("skips ended reservation postings before choosing a repeated placement scan", /** Compare real published history with active and historical posting controls. */ async () => {
+  const count = 8;
+  const catalog = createTabletCatalog();
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createTestInventory(storage, catalog, clockAt(time1));
+  /** Current claims occupy unrelated lots at P; ended claims retain the requested lots at Q. */
+  const requestedLots = Array.from({ length: count }, (_, index) => "ended-lot-" + index);
+  const currentLots = Array.from({ length: count }, (_, index) => "live-lot-" + index);
+  await inventory.stock.receiveMany({
+    operationId: "cut-choice-stock", occurredAtEpochMs: time0,
+    lines: [
+      ...requestedLots.map((lotId) => ({ to: loosePosition("Q", { lotId }), amount: stockAmount(String(count + 1), "piece") })),
+      ...currentLots.map((lotId) => ({ to: loosePosition("P", { lotId }), amount: stockAmount("1", "piece") })),
+    ],
+  });
+  const endedIds: string[] = [];
+  const currentIds: string[] = [];
+  for (const lotId of requestedLots) for (let index = 0; index <= count; index += 1) {
+    const reservationId = lotId + "-" + index;
+    endedIds.push(reservationId);
+    await inventory.reservations.reserve({
+      operationId: "reserve-" + reservationId, reservationId, itemRevisionId: "item-a-v2",
+      selector: { itemId: "item-a", placementNodeIds: ["Q"], lotIds: [lotId] },
+      requested: parseQuantity("1", "piece"), createdAtEpochMs: time1, expiresAtEpochMs: time2,
+    });
+  }
+  for (const lotId of currentLots) {
+    currentIds.push(lotId);
+    await inventory.reservations.reserve({
+      operationId: "reserve-" + lotId, reservationId: lotId, itemRevisionId: "item-a-v2",
+      selector: { itemId: "item-a", placementNodeIds: ["P"], lotIds: [lotId] },
+      requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+    });
+  }
+  const world = await storage.readWorld();
+  /** Rebuild only from real lifecycle facts, using the same shared interval owner as the adapter. */
+  const index = new InMemoryInventoryReservationIndex(world.reservations, () => []);
+  const positions = requestedLots.map((lotId) => ({
+    position: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "P", lotId }, ancestry: ["P"],
+  }));
+  const query = { positions, atEpochMs: time3 };
+  const entryKey = inventoryReservationIndexClauses(query, () => [])
+    .find((clause) => clause.groups.length > 1)?.groups[0]?.keys[0];
+  if (entryKey === undefined) throw new Error("Expected a real broad placement membership check.");
+  /** Observe interval-local residual work, preserving membership results and instance isolation. */
+  let intervalVisits = 0;
+  const checks = [...index["intervals"].values()].map((interval) => {
+    const has = interval.keys.has.bind(interval.keys);
+    return vi.spyOn(interval.keys, "has").mockImplementation((key) => {
+      if (key === entryKey) intervalVisits += 1;
+      return has(key);
+    });
+  });
+  try {
+    const liveQuery = { positions: currentLots.map((lotId) => ({
+      position: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "P", lotId }, ancestry: ["P"],
+    })), atEpochMs: time3 };
+    expect(index.query(liveQuery).operations.map((operation) => operation.reservationId).sort()).toEqual([...currentIds].sort());
+    expect(intervalVisits).toBe(count);
+    intervalVisits = 0;
+    const historyPositions = positions.map(({ position }) => ({ position: { ...position, placementNodeId: "Q" }, ancestry: ["Q"] }));
+    const history = index.query({ positions: historyPositions, atEpochMs: time2 - 1 });
+    expect(history.operations.map((operation) => operation.reservationId).sort()).toEqual([...endedIds].sort());
+    expect(intervalVisits).toBe(endedIds.length);
+    intervalVisits = 0;
+    expect(index.query({ positions: historyPositions, atEpochMs: time2 }).operations).toEqual([]);
+    expect(intervalVisits).toBe(0);
+    const selected = index.query(query);
+    expect(selected.operations).toEqual([]);
+    expect(selected).toEqual(storage.querySegmentedReservations(query));
+    console.info(JSON.stringify({ requestedLots: count, retainedPerRequestedLot: count + 1, intervalVisits }));
+    expect(intervalVisits).toBe(0);
+  } finally {
+    for (const check of checks) check.mockRestore();
+  }
+});

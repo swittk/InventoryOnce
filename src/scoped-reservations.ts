@@ -10,6 +10,7 @@ import { commitInventoryOperation, resumeInventoryDurableOperation, assertReserv
 import { assertInventoryEpochMilliseconds, commitInventoryEvent, type InventoryEventDraft } from "./events.js";
 import { createInventoryReservationBookDelta } from "./integrity.js";
 import { inventoryStockPositionIdentity, type InventoryStockPositionKey } from "./model.js";
+import { inventoryMeasurementAt } from "./measurements.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import { InventoryDeficitPolicy } from "./projection.js";
 import { inventoryRecordedDeficitPoolSelector } from "./deficits.js";
@@ -471,6 +472,10 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
   while (nextScope < scopes.length || frontier.size > 0) {
     while (nextScope < scopes.length) {
       const scope = scopes[nextScope++]!;
+      // Classify discovered resources using this captured revision's configured reservation axis.
+      const catalog = await input.context.catalogForKeys([{ kind: InventoryCatalogRecordKind.ItemRevision, id: scope.itemRevisionId }]);
+      const item = catalog.itemRevision(scope.itemRevisionId);
+      const axis = catalog.measurementAxis(item, item.reservationAxisId);
       let poolRows = capturedPools.get(scope.poolIdentity);
       if (poolRows === undefined) {
         const pool = await storage.readSegmentedStockPool({ selector: scope.selector, itemRevisionId: scope.itemRevisionId,
@@ -484,8 +489,9 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
           rows.set(identity, row);
           expiry.set(identity, row.effectiveUseByEpochMs);
           if (position.key.placementNodeId !== undefined) paths.set(position.key.placementNodeId, row.ancestry);
-          // Real negative backing couples claims across otherwise disjoint lots or packages.
-          if (position.key.placementNodeId !== undefined && position.key.transferId === undefined && position.measurements.primary.quantity.amountMinor < 0) {
+          // Only real debt on the reservation axis couples claims across disjoint lots or packages.
+          if (position.key.placementNodeId !== undefined && position.key.transferId === undefined &&
+              inventoryMeasurementAt(position.measurements, axis.axisId, axis.unit).amountMinor < 0) {
             addQuery({ position: position.key, ancestry: row.ancestry, deficitPool: true });
           }
           for (const key of inventoryCatalogKeysForStockLines([{ position: position.key, itemRevisionId: position.key.itemRevisionId }])) addCatalogKey(key);
@@ -495,7 +501,7 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
       // A newly reached narrow scope must inspect cached rows even when its backing was read earlier.
       for (const row of poolRows) {
         const position = row.position;
-        if (position.measurements.primary.quantity.amountMinor > 0 && position.key.placementNodeId !== undefined &&
+        if (inventoryMeasurementAt(position.measurements, axis.axisId, axis.unit).amountMinor > 0 && position.key.placementNodeId !== undefined &&
             position.key.transferId === undefined && inventoryScopedStockMatches(position.key, scope.competitionSelector, row.ancestry)) {
           addQuery({ position: position.key, ancestry: row.ancestry });
         }
