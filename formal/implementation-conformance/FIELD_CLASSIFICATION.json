@@ -4,14 +4,14 @@
     "callableFields": 25,
     "callbackArgumentFields": 534,
     "callbackResultFields": 491,
-    "fields": 3297,
-    "inputFields": 2636,
+    "fields": 3299,
+    "inputFields": 2638,
     "nullableFields": 9,
-    "optionalFields": 1260,
+    "optionalFields": 1262,
     "outputFields": 1360,
     "recursiveTypeReferences": 6,
     "truncatedTypes": 0,
-    "types": 577,
+    "types": 578,
     "undefinedFields": 11
   },
   "entries": {
@@ -7190,7 +7190,7 @@
       "optional": true,
       "rationale": "Retained for audit, provenance, or explanation; it may participate in retry identity but does not alter conserved physical resources."
     },
-    "CreateInventoryDetachInput.__@historicalWhereaboutsId@2873": {
+    "CreateInventoryDetachInput.__@historicalWhereaboutsId@2859": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -8939,7 +8939,7 @@
       "optional": true,
       "rationale": "Retained for audit, provenance, or explanation; it may participate in retry identity but does not alter conserved physical resources."
     },
-    "CreateInventoryMarkMissingInput.__@historicalWhereaboutsId@2873": {
+    "CreateInventoryMarkMissingInput.__@historicalWhereaboutsId@2859": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -61576,6 +61576,52 @@
       "optional": false,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
+    "InventoryReservationAllocationMembership.allocationPlacementNodes": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "abstract-semantic",
+      "declaration": "src/reservation-index.ts",
+      "directions": [
+        "input"
+      ],
+      "discoveredType": "Pick<ReadonlySet<string | undefined>, \"has\">",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "InventoryOperation",
+        "PublishedHeadCAS"
+      ],
+      "gaps": [],
+      "optional": true,
+      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
+    },
+    "InventoryReservationAllocationMembership.allocationsByPosition": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "abstract-semantic",
+      "declaration": "src/reservation-index.ts",
+      "directions": [
+        "input"
+      ],
+      "discoveredType": "Pick<ReadonlySet<string>, \"has\">",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "InventoryOperation",
+        "PublishedHeadCAS"
+      ],
+      "gaps": [],
+      "optional": true,
+      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
+    },
     "InventoryReservationBook.operations": {
       "allowsNull": false,
       "allowsUndefined": false,
@@ -79421,11 +79467,11 @@
       "InventoryEventDraft|src/events.ts|18448|04849f27e95c",
       "InventoryIntentFingerprintValue|src/canonical.ts|81|409e33b74f02",
       "InventoryMetadataValue|src/model.ts|1577|5d09d8b2fba1",
-      "InventoryReservationIntervalNode|src/reservation-index.ts|19315|2ebce2d86baf",
+      "InventoryReservationIntervalNode|src/reservation-index.ts|20638|2ebce2d86baf",
       "external:696f4aebb78e",
       "external:cce81cd429ac"
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "67a524d3d9e7c0e4d7570e1adc55773a0a522bba8f6b52f37ca45967ad0d39fe"
+  "surfaceSha256": "a46a7592d5851e3aac1722e12613ffe5040d0206d0fae403ab55cd5842b53358"
 }
