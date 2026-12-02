@@ -1286,8 +1286,31 @@ describe("migration catalogue commitments", () => {
     expect(dryRun.resultWorld.catalog).toEqual(targetWorld.catalog);
     expect(dryRun.resultWorld.catalogCommitment).toBe(commitment);
     expect(dryRun.resultWorld.projection.lastRecordSequence).toBe(targetWorld.projection.lastRecordSequence + 1);
-    expect(Object.values(dryRun.resultWorld.projection.positions).map((row) => row.measurements.primary.quantity))
-      .toEqual([parseQuantity("2", "piece")]);
+    /** Complete imported facts remain exact through preview, apply and later catalogue publication. */
+    const importedPositions = [{
+      /** The exact opening key must not move to the equal-unit predecessor revision. */
+      key: {
+        /** Stable item retained by the target catalogue. */
+        itemId: "item-a",
+        /** Exact revision authored by the opening. */
+        itemRevisionId: "item-a-v2",
+        /** Dedicated destination of this imported row. */
+        placementNodeId: "migration-store",
+      },
+      /** Preserve every measurement, including unit and decimal scale. */
+      measurements: {
+        /** Primary physical quantity of the reviewed scalar item. */
+        primary: {
+          /** Axis retained by item-a-v2 in the fixture catalogue. */
+          axisId: "pieces",
+          /** Exact imported count. */
+          quantity: parseQuantity("2", "piece"),
+        },
+        /** The scalar opening has no independent measurements. */
+        independent: [],
+      },
+    }];
+    expect(Object.values(dryRun.resultWorld.projection.positions)).toEqual(importedPositions);
     expect(await storage.readWorld()).toEqual(targetWorld);
     /** This complete valid catalogue changes only an active pointer that the operator did not review. */
     const unreviewedCatalog = defineInventoryCatalog({
@@ -1322,8 +1345,7 @@ describe("migration catalogue commitments", () => {
     expect(applied.catalogCommitment).toBe(dryRun.resultWorld.catalogCommitment);
     expect(storage.readSegmentedStockHead().catalogRoot).toBe(commitment);
     expect(applied.projection.lastRecordSequence).toBe(targetWorld.projection.lastRecordSequence + 1);
-    expect(storage.readPositionSegment().positionsByPlacement("migration-store").map((row) => row.measurements.primary.quantity))
-      .toEqual([parseQuantity("2", "piece")]);
+    expect(storage.readPositionSegment().positionsByPlacement("migration-store")).toEqual(importedPositions);
     const nextItem = defineScalarInventoryItem({
       /** Next real catalogue change tests the predecessor used after migration. */
       itemId: "after-migration",
@@ -1356,8 +1378,7 @@ describe("migration catalogue commitments", () => {
     expect(completed.catalogCommitment).toBe(next.event?.catalogDelta?.catalogRoot);
     expect(storage.readSegmentedStockHead().catalogRoot).toBe(completed.catalogCommitment);
     expect(completed.projection.lastRecordSequence).toBe(applied.projection.lastRecordSequence + 1);
-    expect(storage.readPositionSegment().positionsByPlacement("migration-store").map((row) => row.measurements.primary.quantity))
-      .toEqual([parseQuantity("2", "piece")]);
+    expect(storage.readPositionSegment().positionsByPlacement("migration-store")).toEqual(importedPositions);
   });
 });
 
@@ -1498,11 +1519,21 @@ describe("reviewed catalogue identity across migration retries", () => {
     const winnerFrozen = new Promise<void>((resolve) => { releaseWinner = resolve; });
     /** Count actual Begin entries before either apply attempt can legitimately settle. */
     let reached = 0;
+    /** Both actual roots must identify the reviewed winner and loser before either waits. */
+    const reachedCatalogRoots: string[] = [];
+    /** Preserve the real adapter admission and changed-intent checks. */
     const original = storage.beginMigrationManifest.bind(storage);
+    /** Validate the two reviewed roots before allowing the deterministic winner to freeze. */
     const begin = vi.spyOn(storage, "beginMigrationManifest").mockImplementation(async (input) => {
+      reachedCatalogRoots.push(input.plan.catalogRoot);
       reached += 1;
       if (reached === 2) releaseBoth();
       await bothReached;
+      if (reachedCatalogRoots.length !== 2 || new Set(reachedCatalogRoots).size !== 2 ||
+          !reachedCatalogRoots.includes(dryRun.resultWorld.catalog.digest) ||
+          !reachedCatalogRoots.includes(alternateDryRun.resultWorld.catalog.digest)) {
+        throw new Error("Concurrent migration Begin did not present the two reviewed catalogue roots.");
+      }
       if (input.plan.catalogRoot === dryRun.resultWorld.catalog.digest) {
         try { return await original(input); } finally { releaseWinner(); }
       }

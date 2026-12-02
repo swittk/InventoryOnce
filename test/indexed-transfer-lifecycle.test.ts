@@ -570,10 +570,24 @@ describe("indexed first-class transfer lifecycle", () => {
       }
     });
 
+  /** Native reads expose complete physical partitions at every publication cut before materialized parity. */
   it("publishes prepare, dispatch and receive with exact partitions and replay", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
     const source = loosePosition("A", { ownerId: "clinic", custodianId: "source-custodian" });
+    /** The unassigned source remainder keeps this complete identity through every transfer cut. */
+    const freeSourceKey = {
+      /** The physical stock belongs to the fixture's scalar item. */
+      itemId: "item-a",
+      /** Every partition retains the immutable revision used by the original receipt. */
+      itemRevisionId: "item-a-v2",
+      /** Free stock never leaves the original source placement. */
+      placementNodeId: "A",
+      /** Transfer custody changes do not change ownership. */
+      ownerId: "clinic",
+      /** The free remainder stays with the source custodian. */
+      custodianId: "source-custodian",
+    };
     await inventory.stock.receive({
       operationId: "native-transfer-seed", occurredAtEpochMs: time0,
       to: source, amount: stockAmount("10", "piece"),
@@ -625,11 +639,24 @@ describe("indexed first-class transfer lifecycle", () => {
       expect(prepared.event.stockEffects).toHaveLength(2);
       const sourceRows = await at("A");
       expect(sourceRows).toHaveLength(2);
-      expect(sourceRows.find(row => row.key.transferId === undefined)?.measurements.primary.quantity).toEqual(parseQuantity("4", "piece"));
-      expect(sourceRows.find(row => row.key.transferId === "NATIVE-T")).toMatchObject({
-        key: { ownerId: "clinic", custodianId: "source-custodian" },
+      /** The unassigned partition is independent of the six pieces frozen for transfer. */
+      const freeSource = sourceRows.find(
+        /** Select only stock that remains outside this transfer. */
+        (row) => row.key.transferId === undefined,
+      );
+      /** The prepared partition retains the full source identity plus its transfer binding. */
+      const assignedSource = sourceRows.find(
+        /** Select the exact lifecycle assignment rather than another prepared transfer. */
+        (row) => row.key.transferId === "NATIVE-T",
+      );
+      expect(freeSource?.measurements.primary.quantity).toEqual(parseQuantity("4", "piece"));
+      expect(freeSource?.key).toEqual(freeSourceKey);
+      expect(assignedSource?.key).toEqual({
+        ...freeSourceKey,
+        /** Prepare binds only this partition to the transfer while it remains at the source. */
+        transferId: "NATIVE-T",
       });
-      expect(sourceRows.find(row => row.key.transferId === "NATIVE-T")?.measurements.primary.quantity).toEqual(parseQuantity("6", "piece"));
+      expect(assignedSource?.measurements.primary.quantity).toEqual(parseQuantity("6", "piece"));
       // Prepare changes ownership at A; neither later destination receives an early physical credit.
       expect(await at("TRANSIT")).toEqual([]);
       expect(await at("B")).toEqual([]);
@@ -651,13 +678,20 @@ describe("indexed first-class transfer lifecycle", () => {
       expect(await inventory.transfers.find({ transferId: "NATIVE-T" })).toEqual(dispatched.transfer);
       const transitRows = await at("TRANSIT");
       expect(transitRows).toHaveLength(1);
-      expect(transitRows[0]).toMatchObject({
-        key: { transferId: "NATIVE-T", ownerId: "clinic", custodianId: "carrier" },
+      expect(transitRows[0]?.key).toEqual({
+        ...freeSourceKey,
+        /** Dispatch moves the assigned stock into the declared transit placement. */
+        placementNodeId: "TRANSIT",
+        /** The carrier takes custody while item, revision and owner stay fixed. */
+        custodianId: "carrier",
+        /** The physical transit partition remains assigned to its lifecycle. */
+        transferId: "NATIVE-T",
       });
       expect(transitRows[0]?.measurements.primary.quantity).toEqual(parseQuantity("6", "piece"));
       const sourceAfterDispatch = await at("A");
       expect(sourceAfterDispatch).toHaveLength(1);
       expect(sourceAfterDispatch[0]?.key.transferId).toBeUndefined();
+      expect(sourceAfterDispatch[0]?.key).toEqual(freeSourceKey);
       expect(sourceAfterDispatch[0]?.measurements.primary.quantity).toEqual(parseQuantity("4", "piece"));
       // Dispatch credits transit; the destination remains empty until receive publishes.
       expect(await at("B")).toEqual([]);
@@ -672,14 +706,19 @@ describe("indexed first-class transfer lifecycle", () => {
       expect(await at("TRANSIT")).toEqual([]);
       const destination = await at("B");
       expect(destination).toHaveLength(1);
-      expect(destination[0]).toMatchObject({
-        key: { ownerId: "clinic", custodianId: "destination-custodian" },
+      expect(destination[0]?.key).toEqual({
+        ...freeSourceKey,
+        /** Receive credits the declared destination and clears transfer assignment. */
+        placementNodeId: "B",
+        /** The received stock belongs to the destination custodian. */
+        custodianId: "destination-custodian",
       });
       expect(destination[0]?.measurements.primary.quantity).toEqual(parseQuantity("6", "piece"));
       expect(destination[0]?.key.transferId).toBeUndefined();
       const remaining = await at("A");
       expect(remaining).toHaveLength(1);
       expect(remaining[0]?.key.transferId).toBeUndefined();
+      expect(remaining[0]?.key).toEqual(freeSourceKey);
       expect(remaining[0]?.measurements.primary.quantity).toEqual(parseQuantity("4", "piece"));
       const afterReceive = await storage.readSegmentedStockHead();
       expect(afterReceive.worldRevision).toBe(before.worldRevision + 3);

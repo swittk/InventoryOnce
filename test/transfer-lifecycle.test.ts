@@ -192,6 +192,10 @@ describe("first-class physical transfer lifecycle", () => {
     }
     await inventory.stock.issue({ operationId: "physical-shortage", occurredAtEpochMs: time2, from: loosePosition("short"), amount: stockAmount("1", "piece") });
     const shortage = await inventory.read.reservationFeasibility();
+    expect(shortage.groups.find(
+      /** Locate the already-short claim before preparing unrelated free stock. */
+      (group) => group.reservationIds.includes("hold-short"),
+    )?.shortage).toEqual(parseQuantity("1", "piece"));
     const prepared = await inventory.transfers.prepare({
       operationId: "prepare-free", occurredAtEpochMs: time2, transferId: "free-transfer",
       transitPlacementNodeId: "transit", destinationPlacementNodeId: "destination",
@@ -1148,7 +1152,15 @@ describe("custody collapse is atomically rejected at the publishing boundary", (
       lines: [{ lineId: "stock", amount: stockAmount("6", "piece") }],
     });
     expect(received.transfer.status).toBe(InventoryTransferStatus.Received);
-    expect((await inventory.read.positions({ itemId: item.itemId, placementNodeIds: ["B"] }))[0]?.measurements.primary.quantity.amountMinor).toBe(6);
+    /** Receive must leave one destination row with the complete six-piece quantity. */
+    const destinationRows = await inventory.read.positions({
+      /** Select the newly published item used by every lifecycle action. */
+      itemId: item.itemId,
+      /** Receiving places the completed movement at this exact destination. */
+      placementNodeIds: ["B"],
+    });
+    expect(destinationRows).toHaveLength(1);
+    expect(destinationRows[0]?.measurements.primary.quantity).toEqual(parseQuantity("6", "piece"));
     /** Published definitions also authorize a facade reopened without a configured catalogue. */
     const reopened = createInventoryOnce({ storage, clock: clockAt(time3) });
     await reopened.transfers.prepare({
@@ -1162,7 +1174,7 @@ describe("custody collapse is atomically rejected at the publishing boundary", (
     expect(released.transfer.status).toBe(InventoryTransferStatus.Released);
     const sourceRows = await reopened.read.positions({ itemId: item.itemId, placementNodeIds: ["A"] });
     expect(sourceRows).toHaveLength(1);
-    expect(sourceRows[0]?.measurements.primary.quantity.amountMinor).toBe(4);
+    expect(sourceRows[0]?.measurements.primary.quantity).toEqual(parseQuantity("4", "piece"));
     expect(sourceRows[0]?.key.transferId).toBeUndefined();
   });
 
@@ -1181,13 +1193,54 @@ describe("custody collapse is atomically rejected at the publishing boundary", (
       itemRevisions: [firstItem], activeItemRevisionIds: { "prepare-intent": firstItem.revisionId },
     });
     const inventory = createInventoryOnce({ storage, catalog: firstCatalog, clock: clockAt(time3) });
+    /** Independently owned source rows share a placement and reverse the authored dimension order. */
     const sources = [
-      { itemId: firstItem.itemId, placementNodeId: "A", ownerId: "one", qualifiedDimensions: [
-        { dimensionId: "grade", valueId: "a" }, { dimensionId: "color", valueId: "blue" },
-      ] },
-      { itemId: firstItem.itemId, placementNodeId: "A", ownerId: "two", qualifiedDimensions: [
-        { dimensionId: "color", valueId: "blue" }, { dimensionId: "grade", valueId: "a" },
-      ] },
+      {
+        /** Both sources retain the same physical item. */
+        itemId: firstItem.itemId,
+        /** Shared placement cannot distinguish the retry lines by itself. */
+        placementNodeId: "A",
+        /** This owner keeps an exact source key distinct from the other row. */
+        ownerId: "one",
+        /** Opposite authored orders preserve the same semantic dimension set. */
+        qualifiedDimensions: [
+          {
+            /** Physical dimension in this source's deliberately authored order. */
+            dimensionId: "grade",
+            /** The physical value remains fixed across retries and source rows. */
+            valueId: "a",
+          },
+          {
+            /** Physical dimension in this source's deliberately authored order. */
+            dimensionId: "color",
+            /** The physical value remains fixed across retries and source rows. */
+            valueId: "blue",
+          },
+        ],
+      },
+      {
+        /** Both sources retain the same physical item. */
+        itemId: firstItem.itemId,
+        /** Shared placement cannot distinguish the retry lines by itself. */
+        placementNodeId: "A",
+        /** This owner keeps an exact source key distinct from the other row. */
+        ownerId: "two",
+        /** Opposite authored orders preserve the same semantic dimension set. */
+        qualifiedDimensions: [
+          {
+            /** Physical dimension in this source's deliberately authored order. */
+            dimensionId: "color",
+            /** The physical value remains fixed across retries and source rows. */
+            valueId: "blue",
+          },
+          {
+            /** Physical dimension in this source's deliberately authored order. */
+            dimensionId: "grade",
+            /** The physical value remains fixed across retries and source rows. */
+            valueId: "a",
+          },
+        ],
+      },
     ];
     for (const [index, source] of sources.entries()) {
       await inventory.stock.receive({

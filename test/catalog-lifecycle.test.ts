@@ -4,6 +4,7 @@ import {
   InventoryCompositionOutputAmountKind,
   InventoryCompositionOutputLotPolicy,
   InventoryScalarCatalogPublicationKind,
+  InventoryTrackingRequirement,
   defineInventoryCatalog,
   defineScalarInventoryItem,
   defineScalarInventoryPackaging,
@@ -14,6 +15,7 @@ import {
   type EnsureInventoryScalarCatalogRevisionResult,
   type InventoryCompositionDefinitionRevision,
   type InventoryScalarCatalogDeclaration,
+  type InventoryScalarPackageLevel,
 } from "../src/index.js";
 import {
   createInMemoryInventoryDurableStorage,
@@ -1264,3 +1266,166 @@ it.each([
     expect(backing.readSegmentedStockHead()).toEqual(peerHead);
   }
 });
+
+
+it.each([
+  { canonical: false, changed: false }, { canonical: true, changed: false },
+  { canonical: false, changed: true }, { canonical: true, changed: true },
+])("binds overlapping first scalar publications to immutable item meaning (canonical=$canonical, changed=$changed)", async ({ canonical, changed }) => {
+  const backing = createInMemoryInventoryDurableStorage();
+  const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+  const itemId = "scalar-first-meaning";
+  const operationId = "scalar-first-meaning-operation";
+  const winnerItem = defineScalarInventoryItem({
+    itemId, revisionId: "scalar-first-meaning-v1", unit: "piece",
+    tracking: { lot: InventoryTrackingRequirement.Required },
+  });
+  /** The held call independently declares its immutable lot rule before either publication completes. */
+  const pendingFactory = vi.fn((declaration: InventoryScalarCatalogDeclaration) => ({
+    item: defineScalarInventoryItem({
+      itemId: declaration.itemId, revisionId: winnerItem.revisionId, unit: declaration.primaryUnit,
+      tracking: { lot: changed ? InventoryTrackingRequirement.Optional : InventoryTrackingRequirement.Required },
+    }),
+    packaging: [],
+  }));
+  /** The peer is a real first publication with the same operation and exact revision identities. */
+  const winnerFactory = vi.fn(() => ({ item: winnerItem, packaging: [] }));
+  const command = {
+    storage, itemId, requestedUnit: "piece", allowCreate: true, activateRevision: true,
+    seed: { primaryUnit: "piece", packageLevels: [] }, operationId, occurredAtEpochMs: time0,
+  };
+  /** Preserve the peer's completed operation before the held publisher is released. */
+  let winnerOperation: Awaited<ReturnType<typeof backing.readOperation>>;
+  const readWorld = canonical ? undefined : vi.spyOn(backing, "readWorld").mockRejectedValue(
+    new Error("First scalar publication read the complete world."),
+  );
+  try {
+    const publishAfterPeer = holdScalarCatalogPublication({ storage, backing, canonical, operationId });
+    const pending = ensureInventoryScalarCatalogRevision({ ...command, defineRevision: pendingFactory });
+    const peerHead = await publishAfterPeer(pending, async () => {
+      const winner = await ensureInventoryScalarCatalogRevision({ ...command, defineRevision: winnerFactory });
+      expect(winner).toMatchObject({ itemRevisionId: winnerItem.revisionId, published: true, replayed: false });
+      expect(winner.catalog.activeItem(itemId)).toEqual(winnerItem);
+      winnerOperation = await backing.readOperation(operationId);
+      expect(winnerOperation?.state).toBe(InventoryDurableOperationState.Completed);
+    });
+    if (changed) {
+      await expect(pending).rejects.toThrow("changed intent");
+    } else {
+      const replayed = await pending;
+      expect(replayed).toMatchObject({ itemRevisionId: winnerItem.revisionId, published: false, replayed: true });
+      expect(replayed.catalog.itemRevision(winnerItem.revisionId)).toEqual(winnerItem);
+    }
+    expect(pendingFactory).toHaveBeenCalledTimes(1);
+    expect(winnerFactory).toHaveBeenCalledTimes(1);
+    expect(backing.readSegmentedStockHead()).toEqual(peerHead);
+    expect(peerHead.worldRevision).toBe(1);
+    expect(peerHead.recordSequence).toBe(1);
+    expect(await backing.readOperation(operationId)).toEqual(winnerOperation);
+    expect((await createInventoryOnce({ storage }).catalog.activeItem(itemId)).tracking.lot)
+      .toBe(InventoryTrackingRequirement.Required);
+    expect(readWorld?.mock.calls ?? []).toHaveLength(0);
+  } finally {
+    readWorld?.mockRestore();
+  }
+});
+
+it.each([false, true])("keeps normalized factory item meaning stable through scalar append activation (canonical=%s)", async (canonical) => {
+  const backing = createInMemoryInventoryDurableStorage();
+  const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+  const first = defineRevision({
+    itemId: "scalar-normalized-meaning", primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "10" }],
+  });
+  const inventory = createInventoryOnce({ storage });
+  await inventory.catalog.extend({
+    operationId: "scalar-normalized-base", occurredAtEpochMs: time0,
+    extension: { itemRevisions: [first.item], packagingRevisions: first.packaging,
+      activeItemRevisionIds: { [first.item.itemId]: first.item.revisionId } },
+  });
+  /** Plain typed factory definitions may leave qualified dimensions for the shared admission normalizer to order. */
+  const factory = vi.fn((declaration: InventoryScalarCatalogDeclaration) => {
+    const definitions = defineRevision(declaration);
+    return {
+      item: { ...definitions.item, qualifiedDimensions: [
+        { dimensionId: "z", description: "Later normalized dimension." },
+        { dimensionId: "a", description: "Earlier normalized dimension." },
+      ] },
+      packaging: definitions.packaging,
+    };
+  });
+  const command = {
+    storage, itemId: first.item.itemId, requestedUnit: "box", allowCreate: true, activateRevision: true,
+    seed: { primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "20" }] },
+    operationId: "scalar-normalized-append", occurredAtEpochMs: time1, defineRevision: factory,
+  };
+  const published = await ensureInventoryScalarCatalogRevision(command);
+  expect(published).toMatchObject({ published: true, replayed: false });
+  expect(published.catalog.itemRevision(published.itemRevisionId).qualifiedDimensions).toEqual([
+    { dimensionId: "a", description: "Earlier normalized dimension." },
+    { dimensionId: "z", description: "Later normalized dimension." },
+  ]);
+  const retained = await backing.readOperation(command.operationId);
+  await inventory.catalog.extend({
+    operationId: "scalar-normalized-peer", occurredAtEpochMs: time2,
+    extension: { activeItemRevisionIds: { [first.item.itemId]: first.item.revisionId } },
+  });
+  const peerHead = backing.readSegmentedStockHead();
+  const replayed = await ensureInventoryScalarCatalogRevision(command);
+  expect(replayed).toMatchObject({ itemRevisionId: published.itemRevisionId, published: false, replayed: true });
+  expect(replayed.catalog.itemRevision(published.itemRevisionId)).toEqual(published.catalog.itemRevision(published.itemRevisionId));
+  expect(replayed.catalog.activeItem(first.item.itemId)).toEqual(first.item);
+  expect(factory).toHaveBeenCalledTimes(1);
+  expect(await backing.readOperation(command.operationId)).toEqual(retained);
+  expect(backing.readSegmentedStockHead()).toEqual(peerHead);
+});
+
+it("prepares one admitted scalar package bucket above the argument-count limit", async () => {
+  const storage = createInMemoryInventoryDurableStorage();
+  /** One legitimate item family exceeds the engine's function-argument limit without adding unrelated stock or history. */
+  const packageCount = 200_000;
+  const packageLevels: InventoryScalarPackageLevel[] = [];
+  for (let index = packageCount - 1; index >= 0; index -= 1) {
+    packageLevels.push({ unit: "package-" + String(index).padStart(6, "0"), primaryQuantity: "1" });
+  }
+  /** Keep each exact revision identity compact while publishing the complete large scalar declaration. */
+  const factory = (declaration: InventoryScalarCatalogDeclaration) => {
+    const item = defineScalarInventoryItem({
+      itemId: declaration.itemId, revisionId: "scalar-large-v1", unit: declaration.primaryUnit,
+    });
+    return {
+      item,
+      packaging: declaration.packageLevels.map(
+        /** Every independently identified package contains one exact primary unit. */
+        (level) => defineScalarInventoryPackaging({
+          revisionId: "large-" + level.unit, item, packageUnit: level.unit, contains: level.primaryQuantity,
+        }),
+      ),
+    };
+  };
+  const query = vi.spyOn(storage, "queryInventoryCatalogRecords");
+  const readWorld = vi.spyOn(storage, "readWorld").mockRejectedValue(
+    new Error("Large scalar publication read the complete world."),
+  );
+  try {
+    const result = await ensureInventoryScalarCatalogRevision({
+      storage, itemId: "scalar-large", requestedUnit: "piece", allowCreate: true,
+      seed: { primaryUnit: "piece", packageLevels },
+      operationId: "scalar-large-publication", occurredAtEpochMs: time0, defineRevision: factory,
+    });
+    expect(result).toMatchObject({ itemRevisionId: "scalar-large-v1", published: true, replayed: false });
+    const packages = result.catalog.packagingRevisionsForItemRevision(result.itemRevisionId);
+    expect(packages).toHaveLength(packageCount);
+    expect(packages[0]?.revisionId).toBe("large-package-000000");
+    expect(packages[packageCount - 1]?.revisionId).toBe("large-package-199999");
+    expect(result.catalog.packagingRevision("large-package-100000").fixedContents.primary.quantity)
+      .toEqual(parseQuantity("1", "piece"));
+    expect(query).toHaveBeenCalled();
+    for (const [input] of query.mock.calls) expect(input.limit).toBe(256);
+    expect(storage.readSegmentedStockHead()).toMatchObject({ worldRevision: 1, recordSequence: 1 });
+    expect((await storage.readOperation("scalar-large-publication"))?.state).toBe(InventoryDurableOperationState.Completed);
+    expect(readWorld).not.toHaveBeenCalled();
+  } finally {
+    query.mockRestore();
+    readWorld.mockRestore();
+  }
+}, 60_000);

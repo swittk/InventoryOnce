@@ -93,7 +93,9 @@ export interface InventorySegmentedCountStorageCapability extends InventorySegme
    * Returned fields belong to the adapter and must not replace the original declaration or core evidence.
    * When metadata is returned, the core freezes it with event presence and every exact signed discrepancy effect.
    * Reconciliation rejects a different discrepancy before publication; completion and record times are excluded.
-   * A retained start reuses its metadata; a completed or applying retry never invokes this hook.
+   * Once replay observes an applying or completed start, it reuses retained metadata without this hook.
+   * Concurrent fresh callers may prepare from earlier absent-operation reads after a peer retains its start.
+   * This side-effect-free preparation does not promise at-most-once invocation across overlapping callers.
    */
   prepareSegmentedCountStart?(input: PrepareInventorySegmentedCountStartInput): InventorySegmentedResult<InventoryMetadata | undefined>;
   /** Read only one count row and one lifecycle operation, never all counts. */

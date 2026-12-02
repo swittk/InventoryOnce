@@ -1038,15 +1038,43 @@ describe("composition amount discriminator admission", () => {
 });
 
 describe("indexed composition preview and opening", () => {
+  /** Keep the output location fixed while proving that an authored node assertion belongs to retry intent. */
   it.each([false, true])("freezes explicit output placement assertion presence (present=%s)", async (assertNode) => {
     const fixture = ocpCatalog();
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createInventoryOnce({ catalog: fixture.catalog, storage, clock: clockAt(time3) });
-    const from = { itemId: fixture.oldPackItem.itemId, placementNodeId: "store", lotId: "SOURCE", packagingRevisionId: fixture.oldPack.revisionId };
+    /** Both retries open the same exact package, independently of the output node assertion. */
+    const from = {
+      /** Select the package item whose composition supplies the output vector. */
+      itemId: fixture.oldPackItem.itemId,
+      /** Opening retains this source location for the output in both variants. */
+      placementNodeId: "store",
+      /** Isolate the funded source lot from any other package stock. */
+      lotId: "SOURCE",
+      /** The exact package revision fixes which physical package is opened. */
+      packagingRevisionId: fixture.oldPack.revisionId,
+    };
     await inventory.stock.receive({ operationId: "node-assertion-seed", occurredAtEpochMs: time0,
       to: from, amount: packageAmount(1, fixture.oldPack.revisionId), lot: { expiresAtEpochMs: time3 } });
-    const command = { operationId: "open-node-assertion", occurredAtEpochMs: time1, from, packageCount: 1,
-      outputPlacements: { "active-a": assertNode ? { placementNode: {} } : {} } };
+    /** Toggle assertion presence without changing the package, amount, physical time or output location. */
+    const command = {
+      /** The original opening and changed retry share one durable identity. */
+      operationId: "open-node-assertion",
+      /** Keep the physical opening time identical between attempts. */
+      occurredAtEpochMs: time1,
+      /** Reuse the complete source package selection above. */
+      from,
+      /** Open one package under either authored assertion choice. */
+      packageCount: 1,
+      /** An empty node assertion is intent even when the default output location is unchanged. */
+      outputPlacements: {
+        /** The active output stays at the source store in both variants. */
+        "active-a": assertNode ? {
+          /** Assert the output node explicitly without adding location metadata. */
+          placementNode: {},
+        } : {},
+      },
+    };
     const first = await inventory.compositions.open(command);
     const head = storage.readSegmentedStockHead();
     expect(await inventory.compositions.open(command)).toEqual({ ...first, replayed: true });
@@ -1425,6 +1453,7 @@ describe("indexed composition preview and opening", () => {
 });
 
 
+/** Canonical opening replays the exact retained event and receipt without configured definitions. */
 it("opens a retained composition through a canonical facade without configured definitions", async () => {
   const fixture = ocpCatalog();
   const backing = createInMemoryInventoryDurableStorage();
@@ -1437,7 +1466,11 @@ it("opens a retained composition through a canonical facade without configured d
     from: { itemId: fixture.oldPackItem.itemId, placementNodeId: "store", lotId: "retained-lot", packagingRevisionId: fixture.oldPack.revisionId },
     packageCount: 1 };
   const opened = await inventory.compositions.open(command);
-  expect((await inventory.compositions.open(command)).receipt).toEqual(opened.receipt);
+  expect(await inventory.compositions.open(command)).toEqual({
+    ...opened,
+    /** An exact retry reports replay while retaining the complete first result. */
+    replayed: true,
+  });
   /** Keep the retained active output distinct from the placebo output. */
   const activeRows = await inventory.read.positions({
     /** Select the active component of the retained composition. */

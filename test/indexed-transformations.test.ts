@@ -1,6 +1,6 @@
 import { inventoryOutgoingGenealogyEventKey } from "../src/event-query.js";
 import { describe, expect, it, vi } from "vitest";
-import { InventoryTraceabilityNodeKind, InventoryTraceabilityRelationKind, defineInventoryCatalog, defineScalarInventoryItem, parseQuantity, scalarInventoryMeasurements, stockAmount, type InventoryTransformationDefinitionRevision } from "../src/index.js";
+import { InventoryTraceabilityNodeKind, InventoryTraceabilityRelationKind, defineInventoryCatalog, defineScalarInventoryItem, parseQuantity, scalarInventoryMeasurements, stockAmount, type InventoryTransformationDefinitionRevision, type InventoryOnceEventResult } from "../src/index.js";
 import { createInMemoryInventoryDurableStorage, InventoryDurableOperationState, InventoryStorageWriteStage, repairInventoryDurableOperations, type InventoryDurableStorage } from "../src/storage-api.js";
 import { canonicalForwardingStorage, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
@@ -188,6 +188,7 @@ describe("indexed ordinary transformations", () => {
       (receipt) => receipt.operationId === command.operationId,
     )?.eventId;
     if (repairedEventId === undefined) throw new Error("Missing repaired transformation event identity.");
+    expect(repairedEventId).toBe(retainedEventId);
     /** The complete A-to-B edge must already belong to the repaired transformation. */
     const genealogyAfterRepair = await storage["segmentedOutgoingGenealogy"]({
       /** The consumed source is a lot rather than a serial or container. */
@@ -198,7 +199,7 @@ describe("indexed ordinary transformations", () => {
       id: "A",
     });
     expect(genealogyAfterRepair.map(
-      /** Require both exact endpoints and the repair event's creator identity before replay. */
+      /** Require both exact endpoints and the frozen event's creator identity before replay. */
       ({ kind, from, to, createdByEventId }) => [
         kind, from, to, createdByEventId,
       ],
@@ -220,18 +221,23 @@ describe("indexed ordinary transformations", () => {
         /** The transformation produces B. */
         id: "B",
       },
-      repairedEventId,
+      retainedEventId,
     ]]);
     const result = await createTestInventory(storage).stock.transform(command);
     expect(result).toMatchObject({ replayed: true, receipt: { worldRevision: 2 } });
+    expect(result.receipt.eventId).toBe(retainedEventId);
+    expect(result.event.eventId).toBe(retainedEventId);
     expect(storage.readSegmentedStockHead()).toEqual(completedHead);
     await expect(inventory.stock.transform({ operationId: "reverse-cycle", occurredAtEpochMs: time2, consume: [line("B")], produce: [line("A")] })).rejects.toThrow(/cycl/i);
     expect(storage.readSegmentedStockHead().worldRevision).toBe(2);
     expect(world).not.toHaveBeenCalled();
   });
 
+  /** Compare original public conversion results across routes as well as each route's exact replay. */
   it("matches the canonical stock, lot, genealogy, journal and replay receipt", async () => {
     const native = createInMemoryInventoryDurableStorage(), canonical = createInMemoryInventoryDurableStorage();
+    /** Retain each route's first public event and receipt before its own replay can become the oracle. */
+    const firstResults: InventoryOnceEventResult[] = [];
     for (const backing of [native, canonical]) {
       const storage = backing === native ? backing : canonicalStockStorage(backing);
       const inventory = createTestInventory(storage);
@@ -260,6 +266,7 @@ describe("indexed ordinary transformations", () => {
       try {
         /** Retain the actual public event and receipt rather than relying on optional stored rows. */
         const first = await inventory.stock.transform(command);
+        firstResults.push(first);
         if (backing === native) {
           expect(nativePublication).toHaveBeenCalledTimes(1);
           expect(await nativePublication.mock.results[0]?.value).toEqual({
@@ -290,6 +297,8 @@ describe("indexed ordinary transformations", () => {
         canonicalBegin.mockRestore();
       }
     }
+    expect(firstResults).toHaveLength(2);
+    expect(firstResults[0]).toEqual(firstResults[1]);
     expect(await native.readWorld()).toEqual(await canonical.readWorld());
     expect((await native.readOperation("convert"))?.receipt).toEqual((await canonical.readOperation("convert"))?.receipt);
     expect((await native.readOperation("convert"))?.event).toEqual((await canonical.readOperation("convert"))?.event);

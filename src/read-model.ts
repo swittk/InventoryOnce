@@ -237,7 +237,7 @@ export function summarizeInventoryStockPositions({
   return { selector, revisions };
 }
 
-/** List retained exact package revisions without collapsing equal human package-unit labels. */
+/** List retained package revisions for one item, optionally restricted to one exact item revision. */
 export function listInventoryPackagingRevisions({
   catalog,
   itemId,

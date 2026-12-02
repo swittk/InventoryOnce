@@ -144,7 +144,8 @@ export async function prepareInventoryExtensibleCatalogLookup({
       const additions = admittedBuckets.get(identity);
       if (additions !== undefined) {
         // Shared admission includes only new immutable definitions, so these cannot duplicate captured bucket rows.
-        records.push(...additions);
+        // Reader page limits do not bound this complete admitted bucket.
+        for (const record of additions) records.push(record);
         records.sort(/** Keep exact revision order across captured and newly admitted rows. */ (left, right) =>
           compareInventoryIdentityText(left.id, right.id));
       }

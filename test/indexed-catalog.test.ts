@@ -131,12 +131,14 @@ describe("indexed catalogue declarations", () => {
     await publishInventoryCatalogExtension({
       storage, operationId: "activate-history", occurredAtEpochMs: time2, extension: { activeItemRevisionIds: { "item-a": revision.revisionId } },
     });
+    expect((await createInventoryOnce({ storage }).catalog.activeItem("item-a")).revisionId).toBe(revision.revisionId);
     const snapshot = storage.readSegmentedStockHead();
     const head = vi.spyOn(storage, "readSegmentedStockHead").mockImplementation(() => { throw new Error("Replay attempted a rebase."); });
     expect(await publishInventoryCatalogExtension(command)).toEqual({ ...first, replayed: true });
     expect(head).not.toHaveBeenCalled();
     head.mockRestore();
     expect(storage.readSegmentedStockHead()).toEqual(snapshot);
+    expect((await createInventoryOnce({ storage }).catalog.activeItem("item-a")).revisionId).toBe(revision.revisionId);
   });
 
   it("uses canonical extension fingerprints independent of object and revision order", async () => {
@@ -183,8 +185,12 @@ describe("indexed catalogue declarations", () => {
     const storage = createInMemoryInventoryDurableStorage();
     const calls = vi.spyOn(storage, "commitSegmentedCatalogOperation");
     const first = await publishInventoryCatalogExtension({ storage, operationId: "first", occurredAtEpochMs: time0, extension: itemExtension("first") });
-    const frozen = calls.mock.calls[0]![0];
+    expect(calls).toHaveBeenCalledTimes(1);
+    /** Retain the actual native publication input before a later head makes its fence stale. */
+    const frozen = calls.mock.calls[0]?.[0];
     calls.mockRestore();
+    expect(frozen).toBeDefined();
+    if (frozen === undefined) throw new Error("The native catalogue publication input was not captured.");
     await publishInventoryCatalogExtension({ storage, operationId: "later", occurredAtEpochMs: time1, extension: itemExtension("later") });
     expect(await storage.commitSegmentedCatalogOperation(frozen)).toEqual({ ...first, replayed: true });
     expect(storage.readSegmentedStockHead().worldRevision).toBe(2);

@@ -272,41 +272,60 @@ describe("indexed physical count lifecycle", () => {
 
     /** Selected dependency keys actually queried during reconciliation. */
     const selectedKeys = new Set<string>();
-    /** Retained facts returned by selected resource postings. */
-    const selectedEvents = new Set<string>();
+    /** Facts returned by the filtered event reader, independently of resource postings. */
+    const filteredEvents = new Set<string>();
+    /** Funding facts actually returned by the serial resource postings. */
+    const resourceEvents = new Set<string>();
+    /** Preserve the real filtered reader while observing its returned identities. */
     const query = storage.queryInventoryEvents.bind(storage);
-    vi.spyOn(storage, "queryInventoryEvents").mockImplementation(async (input) => {
-      const page = await query(input);
-      for (const event of page.events) selectedEvents.add(event.eventId);
-      return page;
-    });
+    /** Keep filtered results separate so they cannot satisfy resource-reader assertions. */
+    const filtered = vi.spyOn(storage, "queryInventoryEvents").mockImplementation(
+      /** Observe the real filtered page without replacing its contents. */
+      async (input) => {
+        const page = await query(input);
+        for (const event of page.events) filteredEvents.add(event.eventId);
+        return page;
+      },
+    );
+    /** Preserve the real resource reader and its dependency expansion. */
     const read = storage.queryInventoryEventsByResourceKeys.bind(storage);
-    vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(async (input) => {
-      for (const key of input.resourceKeys) selectedKeys.add(key);
-      const page = await read(input);
-      for (const event of page.events) selectedEvents.add(event.eventId);
-      return page;
-    });
+    /** Observe both requested serial keys and their actual returned funding facts. */
+    const resources = vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(
+      /** Retain exact resource-query semantics while recording the returned identities. */
+      async (input) => {
+        for (const key of input.resourceKeys) selectedKeys.add(key);
+        const page = await read(input);
+        for (const event of page.events) resourceEvents.add(event.eventId);
+        return page;
+      },
+    );
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Serial count reconciliation requested the whole world."));
-    const command = { operationId: "reconcile", countId: "serial-count", completedAtEpochMs: time3 };
-    const result = await inventory.counts.reconcile(command);
-    expect(result.count.status).toBe(InventoryCountStatus.Completed);
-    expect(result.event?.stockEffects).toMatchObject([{ position: secondAtStore, measurementsDelta: observed("-1") }]);
-    expect(await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["store"], serialIds: ["S1", "S2"] })).toEqual([]);
-    expect((await inventory.read.positions({ itemId: "item-a", serialIds: ["OTHER"] }))[0]?.measurements).toEqual(observed("1"));
-    expect(await inventory.read.positions({ itemId: "item-a", serialIds: ["S1"] })).toEqual([
-      { key: { ...firstAtStore, placementNodeId: "later" }, measurements: observed("1") },
-    ]);
-    expect(await inventory.read.positions({ itemId: "item-a", serialIds: ["S2"] })).toEqual([]);
-    expect(selectedKeys.has("dep:serial:" + inventorySerialIdentity("item-a", "S1"))).toBe(true);
-    expect(selectedKeys.has("dep:serial:" + inventorySerialIdentity("item-a", "S2"))).toBe(true);
-    expect(selectedEvents.has(firstReceipt.event.eventId)).toBe(true);
-    expect(selectedEvents.has(secondReceipt.event.eventId)).toBe(true);
-    expect(selectedEvents.has(unrelated.event.eventId)).toBe(false);
-    const head = storage.readSegmentedStockHead();
-    expect(await createTestInventory(storage).counts.reconcile(command)).toEqual({ ...result, replayed: true });
-    expect(storage.readSegmentedStockHead()).toEqual(head);
-    expect(world).not.toHaveBeenCalled();
+    try {
+      const command = { operationId: "reconcile", countId: "serial-count", completedAtEpochMs: time3 };
+      const result = await inventory.counts.reconcile(command);
+      expect(result.count.status).toBe(InventoryCountStatus.Completed);
+      expect(result.event?.stockEffects).toMatchObject([{ position: secondAtStore, measurementsDelta: observed("-1") }]);
+      expect(await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["store"], serialIds: ["S1", "S2"] })).toEqual([]);
+      expect((await inventory.read.positions({ itemId: "item-a", serialIds: ["OTHER"] }))[0]?.measurements).toEqual(observed("1"));
+      expect(await inventory.read.positions({ itemId: "item-a", serialIds: ["S1"] })).toEqual([
+        { key: { ...firstAtStore, placementNodeId: "later" }, measurements: observed("1") },
+      ]);
+      expect(await inventory.read.positions({ itemId: "item-a", serialIds: ["S2"] })).toEqual([]);
+      expect(selectedKeys.has("dep:serial:" + inventorySerialIdentity("item-a", "S1"))).toBe(true);
+      expect(selectedKeys.has("dep:serial:" + inventorySerialIdentity("item-a", "S2"))).toBe(true);
+      expect(resourceEvents.has(firstReceipt.event.eventId)).toBe(true);
+      expect(resourceEvents.has(secondReceipt.event.eventId)).toBe(true);
+      expect(resourceEvents.has(unrelated.event.eventId)).toBe(false);
+      expect(filteredEvents.has(unrelated.event.eventId)).toBe(false);
+      const head = storage.readSegmentedStockHead();
+      expect(await createTestInventory(storage).counts.reconcile(command)).toEqual({ ...result, replayed: true });
+      expect(storage.readSegmentedStockHead()).toEqual(head);
+      expect(world).not.toHaveBeenCalled();
+    } finally {
+      resources.mockRestore();
+      filtered.mockRestore();
+      world.mockRestore();
+    }
   });
 
   it.each(["populated", "empty"] as const)("replaces a %s subtree bucket through selected ancestry", async (scope) => {
@@ -1702,6 +1721,175 @@ describe("indexed physical count lifecycle", () => {
     },
   );
 
+  it("keeps pure fresh count preparation safe when its replay read overlaps a retained peer", async () => {
+    /** Observe pure preparation without adding durable writes or changing its deterministic quote. */
+    class OverlappingCountStorage extends InMemoryInventoryDurableStorage {
+      /** Actual preflights supplied to the adapter policy, retained only for test observation. */
+      readonly preparations: PrepareInventorySegmentedCountStartInput[] = [];
+
+      /** Return the same side-effect-free quote for the same physical discrepancy. */
+      prepareSegmentedCountStart(input: PrepareInventorySegmentedCountStartInput) {
+        this.preparations.push(input);
+        return {
+          /** Stable policy output reused by the winning retained start. */
+          pricingQuote: "unchanged-preflight",
+        };
+      }
+    }
+    /** Both public callers share the same ordinary native adapter. */
+    const storage = new OverlappingCountStorage();
+    /** The first caller begins while no start operation has been retained. */
+    const inventory = createTestInventory(storage);
+    await inventory.stock.receive({
+      /** Establish one real receipt before either count caller starts. */
+      operationId: "overlap-count-stock",
+      /** The physical receipt precedes the observation. */
+      occurredAtEpochMs: time0,
+      /** One exact direct bucket keeps the preflight independent of topology. */
+      to: loosePosition("store"),
+      /** Both preparations derive the same two-piece discrepancy. */
+      amount: stockAmount("10", "piece"),
+    });
+    /** Both callers author the same immutable count declaration. */
+    const command = {
+      /** This identity is retained by the peer while the first read is still pending. */
+      operationId: "overlap-count",
+      /** One physical count spans start, observation and reconciliation. */
+      countId: "overlap-count",
+      /** Select the same exact item and direct bucket for both callers. */
+      selector: {
+        /** Match the genuine receipt's item. */
+        itemId: "item-a",
+        /** Count only the receipt's physical placement. */
+        placementNodeIds: ["store"],
+      },
+      /** Observe the exact remaining quantity independently of either preparation. */
+      observedMeasurements: observed("8"),
+      /** The shared physical observation follows the receipt. */
+      occurredAtEpochMs: time1,
+    };
+    /** Delegate every operation read to the original durable adapter. */
+    const readOperation = storage.readOperation.bind(storage);
+    /** Delegate the exact public resource query used by start-stage preflight. */
+    const readEvents = storage.queryInventoryEventsByResourceKeys.bind(storage);
+    /** The next operation read after real history selection is the preparation admission read. */
+    let preflightReached = false;
+    /** Pause only the first caller; the peer must retain through the same public protocol. */
+    let readPaused = false;
+    /** Release the captured read result during normal progress and failure cleanup. */
+    let releaseRead = (): void => undefined;
+    /** Notify the test after the adapter has captured a genuine absent operation. */
+    let signalRead = (): void => undefined;
+    /** Wait for the intended admission boundary without scheduling guesses. */
+    const readEntered = new Promise<void>(
+      /** Retain the notification callback until the real operation read arrives. */
+      (resolve) => { signalRead = resolve; },
+    );
+    /** Hold the already linearized read result while the peer completes its start. */
+    const readGate = new Promise<void>(
+      /** Retain a release callback that also prevents a stranded caller on failure. */
+      (resolve) => { releaseRead = resolve; },
+    );
+    /** Observe preflight progress without replacing its selected history. */
+    const events = vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(
+      /** Return the original page before arming the following operation read. */
+      async (input) => {
+        const page = await readEvents(input);
+        preflightReached = true;
+        return page;
+      },
+    );
+    /** A conforming asynchronous read may return its captured value after a concurrent publication. */
+    const operations = vi.spyOn(storage, "readOperation").mockImplementation(
+      /** Preserve the actual read's linearization point and immutable result. */
+      async (operationId) => {
+        const retained = await readOperation(operationId);
+        if (operationId === command.operationId && preflightReached && !readPaused && retained === undefined) {
+          readPaused = true;
+          signalRead();
+          await readGate;
+        }
+        return retained;
+      },
+    );
+    /** The peer independently executes the same public declaration. */
+    const peer = createTestInventory(storage);
+    /** Interrupt after the peer's real start, without constructing or editing any retained record. */
+    const peerObserve = vi.spyOn(peer.counts, "observe").mockRejectedValueOnce(new Error("Peer stopped after retaining start."));
+    /** Native preparation and replay must retain the original indexed route. */
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Fresh count overlap requested the complete world."));
+    /** Start the losing caller before allowing the peer to publish. */
+    const first = inventory.counts.replaceAbsolute(command);
+    try {
+      await Promise.race([
+        readEntered,
+        first.then(
+          /** An early completion would mean this test missed its intended read boundary. */
+          () => { throw new Error("Count completed before its gated preparation read."); },
+        ),
+      ]);
+      expect(storage.preparations).toHaveLength(0);
+      await expect(peer.counts.replaceAbsolute(command)).rejects.toThrow("Peer stopped after retaining start.");
+      /** Freeze the actual winner before releasing the already captured absent read. */
+      const retainedStart = await readOperation(command.operationId);
+      expect(retainedStart?.state).toBe(InventoryDurableOperationState.Completed);
+      /** The winner has published only its Started count and original policy quote. */
+      const retainedCount = await inventory.read.count(command.countId);
+      expect(retainedCount?.status).toBe(InventoryCountStatus.Started);
+      expect(retainedCount?.metadata?.pricingQuote).toBe("unchanged-preflight");
+      expect(storage.preparations).toHaveLength(1);
+      releaseRead();
+      /** The fresh loser may finish pure preparation, but must reuse the winner's retained start. */
+      const result = await first;
+      expect(storage.preparations).toHaveLength(2);
+      expect(result.count.metadata?.pricingQuote).toBe("unchanged-preflight");
+      expect(result.count.status).toBe(InventoryCountStatus.Completed);
+      expect(result.event?.stockEffects.map(
+        /** Compare the entire retained physical discrepancy independently of the returned receipt. */
+        ({ position, measurementsDelta }) => ({ position, measurementsDelta }),
+      )).toEqual([{
+        /** The public receipt and observation identify this exact immutable bucket. */
+        position: {
+          /** Retain the fixture's physical item and direct placement. */
+          ...loosePosition("store"),
+          /** The receipt selected this exact immutable revision. */
+          itemRevisionId: "item-a-v2",
+        },
+        /** Exactly two pieces reconcile the observed eight against received ten. */
+        measurementsDelta: observed("-2"),
+      }]);
+      expect((await inventory.read.positions(command.selector))[0]?.measurements).toEqual(observed("8"));
+      expect(storage.readSegmentedStockHead()).toMatchObject({
+        /** Receipt, start, observation and reconciliation each publish once. */
+        worldRevision: 4,
+        /** Only the receipt and physical discrepancy append journal events. */
+        recordSequence: 2,
+      });
+      expect(await readOperation(command.operationId)).toEqual(retainedStart);
+      /** Completed replay must add neither another preparation nor a publication. */
+      const acceptedHead = storage.readSegmentedStockHead();
+      expect(await createTestInventory(storage).counts.replaceAbsolute(command)).toEqual({
+        /** Reuse every retained result field from the completed lifecycle. */
+        ...result,
+        /** Attribute only the final call as a completed replay. */
+        replayed: true,
+      });
+      expect(storage.preparations).toHaveLength(2);
+      expect(storage.readSegmentedStockHead()).toEqual(acceptedHead);
+      expect(world).not.toHaveBeenCalled();
+    } finally {
+      releaseRead();
+      await first.catch(
+        /** Drain an interrupted losing caller before restoring the adapter observations. */
+        () => undefined,
+      );
+      world.mockRestore();
+      peerObserve.mockRestore();
+      operations.mockRestore();
+      events.mockRestore();
+    }
+  });
+
   it("converges concurrent absolute retries on one retained discrepancy", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
@@ -1747,7 +1935,7 @@ describe("indexed physical count lifecycle", () => {
     expect(world).not.toHaveBeenCalled();
   });
 
-  it.each([1_000, 4_000])("pages %i publicly received count events without rebuilding every posting",
+  it.each([1_000, 4_000])("pages %i publicly received count events with bounded numeric posting admissions",
     /** Exercise actual paginated item counts at two retained-history sizes. */
     async (eventCount) => {
     /** Public durable storage owns the ordinary receipt history and its real journal index. */
@@ -1821,7 +2009,7 @@ describe("indexed physical count lifecycle", () => {
     });
     /** Whole-world fallback must not conceal the direct indexed history path. */
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Paged count requested the complete world."));
-    /** Numeric Set admissions count actual sequence-posting visits during reconciliation. */
+    /** Numeric Set additions measure posting-union materialization, not every private array read. */
     let postingAdmissions = 0;
     /** Preserve the intrinsic behavior while observing numeric sequence membership work. */
     const add = Set.prototype.add;
@@ -1882,7 +2070,7 @@ describe("indexed physical count lifecycle", () => {
         /** Actual public seed pages, excluding publication-free retry. */
         pageCount,
       }));
-      // A constant number of visits per retained event permits page overlap without repeated whole-history unions.
+      // Bound repeated numeric union materialization; binary seeks and private array traversal remain source-reviewed.
       expect(postingAdmissions).toBeLessThanOrEqual(eventCount * 3);
     } finally {
       admissions.mockRestore();

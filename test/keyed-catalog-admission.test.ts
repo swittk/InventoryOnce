@@ -668,6 +668,20 @@ describe("keyed catalogue admission", () => {
     expect(inventoryCatalogRecordDigest(transformationContent)).not.toBe(
       inventoryCatalogRecordDigest({ ...transformationContent, itemIds: ["a", "c"] }),
     );
+    /** Hold exact identities and relationship membership fixed while changing only the recipe output quantity. */
+    const changedRecipe: InventoryCatalogTransformationRecordContent = {
+      ...transformationContent,
+      definition: lookupTransformation({
+        transformationId: "digest-transform", revisionId: "digest-transform-v1",
+        from: pieceItem("a", "a-v1"), to: pieceItem("b", "b-v1"), outputQuantity: "2",
+      }),
+    };
+    expect(inventoryCatalogRecordDigest(changedRecipe)).not.toBe(inventoryCatalogRecordDigest(transformationContent));
+    expect(advanceInventoryCatalogRoot({
+      catalogRoot: INVENTORY_EMPTY_CATALOG_ROOT, records: [committedRecord(changedRecipe)],
+    })).not.toBe(advanceInventoryCatalogRoot({
+      catalogRoot: INVENTORY_EMPTY_CATALOG_ROOT, records: [committedRecord(transformationContent)],
+    }));
     const root = advanceInventoryCatalogRoot({
       catalogRoot: INVENTORY_EMPTY_CATALOG_ROOT, records: [first, second],
     });

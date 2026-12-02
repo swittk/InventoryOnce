@@ -1850,6 +1850,10 @@ it.each([false, true])("keeps effective genealogy creators in the effective even
     (relation) => relation.createdByEventId,
   )).toEqual([creator.event.eventId]);
   expect(createInventoryProjectionDelta(replay.actualProjection, replay.projection).traceabilityChanges).toEqual([]);
+  // The unchanged conversion is also a no-op against its durable envelope-owned relation.
+  expect(createInventoryProjectionDelta(
+    replay.actualProjection, replay.projection, replay.actualTraceability,
+  ).traceabilityChanges).toEqual([]);
   /** Both replay modes must retain the durable envelope owner when this exact assertion is omitted. */
   const omittedReplay = replayInventoryHistoricalScenario({
     /** Use the same current immutable catalogue as the original retained history. */

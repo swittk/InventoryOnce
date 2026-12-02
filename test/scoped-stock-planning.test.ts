@@ -7649,8 +7649,8 @@ it.each([false, true])("normalizes each summary row identity once (reordered=%s)
     const expected = await canonical.collections.summary(input);
     /** Retain the real indexed segment and its immutable publication revision. */
     const segment = storage.readPositionSegment();
-    /** Count normalizations only after actual query rows have been returned. */
-    const returnedKeys = new WeakSet<Parameters<typeof stockModel.inventoryStockPositionIdentity>[0]>();
+    /** Keep a separate count for every real returned key, including keys needing no normalization. */
+    const normalizationsByReturnedKey = new Map<Parameters<typeof stockModel.inventoryStockPositionIdentity>[0], number>();
     /** Preserve the canonical identity implementation for every observed call. */
     const identity = stockModel.inventoryStockPositionIdentity;
     /** Number of real selected-row identity normalizations during summary acquisition. */
@@ -7660,7 +7660,9 @@ it.each([false, true])("normalizes each summary row identity once (reordered=%s)
       /** Real indexed selection supplies every row and predicate. */
       const rows = segment.queryPositions(selector);
       if (rows === undefined) return undefined;
-      for (const row of rows) returnedKeys.add(row.key);
+      for (const row of rows) {
+        if (!normalizationsByReturnedKey.has(row.key)) normalizationsByReturnedKey.set(row.key, 0);
+      }
       return reordered
         ? [...rows.filter(
           /** The first sorted run contains alternating real rows. */
@@ -7679,10 +7681,18 @@ it.each([false, true])("normalizes each summary row identity once (reordered=%s)
       queryPositions: query,
     });
     /** Observe exact identity work without changing the identity function or caller records. */
-    const identities = vi.spyOn(stockModel, "inventoryStockPositionIdentity").mockImplementation((key) => {
-      if (returnedKeys.has(key)) identityCalls += 1;
-      return identity(key);
-    });
+    const identities = vi.spyOn(stockModel, "inventoryStockPositionIdentity").mockImplementation(
+      /** Attribute only calls on actual returned keys without changing canonical identity behavior. */
+      (key) => {
+        /** Undefined distinguishes unrelated work from a returned key's valid zero count. */
+        const calls = normalizationsByReturnedKey.get(key);
+        if (calls !== undefined) {
+          identityCalls += 1;
+          normalizationsByReturnedKey.set(key, calls + 1);
+        }
+        return identity(key);
+      },
+    );
     /** Native collection acquisition must remain bounded to its member selectors. */
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Summary ordering requested the complete world."));
     try {
@@ -7700,6 +7710,10 @@ it.each([false, true])("normalizes each summary row identity once (reordered=%s)
         identityCalls,
       }));
       expect(identityCalls).toBeLessThanOrEqual(size);
+      expect(normalizationsByReturnedKey.size).toBe(size);
+      for (const [key, calls] of normalizationsByReturnedKey) {
+        expect(calls, identity(key)).toBeLessThanOrEqual(1);
+      }
     } finally {
       readSegment.mockRestore();
       identities.mockRestore();

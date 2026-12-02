@@ -1977,6 +1977,11 @@ describe("policy issue replay catalogue authority", () => {
       const unavailable = new Error("Catalogue lookup unavailable after completed policy issue.");
       /** Reject any keyed catalogue read on the native route. */
       const keyedRead = vi.spyOn(storage, "readInventoryCatalogRecords").mockRejectedValue(unavailable);
+      /** Reject relationship-index access when the completed funded replay needs no catalogue facts. */
+      const keyedQuery = vi.spyOn(storage, "queryInventoryCatalogRecords").mockImplementation(
+        /** Surface relationship reads through the same unavailable catalogue boundary. */
+        () => { throw unavailable; },
+      );
       /** Reject canonical catalogue fallback as well as accidental native world materialization. */
       const worldRead = vi.spyOn(storage, "readWorld").mockRejectedValue(unavailable);
       try {
@@ -1991,9 +1996,11 @@ describe("policy issue replay catalogue authority", () => {
           replayed: true,
         });
         expect(keyedRead).not.toHaveBeenCalled();
+        expect(keyedQuery).not.toHaveBeenCalled();
         expect(worldRead).not.toHaveBeenCalled();
       } finally {
         keyedRead.mockRestore();
+        keyedQuery.mockRestore();
         worldRead.mockRestore();
       }
       expect(await storage.readOperation(command.operationId)).toEqual(retained);

@@ -3459,3 +3459,46 @@ The integrated source must regenerate assurance before freeze, then complete the
 The frozen fe91317 candidate completed strict checks, all 1,500 trace cases in 25 files and all 39 assurance self-tests. Its complete suite returned 2,669 passes and one documentation failure across 81 files. The existing purpose-JSDoc gate identified exactly two arrow callbacks in the N04 catalogue-inspection canonical/bootstrap composition filters. Their containing named object properties had comments, but the callbacks lacked their own directly attached purpose prose. This is a documentation omission in the named-input refactor, not a package-retry behavior failure. The original failed branch, receipt, raw log and managed exit remain preserved.
 
 Added exactly one purpose comment to each callback. Reversing those two added comment lines restores the complete failed facade file byte for byte. All other production files and every test file remain exact fe91317 bytes; no executable expression, assertion, expected value or budget changes. The existing documentation suite must pass on this correction before regenerated assurance and a new frozen successor run. The failed run did not reach the production build, TLC suite or final report; copied c7 report artifacts provide no fe91317 qualification credit. No archive, app refresh, push or provider request was made for the failed head.
+
+
+## 2026-12-02 — PR8 Review16 coordinator source refinement
+
+- Root owns I12/I13/I14/I16/I17/N05/N07/N12 from the preserved 31-row Review16 reconciliation. The original extraction layout failure and explicitly unverified A01 remain separate; actual Auto review provenance is not conflated with the completed full-trigger check.
+- Complete migration keys/measurement vectors now remain pinned through preview, apply and the next catalogue change. The concurrent Begin fixture rejects unexpected paired roots before either caller waits for the reviewed winner.
+- Funded replay blocks exact, relationship and whole-world catalogue readers while retaining the real-deficit control. Transfer assertions establish the prior shortage and compare complete quantities and destination cardinality.
+- Static TypeScript references prove three removed private commit functions have no external caller. The active planRecordedExactTransfer and shared canonical/native/historical owners remain unchanged. This is unreachable-code removal, not a claimed supported runtime defect.
+- The retained-package purpose comment is refined; source-row fields explain unchanged shared placement, distinct owners and opposite dimension order. Existing test identities and all prior controls/budgets remain.
+- Original focused strict/type and existing migration/replay/transfer/documentation verification is recorded privately. Generated assurance and final integrated full/package/app qualification remain pending for the successor.
+
+
+## 2026-12-02 — Scalar retry meaning and large catalogue buckets
+
+Required scalar publication now binds the canonical selected item definition through the existing item normalizer and digest. Concurrent first-revision requests with different immutable lot rules cannot replay one another. The candidate item on append and retained item on activation keep the same identity after normalization, including valid factory declarations with unsorted qualified dimensions. Unchanged selection still remains a read and does not invoke the factory or acquire an operation. Existing default, constant and callback audit-reason behavior is preserved.
+
+Admitted relationship rows are appended individually before the existing sort. Reader page limits do not constrain the size of a valid admitted bucket, so this removes the function-argument limit without introducing a size policy or changing query bounds. Tests publish one legitimate scalar family with 200,000 compact package definitions, verify exact ordered boundary identities and contents, and retain the native whole-world-read trap. This is a correctness boundary case, not a throughput guarantee.
+
+Catalogue regression assertions now require the historical activation to be visible before and after replay, one actual native publication input before direct adapter replay, and changed record/root commitments when a transformation's output quantity changes while identities and membership remain fixed. Scalar helper comments name their required exact keys and complete buckets; race-state comments distinguish callback counting, read interleaving, re-entry and the retained peer head.
+
+The unchanged predecessor passed strict source and test checks, then the seven selected new cases returned four passes and three failures; 50 existing cases were filtered. The failures were two changed-lot replay cases and the admitted-bucket argument overflow, with no fixture or type failure. The identical regression and control bytes all pass after the two source fixes. Final strict checks and six complete focused files passed 180 assertions with no skips or todo cases, and all 352 captured inputs remained stable. Runtime was Node 24.14.1, TypeScript 5.9.3 and Vitest 4.0.5, with CI unset and one worker. Combined full, build, formal, archive, installed-package and application qualification remain separate.
+
+
+## 2026-12-02 — Retained whereabouts history and complete public result checks
+
+Scoped whereabouts history now returns its retained event indexes together with exact item/cohort hydration pairs. It no longer constructs three empty position indexes that the caller immediately replaces. Current rows still come from the same fenced position reader; event membership, historical correction roots and acquisition order are unchanged.
+
+The current direct-position contract permits a selector decline for unavailable placement ancestry. Exact item/cohort queries do not request ancestry, so no arbitrary direct-selector decline guard or invalid-adapter fixture was added. Existing native history and canonical missing-capability controls remain intact.
+
+Composition replay now checks the complete first result and replay flag. Transfer checks require complete native keys and exact quantities at Prepare, Dispatch and Receive. Transformation recovery retains the originally frozen event identity before and after publication, and first public results agree across native and canonical routes. Historical no-op deltas are checked against both effective and durable traceability in both replay modes. Placement-assertion comments explain the fixed source package and unchanged output location.
+
+Source and test strict checks and all 117 cases across seven focused files, including documentation, passed with unchanged inputs. These are a return-shape improvement and stronger existing controls; no production-failure baseline or performance measurement is claimed. Full, formal, build and downstream qualification remain separate.
+
+
+## 2026-12-02 — Review 16 count and reservation contract adjudication
+
+Worked from exact 0e4c44793c852b96d0b4871fe227cb6b25a4880b in the existing counts helper worktree, preserving the Review 15 donor branch. I07 now separates filtered event results from resource-posting results and requires both real serial funding receipts in the latter. I08 names and documents reservation fixture arguments without changing lifecycle inputs. I15 checks the normalization budget for every returned key, permits zero work, and retains the complete canonical result and aggregate limit.
+
+I04's requested atomic hook admission is declined under the existing side-effect-free preparation contract. One public native overlap control passes on unchanged production: an actual absent read overlaps a peer's retained start, both fresh callers prepare, and one frozen quote, exact signed discrepancy and completed replay remain stable. The capability comment now distinguishes observed retained retries from overlapping fresh preparation. N10 retains its original Set-admission limit and all page/cut/result checks, with wording limited to numeric posting materialization; it does not claim to count private array visits.
+
+I03's mixed placement/whereabouts premise violates the shared key validator and public lifecycle producers; ordinary claims exclude unplaced capacity and canonical deficit pools already distinguish whereabouts. N08's component IDs come from defined rows in the same captured readonly context. A01 remains an unverified, unsupported private callback-failure proposal: native publication precomputes dimensions, and canonical publication reads its own retained immutable revision. No solver/index behavior or runtime guard changes were made.
+
+Strict source and test checks passed. The added contract control passed with 59 intentionally filtered cases on all 91 unchanged production files. Final existing focused suites passed 567 cases in four files (60 counts, 32 reservations, 473 stock planning, two documentation), with all 352 captured inputs stable. Private inspection/reader corrections are retained separately from product results. Evidence and eight exact original objects remain outside Git under review16-counts-helper; root owns integration, regenerated assurance and original full/package qualification.

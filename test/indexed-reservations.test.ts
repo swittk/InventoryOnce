@@ -411,30 +411,88 @@ describe("indexed ordinary reservation lifecycle", () => {
     ] });
     await inventory.stock.receive({ operationId: "other-revision-stock", occurredAtEpochMs: time0,
       to: loosePosition("a"), itemRevisionId: "item-a-v1", amount: stockAmount("20", "piece") });
+    /** Named occurrence and selection for one real broad lifecycle claim. */
+    interface ReservationLifecycleSeed {
+      /** Stable claim identity, also used to derive its distinct reserve operation. */
+      readonly reservationId: string;
+      /** Physical occurrence followed by the fixture's durable clock. */
+      readonly createdAtEpochMs: number;
+      /** Optional direct placement; absence keeps the claim broad across both bins. */
+      readonly placementNodeId?: string;
+      /** Optional inclusive expiry boundary independent of placement selection. */
+      readonly expiresAtEpochMs?: number;
+    }
     /** Publish real broad claims, with the clock following each occurrence. */
-    const reserve = async (reservationId: string, createdAtEpochMs: number, placementNodeId?: string, expiresAtEpochMs?: number) => {
+    const reserve = async ({ reservationId, createdAtEpochMs, placementNodeId, expiresAtEpochMs }: ReservationLifecycleSeed) => {
       now = createdAtEpochMs;
-      return inventory.reservations.reserve({ operationId: `reserve-${reservationId}`, reservationId, itemRevisionId: "item-a-v2",
-        selector: { itemId: "item-a", ...(placementNodeId === undefined ? {} : { placementNodeIds: [placementNodeId] }) },
-        requested: parseQuantity("1", "piece"), createdAtEpochMs,
-        ...(expiresAtEpochMs === undefined ? {} : { expiresAtEpochMs }) });
+      return inventory.reservations.reserve({
+        /** Keep each public reserve call independently replayable. */
+        operationId: "reserve-" + reservationId,
+        /** Retain the requested lifecycle identity. */
+        reservationId,
+        /** Every fixture claim uses the same exact immutable item definition. */
+        itemRevisionId: "item-a-v2",
+        /** Select the named direct bin only when the fixture asks for one. */
+        selector: {
+          /** The current revision belongs to this fixture item. */
+          itemId: "item-a",
+          ...(placementNodeId === undefined ? {} : {
+            /** A named placement narrows the broad claim to one real bin. */
+            placementNodeIds: [placementNodeId],
+          }),
+        },
+        /** One piece makes every selected lifecycle contribution independently visible. */
+        requested: parseQuantity("1", "piece"),
+        /** Preserve the supplied physical creation cut. */
+        createdAtEpochMs,
+        ...(expiresAtEpochMs === undefined ? {} : {
+          /** Expiry may be supplied without a placement restriction. */
+          expiresAtEpochMs,
+        }),
+      });
     };
     now = time1;
     await inventory.reservations.reserve({ operationId: "reserve-other-revision", reservationId: "other-revision", itemRevisionId: "item-a-v1",
       selector: { itemId: "item-a", itemRevisionIds: ["item-a-v1"] }, requested: parseQuantity("1", "piece"), createdAtEpochMs: time1 });
-    await reserve("a", time1);
+    await reserve({
+      /** Identify the first broad claim. */
+      reservationId: "a",
+      /** Create both initial broad claims at the same cut. */
+      createdAtEpochMs: time1,
+    });
     await inventory.reservations.refine({ operationId: "refine-a-once", reservationId: "a",
       selector: { itemId: "item-a", placementNodeIds: ["a", "b"] }, occurredAtEpochMs: time1 });
     await inventory.reservations.refine({ operationId: "refine-a-twice", reservationId: "a",
       selector: { itemId: "item-a", placementNodeIds: ["a"] }, occurredAtEpochMs: time1 });
-    await reserve("b", time1);
+    await reserve({
+      /** Identify the second broad claim. */
+      reservationId: "b",
+      /** Share the initial lifecycle cut with claim a. */
+      createdAtEpochMs: time1,
+    });
     now = time1 + 1;
     await inventory.reservations.allocateByPolicy({ operationId: "allocate-a", reservationId: "a",
       method: InventoryAllocationMethod.Fifo, occurredAtEpochMs: now });
     await inventory.reservations.refine({ operationId: "refine-b", reservationId: "b",
       selector: { itemId: "item-a", placementNodeIds: ["b"] }, occurredAtEpochMs: now });
-    await reserve("c", time1 + 2, "b", time1 + 4);
-    await reserve("e", time1 + 2, "b");
+    await reserve({
+      /** Identify the claim whose inclusive expiry is queried. */
+      reservationId: "c",
+      /** Start after a has received its exact hold. */
+      createdAtEpochMs: time1 + 2,
+      /** Keep this broad claim in the second real bin. */
+      placementNodeId: "b",
+      /** Expire exactly at the later query boundary. */
+      expiresAtEpochMs: time1 + 4,
+    });
+    await reserve({
+      /** Retain a nonexpiring broad peer beside c. */
+      reservationId: "e",
+      /** Publish the peer at the same physical cut. */
+      createdAtEpochMs: time1 + 2,
+      /** Share the second real bin with c. */
+      placementNodeId: "b",
+    });
     now = time1 + 3;
     await inventory.reservations.release({ operationId: "release-a", reservationId: "a", occurredAtEpochMs: now });
     await inventory.reservations.release({ operationId: "release-b", reservationId: "b", occurredAtEpochMs: now });
@@ -443,7 +501,14 @@ describe("indexed ordinary reservation lifecycle", () => {
     expect(storage.querySegmentedReservations({ itemRevisionId: "item-a-v2", atEpochMs: time1 + 4 }).operations.map(({ reservationId }) => reservationId)).not.toContain("c");
     now = time1 + 4;
     await inventory.reservations.expire({ operationId: "expire-c", reservationId: "c", occurredAtEpochMs: now });
-    await reserve("d", time1 + 5, "b");
+    await reserve({
+      /** Add the final broad claim after c expires. */
+      reservationId: "d",
+      /** Keep the final query cut distinct. */
+      createdAtEpochMs: time1 + 5,
+      /** Select the second real bin. */
+      placementNodeId: "b",
+    });
     /** Read the bounded diagnostic after all later lifecycle changes are already published. */
     const broadAt = (atEpochMs: number) => storage.querySegmentedReservations({
       selection: InventoryReservationQuerySelection.BroadRepresentatives, itemRevisionId: "item-a-v2", atEpochMs,

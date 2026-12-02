@@ -119,10 +119,10 @@ export async function readInventoryScopedWhereabouts<Result>(
     }
     const events = await readScopedWhereaboutsEvents(storage, resourceKeys, head.recordSequence);
     if (events === undefined) continue;
-    /** Collect exact item/cohort membership while indexing retained events, before the single final lifecycle reduction. */
-    const cohortsByItemId = new Map<string, Set<string>>();
-    const state = buildIndexedWhereaboutsReadState(events, selectedCohorts, cohortsByItemId);
-    const positions = unsupportedSelector ? undefined : await readScopedWhereaboutsPositions(segment, cohortsByItemId, selectedCohorts);
+    /** Retain event indexes and their exact hydration pairs without constructing unused current-position indexes. */
+    const history = buildIndexedWhereaboutsReadState(events, selectedCohorts);
+    /** Capture actual current rows for the retained pairs before constructing their position indexes. */
+    const positions = unsupportedSelector ? undefined : await readScopedWhereaboutsPositions(segment, history.cohortsByItemId, selectedCohorts);
     const afterRevision = await segment.revision();
     const latestRevision = await (await storage.readPositionSegment()).revision();
     const after = await storage.readSegmentedStockHead();
@@ -130,7 +130,7 @@ export async function readInventoryScopedWhereabouts<Result>(
         after.worldRevision !== head.worldRevision || after.recordSequence !== head.recordSequence ||
         after.catalogRoot !== head.catalogRoot) continue;
     if (positions === undefined) return undefined;
-    return input.read({ ...state, ...indexScopedWhereaboutsPositions(positions) });
+    return input.read({ ...history.state, ...indexScopedWhereaboutsPositions(positions) });
   }
   throw new Error("Inventory whereabouts read could not capture one published revision after 3 attempts.");
 }
@@ -176,13 +176,23 @@ async function readScopedWhereaboutsEvents(
   return [...events.values()].sort(compareWhereaboutsEventSequence);
 }
 
-/** Preserve the existing exact-cohort history indexes without fabricating unrelated projection state. */
+/** Retained cohort history and the exact current rows needed to complete it under one publication fence. */
+interface IndexedWhereaboutsHistory {
+  /** Event-only indexes consumed by the shared lifecycle reducer after current positions are captured. */
+  readonly state: Pick<InventoryWhereaboutsReadState,
+    "events" | "eventIdsBySequence" | "eventSequencesByWhereaboutsId"
+  >;
+  /** Exact item/cohort pairs include membership inherited from retained correction roots. */
+  readonly cohortsByItemId: ReadonlyMap<string, ReadonlySet<string>>;
+}
+
+/** Index retained cohort events and return their current-position hydration pairs together. */
 function buildIndexedWhereaboutsReadState(
   orderedEvents: readonly InventoryCommittedEvent[],
   whereaboutsIds: ReadonlySet<string>,
-  /** Hydration pairs include inherited correction-root membership from the same retained events. */
-  cohortsByItemId: Map<string, Set<string>>,
-): InventoryWhereaboutsReadState {
+): IndexedWhereaboutsHistory {
+  /** Own the exact hydration pairs derived during this event-indexing pass. */
+  const cohortsByItemId = new Map<string, Set<string>>();
   /** Retain exact journal envelopes so corrections can resolve their original roots. */
   const events = createInventorySparseRecord<InventoryCommittedEvent>();
   /** Preserve durable sequence lookup for the shared lifecycle reducer. */
@@ -218,18 +228,17 @@ function buildIndexedWhereaboutsReadState(
   }
   for (const [id, sequences] of sequencesByCohort) setInventorySparseRecordValue(eventSequencesByWhereaboutsId, id, sequences);
   return {
-    /** Retained envelopes include the original roots needed by correction history. */
-    events,
-    /** Resolve durable journal sequence to the exact retained envelope. */
-    eventIdsBySequence,
-    /** Preserve history-only cohorts even when no hydration pair was collected. */
-    eventSequencesByWhereaboutsId,
-    /** Current rows are filled from the fenced native position reader after history indexing. */
-    positions: createInventorySparseRecord<InventoryStockPosition>(),
-    /** Current cohort postings are populated by the same subsequent hydration. */
-    positionIdsByWhereaboutsId: createInventorySparseRecord<readonly string[]>(),
-    /** Current item postings remain separate from retained historical membership. */
-    positionIdsByItemId: createInventorySparseRecord<readonly string[]>(),
+    /** Event indexes remain independent of the current positions captured by the caller. */
+    state: {
+      /** Retained envelopes include the original roots needed by correction history. */
+      events,
+      /** Resolve durable journal sequence to the exact retained envelope. */
+      eventIdsBySequence,
+      /** Preserve history-only cohorts even when no hydration pair was collected. */
+      eventSequencesByWhereaboutsId,
+    },
+    /** Pass exact hydration membership as a result rather than mutating a caller-owned map. */
+    cohortsByItemId,
   };
 }
 

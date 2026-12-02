@@ -726,10 +726,13 @@ for (const canonical of [false, true]) {
           const position = { itemId: first.itemId, placementNodeId: "store" };
           const received = await inventory.stock.receive({ operationId: "callback-race-seed", occurredAtEpochMs: time0,
             to: position, amount: stockAmount("10", "piece") });
-          /** Only the read after the caller has returned its genuine selected plan is interleaved. */
+          /** Count caller callback invocations independently of internal replanning. */
           let callbackCalls = 0;
+          /** Arm the world-read interleave after the callback returns its genuine selected plan. */
           let callbackCaptured = false;
+          /** Prevent the peer's own reads from entering this race again. */
           let interleaved = false;
+          /** Preserve the peer publication head for the final durable-state comparison. */
           let peerHead: ReturnType<typeof backing.readSegmentedStockHead> | undefined;
           /** This nested publication cannot re-enter the interleave after its one-shot flag is set. */
           const activatePeer = async (): Promise<void> => {

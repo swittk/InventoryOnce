@@ -2325,82 +2325,6 @@ function assertInventoryPhysicalPackageOwners({ lines, event }: AssertInventoryP
   }
 }
 
-/** Commit one already-normalized event draft through the durable staged coordinator. */
-async function commitInventoryEventDraft(
-  owner: InventoryOnce,
-  event: InventoryEventDraft,
-  validateWorld?: (world: InventoryWorldState) => void
-): Promise<InventoryOnceEventResult> {
-  const internals = requireInventoryOnceInternals(owner);
-  if (validateWorld === undefined) {
-    const segmented = await commitInventorySegmentedStockEventIfEligible(
-      owner,
-      event
-    );
-    if (segmented !== undefined) return segmented;
-  }
-  const result = await commitInventoryOperation({
-    /** Resolve definitions from this attempt's accepted publication. */
-    catalog: (world) => inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
-    storage: internals.storage,
-    operationId: event.operationId,
-    intentFingerprint: inventoryEventIntentFingerprint(event),
-    clock: internals.clock,
-    deficitPolicy: internals.deficitPolicy,
-    /** Freeze this already-built event against the current published world. */
-    plan: ({ world }) => {
-      validateWorld?.(world);
-      return { event };
-    },
-  });
-  return createInventoryOnceEventResult(result);
-}
-
-/** Try one simple stock-only event through adapter-native segmented state before whole-world fallback. */
-async function commitInventorySegmentedStockEventIfEligible(
-  owner: InventoryOnce,
-  event: InventoryEventDraft
-): Promise<InventoryOnceEventResult | undefined> {
-  const internals = requireInventoryOnceInternals(owner);
-  const storage = internals.storage;
-  if (!inventoryStorageSupportsSegmentedStockEventCommit(storage) || !inventoryStorageSupportsKeyedCatalog(storage)) return undefined;
-  const intentFingerprint = inventoryEventIntentFingerprint(event);
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    const retained = await storage.readOperation(event.operationId);
-    if (retained !== undefined) {
-      if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
-      const receipt = await resumeInventoryDurableOperation(storage, event.operationId);
-      const completed = await storage.readOperation(event.operationId);
-      return createInventoryOnceEventResult({ receipt, ...(completed?.event === undefined ? {} : { event: completed.event }), replayed: true });
-    }
-    const context = await prepareInventoryScopedCatalog({
-      storage, keys: inventoryCatalogKeysForEvent(event),
-      ...(internals.configuredCatalog === undefined ? {} : { configuredCatalog: internals.configuredCatalog }),
-    });
-    try {
-      const committed = await storage.commitSegmentedStockEvent({
-        catalogRoot: context.head.catalogRoot, ...(context.initialCatalog === undefined ? {} : { initialCatalog: context.initialCatalog }),
-        operationId: event.operationId, intentFingerprint, recordedAtEpochMs: internals.clock.nowEpochMs(),
-        expectedWorldRevision: context.head.worldRevision, expectedRecordSequence: context.head.recordSequence,
-        deficitPolicy: internals.deficitPolicy, event,
-      });
-      if (committed !== undefined) return {
-        receipt: { operationId: event.operationId, recordedAtEpochMs: committed.recordedAtEpochMs, worldRevision: committed.worldRevision, eventId: committed.event.eventId },
-        event: committed.event, replayed: committed.replayed,
-      };
-      if ((await storage.readSegmentedStockHead()).worldRevision === context.head.worldRevision) return undefined;
-    } catch (error) {
-      if (error instanceof InventoryApplyingOperationConflictError) {
-        await resumeInventoryDurableOperation(storage, error.applyingOperationId);
-        continue;
-      }
-      if (error instanceof InventoryWorldRevisionConflictError || error instanceof InventoryCatalogRevisionConflictError) continue;
-      throw error;
-    }
-  }
-  throw new Error(`Inventory operation '${event.operationId}' could not freeze a current stock revision.`);
-}
-
 /**
  * Try one state-dependent correction/repair envelope through adapter-native stock/journal state.
  * Exact world and journal fences make a stale plan decline cleanly to normal coordinator replanning.
@@ -4321,26 +4245,6 @@ interface InventoryPolicyStockSource {
   ancestry(nodeId: string): InventorySegmentedResult<readonly string[]>;
   /** Exact facts for a direct contents move without visiting any descendants. */
   directContents(nodeId: string, into: string): InventorySegmentedResult<InventorySegmentedDirectContents>;
-}
-
-/** Freeze exact transfer replay evidence and partition Record shortfalls at the same publication fence. */
-async function commitInventoryReportedExactTransfer(
-  owner: InventoryOnce,
-  event: InventoryEventDraft
-): Promise<InventoryOnceEventResult> {
-  const internals = requireInventoryOnceInternals(owner);
-  // Exact Reject-mode transfers need no planning read. The native publisher owns the receipt revision.
-  // The ordinary event owner tries native publication once, then uses the canonical coordinator.
-  if (internals.deficitPolicy === InventoryDeficitPolicy.Reject) return commitInventoryEventDraft(owner, event);
-  const intentFingerprint = inventoryEventIntentFingerprint(event);
-  return commitInventoryScopedMovement({
-    internals,
-    operationId: event.operationId,
-    intentFingerprint,
-    requestedEvent: event,
-    /** Partition Record reports against the same fenced source used by other scoped movements. */
-    plan: async (source) => planRecordedExactTransfer({ catalog: internals.catalog, event, readPosition: source.position }),
-  });
 }
 
 /** One exact reported transfer and the source facts at its publication fence. */

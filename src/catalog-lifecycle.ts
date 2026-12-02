@@ -1,4 +1,5 @@
 import { compareInventoryIdentityText } from "./ordering.js";
+import { defineInventoryItem, inventoryItemRevisionDigest } from "./catalog.js";
 import type {
   InventoryItemDefinitionRevision,
   InventoryPackagingDefinitionRevision,
@@ -212,7 +213,7 @@ export async function ensureInventoryScalarCatalogRevision({
       storage,
       itemId: normalizedItemId,
       requestedUnit: normalizedRequestedUnit,
-      selectedItemRevisionId: selected.revisionId,
+      selectedItem: selected,
       declaration, allowCreate, activateRevision,
       ...(typeof reason === "string" ? { authoredReason: reason } : {}),
       ...(inheritedActiveRevisionId === undefined ? {} : { expectedActiveItemRevisionId: inheritedActiveRevisionId }),
@@ -242,7 +243,7 @@ export async function ensureInventoryScalarCatalogRevision({
     storage,
     itemId: normalizedItemId,
     requestedUnit: normalizedRequestedUnit,
-    selectedItemRevisionId: definitions.item.revisionId,
+    selectedItem: definitions.item,
     declaration, allowCreate, activateRevision,
     ...(typeof reason === "string" ? { authoredReason: reason } : {}),
     operationId,
@@ -297,8 +298,8 @@ interface PublishScalarCatalogInput {
   readonly itemId: ItemId;
   /** Exact command unit that must resolve inside the selected retained revision. */
   readonly requestedUnit: string;
-  /** Exact revision selected after publication. */
-  readonly selectedItemRevisionId: string;
+  /** Candidate or retained item whose canonical immutable meaning is selected by this publication. */
+  readonly selectedItem: InventoryItemDefinitionRevision;
   /** Complete normalized physical meaning selected by this scalar command. */
   readonly declaration: InventoryScalarCatalogDeclaration;
   /** Whether the caller permits appending an unretained physical meaning. */
@@ -330,7 +331,7 @@ async function publishScalarCatalog({
   storage,
   itemId,
   requestedUnit,
-  selectedItemRevisionId,
+  selectedItem,
   declaration,
   allowCreate,
   activateRevision,
@@ -344,6 +345,8 @@ async function publishScalarCatalog({
   expectedActiveItemRevisionId,
   reason,
 }: PublishScalarCatalogInput): Promise<EnsureInventoryScalarCatalogRevisionResult> {
+  /** Candidate and retained activation paths select the same exact immutable revision identity. */
+  const selectedItemRevisionId = selectedItem.revisionId;
   /** Validate both fresh prepared results and a replay's current selection through the same scalar rules. */
   const selectedCatalog = (catalog: InventoryCatalogLookup): InventoryCatalogLookup => {
     assertScalarRevisionBelongsToItem(catalog, itemId, selectedItemRevisionId);
@@ -352,10 +355,12 @@ async function publishScalarCatalog({
   };
   const header = { operationId: requireCatalogIdentity(operationId, "operationId"), occurredAtEpochMs, reason };
   const extension = { itemRevisions, packagingRevisions, activeItemRevisionIds };
+  /** Use admission normalization so raw factory dimension order cannot change retained item meaning. */
+  const selectedItemMeaning = inventoryItemRevisionDigest(defineInventoryItem(selectedItem));
   /** Selection may turn an append into activation; the scalar meaning and selected identity stay the same. */
   const intentFingerprint = inventoryIntentFingerprint([
     "scalar-catalog", header.operationId, occurredAtEpochMs, itemId, requestedUnit, selectedItemRevisionId,
-    declaration.primaryUnit,
+    selectedItemMeaning, declaration.primaryUnit,
     declaration.packageLevels.map(
       /** Retain exact canonical package meaning independently of which rows still need publication. */
       (level) => [level.unit, level.primaryQuantity],
@@ -417,7 +422,7 @@ function unchangedScalarCatalog(
   };
 }
 
-/** Find retained scalar revisions with the same physical primary/package declaration. */
+/** Find physical matches using the complete item-family bucket and package buckets for its candidate revisions. */
 function matchingScalarPhysicalRevisions(
   catalog: InventoryCatalogLookup,
   declaration: InventoryScalarCatalogDeclaration
@@ -505,7 +510,7 @@ function normalizeScalarPackageLevels(
   return normalized;
 }
 
-/** Read simple scalar package declarations belonging to one exact item revision. */
+/** Read scalar package declarations using the exact item key and its complete package bucket. */
 function scalarPackageLevelsForRevision(
   catalog: InventoryCatalogLookup,
   itemId: ItemId,
@@ -587,7 +592,7 @@ function assertScalarRequestedUnitDeclared(
   }
 }
 
-/** Prove a command unit resolves inside one exact retained scalar revision. */
+/** Resolve a command unit using the exact item key; non-primary units also require its complete package bucket. */
 function assertScalarUnitResolves(
   catalog: InventoryCatalogLookup,
   itemId: ItemId,
@@ -617,7 +622,7 @@ function assertScalarUnitResolves(
   }
 }
 
-/** Require a retained revision to belong to the requested stable item. */
+/** Require stable-item ownership using only the prepared exact item-revision key. */
 function assertScalarRevisionBelongsToItem(
   catalog: InventoryCatalogLookup,
   itemId: ItemId,
