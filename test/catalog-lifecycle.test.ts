@@ -933,6 +933,19 @@ it.each([false, true])("returns the prepared scalar catalogue after fresh public
     }
     return queryCatalog(input);
   });
+  /** Preserve real exact-key acquisition while the scalar result is being prepared before publication. */
+  const readCatalogRecords = backing.readInventoryCatalogRecords.bind(backing);
+  /** Reject any exact-key catalogue reacquisition after the native publisher has completed. */
+  const exactCatalogRead = vi.spyOn(backing, "readInventoryCatalogRecords").mockImplementation(
+    /** Keep the accepted-root exact reader until the real publication closes its result boundary. */
+    (input) => {
+      if (publicationCompleted) {
+        completedCatalogueReads += 1;
+        throw new Error("Catalogue acquisition after completed scalar publication failed.");
+      }
+      return readCatalogRecords(input);
+    }
+  );
   const commit = backing.commitSegmentedCatalogOperation.bind(backing);
   const publication = vi.spyOn(backing, "commitSegmentedCatalogOperation").mockImplementation(async (input) => {
     const result = await commit(input);
@@ -964,6 +977,7 @@ it.each([false, true])("returns the prepared scalar catalogue after fresh public
     expect(completedCatalogueReads).toBe(0);
   } finally {
     publication.mockRestore();
+    exactCatalogRead.mockRestore();
     query.mockRestore();
     world.mockRestore();
   }

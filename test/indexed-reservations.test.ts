@@ -300,10 +300,17 @@ describe("indexed ordinary reservation lifecycle", () => {
       itemRevisionId: "item-a-v2", atEpochMs: time1 + 2 })).toEqual(ordinary);
     const matching = storage.querySegmentedReservations({ positions: [{ position, ancestry: ["a"] }], atEpochMs: time1 + 2 });
     expect(matching.operations.map(({ reservationId }) => reservationId)).toEqual(["a"]);
-    const operation = exact.operations[0]!;
+    /** The exact query must expose its one required allocation operation. */
+    const operation = exact.operations[0];
+    if (operation === undefined) throw new Error("Missing exact allocation operation.");
+    /** Compact evidence must retain the operation's one selected position. */
     const postings = inventoryReservationExactEvidencePostings(operation);
     expect(postings).toHaveLength(1);
-    const evidence = postings[0]!.evidence;
+    /** Narrow the required posting before reading its exact allocation payload. */
+    const posting = postings[0];
+    if (posting === undefined) throw new Error("Missing exact allocation posting.");
+    /** Duplicate input evidence must still collapse to the same exact hold. */
+    const evidence = posting.evidence;
     const compact = inventoryReservationExactEvidenceForPool({ evidence: [evidence, evidence], positions: [position],
       itemRevisionId: "item-a-v2", atEpochMs: time1 + 2 });
     expect(compact).toHaveLength(1);
@@ -680,6 +687,159 @@ describe("indexed ordinary reservation lifecycle", () => {
       ({ reservationId }) => reservationId)).toEqual(expectedLotClaims);
     expect(emptyIntersectionVisits).toBeLessThanOrEqual(size);
   });
+
+  it.each([16, 64])("reuses exhausted broad intersections across %i published lot positions",
+    /** Count actual index candidates over publicly produced broad claims and distinct stock lots. */
+    async (size) => {
+      /** The public producer and adopted index share the same immutable item definitions. */
+      const catalog = createTabletCatalog();
+      /** Retain ordinary physical receipts and reservation operations before measuring queries. */
+      const storage = createInMemoryInventoryDurableStorage();
+      /** Public commands create every position and active claim in this fixture. */
+      const inventory = createInventoryOnce({
+        /** Publish the real fixture catalogue with the first receipt. */
+        catalog,
+        /** Retain the complete public history used by the index adoption boundary. */
+        storage,
+        /** All claims are active at this deterministic later record time. */
+        clock: {
+          /** Return the shared durable time without changing occurrence eligibility. */
+          nowEpochMs: () => time2,
+        },
+        /** Preserve the ordinary physical-truth policy used by the adjacent intersection test. */
+        deficitPolicy: InventoryDeficitPolicy.Record,
+      });
+      await inventory.stock.receiveMany({
+        /** One real public receipt establishes every distinct lot position. */
+        operationId: "broad-intersection-stock",
+        /** Supply precedes every reservation's occurrence cut. */
+        occurredAtEpochMs: time0,
+        /** Stock rows differ only by lot and share the broad claims' direct placement. */
+        lines: Array.from({
+          /** Increase real selected rows and broad claims together. */
+          length: size,
+        },
+        /** Give each public stock row its own retained lot identity. */
+        (_, index) => ({
+          /** The shared placement keeps all broad eligibility postings identical. */
+          to: loosePosition("store", {
+            /** An actual lot variant prevents duplicate query rows from substituting for the workload. */
+            lotId: "lot-" + index,
+          }),
+          /** Each distinct lot backs exactly one piece of the total admitted demand. */
+          amount: stockAmount("1", "piece"),
+        })),
+      });
+      /** Exact union membership expected from every matching position query. */
+      const expectedIds: string[] = [];
+      for (let index = 0; index < size; index += 1) {
+        /** Preserve each distinct claim identity across the query's overlapping clauses. */
+        const reservationId = "broad-" + index;
+        expectedIds.push(reservationId);
+        await inventory.reservations.reserve({
+          /** Every broad claim is admitted through an ordinary public lifecycle operation. */
+          operationId: "reserve-" + reservationId,
+          /** Keep this claim distinct from all other one-piece demands. */
+          reservationId,
+          /** The fixture's active scalar definition owns every received lot. */
+          itemRevisionId: "item-a-v2",
+          /** No lot constraint means each claim matches all real selected lot variants. */
+          selector: {
+            /** All claims belong to the publicly received item. */
+            itemId: "item-a",
+            /** Keep the shared direct-placement eligibility constant across positions. */
+            placementNodeIds: ["store"],
+          },
+          /** Total admitted demand equals the real N-piece supply. */
+          requested: parseQuantity("1", "piece"),
+          /** All retained intervals start at this one public occurrence cut. */
+          createdAtEpochMs: time1,
+        });
+      }
+      expectedIds.sort();
+      /** Explicit snapshot adoption reads actual public history once outside the measured query. */
+      const world = await storage.readWorld();
+      /** Observe identity reads without changing any retained lifecycle field or matcher result. */
+      let candidateVisits = 0;
+      /** Transparent copied payloads expose how often the adopted index revisits candidates. */
+      const operations = Object.fromEntries(Object.entries(world.reservations.operations).map(
+        /** Keep every public operation field and its ordinary reservation identity. */
+        ([operationId, operation]) => [operationId, {
+          ...operation,
+          /** Candidate selection and deterministic result ordering both read this real identity. */
+          get reservationId() { candidateVisits += 1; return operation.reservationId; },
+        }],
+      ));
+      /** The normal reference index owns posting construction and all residual selection. */
+      const index = new InMemoryInventoryReservationIndex({ ...world.reservations,
+        /** Adopt the genuine operation values with transparent visit observation. */
+        operations,
+      },
+      /** Use the actual retained revision's declared qualified dimensions. */
+      (revisionId) => catalog.itemRevision(revisionId).qualifiedDimensions.map(
+        /** Extract each declared identity for ordinary wildcard posting construction. */
+        ({ dimensionId }) => dimensionId,
+      ));
+      /** Query the complete physical identities actually published by the receipt. */
+      const positions = Object.values(world.projection.positions).map(
+        /** All selected rows share the real direct ancestry at store. */
+        ({ key }) => ({
+          /** Preserve every item, revision, placement and lot dimension. */
+          position: key,
+          /** The fixture has no parent above the one direct placement. */
+          ancestry: ["store"],
+        }),
+      );
+      expect(positions).toHaveLength(size);
+      candidateVisits = 0;
+      /** One position already reaches the complete broad-claim union. */
+      const one = index.query({
+        /** Establish the candidate and sorting work required by one real lot. */
+        positions: positions.slice(0, 1),
+        /** Select the active cut after every claim was created. */
+        atEpochMs: time1,
+      });
+      /** Freeze the ordinary one-position cost before test assertions inspect result identities. */
+      const singleVisits = candidateVisits;
+      expect(one.operations.map(
+        /** Every broad claim must be present before testing reuse over more positions. */
+        ({ reservationId }) => reservationId,
+      )).toEqual(expectedIds);
+      candidateVisits = 0;
+      /** N lot variants must preserve that union without revisiting N candidates for each clause. */
+      const many = index.query({
+        /** Keep all distinct publicly produced lot positions in the same query. */
+        positions,
+        /** Reuse is local to this fixed active occurrence cut. */
+        atEpochMs: time1,
+      });
+      /** Freeze actual repeated-query work before result assertions access the same identities. */
+      const repeatedVisits = candidateVisits;
+      expect(many).toEqual(one);
+      // Residual revision rejection and historical absence must not poison a later valid query.
+      expect(index.query({
+        /** Deliberately select a different valid retained revision as the semantic residual. */
+        itemRevisionId: "item-a-v1",
+        /** Physical candidate postings still refer to the actual v2 lot rows. */
+        positions,
+        /** Keep the same occurrence cut so only the semantic revision filter changes. */
+        atEpochMs: time1,
+      }).operations).toEqual([]);
+      expect(index.query({
+        /** The same physical rows cannot reveal claims before their lifecycle starts. */
+        positions,
+        /** This cut precedes the real public reservation operations. */
+        atEpochMs: time0,
+      }).operations).toEqual([]);
+      expect(index.query({
+        /** A new query must recover the full union after both negative controls. */
+        positions,
+        /** Restore the active cut used by the first successful query. */
+        atEpochMs: time1,
+      })).toEqual(one);
+      expect(repeatedVisits).toBeLessThanOrEqual(singleVisits + size);
+    },
+  );
 
   it.each([InventoryReservationQuerySelection.Matching, InventoryReservationQuerySelection.ExactAllocations] as const)(
     "bounds selected-position property reads in indexed reservation queries (%s)", async (selection) => {

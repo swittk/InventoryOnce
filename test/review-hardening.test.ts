@@ -1,5 +1,5 @@
 import { InventoryQuantityRepresentationError } from "../src/quantity-storage.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   InventoryAllocationMethod,
   resolveInventoryAmount,
@@ -49,6 +49,7 @@ import {
   inventoryWorldContentRoots,
 } from "../src/integrity.js";
 import {
+  InventoryDurableOperationState,
   InventoryStorageWriteStage,
   createInMemoryInventoryDurableStorage,
   type InventoryDurableStorage,
@@ -1642,6 +1643,7 @@ describe("unpack destination intent", () => {
     const head = storage.readSegmentedStockHead();
     const physical = await inventory.read.positions({ itemId: "item-a" });
     const retained = await storage.readOperation(command.operationId);
+    expect(retained?.state).toBe(InventoryDurableOperationState.Completed);
     await expect(inventory.stock.unpack({ ...command, toPlacementNodeId: " shelf " })).rejects.toThrow("surrounding whitespace");
     await expect(inventory.stock.unpack({ ...command, operationId: "fresh-padded", toPlacementNodeId: " shelf " })).rejects.toThrow("surrounding whitespace");
     expect(await storage.readOperation("fresh-padded")).toBeUndefined();
@@ -1668,6 +1670,7 @@ describe("unpack destination intent", () => {
       const head = storage.readSegmentedStockHead();
       const physical = await inventory.read.positions({ itemId: "item-a" });
       const retained = await storage.readOperation(command.operationId);
+      expect(retained?.state).toBe(InventoryDurableOperationState.Completed);
       const retry = await inventory.stock.correct({ ...command,
         replaceWith: (plans) => plans.unpack({ ...replacement, ...(explicitFirst ? {} : { toPlacementNodeId: "shelf" }) }) });
       expect(retry).toEqual({ ...first, replayed: true });
@@ -1677,4 +1680,422 @@ describe("unpack destination intent", () => {
       expect(storage.readSegmentedStockHead()).toEqual(head);
       expect(await inventory.read.positions({ itemId: "item-a" })).toEqual(physical);
     });
+});
+
+
+/** Equivalent destination spelling keeps the same public correction intent on both storage routes. */
+describe("destination spelling in correction recipes", () => {
+  it.each([[false, false], [false, true], [true, false], [true, true]] as const)(
+    "normalizes transfer correction destinations without accepting another node (canonical=%s, padded first=%s)",
+    /** Author a real transfer correction, retaining changed-destination opposition before the equivalent retry. */
+    async (canonical, paddedFirst) => {
+      /** Real durable adapter retains both the original movement and its correction. */
+      const storage = createInMemoryInventoryDurableStorage();
+      /** The forwarder deliberately exercises canonical publication without native capabilities. */
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage);
+      /** One physical source supplies both the original and replacement transfer. */
+      const from = loosePosition("bin-a");
+      await inventory.stock.receive({
+        /** Receipt identity is independent of the corrected movement. */
+        operationId: "destination-transfer-seed",
+        /** Stock predates both versions of the movement. */
+        occurredAtEpochMs: time0,
+        /** Seed the exact transfer source. */
+        to: from,
+        /** Leave three pieces after the two-piece movement. */
+        amount: stockAmount("5", "piece"),
+      });
+      /** The retained event gives correction a genuine public movement to replace. */
+      const original = await inventory.stock.transfer({
+        /** Original movement identity remains immutable. */
+        operationId: "destination-transfer-original",
+        /** Both versions describe the same physical instant. */
+        occurredAtEpochMs: time1,
+        /** Transfer only changes direct placement. */
+        from,
+        /** The correction removes this mistaken destination. */
+        toPlacementNodeId: "bin-old",
+        /** Both versions conserve the same exact quantity. */
+        amount: stockAmount("2", "piece"),
+      });
+      /** The correction header remains identical across every retry. */
+      const command = {
+        /** One durable identity freezes the correction intent. */
+        operationId: "destination-transfer-correction",
+        /** Correction publication follows the physical movement. */
+        occurredAtEpochMs: time2,
+        /** Replace the retained public transfer. */
+        correctsEventId: original.event.eventId,
+        /** Stable explanation participates in retry identity. */
+        reason: "The two pieces went to bin-b.",
+      };
+      /** Only destination spelling varies between equivalent replacement declarations. */
+      const replacement = {
+        /** Preserve the original physical instant. */
+        occurredAtEpochMs: time1,
+        /** Preserve all source dimensions. */
+        from,
+        /** Preserve the two-piece physical movement. */
+        amount: stockAmount("2", "piece"),
+      };
+      /** Build the public opaque recipe without constructing lifecycle or event records. */
+      const correct = (destination: string) => inventory.stock.correct({
+        ...command,
+        /** The existing transfer builder owns destination normalization. */
+        replaceWith: (plans) => plans.transfer({
+          ...replacement,
+          /** This is the only intentionally varied declaration field. */
+          toPlacementNodeId: destination,
+        }),
+      });
+      /** Either accepted builder spelling can be the first authored declaration. */
+      const firstDestination = paddedFirst ? " bin-b " : "bin-b";
+      /** One published correction supplies the immutable replay receipt. */
+      const first = await correct(firstDestination);
+      /** Publication and physical rows must remain unchanged by all retries. */
+      const head = storage.readSegmentedStockHead();
+      /** Capture the corrected partition before testing any replay. */
+      const physical = await inventory.read.positions({
+        /** Include every placement so the old destination cannot remain hidden. */
+        itemId: "item-a",
+      });
+      expect(physical).toHaveLength(2);
+      expect(physical.map(/** Compare complete source and destination quantities. */ (row) => [
+        row.key.placementNodeId, row.measurements.primary.quantity,
+      ])).toEqual(expect.arrayContaining([
+        ["bin-a", parseQuantity("3", "piece")],
+        ["bin-b", parseQuantity("2", "piece")],
+      ]));
+      /** Retained operation bytes also stay fixed across both replay outcomes. */
+      const retained = await storage.readOperation(command.operationId);
+      await expect(correct("bin-c")).rejects.toThrow("changed intent");
+      expect(await correct(firstDestination)).toEqual({
+        ...first,
+        /** Identical spelling remains an ordinary completed replay. */
+        replayed: true,
+      });
+      expect(await correct(paddedFirst ? "bin-b" : " bin-b ")).toEqual({
+        ...first,
+        /** Equivalent spelling must reuse the same completed correction. */
+        replayed: true,
+      });
+      expect(await storage.readOperation(command.operationId)).toEqual(retained);
+      expect(storage.readSegmentedStockHead()).toEqual(head);
+      expect(await inventory.read.positions({
+        /** Compare the same complete item partition after replay. */
+        itemId: "item-a",
+      })).toEqual(physical);
+    },
+  );
+
+  it.each([[false, false], [false, true], [true, false], [true, true]] as const)(
+    "normalizes place correction destinations without accepting another node (canonical=%s, padded first=%s)",
+    /** Obtain unresolved stock through a public detach before authoring its placement correction. */
+    async (canonical, paddedFirst) => {
+      /** The adapter retains the real whereabouts history used by both routes. */
+      const storage = createInMemoryInventoryDurableStorage();
+      /** Canonical and native adapters share the same public correction recipe. */
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage);
+      /** Initial stock has a known direct placement. */
+      const source = loosePosition("bin-a");
+      await inventory.stock.receive({
+        /** Independent stock receipt precedes the whereabouts lifecycle. */
+        operationId: "destination-place-seed",
+        /** Stock exists before detachment. */
+        occurredAtEpochMs: time0,
+        /** Start with the same exact item at bin-a. */
+        to: source,
+        /** Three pieces stay placed while two become detached. */
+        amount: stockAmount("5", "piece"),
+      });
+      await inventory.stock.detach({
+        /** Public detachment creates all unresolved lifecycle metadata. */
+        operationId: "destination-place-detach",
+        /** Detachment precedes the corrected placement. */
+        occurredAtEpochMs: time1,
+        /** Detach from a real positive source. */
+        from: source,
+        /** The correction will place these exact two pieces. */
+        amount: stockAmount("2", "piece"),
+      });
+      /** Read the producer's exact unresolved key instead of fabricating lifecycle fields. */
+      const unresolved = (await inventory.read.positions({
+        /** Select the item's placed and detached rows. */
+        itemId: "item-a",
+      })).find(/** The public detach produced the only unresolved cohort. */ (row) => row.key.whereaboutsId !== undefined);
+      if (unresolved === undefined) throw new Error("The public detach did not retain its unresolved stock.");
+      expect(unresolved.measurements.primary.quantity).toEqual(parseQuantity("2", "piece"));
+      /** A real public placement supplies the correction's original event. */
+      const original = await inventory.stock.place({
+        /** Original placement is a distinct committed fact. */
+        operationId: "destination-place-original",
+        /** Physical placement follows detachment. */
+        occurredAtEpochMs: time2,
+        /** Use the exact public detached key. */
+        from: unresolved.key,
+        /** This mistaken destination will be replaced. */
+        into: "bin-old",
+        /** Place the entire detached cohort. */
+        amount: stockAmount("2", "piece"),
+      });
+      /** Every retry targets the same retained placement. */
+      const command = {
+        /** Stable correction identity freezes its recipe. */
+        operationId: "destination-place-correction",
+        /** Correction is recorded after the physical placement. */
+        occurredAtEpochMs: time3,
+        /** Replace the real placement event. */
+        correctsEventId: original.event.eventId,
+        /** Keep the authored explanation fixed. */
+        reason: "The detached pieces were placed in bin-b.",
+      };
+      /** Only the destination spelling may vary across equivalent retries. */
+      const replacement = {
+        /** The correction retains the physical placement instant. */
+        occurredAtEpochMs: time2,
+        /** Retain the public source cohort without constructing lifecycle metadata. */
+        from: unresolved.key,
+        /** Preserve its complete exact quantity. */
+        amount: stockAmount("2", "piece"),
+      };
+      /** Author one public opaque placement recipe for each destination spelling. */
+      const correct = (destination: string) => inventory.stock.correct({
+        ...command,
+        /** The normal placement builder owns recovery semantics and destination normalization. */
+        replaceWith: (plans) => plans.place({
+          ...replacement,
+          /** This is the sole varied declaration field. */
+          into: destination,
+        }),
+      });
+      /** Both accepted builder spellings must work as the original declaration. */
+      const firstDestination = paddedFirst ? " bin-b " : "bin-b";
+      /** Capture the accepted correction before any retry. */
+      const first = await correct(firstDestination);
+      /** Completed retries must retain the whole publication head. */
+      const head = storage.readSegmentedStockHead();
+      /** Include every item row to expose leftover detached or old-destination stock. */
+      const physical = await inventory.read.positions({
+        /** Keep the complete item partition visible. */
+        itemId: "item-a",
+      });
+      expect(physical).toHaveLength(2);
+      expect(physical.map(/** Compare both real placed quantities after correction. */ (row) => [
+        row.key.placementNodeId, row.measurements.primary.quantity,
+      ])).toEqual(expect.arrayContaining([
+        ["bin-a", parseQuantity("3", "piece")],
+        ["bin-b", parseQuantity("2", "piece")],
+      ]));
+      /** The retained recipe and receipt must not change during replay. */
+      const retained = await storage.readOperation(command.operationId);
+      await expect(correct("bin-c")).rejects.toThrow("changed intent");
+      expect(await correct(firstDestination)).toEqual({
+        ...first,
+        /** Exact spelling retains the ordinary replay behavior. */
+        replayed: true,
+      });
+      expect(await correct(paddedFirst ? "bin-b" : " bin-b ")).toEqual({
+        ...first,
+        /** Equivalent destination spelling must resolve to the completed placement correction. */
+        replayed: true,
+      });
+      expect(await storage.readOperation(command.operationId)).toEqual(retained);
+      expect(storage.readSegmentedStockHead()).toEqual(head);
+      expect(await inventory.read.positions({
+        /** Recheck all physical partitions after both replay outcomes. */
+        itemId: "item-a",
+      })).toEqual(physical);
+    },
+  );
+});
+
+/** Completed policy issues need catalogue authority only when their retained event carries deficit evidence. */
+describe("policy issue replay catalogue authority", () => {
+  it.each([false, true])(
+    "replays a completed issue without deficit despite a later catalogue outage (canonical=%s)",
+    /** Fail actual adapter reads only after a successful public issue has committed. */
+    async (canonical) => {
+      /** Durable truth remains readable while catalogue lookup is fault-injected. */
+      const storage = createInMemoryInventoryDurableStorage();
+      /** Exercise both the keyed native lookup and complete canonical lookup boundaries. */
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage);
+      await inventory.stock.receive({
+        /** Seed enough real stock to avoid all deficit metadata. */
+        operationId: "policy-replay-funded-seed",
+        /** The receipt precedes issue. */
+        occurredAtEpochMs: time0,
+        /** Use one unambiguous policy source. */
+        to: loosePosition("policy-store"),
+        /** Three pieces suffice for the later two-piece issue. */
+        amount: stockAmount("3", "piece"),
+      });
+      /** All issue intent fields stay fixed across the completed replay. */
+      const command = {
+        /** Durable issue identity is reused exactly. */
+        operationId: "policy-replay-funded",
+        /** Stable physical occurrence participates in intent. */
+        occurredAtEpochMs: time1,
+        /** Select the positive source without a synthetic settlement row. */
+        selector: {
+          /** The policy concerns this one item. */
+          itemId: "item-a",
+          /** The receipt is the only source at this placement. */
+          placementNodeIds: ["policy-store"],
+        },
+        /** Entire debit is witnessed by positive stock. */
+        amount: stockAmount("2", "piece"),
+        /** Stable allocation method is part of retry intent. */
+        method: InventoryAllocationMethod.Fifo,
+      };
+      /** Capture the normal successful result before fault injection. */
+      const first = await inventory.stock.issueByPolicy(command);
+      expect(first.deficit).toBeUndefined();
+      expect(first.event.metadata?.inventoryOncePolicyDeficit).toBeUndefined();
+      /** No completed replay may change publication state. */
+      const head = storage.readSegmentedStockHead();
+      /** Retain the exact committed operation for a later byte-shape comparison. */
+      const retained = await storage.readOperation(command.operationId);
+      /** Physical inventory after the real issue is the replay baseline. */
+      const physical = await inventory.read.positions({
+        /** Include all stock for the item. */
+        itemId: "item-a",
+      });
+      /** A later real storage failure must be irrelevant when nothing needs catalogue decoding. */
+      const unavailable = new Error("Catalogue lookup unavailable after completed policy issue.");
+      /** Reject any keyed catalogue read on the native route. */
+      const keyedRead = vi.spyOn(storage, "readInventoryCatalogRecords").mockRejectedValue(unavailable);
+      /** Reject canonical catalogue fallback as well as accidental native world materialization. */
+      const worldRead = vi.spyOn(storage, "readWorld").mockRejectedValue(unavailable);
+      try {
+        await expect(inventory.stock.issueByPolicy({
+          ...command,
+          /** A genuinely larger issue must still be rejected before any catalogue access. */
+          amount: stockAmount("3", "piece"),
+        })).rejects.toThrow("changed intent");
+        expect(await inventory.stock.issueByPolicy(command)).toEqual({
+          ...first,
+          /** Completed evidence suffices for an issue without deficit metadata. */
+          replayed: true,
+        });
+        expect(keyedRead).not.toHaveBeenCalled();
+        expect(worldRead).not.toHaveBeenCalled();
+      } finally {
+        keyedRead.mockRestore();
+        worldRead.mockRestore();
+      }
+      expect(await storage.readOperation(command.operationId)).toEqual(retained);
+      expect(storage.readSegmentedStockHead()).toEqual(head);
+      expect(await inventory.read.positions({
+        /** Compare the unchanged complete physical partition after replay. */
+        itemId: "item-a",
+      })).toEqual(physical);
+    },
+  );
+
+  it.each([false, true])(
+    "keeps exact catalogue-backed deficit decoding on a completed issue (canonical=%s)",
+    /** A real recorded shortage is the opposition to bypassing every replay catalogue read. */
+    async (canonical) => {
+      /** The reference adapter retains genuine producer-authored deficit evidence. */
+      const storage = createInMemoryInventoryDurableStorage();
+      /** Record policy admits the actual two-piece shortage on either storage route. */
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage,
+        undefined, undefined, InventoryDeficitPolicy.Record);
+      /** Reuse the positive source as the exact settlement identity. */
+      const source = loosePosition("policy-store");
+      await inventory.stock.receive({
+        /** Seed a real positive witness before admitting debt. */
+        operationId: "policy-replay-deficit-seed",
+        /** Stock arrives before the shortage-producing issue. */
+        occurredAtEpochMs: time0,
+        /** Witness and deficit share this exact source. */
+        to: source,
+        /** Three witnessed pieces leave a two-piece shortfall. */
+        amount: stockAmount("3", "piece"),
+      });
+      /** The full original request is replayed without editing durable evidence. */
+      const command = {
+        /** Stable operation identity names the committed shortage. */
+        operationId: "policy-replay-deficit",
+        /** Original physical occurrence remains fixed. */
+        occurredAtEpochMs: time1,
+        /** Match the one real source pool. */
+        selector: {
+          /** Read this exact item. */
+          itemId: "item-a",
+          /** Scope witnesses to the settlement placement. */
+          placementNodeIds: ["policy-store"],
+        },
+        /** Five requested pieces exceed the genuine three-piece witness. */
+        amount: stockAmount("5", "piece"),
+        /** Stable FIFO semantics participate in retry intent. */
+        method: InventoryAllocationMethod.Fifo,
+        /** Attribute the genuine shortage to the exact witnessed source. */
+        deficitPosition: source,
+      };
+      /** The public producer encodes the exact deficit before any read is faulted. */
+      const first = await inventory.stock.issueByPolicy(command);
+      expect(first.event.metadata?.inventoryOncePolicyDeficit).toBeDefined();
+      expect(first.deficit).toEqual({
+        /** The producer resolves and retains the exact item revision. */
+        position: {
+          ...source,
+          /** Settlement belongs to the current published item revision. */
+          itemRevisionId: "item-a-v2",
+        },
+        /** Evidence reports only the unwitnessed two-piece portion. */
+        amount: stockAmount("2", "piece"),
+        /** The primary quantity is compared in full, including scale and unit. */
+        primary: parseQuantity("2", "piece"),
+      });
+      /** Failed decoding must not change the already committed publication. */
+      const head = storage.readSegmentedStockHead();
+      /** The original durable record is retained through both failing and healthy replay. */
+      const retained = await storage.readOperation(command.operationId);
+      /** Actual catalogue failure must remain visible when deficit decoding needs definitions. */
+      const unavailable = new Error("Catalogue lookup unavailable for retained deficit evidence.");
+      /** Native replay needs exact keyed definitions. */
+      const failedKeyedRead = vi.spyOn(storage, "readInventoryCatalogRecords").mockRejectedValue(unavailable);
+      /** Canonical replay needs its declared complete catalogue reader. */
+      const failedWorldRead = vi.spyOn(storage, "readWorld").mockRejectedValue(unavailable);
+      try {
+        await expect(inventory.stock.issueByPolicy(command)).rejects.toThrow(unavailable.message);
+        expect(canonical ? failedWorldRead : failedKeyedRead).toHaveBeenCalled();
+      } finally {
+        failedKeyedRead.mockRestore();
+        failedWorldRead.mockRestore();
+      }
+      /** A healthy replay must still perform the real evidence lookup, not return an unchecked payload. */
+      const keyedRead = vi.spyOn(storage, "readInventoryCatalogRecords");
+      /** Observe only the canonical route's supported full-world lookup. */
+      const worldRead = vi.spyOn(storage, "readWorld");
+      try {
+        expect(await inventory.stock.issueByPolicy(command)).toEqual({
+          ...first,
+          /** All exact deficit fields must survive completed replay. */
+          replayed: true,
+        });
+        if (canonical) {
+          expect(worldRead).toHaveBeenCalled();
+          expect(keyedRead).not.toHaveBeenCalled();
+        } else {
+          expect(worldRead).not.toHaveBeenCalled();
+          expect(keyedRead).toHaveBeenCalledWith(expect.objectContaining({
+            /** Decode against the unchanged committed catalogue root. */
+            catalogRoot: head.catalogRoot,
+            /** The exact retained item revision is required, not merely an active-item lookup. */
+            keys: expect.arrayContaining([expect.objectContaining({
+              /** This immutable revision interprets the stored deficit amount. */
+              id: "item-a-v2",
+            })]),
+          }));
+        }
+      } finally {
+        keyedRead.mockRestore();
+        worldRead.mockRestore();
+      }
+      expect(await storage.readOperation(command.operationId)).toEqual(retained);
+      expect(storage.readSegmentedStockHead()).toEqual(head);
+    },
+  );
 });

@@ -207,21 +207,40 @@ describe("indexed current revision dependencies", () => {
       });
       expect(storage.readSegmentedTransfer("T-repair")?.status)
         .toBe(timing === "before" ? InventoryTransferStatus.Prepared : InventoryTransferStatus.Released);
-      /** Free and transfer-tagged stock must agree with the same publication cut before repair. */
-      const sourceRows = storage.readPositionSegment().positionsByPlacement("source");
-      expect(sourceRows).toHaveLength(timing === "before" ? 2 : 1);
-      expect(sourceRows.find((row) => row.key.transferId === undefined)?.measurements.primary.quantity)
-        .toEqual(parseQuantity(timing === "before" ? "2" : "4", "piece"));
-      expect(sourceRows.find((row) => row.key.transferId === "T-repair")?.measurements.primary.quantity)
-        .toEqual(timing === "before" ? parseQuantity("2", "piece") : undefined);
+      /** Every partition retains the same complete source identity except for shipment ownership. */
+      const sourcePosition = {
+        ...loosePosition("source"),
+        /** The original public receipt selected this active immutable definition. */
+        itemRevisionId: "item-a-v2",
+      };
+      /** Read all item placements so stale transit or destination partitions cannot escape the assertion. */
+      const itemRows = await inventory.read.positions({
+        /** Include every physical partition of the released item. */
+        itemId: "item-a",
+      });
+      expect(itemRows).toHaveLength(timing === "before" ? 2 : 1);
+      expect(itemRows.map(
+        /** Compare complete identities and exact quantities at the interrupted publication cut. */
+        (row) => [row.key, row.measurements.primary.quantity],
+      )).toEqual(expect.arrayContaining(timing === "before" ? [
+        [sourcePosition, parseQuantity("2", "piece")],
+        [{
+          ...sourcePosition,
+          /** The prepared shipment still owns two source pieces before publication. */
+          transferId: "T-repair",
+        }, parseQuantity("2", "piece")],
+      ] : [[sourcePosition, parseQuantity("4", "piece")]]));
       await repairInventoryDurableOperations({ storage });
       expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
-      /** Repair must restore the complete free partition, not only terminal lifecycle metadata. */
-      const repairedSourceRows = storage.readPositionSegment().positionsByPlacement("source");
-      expect(repairedSourceRows).toHaveLength(1);
-      expect(repairedSourceRows[0]?.key.transferId).toBeUndefined();
-      expect(repairedSourceRows[0]?.measurements.primary.quantity).toEqual(parseQuantity("4", "piece"));
-      expect(repairedSourceRows.find((row) => row.key.transferId === "T-repair")).toBeUndefined();
+      /** Repair must leave exactly the original free partition across every item placement. */
+      const repairedRows = await inventory.read.positions({
+        /** Keep the same item-wide coverage after the generic repair owner completes. */
+        itemId: "item-a",
+      });
+      expect(repairedRows.map(
+        /** A single complete source row excludes every stale tagged or misplaced partition. */
+        (row) => [row.key, row.measurements.primary.quantity],
+      )).toEqual([[sourcePosition, parseQuantity("4", "piece")]]);
       expect(storage.readSegmentedRevisionDependencies("item-a-v2").transfers).toEqual([]);
       expect(storage.readSegmentedTransfer("T-repair")?.status).toBe(InventoryTransferStatus.Released);
       expect(storage.readSegmentedStockHead()).toEqual({
@@ -231,7 +250,10 @@ describe("indexed current revision dependencies", () => {
       const replayed = await inventory.transfers.release(command);
       expect(replayed.replayed).toBe(true);
       expect(storage.readSegmentedStockHead()).toEqual(repairedHead);
-      expect(storage.readPositionSegment().positionsByPlacement("source")).toEqual(repairedSourceRows);
+      expect(await inventory.read.positions({
+        /** Replay must preserve all item partitions, including absence outside source. */
+        itemId: "item-a",
+      })).toEqual(repairedRows);
       expect(storage.readSegmentedRevisionDependencies("item-a-v2").transfers).toEqual([]);
       expect(worldRead).not.toHaveBeenCalled();
     } finally {

@@ -2,10 +2,10 @@ import type { InventoryCommittedEvent } from "./events.js";
 import { inventoryPlacementAncestry } from "./placement.js";
 import { inventoryAvailabilityRevisionIds, summarizeInventoryAvailabilityRevisionFromPool, summarizeInventoryAvailability, type InventoryAvailabilitySummary } from "./availability.js";
 import { inventoryScopedStockMatches } from "./stock-scope.js";
-import { inventoryCatalogFromSnapshot, type InventoryCatalog } from "./catalog.js";
+import type { InventoryCatalog } from "./catalog.js";
 import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { InventoryCatalogRecordKind, InventoryCatalogRevisionConflictError, type InventoryCatalogKey } from "./keyed-catalog-contract.js";
-import { inventoryCatalogBootstrapIsAvailable, inventoryPublicationHeadsMatch, prepareInventoryScopedCatalog, inventoryCatalogKeysForSelector, inventoryCatalogKeysForStockLines, type InventoryScopedCatalogContext } from "./scoped-catalog-context.js";
+import { inventoryCatalogForCapturedWorld, inventoryPublicationHeadsMatch, prepareInventoryScopedCatalog, inventoryCatalogKeysForSelector, inventoryCatalogKeysForStockLines, type InventoryScopedCatalogContext } from "./scoped-catalog-context.js";
 import { commitInventoryOperation, resumeInventoryDurableOperation, assertReservationConsumptionMatchesIssue, inventoryReservationConsumptionDoesNotIncreaseShortage, type InventoryClock } from "./coordinator.js";
 import { assertInventoryEpochMilliseconds, commitInventoryEvent, type InventoryEventDraft } from "./events.js";
 import { createInventoryReservationBookDelta } from "./integrity.js";
@@ -220,7 +220,7 @@ export async function commitInventoryReservationOperation(input: CommitInventory
     }
   }
   /** Explicit canonical adapters retain their real complete world and the same semantic owners. */
-  const catalogForWorld = (world: InventoryWorldState): InventoryCatalog => inventoryCatalogBootstrapIsAvailable(world.catalogCommitment, world.projection.lastRecordSequence) && input.catalog !== undefined ? input.catalog : inventoryCatalogFromSnapshot(world.catalog);
+  const catalogForWorld = (world: InventoryWorldState): InventoryCatalog => inventoryCatalogForCapturedWorld(world, input.catalog);
   const result = await commitInventoryOperation({
     catalog: catalogForWorld, storage, operationId, intentFingerprint, clock: input.clock, deficitPolicy: input.deficitPolicy,
     /** Plan against this attempt's accepted world and record time. */
@@ -468,10 +468,11 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
   if (input.selector !== undefined && input.itemRevisionId !== undefined) await addScope(input.selector, input.itemRevisionId);
   for (const scope of input.additionalScopes ?? []) await addScope(scope.selector, scope.itemRevisionId);
   for (const operation of input.activeOperations ?? []) await retainActiveOperation(operation, input.atEpochMs);
+  /** Carry progress through the dense append-only scope queue across dependency frontiers. */
   let nextScope = 0;
   while (nextScope < scopes.length || frontier.size > 0) {
-    while (nextScope < scopes.length) {
-      const scope = scopes[nextScope++]!;
+    // Reading the next available scope narrows it directly and includes scopes appended during traversal.
+    for (let scope = scopes[nextScope]; scope !== undefined; scope = scopes[++nextScope]) {
       // Classify discovered resources using this captured revision's configured reservation axis.
       const catalog = await input.context.catalogForKeys([{ kind: InventoryCatalogRecordKind.ItemRevision, id: scope.itemRevisionId }]);
       const item = catalog.itemRevision(scope.itemRevisionId);
@@ -570,7 +571,8 @@ export async function readInventoryScopedReservationFeasibility(input: ReadInven
     throw new Error("Inventory reservation feasibility could not read one current publication fence.");
   }
   const world = await storage.readWorld();
-  const catalog = inventoryCatalogBootstrapIsAvailable(world.catalogCommitment, world.projection.lastRecordSequence) && input.catalog !== undefined ? input.catalog : inventoryCatalogFromSnapshot(world.catalog);
+  /** Resolve definitions from this captured world using the shared explicit-genesis rule. */
+  const catalog = inventoryCatalogForCapturedWorld(world, input.catalog);
   return inspectInventoryReservationFeasibility({ catalog, projection: world.projection, book: world.reservations, atEpochMs: input.atEpochMs ?? input.clock.nowEpochMs() });
 }
 
@@ -637,7 +639,8 @@ export async function readInventoryScopedGlobalAvailability(input: ReadInventory
     }
   }
   const world = await storage.readWorld();
-  const catalog = inventoryCatalogBootstrapIsAvailable(world.catalogCommitment, world.projection.lastRecordSequence) && input.catalog !== undefined ? input.catalog : inventoryCatalogFromSnapshot(world.catalog);
+  /** Resolve definitions from this captured world using the shared explicit-genesis rule. */
+  const catalog = inventoryCatalogForCapturedWorld(world, input.catalog);
   return summarizeInventoryAvailability({ catalog, projection: world.projection, reservations: world.reservations, selector, atEpochMs: input.atEpochMs ?? input.clock.nowEpochMs() });
 }
 

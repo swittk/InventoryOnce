@@ -436,8 +436,8 @@ export class InMemoryInventoryReservationIndex {
     const seen = new Set<string>();
     /** Cache cut eligibility across the same physical postings repeated by different selected rows. */
     const retainedSizesAtCut = new Map<string, number>();
-    /** Reuse only proven empty posting intersections within this fixed-cut query. */
-    const emptyIntersections = new Set<string>();
+    /** Reuse intersections with no remaining unmatched candidates within this fixed-cut query. */
+    const exhaustedIntersections = new Set<string>();
     /** Keep the existing size estimate only when the interval tree proves at least one active row. */
     const postingSizeAtCut = (key: string): number => {
       let size = retainedSizesAtCut.get(key);
@@ -476,16 +476,13 @@ export class InMemoryInventoryReservationIndex {
       if (smallest === undefined || smallestCount === 0) continue;
       /** Collision-free identity of the ordered eligible posting groups within this query. */
       const intersectionIdentity = JSON.stringify(eligibleGroups);
-      if (emptyIntersections.has(intersectionIdentity)) continue;
-      /** Cache only intersections whose every candidate is checked and fails the posting conditions. */
-      let intersectionIsKnownEmpty = true;
+      if (exhaustedIntersections.has(intersectionIdentity)) continue;
+      /** Residual rejections may match another position, so only fully consumed intersections are reusable. */
+      let intersectionIsExhausted = true;
       for (const key of smallest.keys) {
         for (const interval of reservationIntervalsAt(this.postings.get(key), input.atEpochMs)) {
-          if (seen.has(interval.operation.reservationId)) {
-            // This skipped candidate is untested for this clause, so it cannot establish an empty intersection.
-            intersectionIsKnownEmpty = false;
-            continue;
-          }
+          // Already returned claims cannot contribute another result from any remaining position.
+          if (seen.has(interval.operation.reservationId)) continue;
           let matches = true;
           for (const group of clause.groups) {
             let matchedGroup = false;
@@ -495,14 +492,16 @@ export class InMemoryInventoryReservationIndex {
             if (!matchedGroup) { matches = false; break; }
           }
           if (!matches) continue;
-          // A residual rejection belongs to this position, not to the shared posting intersection.
-          intersectionIsKnownEmpty = false;
-          if (!inventoryReservationMatchesQuery(interval.operation, residualInput, interval.allocationsByPosition, interval.allocationPlacementNodes)) continue;
+          // An unmatched residual still needs a later position even when its posting groups repeat.
+          if (!inventoryReservationMatchesQuery(interval.operation, residualInput, interval.allocationsByPosition, interval.allocationPlacementNodes)) {
+            intersectionIsExhausted = false;
+            continue;
+          }
           seen.add(interval.operation.reservationId);
           yield interval;
         }
       }
-      if (intersectionIsKnownEmpty) emptyIntersections.add(intersectionIdentity);
+      if (intersectionIsExhausted) exhaustedIntersections.add(intersectionIdentity);
     }
   }
 

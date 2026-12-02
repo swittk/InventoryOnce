@@ -111,6 +111,64 @@ it.each([
   }
   expect(await inventory.read.reservation("A")).toEqual(first.reservation);
   expect(await inventory.read.positions({ itemId: item.itemId })).toEqual(physical);
+  if (sharedWeight !== undefined) {
+    await inventory.reservations.release({
+      /** Release only the competing one-kilogram demand after its unchanged-state check. */
+      operationId: "weight-release-a",
+      /** A is the claim that made the original two-kilogram B request infeasible. */
+      reservationId: "A",
+      /** Keep the expired lot unavailable at the same captured physical cut. */
+      occurredAtEpochMs: time3,
+    });
+    /** The exact formerly rejected command must now admit its full two-kilogram demand. */
+    const accepted = await inventory.reservations.reserve(command);
+    expect(accepted.reservation.requested).toEqual(parseQuantity("2", "kg"));
+    /** Exact independent-axis allocation verifies both one-kilogram backing lots through the public planner. */
+    const bound = await inventory.reservations.allocate({
+      /** Freeze one explicit allocation after B's successful admission. */
+      operationId: "weight-bind-b",
+      /** Bind the same two-kilogram claim that was originally rejected. */
+      reservationId: "B",
+      /** Independent weight uses exact allocation, selecting only the two eligible public stock rows. */
+      allocations: physical.filter(
+        /** Exclude the expired A lot and retain B's own lot plus the uncontested shared lot. */
+        ({ key }) => key.lotId === "b" || key.lotId === "shared",
+      ).map(
+        /** Bind one kilogram at each genuine received stock identity. */
+        ({ key }) => ({
+          /** Use the full published item, revision, placement and lot identity. */
+          position: key,
+          /** Each received position has exactly this much independent weight. */
+          quantity: parseQuantity("1", "kg"),
+        }),
+      ),
+      /** The original A lot remains expired during binding. */
+      occurredAtEpochMs: time3,
+    });
+    expect(bound.reservation.allocations).toHaveLength(2);
+    expect(bound.reservation.allocations).toEqual(["b", "shared"].map(
+      /** Each exact physical lot supplies one kilogram of B's admitted demand. */
+      (lotId) => ({
+        /** Bind only the original stock identity in the fixed direct placement. */
+        position: {
+          /** Both eligible lots belong to the measured item. */
+          itemId: item.itemId,
+          /** The reservation retains the original measurement definition. */
+          itemRevisionId: item.revisionId,
+          /** No stock outside store may satisfy this control. */
+          placementNodeId: "store",
+          /** Distinguish B's private lot from the now-uncontested shared lot. */
+          lotId,
+        },
+        /** The optional weight axis supplies exactly half of the request at each lot. */
+        quantity: parseQuantity("1", "kg"),
+      }),
+    ));
+    expect(await inventory.read.positions({
+      /** Reservation release, admission and binding must leave all physical stock untouched. */
+      itemId: item.itemId,
+    })).toEqual(physical);
+  }
   if (!canonical) expect(world).not.toHaveBeenCalled();
   world.mockRestore();
 });

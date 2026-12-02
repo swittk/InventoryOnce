@@ -31,6 +31,7 @@ import {
   type InventoryStockPosition,
 } from "../src/model.js";
 import { parseQuantity } from "../src/quantity.js";
+import { InventoryOptionalIdentityConstraintKind } from "../src/selectors.js";
 import { InventoryDeficitPolicy, projectInventoryEvents } from "../src/projection.js";
 import { defineScalarInventoryItem, inventoryCatalogSnapshot } from "../src/catalog.js";
 import { commitInventoryEvent } from "../src/events.js";
@@ -284,6 +285,30 @@ describe("segmented inventory position store", () => {
       expect(fresh.receipt.eventId).toBeUndefined();
       expect(fresh.receipt.worldRevision).toBe(2);
       expect((await backing.readOperation("fresh-lifecycle"))?.state).toBe(InventoryDurableOperationState.Completed);
+      if (kind === "count") {
+        /** Inspect the fresh public count before replay could conceal an incorrect snapshot cut. */
+        const count = await inventory.read.count("identity-count");
+        expect(count?.snapshotRecordSequence).toBe(before.recordSequence);
+      } else {
+        /** Inspect the fresh public claim before comparing it with its own replay result. */
+        const reservation = await inventory.read.reservation("identity-claim");
+        expect(reservation?.requested).toEqual(parseQuantity("1", "piece"));
+        expect(reservation?.selector).toEqual({
+          /** The one-piece claim belongs only to the received item. */
+          itemId: "item-a",
+          /** Freeze eligibility to the exact scalar revision requested by this reservation. */
+          itemRevisionIds: ["item-a-v2"],
+          /** The canonical selector must retain only the requested direct placement. */
+          placement: {
+            /** Permit the explicit direct node rather than all placed stock. */
+            kind: InventoryOptionalIdentityConstraintKind.Allowed,
+            /** Store is the sole direct placement admitted by the public declaration. */
+            valueIds: ["store"],
+          },
+          /** Preserve the canonical allowed-placement shorthand for the same exact scope. */
+          placementNodeIds: ["store"],
+        });
+      }
       const accepted = backing.readSegmentedStockHead();
       expect(await publish("fresh-lifecycle")).toEqual({ ...fresh, replayed: true });
       await expect(publish("fresh-lifecycle", true)).rejects.toThrow("changed intent");

@@ -54,6 +54,8 @@ describe("append-only native catalogue publication", () => {
     });
     expect(first).toMatchObject({ published: true, replayed: false });
     expect(first.receipt.worldRevision).toBe(1);
+    /** Capture every physical and catalogue field before the initial eventless publication. */
+    const beforeNoOpWorld = await storage.readWorld();
     /** Capture the durable journal boundary before the eventless publication. */
     const beforeNoOp = storage.readSegmentedStockHead();
     const noOp = await publishInventoryCatalogIfChanged({
@@ -70,7 +72,14 @@ describe("append-only native catalogue publication", () => {
     expect(afterNoOp.worldRevision).toBe(beforeNoOp.worldRevision + 1);
     expect(afterNoOp.recordSequence).toBe(beforeNoOp.recordSequence);
     expect(afterNoOp.catalogRoot).toBe(beforeNoOp.catalogRoot);
-    expect((await storage.readWorld()).catalog.digest).toBe(catalog.digest);
+    /** The eventless receipt leaves the full captured state unchanged except for its publication revision. */
+    const afterNoOpWorld = await storage.readWorld();
+    expect(afterNoOpWorld).toEqual({
+      ...beforeNoOpWorld,
+      /** Only the receipt publication advances this captured world's revision. */
+      revision: beforeNoOpWorld.revision + 1,
+    });
+    expect(afterNoOpWorld.catalog.digest).toBe(catalog.digest);
     expect((await storage.readOperation("unused-no-op-identity"))?.receipt).toEqual(noOp.receipt);
     const beforeRetry = await storage.readWorld();
     const replayed = await publishInventoryCatalogIfChanged({

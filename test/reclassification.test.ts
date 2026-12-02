@@ -72,12 +72,29 @@ describe("atomic conserved split/merge/reclassification", () => {
     const cleared = await inventory.stock.clearQualifiedDimension(command);
     /** Replaying the clear must preserve every component of the accepted stock head. */
     const clearedHead = storage.readSegmentedStockHead();
+    /** Inspect the first successful publication before replay can hide an incomplete grade removal. */
+    const rows = await inventory.read.positions({
+      /** Include all partitions of the item so no uncleared remainder can hide. */
+      itemId: "item-a",
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.key).toEqual({
+      /** Clearing optional dimensions preserves the stable item. */
+      itemId: "item-a",
+      /** The final row retains the original immutable definition. */
+      itemRevisionId: "item-a-v2",
+      /** The command changes no physical placement. */
+      placementNodeId: "store",
+      /** Lot identity survives every ownership and grade clearing operation. */
+      lotId: "retained-lot",
+    });
+    expect(rows[0]?.measurements.primary.quantity).toEqual(parseQuantity("5", "piece"));
     expect(await inventory.stock.clearQualifiedDimension(command)).toEqual({ ...cleared, replayed: true });
     expect(storage.readSegmentedStockHead()).toEqual(clearedHead);
-    const rows = await inventory.read.positions({ itemId: "item-a" });
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.key).toEqual({ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "store", lotId: "retained-lot" });
-    expect(rows[0]?.measurements.primary.quantity).toEqual(parseQuantity("5", "piece"));
+    expect(await inventory.read.positions({
+      /** The replay must preserve the complete already-accepted grade-free row set. */
+      itemId: "item-a",
+    })).toEqual(rows);
     expect(world).not.toHaveBeenCalled();
   });
 

@@ -199,8 +199,16 @@ describe("indexed clinical publication parity", () => {
   });
 });
 
+/** Named physical axes prevent the two string quantities from being exchanged at call sites. */
+interface TransferMeasuredAmountInput {
+  /** Exact primary piece quantity supplied to the public amount constructor. */
+  readonly primaryValue: string;
+  /** Exact independent kilogram quantity supplied to the same constructor. */
+  readonly weightValue: string;
+}
+
 /** Keep transfer primary-piece and independent-kilogram text separate until the public amount constructor validates it. */
-function transferMeasuredAmount(primaryValue: string, weightValue: string) {
+function transferMeasuredAmount({ primaryValue, weightValue }: TransferMeasuredAmountInput) {
   return measuredStockAmount(primaryValue, "piece", [{
     /** Independent measurement declared by the transfer fixture's frozen item. */
     axisId: "weight",
@@ -449,6 +457,18 @@ describe("public retry and read capability parity", () => {
       /** Availability must report all five real pieces. */
       amount: stockAmount("5", "piece"),
     });
+    await inventory.stock.receive({
+      /** Publish a distinguishable retained-revision pool through the public receipt owner. */
+      operationId: "availability-retained-seed",
+      /** Both revision pools exist before the later availability cut. */
+      occurredAtEpochMs: time0,
+      /** Keep placement constant so revision selection alone distinguishes the pools. */
+      to: loosePosition("store"),
+      /** Explicitly retain the inactive definition while item-a-v2 stays active. */
+      itemRevisionId: "item-a-v1",
+      /** Seven retained-revision pieces differ from the five active-revision pieces. */
+      amount: stockAmount("7", "piece"),
+    });
     await inventory.reservations.reserve({
       /** Retain an actual claim so the comparison includes reservation evidence. */
       operationId: "availability-reserve",
@@ -474,10 +494,17 @@ describe("public retry and read capability parity", () => {
       /** Keep the query within the seeded physical pool. */
       placementNodeIds: ["store"],
     };
+    /** The implicit selector must retain both physical revision pools. */
     const expected = (await inventory.read.snapshot()).availability(selector, time2);
-    expect(expected.revisions[0]?.physicalOnHand.primary.quantity).toEqual(parseQuantity("5", "piece"));
-    expect(expected.revisions[0]?.broadRequested).toEqual(parseQuantity("2", "piece"));
-    expect(expected.revisions[0]?.broadReservationIds).toEqual(["availability-claim"]);
+    expect(expected.revisions).toHaveLength(2);
+    /** Keep the existing active-revision claim oracle independent of revision ordering. */
+    const activeExpected = expected.revisions.find(
+      /** Locate the claim's frozen active definition within the complete summary. */
+      (revision) => revision.itemRevisionId === "item-a-v2",
+    );
+    expect(activeExpected?.physicalOnHand.primary.quantity).toEqual(parseQuantity("5", "piece"));
+    expect(activeExpected?.broadRequested).toEqual(parseQuantity("2", "piece"));
+    expect(activeExpected?.broadReservationIds).toEqual(["availability-claim"]);
     /** Expose the reservation and metadata capabilities, omitting only the optional position reader. */
     const partial = {
       ...canonicalForwardingStorage(storage),
@@ -521,11 +548,25 @@ describe("public retry and read capability parity", () => {
     const expectedScoped = await createTestInventory(canonicalForwardingStorage(storage)).read.scoped({
       selector, atEpochMs: time2,
     });
-    /** Exact revision selection avoids revision discovery through the omitted position reader. */
-    const exactSelector = { ...selector, itemRevisionIds: ["item-a-v2"] };
+    /** Select the inactive revision so replacing this request with the active pointer cannot pass. */
+    const exactSelector = {
+      ...selector,
+      /** The explicit retained definition differs from the catalogue's active item-a-v2. */
+      itemRevisionIds: ["item-a-v1"],
+    };
+    /** Canonical materialization supplies the independent exact-revision comparison. */
     const expectedExact = await createTestInventory(canonicalForwardingStorage(storage)).read.scoped({
-      selector: exactSelector, atEpochMs: time2,
+      /** Only the seven-piece retained-revision pool belongs in this result. */
+      selector: exactSelector,
+      /** Evaluate after both public receipts and the active-revision claim. */
+      atEpochMs: time2,
     });
+    expect(expectedExact.activeItemRevisionId).toBe("item-a-v2");
+    expect(expectedExact.revisions.map(
+      /** No active-revision summary may replace or accompany the selected retained revision. */
+      (revision) => revision.itemRevisionId,
+    )).toEqual(["item-a-v1"]);
+    expect(expectedExact.revisions[0]?.physicalOnHand.primary.quantity).toEqual(parseQuantity("7", "piece"));
     const world = vi.spyOn(storage, "readWorld");
     expect(await createTestInventory(partial).read.availability(selector, time2)).toEqual(expected);
     expect(world).toHaveBeenCalledTimes(1);
@@ -754,7 +795,12 @@ describe("public retry and read capability parity", () => {
       /** Exact selected physical source. */
       to: from,
       /** Four pieces and ten kilograms leave sufficient exact stock for the requested leg. */
-      amount: transferMeasuredAmount("4", "10.00"),
+      amount: transferMeasuredAmount({
+        /** Primary piece text, kept independent of the weight spelling. */
+        primaryValue: "4",
+        /** Independent kilogram text for this exact retry intent. */
+        weightValue: "10.00",
+      }),
     });
     const line = {
       /** Stable lifecycle line identity across every retry. */
@@ -762,7 +808,12 @@ describe("public retry and read capability parity", () => {
       /** Omit an explicit revision so the original prepare resolves the active definition. */
       from,
       /** Original primary and independent spellings retained by the first call. */
-      amount: transferMeasuredAmount("1", "2.50"),
+      amount: transferMeasuredAmount({
+        /** Primary piece text, kept independent of the weight spelling. */
+        primaryValue: "1",
+        /** Independent kilogram text for this exact retry intent. */
+        weightValue: "2.50",
+      }),
     };
     const command = {
       /** One prepare identity shared by all equivalent retry spellings. */
@@ -787,7 +838,12 @@ describe("public retry and read capability parity", () => {
       lines: [{
         ...line,
         /** Keep one piece and 2.50 kilograms while changing only decimal spelling. */
-        amount: transferMeasuredAmount("  +001 ", " +02.50 "),
+        amount: transferMeasuredAmount({
+          /** Primary piece text, kept independent of the weight spelling. */
+          primaryValue: "  +001 ",
+          /** Independent kilogram text for this exact retry intent. */
+          weightValue: " +02.50 ",
+        }),
       }],
     };
     const beforeReplay = storage.readSegmentedStockHead();
@@ -795,12 +851,30 @@ describe("public retry and read capability parity", () => {
     await expect(inventory.transfers.prepare({
       ...command,
       /** A real primary-quantity change must not be normalized into the retained intent. */
-      lines: [{ ...line, amount: transferMeasuredAmount("2", "2.50") }],
+      lines: [{
+        ...line,
+        /** Change only the named physical axis under comparison. */
+        amount: transferMeasuredAmount({
+          /** Primary piece text, kept independent of the weight spelling. */
+          primaryValue: "2",
+          /** Independent kilogram text for this exact retry intent. */
+          weightValue: "2.50",
+        }),
+      }],
     })).rejects.toThrow("changed intent");
     await expect(inventory.transfers.prepare({
       ...command,
       /** A real independent-quantity change also changes the physical transfer intent. */
-      lines: [{ ...line, amount: transferMeasuredAmount("1", "3.50") }],
+      lines: [{
+        ...line,
+        /** Change only the named physical axis under comparison. */
+        amount: transferMeasuredAmount({
+          /** Primary piece text, kept independent of the weight spelling. */
+          primaryValue: "1",
+          /** Independent kilogram text for this exact retry intent. */
+          weightValue: "3.50",
+        }),
+      }],
     })).rejects.toThrow("changed intent");
     expect(storage.readSegmentedStockHead()).toEqual(beforeReplay);
     const nextRevision = defineInventoryItem({
@@ -855,7 +929,16 @@ describe("public retry and read capability parity", () => {
       await expect(reopened.transfers.prepare({
         ...command,
         /** A later active revision must not hide a changed primary quantity. */
-        lines: [{ ...line, amount: transferMeasuredAmount("2", "2.50") }],
+        lines: [{
+          ...line,
+          /** Change only the named physical axis under comparison. */
+          amount: transferMeasuredAmount({
+            /** Primary piece text, kept independent of the weight spelling. */
+            primaryValue: "2",
+            /** Independent kilogram text for this exact retry intent. */
+            weightValue: "2.50",
+          }),
+        }],
       })).rejects.toThrow("changed intent");
       expect(resultWorld).not.toHaveBeenCalled();
       expect(storage.readSegmentedStockHead()).toEqual(afterActivation);

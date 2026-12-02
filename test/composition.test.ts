@@ -1387,6 +1387,19 @@ describe("indexed composition preview and opening", () => {
     });
     expect(countedRows).toHaveLength(1);
     expect(countedRows[0]?.measurements.primary.quantity).toEqual(parseQuantity("20", "tablet"));
+    /** Verify the unrelated output survives the active-item count while the whole-world guard remains active. */
+    const placeboRows = await inventory.read.positions({
+      /** Select the other output from the opened package. */
+      itemId: "placebo-a",
+      /** Retain the exact placebo definition produced by the composition. */
+      itemRevisionIds: ["placebo-a-v1"],
+      /** Read the room shared with the counted active tablets. */
+      placementNodeIds: ["room"],
+      /** Require the unchanged output to remain in its original package lot. */
+      lotIds: ["PACK-LOT"],
+    });
+    expect(placeboRows).toHaveLength(1);
+    expect(placeboRows[0]?.measurements.primary.quantity).toEqual(parseQuantity("7", "tablet"));
     expect(world).not.toHaveBeenCalled();
   });
 });

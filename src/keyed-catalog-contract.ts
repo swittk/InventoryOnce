@@ -156,9 +156,15 @@ export enum InventoryCatalogQueryIndex {
   ItemRevisionsByItem = "item-revisions-by-item",
   /** Every exact package revision for one item revision. */
   PackagingByItemRevision = "packaging-by-item-revision",
-  /** Transformation definitions consuming one exact item revision. */
+  /**
+   * All retained transformation revisions consuming one exact item revision, including inactive revisions.
+   * Prepared catalogue lookups apply active-pointer filtering to these bucket rows.
+   */
   TransformationsFromRevision = "transformations-from-revision",
-  /** Transformation definitions producing one exact item revision. */
+  /**
+   * All retained transformation revisions producing one exact item revision, including inactive revisions.
+   * Prepared catalogue lookups apply active-pointer filtering to these bucket rows.
+   */
   TransformationsToRevision = "transformations-to-revision",
   /** Transformation definitions touching one stable item identity. */
   TransformationsForItem = "transformations-for-item",

@@ -742,7 +742,14 @@ describe("indexed first-class transfer lifecycle", () => {
       const sourceRows = await inventory.read.positions(selector);
       expect(sourceRows).toHaveLength(1);
       expect(sourceRows[0]?.measurements.primary.quantity).toEqual(parseQuantity("10", "piece"));
-      expect(sourceRows[0]?.key.transferId).toBeUndefined();
+      expect(sourceRows[0]?.key).toEqual({
+        /** Release restores the same stable item as the original receipt. */
+        itemId: "item-a",
+        /** A wrong retained revision must not pass the broad item selector. */
+        itemRevisionId: "item-a-v2",
+        /** The complete untagged source key excludes shipment and other dimensions. */
+        placementNodeId: "A",
+      });
       expect(await inventory.read.positions(inventoryStockSelector("item-a", { placementNodeIds: ["TRANSIT", "B"] }))).toEqual([]);
       const afterRelease = await storage.readSegmentedStockHead();
       expect(afterRelease.worldRevision).toBe(before.worldRevision + 2);

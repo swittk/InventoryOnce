@@ -1452,8 +1452,13 @@ describe("reviewed catalogue identity across migration retries", () => {
     const first = applyInventoryMigrationPlan({ catalog, storage, plan, dryRun, clock: clockAt(time1) });
     if (applying) await expect(first).rejects.toThrow("Pause reviewed catalogue migration");
     else await first;
+    /** Establish the actual retained lifecycle before either changed-catalogue retry. */
     const manifest = await storage.readMigrationManifest(plan.migrationId);
+    /** The paused manifest must still expose precisely the original target world. */
     const world = await storage.readWorld();
+    expect(manifest?.state).toBe(applying
+      ? InventoryMigrationManifestState.Applying : InventoryMigrationManifestState.Completed);
+    if (applying) expect(world).toEqual(targetWorld);
     await expect(applyInventoryMigrationPlan({ catalog: alternate, storage, plan, dryRun, clock: clockAt(time2) }))
       .rejects.toThrow("catalogue differs from the reviewed dry-run");
     expect(await storage.readMigrationManifest(plan.migrationId)).toEqual(manifest);
@@ -1491,6 +1496,7 @@ describe("reviewed catalogue identity across migration retries", () => {
     /** The original reviewed catalogue deterministically wins the real adapter begin lock. */
     let releaseWinner = (): void => {};
     const winnerFrozen = new Promise<void>((resolve) => { releaseWinner = resolve; });
+    /** Count actual Begin entries before either apply attempt can legitimately settle. */
     let reached = 0;
     const original = storage.beginMigrationManifest.bind(storage);
     const begin = vi.spyOn(storage, "beginMigrationManifest").mockImplementation(async (input) => {
@@ -1503,11 +1509,48 @@ describe("reviewed catalogue identity across migration retries", () => {
       await winnerFrozen;
       return original(input);
     });
+    /** Retain both real attempts so cleanup can drain a peer even after early validation failure. */
+    const attempts: [ReturnType<typeof applyInventoryMigrationPlan>, ReturnType<typeof applyInventoryMigrationPlan>] = [
+      applyInventoryMigrationPlan({
+        /** This reviewed catalogue deterministically owns the first real Begin. */
+        catalog,
+        /** Both attempts use the same durable manifest authority. */
+        storage,
+        /** Preserve the single genuine migration identity under contention. */
+        plan,
+        /** The winner uses the dry-run reviewed for its original catalogue. */
+        dryRun,
+        /** Give both attempts the same accepted durable record time. */
+        clock: clockAt(time1),
+      }),
+      applyInventoryMigrationPlan({
+        /** A different but valid reviewed catalogue must lose at the shared Begin owner. */
+        catalog: alternate,
+        /** The loser shares the winner's manifest identity and durable store. */
+        storage,
+        /** Keep physical intent fixed while the reviewed catalogue differs. */
+        plan,
+        /** The alternate dry-run is valid for this second catalogue. */
+        dryRun: alternateDryRun,
+        /** Time does not decide which catalogue wins the Begin gate. */
+        clock: clockAt(time1),
+      }),
+    ];
     try {
-      const [winner, loser] = await Promise.allSettled([
-        applyInventoryMigrationPlan({ catalog, storage, plan, dryRun, clock: clockAt(time1) }),
-        applyInventoryMigrationPlan({ catalog: alternate, storage, plan, dryRun: alternateDryRun, clock: clockAt(time1) }),
+      await Promise.race([
+        bothReached,
+        ...attempts.map(
+          /** Preserve an early rejection so finally releases and drains the blocked peer. */
+          (attempt) => attempt.then(
+            /** Unexpected early success also cannot leave the other attempt waiting at Begin. */
+            () => {
+              if (reached < 2) throw new Error("Migration settled before both attempts reached Begin.");
+            },
+          ),
+        ),
       ]);
+      /** Preserve the deterministic original-catalogue winner and alternate-catalogue loser order. */
+      const [winner, loser] = await Promise.allSettled(attempts);
       expect(winner.status).toBe("fulfilled");
       expect(loser.status).toBe("rejected");
       if (loser.status !== "rejected") throw new Error("Changed reviewed catalogue won the same migration identity.");
@@ -1515,7 +1558,11 @@ describe("reviewed catalogue identity across migration retries", () => {
       expect((await storage.readWorld()).catalog).toEqual(dryRun.resultWorld.catalog);
       expect((await storage.readMigrationManifest(plan.migrationId))?.state).toBe(InventoryMigrationManifestState.Completed);
     } finally {
-      releaseBoth(); releaseWinner(); begin.mockRestore();
+      releaseBoth();
+      releaseWinner();
+      // Keep the adapter gate installed until every started attempt has stopped using it.
+      await Promise.allSettled(attempts);
+      begin.mockRestore();
     }
   });
 });

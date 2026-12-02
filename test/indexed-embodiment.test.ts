@@ -728,6 +728,44 @@ describe("native metadata and lifecycle publication", () => {
       /** Receive must observe the row retained by the completed native dispatch. */
       const receiving = storage.readSegmentedTransfer("receive");
       if (receiving === undefined) throw new Error("Transfer receive is missing after native dispatch.");
+      expect(receiving.status).toBe(InventoryTransferStatus.InTransit);
+      /** Inspect the Dispatch publication before Receive can consume or repair its partitions. */
+      const dispatchedRows = await inventory.read.positions({
+        /** Include every placement and shipment partition of the selected item. */
+        itemId: "item-a",
+      });
+      expect(dispatchedRows).toHaveLength(3);
+      expect(dispatchedRows.map(
+        /** Full keys exclude leftover source-tagged stock while retaining the exact transit amount. */
+        (row) => [row.key, row.measurements.primary.quantity],
+      )).toEqual(expect.arrayContaining([
+        [{
+          /** Ordinary stock left after preparing and releasing the independent shipment. */
+          itemId: "item-a",
+          /** The active definition selected by the original public receipt. */
+          itemRevisionId: "item-a-v2",
+          /** All six free pieces remain at the original source. */
+          placementNodeId: "source",
+        }, parseQuantity("6", "piece")],
+        [{
+          /** Dispatch conserves the selected item's four prepared pieces. */
+          itemId: "item-a",
+          /** Transit preserves the prepared line's immutable item definition. */
+          itemRevisionId: "item-a-v2",
+          /** Shipment stock must have left source before any Receive occurs. */
+          placementNodeId: "transit",
+          /** Only the dispatched receive shipment owns this partition. */
+          transferId: receiving.transferId,
+        }, parseQuantity("4", "piece")],
+        [{
+          /** The competing receipt remains unchanged by either lifecycle. */
+          itemId: "item-a",
+          /** Preserve the concurrent receipt's exact definition. */
+          itemRevisionId: "item-a-v2",
+          /** Unrelated selected-item stock retains its own placement. */
+          placementNodeId: "elsewhere",
+        }, parseQuantity("1", "piece")],
+      ]));
       const receive = createInventoryTransferReceiveEvent({
         catalog, operationId: "partial-shipment", occurredAtEpochMs: time3, transfer: receiving,
         lines: [{ lineId: "line", amount: stockAmount("1", "piece") }],

@@ -58,7 +58,7 @@ describe("scoped fungibility dependency capture", () => {
     const cases: readonly {
       /** Direct stock placement queried by the preview. */
       readonly placementNodeId: string;
-      /** Physical stock cut, independent of which retained claim lifecycle is authoritative. */
+      /** Physical eligibility time for lot and placement use-by, independent of the retained claim cut. */
       readonly atEpochMs: number;
       /** Claim cut selecting the old binding, rebound binding, or released state. */
       readonly reservationAtEpochMs: number;
@@ -81,7 +81,86 @@ describe("scoped fungibility dependency capture", () => {
       expect(expected.shortfall).toEqual(parseQuantity(shortfall, "equivalent"));
       expect(await reopened.fungibility.plan(request)).toEqual(expected);
     }
+    /** Hold the old A claim cut fixed while observing a real physical publication and expiry boundary. */
+    const fixedClaimRequest = {
+      /** Keep the same exact two-member substitution rule as the historical controls. */
+      fungibilityRevisionId: "pool-v1",
+      /** One available piece must remain after the historical A hold. */
+      requested: parseQuantity("1", "equivalent"),
+      /** Preserve the existing FIFO allocation route. */
+      method: InventoryAllocationMethod.Fifo,
+      /** Restrict both sides of the publication comparison to the same A pool. */
+      scope: {
+        /** The original time1 claim holds A's only piece. */
+        placementNodeIds: ["A"],
+      },
+      /** Evaluate physical eligibility before the added lot's real expiry boundary. */
+      atEpochMs: time2,
+      /** Later rebind and release facts must not replace this historical A hold. */
+      reservationAtEpochMs: time1,
+    };
+    /** Before the new receipt, the published A pool contains only its historically held piece. */
+    const beforeSupply = planInventoryFungibilityAllocation({
+      /** Original exact member definitions used by both routes. */
+      catalog,
+      /** Original published stock and complete retained claim history. */
+      world,
+      ...fixedClaimRequest,
+    });
+    expect(beforeSupply.shortfall).toEqual(parseQuantity("1", "equivalent"));
+    expect(await reopened.fungibility.plan(fixedClaimRequest)).toEqual(beforeSupply);
+    await inventory.stock.receive({
+      /** Add real selected stock only after observing the original publication. */
+      operationId: "cut-later-A-stock",
+      /** The extra supply occurs after the fixed time1 claim cut. */
+      occurredAtEpochMs: time2,
+      /** A distinct lot makes physical eligibility independently observable at expiry. */
+      to: {
+        /** Same fungibility member as the historical A allocation. */
+        itemId: "first",
+        /** Keep the added supply inside the selected direct placement. */
+        placementNodeId: "A",
+        /** Separate the new free piece from the original exactly allocated row. */
+        lotId: "cut-later-A-lot",
+      },
+      /** One added piece satisfies the request while preserving the original one-piece hold. */
+      amount: stockAmount("1", "piece"),
+      /** Publish expiry through the supported public receipt metadata contract. */
+      lot: {
+        /** The new piece is usable at time2 and expired at time3. */
+        expiresAtEpochMs: time3,
+      },
+    });
+    /** The new physical publication supplies the request under the unchanged historical claim cut. */
+    const afterSupply = await reopened.fungibility.plan(fixedClaimRequest);
+    expect(afterSupply.shortfall).toEqual(parseQuantity("0", "equivalent"));
+    /** Change only physical eligibility time; the A hold remains frozen at time1. */
+    const expiredRequest = {
+      ...fixedClaimRequest,
+      /** Reach the exact use-by boundary of the newly published free piece. */
+      atEpochMs: time3,
+    };
+    /** A planner using reservationAtEpochMs for physical expiry would incorrectly keep this piece usable. */
+    const afterExpiry = await reopened.fungibility.plan(expiredRequest);
+    expect(afterExpiry.shortfall).toEqual(parseQuantity("1", "equivalent"));
     expect(readWorld).not.toHaveBeenCalled();
+    readWorld.mockRestore();
+    /** Explicit canonical materialization independently verifies both native results after the no-world checks. */
+    const publishedWorld = await backing.readWorld();
+    expect(afterSupply).toEqual(planInventoryFungibilityAllocation({
+      /** Retain the same immutable member definitions as the native previews. */
+      catalog,
+      /** Compare against the actual post-receipt publication, without reconstructing fictional historical stock. */
+      world: publishedWorld,
+      ...fixedClaimRequest,
+    }));
+    expect(afterExpiry).toEqual(planInventoryFungibilityAllocation({
+      /** Both oracle previews use the same unchanged member definitions. */
+      catalog,
+      /** The expiry comparison changes authority time within this one real publication. */
+      world: publishedWorld,
+      ...expiredRequest,
+    }));
   });
 
   it("retains revision-wide broad presence without adding unrelated claims to the selected pool", async () => {
@@ -356,7 +435,35 @@ describe("scoped fungibility dependency capture", () => {
       },
     };
     const expected = planInventoryFungibilityAllocation({ catalog, world, ...request });
-    const cargoBefore = await Promise.all(["carrier", "shelf"].map((nodeId) => backing.readPositionSegment().positionsByPlacement(nodeId)));
+    /** Capture and independently validate both signed cargo rows before using them as the conservation oracle. */
+    const cargoBefore = await Promise.all(["carrier", "shelf"].map(
+      /** Read each permitted cargo placement through the current native position reader. */
+      (nodeId) => backing.readPositionSegment().positionsByPlacement(nodeId),
+    ));
+    expect(cargoBefore.map(
+      /** Preserve each placement bucket so omission of the negative row cannot cancel out. */
+      (rows) => rows.map(
+        /** Compare the full identity and signed exact primary quantity of every cargo row. */
+        (row) => [row.key, row.measurements.primary.quantity],
+      ),
+    )).toEqual([
+      [[{
+        /** Negative direct cargo is still physical truth for this item. */
+        itemId: "cargo",
+        /** The debt retains the same immutable definition as the positive cargo. */
+        itemRevisionId: "cargo-v1",
+        /** Direct carrier deficit must remain distinct from the nested positive row. */
+        placementNodeId: "carrier",
+      }, parseQuantity("-1", "piece")]],
+      [[{
+        /** Positive nested cargo belongs to the same stable item. */
+        itemId: "cargo",
+        /** Preserve the receipt's frozen cargo definition. */
+        itemRevisionId: "cargo-v1",
+        /** Nested stock remains on the shelf throughout the carrier movement. */
+        placementNodeId: "shelf",
+      }, parseQuantity("2", "piece")]],
+    ]);
     /** Read the current published topology again after each command instead of retaining a prior segment. */
     const readPlacement = backing.readPlacementSegment.bind(backing);
     /** Allow the selected carrier subtree; store/destination children would enumerate unrelated siblings. */

@@ -91,6 +91,7 @@ describe("indexed placement subtree contents", () => {
       const evidence = {
         /** Original positive amount used by this disposition. */
         transactedMeasurements: position.measurements,
+        /** Loose stock carries only transaction measurements; packaged stock also carries its revision and count. */
         ...(position.key.packagingRevisionId === undefined ? {} : {
           /** Retain the exact package definition carried by this row. */
           packagingRevisionId: position.key.packagingRevisionId,

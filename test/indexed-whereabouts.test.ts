@@ -324,6 +324,7 @@ describe("indexed item whereabouts reads", () => {
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Unexpected whole-world read"));
     expect(await cold.read.whereabouts(input)).toEqual(expected);
     expect(resources.mock.calls.some(([request]) => request.resourceKeys.includes("whereabouts-last-placement:shelf"))).toBe(true);
+    expect(queryPositions).toHaveBeenCalled();
     for (const [selector] of queryPositions.mock.calls) {
       expect(selector.whereaboutsIds).toBeDefined();
       expect(selector.whereaboutsIds).not.toContain(outside.whereaboutsId);

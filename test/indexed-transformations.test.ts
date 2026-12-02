@@ -14,7 +14,14 @@ function line(lotId: string, quantity = "1") {
     /** Exact quantity on this physical leg. */
     amount: stockAmount(quantity, "piece"),
     /** Lot genealogy identity corresponding to that same physical stock. */
-    traceabilityNode: { kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: lotId },
+    traceabilityNode: {
+      /** Link a lot identity rather than a serial or container. */
+      kind: InventoryTraceabilityNodeKind.Lot,
+      /** Stable item that owns this genealogical lot. */
+      itemId: "item-a",
+      /** Exact source or output lot corresponding to this physical line. */
+      id: lotId,
+    },
   };
 }
 
@@ -50,13 +57,12 @@ describe("indexed ordinary transformations", () => {
     expect((await inventory.read.positions({ itemId: "item-a", lotIds: ["A"] }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("2", "piece"));
     expect((await inventory.read.positions({ itemId: "item-a", lotIds: ["B"] }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("3", "piece"));
     expect(storage.readSegmentedLotDefinition({ itemId: "item-a", lotId: "B" })?.definition.expiresAtEpochMs).toBe(time3);
-    expect((await inventory.stock.transform(command)).replayed).toBe(true);
     expect(resources).toHaveBeenCalled();
     expect([...new Set(admissionKeys)]).toEqual([
       inventoryOutgoingGenealogyEventKey({ kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: "B" }),
     ]);
     expect(resources.mock.calls.every(([query]) => query.resourceKeys.every((key) => key === inventoryOutgoingGenealogyEventKey({ kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: "B" })))).toBe(true);
-    // Verify the published source edge after checking the admission queries for the proposed output.
+    // Check the original publication before a retry could restore a missing source edge.
     expect(await storage["segmentedOutgoingGenealogy"]({
       kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: "A",
     })).toEqual([{
@@ -65,6 +71,7 @@ describe("indexed ordinary transformations", () => {
       to: { kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: "B" },
       createdByEventId: result.event.eventId,
     }]);
+    expect((await inventory.stock.transform(command)).replayed).toBe(true);
     expect(world).not.toHaveBeenCalled();
     expect(broad).not.toHaveBeenCalled();
   });
@@ -102,10 +109,15 @@ describe("indexed ordinary transformations", () => {
     });
     const inventory = createTestInventory(storage);
     await inventory.stock.receive({ operationId: "source", occurredAtEpochMs: time0, to: loosePosition("store", { lotId: "A" }), amount: stockAmount("1", "piece") });
+    /** The seed publication supplies both revision and journal sequence for the interruption cut. */
+    const seedHead = storage.readSegmentedStockHead();
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Transformation repair read the complete world."));
     const command = { operationId: "convert", occurredAtEpochMs: time1, consume: [line("A")], produce: [{ ...line("B"), lot: { expiresAtEpochMs: time3 } }] };
     await expect(inventory.stock.transform(command)).rejects.toThrow("Interrupted transformation.");
-    expect(storage.readSegmentedStockHead().worldRevision).toBe(published ? 2 : 1);
+    /** Observe the original interrupted publication before any repair or public retry. */
+    const interruptedHead = storage.readSegmentedStockHead();
+    expect(interruptedHead.worldRevision).toBe(seedHead.worldRevision + (published ? 1 : 0));
+    expect(interruptedHead.recordSequence).toBe(seedHead.recordSequence + (published ? 1 : 0));
     /** Output-lot metadata observed at the interruption cut before repair can alter it. */
     const outputLotBeforeRepair = storage.readSegmentedLotDefinition({
       /** Stable item identity owning the selected physical stock or claim. */

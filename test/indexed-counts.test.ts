@@ -1149,6 +1149,146 @@ describe("indexed physical count lifecycle", () => {
     expect(world).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])("recovers a count start after eight catalogue capture races only when retained (retained=%s)",
+    /** Publish real competing stock while the waiting count captures its catalogue. */
+    async (retained) => {
+      /** Shared durable authority for the waiting caller and all competing public commands. */
+      const storage = createInMemoryInventoryDurableStorage();
+      /** Native count protocol permits the asynchronous head read used to schedule the public peer. */
+      const indexed: InventorySegmentedCountStorageCapability = storage;
+      /** Count caller whose initial replay lookup must miss before the peer begins. */
+      const inventory = createTestInventory(storage);
+      await inventory.stock.receive({
+        /** Establish published catalogue definitions before capture contention begins. */
+        operationId: "catalogue-race-stock",
+        /** Seed physical stock before the count starts. */
+        occurredAtEpochMs: time0,
+        /** Keep the count's stock separate from every competing receipt. */
+        to: loosePosition("store"),
+        /** The eventless count start must leave these ten pieces unchanged. */
+        amount: stockAmount("10", "piece"),
+      });
+      /** Same authored start declaration is used by the waiting caller and optional peer. */
+      const command = {
+        /** Stable identity must recover the peer's receipt after capture fails. */
+        operationId: "catalogue-race-count",
+        /** One eventless count lifecycle selected by both callers. */
+        countId: "catalogue-race-count",
+        /** Only the original store stock belongs to this count. */
+        selector: {
+          /** Keep the count on the seeded scalar item. */
+          itemId: "item-a",
+          /** Competing stock at other never changes this selected bucket. */
+          placementNodeIds: ["store"],
+        },
+        /** Public occurrence cut shared by both exact start declarations. */
+        startedAtEpochMs: time1,
+      };
+      /** Actual head reader remains the sole source of publication revisions. */
+      const readHead = storage.readSegmentedStockHead.bind(storage);
+      /** Complete-world access is forbidden throughout the native recovery path. */
+      const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Catalogue count recovery requested the complete world."));
+      /** Pause only the waiting caller's first post-replay head read. */
+      let firstRead = true;
+      /** Release the waiting caller during normal progress and failure cleanup. */
+      let releaseRead = (): void => undefined;
+      /** Notify the test at the genuine replay-to-head boundary. */
+      let markReadEntered = (): void => undefined;
+      /** Wait for that boundary without depending on scheduler timing. */
+      const readEntered = new Promise<void>(
+        /** Retain the first-read notifier until the native call arrives. */
+        (resolve) => { markReadEntered = resolve; },
+      );
+      /** Hold the initial head while the optional public peer completes. */
+      const readGate = new Promise<void>(
+        /** Retain the release callback for the test and its cleanup. */
+        (resolve) => { releaseRead = resolve; },
+      );
+      /** Enable contention only after the optional peer has retained its receipt. */
+      let racing = false;
+      /** Competing public writes must not recursively schedule another competing write. */
+      let publishingCompetitor = false;
+      /** Each catalogue attempt has an opening and closing shared-head read. */
+      let captureHeadReads = 0;
+      /** Exact number of genuinely invalidated catalogue attempts. */
+      let invalidatedCaptures = 0;
+      /** Schedule one public receipt immediately before each closing catalogue fence. */
+      const headRead = vi.spyOn(indexed, "readSegmentedStockHead").mockImplementation(
+        /** Return only actual published heads, including the competing receipt just committed. */
+        async () => {
+          if (firstRead) {
+            firstRead = false;
+            markReadEntered();
+            await readGate;
+            return readHead();
+          }
+          if (racing && !publishingCompetitor) {
+            captureHeadReads += 1;
+            if (captureHeadReads % 2 === 0 && invalidatedCaptures < 8) {
+              invalidatedCaptures += 1;
+              publishingCompetitor = true;
+              try {
+                await createTestInventory(storage).stock.receive({
+                  /** Each invalidation is a distinct ordinary public receipt. */
+                  operationId: "catalogue-race-peer-" + invalidatedCaptures,
+                  /** Keep unrelated stock outside the count's occurrence interval. */
+                  occurredAtEpochMs: time2,
+                  /** Use a disjoint direct placement with the same published catalogue. */
+                  to: loosePosition("other"),
+                  /** Every race advances the real journal by exactly one piece. */
+                  amount: stockAmount("1", "piece"),
+                });
+              } finally {
+                publishingCompetitor = false;
+              }
+            }
+          }
+          return readHead();
+        },
+      );
+      /** Begin before the optional exact peer so its replay check necessarily misses. */
+      const first = inventory.counts.start(command);
+      try {
+        await Promise.race([readEntered, first.then(
+          /** Early settlement means the intended replay-to-capture window was not reached. */
+          () => { throw new Error("Count settled before its gated catalogue capture."); },
+        )]);
+        /** The adjacent control leaves the same operation genuinely absent. */
+        const peerStart = retained ? await createTestInventory(storage).counts.start(command) : undefined;
+        /** Competing receipts may advance this cut, but replay must add no extra count publication. */
+        const beforeCapture = readHead();
+        racing = true;
+        releaseRead();
+        if (peerStart === undefined) {
+          await expect(first).rejects.toThrow("Inventory catalogue lookup could not capture one published revision after 8 attempts.");
+          expect(await storage.readOperation(command.operationId)).toBeUndefined();
+          expect(await inventory.read.count(command.countId)).toBeUndefined();
+        } else {
+          expect(await first).toEqual({ ...peerStart,
+            /** Recovery reports the peer's exact retained result rather than a fresh start. */
+            replayed: true,
+          });
+          expect(await inventory.read.count(command.countId)).toEqual(peerStart.count);
+        }
+        racing = false;
+        expect(invalidatedCaptures).toBe(8);
+        expect(readHead()).toEqual({ ...beforeCapture,
+          /** Only the eight unrelated stock publications advance the shared revision. */
+          worldRevision: beforeCapture.worldRevision + 8,
+          /** The count start remains eventless throughout recovery. */
+          recordSequence: beforeCapture.recordSequence + 8,
+        });
+        expect(world).not.toHaveBeenCalled();
+      } finally {
+        racing = false;
+        releaseRead();
+        await Promise.allSettled([first]);
+        headRead.mockRestore();
+        world.mockRestore();
+      }
+    },
+  );
+
   it.each([true, false])("reuses a retained peer start before replanning an absolute count (matchingIntent=%s)", async (matchingIntent) => {
     /** Let the first fresh preparation hold while another public facade freezes its start. */
     let releaseFirstPreparation = (): void => undefined;
@@ -1266,10 +1406,20 @@ describe("indexed physical count lifecycle", () => {
         matchingIntent: false,
       },
     ],
+  ).flatMap(
+    /** Keep the published-start controls and add a real unpublished Applying-plan cut. */
+    (scenario) => [false, true].map(
+      /** Exercise each public declaration at both durable start cuts. */
+      (retainedApplying) => ({
+        ...scenario,
+        /** Stop after staging the count instead of exposing it in the published count book. */
+        retainedApplying,
+      }),
+    ),
   ))(
-    "skips pricing after a peer publishes between replay and head reads (canonical=$canonical, preparedMetadata=$preparedMetadata, matchingIntent=$matchingIntent)",
+    "skips pricing after a peer retains between replay and head reads (canonical=$canonical, preparedMetadata=$preparedMetadata, matchingIntent=$matchingIntent, retainedApplying=$retainedApplying)",
     /** Retain a genuine public start while a second caller waits before its real snapshot read. */
-    async ({ canonical, preparedMetadata, matchingIntent }) => {
+    async ({ canonical, preparedMetadata, matchingIntent, retainedApplying }) => {
       /** A successful fresh preparation may return no metadata or freeze the exact discrepancy price. */
       class RetainedHeadCountStorage extends InMemoryInventoryDurableStorage {
         /** Count pure pricing calls without changing durable stock or lifecycle records. */
@@ -1295,8 +1445,19 @@ describe("indexed physical count lifecycle", () => {
           };
         }
       }
+      /** Interrupt only the peer's initial start; recovery must finish its actual retained plan. */
+      let interruptedStart = false;
       /** Both facades share the real reference adapter and its publication coordinator. */
-      const storage = new RetainedHeadCountStorage();
+      const storage = new RetainedHeadCountStorage({
+        /** Leave the public peer's plan Applying after count staging and before publication. */
+        failpoint: (point) => {
+          if (retainedApplying && !interruptedStart && point.operationId === "lookup-race-count" &&
+              point.stage === InventoryStorageWriteStage.Counts && point.timing === "after") {
+            interruptedStart = true;
+            throw new Error("Peer stopped with an Applying count start.");
+          }
+        },
+      });
       /** The protocol permits an asynchronous head read even though the reference implementation is synchronous. */
       const indexed: InventorySegmentedCountStorageCapability = storage;
       /** The first caller will pause only after its operation replay lookup has missed. */
@@ -1420,26 +1581,44 @@ describe("indexed physical count lifecycle", () => {
             () => { throw new Error("Count settled before reaching its gated snapshot read."); },
           ),
         ]);
-        await expect(peer.counts.replaceAbsolute(peerCommand)).rejects.toThrow("Peer stopped after publishing count start.");
-        /** This is the retained public start that the waiting planner will now encounter. */
-        const peerCount = await inventory.read.count(command.countId);
-        if (peerCount === undefined) throw new Error("Missing the peer's published count start.");
+        await expect(peer.counts.replaceAbsolute(peerCommand)).rejects.toThrow(retainedApplying
+          ? "Peer stopped with an Applying count start." : "Peer stopped after publishing count start.");
+        /** The published count remains absent while the peer's complete plan is only Applying. */
+        const publishedPeerCount = await inventory.read.count(command.countId);
+        /** Read the genuine operation retained by the public peer, without constructing its plan. */
+        const peerOperation = await storage.readOperation(command.operationId);
+        /** Both storage routes retain the same count in their own native repair-plan shape. */
+        const peerCount = retainedApplying
+          ? peerOperation?.segmentedPlan?.countDelta?.count ?? peerOperation?.plan?.countDelta?.count
+          : publishedPeerCount;
+        if (peerCount === undefined) throw new Error("Missing the peer's retained count start.");
+        if (retainedApplying) expect(publishedPeerCount).toBeUndefined();
         /** Capture the complete eventless publication cut for the changed-intent rejection control. */
         const peerHead = readHead();
         expect(peerHead).toEqual({ ...before,
-          /** A real count start advances only the shared publication revision. */
-          worldRevision: before.worldRevision + 1,
+          /** Only a published start advances the shared revision; staging stays invisible. */
+          worldRevision: before.worldRevision + (retainedApplying ? 0 : 1),
         });
         expect(peerCount.status).toBe(InventoryCountStatus.Started);
         expect(peerCount.observations).toEqual([]);
-        expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
+        expect(peerOperation?.state).toBe(retainedApplying
+          ? InventoryDurableOperationState.Applying : InventoryDurableOperationState.Completed);
         expect(await inventory.read.positions(command.selector)).toEqual(beforePositions);
         expect(storage.preparations).toBe(1);
+        if (preparedMetadata) expect(peerCount.metadata?.frozenCost).toEqual({
+          /** The peer freezes the actual two-piece surplus before the waiting caller continues. */
+          quantity: 2,
+          /** The application price is retained with that exact discrepancy. */
+          total: 12,
+          /** The frozen amount retains its authored currency. */
+          currency: "THB",
+        });
         releaseRead();
         if (!matchingIntent) {
           await expect(first).rejects.toThrow("changed intent");
           expect(readHead()).toEqual(peerHead);
-          expect(await inventory.read.count(command.countId)).toEqual(peerCount);
+          expect(await inventory.read.count(command.countId)).toEqual(publishedPeerCount);
+          expect(await storage.readOperation(command.operationId)).toEqual(peerOperation);
           expect(await inventory.read.positions(command.selector)).toEqual(beforePositions);
         }
         /** The matching caller or an exact peer retry must finish the retained lifecycle. */

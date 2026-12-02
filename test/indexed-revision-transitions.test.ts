@@ -11,7 +11,7 @@ import {
 } from "../src/storage-api.js";
 import { canonicalForwardingStorage, clockAt, time0, time1, time2, time3 } from "./test-fixtures.js";
 
-/** Real published revisions with a separate unrelated item and an explicit canonical adapter option. */
+/** Publish only the source catalogue on either route; callers must publish the locally configured target before a published-root preview or transition. */
 async function revisionFixture(canonical = false, storage = createInMemoryInventoryDurableStorage()) {
   const source = defineScalarInventoryItem({ itemId: "subject", revisionId: "subject-v1", axisId: "count", unit: "piece" });
   const target = defineInventoryItem({ ...source, revisionId: "subject-v2",

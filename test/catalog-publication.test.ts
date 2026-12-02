@@ -606,8 +606,10 @@ it.each([false, true])("replays authored historical callbacks after activation a
   const afterActivation = backing.readSegmentedStockHead();
   const retainedCorrection = await backing.readOperation(correction.operationId);
   const retainedHistory = await backing.readOperation(command.operationId);
+  /** Reopen without configured definitions to exercise retained intent independently of local defaults. */
+  const reopened = createInventoryOnce({ storage, clock: clockAt(time3) });
   /** Cover the stale original, reopened without configuration, and reopened with the stale active pointer. */
-  const replayers = [original, createInventoryOnce({ storage, clock: clockAt(time3) }),
+  const replayers = [original, reopened,
     createInventoryOnce({ storage, catalog, clock: clockAt(time3) })];
   const readWorld = vi.spyOn(backing, "readWorld").mockRejectedValue(new Error("Authored callback replay consulted the current world."));
   try {
@@ -615,7 +617,6 @@ it.each([false, true])("replays authored historical callbacks after activation a
       expect(await inventory.stock.correct(correction)).toEqual({ ...corrected, replayed: true });
       expect(await inventory.stock.recordHistorical(command)).toEqual({ ...repaired, replayed: true });
     }
-    const reopened = replayers[1]!;
     expect(await reopened.stock.correct({ ...correction,
       replaceWith: (plans) => plans.receive({ occurredAtEpochMs: time0, to: position, amount: stockAmount("+08", "piece") }) }))
       .toEqual({ ...corrected, replayed: true });
@@ -661,6 +662,152 @@ it.each([false, true])("replays authored historical callbacks after activation a
   expect(newHistory.event.historicalRepair?.assertions[0]?.event.stockEffects[0]?.position.itemRevisionId).toBe(second.revisionId);
 });
 
+
+/** Ordinary application labels are not part of a typed receipt declaration or its declared metadata. */
+for (const canonical of [false, true]) {
+  for (const kind of ["correction", "history"] as const) {
+    it("ignores incidental scalar fields in authored receipt intent (" + kind + ", canonical=" + canonical + ")", async () => {
+      const catalog = createTabletCatalog();
+      const backing = createInMemoryInventoryDurableStorage();
+      const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+      const inventory = createInventoryOnce({ catalog, storage, clock: clockAt(time3) });
+      const position = loosePosition("store");
+      const received = await inventory.stock.receive({ operationId: "scalar-receipt-seed", occurredAtEpochMs: time0,
+        to: position, amount: stockAmount("10", "piece") });
+      /** Pass an ordinary structurally assignable variable without callbacks, casts or later mutation. */
+      const apply = (applicationLabel: string, reason = "retained clinical reason") => {
+        const applicationReceipt = {
+          occurredAtEpochMs: kind === "correction" ? time0 : time2,
+          to: position,
+          amount: stockAmount("8", "piece"),
+          metadata: { clinicalReason: reason },
+          applicationLabel,
+        };
+        return kind === "correction"
+          ? inventory.stock.correct({ operationId: "scalar-receipt-correction", occurredAtEpochMs: time3,
+            correctsEventId: received.event.eventId, reason: "Correct the recorded receipt.",
+            replaceWith: (plans) => plans.receive(applicationReceipt) })
+          : inventory.stock.recordHistorical({ operationId: "scalar-receipt-history", occurredAtEpochMs: time3,
+            reason: "Record the omitted receipt.",
+            assertions: [{ assertionId: "scalar-receipt-late", assert: (plans) => plans.receive(applicationReceipt) }] });
+      };
+      const first = await apply("original application label");
+      const operationId = kind === "correction" ? "scalar-receipt-correction" : "scalar-receipt-history";
+      expect((await backing.readOperation(operationId))?.state).toBe(InventoryDurableOperationState.Completed);
+      const head = backing.readSegmentedStockHead();
+      expect(await apply("original application label")).toEqual({ ...first, replayed: true });
+      expect(await apply("updated application label")).toEqual({ ...first, replayed: true });
+      await expect(apply("updated application label", "changed declared metadata")).rejects.toThrow("changed intent");
+      expect(backing.readSegmentedStockHead()).toEqual(head);
+    });
+  }
+}
+
+/** Exercise accepted-head capture and retry with each independent revision authority. */
+for (const canonical of [false, true]) {
+  for (const kind of ["correction", "history"] as const) {
+    for (const window of ["before-head", "captured-head"] as const) {
+      for (const authority of ["default", "explicit", "package", "unused-default"] as const) {
+        it("fences fresh authored callback revisions (" + kind + ", " + window + ", " + authority + ", canonical=" + canonical + ")", async () => {
+          /** Both retained definitions remain valid while only the active pointer changes. */
+          const first = defineScalarInventoryItem({ itemId: "callback-race", revisionId: "callback-race-v1", axisId: "pieces", unit: "piece" });
+          const second = defineScalarInventoryItem({ itemId: first.itemId, revisionId: "callback-race-v2", axisId: "pieces", unit: "piece" });
+          /** Exact package ownership supplies revision authority independently of the active pointer. */
+          const packaging = defineScalarInventoryPackaging({ revisionId: "callback-race-pack-v1", item: first, packageUnit: "pack", contains: "1" });
+          const catalog = defineInventoryCatalog({
+            itemRevisions: [first, second], activeItemRevisionIds: { [first.itemId]: first.revisionId },
+            packagingRevisions: [packaging],
+          });
+          /** Forward real reads on both routes so the peer changes only public durable state. */
+          const backing = createInMemoryInventoryDurableStorage();
+          const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+          const inventory = createInventoryOnce({ storage, catalog, clock: clockAt(time3) });
+          const peer = createInventoryOnce({ storage, clock: clockAt(time3) });
+          const position = { itemId: first.itemId, placementNodeId: "store" };
+          const received = await inventory.stock.receive({ operationId: "callback-race-seed", occurredAtEpochMs: time0,
+            to: position, amount: stockAmount("10", "piece") });
+          /** Only the read after the caller has returned its genuine selected plan is interleaved. */
+          let callbackCalls = 0;
+          let callbackCaptured = false;
+          let interleaved = false;
+          let peerHead: ReturnType<typeof backing.readSegmentedStockHead> | undefined;
+          /** This nested publication cannot re-enter the interleave after its one-shot flag is set. */
+          const activatePeer = async (): Promise<void> => {
+            await peer.catalog.extend({ operationId: "callback-race-activate", occurredAtEpochMs: time1,
+              extension: { activeItemRevisionIds: { [first.itemId]: second.revisionId } } });
+            peerHead = backing.readSegmentedStockHead();
+          };
+          const readWorld = backing.readWorld.bind(backing);
+          const worldRead = vi.spyOn(backing, "readWorld").mockImplementation(async () => {
+            if (!callbackCaptured || interleaved) return readWorld();
+            interleaved = true;
+            if (window === "captured-head") {
+              /** Return the real earlier snapshot so publication must retry its losing fence. */
+              const captured = await readWorld();
+              await activatePeer();
+              return captured;
+            }
+            await activatePeer();
+            return readWorld();
+          });
+          /** Keep callback invocation separate from internal replanning of the selected declaration. */
+          const selectPlan = (plans: Pick<Parameters<InventoryOnceCorrectInput["replaceWith"]>[0], "receive">): InventoryOnceReplacementPlan => {
+            callbackCalls += 1;
+            if (authority === "unused-default") {
+              plans.receive({ occurredAtEpochMs: time0, to: position, amount: stockAmount("99", "piece") });
+            }
+            const quantity = kind === "correction" ? 8 : 2;
+            const selected = plans.receive({
+              occurredAtEpochMs: kind === "correction" ? time0 : time2,
+              to: position,
+              amount: authority === "package" ? packageAmount(quantity, packaging.revisionId) : stockAmount(String(quantity), "piece"),
+              ...(authority === "explicit" || authority === "unused-default" ? { itemRevisionId: first.revisionId } : {}),
+            });
+            callbackCaptured = true;
+            return selected;
+          };
+          const operationId = "callback-race-" + kind;
+          try {
+            const pending = kind === "correction"
+              ? inventory.stock.correct({ operationId, correctsEventId: received.event.eventId, occurredAtEpochMs: time3,
+                reason: "Correct the receipt after a competing activation.", replaceWith: selectPlan })
+              : inventory.stock.recordHistorical({ operationId, occurredAtEpochMs: time3,
+                reason: "Record a late receipt after a competing activation.",
+                assertions: [{ assertionId: "callback-race-late", assert: selectPlan }] });
+            /** Observe the result without losing the peer's independently published head on rejection. */
+            const outcome = await pending.then(
+              (value) => ({ status: "completed" as const, value }),
+              (error: unknown) => ({ status: "rejected" as const, error }),
+            );
+            expect(callbackCalls).toBe(1);
+            expect(interleaved).toBe(true);
+            if (peerHead === undefined) throw new Error("Peer activation did not publish.");
+            if (authority === "default") {
+              expect(outcome.status).toBe("rejected");
+              if (outcome.status !== "rejected") throw new Error("A superseded default revision was committed.");
+              expect(outcome.error).toBeInstanceOf(Error);
+              expect(String(outcome.error)).toContain("active item revision");
+              expect(await backing.readOperation(operationId)).toBeUndefined();
+              expect(backing.readSegmentedStockHead()).toEqual(peerHead);
+            } else {
+              expect(outcome.status).toBe("completed");
+              if (outcome.status !== "completed") throw outcome.error;
+              const draft = kind === "correction" ? outcome.value.event.correctionReplacement
+                : outcome.value.event.historicalRepair?.assertions[0]?.event;
+              expect(draft?.stockEffects[0]?.position.itemRevisionId).toBe(first.revisionId);
+              expect((await backing.readOperation(operationId))?.state).toBe(InventoryDurableOperationState.Completed);
+              expect(backing.readSegmentedStockHead()).toEqual({
+                ...peerHead, worldRevision: peerHead.worldRevision + 1, recordSequence: peerHead.recordSequence + 1,
+              });
+            }
+          } finally {
+            worldRead.mockRestore();
+          }
+        });
+      }
+    }
+  }
+}
 
 it.each([false, true])("resumes authored historical callbacks from frozen Applying plans (canonical=%s)", async (canonical) => {
   const first = defineScalarInventoryItem({ itemId: "authored-applying", revisionId: "authored-applying-v1", axisId: "pieces", unit: "piece" });

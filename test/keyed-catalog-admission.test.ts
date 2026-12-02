@@ -1275,6 +1275,35 @@ it("admits deep count-one package chains while preserving retained-child arithme
     reader: fixture.reader, catalogRoot: fixture.catalogRoot,
     extension: { packagingRevisions: [...packages, invalidParent] },
   })).rejects.toThrow("fixed contents do not equal");
+  /** A retained child still requires each newly declared parent's quantity to match its fixed contents. */
+  const invalidRetainedParent = defineScalarInventoryPackaging({
+    /** Keep this invalid parent distinct from the valid newly declared chain. */
+    revisionId: "zz-invalid-retained-package-parent",
+    /** Use the exact item revision shared with the retained leaf. */
+    item,
+    /** Give the parent its own scalar packaging identity. */
+    packageUnit: "invalid-retained-parent",
+    /** Deliberately disagree with the one-unit retained leaf contents. */
+    contains: "2",
+    /** Resolve the direct child from the already admitted catalogue. */
+    innerPackage: {
+      /** Select the existing leaf rather than any newly declared chain revision. */
+      packagingRevisionId: leaf.revisionId,
+      /** One retained leaf contains one primary unit, not the declared two. */
+      count: 1,
+    },
+  });
+  await expect(prepareInventoryCatalogDelta({
+    /** Read the existing admitted leaf through the real keyed fixture. */
+    reader: fixture.reader,
+    /** Hold the same immutable catalogue cut used by the successful chain. */
+    catalogRoot: fixture.catalogRoot,
+    /** Admit only this new parent so the arithmetic check must resolve its retained child. */
+    extension: {
+      /** Keep the retained leaf out of the declaration under test. */
+      packagingRevisions: [invalidRetainedParent],
+    },
+  })).rejects.toThrow("fixed contents do not equal");
   /** Equal contents make this a real graph-cycle rejection rather than an earlier arithmetic mismatch. */
   const firstCycle = defineScalarInventoryPackaging({
     revisionId: "package-cycle-a", item, packageUnit: "cycle-a", contains: "1",

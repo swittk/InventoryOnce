@@ -1,5 +1,5 @@
 import type { InventoryCatalogLookup } from "./catalog-lookup.js";
-import { inventoryCatalogBootstrapIsAvailable, prepareInventoryScopedCatalog, inventoryCatalogKeysForStockLines, inventoryCatalogKeysForEvent } from "./scoped-catalog-context.js";
+import { inventoryCatalogBootstrapIsAvailable, prepareInventoryScopedCatalog, inventoryCatalogKeysForStockLines, inventoryCatalogKeysForEvent, type InventoryScopedCatalogContext } from "./scoped-catalog-context.js";
 import { InventoryCatalogRecordKind, InventoryCatalogRevisionConflictError, type InventoryCatalogKey } from "./keyed-catalog-contract.js";
 import { inventoryCatalogFromSnapshot, type InventoryCatalog } from "./catalog.js";
 import { commitInventoryOperation, resumeInventoryDurableOperation, type InventoryClock } from "./coordinator.js";
@@ -180,7 +180,7 @@ export interface CommitInventoryCountOperationInput {
 /** Signal evidence outside the supported scoped replay closure to the canonical count coordinator. */
 class InventoryCountScopeUnavailableError extends Error {}
 
-/** Signal that indexed evidence belongs to a different publication attempt. */
+/** Signal that another publication or retained operation superseded this count attempt. */
 class InventoryCountScopeChangedError extends Error {}
 
 /** Assemble a state-machine book from only the requested count and operation. */
@@ -194,6 +194,13 @@ export function inventorySegmentedCountBook(state: InventorySegmentedCountState)
 /** Commit the existing count state machine using indexed facts, with an explicit canonical fallback. */
 export async function commitInventoryCountOperation(input: CommitInventoryCountOperationInput): Promise<CommitInventoryCountOperationResult> {
   const { storage, operationId, countId, intentFingerprint, clock, deficitPolicy, plan } = input;
+  /** Stop stale native or canonical preparation before repricing an already frozen start. */
+  const prepareStartMetadata = async (preparation: PrepareInventorySegmentedCountStartInput): Promise<InventoryMetadata | undefined> => {
+    if (!inventoryStorageSupportsSegmentedCounts(storage) || storage.prepareSegmentedCountStart === undefined) return undefined;
+    // The existing recovery handler checks exact intent and resumes the retained plan on either route.
+    if (await storage.readOperation(operationId) !== undefined) throw new InventoryCountScopeChangedError();
+    return storage.prepareSegmentedCountStart(preparation);
+  };
   if (inventoryStorageSupportsSegmentedCounts(storage)) {
     /** Resolve exact retries before consulting current physical quantities or the clock. */
     const replay = async (): Promise<CommitInventoryCountOperationResult | undefined> => {
@@ -225,8 +232,24 @@ export async function commitInventoryCountOperation(input: CommitInventoryCountO
           keys.set(JSON.stringify([reference.kind, reference.id]), reference);
         }
       }
-      const context = await prepareInventoryScopedCatalog({ storage, keys: [...keys.values()],
-        ...(input.catalog === undefined ? {} : { configuredCatalog: input.catalog }) });
+      /** Capture may race with a peer retaining this operation before any planning begins. */
+      let context: InventoryScopedCatalogContext;
+      try {
+        context = await prepareInventoryScopedCatalog({
+          /** Resolve only definitions from this adapter's captured publication. */
+          storage,
+          /** Requested and retained count identities bound the catalogue closure. */
+          keys: [...keys.values()],
+          /** Explicit configured definitions are available only for legitimate genesis. */
+          ...(input.catalog === undefined ? {} : { configuredCatalog: input.catalog }),
+        });
+      } catch (error) {
+        /** A real retained result takes precedence over an unrelated catalogue capture failure. */
+        const winner = await replay();
+        if (winner !== undefined) return winner;
+        // Without a retained operation, preserve the original bounded capture failure and attempt count.
+        throw error;
+      }
       if (context.head.worldRevision !== head.worldRevision || context.head.recordSequence !== head.recordSequence) continue;
       const recordedAtEpochMs = clock.nowEpochMs();
       assertInventoryEpochMilliseconds(recordedAtEpochMs, "inventory durable record time");
@@ -248,9 +271,17 @@ export async function commitInventoryCountOperation(input: CommitInventoryCountO
             return (await placementReader).ancestry(nodeId);
           },
           /** Freeze adapter-owned pricing from this exact accepted preflight. */
-          prepareStartMetadata: async (count, preflightEvent) => storage.prepareSegmentedCountStart?.({
-            count, ...(preflightEvent === undefined ? {} : { preflightEvent }),
-            expectedWorldRevision: head.worldRevision, expectedRecordSequence: head.recordSequence, recordedAtEpochMs,
+          prepareStartMetadata: (count, preflightEvent) => prepareStartMetadata({
+            /** Price only the count proposed by this accepted native attempt. */
+            count,
+            /** Omit discrepancy evidence when the physical observation already matches. */
+            ...(preflightEvent === undefined ? {} : { preflightEvent }),
+            /** Bind preparation to the exact native publication revision. */
+            expectedWorldRevision: head.worldRevision,
+            /** Bind occurrence evidence to the same captured journal cut. */
+            expectedRecordSequence: head.recordSequence,
+            /** Retain the durable time selected for this attempt. */
+            recordedAtEpochMs,
           }),
           /** Count selection uses indexed signed positions and existing subtree postings. */
           positions: async (selector) => {
@@ -316,10 +347,18 @@ export async function commitInventoryCountOperation(input: CommitInventoryCountO
         /** Canonical ancestry uses the same accepted world as its selected positions. */
         placementAncestry: async (nodeId) => inventoryPlacementAncestry(world.projection.placement, nodeId),
         /** Canonical fallback uses the same pure pricing hook before retaining the start. */
-        prepareStartMetadata: async (count, preflightEvent) => inventoryStorageSupportsSegmentedCounts(storage)
-          ? storage.prepareSegmentedCountStart?.({ count, ...(preflightEvent === undefined ? {} : { preflightEvent }),
-              expectedWorldRevision: world.revision, expectedRecordSequence: world.projection.lastRecordSequence, recordedAtEpochMs })
-          : undefined,
+        prepareStartMetadata: (count, preflightEvent) => prepareStartMetadata({
+          /** Price only the count proposed from this accepted canonical world. */
+          count,
+          /** Eventless matches carry no discrepancy into adapter preparation. */
+          ...(preflightEvent === undefined ? {} : { preflightEvent }),
+          /** Keep canonical preparation on the same captured publication revision. */
+          expectedWorldRevision: world.revision,
+          /** Preserve the accepted canonical journal cut. */
+          expectedRecordSequence: world.projection.lastRecordSequence,
+          /** Retain the same durable time as the surrounding canonical plan. */
+          recordedAtEpochMs,
+        }),
         /** Select real canonical positions for unsupported indexed scopes. */
         positions: async (selector) => findInventoryPositions(world.projection, selector),
         /** Read complete canonical evidence through its durable sequence index. */

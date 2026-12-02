@@ -208,6 +208,16 @@ describe("indexed stock planning and availability", () => {
           const other = defineScalarInventoryItem({ itemId: "lean-peer", revisionId: "lean-peer-v1", axisId: "pieces", unit: "piece" });
           await inventory.catalog.extend({ operationId: "lean-peer", occurredAtEpochMs: time1,
             extension: { itemRevisions: [other], activeItemRevisionIds: { [other.itemId]: other.revisionId } } });
+          await inventory.stock.receive({
+            /** Change real selected stock in the same discarded-read interleave. */
+            operationId: "lean-peer-stock",
+            /** The additional supply belongs to the requested physical cut. */
+            occurredAtEpochMs: time1,
+            /** Add to the exact item and placement selected by the interrupted read. */
+            to: loosePosition("store"),
+            /** Five pieces at the accepted cut distinguish it from the original three. */
+            amount: stockAmount("2", "piece"),
+          });
         }
         return storage.readInventoryCatalogRecords(input);
       },
@@ -216,12 +226,17 @@ describe("indexed stock planning and availability", () => {
     const result = await readInventoryScopedStockAvailability({ storage: racing,
       selector: inventoryStockSelector("item-a", { placementNodeIds: ["store"] }), itemRevisionId: "item-a-v2", atEpochMs: time2 });
     const published = storage.readSegmentedStockHead();
-    expect(published).toMatchObject({ worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1 });
+    expect(published).toMatchObject({
+      /** Both the catalogue extension and selected-stock receipt publish before acceptance. */
+      worldRevision: before.worldRevision + 2,
+      /** Each real publication advances the retained record sequence once. */
+      recordSequence: before.recordSequence + 2,
+    });
     expect(published.catalogRoot).not.toBe(before.catalogRoot);
     expect(reads.slice(0, 3)).toEqual([["head", before.catalogRoot], ["catalog", before.catalogRoot], ["head", published.catalogRoot]]);
     expect(reads).toContainEqual(["catalog", published.catalogRoot]);
     expect(reads.at(-1)).toEqual(["head", published.catalogRoot]);
-    expect(result.unallocatedUsablePhysical).toEqual(parseQuantity("3", "piece"));
+    expect(result.unallocatedUsablePhysical).toEqual(parseQuantity("5", "piece"));
     expect(publish).toBe(false);
     expect(readWorld).not.toHaveBeenCalled();
   });
@@ -7147,11 +7162,15 @@ describe("captured reservation authority after a public clock rollback", /** Com
       } else {
         const allocated = await reopened.reservations.allocate(command);
         expect(allocated.reservation.allocations).toEqual(command.allocations);
-        expect((await backing.readSegmentedStockHead()).worldRevision).toBe(before.worldRevision + 1);
+        /** Retain every publication-fence component before the unchanged allocation retry. */
+        const acceptedHead = await backing.readSegmentedStockHead();
+        expect(acceptedHead.worldRevision).toBe(before.worldRevision + 1);
         expect((await backing.readSegmentedReservationState({ reservationId: "target" })).reservation?.allocations).toEqual(command.allocations);
+        /** The retry must return the existing allocation without publishing another claim revision. */
         const replay = await reopened.reservations.allocate(command);
         expect(replay.replayed).toBe(true);
         expect(replay.receipt).toEqual(allocated.receipt);
+        expect(await backing.readSegmentedStockHead()).toEqual(acceptedHead);
       }
       expect(await reopened.read.positions(inventoryStockSelector("item-a"))).toEqual(positions);
       if (!canonical) expect(worldRead).not.toHaveBeenCalled();
@@ -7433,7 +7452,9 @@ it.each([
       /** The extra B piece permits both exact allocations at publication time. */
       const allocated = await reopened.reservations.allocate(command);
       expect(allocated.reservation.allocations).toEqual(command.allocations);
-      expect((await backing.readSegmentedStockHead()).worldRevision).toBe(before.worldRevision + 1);
+      /** Keep the complete accepted fence to detect claim-only publication during replay. */
+      const acceptedHead = await backing.readSegmentedStockHead();
+      expect(acceptedHead.worldRevision).toBe(before.worldRevision + 1);
       expect((await backing.readSegmentedReservationState({
         /** Identify the same retained claim across lifecycle changes. */
         reservationId: "target"
@@ -7442,6 +7463,7 @@ it.each([
       const replay = await reopened.reservations.allocate(command);
       expect(replay.replayed).toBe(true);
       expect(replay.receipt).toEqual(allocated.receipt);
+      expect(await backing.readSegmentedStockHead()).toEqual(acceptedHead);
     }
     expect(await backing.readSegmentedReservationState({
       /** Identify the same retained claim across lifecycle changes. */
