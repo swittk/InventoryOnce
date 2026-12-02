@@ -5395,9 +5395,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:429405:reserve",
+                "id": "src/facade.ts:429584:reserve",
                 "kind": "MethodDeclaration",
-                "line": 9452,
+                "line": 9454,
                 "name": "reserve",
                 "reason": "interface-to-implementation"
               },
@@ -5871,9 +5871,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:538344:lots",
+                "id": "src/facade.ts:538523:lots",
                 "kind": "MethodDeclaration",
-                "line": 12247,
+                "line": 12249,
                 "name": "lots",
                 "reason": "interface-to-implementation"
               },
@@ -6104,9 +6104,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:528309:events",
+                "id": "src/facade.ts:528488:events",
                 "kind": "MethodDeclaration",
-                "line": 12032,
+                "line": 12034,
                 "name": "events",
                 "reason": "interface-to-implementation"
               },
@@ -8538,9 +8538,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:528309:events",
+                "id": "src/facade.ts:528488:events",
                 "kind": "MethodDeclaration",
-                "line": 12032,
+                "line": 12034,
                 "name": "events",
                 "reason": "interface-to-implementation"
               },
@@ -11680,9 +11680,9 @@
                 "column": 1,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:458276:defineInventoryAmountLineGroup",
+                "id": "src/facade.ts:458455:defineInventoryAmountLineGroup",
                 "kind": "FunctionDeclaration",
-                "line": 10202,
+                "line": 10204,
                 "name": "defineInventoryAmountLineGroup",
                 "reason": "resolved-call"
               },
@@ -13807,9 +13807,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:528309:events",
+                "id": "src/facade.ts:528488:events",
                 "kind": "MethodDeclaration",
-                "line": 12032,
+                "line": 12034,
                 "name": "events",
                 "reason": "interface-to-implementation"
               },
@@ -15115,9 +15115,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:163179:transitionRevision",
+                "id": "src/facade.ts:163358:transitionRevision",
                 "kind": "MethodDeclaration",
-                "line": 3487,
+                "line": 3489,
                 "name": "transitionRevision",
                 "reason": "interface-to-implementation"
               },
@@ -18491,9 +18491,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:132898:open",
+                "id": "src/facade.ts:133077:open",
                 "kind": "MethodDeclaration",
-                "line": 2824,
+                "line": 2826,
                 "name": "open",
                 "reason": "interface-to-implementation"
               },
@@ -19119,9 +19119,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:528309:events",
+                "id": "src/facade.ts:528488:events",
                 "kind": "MethodDeclaration",
-                "line": 12032,
+                "line": 12034,
                 "name": "events",
                 "reason": "interface-to-implementation"
               },
@@ -19220,9 +19220,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:528309:events",
+                "id": "src/facade.ts:528488:events",
                 "kind": "MethodDeclaration",
-                "line": 12032,
+                "line": 12034,
                 "name": "events",
                 "reason": "interface-to-implementation"
               },
@@ -19341,9 +19341,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:528309:events",
+                "id": "src/facade.ts:528488:events",
                 "kind": "MethodDeclaration",
-                "line": 12032,
+                "line": 12034,
                 "name": "events",
                 "reason": "interface-to-implementation"
               },
@@ -19675,9 +19675,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:147978:issue",
+                "id": "src/facade.ts:148157:issue",
                 "kind": "MethodDeclaration",
-                "line": 3126,
+                "line": 3128,
                 "name": "issue",
                 "reason": "interface-to-implementation"
               },
@@ -19685,9 +19685,9 @@
                 "column": 1,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:186041:commitInventoryFungibilityMovement",
+                "id": "src/facade.ts:186220:commitInventoryFungibilityMovement",
                 "kind": "FunctionDeclaration",
-                "line": 3991,
+                "line": 3993,
                 "name": "commitInventoryFungibilityMovement",
                 "reason": "resolved-call"
               },
@@ -20688,9 +20688,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:141641:plan",
+                "id": "src/facade.ts:141820:plan",
                 "kind": "MethodDeclaration",
-                "line": 2987,
+                "line": 2989,
                 "name": "plan",
                 "reason": "interface-to-implementation"
               },
@@ -21407,9 +21407,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:535278:placementParent",
+                "id": "src/facade.ts:535457:placementParent",
                 "kind": "MethodDeclaration",
-                "line": 12169,
+                "line": 12171,
                 "name": "placementParent",
                 "reason": "interface-to-implementation"
               },
@@ -21731,9 +21731,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:535278:placementParent",
+                "id": "src/facade.ts:535457:placementParent",
                 "kind": "MethodDeclaration",
-                "line": 12169,
+                "line": 12171,
                 "name": "placementParent",
                 "reason": "interface-to-implementation"
               },
@@ -22734,9 +22734,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:472463:start",
+                "id": "src/facade.ts:472642:start",
                 "kind": "MethodDeclaration",
-                "line": 10564,
+                "line": 10566,
                 "name": "start",
                 "reason": "interface-to-implementation"
               },
@@ -24345,9 +24345,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:528309:events",
+                "id": "src/facade.ts:528488:events",
                 "kind": "MethodDeclaration",
-                "line": 12032,
+                "line": 12034,
                 "name": "events",
                 "reason": "interface-to-implementation"
               },
@@ -25835,9 +25835,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:528309:events",
+                "id": "src/facade.ts:528488:events",
                 "kind": "MethodDeclaration",
-                "line": 12032,
+                "line": 12034,
                 "name": "events",
                 "reason": "interface-to-implementation"
               },
@@ -26829,9 +26829,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:146108:summary",
+                "id": "src/facade.ts:146287:summary",
                 "kind": "MethodDeclaration",
-                "line": 3090,
+                "line": 3092,
                 "name": "summary",
                 "reason": "interface-to-implementation"
               },
@@ -28664,9 +28664,9 @@
                 "column": 1,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:458276:defineInventoryAmountLineGroup",
+                "id": "src/facade.ts:458455:defineInventoryAmountLineGroup",
                 "kind": "FunctionDeclaration",
-                "line": 10202,
+                "line": 10204,
                 "name": "defineInventoryAmountLineGroup",
                 "reason": "resolved-call"
               },
@@ -29229,9 +29229,9 @@
           "column": 1,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:458918:combineInventoryAmountLineGroups",
+          "id": "src/facade.ts:459097:combineInventoryAmountLineGroups",
           "kind": "FunctionDeclaration",
-          "line": 10225,
+          "line": 10227,
           "name": "combineInventoryAmountLineGroups"
         }
       ],
@@ -29242,9 +29242,9 @@
             "column": 1,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:458918:combineInventoryAmountLineGroups",
+            "id": "src/facade.ts:459097:combineInventoryAmountLineGroups",
             "kind": "FunctionDeclaration",
-            "line": 10225,
+            "line": 10227,
             "name": "combineInventoryAmountLineGroups"
           },
           "witness": {
@@ -29282,9 +29282,9 @@
                 "column": 1,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:458918:combineInventoryAmountLineGroups",
+                "id": "src/facade.ts:459097:combineInventoryAmountLineGroups",
                 "kind": "FunctionDeclaration",
-                "line": 10225,
+                "line": 10227,
                 "name": "combineInventoryAmountLineGroups",
                 "reason": "resolved-call"
               }
@@ -29300,9 +29300,9 @@
           "column": 1,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:467403:combineInventoryPolicyBatchRequestGroups",
+          "id": "src/facade.ts:467582:combineInventoryPolicyBatchRequestGroups",
           "kind": "FunctionDeclaration",
-          "line": 10432,
+          "line": 10434,
           "name": "combineInventoryPolicyBatchRequestGroups"
         }
       ],
@@ -29313,9 +29313,9 @@
             "column": 1,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:467403:combineInventoryPolicyBatchRequestGroups",
+            "id": "src/facade.ts:467582:combineInventoryPolicyBatchRequestGroups",
             "kind": "FunctionDeclaration",
-            "line": 10432,
+            "line": 10434,
             "name": "combineInventoryPolicyBatchRequestGroups"
           },
           "witness": {
@@ -29353,9 +29353,9 @@
                 "column": 1,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:467403:combineInventoryPolicyBatchRequestGroups",
+                "id": "src/facade.ts:467582:combineInventoryPolicyBatchRequestGroups",
                 "kind": "FunctionDeclaration",
-                "line": 10432,
+                "line": 10434,
                 "name": "combineInventoryPolicyBatchRequestGroups",
                 "reason": "resolved-call"
               }
@@ -29868,9 +29868,9 @@
           "column": 1,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:458276:defineInventoryAmountLineGroup",
+          "id": "src/facade.ts:458455:defineInventoryAmountLineGroup",
           "kind": "FunctionDeclaration",
-          "line": 10202,
+          "line": 10204,
           "name": "defineInventoryAmountLineGroup"
         }
       ],
@@ -29881,9 +29881,9 @@
             "column": 1,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:458276:defineInventoryAmountLineGroup",
+            "id": "src/facade.ts:458455:defineInventoryAmountLineGroup",
             "kind": "FunctionDeclaration",
-            "line": 10202,
+            "line": 10204,
             "name": "defineInventoryAmountLineGroup"
           },
           "witness": {
@@ -29921,9 +29921,9 @@
                 "column": 1,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:458276:defineInventoryAmountLineGroup",
+                "id": "src/facade.ts:458455:defineInventoryAmountLineGroup",
                 "kind": "FunctionDeclaration",
-                "line": 10202,
+                "line": 10204,
                 "name": "defineInventoryAmountLineGroup",
                 "reason": "resolved-call"
               }
@@ -30335,9 +30335,9 @@
           "column": 1,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:464667:defineInventoryPolicyBatchRequestGroup",
+          "id": "src/facade.ts:464846:defineInventoryPolicyBatchRequestGroup",
           "kind": "FunctionDeclaration",
-          "line": 10352,
+          "line": 10354,
           "name": "defineInventoryPolicyBatchRequestGroup"
         }
       ],
@@ -30348,9 +30348,9 @@
             "column": 1,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:464667:defineInventoryPolicyBatchRequestGroup",
+            "id": "src/facade.ts:464846:defineInventoryPolicyBatchRequestGroup",
             "kind": "FunctionDeclaration",
-            "line": 10352,
+            "line": 10354,
             "name": "defineInventoryPolicyBatchRequestGroup"
           },
           "witness": {
@@ -30388,9 +30388,9 @@
                 "column": 1,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:464667:defineInventoryPolicyBatchRequestGroup",
+                "id": "src/facade.ts:464846:defineInventoryPolicyBatchRequestGroup",
                 "kind": "FunctionDeclaration",
-                "line": 10352,
+                "line": 10354,
                 "name": "defineInventoryPolicyBatchRequestGroup",
                 "reason": "resolved-call"
               }
@@ -32243,9 +32243,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:147978:issue",
+                "id": "src/facade.ts:148157:issue",
                 "kind": "MethodDeclaration",
-                "line": 3126,
+                "line": 3128,
                 "name": "issue",
                 "reason": "interface-to-implementation"
               },
@@ -32253,9 +32253,9 @@
                 "column": 1,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:186041:commitInventoryFungibilityMovement",
+                "id": "src/facade.ts:186220:commitInventoryFungibilityMovement",
                 "kind": "FunctionDeclaration",
-                "line": 3991,
+                "line": 3993,
                 "name": "commitInventoryFungibilityMovement",
                 "reason": "resolved-call"
               },
@@ -32932,9 +32932,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:141641:plan",
+                "id": "src/facade.ts:141820:plan",
                 "kind": "MethodDeclaration",
-                "line": 2987,
+                "line": 2989,
                 "name": "plan",
                 "reason": "interface-to-implementation"
               },
@@ -33266,9 +33266,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:535278:placementParent",
+                "id": "src/facade.ts:535457:placementParent",
                 "kind": "MethodDeclaration",
-                "line": 12169,
+                "line": 12171,
                 "name": "placementParent",
                 "reason": "interface-to-implementation"
               },
@@ -33294,9 +33294,9 @@
           "column": 1,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:469001:inventoryPolicyBatchAllocationLinesByReference",
+          "id": "src/facade.ts:469180:inventoryPolicyBatchAllocationLinesByReference",
           "kind": "FunctionDeclaration",
-          "line": 10468,
+          "line": 10470,
           "name": "inventoryPolicyBatchAllocationLinesByReference"
         }
       ],
@@ -33307,9 +33307,9 @@
             "column": 1,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:469001:inventoryPolicyBatchAllocationLinesByReference",
+            "id": "src/facade.ts:469180:inventoryPolicyBatchAllocationLinesByReference",
             "kind": "FunctionDeclaration",
-            "line": 10468,
+            "line": 10470,
             "name": "inventoryPolicyBatchAllocationLinesByReference"
           },
           "witness": {
@@ -33347,9 +33347,9 @@
                 "column": 1,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:469001:inventoryPolicyBatchAllocationLinesByReference",
+                "id": "src/facade.ts:469180:inventoryPolicyBatchAllocationLinesByReference",
                 "kind": "FunctionDeclaration",
-                "line": 10468,
+                "line": 10470,
                 "name": "inventoryPolicyBatchAllocationLinesByReference",
                 "reason": "resolved-call"
               }
@@ -36288,9 +36288,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:146108:summary",
+                "id": "src/facade.ts:146287:summary",
                 "kind": "MethodDeclaration",
-                "line": 3090,
+                "line": 3092,
                 "name": "summary",
                 "reason": "interface-to-implementation"
               },
@@ -38678,9 +38678,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:152164:issueManyByPolicy",
+                "id": "src/facade.ts:152343:issueManyByPolicy",
                 "kind": "MethodDeclaration",
-                "line": 3231,
+                "line": 3233,
                 "name": "issueManyByPolicy",
                 "reason": "interface-to-implementation"
               },
@@ -38688,9 +38688,9 @@
                 "column": 1,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:226568:commitInventoryPolicyBatch",
+                "id": "src/facade.ts:226747:commitInventoryPolicyBatch",
                 "kind": "FunctionDeclaration",
-                "line": 4806,
+                "line": 4808,
                 "name": "commitInventoryPolicyBatch",
                 "reason": "resolved-call"
               },
@@ -38830,9 +38830,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:474858:observe",
+                "id": "src/facade.ts:475037:observe",
                 "kind": "MethodDeclaration",
-                "line": 10623,
+                "line": 10625,
                 "name": "observe",
                 "reason": "interface-to-implementation"
               },
@@ -40725,9 +40725,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:132898:open",
+                "id": "src/facade.ts:133077:open",
                 "kind": "MethodDeclaration",
-                "line": 2824,
+                "line": 2826,
                 "name": "open",
                 "reason": "interface-to-implementation"
               },
@@ -40735,9 +40735,9 @@
                 "column": 1,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:134472:commitInventoryIndexedCompositionOpen",
+                "id": "src/facade.ts:134651:commitInventoryIndexedCompositionOpen",
                 "kind": "FunctionDeclaration",
-                "line": 2864,
+                "line": 2866,
                 "name": "commitInventoryIndexedCompositionOpen",
                 "reason": "resolved-call"
               },
@@ -40816,9 +40816,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:472463:start",
+                "id": "src/facade.ts:472642:start",
                 "kind": "MethodDeclaration",
-                "line": 10564,
+                "line": 10566,
                 "name": "start",
                 "reason": "interface-to-implementation"
               },
@@ -40917,9 +40917,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:537849:lot",
+                "id": "src/facade.ts:538028:lot",
                 "kind": "MethodDeclaration",
-                "line": 12236,
+                "line": 12238,
                 "name": "lot",
                 "reason": "interface-to-implementation"
               },
@@ -40998,9 +40998,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:535278:placementParent",
+                "id": "src/facade.ts:535457:placementParent",
                 "kind": "MethodDeclaration",
-                "line": 12169,
+                "line": 12171,
                 "name": "placementParent",
                 "reason": "interface-to-implementation"
               },
@@ -41079,9 +41079,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:525466:positions",
+                "id": "src/facade.ts:525645:positions",
                 "kind": "MethodDeclaration",
-                "line": 11976,
+                "line": 11978,
                 "name": "positions",
                 "reason": "interface-to-implementation"
               },
@@ -41231,9 +41231,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:180739:correct",
+                "id": "src/facade.ts:180918:correct",
                 "kind": "MethodDeclaration",
-                "line": 3870,
+                "line": 3872,
                 "name": "correct",
                 "reason": "interface-to-implementation"
               },
@@ -42183,9 +42183,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:525466:positions",
+                "id": "src/facade.ts:525645:positions",
                 "kind": "MethodDeclaration",
-                "line": 11976,
+                "line": 11978,
                 "name": "positions",
                 "reason": "interface-to-implementation"
               },
@@ -43052,9 +43052,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:143447:activeDefinition",
+          "id": "src/facade.ts:143626:activeDefinition",
           "kind": "MethodDeclaration",
-          "line": 3030,
+          "line": 3032,
           "name": "activeDefinition"
         }
       ],
@@ -43065,9 +43065,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:143447:activeDefinition",
+            "id": "src/facade.ts:143626:activeDefinition",
             "kind": "MethodDeclaration",
-            "line": 3030,
+            "line": 3032,
             "name": "activeDefinition"
           },
           "witness": {
@@ -43115,9 +43115,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:143447:activeDefinition",
+                "id": "src/facade.ts:143626:activeDefinition",
                 "kind": "MethodDeclaration",
-                "line": 3030,
+                "line": 3032,
                 "name": "activeDefinition",
                 "reason": "interface-to-implementation"
               }
@@ -43133,9 +43133,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:142977:definition",
+          "id": "src/facade.ts:143156:definition",
           "kind": "MethodDeclaration",
-          "line": 3021,
+          "line": 3023,
           "name": "definition"
         }
       ],
@@ -43146,9 +43146,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:142977:definition",
+            "id": "src/facade.ts:143156:definition",
             "kind": "MethodDeclaration",
-            "line": 3021,
+            "line": 3023,
             "name": "definition"
           },
           "witness": {
@@ -43196,9 +43196,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:142977:definition",
+                "id": "src/facade.ts:143156:definition",
                 "kind": "MethodDeclaration",
-                "line": 3021,
+                "line": 3023,
                 "name": "definition",
                 "reason": "interface-to-implementation"
               }
@@ -43214,9 +43214,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:143916:summary",
+          "id": "src/facade.ts:144095:summary",
           "kind": "MethodDeclaration",
-          "line": 3039,
+          "line": 3041,
           "name": "summary"
         }
       ],
@@ -43227,9 +43227,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:143916:summary",
+            "id": "src/facade.ts:144095:summary",
             "kind": "MethodDeclaration",
-            "line": 3039,
+            "line": 3041,
             "name": "summary"
           },
           "witness": {
@@ -43267,9 +43267,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:143916:summary",
+                "id": "src/facade.ts:144095:summary",
                 "kind": "MethodDeclaration",
-                "line": 3039,
+                "line": 3041,
                 "name": "summary",
                 "reason": "interface-to-implementation"
               }
@@ -43285,9 +43285,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:131290:activeDefinition",
+          "id": "src/facade.ts:131469:activeDefinition",
           "kind": "MethodDeclaration",
-          "line": 2799,
+          "line": 2801,
           "name": "activeDefinition"
         }
       ],
@@ -43298,9 +43298,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:131290:activeDefinition",
+            "id": "src/facade.ts:131469:activeDefinition",
             "kind": "MethodDeclaration",
-            "line": 2799,
+            "line": 2801,
             "name": "activeDefinition"
           },
           "witness": {
@@ -43348,9 +43348,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:131290:activeDefinition",
+                "id": "src/facade.ts:131469:activeDefinition",
                 "kind": "MethodDeclaration",
-                "line": 2799,
+                "line": 2801,
                 "name": "activeDefinition",
                 "reason": "interface-to-implementation"
               }
@@ -43366,9 +43366,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:130815:definition",
+          "id": "src/facade.ts:130994:definition",
           "kind": "MethodDeclaration",
-          "line": 2790,
+          "line": 2792,
           "name": "definition"
         }
       ],
@@ -43379,9 +43379,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:130815:definition",
+            "id": "src/facade.ts:130994:definition",
             "kind": "MethodDeclaration",
-            "line": 2790,
+            "line": 2792,
             "name": "definition"
           },
           "witness": {
@@ -43429,9 +43429,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:130815:definition",
+                "id": "src/facade.ts:130994:definition",
                 "kind": "MethodDeclaration",
-                "line": 2790,
+                "line": 2792,
                 "name": "definition",
                 "reason": "interface-to-implementation"
               }
@@ -43447,9 +43447,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:131768:forSourcePackagingRevision",
+          "id": "src/facade.ts:131947:forSourcePackagingRevision",
           "kind": "MethodDeclaration",
-          "line": 2808,
+          "line": 2810,
           "name": "forSourcePackagingRevision"
         }
       ],
@@ -43460,9 +43460,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:131768:forSourcePackagingRevision",
+            "id": "src/facade.ts:131947:forSourcePackagingRevision",
             "kind": "MethodDeclaration",
-            "line": 2808,
+            "line": 2810,
             "name": "forSourcePackagingRevision"
           },
           "witness": {
@@ -43510,9 +43510,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:131768:forSourcePackagingRevision",
+                "id": "src/facade.ts:131947:forSourcePackagingRevision",
                 "kind": "MethodDeclaration",
-                "line": 2808,
+                "line": 2810,
                 "name": "forSourcePackagingRevision",
                 "reason": "interface-to-implementation"
               }
@@ -43528,9 +43528,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:132898:open",
+          "id": "src/facade.ts:133077:open",
           "kind": "MethodDeclaration",
-          "line": 2824,
+          "line": 2826,
           "name": "open"
         }
       ],
@@ -43541,9 +43541,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:132898:open",
+            "id": "src/facade.ts:133077:open",
             "kind": "MethodDeclaration",
-            "line": 2824,
+            "line": 2826,
             "name": "open"
           },
           "witness": {
@@ -43581,9 +43581,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:132898:open",
+                "id": "src/facade.ts:133077:open",
                 "kind": "MethodDeclaration",
-                "line": 2824,
+                "line": 2826,
                 "name": "open",
                 "reason": "interface-to-implementation"
               }
@@ -43599,9 +43599,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:132299:previewOpen",
+          "id": "src/facade.ts:132478:previewOpen",
           "kind": "MethodDeclaration",
-          "line": 2817,
+          "line": 2819,
           "name": "previewOpen"
         }
       ],
@@ -43612,9 +43612,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:132299:previewOpen",
+            "id": "src/facade.ts:132478:previewOpen",
             "kind": "MethodDeclaration",
-            "line": 2817,
+            "line": 2819,
             "name": "previewOpen"
           },
           "witness": {
@@ -43662,9 +43662,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:132299:previewOpen",
+                "id": "src/facade.ts:132478:previewOpen",
                 "kind": "MethodDeclaration",
-                "line": 2817,
+                "line": 2819,
                 "name": "previewOpen",
                 "reason": "interface-to-implementation"
               }
@@ -43680,9 +43680,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:479830:abandon",
+          "id": "src/facade.ts:480009:abandon",
           "kind": "MethodDeclaration",
-          "line": 10738,
+          "line": 10740,
           "name": "abandon"
         }
       ],
@@ -43693,9 +43693,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:479830:abandon",
+            "id": "src/facade.ts:480009:abandon",
             "kind": "MethodDeclaration",
-            "line": 10738,
+            "line": 10740,
             "name": "abandon"
           },
           "witness": {
@@ -43743,9 +43743,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:479830:abandon",
+                "id": "src/facade.ts:480009:abandon",
                 "kind": "MethodDeclaration",
-                "line": 10738,
+                "line": 10740,
                 "name": "abandon",
                 "reason": "interface-to-implementation"
               }
@@ -43761,9 +43761,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:474858:observe",
+          "id": "src/facade.ts:475037:observe",
           "kind": "MethodDeclaration",
-          "line": 10623,
+          "line": 10625,
           "name": "observe"
         }
       ],
@@ -43774,9 +43774,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:474858:observe",
+            "id": "src/facade.ts:475037:observe",
             "kind": "MethodDeclaration",
-            "line": 10623,
+            "line": 10625,
             "name": "observe"
           },
           "witness": {
@@ -43814,9 +43814,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:474858:observe",
+                "id": "src/facade.ts:475037:observe",
                 "kind": "MethodDeclaration",
-                "line": 10623,
+                "line": 10625,
                 "name": "observe",
                 "reason": "interface-to-implementation"
               }
@@ -43832,9 +43832,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:476727:reconcile",
+          "id": "src/facade.ts:476906:reconcile",
           "kind": "MethodDeclaration",
-          "line": 10669,
+          "line": 10671,
           "name": "reconcile"
         }
       ],
@@ -43845,9 +43845,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:476727:reconcile",
+            "id": "src/facade.ts:476906:reconcile",
             "kind": "MethodDeclaration",
-            "line": 10669,
+            "line": 10671,
             "name": "reconcile"
           },
           "witness": {
@@ -43885,9 +43885,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:476727:reconcile",
+                "id": "src/facade.ts:476906:reconcile",
                 "kind": "MethodDeclaration",
-                "line": 10669,
+                "line": 10671,
                 "name": "reconcile",
                 "reason": "interface-to-implementation"
               }
@@ -43903,9 +43903,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:470188:replaceAbsolute",
+          "id": "src/facade.ts:470367:replaceAbsolute",
           "kind": "MethodDeclaration",
-          "line": 10498,
+          "line": 10500,
           "name": "replaceAbsolute"
         }
       ],
@@ -43916,9 +43916,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:470188:replaceAbsolute",
+            "id": "src/facade.ts:470367:replaceAbsolute",
             "kind": "MethodDeclaration",
-            "line": 10498,
+            "line": 10500,
             "name": "replaceAbsolute"
           },
           "witness": {
@@ -43966,9 +43966,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:470188:replaceAbsolute",
+                "id": "src/facade.ts:470367:replaceAbsolute",
                 "kind": "MethodDeclaration",
-                "line": 10498,
+                "line": 10500,
                 "name": "replaceAbsolute",
                 "reason": "interface-to-implementation"
               }
@@ -43984,9 +43984,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:472463:start",
+          "id": "src/facade.ts:472642:start",
           "kind": "MethodDeclaration",
-          "line": 10564,
+          "line": 10566,
           "name": "start"
         }
       ],
@@ -43997,9 +43997,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:472463:start",
+            "id": "src/facade.ts:472642:start",
             "kind": "MethodDeclaration",
-            "line": 10564,
+            "line": 10566,
             "name": "start"
           },
           "witness": {
@@ -44037,9 +44037,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:472463:start",
+                "id": "src/facade.ts:472642:start",
                 "kind": "MethodDeclaration",
-                "line": 10564,
+                "line": 10566,
                 "name": "start",
                 "reason": "interface-to-implementation"
               }
@@ -44055,9 +44055,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:145648:activeDefinition",
+          "id": "src/facade.ts:145827:activeDefinition",
           "kind": "MethodDeclaration",
-          "line": 3081,
+          "line": 3083,
           "name": "activeDefinition"
         }
       ],
@@ -44068,9 +44068,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:145648:activeDefinition",
+            "id": "src/facade.ts:145827:activeDefinition",
             "kind": "MethodDeclaration",
-            "line": 3081,
+            "line": 3083,
             "name": "activeDefinition"
           },
           "witness": {
@@ -44118,9 +44118,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:145648:activeDefinition",
+                "id": "src/facade.ts:145827:activeDefinition",
                 "kind": "MethodDeclaration",
-                "line": 3081,
+                "line": 3083,
                 "name": "activeDefinition",
                 "reason": "interface-to-implementation"
               }
@@ -44136,9 +44136,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:145176:definition",
+          "id": "src/facade.ts:145355:definition",
           "kind": "MethodDeclaration",
-          "line": 3072,
+          "line": 3074,
           "name": "definition"
         }
       ],
@@ -44149,9 +44149,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:145176:definition",
+            "id": "src/facade.ts:145355:definition",
             "kind": "MethodDeclaration",
-            "line": 3072,
+            "line": 3074,
             "name": "definition"
           },
           "witness": {
@@ -44199,9 +44199,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:145176:definition",
+                "id": "src/facade.ts:145355:definition",
                 "kind": "MethodDeclaration",
-                "line": 3072,
+                "line": 3074,
                 "name": "definition",
                 "reason": "interface-to-implementation"
               }
@@ -44217,9 +44217,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:147978:issue",
+          "id": "src/facade.ts:148157:issue",
           "kind": "MethodDeclaration",
-          "line": 3126,
+          "line": 3128,
           "name": "issue"
         }
       ],
@@ -44230,9 +44230,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:147978:issue",
+            "id": "src/facade.ts:148157:issue",
             "kind": "MethodDeclaration",
-            "line": 3126,
+            "line": 3128,
             "name": "issue"
           },
           "witness": {
@@ -44280,9 +44280,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:147978:issue",
+                "id": "src/facade.ts:148157:issue",
                 "kind": "MethodDeclaration",
-                "line": 3126,
+                "line": 3128,
                 "name": "issue",
                 "reason": "interface-to-implementation"
               }
@@ -44298,9 +44298,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:147000:plan",
+          "id": "src/facade.ts:147179:plan",
           "kind": "MethodDeclaration",
-          "line": 3110,
+          "line": 3112,
           "name": "plan"
         }
       ],
@@ -44311,9 +44311,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:147000:plan",
+            "id": "src/facade.ts:147179:plan",
             "kind": "MethodDeclaration",
-            "line": 3110,
+            "line": 3112,
             "name": "plan"
           },
           "witness": {
@@ -44361,9 +44361,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:147000:plan",
+                "id": "src/facade.ts:147179:plan",
                 "kind": "MethodDeclaration",
-                "line": 3110,
+                "line": 3112,
                 "name": "plan",
                 "reason": "interface-to-implementation"
               }
@@ -44379,9 +44379,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:148664:scrap",
+          "id": "src/facade.ts:148843:scrap",
           "kind": "MethodDeclaration",
-          "line": 3149,
+          "line": 3151,
           "name": "scrap"
         }
       ],
@@ -44392,9 +44392,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:148664:scrap",
+            "id": "src/facade.ts:148843:scrap",
             "kind": "MethodDeclaration",
-            "line": 3149,
+            "line": 3151,
             "name": "scrap"
           },
           "witness": {
@@ -44442,9 +44442,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:148664:scrap",
+                "id": "src/facade.ts:148843:scrap",
                 "kind": "MethodDeclaration",
-                "line": 3149,
+                "line": 3151,
                 "name": "scrap",
                 "reason": "interface-to-implementation"
               }
@@ -44460,9 +44460,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:146108:summary",
+          "id": "src/facade.ts:146287:summary",
           "kind": "MethodDeclaration",
-          "line": 3090,
+          "line": 3092,
           "name": "summary"
         }
       ],
@@ -44473,9 +44473,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:146108:summary",
+            "id": "src/facade.ts:146287:summary",
             "kind": "MethodDeclaration",
-            "line": 3090,
+            "line": 3092,
             "name": "summary"
           },
           "witness": {
@@ -44523,9 +44523,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:146108:summary",
+                "id": "src/facade.ts:146287:summary",
                 "kind": "MethodDeclaration",
-                "line": 3090,
+                "line": 3092,
                 "name": "summary",
                 "reason": "interface-to-implementation"
               }
@@ -44541,9 +44541,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:148305:transfer",
+          "id": "src/facade.ts:148484:transfer",
           "kind": "MethodDeclaration",
-          "line": 3137,
+          "line": 3139,
           "name": "transfer"
         }
       ],
@@ -44554,9 +44554,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:148305:transfer",
+            "id": "src/facade.ts:148484:transfer",
             "kind": "MethodDeclaration",
-            "line": 3137,
+            "line": 3139,
             "name": "transfer"
           },
           "witness": {
@@ -44604,9 +44604,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:148305:transfer",
+                "id": "src/facade.ts:148484:transfer",
                 "kind": "MethodDeclaration",
-                "line": 3137,
+                "line": 3139,
                 "name": "transfer",
                 "reason": "interface-to-implementation"
               }
@@ -44622,9 +44622,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:420212:correct",
+          "id": "src/facade.ts:420391:correct",
           "kind": "MethodDeclaration",
-          "line": 9211,
+          "line": 9213,
           "name": "correct"
         }
       ],
@@ -44635,9 +44635,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:420212:correct",
+            "id": "src/facade.ts:420391:correct",
             "kind": "MethodDeclaration",
-            "line": 9211,
+            "line": 9213,
             "name": "correct"
           },
           "witness": {
@@ -44685,9 +44685,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:420212:correct",
+                "id": "src/facade.ts:420391:correct",
                 "kind": "MethodDeclaration",
-                "line": 9211,
+                "line": 9213,
                 "name": "correct",
                 "reason": "interface-to-implementation"
               }
@@ -44703,9 +44703,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:419415:define",
+          "id": "src/facade.ts:419594:define",
           "kind": "MethodDeclaration",
-          "line": 9195,
+          "line": 9197,
           "name": "define"
         }
       ],
@@ -44716,9 +44716,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:419415:define",
+            "id": "src/facade.ts:419594:define",
             "kind": "MethodDeclaration",
-            "line": 9195,
+            "line": 9197,
             "name": "define"
           },
           "witness": {
@@ -44756,9 +44756,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:419415:define",
+                "id": "src/facade.ts:419594:define",
                 "kind": "MethodDeclaration",
-                "line": 9195,
+                "line": 9197,
                 "name": "define",
                 "reason": "interface-to-implementation"
               }
@@ -44774,9 +44774,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:380266:changeContentsStatus",
+          "id": "src/facade.ts:380445:changeContentsStatus",
           "kind": "MethodDeclaration",
-          "line": 8273,
+          "line": 8275,
           "name": "changeContentsStatus"
         }
       ],
@@ -44787,9 +44787,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:380266:changeContentsStatus",
+            "id": "src/facade.ts:380445:changeContentsStatus",
             "kind": "MethodDeclaration",
-            "line": 8273,
+            "line": 8275,
             "name": "changeContentsStatus"
           },
           "witness": {
@@ -44837,9 +44837,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:380266:changeContentsStatus",
+                "id": "src/facade.ts:380445:changeContentsStatus",
                 "kind": "MethodDeclaration",
-                "line": 8273,
+                "line": 8275,
                 "name": "changeContentsStatus",
                 "reason": "interface-to-implementation"
               }
@@ -44855,9 +44855,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:380631:clearContentsStatus",
+          "id": "src/facade.ts:380810:clearContentsStatus",
           "kind": "MethodDeclaration",
-          "line": 8283,
+          "line": 8285,
           "name": "clearContentsStatus"
         }
       ],
@@ -44868,9 +44868,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:380631:clearContentsStatus",
+            "id": "src/facade.ts:380810:clearContentsStatus",
             "kind": "MethodDeclaration",
-            "line": 8283,
+            "line": 8285,
             "name": "clearContentsStatus"
           },
           "witness": {
@@ -44918,9 +44918,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:380631:clearContentsStatus",
+                "id": "src/facade.ts:380810:clearContentsStatus",
                 "kind": "MethodDeclaration",
-                "line": 8283,
+                "line": 8285,
                 "name": "clearContentsStatus",
                 "reason": "interface-to-implementation"
               }
@@ -44936,9 +44936,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:382045:correct",
+          "id": "src/facade.ts:382224:correct",
           "kind": "MethodDeclaration",
-          "line": 8310,
+          "line": 8312,
           "name": "correct"
         }
       ],
@@ -44949,9 +44949,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:382045:correct",
+            "id": "src/facade.ts:382224:correct",
             "kind": "MethodDeclaration",
-            "line": 8310,
+            "line": 8312,
             "name": "correct"
           },
           "witness": {
@@ -44999,9 +44999,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:382045:correct",
+                "id": "src/facade.ts:382224:correct",
                 "kind": "MethodDeclaration",
-                "line": 8310,
+                "line": 8312,
                 "name": "correct",
                 "reason": "interface-to-implementation"
               }
@@ -45017,9 +45017,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:381006:define",
+          "id": "src/facade.ts:381185:define",
           "kind": "MethodDeclaration",
-          "line": 8293,
+          "line": 8295,
           "name": "define"
         }
       ],
@@ -45030,9 +45030,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:381006:define",
+            "id": "src/facade.ts:381185:define",
             "kind": "MethodDeclaration",
-            "line": 8293,
+            "line": 8295,
             "name": "define"
           },
           "witness": {
@@ -45070,9 +45070,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:381006:define",
+                "id": "src/facade.ts:381185:define",
                 "kind": "MethodDeclaration",
-                "line": 8293,
+                "line": 8295,
                 "name": "define",
                 "reason": "interface-to-implementation"
               }
@@ -45088,9 +45088,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:379560:issueContents",
+          "id": "src/facade.ts:379739:issueContents",
           "kind": "MethodDeclaration",
-          "line": 8253,
+          "line": 8255,
           "name": "issueContents"
         }
       ],
@@ -45101,9 +45101,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:379560:issueContents",
+            "id": "src/facade.ts:379739:issueContents",
             "kind": "MethodDeclaration",
-            "line": 8253,
+            "line": 8255,
             "name": "issueContents"
           },
           "witness": {
@@ -45141,9 +45141,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:379560:issueContents",
+                "id": "src/facade.ts:379739:issueContents",
                 "kind": "MethodDeclaration",
-                "line": 8253,
+                "line": 8255,
                 "name": "issueContents",
                 "reason": "interface-to-implementation"
               }
@@ -45159,9 +45159,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:378746:move",
+          "id": "src/facade.ts:378925:move",
           "kind": "MethodDeclaration",
-          "line": 8232,
+          "line": 8234,
           "name": "move"
         }
       ],
@@ -45172,9 +45172,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:378746:move",
+            "id": "src/facade.ts:378925:move",
             "kind": "MethodDeclaration",
-            "line": 8232,
+            "line": 8234,
             "name": "move"
           },
           "witness": {
@@ -45212,9 +45212,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:378746:move",
+                "id": "src/facade.ts:378925:move",
                 "kind": "MethodDeclaration",
-                "line": 8232,
+                "line": 8234,
                 "name": "move",
                 "reason": "interface-to-implementation"
               }
@@ -45230,9 +45230,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:379284:moveContents",
+          "id": "src/facade.ts:379463:moveContents",
           "kind": "MethodDeclaration",
-          "line": 8246,
+          "line": 8248,
           "name": "moveContents"
         }
       ],
@@ -45243,9 +45243,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:379284:moveContents",
+            "id": "src/facade.ts:379463:moveContents",
             "kind": "MethodDeclaration",
-            "line": 8246,
+            "line": 8248,
             "name": "moveContents"
           },
           "witness": {
@@ -45283,9 +45283,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:379284:moveContents",
+                "id": "src/facade.ts:379463:moveContents",
                 "kind": "MethodDeclaration",
-                "line": 8246,
+                "line": 8248,
                 "name": "moveContents",
                 "reason": "interface-to-implementation"
               }
@@ -45301,9 +45301,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:379913:scrapContents",
+          "id": "src/facade.ts:380092:scrapContents",
           "kind": "MethodDeclaration",
-          "line": 8263,
+          "line": 8265,
           "name": "scrapContents"
         }
       ],
@@ -45314,9 +45314,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:379913:scrapContents",
+            "id": "src/facade.ts:380092:scrapContents",
             "kind": "MethodDeclaration",
-            "line": 8263,
+            "line": 8265,
             "name": "scrapContents"
           },
           "witness": {
@@ -45364,9 +45364,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:379913:scrapContents",
+                "id": "src/facade.ts:380092:scrapContents",
                 "kind": "MethodDeclaration",
-                "line": 8263,
+                "line": 8265,
                 "name": "scrapContents",
                 "reason": "interface-to-implementation"
               }
@@ -45382,9 +45382,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:379011:unplace",
+          "id": "src/facade.ts:379190:unplace",
           "kind": "MethodDeclaration",
-          "line": 8239,
+          "line": 8241,
           "name": "unplace"
         }
       ],
@@ -45395,9 +45395,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:379011:unplace",
+            "id": "src/facade.ts:379190:unplace",
             "kind": "MethodDeclaration",
-            "line": 8239,
+            "line": 8241,
             "name": "unplace"
           },
           "witness": {
@@ -45445,9 +45445,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:379011:unplace",
+                "id": "src/facade.ts:379190:unplace",
                 "kind": "MethodDeclaration",
-                "line": 8239,
+                "line": 8241,
                 "name": "unplace",
                 "reason": "interface-to-implementation"
               }
@@ -45463,9 +45463,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:529961:availability",
+          "id": "src/facade.ts:530140:availability",
           "kind": "MethodDeclaration",
-          "line": 12066,
+          "line": 12068,
           "name": "availability"
         }
       ],
@@ -45476,9 +45476,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:529961:availability",
+            "id": "src/facade.ts:530140:availability",
             "kind": "MethodDeclaration",
-            "line": 12066,
+            "line": 12068,
             "name": "availability"
           },
           "witness": {
@@ -45526,9 +45526,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:529961:availability",
+                "id": "src/facade.ts:530140:availability",
                 "kind": "MethodDeclaration",
-                "line": 12066,
+                "line": 12068,
                 "name": "availability",
                 "reason": "interface-to-implementation"
               }
@@ -45544,9 +45544,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:539745:count",
+          "id": "src/facade.ts:539924:count",
           "kind": "MethodDeclaration",
-          "line": 12278,
+          "line": 12280,
           "name": "count"
         }
       ],
@@ -45557,9 +45557,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:539745:count",
+            "id": "src/facade.ts:539924:count",
             "kind": "MethodDeclaration",
-            "line": 12278,
+            "line": 12280,
             "name": "count"
           },
           "witness": {
@@ -45607,9 +45607,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:539745:count",
+                "id": "src/facade.ts:539924:count",
                 "kind": "MethodDeclaration",
-                "line": 12278,
+                "line": 12280,
                 "name": "count",
                 "reason": "interface-to-implementation"
               }
@@ -45625,9 +45625,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:538832:event",
+          "id": "src/facade.ts:539011:event",
           "kind": "MethodDeclaration",
-          "line": 12260,
+          "line": 12262,
           "name": "event"
         }
       ],
@@ -45638,9 +45638,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:538832:event",
+            "id": "src/facade.ts:539011:event",
             "kind": "MethodDeclaration",
-            "line": 12260,
+            "line": 12262,
             "name": "event"
           },
           "witness": {
@@ -45688,9 +45688,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:538832:event",
+                "id": "src/facade.ts:539011:event",
                 "kind": "MethodDeclaration",
-                "line": 12260,
+                "line": 12262,
                 "name": "event",
                 "reason": "interface-to-implementation"
               }
@@ -45706,9 +45706,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:528309:events",
+          "id": "src/facade.ts:528488:events",
           "kind": "MethodDeclaration",
-          "line": 12032,
+          "line": 12034,
           "name": "events"
         }
       ],
@@ -45719,9 +45719,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:528309:events",
+            "id": "src/facade.ts:528488:events",
             "kind": "MethodDeclaration",
-            "line": 12032,
+            "line": 12034,
             "name": "events"
           },
           "witness": {
@@ -45769,9 +45769,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:528309:events",
+                "id": "src/facade.ts:528488:events",
                 "kind": "MethodDeclaration",
-                "line": 12032,
+                "line": 12034,
                 "name": "events",
                 "reason": "interface-to-implementation"
               }
@@ -45787,9 +45787,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:537849:lot",
+          "id": "src/facade.ts:538028:lot",
           "kind": "MethodDeclaration",
-          "line": 12236,
+          "line": 12238,
           "name": "lot"
         }
       ],
@@ -45800,9 +45800,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:537849:lot",
+            "id": "src/facade.ts:538028:lot",
             "kind": "MethodDeclaration",
-            "line": 12236,
+            "line": 12238,
             "name": "lot"
           },
           "witness": {
@@ -45850,9 +45850,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:537849:lot",
+                "id": "src/facade.ts:538028:lot",
                 "kind": "MethodDeclaration",
-                "line": 12236,
+                "line": 12238,
                 "name": "lot",
                 "reason": "interface-to-implementation"
               }
@@ -45868,9 +45868,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:538344:lots",
+          "id": "src/facade.ts:538523:lots",
           "kind": "MethodDeclaration",
-          "line": 12247,
+          "line": 12249,
           "name": "lots"
         }
       ],
@@ -45881,9 +45881,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:538344:lots",
+            "id": "src/facade.ts:538523:lots",
             "kind": "MethodDeclaration",
-            "line": 12247,
+            "line": 12249,
             "name": "lots"
           },
           "witness": {
@@ -45931,9 +45931,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:538344:lots",
+                "id": "src/facade.ts:538523:lots",
                 "kind": "MethodDeclaration",
-                "line": 12247,
+                "line": 12249,
                 "name": "lots",
                 "reason": "interface-to-implementation"
               }
@@ -45949,9 +45949,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:533489:packagingRevisions",
+          "id": "src/facade.ts:533668:packagingRevisions",
           "kind": "MethodDeclaration",
-          "line": 12134,
+          "line": 12136,
           "name": "packagingRevisions"
         }
       ],
@@ -45962,9 +45962,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:533489:packagingRevisions",
+            "id": "src/facade.ts:533668:packagingRevisions",
             "kind": "MethodDeclaration",
-            "line": 12134,
+            "line": 12136,
             "name": "packagingRevisions"
           },
           "witness": {
@@ -46012,9 +46012,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:533489:packagingRevisions",
+                "id": "src/facade.ts:533668:packagingRevisions",
                 "kind": "MethodDeclaration",
-                "line": 12134,
+                "line": 12136,
                 "name": "packagingRevisions",
                 "reason": "interface-to-implementation"
               }
@@ -46030,9 +46030,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:536965:placementAncestry",
+          "id": "src/facade.ts:537144:placementAncestry",
           "kind": "MethodDeclaration",
-          "line": 12213,
+          "line": 12215,
           "name": "placementAncestry"
         }
       ],
@@ -46043,9 +46043,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:536965:placementAncestry",
+            "id": "src/facade.ts:537144:placementAncestry",
             "kind": "MethodDeclaration",
-            "line": 12213,
+            "line": 12215,
             "name": "placementAncestry"
           },
           "witness": {
@@ -46083,9 +46083,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:536965:placementAncestry",
+                "id": "src/facade.ts:537144:placementAncestry",
                 "kind": "MethodDeclaration",
-                "line": 12213,
+                "line": 12215,
                 "name": "placementAncestry",
                 "reason": "interface-to-implementation"
               }
@@ -46101,9 +46101,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:536011:placementChildren",
+          "id": "src/facade.ts:536190:placementChildren",
           "kind": "MethodDeclaration",
-          "line": 12187,
+          "line": 12189,
           "name": "placementChildren"
         }
       ],
@@ -46114,9 +46114,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:536011:placementChildren",
+            "id": "src/facade.ts:536190:placementChildren",
             "kind": "MethodDeclaration",
-            "line": 12187,
+            "line": 12189,
             "name": "placementChildren"
           },
           "witness": {
@@ -46154,9 +46154,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:536011:placementChildren",
+                "id": "src/facade.ts:536190:placementChildren",
                 "kind": "MethodDeclaration",
-                "line": 12187,
+                "line": 12189,
                 "name": "placementChildren",
                 "reason": "interface-to-implementation"
               }
@@ -46172,9 +46172,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:534251:placementNode",
+          "id": "src/facade.ts:534430:placementNode",
           "kind": "MethodDeclaration",
-          "line": 12147,
+          "line": 12149,
           "name": "placementNode"
         }
       ],
@@ -46185,9 +46185,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:534251:placementNode",
+            "id": "src/facade.ts:534430:placementNode",
             "kind": "MethodDeclaration",
-            "line": 12147,
+            "line": 12149,
             "name": "placementNode"
           },
           "witness": {
@@ -46235,9 +46235,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:534251:placementNode",
+                "id": "src/facade.ts:534430:placementNode",
                 "kind": "MethodDeclaration",
-                "line": 12147,
+                "line": 12149,
                 "name": "placementNode",
                 "reason": "interface-to-implementation"
               }
@@ -46253,9 +46253,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:534772:placementNodes",
+          "id": "src/facade.ts:534951:placementNodes",
           "kind": "MethodDeclaration",
-          "line": 12157,
+          "line": 12159,
           "name": "placementNodes"
         }
       ],
@@ -46266,9 +46266,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:534772:placementNodes",
+            "id": "src/facade.ts:534951:placementNodes",
             "kind": "MethodDeclaration",
-            "line": 12157,
+            "line": 12159,
             "name": "placementNodes"
           },
           "witness": {
@@ -46316,9 +46316,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:534772:placementNodes",
+                "id": "src/facade.ts:534951:placementNodes",
                 "kind": "MethodDeclaration",
-                "line": 12157,
+                "line": 12159,
                 "name": "placementNodes",
                 "reason": "interface-to-implementation"
               }
@@ -46334,9 +46334,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:535278:placementParent",
+          "id": "src/facade.ts:535457:placementParent",
           "kind": "MethodDeclaration",
-          "line": 12169,
+          "line": 12171,
           "name": "placementParent"
         }
       ],
@@ -46347,9 +46347,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:535278:placementParent",
+            "id": "src/facade.ts:535457:placementParent",
             "kind": "MethodDeclaration",
-            "line": 12169,
+            "line": 12171,
             "name": "placementParent"
           },
           "witness": {
@@ -46387,9 +46387,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:535278:placementParent",
+                "id": "src/facade.ts:535457:placementParent",
                 "kind": "MethodDeclaration",
-                "line": 12169,
+                "line": 12171,
                 "name": "placementParent",
                 "reason": "interface-to-implementation"
               }
@@ -46405,9 +46405,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:530522:planAllocation",
+          "id": "src/facade.ts:530701:planAllocation",
           "kind": "MethodDeclaration",
-          "line": 12078,
+          "line": 12080,
           "name": "planAllocation"
         }
       ],
@@ -46418,9 +46418,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:530522:planAllocation",
+            "id": "src/facade.ts:530701:planAllocation",
             "kind": "MethodDeclaration",
-            "line": 12078,
+            "line": 12080,
             "name": "planAllocation"
           },
           "witness": {
@@ -46468,9 +46468,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:530522:planAllocation",
+                "id": "src/facade.ts:530701:planAllocation",
                 "kind": "MethodDeclaration",
-                "line": 12078,
+                "line": 12080,
                 "name": "planAllocation",
                 "reason": "interface-to-implementation"
               }
@@ -46486,9 +46486,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:525466:positions",
+          "id": "src/facade.ts:525645:positions",
           "kind": "MethodDeclaration",
-          "line": 11976,
+          "line": 11978,
           "name": "positions"
         }
       ],
@@ -46499,9 +46499,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:525466:positions",
+            "id": "src/facade.ts:525645:positions",
             "kind": "MethodDeclaration",
-            "line": 11976,
+            "line": 11978,
             "name": "positions"
           },
           "witness": {
@@ -46539,9 +46539,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:525466:positions",
+                "id": "src/facade.ts:525645:positions",
                 "kind": "MethodDeclaration",
-                "line": 11976,
+                "line": 11978,
                 "name": "positions",
                 "reason": "interface-to-implementation"
               }
@@ -46557,9 +46557,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:539249:reservation",
+          "id": "src/facade.ts:539428:reservation",
           "kind": "MethodDeclaration",
-          "line": 12268,
+          "line": 12270,
           "name": "reservation"
         }
       ],
@@ -46570,9 +46570,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:539249:reservation",
+            "id": "src/facade.ts:539428:reservation",
             "kind": "MethodDeclaration",
-            "line": 12268,
+            "line": 12270,
             "name": "reservation"
           },
           "witness": {
@@ -46610,9 +46610,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:539249:reservation",
+                "id": "src/facade.ts:539428:reservation",
                 "kind": "MethodDeclaration",
-                "line": 12268,
+                "line": 12270,
                 "name": "reservation",
                 "reason": "interface-to-implementation"
               }
@@ -46628,9 +46628,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:540231:reservationFeasibility",
+          "id": "src/facade.ts:540410:reservationFeasibility",
           "kind": "MethodDeclaration",
-          "line": 12287,
+          "line": 12289,
           "name": "reservationFeasibility"
         }
       ],
@@ -46641,9 +46641,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:540231:reservationFeasibility",
+            "id": "src/facade.ts:540410:reservationFeasibility",
             "kind": "MethodDeclaration",
-            "line": 12287,
+            "line": 12289,
             "name": "reservationFeasibility"
           },
           "witness": {
@@ -46681,9 +46681,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:540231:reservationFeasibility",
+                "id": "src/facade.ts:540410:reservationFeasibility",
                 "kind": "MethodDeclaration",
-                "line": 12287,
+                "line": 12289,
                 "name": "reservationFeasibility",
                 "reason": "interface-to-implementation"
               }
@@ -46699,9 +46699,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:529523:scoped",
+          "id": "src/facade.ts:529702:scoped",
           "kind": "MethodDeclaration",
-          "line": 12060,
+          "line": 12062,
           "name": "scoped"
         }
       ],
@@ -46712,9 +46712,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:529523:scoped",
+            "id": "src/facade.ts:529702:scoped",
             "kind": "MethodDeclaration",
-            "line": 12060,
+            "line": 12062,
             "name": "scoped"
           },
           "witness": {
@@ -46762,9 +46762,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:529523:scoped",
+                "id": "src/facade.ts:529702:scoped",
                 "kind": "MethodDeclaration",
-                "line": 12060,
+                "line": 12062,
                 "name": "scoped",
                 "reason": "interface-to-implementation"
               }
@@ -46780,9 +46780,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:524766:snapshot",
+          "id": "src/facade.ts:524945:snapshot",
           "kind": "MethodDeclaration",
-          "line": 11959,
+          "line": 11961,
           "name": "snapshot"
         }
       ],
@@ -46793,9 +46793,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:524766:snapshot",
+            "id": "src/facade.ts:524945:snapshot",
             "kind": "MethodDeclaration",
-            "line": 11959,
+            "line": 11961,
             "name": "snapshot"
           },
           "witness": {
@@ -46833,9 +46833,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:524766:snapshot",
+                "id": "src/facade.ts:524945:snapshot",
                 "kind": "MethodDeclaration",
-                "line": 11959,
+                "line": 11961,
                 "name": "snapshot",
                 "reason": "interface-to-implementation"
               }
@@ -46851,9 +46851,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:528770:summary",
+          "id": "src/facade.ts:528949:summary",
           "kind": "MethodDeclaration",
-          "line": 12041,
+          "line": 12043,
           "name": "summary"
         }
       ],
@@ -46864,9 +46864,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:528770:summary",
+            "id": "src/facade.ts:528949:summary",
             "kind": "MethodDeclaration",
-            "line": 12041,
+            "line": 12043,
             "name": "summary"
           },
           "witness": {
@@ -46914,9 +46914,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:528770:summary",
+                "id": "src/facade.ts:528949:summary",
                 "kind": "MethodDeclaration",
-                "line": 12041,
+                "line": 12043,
                 "name": "summary",
                 "reason": "interface-to-implementation"
               }
@@ -46932,9 +46932,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:526300:whereabouts",
+          "id": "src/facade.ts:526479:whereabouts",
           "kind": "MethodDeclaration",
-          "line": 11994,
+          "line": 11996,
           "name": "whereabouts"
         }
       ],
@@ -46945,9 +46945,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:526300:whereabouts",
+            "id": "src/facade.ts:526479:whereabouts",
             "kind": "MethodDeclaration",
-            "line": 11994,
+            "line": 11996,
             "name": "whereabouts"
           },
           "witness": {
@@ -46995,9 +46995,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:526300:whereabouts",
+                "id": "src/facade.ts:526479:whereabouts",
                 "kind": "MethodDeclaration",
-                "line": 11994,
+                "line": 11996,
                 "name": "whereabouts",
                 "reason": "interface-to-implementation"
               }
@@ -47013,9 +47013,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:527459:whereaboutsHistory",
+          "id": "src/facade.ts:527638:whereaboutsHistory",
           "kind": "MethodDeclaration",
-          "line": 12016,
+          "line": 12018,
           "name": "whereaboutsHistory"
         }
       ],
@@ -47026,9 +47026,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:527459:whereaboutsHistory",
+            "id": "src/facade.ts:527638:whereaboutsHistory",
             "kind": "MethodDeclaration",
-            "line": 12016,
+            "line": 12018,
             "name": "whereaboutsHistory"
           },
           "witness": {
@@ -47076,9 +47076,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:527459:whereaboutsHistory",
+                "id": "src/facade.ts:527638:whereaboutsHistory",
                 "kind": "MethodDeclaration",
-                "line": 12016,
+                "line": 12018,
                 "name": "whereaboutsHistory",
                 "reason": "interface-to-implementation"
               }
@@ -47094,9 +47094,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:525196:world",
+          "id": "src/facade.ts:525375:world",
           "kind": "MethodDeclaration",
-          "line": 11970,
+          "line": 11972,
           "name": "world"
         }
       ],
@@ -47107,9 +47107,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:525196:world",
+            "id": "src/facade.ts:525375:world",
             "kind": "MethodDeclaration",
-            "line": 11970,
+            "line": 11972,
             "name": "world"
           },
           "witness": {
@@ -47147,9 +47147,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:525196:world",
+                "id": "src/facade.ts:525375:world",
                 "kind": "MethodDeclaration",
-                "line": 11970,
+                "line": 11972,
                 "name": "world",
                 "reason": "interface-to-implementation"
               }
@@ -47165,9 +47165,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:432654:allocate",
+          "id": "src/facade.ts:432833:allocate",
           "kind": "MethodDeclaration",
-          "line": 9534,
+          "line": 9536,
           "name": "allocate"
         }
       ],
@@ -47178,9 +47178,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:432654:allocate",
+            "id": "src/facade.ts:432833:allocate",
             "kind": "MethodDeclaration",
-            "line": 9534,
+            "line": 9536,
             "name": "allocate"
           },
           "witness": {
@@ -47218,9 +47218,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:432654:allocate",
+                "id": "src/facade.ts:432833:allocate",
                 "kind": "MethodDeclaration",
-                "line": 9534,
+                "line": 9536,
                 "name": "allocate",
                 "reason": "interface-to-implementation"
               }
@@ -47236,9 +47236,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:434749:allocateByPolicy",
+          "id": "src/facade.ts:434928:allocateByPolicy",
           "kind": "MethodDeclaration",
-          "line": 9584,
+          "line": 9586,
           "name": "allocateByPolicy"
         }
       ],
@@ -47249,9 +47249,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:434749:allocateByPolicy",
+            "id": "src/facade.ts:434928:allocateByPolicy",
             "kind": "MethodDeclaration",
-            "line": 9584,
+            "line": 9586,
             "name": "allocateByPolicy"
           },
           "witness": {
@@ -47299,9 +47299,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:434749:allocateByPolicy",
+                "id": "src/facade.ts:434928:allocateByPolicy",
                 "kind": "MethodDeclaration",
-                "line": 9584,
+                "line": 9586,
                 "name": "allocateByPolicy",
                 "reason": "interface-to-implementation"
               }
@@ -47317,9 +47317,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:438863:consume",
+          "id": "src/facade.ts:439042:consume",
           "kind": "MethodDeclaration",
-          "line": 9689,
+          "line": 9691,
           "name": "consume"
         }
       ],
@@ -47330,9 +47330,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:438863:consume",
+            "id": "src/facade.ts:439042:consume",
             "kind": "MethodDeclaration",
-            "line": 9689,
+            "line": 9691,
             "name": "consume"
           },
           "witness": {
@@ -47380,9 +47380,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:438863:consume",
+                "id": "src/facade.ts:439042:consume",
                 "kind": "MethodDeclaration",
-                "line": 9689,
+                "line": 9691,
                 "name": "consume",
                 "reason": "interface-to-implementation"
               }
@@ -47398,9 +47398,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:441281:consumeAllocated",
+          "id": "src/facade.ts:441460:consumeAllocated",
           "kind": "MethodDeclaration",
-          "line": 9753,
+          "line": 9755,
           "name": "consumeAllocated"
         }
       ],
@@ -47411,9 +47411,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:441281:consumeAllocated",
+            "id": "src/facade.ts:441460:consumeAllocated",
             "kind": "MethodDeclaration",
-            "line": 9753,
+            "line": 9755,
             "name": "consumeAllocated"
           },
           "witness": {
@@ -47461,9 +47461,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:441281:consumeAllocated",
+                "id": "src/facade.ts:441460:consumeAllocated",
                 "kind": "MethodDeclaration",
-                "line": 9753,
+                "line": 9755,
                 "name": "consumeAllocated",
                 "reason": "interface-to-implementation"
               }
@@ -47479,9 +47479,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:438613:expire",
+          "id": "src/facade.ts:438792:expire",
           "kind": "MethodDeclaration",
-          "line": 9682,
+          "line": 9684,
           "name": "expire"
         }
       ],
@@ -47492,9 +47492,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:438613:expire",
+            "id": "src/facade.ts:438792:expire",
             "kind": "MethodDeclaration",
-            "line": 9682,
+            "line": 9684,
             "name": "expire"
           },
           "witness": {
@@ -47542,9 +47542,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:438613:expire",
+                "id": "src/facade.ts:438792:expire",
                 "kind": "MethodDeclaration",
-                "line": 9682,
+                "line": 9684,
                 "name": "expire",
                 "reason": "interface-to-implementation"
               }
@@ -47560,9 +47560,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:430870:refine",
+          "id": "src/facade.ts:431049:refine",
           "kind": "MethodDeclaration",
-          "line": 9487,
+          "line": 9489,
           "name": "refine"
         }
       ],
@@ -47573,9 +47573,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:430870:refine",
+            "id": "src/facade.ts:431049:refine",
             "kind": "MethodDeclaration",
-            "line": 9487,
+            "line": 9489,
             "name": "refine"
           },
           "witness": {
@@ -47623,9 +47623,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:430870:refine",
+                "id": "src/facade.ts:431049:refine",
                 "kind": "MethodDeclaration",
-                "line": 9487,
+                "line": 9489,
                 "name": "refine",
                 "reason": "interface-to-implementation"
               }
@@ -47641,9 +47641,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:438371:release",
+          "id": "src/facade.ts:438550:release",
           "kind": "MethodDeclaration",
-          "line": 9675,
+          "line": 9677,
           "name": "release"
         }
       ],
@@ -47654,9 +47654,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:438371:release",
+            "id": "src/facade.ts:438550:release",
             "kind": "MethodDeclaration",
-            "line": 9675,
+            "line": 9677,
             "name": "release"
           },
           "witness": {
@@ -47694,9 +47694,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:438371:release",
+                "id": "src/facade.ts:438550:release",
                 "kind": "MethodDeclaration",
-                "line": 9675,
+                "line": 9677,
                 "name": "release",
                 "reason": "interface-to-implementation"
               }
@@ -47712,9 +47712,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:429405:reserve",
+          "id": "src/facade.ts:429584:reserve",
           "kind": "MethodDeclaration",
-          "line": 9452,
+          "line": 9454,
           "name": "reserve"
         }
       ],
@@ -47725,9 +47725,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:429405:reserve",
+            "id": "src/facade.ts:429584:reserve",
             "kind": "MethodDeclaration",
-            "line": 9452,
+            "line": 9454,
             "name": "reserve"
           },
           "witness": {
@@ -47765,9 +47765,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:429405:reserve",
+                "id": "src/facade.ts:429584:reserve",
                 "kind": "MethodDeclaration",
-                "line": 9452,
+                "line": 9454,
                 "name": "reserve",
                 "reason": "interface-to-implementation"
               }
@@ -47783,9 +47783,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:516655:availability",
+          "id": "src/facade.ts:516834:availability",
           "kind": "MethodDeclaration",
-          "line": 11732,
+          "line": 11734,
           "name": "availability"
         }
       ],
@@ -47796,9 +47796,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:516655:availability",
+            "id": "src/facade.ts:516834:availability",
             "kind": "MethodDeclaration",
-            "line": 11732,
+            "line": 11734,
             "name": "availability"
           },
           "witness": {
@@ -47846,9 +47846,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:516655:availability",
+                "id": "src/facade.ts:516834:availability",
                 "kind": "MethodDeclaration",
-                "line": 11732,
+                "line": 11734,
                 "name": "availability",
                 "reason": "interface-to-implementation"
               }
@@ -47864,9 +47864,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:520839:collectionSummary",
+          "id": "src/facade.ts:521018:collectionSummary",
           "kind": "MethodDeclaration",
-          "line": 11858,
+          "line": 11860,
           "name": "collectionSummary"
         }
       ],
@@ -47877,9 +47877,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:520839:collectionSummary",
+            "id": "src/facade.ts:521018:collectionSummary",
             "kind": "MethodDeclaration",
-            "line": 11858,
+            "line": 11860,
             "name": "collectionSummary"
           },
           "witness": {
@@ -47947,9 +47947,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:520839:collectionSummary",
+                "id": "src/facade.ts:521018:collectionSummary",
                 "kind": "MethodDeclaration",
-                "line": 11858,
+                "line": 11860,
                 "name": "collectionSummary",
                 "reason": "interface-to-implementation"
               }
@@ -47965,9 +47965,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:520258:compositionRevisionsForItem",
+          "id": "src/facade.ts:520437:compositionRevisionsForItem",
           "kind": "MethodDeclaration",
-          "line": 11843,
+          "line": 11845,
           "name": "compositionRevisionsForItem"
         }
       ],
@@ -47978,9 +47978,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:520258:compositionRevisionsForItem",
+            "id": "src/facade.ts:520437:compositionRevisionsForItem",
             "kind": "MethodDeclaration",
-            "line": 11843,
+            "line": 11845,
             "name": "compositionRevisionsForItem"
           },
           "witness": {
@@ -48028,9 +48028,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:520258:compositionRevisionsForItem",
+                "id": "src/facade.ts:520437:compositionRevisionsForItem",
                 "kind": "MethodDeclaration",
-                "line": 11843,
+                "line": 11845,
                 "name": "compositionRevisionsForItem",
                 "reason": "interface-to-implementation"
               }
@@ -48046,9 +48046,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:522089:count",
+          "id": "src/facade.ts:522268:count",
           "kind": "MethodDeclaration",
-          "line": 11892,
+          "line": 11894,
           "name": "count"
         }
       ],
@@ -48059,9 +48059,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:522089:count",
+            "id": "src/facade.ts:522268:count",
             "kind": "MethodDeclaration",
-            "line": 11892,
+            "line": 11894,
             "name": "count"
           },
           "witness": {
@@ -48109,9 +48109,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:522089:count",
+                "id": "src/facade.ts:522268:count",
                 "kind": "MethodDeclaration",
-                "line": 11892,
+                "line": 11894,
                 "name": "count",
                 "reason": "interface-to-implementation"
               }
@@ -48127,9 +48127,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:521667:event",
+          "id": "src/facade.ts:521846:event",
           "kind": "MethodDeclaration",
-          "line": 11882,
+          "line": 11884,
           "name": "event"
         }
       ],
@@ -48140,9 +48140,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:521667:event",
+            "id": "src/facade.ts:521846:event",
             "kind": "MethodDeclaration",
-            "line": 11882,
+            "line": 11884,
             "name": "event"
           },
           "witness": {
@@ -48190,9 +48190,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:521667:event",
+                "id": "src/facade.ts:521846:event",
                 "kind": "MethodDeclaration",
-                "line": 11882,
+                "line": 11884,
                 "name": "event",
                 "reason": "interface-to-implementation"
               }
@@ -48208,9 +48208,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:516162:events",
+          "id": "src/facade.ts:516341:events",
           "kind": "MethodDeclaration",
-          "line": 11718,
+          "line": 11720,
           "name": "events"
         }
       ],
@@ -48221,9 +48221,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:516162:events",
+            "id": "src/facade.ts:516341:events",
             "kind": "MethodDeclaration",
-            "line": 11718,
+            "line": 11720,
             "name": "events"
           },
           "witness": {
@@ -48271,9 +48271,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:516162:events",
+                "id": "src/facade.ts:516341:events",
                 "kind": "MethodDeclaration",
-                "line": 11718,
+                "line": 11720,
                 "name": "events",
                 "reason": "interface-to-implementation"
               }
@@ -48289,9 +48289,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:521263:fungibilitySummary",
+          "id": "src/facade.ts:521442:fungibilitySummary",
           "kind": "MethodDeclaration",
-          "line": 11870,
+          "line": 11872,
           "name": "fungibilitySummary"
         }
       ],
@@ -48302,9 +48302,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:521263:fungibilitySummary",
+            "id": "src/facade.ts:521442:fungibilitySummary",
             "kind": "MethodDeclaration",
-            "line": 11870,
+            "line": 11872,
             "name": "fungibilitySummary"
           },
           "witness": {
@@ -48372,9 +48372,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:521263:fungibilitySummary",
+                "id": "src/facade.ts:521442:fungibilitySummary",
                 "kind": "MethodDeclaration",
-                "line": 11870,
+                "line": 11872,
                 "name": "fungibilitySummary",
                 "reason": "interface-to-implementation"
               }
@@ -48390,9 +48390,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:519798:lot",
+          "id": "src/facade.ts:519977:lot",
           "kind": "MethodDeclaration",
-          "line": 11830,
+          "line": 11832,
           "name": "lot"
         }
       ],
@@ -48403,9 +48403,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:519798:lot",
+            "id": "src/facade.ts:519977:lot",
             "kind": "MethodDeclaration",
-            "line": 11830,
+            "line": 11832,
             "name": "lot"
           },
           "witness": {
@@ -48453,9 +48453,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:519798:lot",
+                "id": "src/facade.ts:519977:lot",
                 "kind": "MethodDeclaration",
-                "line": 11830,
+                "line": 11832,
                 "name": "lot",
                 "reason": "interface-to-implementation"
               }
@@ -48471,9 +48471,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:520035:lots",
+          "id": "src/facade.ts:520214:lots",
           "kind": "MethodDeclaration",
-          "line": 11838,
+          "line": 11840,
           "name": "lots"
         }
       ],
@@ -48484,9 +48484,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:520035:lots",
+            "id": "src/facade.ts:520214:lots",
             "kind": "MethodDeclaration",
-            "line": 11838,
+            "line": 11840,
             "name": "lots"
           },
           "witness": {
@@ -48534,9 +48534,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:520035:lots",
+                "id": "src/facade.ts:520214:lots",
                 "kind": "MethodDeclaration",
-                "line": 11838,
+                "line": 11840,
                 "name": "lots",
                 "reason": "interface-to-implementation"
               }
@@ -48552,9 +48552,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:518079:packagingRevisions",
+          "id": "src/facade.ts:518258:packagingRevisions",
           "kind": "MethodDeclaration",
-          "line": 11775,
+          "line": 11777,
           "name": "packagingRevisions"
         }
       ],
@@ -48565,9 +48565,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:518079:packagingRevisions",
+            "id": "src/facade.ts:518258:packagingRevisions",
             "kind": "MethodDeclaration",
-            "line": 11775,
+            "line": 11777,
             "name": "packagingRevisions"
           },
           "witness": {
@@ -48615,9 +48615,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:518079:packagingRevisions",
+                "id": "src/facade.ts:518258:packagingRevisions",
                 "kind": "MethodDeclaration",
-                "line": 11775,
+                "line": 11777,
                 "name": "packagingRevisions",
                 "reason": "interface-to-implementation"
               }
@@ -48633,9 +48633,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:519570:placementAncestry",
+          "id": "src/facade.ts:519749:placementAncestry",
           "kind": "MethodDeclaration",
-          "line": 11822,
+          "line": 11824,
           "name": "placementAncestry"
         }
       ],
@@ -48646,9 +48646,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:519570:placementAncestry",
+            "id": "src/facade.ts:519749:placementAncestry",
             "kind": "MethodDeclaration",
-            "line": 11822,
+            "line": 11824,
             "name": "placementAncestry"
           },
           "witness": {
@@ -48696,9 +48696,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:519570:placementAncestry",
+                "id": "src/facade.ts:519749:placementAncestry",
                 "kind": "MethodDeclaration",
-                "line": 11822,
+                "line": 11824,
                 "name": "placementAncestry",
                 "reason": "interface-to-implementation"
               }
@@ -48714,9 +48714,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:519247:placementChildren",
+          "id": "src/facade.ts:519426:placementChildren",
           "kind": "MethodDeclaration",
-          "line": 11811,
+          "line": 11813,
           "name": "placementChildren"
         }
       ],
@@ -48727,9 +48727,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:519247:placementChildren",
+            "id": "src/facade.ts:519426:placementChildren",
             "kind": "MethodDeclaration",
-            "line": 11811,
+            "line": 11813,
             "name": "placementChildren"
           },
           "witness": {
@@ -48777,9 +48777,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:519247:placementChildren",
+                "id": "src/facade.ts:519426:placementChildren",
                 "kind": "MethodDeclaration",
-                "line": 11811,
+                "line": 11813,
                 "name": "placementChildren",
                 "reason": "interface-to-implementation"
               }
@@ -48795,9 +48795,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:518403:placementNode",
+          "id": "src/facade.ts:518582:placementNode",
           "kind": "MethodDeclaration",
-          "line": 11785,
+          "line": 11787,
           "name": "placementNode"
         }
       ],
@@ -48808,9 +48808,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:518403:placementNode",
+            "id": "src/facade.ts:518582:placementNode",
             "kind": "MethodDeclaration",
-            "line": 11785,
+            "line": 11787,
             "name": "placementNode"
           },
           "witness": {
@@ -48858,9 +48858,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:518403:placementNode",
+                "id": "src/facade.ts:518582:placementNode",
                 "kind": "MethodDeclaration",
-                "line": 11785,
+                "line": 11787,
                 "name": "placementNode",
                 "reason": "interface-to-implementation"
               }
@@ -48876,9 +48876,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:518732:placementNodes",
+          "id": "src/facade.ts:518911:placementNodes",
           "kind": "MethodDeclaration",
-          "line": 11796,
+          "line": 11798,
           "name": "placementNodes"
         }
       ],
@@ -48889,9 +48889,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:518732:placementNodes",
+            "id": "src/facade.ts:518911:placementNodes",
             "kind": "MethodDeclaration",
-            "line": 11796,
+            "line": 11798,
             "name": "placementNodes"
           },
           "witness": {
@@ -48939,9 +48939,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:518732:placementNodes",
+                "id": "src/facade.ts:518911:placementNodes",
                 "kind": "MethodDeclaration",
-                "line": 11796,
+                "line": 11798,
                 "name": "placementNodes",
                 "reason": "interface-to-implementation"
               }
@@ -48957,9 +48957,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:519009:placementParent",
+          "id": "src/facade.ts:519188:placementParent",
           "kind": "MethodDeclaration",
-          "line": 11803,
+          "line": 11805,
           "name": "placementParent"
         }
       ],
@@ -48970,9 +48970,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:519009:placementParent",
+            "id": "src/facade.ts:519188:placementParent",
             "kind": "MethodDeclaration",
-            "line": 11803,
+            "line": 11805,
             "name": "placementParent"
           },
           "witness": {
@@ -49020,9 +49020,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:519009:placementParent",
+                "id": "src/facade.ts:519188:placementParent",
                 "kind": "MethodDeclaration",
-                "line": 11803,
+                "line": 11805,
                 "name": "placementParent",
                 "reason": "interface-to-implementation"
               }
@@ -49038,9 +49038,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:517060:planAllocation",
+          "id": "src/facade.ts:517239:planAllocation",
           "kind": "MethodDeclaration",
-          "line": 11746,
+          "line": 11748,
           "name": "planAllocation"
         }
       ],
@@ -49051,9 +49051,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:517060:planAllocation",
+            "id": "src/facade.ts:517239:planAllocation",
             "kind": "MethodDeclaration",
-            "line": 11746,
+            "line": 11748,
             "name": "planAllocation"
           },
           "witness": {
@@ -49101,9 +49101,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:517060:planAllocation",
+                "id": "src/facade.ts:517239:planAllocation",
                 "kind": "MethodDeclaration",
-                "line": 11746,
+                "line": 11748,
                 "name": "planAllocation",
                 "reason": "interface-to-implementation"
               }
@@ -49119,9 +49119,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:515359:positions",
+          "id": "src/facade.ts:515538:positions",
           "kind": "MethodDeclaration",
-          "line": 11694,
+          "line": 11696,
           "name": "positions"
         }
       ],
@@ -49132,9 +49132,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:515359:positions",
+            "id": "src/facade.ts:515538:positions",
             "kind": "MethodDeclaration",
-            "line": 11694,
+            "line": 11696,
             "name": "positions"
           },
           "witness": {
@@ -49172,9 +49172,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:515359:positions",
+                "id": "src/facade.ts:515538:positions",
                 "kind": "MethodDeclaration",
-                "line": 11694,
+                "line": 11696,
                 "name": "positions",
                 "reason": "interface-to-implementation"
               }
@@ -49190,9 +49190,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:521865:reservation",
+          "id": "src/facade.ts:522044:reservation",
           "kind": "MethodDeclaration",
-          "line": 11887,
+          "line": 11889,
           "name": "reservation"
         }
       ],
@@ -49203,9 +49203,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:521865:reservation",
+            "id": "src/facade.ts:522044:reservation",
             "kind": "MethodDeclaration",
-            "line": 11887,
+            "line": 11889,
             "name": "reservation"
           },
           "witness": {
@@ -49253,9 +49253,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:521865:reservation",
+                "id": "src/facade.ts:522044:reservation",
                 "kind": "MethodDeclaration",
-                "line": 11887,
+                "line": 11889,
                 "name": "reservation",
                 "reason": "interface-to-implementation"
               }
@@ -49271,9 +49271,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:522299:reservationFeasibility",
+          "id": "src/facade.ts:522478:reservationFeasibility",
           "kind": "MethodDeclaration",
-          "line": 11897,
+          "line": 11899,
           "name": "reservationFeasibility"
         }
       ],
@@ -49284,9 +49284,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:522299:reservationFeasibility",
+            "id": "src/facade.ts:522478:reservationFeasibility",
             "kind": "MethodDeclaration",
-            "line": 11897,
+            "line": 11899,
             "name": "reservationFeasibility"
           },
           "witness": {
@@ -49334,9 +49334,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:522299:reservationFeasibility",
+                "id": "src/facade.ts:522478:reservationFeasibility",
                 "kind": "MethodDeclaration",
-                "line": 11897,
+                "line": 11899,
                 "name": "reservationFeasibility",
                 "reason": "interface-to-implementation"
               }
@@ -49352,9 +49352,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:516376:summary",
+          "id": "src/facade.ts:516555:summary",
           "kind": "MethodDeclaration",
-          "line": 11723,
+          "line": 11725,
           "name": "summary"
         }
       ],
@@ -49365,9 +49365,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:516376:summary",
+            "id": "src/facade.ts:516555:summary",
             "kind": "MethodDeclaration",
-            "line": 11723,
+            "line": 11725,
             "name": "summary"
           },
           "witness": {
@@ -49405,9 +49405,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:516376:summary",
+                "id": "src/facade.ts:516555:summary",
                 "kind": "MethodDeclaration",
-                "line": 11723,
+                "line": 11725,
                 "name": "summary",
                 "reason": "interface-to-implementation"
               }
@@ -49423,9 +49423,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:515604:whereabouts",
+          "id": "src/facade.ts:515783:whereabouts",
           "kind": "MethodDeclaration",
-          "line": 11701,
+          "line": 11703,
           "name": "whereabouts"
         }
       ],
@@ -49436,9 +49436,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:515604:whereabouts",
+            "id": "src/facade.ts:515783:whereabouts",
             "kind": "MethodDeclaration",
-            "line": 11701,
+            "line": 11703,
             "name": "whereabouts"
           },
           "witness": {
@@ -49486,9 +49486,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:515604:whereabouts",
+                "id": "src/facade.ts:515783:whereabouts",
                 "kind": "MethodDeclaration",
-                "line": 11701,
+                "line": 11703,
                 "name": "whereabouts",
                 "reason": "interface-to-implementation"
               }
@@ -49504,9 +49504,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:515903:whereaboutsHistory",
+          "id": "src/facade.ts:516082:whereaboutsHistory",
           "kind": "MethodDeclaration",
-          "line": 11711,
+          "line": 11713,
           "name": "whereaboutsHistory"
         }
       ],
@@ -49517,9 +49517,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:515903:whereaboutsHistory",
+            "id": "src/facade.ts:516082:whereaboutsHistory",
             "kind": "MethodDeclaration",
-            "line": 11711,
+            "line": 11713,
             "name": "whereaboutsHistory"
           },
           "witness": {
@@ -49567,9 +49567,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:515903:whereaboutsHistory",
+                "id": "src/facade.ts:516082:whereaboutsHistory",
                 "kind": "MethodDeclaration",
-                "line": 11711,
+                "line": 11713,
                 "name": "whereaboutsHistory",
                 "reason": "interface-to-implementation"
               }
@@ -49585,9 +49585,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:157832:changeCustodian",
+          "id": "src/facade.ts:158011:changeCustodian",
           "kind": "MethodDeclaration",
-          "line": 3368,
+          "line": 3370,
           "name": "changeCustodian"
         }
       ],
@@ -49598,9 +49598,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:157832:changeCustodian",
+            "id": "src/facade.ts:158011:changeCustodian",
             "kind": "MethodDeclaration",
-            "line": 3368,
+            "line": 3370,
             "name": "changeCustodian"
           },
           "witness": {
@@ -49648,9 +49648,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:157832:changeCustodian",
+                "id": "src/facade.ts:158011:changeCustodian",
                 "kind": "MethodDeclaration",
-                "line": 3368,
+                "line": 3370,
                 "name": "changeCustodian",
                 "reason": "interface-to-implementation"
               }
@@ -49666,9 +49666,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:158708:changeDispositionAuthority",
+          "id": "src/facade.ts:158887:changeDispositionAuthority",
           "kind": "MethodDeclaration",
-          "line": 3393,
+          "line": 3395,
           "name": "changeDispositionAuthority"
         }
       ],
@@ -49679,9 +49679,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:158708:changeDispositionAuthority",
+            "id": "src/facade.ts:158887:changeDispositionAuthority",
             "kind": "MethodDeclaration",
-            "line": 3393,
+            "line": 3395,
             "name": "changeDispositionAuthority"
           },
           "witness": {
@@ -49729,9 +49729,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:158708:changeDispositionAuthority",
+                "id": "src/facade.ts:158887:changeDispositionAuthority",
                 "kind": "MethodDeclaration",
-                "line": 3393,
+                "line": 3395,
                 "name": "changeDispositionAuthority",
                 "reason": "interface-to-implementation"
               }
@@ -49747,9 +49747,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:157041:changeOwner",
+          "id": "src/facade.ts:157220:changeOwner",
           "kind": "MethodDeclaration",
-          "line": 3347,
+          "line": 3349,
           "name": "changeOwner"
         }
       ],
@@ -49760,9 +49760,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:157041:changeOwner",
+            "id": "src/facade.ts:157220:changeOwner",
             "kind": "MethodDeclaration",
-            "line": 3347,
+            "line": 3349,
             "name": "changeOwner"
           },
           "witness": {
@@ -49810,9 +49810,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:157041:changeOwner",
+                "id": "src/facade.ts:157220:changeOwner",
                 "kind": "MethodDeclaration",
-                "line": 3347,
+                "line": 3349,
                 "name": "changeOwner",
                 "reason": "interface-to-implementation"
               }
@@ -49828,9 +49828,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:159811:changeQualifiedDimension",
+          "id": "src/facade.ts:159990:changeQualifiedDimension",
           "kind": "MethodDeclaration",
-          "line": 3424,
+          "line": 3426,
           "name": "changeQualifiedDimension"
         }
       ],
@@ -49841,9 +49841,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:159811:changeQualifiedDimension",
+            "id": "src/facade.ts:159990:changeQualifiedDimension",
             "kind": "MethodDeclaration",
-            "line": 3424,
+            "line": 3426,
             "name": "changeQualifiedDimension"
           },
           "witness": {
@@ -49891,9 +49891,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:159811:changeQualifiedDimension",
+                "id": "src/facade.ts:159990:changeQualifiedDimension",
                 "kind": "MethodDeclaration",
-                "line": 3424,
+                "line": 3426,
                 "name": "changeQualifiedDimension",
                 "reason": "interface-to-implementation"
               }
@@ -49909,9 +49909,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:156246:changeStatus",
+          "id": "src/facade.ts:156425:changeStatus",
           "kind": "MethodDeclaration",
-          "line": 3326,
+          "line": 3328,
           "name": "changeStatus"
         }
       ],
@@ -49922,9 +49922,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:156246:changeStatus",
+            "id": "src/facade.ts:156425:changeStatus",
             "kind": "MethodDeclaration",
-            "line": 3326,
+            "line": 3328,
             "name": "changeStatus"
           },
           "witness": {
@@ -49972,9 +49972,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:156246:changeStatus",
+                "id": "src/facade.ts:156425:changeStatus",
                 "kind": "MethodDeclaration",
-                "line": 3326,
+                "line": 3328,
                 "name": "changeStatus",
                 "reason": "interface-to-implementation"
               }
@@ -49990,9 +49990,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:158301:clearCustodian",
+          "id": "src/facade.ts:158480:clearCustodian",
           "kind": "MethodDeclaration",
-          "line": 3383,
+          "line": 3385,
           "name": "clearCustodian"
         }
       ],
@@ -50003,9 +50003,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:158301:clearCustodian",
+            "id": "src/facade.ts:158480:clearCustodian",
             "kind": "MethodDeclaration",
-            "line": 3383,
+            "line": 3385,
             "name": "clearCustodian"
           },
           "witness": {
@@ -50053,9 +50053,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:158301:clearCustodian",
+                "id": "src/facade.ts:158480:clearCustodian",
                 "kind": "MethodDeclaration",
-                "line": 3383,
+                "line": 3385,
                 "name": "clearCustodian",
                 "reason": "interface-to-implementation"
               }
@@ -50071,9 +50071,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:159276:clearDispositionAuthority",
+          "id": "src/facade.ts:159455:clearDispositionAuthority",
           "kind": "MethodDeclaration",
-          "line": 3411,
+          "line": 3413,
           "name": "clearDispositionAuthority"
         }
       ],
@@ -50084,9 +50084,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:159276:clearDispositionAuthority",
+            "id": "src/facade.ts:159455:clearDispositionAuthority",
             "kind": "MethodDeclaration",
-            "line": 3411,
+            "line": 3413,
             "name": "clearDispositionAuthority"
           },
           "witness": {
@@ -50134,9 +50134,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:159276:clearDispositionAuthority",
+                "id": "src/facade.ts:159455:clearDispositionAuthority",
                 "kind": "MethodDeclaration",
-                "line": 3411,
+                "line": 3413,
                 "name": "clearDispositionAuthority",
                 "reason": "interface-to-implementation"
               }
@@ -50152,9 +50152,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:157451:clearOwner",
+          "id": "src/facade.ts:157630:clearOwner",
           "kind": "MethodDeclaration",
-          "line": 3358,
+          "line": 3360,
           "name": "clearOwner"
         }
       ],
@@ -50165,9 +50165,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:157451:clearOwner",
+            "id": "src/facade.ts:157630:clearOwner",
             "kind": "MethodDeclaration",
-            "line": 3358,
+            "line": 3360,
             "name": "clearOwner"
           },
           "witness": {
@@ -50215,9 +50215,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:157451:clearOwner",
+                "id": "src/facade.ts:157630:clearOwner",
                 "kind": "MethodDeclaration",
-                "line": 3358,
+                "line": 3360,
                 "name": "clearOwner",
                 "reason": "interface-to-implementation"
               }
@@ -50233,9 +50233,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:160145:clearQualifiedDimension",
+          "id": "src/facade.ts:160324:clearQualifiedDimension",
           "kind": "MethodDeclaration",
-          "line": 3434,
+          "line": 3436,
           "name": "clearQualifiedDimension"
         }
       ],
@@ -50246,9 +50246,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:160145:clearQualifiedDimension",
+            "id": "src/facade.ts:160324:clearQualifiedDimension",
             "kind": "MethodDeclaration",
-            "line": 3434,
+            "line": 3436,
             "name": "clearQualifiedDimension"
           },
           "witness": {
@@ -50296,9 +50296,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:160145:clearQualifiedDimension",
+                "id": "src/facade.ts:160324:clearQualifiedDimension",
                 "kind": "MethodDeclaration",
-                "line": 3434,
+                "line": 3436,
                 "name": "clearQualifiedDimension",
                 "reason": "interface-to-implementation"
               }
@@ -50314,9 +50314,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:156655:clearStatus",
+          "id": "src/facade.ts:156834:clearStatus",
           "kind": "MethodDeclaration",
-          "line": 3337,
+          "line": 3339,
           "name": "clearStatus"
         }
       ],
@@ -50327,9 +50327,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:156655:clearStatus",
+            "id": "src/facade.ts:156834:clearStatus",
             "kind": "MethodDeclaration",
-            "line": 3337,
+            "line": 3339,
             "name": "clearStatus"
           },
           "witness": {
@@ -50397,9 +50397,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:156655:clearStatus",
+                "id": "src/facade.ts:156834:clearStatus",
                 "kind": "MethodDeclaration",
-                "line": 3337,
+                "line": 3339,
                 "name": "clearStatus",
                 "reason": "interface-to-implementation"
               }
@@ -50415,9 +50415,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:180739:correct",
+          "id": "src/facade.ts:180918:correct",
           "kind": "MethodDeclaration",
-          "line": 3870,
+          "line": 3872,
           "name": "correct"
         }
       ],
@@ -50428,9 +50428,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:180739:correct",
+            "id": "src/facade.ts:180918:correct",
             "kind": "MethodDeclaration",
-            "line": 3870,
+            "line": 3872,
             "name": "correct"
           },
           "witness": {
@@ -50468,9 +50468,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:180739:correct",
+                "id": "src/facade.ts:180918:correct",
                 "kind": "MethodDeclaration",
-                "line": 3870,
+                "line": 3872,
                 "name": "correct",
                 "reason": "interface-to-implementation"
               }
@@ -50486,9 +50486,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:161357:deindividualize",
+          "id": "src/facade.ts:161536:deindividualize",
           "kind": "MethodDeclaration",
-          "line": 3456,
+          "line": 3458,
           "name": "deindividualize"
         }
       ],
@@ -50499,9 +50499,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:161357:deindividualize",
+            "id": "src/facade.ts:161536:deindividualize",
             "kind": "MethodDeclaration",
-            "line": 3456,
+            "line": 3458,
             "name": "deindividualize"
           },
           "witness": {
@@ -50549,9 +50549,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:161357:deindividualize",
+                "id": "src/facade.ts:161536:deindividualize",
                 "kind": "MethodDeclaration",
-                "line": 3456,
+                "line": 3458,
                 "name": "deindividualize",
                 "reason": "interface-to-implementation"
               }
@@ -50567,9 +50567,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:152506:detach",
+          "id": "src/facade.ts:152685:detach",
           "kind": "MethodDeclaration",
-          "line": 3242,
+          "line": 3244,
           "name": "detach"
         }
       ],
@@ -50580,9 +50580,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:152506:detach",
+            "id": "src/facade.ts:152685:detach",
             "kind": "MethodDeclaration",
-            "line": 3242,
+            "line": 3244,
             "name": "detach"
           },
           "witness": {
@@ -50630,9 +50630,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:152506:detach",
+                "id": "src/facade.ts:152685:detach",
                 "kind": "MethodDeclaration",
-                "line": 3242,
+                "line": 3244,
                 "name": "detach",
                 "reason": "interface-to-implementation"
               }
@@ -50648,9 +50648,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:160480:individualize",
+          "id": "src/facade.ts:160659:individualize",
           "kind": "MethodDeclaration",
-          "line": 3444,
+          "line": 3446,
           "name": "individualize"
         }
       ],
@@ -50661,9 +50661,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:160480:individualize",
+            "id": "src/facade.ts:160659:individualize",
             "kind": "MethodDeclaration",
-            "line": 3444,
+            "line": 3446,
             "name": "individualize"
           },
           "witness": {
@@ -50701,9 +50701,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:160480:individualize",
+                "id": "src/facade.ts:160659:individualize",
                 "kind": "MethodDeclaration",
-                "line": 3444,
+                "line": 3446,
                 "name": "individualize",
                 "reason": "interface-to-implementation"
               }
@@ -50719,9 +50719,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:150801:issue",
+          "id": "src/facade.ts:150980:issue",
           "kind": "MethodDeclaration",
-          "line": 3200,
+          "line": 3202,
           "name": "issue"
         }
       ],
@@ -50732,9 +50732,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:150801:issue",
+            "id": "src/facade.ts:150980:issue",
             "kind": "MethodDeclaration",
-            "line": 3200,
+            "line": 3202,
             "name": "issue"
           },
           "witness": {
@@ -50772,9 +50772,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:150801:issue",
+                "id": "src/facade.ts:150980:issue",
                 "kind": "MethodDeclaration",
-                "line": 3200,
+                "line": 3202,
                 "name": "issue",
                 "reason": "interface-to-implementation"
               }
@@ -50790,9 +50790,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:151852:issueByPolicy",
+          "id": "src/facade.ts:152031:issueByPolicy",
           "kind": "MethodDeclaration",
-          "line": 3220,
+          "line": 3222,
           "name": "issueByPolicy"
         }
       ],
@@ -50803,9 +50803,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:151852:issueByPolicy",
+            "id": "src/facade.ts:152031:issueByPolicy",
             "kind": "MethodDeclaration",
-            "line": 3220,
+            "line": 3222,
             "name": "issueByPolicy"
           },
           "witness": {
@@ -50853,9 +50853,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:151852:issueByPolicy",
+                "id": "src/facade.ts:152031:issueByPolicy",
                 "kind": "MethodDeclaration",
-                "line": 3220,
+                "line": 3222,
                 "name": "issueByPolicy",
                 "reason": "interface-to-implementation"
               }
@@ -50871,9 +50871,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:151272:issueMany",
+          "id": "src/facade.ts:151451:issueMany",
           "kind": "MethodDeclaration",
-          "line": 3210,
+          "line": 3212,
           "name": "issueMany"
         }
       ],
@@ -50884,9 +50884,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:151272:issueMany",
+            "id": "src/facade.ts:151451:issueMany",
             "kind": "MethodDeclaration",
-            "line": 3210,
+            "line": 3212,
             "name": "issueMany"
           },
           "witness": {
@@ -50934,9 +50934,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:151272:issueMany",
+                "id": "src/facade.ts:151451:issueMany",
                 "kind": "MethodDeclaration",
-                "line": 3210,
+                "line": 3212,
                 "name": "issueMany",
                 "reason": "interface-to-implementation"
               }
@@ -50952,9 +50952,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:152164:issueManyByPolicy",
+          "id": "src/facade.ts:152343:issueManyByPolicy",
           "kind": "MethodDeclaration",
-          "line": 3231,
+          "line": 3233,
           "name": "issueManyByPolicy"
         }
       ],
@@ -50965,9 +50965,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:152164:issueManyByPolicy",
+            "id": "src/facade.ts:152343:issueManyByPolicy",
             "kind": "MethodDeclaration",
-            "line": 3231,
+            "line": 3233,
             "name": "issueManyByPolicy"
           },
           "witness": {
@@ -51005,9 +51005,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:152164:issueManyByPolicy",
+                "id": "src/facade.ts:152343:issueManyByPolicy",
                 "kind": "MethodDeclaration",
-                "line": 3231,
+                "line": 3233,
                 "name": "issueManyByPolicy",
                 "reason": "interface-to-implementation"
               }
@@ -51023,9 +51023,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:153557:markMissing",
+          "id": "src/facade.ts:153736:markMissing",
           "kind": "MethodDeclaration",
-          "line": 3263,
+          "line": 3265,
           "name": "markMissing"
         }
       ],
@@ -51036,9 +51036,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:153557:markMissing",
+            "id": "src/facade.ts:153736:markMissing",
             "kind": "MethodDeclaration",
-            "line": 3263,
+            "line": 3265,
             "name": "markMissing"
           },
           "witness": {
@@ -51086,9 +51086,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:153557:markMissing",
+                "id": "src/facade.ts:153736:markMissing",
                 "kind": "MethodDeclaration",
-                "line": 3263,
+                "line": 3265,
                 "name": "markMissing",
                 "reason": "interface-to-implementation"
               }
@@ -51104,9 +51104,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:166085:pack",
+          "id": "src/facade.ts:166264:pack",
           "kind": "MethodDeclaration",
-          "line": 3536,
+          "line": 3538,
           "name": "pack"
         }
       ],
@@ -51117,9 +51117,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:166085:pack",
+            "id": "src/facade.ts:166264:pack",
             "kind": "MethodDeclaration",
-            "line": 3536,
+            "line": 3538,
             "name": "pack"
           },
           "witness": {
@@ -51167,9 +51167,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:166085:pack",
+                "id": "src/facade.ts:166264:pack",
                 "kind": "MethodDeclaration",
-                "line": 3536,
+                "line": 3538,
                 "name": "pack",
                 "reason": "interface-to-implementation"
               }
@@ -51185,9 +51185,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:153009:place",
+          "id": "src/facade.ts:153188:place",
           "kind": "MethodDeclaration",
-          "line": 3252,
+          "line": 3254,
           "name": "place"
         }
       ],
@@ -51198,9 +51198,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:153009:place",
+            "id": "src/facade.ts:153188:place",
             "kind": "MethodDeclaration",
-            "line": 3252,
+            "line": 3254,
             "name": "place"
           },
           "witness": {
@@ -51248,9 +51248,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:153009:place",
+                "id": "src/facade.ts:153188:place",
                 "kind": "MethodDeclaration",
-                "line": 3252,
+                "line": 3254,
                 "name": "place",
                 "reason": "interface-to-implementation"
               }
@@ -51266,9 +51266,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:177972:planCorrection",
+          "id": "src/facade.ts:178151:planCorrection",
           "kind": "MethodDeclaration",
-          "line": 3798,
+          "line": 3800,
           "name": "planCorrection"
         }
       ],
@@ -51279,9 +51279,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:177972:planCorrection",
+            "id": "src/facade.ts:178151:planCorrection",
             "kind": "MethodDeclaration",
-            "line": 3798,
+            "line": 3800,
             "name": "planCorrection"
           },
           "witness": {
@@ -51319,9 +51319,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:177972:planCorrection",
+                "id": "src/facade.ts:178151:planCorrection",
                 "kind": "MethodDeclaration",
-                "line": 3798,
+                "line": 3800,
                 "name": "planCorrection",
                 "reason": "interface-to-implementation"
               }
@@ -51337,9 +51337,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:169992:planHistorical",
+          "id": "src/facade.ts:170171:planHistorical",
           "kind": "MethodDeclaration",
-          "line": 3606,
+          "line": 3608,
           "name": "planHistorical"
         }
       ],
@@ -51350,9 +51350,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:169992:planHistorical",
+            "id": "src/facade.ts:170171:planHistorical",
             "kind": "MethodDeclaration",
-            "line": 3606,
+            "line": 3608,
             "name": "planHistorical"
           },
           "witness": {
@@ -51390,9 +51390,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:169992:planHistorical",
+                "id": "src/facade.ts:170171:planHistorical",
                 "kind": "MethodDeclaration",
-                "line": 3606,
+                "line": 3608,
                 "name": "planHistorical",
                 "reason": "interface-to-implementation"
               }
@@ -51408,9 +51408,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:162709:planRevisionTransition",
+          "id": "src/facade.ts:162888:planRevisionTransition",
           "kind": "MethodDeclaration",
-          "line": 3477,
+          "line": 3479,
           "name": "planRevisionTransition"
         }
       ],
@@ -51421,9 +51421,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:162709:planRevisionTransition",
+            "id": "src/facade.ts:162888:planRevisionTransition",
             "kind": "MethodDeclaration",
-            "line": 3477,
+            "line": 3479,
             "name": "planRevisionTransition"
           },
           "witness": {
@@ -51471,9 +51471,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:162709:planRevisionTransition",
+                "id": "src/facade.ts:162888:planRevisionTransition",
                 "kind": "MethodDeclaration",
-                "line": 3477,
+                "line": 3479,
                 "name": "planRevisionTransition",
                 "reason": "interface-to-implementation"
               }
@@ -51489,9 +51489,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:149731:receive",
+          "id": "src/facade.ts:149910:receive",
           "kind": "MethodDeclaration",
-          "line": 3180,
+          "line": 3182,
           "name": "receive"
         }
       ],
@@ -51502,9 +51502,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:149731:receive",
+            "id": "src/facade.ts:149910:receive",
             "kind": "MethodDeclaration",
-            "line": 3180,
+            "line": 3182,
             "name": "receive"
           },
           "witness": {
@@ -51542,9 +51542,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:149731:receive",
+                "id": "src/facade.ts:149910:receive",
                 "kind": "MethodDeclaration",
-                "line": 3180,
+                "line": 3182,
                 "name": "receive",
                 "reason": "interface-to-implementation"
               }
@@ -51560,9 +51560,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:150215:receiveMany",
+          "id": "src/facade.ts:150394:receiveMany",
           "kind": "MethodDeclaration",
-          "line": 3190,
+          "line": 3192,
           "name": "receiveMany"
         }
       ],
@@ -51573,9 +51573,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:150215:receiveMany",
+            "id": "src/facade.ts:150394:receiveMany",
             "kind": "MethodDeclaration",
-            "line": 3190,
+            "line": 3192,
             "name": "receiveMany"
           },
           "witness": {
@@ -51613,9 +51613,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:150215:receiveMany",
+                "id": "src/facade.ts:150394:receiveMany",
                 "kind": "MethodDeclaration",
-                "line": 3190,
+                "line": 3192,
                 "name": "receiveMany",
                 "reason": "interface-to-implementation"
               }
@@ -51631,9 +51631,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:161920:reclassifyMany",
+          "id": "src/facade.ts:162099:reclassifyMany",
           "kind": "MethodDeclaration",
-          "line": 3466,
+          "line": 3468,
           "name": "reclassifyMany"
         }
       ],
@@ -51644,9 +51644,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:161920:reclassifyMany",
+            "id": "src/facade.ts:162099:reclassifyMany",
             "kind": "MethodDeclaration",
-            "line": 3466,
+            "line": 3468,
             "name": "reclassifyMany"
           },
           "witness": {
@@ -51694,9 +51694,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:161920:reclassifyMany",
+                "id": "src/facade.ts:162099:reclassifyMany",
                 "kind": "MethodDeclaration",
-                "line": 3466,
+                "line": 3468,
                 "name": "reclassifyMany",
                 "reason": "interface-to-implementation"
               }
@@ -51712,9 +51712,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:173170:recordHistorical",
+          "id": "src/facade.ts:173349:recordHistorical",
           "kind": "MethodDeclaration",
-          "line": 3689,
+          "line": 3691,
           "name": "recordHistorical"
         }
       ],
@@ -51725,9 +51725,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:173170:recordHistorical",
+            "id": "src/facade.ts:173349:recordHistorical",
             "kind": "MethodDeclaration",
-            "line": 3689,
+            "line": 3691,
             "name": "recordHistorical"
           },
           "witness": {
@@ -51765,9 +51765,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:173170:recordHistorical",
+                "id": "src/facade.ts:173349:recordHistorical",
                 "kind": "MethodDeclaration",
-                "line": 3689,
+                "line": 3691,
                 "name": "recordHistorical",
                 "reason": "interface-to-implementation"
               }
@@ -51783,9 +51783,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:168575:scrap",
+          "id": "src/facade.ts:168754:scrap",
           "kind": "MethodDeclaration",
-          "line": 3575,
+          "line": 3577,
           "name": "scrap"
         }
       ],
@@ -51796,9 +51796,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:168575:scrap",
+            "id": "src/facade.ts:168754:scrap",
             "kind": "MethodDeclaration",
-            "line": 3575,
+            "line": 3577,
             "name": "scrap"
           },
           "witness": {
@@ -51836,9 +51836,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:168575:scrap",
+                "id": "src/facade.ts:168754:scrap",
                 "kind": "MethodDeclaration",
-                "line": 3575,
+                "line": 3577,
                 "name": "scrap",
                 "reason": "interface-to-implementation"
               }
@@ -51854,9 +51854,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:169677:scrapByPolicy",
+          "id": "src/facade.ts:169856:scrapByPolicy",
           "kind": "MethodDeclaration",
-          "line": 3595,
+          "line": 3597,
           "name": "scrapByPolicy"
         }
       ],
@@ -51867,9 +51867,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:169677:scrapByPolicy",
+            "id": "src/facade.ts:169856:scrapByPolicy",
             "kind": "MethodDeclaration",
-            "line": 3595,
+            "line": 3597,
             "name": "scrapByPolicy"
           },
           "witness": {
@@ -51917,9 +51917,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:169677:scrapByPolicy",
+                "id": "src/facade.ts:169856:scrapByPolicy",
                 "kind": "MethodDeclaration",
-                "line": 3595,
+                "line": 3597,
                 "name": "scrapByPolicy",
                 "reason": "interface-to-implementation"
               }
@@ -51935,9 +51935,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:169074:scrapMany",
+          "id": "src/facade.ts:169253:scrapMany",
           "kind": "MethodDeclaration",
-          "line": 3585,
+          "line": 3587,
           "name": "scrapMany"
         }
       ],
@@ -51948,9 +51948,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:169074:scrapMany",
+            "id": "src/facade.ts:169253:scrapMany",
             "kind": "MethodDeclaration",
-            "line": 3585,
+            "line": 3587,
             "name": "scrapMany"
           },
           "witness": {
@@ -51998,9 +51998,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:169074:scrapMany",
+                "id": "src/facade.ts:169253:scrapMany",
                 "kind": "MethodDeclaration",
-                "line": 3585,
+                "line": 3587,
                 "name": "scrapMany",
                 "reason": "interface-to-implementation"
               }
@@ -52016,9 +52016,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:154217:transfer",
+          "id": "src/facade.ts:154396:transfer",
           "kind": "MethodDeclaration",
-          "line": 3276,
+          "line": 3278,
           "name": "transfer"
         }
       ],
@@ -52029,9 +52029,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:154217:transfer",
+            "id": "src/facade.ts:154396:transfer",
             "kind": "MethodDeclaration",
-            "line": 3276,
+            "line": 3278,
             "name": "transfer"
           },
           "witness": {
@@ -52079,9 +52079,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:154217:transfer",
+                "id": "src/facade.ts:154396:transfer",
                 "kind": "MethodDeclaration",
-                "line": 3276,
+                "line": 3278,
                 "name": "transfer",
                 "reason": "interface-to-implementation"
               }
@@ -52097,9 +52097,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:155556:transferByPolicy",
+          "id": "src/facade.ts:155735:transferByPolicy",
           "kind": "MethodDeclaration",
-          "line": 3302,
+          "line": 3304,
           "name": "transferByPolicy"
         }
       ],
@@ -52110,9 +52110,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:155556:transferByPolicy",
+            "id": "src/facade.ts:155735:transferByPolicy",
             "kind": "MethodDeclaration",
-            "line": 3302,
+            "line": 3304,
             "name": "transferByPolicy"
           },
           "witness": {
@@ -52160,9 +52160,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:155556:transferByPolicy",
+                "id": "src/facade.ts:155735:transferByPolicy",
                 "kind": "MethodDeclaration",
-                "line": 3302,
+                "line": 3304,
                 "name": "transferByPolicy",
                 "reason": "interface-to-implementation"
               }
@@ -52178,9 +52178,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:154905:transferMany",
+          "id": "src/facade.ts:155084:transferMany",
           "kind": "MethodDeclaration",
-          "line": 3291,
+          "line": 3293,
           "name": "transferMany"
         }
       ],
@@ -52191,9 +52191,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:154905:transferMany",
+            "id": "src/facade.ts:155084:transferMany",
             "kind": "MethodDeclaration",
-            "line": 3291,
+            "line": 3293,
             "name": "transferMany"
           },
           "witness": {
@@ -52241,9 +52241,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:154905:transferMany",
+                "id": "src/facade.ts:155084:transferMany",
                 "kind": "MethodDeclaration",
-                "line": 3291,
+                "line": 3293,
                 "name": "transferMany",
                 "reason": "interface-to-implementation"
               }
@@ -52259,9 +52259,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:155922:transferManyByPolicy",
+          "id": "src/facade.ts:156101:transferManyByPolicy",
           "kind": "MethodDeclaration",
-          "line": 3314,
+          "line": 3316,
           "name": "transferManyByPolicy"
         }
       ],
@@ -52272,9 +52272,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:155922:transferManyByPolicy",
+            "id": "src/facade.ts:156101:transferManyByPolicy",
             "kind": "MethodDeclaration",
-            "line": 3314,
+            "line": 3316,
             "name": "transferManyByPolicy"
           },
           "witness": {
@@ -52322,9 +52322,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:155922:transferManyByPolicy",
+                "id": "src/facade.ts:156101:transferManyByPolicy",
                 "kind": "MethodDeclaration",
-                "line": 3314,
+                "line": 3316,
                 "name": "transferManyByPolicy",
                 "reason": "interface-to-implementation"
               }
@@ -52340,9 +52340,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:167660:transform",
+          "id": "src/facade.ts:167839:transform",
           "kind": "MethodDeclaration",
-          "line": 3560,
+          "line": 3562,
           "name": "transform"
         }
       ],
@@ -52353,9 +52353,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:167660:transform",
+            "id": "src/facade.ts:167839:transform",
             "kind": "MethodDeclaration",
-            "line": 3560,
+            "line": 3562,
             "name": "transform"
           },
           "witness": {
@@ -52393,9 +52393,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:167660:transform",
+                "id": "src/facade.ts:167839:transform",
                 "kind": "MethodDeclaration",
-                "line": 3560,
+                "line": 3562,
                 "name": "transform",
                 "reason": "interface-to-implementation"
               }
@@ -52411,9 +52411,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:163179:transitionRevision",
+          "id": "src/facade.ts:163358:transitionRevision",
           "kind": "MethodDeclaration",
-          "line": 3487,
+          "line": 3489,
           "name": "transitionRevision"
         }
       ],
@@ -52424,9 +52424,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:163179:transitionRevision",
+            "id": "src/facade.ts:163358:transitionRevision",
             "kind": "MethodDeclaration",
-            "line": 3487,
+            "line": 3489,
             "name": "transitionRevision"
           },
           "witness": {
@@ -52474,9 +52474,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:163179:transitionRevision",
+                "id": "src/facade.ts:163358:transitionRevision",
                 "kind": "MethodDeclaration",
-                "line": 3487,
+                "line": 3489,
                 "name": "transitionRevision",
                 "reason": "interface-to-implementation"
               }
@@ -52492,9 +52492,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:166638:unpack",
+          "id": "src/facade.ts:166817:unpack",
           "kind": "MethodDeclaration",
-          "line": 3546,
+          "line": 3548,
           "name": "unpack"
         }
       ],
@@ -52505,9 +52505,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:166638:unpack",
+            "id": "src/facade.ts:166817:unpack",
             "kind": "MethodDeclaration",
-            "line": 3546,
+            "line": 3548,
             "name": "unpack"
           },
           "witness": {
@@ -52555,9 +52555,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:166638:unpack",
+                "id": "src/facade.ts:166817:unpack",
                 "kind": "MethodDeclaration",
-                "line": 3546,
+                "line": 3548,
                 "name": "unpack",
                 "reason": "interface-to-implementation"
               }
@@ -52573,9 +52573,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:506349:associate",
+          "id": "src/facade.ts:506528:associate",
           "kind": "MethodDeclaration",
-          "line": 11431,
+          "line": 11433,
           "name": "associate"
         }
       ],
@@ -52586,9 +52586,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:506349:associate",
+            "id": "src/facade.ts:506528:associate",
             "kind": "MethodDeclaration",
-            "line": 11431,
+            "line": 11433,
             "name": "associate"
           },
           "witness": {
@@ -52626,9 +52626,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:506349:associate",
+                "id": "src/facade.ts:506528:associate",
                 "kind": "MethodDeclaration",
-                "line": 11431,
+                "line": 11433,
                 "name": "associate",
                 "reason": "interface-to-implementation"
               }
@@ -52644,9 +52644,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:506673:disassociate",
+          "id": "src/facade.ts:506852:disassociate",
           "kind": "MethodDeclaration",
-          "line": 11442,
+          "line": 11444,
           "name": "disassociate"
         }
       ],
@@ -52657,9 +52657,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:506673:disassociate",
+            "id": "src/facade.ts:506852:disassociate",
             "kind": "MethodDeclaration",
-            "line": 11442,
+            "line": 11444,
             "name": "disassociate"
           },
           "witness": {
@@ -52707,9 +52707,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:506673:disassociate",
+                "id": "src/facade.ts:506852:disassociate",
                 "kind": "MethodDeclaration",
-                "line": 11442,
+                "line": 11444,
                 "name": "disassociate",
                 "reason": "interface-to-implementation"
               }
@@ -52725,9 +52725,9 @@
           "column": 61,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:426232:dispatch",
+          "id": "src/facade.ts:426411:dispatch",
           "kind": "MethodDeclaration",
-          "line": 9364,
+          "line": 9366,
           "name": "dispatch"
         }
       ],
@@ -52738,9 +52738,9 @@
             "column": 61,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:426232:dispatch",
+            "id": "src/facade.ts:426411:dispatch",
             "kind": "MethodDeclaration",
-            "line": 9364,
+            "line": 9366,
             "name": "dispatch"
           },
           "witness": {
@@ -52788,9 +52788,9 @@
                 "column": 61,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:426232:dispatch",
+                "id": "src/facade.ts:426411:dispatch",
                 "kind": "MethodDeclaration",
-                "line": 9364,
+                "line": 9366,
                 "name": "dispatch",
                 "reason": "interface-to-implementation"
               }
@@ -52806,9 +52806,9 @@
           "column": 57,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:428500:find",
+          "id": "src/facade.ts:428679:find",
           "kind": "MethodDeclaration",
-          "line": 9429,
+          "line": 9431,
           "name": "find"
         }
       ],
@@ -52819,9 +52819,9 @@
             "column": 57,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:428500:find",
+            "id": "src/facade.ts:428679:find",
             "kind": "MethodDeclaration",
-            "line": 9429,
+            "line": 9431,
             "name": "find"
           },
           "witness": {
@@ -52869,9 +52869,9 @@
                 "column": 57,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:428500:find",
+                "id": "src/facade.ts:428679:find",
                 "kind": "MethodDeclaration",
-                "line": 9429,
+                "line": 9431,
                 "name": "find",
                 "reason": "interface-to-implementation"
               }
@@ -52887,9 +52887,9 @@
           "column": 129,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:425614:prepare",
+          "id": "src/facade.ts:425793:prepare",
           "kind": "MethodDeclaration",
-          "line": 9350,
+          "line": 9352,
           "name": "prepare"
         }
       ],
@@ -52900,9 +52900,9 @@
             "column": 129,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:425614:prepare",
+            "id": "src/facade.ts:425793:prepare",
             "kind": "MethodDeclaration",
-            "line": 9350,
+            "line": 9352,
             "name": "prepare"
           },
           "witness": {
@@ -52950,9 +52950,9 @@
                 "column": 129,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:425614:prepare",
+                "id": "src/facade.ts:425793:prepare",
                 "kind": "MethodDeclaration",
-                "line": 9350,
+                "line": 9352,
                 "name": "prepare",
                 "reason": "interface-to-implementation"
               }
@@ -52968,9 +52968,9 @@
           "column": 60,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:427019:receive",
+          "id": "src/facade.ts:427198:receive",
           "kind": "MethodDeclaration",
-          "line": 9387,
+          "line": 9389,
           "name": "receive"
         }
       ],
@@ -52981,9 +52981,9 @@
             "column": 60,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:427019:receive",
+            "id": "src/facade.ts:427198:receive",
             "kind": "MethodDeclaration",
-            "line": 9387,
+            "line": 9389,
             "name": "receive"
           },
           "witness": {
@@ -53031,9 +53031,9 @@
                 "column": 60,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:427019:receive",
+                "id": "src/facade.ts:427198:receive",
                 "kind": "MethodDeclaration",
-                "line": 9387,
+                "line": 9389,
                 "name": "receive",
                 "reason": "interface-to-implementation"
               }
@@ -53049,9 +53049,9 @@
           "column": 60,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:427791:release",
+          "id": "src/facade.ts:427970:release",
           "kind": "MethodDeclaration",
-          "line": 9410,
+          "line": 9412,
           "name": "release"
         }
       ],
@@ -53062,9 +53062,9 @@
             "column": 60,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:427791:release",
+            "id": "src/facade.ts:427970:release",
             "kind": "MethodDeclaration",
-            "line": 9410,
+            "line": 9412,
             "name": "release"
           },
           "witness": {
@@ -53112,9 +53112,9 @@
                 "column": 60,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:427791:release",
+                "id": "src/facade.ts:427970:release",
                 "kind": "MethodDeclaration",
-                "line": 9410,
+                "line": 9412,
                 "name": "release",
                 "reason": "interface-to-implementation"
               }
@@ -53130,9 +53130,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:139130:activeDefinition",
+          "id": "src/facade.ts:139309:activeDefinition",
           "kind": "MethodDeclaration",
-          "line": 2946,
+          "line": 2948,
           "name": "activeDefinition"
         }
       ],
@@ -53143,9 +53143,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:139130:activeDefinition",
+            "id": "src/facade.ts:139309:activeDefinition",
             "kind": "MethodDeclaration",
-            "line": 2946,
+            "line": 2948,
             "name": "activeDefinition"
           },
           "witness": {
@@ -53193,9 +53193,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:139130:activeDefinition",
+                "id": "src/facade.ts:139309:activeDefinition",
                 "kind": "MethodDeclaration",
-                "line": 2946,
+                "line": 2948,
                 "name": "activeDefinition",
                 "reason": "interface-to-implementation"
               }
@@ -53211,9 +53211,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:141066:betweenRevisions",
+          "id": "src/facade.ts:141245:betweenRevisions",
           "kind": "MethodDeclaration",
-          "line": 2978,
+          "line": 2980,
           "name": "betweenRevisions"
         }
       ],
@@ -53224,9 +53224,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:141066:betweenRevisions",
+            "id": "src/facade.ts:141245:betweenRevisions",
             "kind": "MethodDeclaration",
-            "line": 2978,
+            "line": 2980,
             "name": "betweenRevisions"
           },
           "witness": {
@@ -53274,9 +53274,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:141066:betweenRevisions",
+                "id": "src/facade.ts:141245:betweenRevisions",
                 "kind": "MethodDeclaration",
-                "line": 2978,
+                "line": 2980,
                 "name": "betweenRevisions",
                 "reason": "interface-to-implementation"
               }
@@ -53292,9 +53292,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:138645:definition",
+          "id": "src/facade.ts:138824:definition",
           "kind": "MethodDeclaration",
-          "line": 2938,
+          "line": 2940,
           "name": "definition"
         }
       ],
@@ -53305,9 +53305,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:138645:definition",
+            "id": "src/facade.ts:138824:definition",
             "kind": "MethodDeclaration",
-            "line": 2938,
+            "line": 2940,
             "name": "definition"
           },
           "witness": {
@@ -53355,9 +53355,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:138645:definition",
+                "id": "src/facade.ts:138824:definition",
                 "kind": "MethodDeclaration",
-                "line": 2938,
+                "line": 2940,
                 "name": "definition",
                 "reason": "interface-to-implementation"
               }
@@ -53373,9 +53373,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:139629:definitionsForItem",
+          "id": "src/facade.ts:139808:definitionsForItem",
           "kind": "MethodDeclaration",
-          "line": 2954,
+          "line": 2956,
           "name": "definitionsForItem"
         }
       ],
@@ -53386,9 +53386,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:139629:definitionsForItem",
+            "id": "src/facade.ts:139808:definitionsForItem",
             "kind": "MethodDeclaration",
-            "line": 2954,
+            "line": 2956,
             "name": "definitionsForItem"
           },
           "witness": {
@@ -53436,9 +53436,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:139629:definitionsForItem",
+                "id": "src/facade.ts:139808:definitionsForItem",
                 "kind": "MethodDeclaration",
-                "line": 2954,
+                "line": 2956,
                 "name": "definitionsForItem",
                 "reason": "interface-to-implementation"
               }
@@ -53454,9 +53454,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:140090:fromRevision",
+          "id": "src/facade.ts:140269:fromRevision",
           "kind": "MethodDeclaration",
-          "line": 2962,
+          "line": 2964,
           "name": "fromRevision"
         }
       ],
@@ -53467,9 +53467,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:140090:fromRevision",
+            "id": "src/facade.ts:140269:fromRevision",
             "kind": "MethodDeclaration",
-            "line": 2962,
+            "line": 2964,
             "name": "fromRevision"
           },
           "witness": {
@@ -53517,9 +53517,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:140090:fromRevision",
+                "id": "src/facade.ts:140269:fromRevision",
                 "kind": "MethodDeclaration",
-                "line": 2962,
+                "line": 2964,
                 "name": "fromRevision",
                 "reason": "interface-to-implementation"
               }
@@ -53535,9 +53535,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:141641:plan",
+          "id": "src/facade.ts:141820:plan",
           "kind": "MethodDeclaration",
-          "line": 2987,
+          "line": 2989,
           "name": "plan"
         }
       ],
@@ -53548,9 +53548,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:141641:plan",
+            "id": "src/facade.ts:141820:plan",
             "kind": "MethodDeclaration",
-            "line": 2987,
+            "line": 2989,
             "name": "plan"
           },
           "witness": {
@@ -53598,9 +53598,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:141641:plan",
+                "id": "src/facade.ts:141820:plan",
                 "kind": "MethodDeclaration",
-                "line": 2987,
+                "line": 2989,
                 "name": "plan",
                 "reason": "interface-to-implementation"
               }
@@ -53616,9 +53616,9 @@
           "column": 3,
           "file": "src/facade.ts",
           "hasBody": true,
-          "id": "src/facade.ts:140579:toRevision",
+          "id": "src/facade.ts:140758:toRevision",
           "kind": "MethodDeclaration",
-          "line": 2970,
+          "line": 2972,
           "name": "toRevision"
         }
       ],
@@ -53629,9 +53629,9 @@
             "column": 3,
             "file": "src/facade.ts",
             "hasBody": true,
-            "id": "src/facade.ts:140579:toRevision",
+            "id": "src/facade.ts:140758:toRevision",
             "kind": "MethodDeclaration",
-            "line": 2970,
+            "line": 2972,
             "name": "toRevision"
           },
           "witness": {
@@ -53679,9 +53679,9 @@
                 "column": 3,
                 "file": "src/facade.ts",
                 "hasBody": true,
-                "id": "src/facade.ts:140579:toRevision",
+                "id": "src/facade.ts:140758:toRevision",
                 "kind": "MethodDeclaration",
-                "line": 2970,
+                "line": 2972,
                 "name": "toRevision",
                 "reason": "interface-to-implementation"
               }
@@ -55020,5 +55020,5 @@
     }
   },
   "schemaVersion": 1,
-  "surfaceSha256": "3e461fdfd742c872b7483e4408320224ea75a8db2bfcfba119d1368b0466176e"
+  "surfaceSha256": "9f31ee4dc6492c1e99e9edf6af35cfcfa3f2eaefa97e50f589330a0409df725c"
 }

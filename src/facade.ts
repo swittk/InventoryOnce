@@ -2720,6 +2720,7 @@ async function inspectInventoryItemCatalog(
       },
       /** Include only compositions owned by this item's exact package family. */
       compositions: input.includeCompositions === true ? catalog.compositionRevisions.filter(
+        /** Retain canonical compositions whose source package belongs to this item. */
         (composition) => packageIds.has(composition.sourcePackagingRevisionId)) : [],
     });
   }
@@ -2734,6 +2735,7 @@ async function inspectInventoryItemCatalog(
           input, catalog, fence: head,
           /** Genesis uses the same selected family from the configured complete catalogue. */
           compositions: input.includeCompositions === true ? catalog.compositionRevisions.filter(
+            /** Select the same item-owned package family from the bootstrap catalogue. */
             (composition) => packageIds.has(composition.sourcePackagingRevisionId)) : [],
         });
         if ((await storage.readSegmentedStockHead()).worldRevision !== head.worldRevision) continue;
