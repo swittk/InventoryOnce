@@ -562,8 +562,15 @@ describe("scoped fungibility dependency capture", () => {
     const bindings = vi.spyOn(backing, "readSegmentedEmbodimentNodeId");
     const readWorld = vi.spyOn(backing, "readWorld").mockImplementation(() => { throw new Error("Unexpected world read"); });
     expect(await inventory.fungibility.plan(request)).toEqual(expected);
+    expect(bindings).toHaveBeenCalledWith({ itemId: "first", serialId: "carrier" });
+    expect(children).toHaveBeenCalledWith("shelf");
+    bindings.mockClear();
+    children.mockClear();
     const command = { ...request, operationId: "move-loaded-carrier", occurredAtEpochMs: time2, toPlacementNodeId: "destination" };
     const transferred = await inventory.fungibility.transfer(command);
+    // Mutation must discover its own dependencies; preview observations cannot satisfy these checks.
+    expect(bindings).toHaveBeenCalledWith({ itemId: "first", serialId: "carrier" });
+    expect(children).toHaveBeenCalledWith("shelf");
     expect(transferred.event.stockEffects.map(({ position, measurementsDelta }) =>
       [position.itemId, position.serialId, position.placementNodeId, measurementsDelta.primary.quantity]))
       .toEqual([["first", "carrier", "destination", parseQuantity("1", "piece")], ["first", "carrier", "store", parseQuantity("-1", "piece")]]);
@@ -600,8 +607,6 @@ describe("scoped fungibility dependency capture", () => {
     }]);
     expect(await Promise.all(["carrier", "shelf"].map((nodeId) => backing.readPositionSegment().positionsByPlacement(nodeId))))
       .toEqual(cargoBefore);
-    expect(bindings).toHaveBeenCalledWith({ itemId: "first", serialId: "carrier" });
-    expect(children).toHaveBeenCalledWith("shelf");
     const committedHead = backing.readSegmentedStockHead();
     expect(await inventory.fungibility.transfer(command)).toEqual({ ...transferred, replayed: true });
     expect(backing.readSegmentedStockHead()).toEqual(committedHead);

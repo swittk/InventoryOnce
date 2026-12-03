@@ -1,7 +1,7 @@
 import { inventoryOutgoingGenealogyEventKey } from "../src/event-query.js";
 import { describe, expect, it, vi } from "vitest";
 import { InventoryTraceabilityNodeKind, InventoryTraceabilityRelationKind, defineInventoryCatalog, defineScalarInventoryItem, parseQuantity, scalarInventoryMeasurements, stockAmount, type InventoryTransformationDefinitionRevision, type InventoryOnceEventResult } from "../src/index.js";
-import { createInMemoryInventoryDurableStorage, InventoryDurableOperationState, InventoryStorageWriteStage, repairInventoryDurableOperations, type InventoryDurableStorage } from "../src/storage-api.js";
+import { createInMemoryInventoryDurableStorage, InventoryDurableOperationState, InventoryStorageWriteStage, repairInventoryDurableOperations } from "../src/storage-api.js";
 import { canonicalForwardingStorage, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 /** An exact same-item conversion line with unambiguous lot genealogy. */
@@ -23,18 +23,6 @@ function line(lotId: string, quantity = "1") {
       id: lotId,
     },
   };
-}
-
-/** Complete-world adapter route used as the semantic comparison for the same public commands. */
-function canonicalStockStorage(storage: ReturnType<typeof createInMemoryInventoryDurableStorage>): InventoryDurableStorage {
-  return new Proxy(storage, {
-    /** Omit only native stock publication; canonical operations retain the real durable state. */
-    get(target, property) {
-      if (property === "commitSegmentedStockEvent") return undefined;
-      const value = Reflect.get(target, property);
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
 }
 
 describe("indexed ordinary transformations", () => {
@@ -154,9 +142,14 @@ describe("indexed ordinary transformations", () => {
     const genealogyBeforeRepair = await storage["segmentedOutgoingGenealogy"]({
       kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: "A",
     });
-    /** The retained receipt identifies the real conversion even though its public call was interrupted. */
-    const retainedEventId = (await storage.readOperation(command.operationId))?.receipt.eventId;
-    if (retainedEventId === undefined) throw new Error("Missing retained transformation event before repair.");
+    /** Capture the original operation before repair can replace any event provenance or receipt field. */
+    const retainedOperation = await storage.readOperation(command.operationId);
+    /** The indexed Applying plan owns the complete committed transformation event. */
+    const retainedEvent = retainedOperation?.segmentedPlan?.event;
+    if (retainedOperation === undefined || retainedEvent === undefined) throw new Error("Missing retained transformation event before repair.");
+    expect(retainedOperation.state).toBe(InventoryDurableOperationState.Applying);
+    /** Use the frozen event identity for the independent native genealogy observation. */
+    const retainedEventId = retainedEvent.eventId;
     expect(genealogyBeforeRepair).toEqual(published ? [{
       /** The physical conversion creates a genealogy edge. */
       kind: InventoryTraceabilityRelationKind.Genealogy,
@@ -200,13 +193,13 @@ describe("indexed ordinary transformations", () => {
       [{ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "store", lotId: "B" }, parseQuantity("1", "piece")],
     ]);
     expect(storage.readSegmentedLotDefinition({ itemId: "item-a", lotId: "B" })?.definition.expiresAtEpochMs).toBe(time3);
-    /** Repair's own receipt identifies the event before a public retry can supply or restore genealogy. */
-    const repairedEventId = repairReceipts.find(
+    /** Repair must retain every receipt field before a public retry can supply or restore evidence. */
+    const repairedReceipt = repairReceipts.find(
       /** Select the real interrupted transformation among all repaired operations. */
       (receipt) => receipt.operationId === command.operationId,
-    )?.eventId;
-    if (repairedEventId === undefined) throw new Error("Missing repaired transformation event identity.");
-    expect(repairedEventId).toBe(retainedEventId);
+    );
+    expect(repairedReceipt).toEqual(retainedOperation.receipt);
+    expect((await storage.readOperation(command.operationId))?.event).toEqual(retainedEvent);
     /** The complete A-to-B edge must already belong to the repaired transformation. */
     const genealogyAfterRepair = await storage["segmentedOutgoingGenealogy"]({
       /** The consumed source is a lot rather than a serial or container. */
@@ -243,8 +236,8 @@ describe("indexed ordinary transformations", () => {
     ]]);
     const result = await createTestInventory(storage).stock.transform(command);
     expect(result).toMatchObject({ replayed: true, receipt: { worldRevision: 2 } });
-    expect(result.receipt.eventId).toBe(retainedEventId);
-    expect(result.event.eventId).toBe(retainedEventId);
+    expect(result.receipt).toEqual(retainedOperation.receipt);
+    expect(result.event).toEqual(retainedEvent);
     expect(storage.readSegmentedStockHead()).toEqual(completedHead);
     await expect(inventory.stock.transform({ operationId: "reverse-cycle", occurredAtEpochMs: time2, consume: [line("B")], produce: [line("A")] })).rejects.toThrow(/cycl/i);
     expect(storage.readSegmentedStockHead().worldRevision).toBe(2);
@@ -257,7 +250,7 @@ describe("indexed ordinary transformations", () => {
     /** Retain each route's first public event and receipt before its own replay can become the oracle. */
     const firstResults: InventoryOnceEventResult[] = [];
     for (const backing of [native, canonical]) {
-      const storage = backing === native ? backing : canonicalStockStorage(backing);
+      const storage = backing === native ? backing : canonicalForwardingStorage(backing);
       const inventory = createTestInventory(storage);
       await inventory.stock.receive({ operationId: "source", occurredAtEpochMs: time0, to: loosePosition("store", { lotId: "A" }), amount: stockAmount("3", "piece") });
       /** Both routes must replay the same public intent after its original publication. */

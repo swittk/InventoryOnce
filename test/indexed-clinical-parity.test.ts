@@ -88,6 +88,7 @@ async function clinicalWorkflow(storage: InMemoryInventoryDurableStorage) {
   const retry = await createTestInventory(storage).counts.replaceAbsolute({ operationId: "surplus", countId: "surplus", occurredAtEpochMs: time3,
     selector: { itemId: "item-a", placementNodeIds: ["store"], lotIds: ["lot-a"] }, observedMeasurements: observed("11"),
     metadata: { declaredAdditionalStockCost: { total: 12, currency: "THB" } } });
+  expect(retry).toEqual({ ...surplus, replayed: true });
   return {
     /** Atomic receipt of both lots and their retained expiry definitions. */
     receipt,

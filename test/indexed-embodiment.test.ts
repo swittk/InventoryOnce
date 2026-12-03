@@ -536,6 +536,8 @@ describe("indexed embodied resource lifecycle", () => {
       for (const serialId of serialIds) {
         /** Read indexed retirement before any full-world materialization can rebuild it from the journal. */
         expect((await inventory.read.placementNode(serialId + "-NODE"))?.retiredByEventId).toBe(retirementEventId);
+        // The native parent edge must already be gone before retry or world materialization.
+        expect(await storage.readPlacementSegment().parentNodeId(serialId + "-NODE")).toBeUndefined();
       }
       /** Both serialized debits must already be visible through native position indexes. */
       expect(await inventory.read.positions({
@@ -619,6 +621,8 @@ describe("indexed embodied resource lifecycle", () => {
       for (const serialId of serialIds) {
         /** Read indexed retirement before any full-world materialization can rebuild it from the journal. */
         expect((await inventory.read.placementNode(serialId + "-NODE"))?.retiredByEventId).toBe(retirementEventId);
+        // The native parent edge must already be gone before retry or world materialization.
+        expect(await storage.readPlacementSegment().parentNodeId(serialId + "-NODE")).toBeUndefined();
       }
       /** Both serialized debits must already be visible through native position indexes. */
       expect(await inventory.read.positions({
@@ -1018,6 +1022,40 @@ describe("native metadata and lifecycle publication", () => {
       });
       await storage.commitSegmentedStockEvent(await nativeEventInput(storage, releaseEvent));
       expect(storage.readSegmentedTransfer("release")?.status).toBe(InventoryTransferStatus.Released);
+      /** Observe Release before Dispatch can change either shipment partition. */
+      const releasedRows = await inventory.read.positions({ itemId: "item-a" });
+      expect(releasedRows).toHaveLength(3);
+      expect(releasedRows.map(
+        /** Complete keys distinguish free stock from both prepared shipment partitions. */
+        (row) => [row.key, row.measurements.primary.quantity],
+      )).toEqual(expect.arrayContaining([
+        [{
+          /** Release returns the selected item to ordinary free stock. */
+          itemId: "item-a",
+          /** Preserve the original receipt definition. */
+          itemRevisionId: "item-a-v2",
+          /** The released pieces never leave the source. */
+          placementNodeId: "source",
+        }, parseQuantity("6", "piece")],
+        [{
+          /** The independently prepared shipment remains allocated. */
+          itemId: "item-a",
+          /** Retain the exact prepared item definition. */
+          itemRevisionId: "item-a-v2",
+          /** Dispatch has not moved these four pieces yet. */
+          placementNodeId: "source",
+          /** Only the other shipment keeps a prepared partition. */
+          transferId: "receive",
+        }, parseQuantity("4", "piece")],
+        [{
+          /** The competing receipt remains outside both shipment lifecycles. */
+          itemId: "item-a",
+          /** Preserve its immutable item definition. */
+          itemRevisionId: "item-a-v2",
+          /** Unrelated stock remains at its original location. */
+          placementNodeId: "elsewhere",
+        }, parseQuantity("1", "piece")],
+      ]));
       /** Dispatch requires the independently prepared receive shipment. */
       const prepared = storage.readSegmentedTransfer("receive");
       if (prepared === undefined) throw new Error("Transfer receive is missing after native prepare.");

@@ -1211,6 +1211,12 @@ describe("indexed composition preview and opening", () => {
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Opening repair read the complete world."));
     const command = { operationId: "open-pack", occurredAtEpochMs: time1, from, packageCount: 1 };
     await expect(inventory.compositions.open(command)).rejects.toThrow("Interrupted opening.");
+    /** The original Begin must retain the opening before a later caller can rebuild anything. */
+    const retainedOpening = await storage.readOperation(command.operationId);
+    /** Complete committed event frozen with the indexed opening plan. */
+    const retainedOpeningEvent = retainedOpening?.segmentedPlan?.event;
+    if (retainedOpening === undefined || retainedOpeningEvent === undefined) throw new Error("Missing retained opening at Begin.");
+    expect(retainedOpening.state).toBe(InventoryDurableOperationState.Applying);
     expect(storage.readSegmentedStockHead()).toEqual(beforeOpening);
     /** The Begin interruption freezes intent without debiting the source or exposing either output. */
     const sourceRows = await inventory.read.positions({ itemId: fixture.oldPackItem.itemId });
@@ -1224,6 +1230,8 @@ describe("indexed composition preview and opening", () => {
     clock.nowEpochMs.mockClear();
     const replay = await createInventoryOnce({ storage, catalog: fixture.catalog, clock }).compositions.open(command);
     expect(replay).toMatchObject({ replayed: true, receipt: { worldRevision: 2 } });
+    expect(replay.event).toEqual(retainedOpeningEvent);
+    expect(replay.receipt).toEqual(retainedOpening.receipt);
     expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
     expect(replay.event.lotDefinitions).toHaveLength(2);
     expect(replay.event.lotDefinitions).toEqual(expect.arrayContaining([

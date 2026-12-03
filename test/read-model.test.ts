@@ -733,9 +733,11 @@ describe("native selected summary acquisition and read contention", () => {
     expect(world).toHaveBeenCalledTimes(1);
 
     world.mockClear();
+    query.mockClear();
     world.mockRejectedValue(new Error("A supported empty position selection requested the whole world."));
     expect(await reader.read.positions(inventoryStockSelector("native-zero"))).toEqual([]);
-    expect(query).toHaveBeenCalledTimes(2);
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledWith(inventoryStockSelector("native-zero"));
     expect(world).not.toHaveBeenCalled();
   });
 
