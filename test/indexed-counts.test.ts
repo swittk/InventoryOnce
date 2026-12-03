@@ -1238,6 +1238,185 @@ describe("indexed physical count lifecycle", () => {
     expect(shorterChainChecks).toBeGreaterThan(0);
     expect(routeChecks[1]).toBeLessThanOrEqual(shorterChainChecks * 2);
   });
+  it("drains remembered carrier parents once across repeated public embodiment assertions", async () => {
+    /** Quadruple both the genuine carrier history and the number of identical public assertions. */
+    const positionReads: number[] = [];
+    for (const width of [8, 32]) {
+      const storage = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(storage);
+      await inventory.stock.receive({
+        /** The real serialized carrier begins inside the counted subtree. */
+        operationId: "carrier-parent-seed",
+        /** Record the carrier before its embodiment declaration. */
+        occurredAtEpochMs: time0,
+        /** This serial's public movement history supplies the remembered parents. */
+        to: loosePosition("root", { serialId: "PARENT-CARRIER" }),
+        /** A serialized carrier owns one piece throughout the fixture. */
+        amount: stockAmount("1", "piece"),
+      });
+      /** Reassert the same supported definition without changing the serial's identity or metadata. */
+      const placementNode = {
+        /** Ordinary public metadata links the node to the actual received carrier. */
+        embodiedBy: {
+          /** The serial belongs to the counted fixture item. */
+          itemId: "item-a",
+          /** Exact immutable serial identity received above. */
+          serialId: "PARENT-CARRIER",
+        },
+      };
+      await inventory.placement.define({
+        /** Establish the carrier's ordinary placement-node lifetime. */
+        operationId: "carrier-parent-define",
+        /** Its definition precedes movement and repeated assertions. */
+        occurredAtEpochMs: time0 + 1,
+        /** This actual node carries the counted cargo. */
+        nodeId: "PARENT-NODE",
+        /** Publish the same definition later reasserted through the public API. */
+        placementNode,
+      });
+      await inventory.stock.receive({
+        /** Cargo makes the embodied subtree relevant to the count. */
+        operationId: "carrier-parent-cargo",
+        /** Receive cargo before any carrier movement. */
+        occurredAtEpochMs: time0 + 2,
+        /** Cargo remains directly inside the real embodied node. */
+        to: loosePosition("PARENT-NODE"),
+        /** The independent loose cargo remains two pieces. */
+        amount: stockAmount("2", "piece"),
+      });
+      /** Each movement introduces one real historical parent for the same serialized carrier. */
+      let previous = "root";
+      for (let index = 0; index < width; index += 1) {
+        const destination = "carrier-stop-" + index;
+        await inventory.stock.transfer({
+          /** Retain every movement as a distinct physical event. */
+          operationId: "carrier-parent-move-" + index,
+          /** All earlier moves precede the repeated metadata assertions. */
+          occurredAtEpochMs: time1,
+          /** Move the genuine complete carrier row from its current parent. */
+          from: loosePosition(previous, { serialId: "PARENT-CARRIER" }),
+          /** This parent adds one entry to the serial's real history. */
+          toPlacementNodeId: destination,
+          /** Movement conserves the one serialized piece. */
+          amount: stockAmount("1", "piece"),
+        });
+        previous = destination;
+      }
+      for (let index = 0; index < width; index += 1) {
+        await inventory.placement.define({
+          /** A new operation may legitimately reassert identical node metadata. */
+          operationId: "carrier-parent-reassert-" + index,
+          /** Reassertions are ordered after the remembered movements. */
+          occurredAtEpochMs: time1 + 1,
+          /** Reassert only the same real embodied node. */
+          nodeId: "PARENT-NODE",
+          /** No fabricated count state or adapter record enters this history. */
+          placementNode,
+        });
+      }
+      for (const destination of ["late-parent", "root"]) {
+        await inventory.stock.transfer({
+          /** These later positions must still add their own ancestry dependencies. */
+          operationId: "carrier-parent-later-" + destination,
+          /** Later discovery must not require redraining the complete earlier history. */
+          occurredAtEpochMs: time1 + 2,
+          /** Continue from the carrier's actual current row. */
+          from: loosePosition(previous, { serialId: "PARENT-CARRIER" }),
+          /** Finally return both carrier and nested cargo to the counted subtree. */
+          toPlacementNodeId: destination,
+          /** Preserve the complete serialized carrier. */
+          amount: stockAmount("1", "piece"),
+        });
+        previous = destination;
+      }
+      const selector = {
+        /** Count carrier and cargo under their actual common item definition. */
+        itemId: "item-a",
+        /** Historical parent facts establish physical membership in this subtree. */
+        withinPlacementNodeIds: ["root"],
+      };
+      const before = await inventory.read.positions(selector);
+      expect(before).toHaveLength(2);
+      await inventory.counts.start({
+        /** Retain one ordinary subtree count. */
+        operationId: "carrier-parent-start",
+        /** Observe and reconcile that same public count. */
+        countId: "carrier-parent-count",
+        /** Count after every valid movement and metadata assertion. */
+        startedAtEpochMs: time2,
+        /** Ordinary selector counts retain their complete subtree semantics. */
+        selector,
+      });
+      await inventory.counts.observe({
+        /** Observe actual published rows without constructing count internals. */
+        operationId: "carrier-parent-observe",
+        /** Match the genuine started count. */
+        countId: "carrier-parent-count",
+        /** Observation is at the completed physical history cut. */
+        observedAtEpochMs: time2,
+        /** Preserve both complete measurement vectors and real physical keys. */
+        observations: before.map(({ key, measurements }) => ({ position: key, measurements })),
+      });
+      /** Count real parent-field accesses while forwarding every immutable adapter value unchanged. */
+      let reads = 0;
+      const keys = new Set<string>();
+      const read = storage.queryInventoryEventsByResourceKeys.bind(storage);
+      const resources = vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(async (input) => {
+        for (const key of input.resourceKeys) keys.add(key);
+        const page = await read(input);
+        return {
+          ...page,
+          /** Observe the returned genuine history, including later-discovered serial positions. */
+          events: page.events.map((event) => ({
+            ...event,
+            /** Every physical effect retains exactly its original facts. */
+            stockEffects: event.stockEffects.map((effect) => ({
+              ...effect,
+              /** Property access observation adds no fake stock, metadata or ordering. */
+              position: new Proxy(effect.position, {
+                /** Forward all fields while measuring actual work on this real serial's parent history. */
+                get(target, property, receiver) {
+                  if (property === "placementNodeId" && target.serialId === "PARENT-CARRIER") reads += 1;
+                  return Reflect.get(target, property, receiver);
+                },
+              }),
+            })),
+          })),
+        };
+      });
+      const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Carrier count requested a complete world."));
+      const broad = vi.spyOn(storage, "queryInventoryEvents").mockRejectedValue(new Error("Carrier count requested broad history."));
+      try {
+        const result = await inventory.counts.reconcile({
+          /** Reconcile the observed public subtree without changing physical stock. */
+          operationId: "carrier-parent-reconcile",
+          /** Retain the same count throughout the measurement. */
+          countId: "carrier-parent-count",
+          /** Completion follows the physical observation. */
+          completedAtEpochMs: time3,
+        });
+        positionReads.push(reads);
+        expect(result.event).toBeUndefined();
+        expect(result.count.status).toBe(InventoryCountStatus.Completed);
+        expect(await inventory.read.positions(selector)).toEqual(before);
+        expect(keys).toContain("dep:placement-definition:late-parent");
+        expect(keys).toContain("dep:placement-edge:late-parent");
+        expect(world).not.toHaveBeenCalled();
+        expect(broad).not.toHaveBeenCalled();
+      } finally {
+        resources.mockRestore();
+        world.mockRestore();
+        broad.mockRestore();
+      }
+    }
+    const [smaller, larger] = positionReads;
+    if (smaller === undefined || larger === undefined) throw new Error("Missing carrier parent-work observations.");
+    console.info("carrier parent position reads", positionReads);
+    expect(smaller).toBeGreaterThan(0);
+    // Quadrupling history and assertions may grow linear work, but must not multiply both dimensions.
+    expect(larger).toBeLessThanOrEqual(smaller * 4 + 128);
+  });
+
   it("activates a wide count receipt once as deeper descendants become relevant", async () => {
     /** Observe real selector work while doubling the public subtree depth and receipt width together. */
     const matchingCalls: number[] = [];

@@ -345,7 +345,11 @@ describe("segmented inventory event journal", () => {
       /** Retain exact observed work in the baseline and fixed test logs. */
       console.info("journal alternative posting reads", direction, postingReads);
       // Quadrupling alternatives with the same 256 receipts should grow merge work, not multiply every candidate probe.
-      expect(postingReads[1]).toBeLessThan(postingReads[0]! * 2);
+      const [fewerAlternatives, moreAlternatives] = postingReads;
+      if (fewerAlternatives === undefined || moreAlternatives === undefined) {
+        throw new Error("Missing posting-read measurements for both alternative counts.");
+      }
+      expect(moreAlternatives).toBeLessThan(fewerAlternatives * 2);
     },
   );
 

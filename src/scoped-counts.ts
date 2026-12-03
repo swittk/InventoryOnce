@@ -451,6 +451,8 @@ async function readScopedCountEvents({
   const descendantCarrierSerials = new Set<string>();
   /** Earlier serial positions supply ancestry when a later definition establishes an embodiment. */
   const serialPositions = new Map<string, Map<string, InventoryStockPositionKey>>();
+  /** Drain earlier positions only on the serial's first ancestor activation. */
+  const drainedSerialParents = new Set<string>();
 
   /** Queue a resource posting list without repeating earlier reads. */
   function enqueueKey(key: string): void {
@@ -484,8 +486,10 @@ async function readScopedCountEvents({
   function enqueueStockPosition(position: InventoryStockPositionKey): void {
     enqueueStockKey(stockKey(position));
   }
-  /** Read only upward topology for every retained position occupied by a relevant carrier. */
+  /** Activate earlier carrier parents once; later rows activate in rememberPlacementDependencies. */
   function enqueueSerialParents(identity: string): void {
+    if (drainedSerialParents.has(identity)) return;
+    drainedSerialParents.add(identity);
     for (const position of serialPositions.get(identity)?.values() ?? []) {
       if (position.placementNodeId !== undefined) enqueueNode(position.placementNodeId, false);
     }

@@ -607,9 +607,11 @@ describe("scoped fungibility dependency capture", () => {
     const segment = backing.readPlacementSegment();
     /** Count actual adapter path reads without replacing their returned facts. */
     const ancestry = vi.fn(segment.ancestry.bind(segment));
+    /** Parent-edge calls must stay linear even if a planner stops using the ancestry helper. */
+    const parents = vi.fn(segment.parentNodeId.bind(segment));
     const children = vi.fn(segment.childNodeIds.bind(segment));
     vi.spyOn(backing, "readPlacementSegment").mockImplementation(() => ({
-      ...segment, ancestry, childNodeIds: children,
+      ...segment, ancestry, parentNodeId: parents, childNodeIds: children,
     }));
     const readWorld = vi.spyOn(backing, "readWorld").mockRejectedValue(new Error("An ordinary preview requested the whole world."));
     const head = backing.readSegmentedStockHead();
@@ -618,6 +620,8 @@ describe("scoped fungibility dependency capture", () => {
     expect(new Set(children.mock.calls.map(([nodeId]) => nodeId))).toEqual(new Set(["carrier", ...emptyNodes]));
     expect(children).toHaveBeenCalledTimes(emptyNodes.length + 1);
     expect(ancestry.mock.calls.filter(([nodeId]) => emptyNodes.includes(nodeId))).toEqual([]);
+    // At most two direct-parent reads per captured node still excludes rebuilding every descendant path.
+    expect(parents.mock.calls.length).toBeLessThanOrEqual((emptyNodes.length + 2) * 2);
     expect(backing.readSegmentedStockHead()).toEqual(head);
     expect(readWorld).not.toHaveBeenCalled();
   });

@@ -1487,32 +1487,46 @@ describe("indexed composition preview and opening", () => {
         position: { itemId: "active-a", itemRevisionId: "active-a-v1", placementNodeId: "room", lotId: "PACK-LOT" },
         measurementsDelta: tablets("-1"),
       }]);
-    /** Read the exact counted output partition before comparing its complete quantity. */
+    /** Observe the full active item partition so an extra placement, lot or revision cannot be filtered out. */
     const countedRows = await inventory.read.positions({
-      /** Select the transformed active item. */
+      /** Select every transformed active row in this isolated fixture. */
       itemId: "active-a",
-      /** Retain the immutable output definition used by the count. */
-      itemRevisionIds: ["active-a-v1"],
-      /** Read the room where the counted stock remains. */
-      placementNodeIds: ["room"],
-      /** Isolate the original package lot from unrelated supply. */
-      lotIds: ["PACK-LOT"],
     });
-    expect(countedRows).toHaveLength(1);
-    expect(countedRows[0]?.measurements.primary.quantity).toEqual(parseQuantity("20", "tablet"));
+    expect(countedRows).toEqual([{
+      /** The count must preserve every physical dimension of the sole active output. */
+      key: {
+        /** Active output belongs to this exact item. */
+        itemId: "active-a",
+        /** Retain the original output schema. */
+        itemRevisionId: "active-a-v1",
+        /** Counted stock remains at its actual direct room. */
+        placementNodeId: "room",
+        /** The output retains the opened package's lot. */
+        lotId: "PACK-LOT",
+      },
+      /** Compare the complete observed vector, not only its primary magnitude. */
+      measurements: tablets("20"),
+    }]);
     /** Verify the unrelated output survives the active-item count while the whole-world guard remains active. */
     const placeboRows = await inventory.read.positions({
-      /** Select the other output from the opened package. */
+      /** Select every row of the other output from the opened package. */
       itemId: "placebo-a",
-      /** Retain the exact placebo definition produced by the composition. */
-      itemRevisionIds: ["placebo-a-v1"],
-      /** Read the room shared with the counted active tablets. */
-      placementNodeIds: ["room"],
-      /** Require the unchanged output to remain in its original package lot. */
-      lotIds: ["PACK-LOT"],
     });
-    expect(placeboRows).toHaveLength(1);
-    expect(placeboRows[0]?.measurements.primary.quantity).toEqual(parseQuantity("7", "tablet"));
+    expect(placeboRows).toEqual([{
+      /** Unrelated placebo output must preserve its complete physical identity. */
+      key: {
+        /** The unchanged output belongs to this item. */
+        itemId: "placebo-a",
+        /** Retain its immutable output schema. */
+        itemRevisionId: "placebo-a-v1",
+        /** Placebo stock stays beside the counted active tablets. */
+        placementNodeId: "room",
+        /** Preserve the same original package lot. */
+        lotId: "PACK-LOT",
+      },
+      /** The active-item count leaves all seven placebo tablets intact. */
+      measurements: tablets("7"),
+    }]);
     expect(world).not.toHaveBeenCalled();
   });
 });
@@ -1538,25 +1552,13 @@ it("opens a retained composition through a canonical facade without configured d
   })).toEqual([]);
   /** Keep the retained active output distinct from the placebo output. */
   const activeRows = await inventory.read.positions({
-    /** Select the active component of the retained composition. */
+    /** Select the complete active item partition before comparing every physical key. */
     itemId: "active-a",
-    /** Compare the exact retained output revision. */
-    itemRevisionIds: ["active-a-v1"],
-    /** Opening publishes the output at the source store. */
-    placementNodeIds: ["store"],
-    /** Preserve the package lot on the resulting output. */
-    lotIds: ["retained-lot"],
   });
   /** Check the complete placebo quantity independently of the active output. */
   const placeboRows = await inventory.read.positions({
-    /** Select the placebo component of the retained composition. */
+    /** Select the complete placebo item partition before comparing every physical key. */
     itemId: "placebo-a",
-    /** Compare its exact immutable output revision. */
-    itemRevisionIds: ["placebo-a-v1"],
-    /** Both output components retain the source store. */
-    placementNodeIds: ["store"],
-    /** Both output components retain the same package lot. */
-    lotIds: ["retained-lot"],
   });
   expect(activeRows).toHaveLength(1);
   expect(placeboRows).toHaveLength(1);
@@ -1589,7 +1591,35 @@ it("opens a retained composition through a canonical facade without configured d
   });
 });
 
-it.each([false, true])("opens composition at an attached source without consuming its placement (canonical=%s)", async (canonical) => {
+it.each([false, true].flatMap(
+  /** Both adapter routes enforce each ordinary restriction independently. */
+  (canonical) => [
+    {
+      /** Current route under observation. */
+      canonical,
+      /** Only the attached-source restriction can reject this case. */
+      attached: true,
+      /** No child restriction can mask removal of the parent check. */
+      child: false,
+    },
+    {
+      /** Current route under observation. */
+      canonical,
+      /** The source is unplaced, leaving only the child restriction. */
+      attached: false,
+      /** A genuine child independently prevents ordinary consumption. */
+      child: true,
+    },
+    {
+      /** Retain the original case on this route. */
+      canonical,
+      /** Composition must preserve this existing parent. */
+      attached: true,
+      /** Composition must also preserve the existing child. */
+      child: true,
+    },
+  ],
+))("opens composition at a retained source without consuming its placement (canonical=$canonical, attached=$attached, child=$child)", async ({ canonical, attached, child }) => {
   const fixture = ocpCatalog();
   const backing = createInMemoryInventoryDurableStorage();
   const inventory = createInventoryOnce({ catalog: fixture.catalog,
@@ -1598,8 +1628,8 @@ it.each([false, true])("opens composition at an attached source without consumin
     packagingRevisionId: fixture.oldPack.revisionId };
   await inventory.stock.receive({ operationId: "source-context-receive", occurredAtEpochMs: time0,
     to: from, amount: packageAmount(2, fixture.oldPack.revisionId) });
-  await inventory.placement.move({ operationId: "source-context-parent", occurredAtEpochMs: time0, nodeId: "S", into: "W" });
-  await inventory.placement.move({ operationId: "source-context-child", occurredAtEpochMs: time0, nodeId: "CHILD", into: "S" });
+  if (attached) await inventory.placement.move({ operationId: "source-context-parent", occurredAtEpochMs: time0, nodeId: "S", into: "W" });
+  if (child) await inventory.placement.move({ operationId: "source-context-child", occurredAtEpochMs: time0, nodeId: "CHILD", into: "S" });
   const worldRead = canonical ? undefined : vi.spyOn(backing, "readWorld")
     .mockRejectedValue(new Error("Source-context composition materialized the world."));
   /** Application metadata cannot opt an ordinary transformation out of consumed-placement admission. */
@@ -1612,7 +1642,7 @@ it.each([false, true])("opens composition at an attached source without consumin
     produce: [{ position: { itemId: fixture.oldPackItem.itemId, placementNodeId: "OUT", lotId: "ORDINARY-OUT" },
       itemRevisionId: fixture.oldPackItem.revisionId, amount: stockAmount("1", "pack"),
       traceabilityNode: { kind: InventoryTraceabilityNodeKind.Lot, itemId: fixture.oldPackItem.itemId, id: "ORDINARY-OUT" } }],
-  })).rejects.toThrow(/unplaced|child nodes/i);
+  })).rejects.toThrow(attached && child ? /unplaced|child nodes/i : attached ? /unplaced/i : /child nodes/i);
   expect(await backing.readOperation("ordinary-attached-input")).toBeUndefined();
   expect(backing.readSegmentedStockHead()).toEqual(beforeRejected);
   /** The composition's exact package is consumed while its direct location is genealogy context. */
@@ -1631,21 +1661,17 @@ it.each([false, true])("opens composition at an attached source without consumin
     { from: command.sourceTraceabilityNode, to: { kind: InventoryTraceabilityNodeKind.Lot, itemId: "active-a", id: "SOURCE" } },
     { from: command.sourceTraceabilityNode, to: { kind: InventoryTraceabilityNodeKind.Lot, itemId: "placebo-a", id: "SOURCE" } },
   ]);
-  expect(await inventory.read.placementParent("S")).toBe("W");
-  expect(await inventory.read.placementChildren("S")).toEqual(["CHILD"]);
-  /** Read published source-lot rows before replay can restore a missing debit or credit. */
-  const publishedAtSource = async (itemId: string) => (await inventory.read.positions({
-    /** Inspect this exact package or output item independently. */
+  expect(await inventory.read.placementParent("S")).toBe(attached ? "W" : undefined);
+  expect(await inventory.read.placementChildren("S")).toEqual(child ? ["CHILD"] : []);
+  /** Read each entire item partition before replay can restore a missing debit or credit. */
+  const publishedForItem = async (itemId: string) => (await inventory.read.positions({
+    /** Compare every row of this package or output item, without hiding an unexpected dimension. */
     itemId,
-    /** Every component remains at the attached source. */
-    placementNodeIds: ["S"],
-    /** The package and both outputs retain the source lot. */
-    lotIds: ["SOURCE"],
   })).map(
     /** Compare complete physical keys and exact quantities, including unit and decimal scale. */
     ({ key, measurements }) => [key, measurements.primary.quantity],
   );
-  expect(await publishedAtSource(fixture.oldPackItem.itemId)).toEqual([[
+  expect(await publishedForItem(fixture.oldPackItem.itemId)).toEqual([[
     {
       ...from,
       /** The unopened remainder retains its original item revision. */
@@ -1653,7 +1679,7 @@ it.each([false, true])("opens composition at an attached source without consumin
     },
     parseQuantity("1", "pack"),
   ]]);
-  expect(await publishedAtSource("active-a")).toEqual([[
+  expect(await publishedForItem("active-a")).toEqual([[
     {
       /** The retained recipe produces the active component. */
       itemId: "active-a",
@@ -1666,7 +1692,7 @@ it.each([false, true])("opens composition at an attached source without consumin
     },
     parseQuantity("21", "tablet"),
   ]]);
-  expect(await publishedAtSource("placebo-a")).toEqual([[
+  expect(await publishedForItem("placebo-a")).toEqual([[
     {
       /** The other retained output is the placebo item. */
       itemId: "placebo-a",

@@ -868,7 +868,8 @@ describe("indexed first-class transfer lifecycle", () => {
       expect(released.event.stockEffects).toHaveLength(2);
       expect(released.event.stockEffects.map(effect => effect.position.placementNodeId)).toEqual(["A", "A"]);
       expect(await inventory.transfers.find({ transferId: "NATIVE-REL" })).toEqual(released.transfer);
-      const selector = inventoryStockSelector("item-a", { placementNodeIds: ["A"] });
+      /** Observe every item row at both Release and rejected Dispatch cuts. */
+      const selector = inventoryStockSelector("item-a");
       const sourceRows = await inventory.read.positions(selector);
       expect(sourceRows).toHaveLength(1);
       expect(sourceRows[0]?.measurements.primary.quantity).toEqual(parseQuantity("10", "piece"));

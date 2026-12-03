@@ -93,6 +93,33 @@ describe("indexed ordinary transformations", () => {
     await expect(inventory.stock.transform({ operationId: "c-to-a", occurredAtEpochMs: time3, consume: [line("C")], produce: [line("A")] })).rejects.toThrow(/cycl/i);
     expect(await storage.readOperation("c-to-a")).toBeUndefined();
     expect(storage.readSegmentedStockHead()).toEqual(head);
+    /** Rejection must preserve the entire item partition, including both would-be transformation legs. */
+    expect(await inventory.read.positions({
+      /** No placement, lot or revision filter can hide a stray rejected output. */
+      itemId: "item-a",
+    })).toEqual([{
+      /** The two completed transformations leave exactly the real C row. */
+      key: {
+        /** The rejected source and destination share this item. */
+        itemId: "item-a",
+        /** Earlier transformations retained the current immutable revision. */
+        itemRevisionId: "item-a-v2",
+        /** The completed C stock remains at its actual direct placement. */
+        placementNodeId: "store",
+        /** No rejected A output may appear beside this lot. */
+        lotId: "C",
+      },
+      /** All of the one-piece source remains unpublished by the rejected event. */
+      measurements: scalarInventoryMeasurements("pieces", parseQuantity("1", "piece")),
+    }]);
+    expect(await storage["segmentedOutgoingGenealogy"]({
+      /** Query C's native outgoing genealogy before another command can run. */
+      kind: InventoryTraceabilityNodeKind.Lot,
+      /** Qualify the selected lot by its actual item. */
+      itemId: "item-a",
+      /** C must not gain the cycle-closing A edge. */
+      id: "C",
+    })).toEqual([]);
     expect(world).not.toHaveBeenCalled();
   });
 
