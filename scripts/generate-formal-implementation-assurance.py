@@ -272,7 +272,7 @@ def kernel_family(name,decl):
  if decl == 'src/kernel.ts' and name in {'InventoryHistoricalReplayConflictError','replayInventoryHistoricalScenario'}: return 'historical-repair'
  if decl == 'src/projection.ts': return 'dimension-reclassification'
  if decl in {'src/events.ts','src/commands.ts'}:
-  if name == 'createInventoryRevisionTransitionEvent': return 'revision-transition'
+  if name in {'createInventoryRevisionTransitionEvent','createInventoryRevisionTransitionDraft','inventoryRevisionTransitionDraftIntentFingerprint'}: return 'revision-transition'
   if name in {
    'createInventoryDetachEvent',
    'createInventoryPlaceEvent',
