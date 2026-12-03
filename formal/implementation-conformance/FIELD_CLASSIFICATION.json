@@ -79676,11 +79676,11 @@
       "InventoryEventDraft|src/events.ts|19076|04849f27e95c",
       "InventoryIntentFingerprintValue|src/canonical.ts|81|409e33b74f02",
       "InventoryMetadataValue|src/model.ts|1577|5d09d8b2fba1",
-      "InventoryReservationIntervalNode|src/reservation-index.ts|21259|2ebce2d86baf",
+      "InventoryReservationIntervalNode|src/reservation-index.ts|23249|2ebce2d86baf",
       "external:696f4aebb78e",
       "external:cce81cd429ac"
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "bfc2d26c39edb7b7404d63b7ee653512a1e4875e3052b66a517fd43251138a17"
+  "surfaceSha256": "76196d87c0b3dd2ab02cf713c8a124e9020e9a8c8920cfdaa6115b38a9fa6230"
 }
