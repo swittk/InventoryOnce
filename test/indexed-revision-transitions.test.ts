@@ -5,6 +5,7 @@ import {
 } from "../src/index.js";
 import { planInventoryRevisionTransition } from "../src/revision-transitions.js";
 import { inventoryEventIntentFingerprint } from "../src/events.js";
+import { createInventoryRevisionTransitionEvent } from "../src/kernel.js";
 import type { InventoryCatalogKeyedReader } from "../src/keyed-catalog-contract.js";
 import * as embodimentPlanner from "../src/segmented-embodiment.js";
 import {
@@ -38,6 +39,8 @@ async function revisionFixture(canonical = false, storage = createInMemoryInvent
     route,
     /** Catalogue retaining the source revision for an earlier-clock facade. */
     firstCatalog,
+    /** Complete configured catalogue required by the direct admitted kernel constructor. */
+    secondCatalog,
   };
 }
 
@@ -59,6 +62,38 @@ const request = {
 };
 
 describe("indexed revision transition", () => {
+
+  it("retains public kernel transition admission and exact paired quantities", async () => {
+    const { oldInventory, inventory, storage, firstCatalog, secondCatalog } = await revisionFixture();
+    await oldInventory.stock.receive({ operationId: "kernel-transition-source", occurredAtEpochMs: time1,
+      to: { itemId: "subject", placementNodeId: "store" }, amount: stockAmount("20", "piece") });
+    await inventory.catalog.publish({ operationId: "kernel-transition-target", occurredAtEpochMs: time2 });
+    const plan = await inventory.stock.planRevisionTransition(request);
+    expect(plan.applicable).toBe(true);
+    const before = await storage.readWorld();
+    const command = { operationId: "kernel-transition", occurredAtEpochMs: time3,
+      transition: plan.evidence, lines: plan.lines };
+    const event = createInventoryRevisionTransitionEvent({ ...command, catalog: secondCatalog });
+    expect(event.kind).toBe(InventoryEventKind.RevisionTransition);
+    expect(event.operationId).toBe(command.operationId);
+    expect(event.revisionTransition).toEqual(plan.evidence);
+    expect(event.stockEffects.map(({ itemRevisionId, measurementsDelta }) => ({
+      itemRevisionId, quantity: measurementsDelta.primary.quantity,
+    }))).toEqual([
+      { itemRevisionId: "subject-v1", quantity: parseQuantity("-20", "piece") },
+      { itemRevisionId: "subject-v2", quantity: parseQuantity("2", "box") },
+    ]);
+    expect(event.positiveLayerProvenanceTransfers?.map(({ from, to }) => ({
+      fromRevision: from.itemRevisionId, toRevision: to.itemRevisionId,
+      fromPlacement: from.placementNodeId, toPlacement: to.placementNodeId,
+    }))).toEqual([{ fromRevision: "subject-v1", toRevision: "subject-v2",
+      fromPlacement: "store", toPlacement: "store" }]);
+    // The public admitted constructor still rejects a catalogue missing the target.
+    expect(() => createInventoryRevisionTransitionEvent({ ...command, catalog: firstCatalog }))
+      .toThrow("subject-v2");
+    expect(await storage.readWorld()).toEqual(before);
+    expect(await storage.readOperation(command.operationId)).toBeUndefined();
+  });
 
   it("replays a completed transition before current catalogue reads after unrelated physical writes", async () => {
     const { oldInventory, inventory, storage } = await revisionFixture();

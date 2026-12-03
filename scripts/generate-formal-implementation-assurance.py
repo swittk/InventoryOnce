@@ -59,7 +59,7 @@ families['revision-transition']=create_assurance_family(
  'A preview contains exact per-row quantities and blockers; commit publishes one revision-transition event, old event history retained and new exact quantities exposed.',
  'Exact preview replay is idempotent; changed selector/ratio/reason or stale world rejects before committing changed physical truth.',
  'Unknown/archived target, nonterminating fraction, unsupported package/whereabouts, active claim or transfer, missing required traceability, or conflicting serial quantity blocks.',
- [M,'test/revision-transition.test.ts',S],
+ [M,'test/revision-transition.test.ts','test/indexed-revision-transitions.test.ts',S],
  ['memory','all-operation-failpoints']
 )
 families['packaging-reclassification']=create_assurance_family(['PackagingIdentity','ReclassificationConservation','DualMeasure','InventoryOperation'],['PhysicalQuantityConserved','EveryIntact20BoxIsWhole','EveryIntact24BoxIsWhole','PackagingBucketConserved','PrimaryQuantityConserved'],'Loose/package amounts and exact package revision map to a whole-unit preserving pack/unpack rewrite.',['abstractInventoryState','abstractOperationResult'],'Result changes exact package bucket while preserving resolved primary and independent measurements.','Exact conversion replays once; changed package revision/count/source rejects.','Fractional package, incompatible revision, insufficient contents, or non-conserving vector rejects.',[M,'test/reclassification.test.ts','test/catalog-stock.test.ts',S],['memory','all-operation-failpoints'])
