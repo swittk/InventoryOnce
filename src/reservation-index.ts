@@ -3,7 +3,7 @@ import { inventoryStockPositionIdentity, type InventoryStockPosition, type Inven
 import { inventoryReservationIsActiveAt, InventoryReservationStatus, type InventoryReservation, type InventoryReservationAllocation, type InventoryReservationBook, type InventoryReservationOperation } from "./reservations.js";
 import { InventoryReservationQuerySelection, type InventorySegmentedReservationQueryResult, type InventoryReservationPositionQuery, type QueryInventorySegmentedReservationsInput } from "./reservation-storage.js";
 import { inventoryScopedReservationEvidence, type InventoryScopedReservationEvidence } from "./stock-scope.js";
-import { inventoryStockPositionMatchesSelector, normalizeInventoryStockSelector, InventoryOptionalIdentityConstraintKind, type InventoryOptionalIdentityConstraint } from "./selectors.js";
+import { inventoryPostingKeysIntersect, inventoryStockPositionMatchesSelector, normalizeInventoryStockSelector, InventoryOptionalIdentityConstraintKind, type InventoryOptionalIdentityConstraint } from "./selectors.js";
 
 /** Alternative physical posting keys for one conjunctive reservation index condition. */
 export interface InventoryReservationIndexKeyGroup {
@@ -623,18 +623,7 @@ export class InMemoryInventoryReservationIndex {
           /** A successful group intersection cannot prove a shared group exclusion. */
           let failedGroupIdentity: number | undefined;
           for (const group of groups) {
-            let matchedGroup = false;
-            // A shared deep ancestry can be wider than one claim's complete indexed memberships.
-            if (group.keys.length <= interval.keys.size) {
-              for (const otherKey of group.keys) {
-                if (interval.keys.has(otherKey)) { matchedGroup = true; break; }
-              }
-            } else {
-              for (const intervalKey of interval.keys) {
-                if (group.membership.has(intervalKey)) { matchedGroup = true; break; }
-              }
-            }
-            if (!matchedGroup) { failedGroupIdentity = group.identity; break; }
+            if (!inventoryPostingKeysIntersect(group.membership, interval.keys)) { failedGroupIdentity = group.identity; break; }
           }
           if (!inspectedCandidate) { rejectedGroupIdentity = failedGroupIdentity; inspectedCandidate = true; }
           else if (rejectedGroupIdentity !== failedGroupIdentity) rejectedGroupIdentity = undefined;

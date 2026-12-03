@@ -8,6 +8,7 @@ import { inventoryReservationCompetitionBookForPositions, inventoryReservationsA
 import * as availabilityRules from "../src/availability.js";
 import * as measurementRules from "../src/measurements.js";
 import * as canonicalRules from "../src/canonical.js";
+import * as stockScopeRules from "../src/stock-scope.js";
 import { InventoryReservationFeasibilityLimitError } from "../src/reservation-feasibility-limit.js";
 import { planInventoryReservationBindingInPool, resolveAllocationItemAndSelector } from "../src/picking.js";
 import { inventoryStorageSupportsSegmentedReservations, type InventorySegmentedReservationStorageCapability } from "../src/reservation-storage.js";
@@ -1976,6 +1977,42 @@ it.each([12, 24])("reuses rejected owner intersections across %i distinct lot cl
   expect(countingAdvances).toBeLessThanOrEqual(size * 14);
   expect(ownerMembershipProbes).toBeLessThanOrEqual(size * 2);
   expect(candidateVisits).toBeLessThanOrEqual(size * 2);
+
+  /** A later real owner-X row must still seed the same claims after rejected Y lots were inspected. */
+  await inventory.stock.receive({
+    operationId: "owner-graph-positive-stock-" + size, occurredAtEpochMs: time1,
+    to: loosePosition("owner-P", { ownerId: "X", lotId: "owner-graph-positive" }), amount: stockAmount("1", "piece"),
+  });
+  const graphWorld = await storage.readWorld();
+  const graphHead = storage.readSegmentedStockHead();
+  const peerOwnerPosting = JSON.stringify(["broad", "item-a-v2", "owner", "value", "X"]);
+  let graphOwnerMembershipProbes = 0;
+  /** Observe the component owner's actual rejected intersection without changing its immutable scope fragments. */
+  const graphVisits = vi.spyOn(Set.prototype, "has").mockImplementation(function <Value>(this: Set<Value>, value: Value): boolean {
+    if (value === selectedOwnerPosting && nativeHas.call(this, peerOwnerPosting)) graphOwnerMembershipProbes += 1;
+    return nativeHas.call(this, value);
+  });
+  try {
+    const unrelated = inventoryReservationCompetitionBookForPositions({
+      catalog: createTabletCatalog(), projection: graphWorld.projection, book: graphWorld.reservations,
+      positions: selected.map(({ key }) => key), atEpochMs: time1,
+    });
+    expect(inventoryReservationsAt(unrelated, time1)).toEqual([]);
+  } finally { graphVisits.mockRestore(); }
+  const laterPositive = await inventory.read.positions({
+    itemId: "item-a", placementNodeIds: ["owner-P"], ownerIds: ["X"], lotIds: ["owner-graph-positive"],
+  });
+  expect(laterPositive).toHaveLength(1);
+  const connected = inventoryReservationCompetitionBookForPositions({
+    catalog: createTabletCatalog(), projection: graphWorld.projection, book: graphWorld.reservations,
+    positions: laterPositive.map(({ key }) => key), atEpochMs: time1,
+  });
+  expect(inventoryReservationsAt(connected, time1).map(({ reservationId }) => reservationId)).toEqual(peerIds);
+  expect(storage.readSegmentedStockHead()).toEqual(graphHead);
+  console.info("component graph rejected owner work", JSON.stringify({ size, graphOwnerMembershipProbes }));
+  expect(graphOwnerMembershipProbes).toBeGreaterThan(0);
+  /** One complete negative posting proof covers these immutable owner alternatives across all selected lots. */
+  expect(graphOwnerMembershipProbes).toBeLessThanOrEqual(size * 2);
 }, 30_000);
 
 /** Two broad claims share real loose rows, so the admitted edge-limit fixture must build and run a flow network. */
@@ -2200,3 +2237,103 @@ it.each([
       world.mockRestore();
     }
   }, 30_000);
+
+/** A broad public reserve covers the original rows before reached narrow claim scopes are expanded. */
+it.each([12, 24])("does not refilter covered pool rows across %i reached lot scopes", async (size) => {
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({ catalog: createTabletCatalog(), storage, clock: { nowEpochMs: () => time2 } });
+  const lotIds = Array.from({ length: size }, (_, index) => `covered-pool-lot-${String(index).padStart(2, "0")}`);
+  const peerIds = lotIds.map((lotId) => "claim-" + lotId);
+  await inventory.stock.receiveMany({
+    operationId: "covered-pool-stock", occurredAtEpochMs: time0,
+    lines: lotIds.map((lotId) => ({ to: loosePosition("covered-pool", { lotId }), amount: stockAmount("2", "piece") })),
+  });
+  for (const lotId of lotIds) await inventory.reservations.reserve({
+    operationId: "reserve-" + lotId, reservationId: "claim-" + lotId, itemRevisionId: "item-a-v2",
+    selector: { itemId: "item-a", placementNodeIds: ["covered-pool"], lotIds: [lotId] },
+    requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+  });
+  const matches = vi.spyOn(stockScopeRules, "inventoryScopedStockMatches");
+  const queries = vi.spyOn(storage, "querySegmentedReservations");
+  const pools = vi.spyOn(storage, "readSegmentedStockPool");
+  const worlds = vi.spyOn(storage, "readWorld");
+  let broadFilteringVisits = 0;
+  let narrowFilteringVisits = 0;
+  try {
+    const result = await inventory.reservations.reserve({
+      operationId: "reserve-covered-pool-wide", reservationId: "covered-pool-wide", itemRevisionId: "item-a-v2",
+      selector: { itemId: "item-a", placementNodeIds: ["covered-pool"] },
+      requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+    });
+    expect(result.reservation.status).toBe(InventoryReservationStatus.Active);
+    expect(worlds).not.toHaveBeenCalled();
+    expect(pools).toHaveBeenCalledTimes(1);
+    expect(queries.mock.calls.map(([query]) => query.atEpochMs)).toEqual([time1, time2]);
+    for (const [query] of queries.mock.calls) {
+      expect(query.positions?.map(({ position }) => position.lotId).sort()).toEqual(lotIds);
+      expect(query.positions?.every(({ deficitPool }) => deficitPool !== true)).toBe(true);
+    }
+    for (const result of queries.mock.results) {
+      if (result.type !== "return") throw new Error("The native dependency query did not return its actual selection.");
+      const selected = await result.value;
+      expect(selected.operations.map(({ reservationId }) => reservationId)).toEqual(peerIds);
+      expect(selected.operations.map(({ operationId }) => operationId)).toEqual(lotIds.map((lotId) => "reserve-" + lotId));
+    }
+    for (const [, selector] of matches.mock.calls) {
+      if (selector.placementNodeIds?.includes("covered-pool") !== true) continue;
+      /** Retained claim selectors carry normalized Allowed constraints rather than the authored shorthand. */
+      const selectedLots = selector.lotIds ?? selector.lot?.valueIds;
+      if (selectedLots === undefined) broadFilteringVisits += 1;
+      else if (selectedLots.every((lotId) => lotIds.includes(lotId))) narrowFilteringVisits += 1;
+    }
+  } finally {
+    worlds.mockRestore(); pools.mockRestore(); queries.mockRestore(); matches.mockRestore();
+  }
+  console.info("covered reservation pool filtering", JSON.stringify({ size, broadFilteringVisits, narrowFilteringVisits }));
+  expect(broadFilteringVisits).toBeGreaterThan(0);
+  /** Every original position/ancestry query was submitted at both cuts before these narrow scopes were reached. */
+  expect(narrowFilteringVisits).toBe(0);
+}, 30_000);
+
+/** Rejection by an earlier narrow scope cannot consume the later broad peer's real row dependency. */
+it("retains uncovered pool rows for later matching claim scopes", async () => {
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({ catalog: createTabletCatalog(), storage, clock: { nowEpochMs: () => time2 } });
+  await inventory.stock.receiveMany({
+    operationId: "later-pool-stock", occurredAtEpochMs: time0,
+    lines: ["later-A", "later-B"].map((lotId) => ({ to: loosePosition("later-pool", { lotId }), amount: stockAmount("1", "piece") })),
+  });
+  await inventory.reservations.reserve({
+    operationId: "reserve-later-wide", reservationId: "later-wide", itemRevisionId: "item-a-v2",
+    selector: { itemId: "item-a", placementNodeIds: ["later-pool"], lotIds: ["later-A", "later-B"] },
+    requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+  });
+  await inventory.reservations.reserve({
+    operationId: "reserve-later-B", reservationId: "later-B", itemRevisionId: "item-a-v2",
+    selector: { itemId: "item-a", placementNodeIds: ["later-pool"], lotIds: ["later-B"] },
+    requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+  });
+  const head = storage.readSegmentedStockHead();
+  const queries = vi.spyOn(storage, "querySegmentedReservations");
+  try {
+    await expect(inventory.reservations.reserve({
+      operationId: "reserve-later-A", reservationId: "later-A", itemRevisionId: "item-a-v2",
+      selector: { itemId: "item-a", placementNodeIds: ["later-pool"], lotIds: ["later-A"] },
+      requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+    })).rejects.toThrow("cannot all be fulfilled simultaneously");
+    expect(queries.mock.calls.map(([query]) => ({
+      atEpochMs: query.atEpochMs, lots: query.positions?.map(({ position }) => position.lotId),
+    }))).toEqual([
+      { atEpochMs: time1, lots: ["later-A"] }, { atEpochMs: time2, lots: ["later-A"] },
+      { atEpochMs: time1, lots: ["later-B"] }, { atEpochMs: time2, lots: ["later-B"] },
+    ]);
+    const selections: string[][] = [];
+    for (const result of queries.mock.results) {
+      if (result.type !== "return") throw new Error("The native dependency query did not return its actual selection.");
+      selections.push((await result.value).operations.map(({ reservationId }) => reservationId));
+    }
+    expect(selections).toEqual([["later-wide"], ["later-wide"], ["later-B", "later-wide"], ["later-B", "later-wide"]]);
+  } finally { queries.mockRestore(); }
+  expect(storage.readSegmentedStockHead()).toEqual(head);
+  expect((await storage.readSegmentedReservationState({ reservationId: "later-A" })).reservation).toBeUndefined();
+});

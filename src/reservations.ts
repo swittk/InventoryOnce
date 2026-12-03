@@ -44,6 +44,7 @@ import {
 } from "./quantity-storage.js";
 import {
   assertPositionInsideSelector,
+  inventoryPostingKeysIntersect,
   inventoryStockPositionMatchesSelector,
   inventoryStockSelectorIdentity,
   inventoryStockSelectorIsSubset,
@@ -598,6 +599,31 @@ function reservationCompetitionComponents(
   }
   for (const claim of claims.values()) addScope(claim);
   if (input.previousReservation !== undefined) addScope(input.previousReservation);
+  /** Prepared key alternatives and their immutable physical-posting cardinality. */
+  interface PreparedCompetitionKeyGroup {
+    /** Original ordered alternatives still determine which postings are traversed. */
+    readonly keys: readonly string[];
+    /** Reuse the same pure membership operation as the retained lifecycle index. */
+    readonly membership: ReadonlySet<string>;
+    /** Every scope fragment was indexed before this invocation begins connecting resources. */
+    readonly postingCount: number;
+  }
+  /** Equal key groups share one local identity across different physical rows. */
+  const preparedGroups = new Map<string, PreparedCompetitionKeyGroup>();
+  /** Only a complete posting pass can establish one group's universal exclusion. */
+  const excludedPostingGroups = new Map<string, Set<PreparedCompetitionKeyGroup>>();
+  /** Prepare one immutable group without changing its ordered posting alternatives. */
+  function prepareGroup(keys: readonly string[]): PreparedCompetitionKeyGroup {
+    const identity = JSON.stringify(keys);
+    let group = preparedGroups.get(identity);
+    if (group === undefined) {
+      let postingCount = 0;
+      for (const key of keys) postingCount += postings.get(key)?.size ?? 0;
+      group = { keys, membership: new Set(keys), postingCount };
+      preparedGroups.set(identity, group);
+    }
+    return group;
+  }
   /** Exact pre-event resources remain seeds even if their present stock row has disappeared. */
   const positionSeeds = new Set((input.positions ?? []).map(inventoryStockPositionIdentity));
   /** A real negative pool can connect pre-event seeds across nonspatial dimensions. */
@@ -628,42 +654,63 @@ function reservationCompetitionComponents(
     /** A fragment may occur in several alternative postings but contributes one edge here. */
     const seen = new Set<ReservationCompetitionScope>();
     for (const clause of inventoryReservationIndexClauses({ positions: [query], atEpochMs: input.atEpochMs }, qualifiedDimensions)) {
-      let smallest: readonly string[] | undefined;
+      const groups: PreparedCompetitionKeyGroup[] = [];
+      let smallest: PreparedCompetitionKeyGroup | undefined;
       let smallestCount = Infinity;
-      for (const group of clause.groups) {
-        let count = 0;
-        for (const key of group.keys) count += postings.get(key)?.size ?? 0;
-        if (count < smallestCount) { smallest = group.keys; smallestCount = count; }
+      for (const source of clause.groups) {
+        const group = prepareGroup(source.keys);
+        groups.push(group);
+        if (group.postingCount < smallestCount) { smallest = group; smallestCount = group.postingCount; }
       }
       if (smallest === undefined || smallestCount === 0) continue;
-      for (const key of smallest) for (const scope of postings.get(key) ?? []) {
-        if (seen.has(scope)) continue;
-        seen.add(scope);
-        if (!clause.groups.every(
-          /** Reuse the shared conjunctive index recipe before semantic residual checks. */
-          (group) => group.keys.some(
-            /** Any alternative posting in this group admits the captured scope. */
-            (candidate) => scope.keys.has(candidate)))) continue;
-        const claim = scope.claim;
-        const eligible = query.deficitPool
-          ? claim.allocations.length > 0
-            ? scope.allocationPlacementNodes.has(query.position.placementNodeId ?? "")
-            : inventoryStockPositionMatchesSelector(query.position, inventoryRecordedDeficitPoolSelector(claim.selector, claim.itemRevisionId), stock.placement)
-          : (claim.allocations.length === 0 || scope.allocationPositions.has(identity)) &&
-            reservationPositionEligible(claim, stock, query.position, input.atEpochMs);
-        if (!eligible) continue;
-        // Broad claims compete only when an exact storable draw fits within their request.
-        // Exact measured bindings and direct-pool debt retain their existing capacity edges.
-        if (!query.deficitPool && claim.allocations.length === 0 && issue !== undefined &&
-            !reservationClaimCanUseStockIncrement(claim.requested, issue.capacity, issue.restrictions)) continue;
-        if (eligibleClaims !== undefined) {
-          eligibleClaims.add(claim);
+      for (const key of smallest.keys) {
+        const excludedGroups = excludedPostingGroups.get(key);
+        let excluded = false;
+        if (excludedGroups !== undefined) for (const group of groups) {
+          if (excludedGroups.has(group)) { excluded = true; break; }
         }
-        const component = rootOf(scope.component);
-        if (seed) { component.seeded = true; checkReachedLimit(component); }
-        connected = connected === undefined ? component : join(connected, component);
-        if (eligibleClaims !== undefined && connected.hasBroadClaim) {
-          assertReservationFeasibilityEdgeCount(connected.edgeCount + eligibleClaims.size);
+        if (excluded) continue;
+        /** A positive intersection or different rejection cannot authorize a reusable exclusion. */
+        let rejectedGroup: PreparedCompetitionKeyGroup | undefined;
+        /** A previously inspected fragment also prevents a new complete-posting proof. */
+        let inspectedCandidate = false;
+        for (const scope of postings.get(key) ?? []) {
+          if (seen.has(scope)) { rejectedGroup = undefined; inspectedCandidate = true; continue; }
+          seen.add(scope);
+          let failedGroup: PreparedCompetitionKeyGroup | undefined;
+          for (const group of groups) {
+            if (!inventoryPostingKeysIntersect(group.membership, scope.keys)) { failedGroup = group; break; }
+          }
+          if (!inspectedCandidate) { rejectedGroup = failedGroup; inspectedCandidate = true; }
+          else if (rejectedGroup !== failedGroup) rejectedGroup = undefined;
+          if (failedGroup !== undefined) continue;
+          const claim = scope.claim;
+          const eligible = query.deficitPool
+            ? claim.allocations.length > 0
+              ? scope.allocationPlacementNodes.has(query.position.placementNodeId ?? "")
+              : inventoryStockPositionMatchesSelector(query.position, inventoryRecordedDeficitPoolSelector(claim.selector, claim.itemRevisionId), stock.placement)
+            : (claim.allocations.length === 0 || scope.allocationPositions.has(identity)) &&
+              reservationPositionEligible(claim, stock, query.position, input.atEpochMs);
+          if (!eligible) continue;
+          // Broad claims compete only when an exact storable draw fits within their request.
+          // Exact measured bindings and direct-pool debt retain their existing capacity edges.
+          if (!query.deficitPool && claim.allocations.length === 0 && issue !== undefined &&
+              !reservationClaimCanUseStockIncrement(claim.requested, issue.capacity, issue.restrictions)) continue;
+          if (eligibleClaims !== undefined) {
+            eligibleClaims.add(claim);
+          }
+          const component = rootOf(scope.component);
+          if (seed) { component.seeded = true; checkReachedLimit(component); }
+          connected = connected === undefined ? component : join(connected, component);
+          if (eligibleClaims !== undefined && connected.hasBroadClaim) {
+            assertReservationFeasibilityEdgeCount(connected.edgeCount + eligibleClaims.size);
+          }
+        }
+        // Keep every base scope: a later owner, lot, ancestry or residual may still need its positive edge.
+        if (rejectedGroup !== undefined) {
+          let excluded = excludedPostingGroups.get(key);
+          if (excluded === undefined) { excluded = new Set(); excludedPostingGroups.set(key, excluded); }
+          excluded.add(rejectedGroup);
         }
       }
     }

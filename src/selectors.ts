@@ -12,6 +12,17 @@ import {
   type InventoryPlacementState,
 } from "./placement.js";
 
+/** Test immutable posting-key membership by probing the smaller prepared set. */
+export function inventoryPostingKeysIntersect(
+  left: ReadonlySet<string>,
+  right: ReadonlySet<string>,
+): boolean {
+  const probes = left.size <= right.size ? left : right;
+  const membership = probes === left ? right : left;
+  for (const key of probes) if (membership.has(key)) return true;
+  return false;
+}
+
 /** How one optional stock identity is matched when omission would otherwise mean broad. */
 export enum InventoryOptionalIdentityConstraintKind {
   /** Match any position where this identity exists. */

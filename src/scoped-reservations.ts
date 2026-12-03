@@ -318,8 +318,8 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
   const scopes: PendingReservationScope[] = [];
   /** Repeated declarations need no second competition traversal. */
   const scopeIdentities = new Set<string>();
-  /** Equivalent backing declarations reuse one indexed physical read. */
-  const capturedPools = new Map<string, readonly InventoryScopedStockPosition[]>();
+  /** Equivalent pools retain only original row queries not yet covered by the shared frontier. */
+  const capturedPools = new Map<string, Set<InventoryScopedStockPosition>>();
   /** Selected signed stock and policy metadata deduplicated by exact position identity. */
   const rows = new Map<string, InventoryScopedStockPosition>();
   /** Accepted direct-to-root paths, including paths of empty allocated positions. */
@@ -355,11 +355,15 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
   function addCatalogKey(key: InventoryCatalogKey): void {
     catalogKeys.set(JSON.stringify([key.kind, key.id]), key);
   }
-  /** Add one new physical or negative-pool dependency for batched indexed claim discovery. */
-  function addQuery(query: InventoryReservationPositionQuery): void {
-    const identity = query.deficitPool
+  /** Keep original/prospective ancestry and negative-pool dependencies as distinct query obligations. */
+  function queryIdentity(query: InventoryReservationPositionQuery): string {
+    return query.deficitPool
       ? JSON.stringify(["pool", query.position.itemRevisionId, query.position.placementNodeId, query.ancestry])
       : JSON.stringify(["position", inventoryStockPositionIdentity(query.position), query.ancestry]);
+  }
+  /** Add one new physical or negative-pool dependency for batched indexed claim discovery. */
+  function addQuery(query: InventoryReservationPositionQuery): void {
+    const identity = queryIdentity(query);
     if (!queried.has(identity)) frontier.set(identity, query);
   }
   /** Capture expiry for an empty exact allocation from its actual lot and ancestors. */
@@ -481,7 +485,7 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
       if (poolRows === undefined) {
         const pool = await storage.readSegmentedStockPool({ selector: scope.selector, itemRevisionId: scope.itemRevisionId,
           reservationAtEpochMs: input.recordedAtEpochMs, physicalOnly: true });
-        poolRows = pool.positions;
+        poolRows = new Set(pool.positions);
         capturedPools.set(scope.poolIdentity, poolRows);
         for (const row of poolRows) {
           const position = row.position;
@@ -499,12 +503,24 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
         }
       }
       if (scope.competitionSelector === undefined) continue;
-      // A newly reached narrow scope must inspect cached rows even when its backing was read earlier.
+      // Only an unsubmitted original query can add work; a failed residual remains for later scopes.
       for (const row of poolRows) {
         const position = row.position;
-        if (inventoryMeasurementAt(position.measurements, axis.axisId, axis.unit).amountMinor > 0 && position.key.placementNodeId !== undefined &&
-            position.key.transferId === undefined && inventoryScopedStockMatches(position.key, scope.competitionSelector, row.ancestry)) {
-          addQuery({ position: position.key, ancestry: row.ancestry });
+        if (inventoryMeasurementAt(position.measurements, axis.axisId, axis.unit).amountMinor <= 0 ||
+            position.key.placementNodeId === undefined || position.key.transferId !== undefined) {
+          poolRows.delete(row);
+          continue;
+        }
+        const query = { position: position.key, ancestry: row.ancestry };
+        const identity = queryIdentity(query);
+        if (frontier.has(identity) || queried.has(identity)) {
+          poolRows.delete(row);
+          continue;
+        }
+        if (inventoryScopedStockMatches(position.key, scope.competitionSelector, row.ancestry)) {
+          addQuery(query);
+          // The shared frontier must still submit this exact position and ancestry at every captured cut.
+          poolRows.delete(row);
         }
       }
     }
