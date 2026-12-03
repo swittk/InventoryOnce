@@ -1346,3 +1346,60 @@ it("admits deep count-one package chains while preserving retained-child arithme
     extension: { packagingRevisions: [...packages, firstCycle, secondCycle] },
   })).rejects.toThrow("graph contains a cycle");
 });
+
+it("reads only direct dependencies for one exact composition definition in a retained chain", async () => {
+  const even = pieceItem("definition-chain-even", "definition-chain-even-v1");
+  const odd = pieceItem("definition-chain-odd", "definition-chain-odd-v1");
+  const itemRevisions = [even, odd];
+  /** Eight valid package-opening facts distinguish a selected direct dependency from transitive admission work. */
+  const packagingRevisions: InventoryPackagingDefinitionRevision[] = [];
+  const compositionRevisions: InventoryCompositionDefinitionRevision[] = [];
+  const activeCompositionRevisionIds: Record<string, string> = {};
+  for (let index = 0; index <= 8; index += 1) {
+    packagingRevisions.push(defineScalarInventoryPackaging({
+      revisionId: "definition-package-" + index, item: index % 2 === 0 ? even : odd,
+      packageUnit: "definition-pack-" + index, contains: "1",
+    }));
+  }
+  for (let index = 1; index <= 8; index += 1) {
+    const source = packagingRevisions[index];
+    const output = packagingRevisions[index - 1];
+    if (source === undefined || output === undefined) throw new Error("Missing direct composition fixture package.");
+    const identity = "definition-composition-" + index;
+    const composition = packageComposition({ compositionId: identity, revisionId: identity, source, output, itemRevisions });
+    compositionRevisions.push(composition);
+    activeCompositionRevisionIds[identity] = identity;
+  }
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({ storage });
+  await inventory.catalog.extend({ operationId: "definition-chain-base", occurredAtEpochMs: 0, extension: {
+    itemRevisions, packagingRevisions, compositionRevisions, activeCompositionRevisionIds,
+    activeItemRevisionIds: { [even.itemId]: even.revisionId, [odd.itemId]: odd.revisionId },
+  } });
+  const selected = compositionRevisions[7];
+  if (selected === undefined) throw new Error("Missing selected composition definition.");
+  const readRecords = storage.readInventoryCatalogRecords.bind(storage);
+  /** Observe exact adapter keys without substituting any admitted rows or returned definition. */
+  const capturedKeys: InventoryCatalogKey[] = [];
+  const definitions = vi.spyOn(storage, "readInventoryCatalogRecords").mockImplementation((input) => {
+    for (const key of input.keys) capturedKeys.push(key);
+    return readRecords(input);
+  });
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Exact composition definition materialized the world."));
+  const query = vi.spyOn(storage, "queryInventoryCatalogRecords");
+  try {
+    expect(await inventory.compositions.definition(selected.revisionId)).toEqual(selected);
+    expect(recordNames(capturedKeys)).toEqual([
+      "composition-revision:definition-composition-8",
+      "item-revision:definition-chain-even-v1",
+      "item-revision:definition-chain-odd-v1",
+      "packaging-revision:definition-package-7",
+      "packaging-revision:definition-package-8",
+      "source-composition:definition-package-8",
+    ]);
+    expect(query).not.toHaveBeenCalled();
+    expect(world).not.toHaveBeenCalled();
+  } finally {
+    definitions.mockRestore(); world.mockRestore(); query.mockRestore();
+  }
+});

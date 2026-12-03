@@ -6,7 +6,7 @@ import type {
 } from "./catalog.js";
 import { prepareInventoryExtensibleCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
 import { InventoryCatalogQueryIndex, InventoryCatalogRecordKind } from "./keyed-catalog-contract.js";
-import { createInventoryOnce } from "./facade.js";
+import { captureInventoryItemCatalog } from "./scoped-catalog-context.js";
 import type { ItemId } from "./model.js";
 import {
   parseQuantity,
@@ -126,9 +126,9 @@ export async function ensureInventoryScalarCatalogRevision({
 }: EnsureInventoryScalarCatalogRevisionInput): Promise<EnsureInventoryScalarCatalogRevisionResult> {
   const normalizedItemId = requireCatalogIdentity(itemId, "itemId");
   const normalizedRequestedUnit = normalizeCatalogUnit(requestedUnit);
-  const inspection = await createInventoryOnce({ storage }).catalog.inspectItem({ itemId: normalizedItemId });
-  const catalog = inspection.lookup;
-  const activeItem = inspection.activeItem;
+  const { catalog } = await captureInventoryItemCatalog({ storage }, { itemId: normalizedItemId }, false);
+  const activeItem = catalog.itemRevisionsForItem(normalizedItemId).length === 0
+    ? undefined : catalog.activeItem(normalizedItemId);
   const activeRevisionId = activeItem?.revisionId;
   const hasSeed =
     seed?.primaryUnit !== undefined || seed?.packageLevels !== undefined;
@@ -431,7 +431,7 @@ async function publishScalarCatalog({
   });
   // A retained activation can predate a peer's current selection; never overlay the old intent onto that current view.
   const publishedCatalog = publication.replayed
-    ? selectedCatalog((await createInventoryOnce({ storage }).catalog.inspectItem({ itemId })).lookup)
+    ? selectedCatalog((await captureInventoryItemCatalog({ storage }, { itemId }, false)).catalog)
     : publication.catalog;
   return {
     catalog: publishedCatalog,

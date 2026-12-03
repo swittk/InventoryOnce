@@ -7,7 +7,7 @@ import {
 import {
   createInMemoryInventoryDurableStorage, InMemoryInventoryDurableStorage,
   InventoryCatalogQueryIndex, InventoryCatalogRecordKind, InventoryCatalogRevisionConflictError,
-  inventoryStorageSupportsSegmentedCatalog, InventoryDurableOperationState, InventoryStorageWriteStage, repairInventoryDurableOperations,
+  inventoryStorageSupportsSegmentedCatalog, inventoryCatalogRootFromSnapshot, InventoryDurableOperationState, InventoryStorageWriteStage, repairInventoryDurableOperations,
   type CommitInventorySegmentedCatalogOperationInput, type InventoryDurableStorage, type InventoryCatalogKeyedReader,
 } from "../src/storage-api.js";
 import { canonicalForwardingStorage, clockAt, createTabletCatalog, time0, time1, time2 } from "./test-fixtures.js";
@@ -583,8 +583,13 @@ it.each([false, true])("bootstraps transformation buckets and publishes single a
   await createInventoryOnce({ storage: original, catalog }).catalog.publish({
     operationId: "bootstrap-source", occurredAtEpochMs: time0,
   });
+  /** A second nonempty publication makes the durable commitment distinct from a one-step snapshot hash. */
+  await createInventoryOnce({ storage: original }).catalog.extend({
+    operationId: "bootstrap-unrelated-chain", occurredAtEpochMs: time1, extension: itemExtension("bootstrap-unrelated"),
+  });
   /** Reopening a real published world exercises complete snapshot bootstrap with its retained chained commitment. */
   const publishedWorld = await original.readWorld();
+  expect(inventoryCatalogRootFromSnapshot(publishedWorld.catalog)).not.toBe(publishedWorld.catalogCommitment);
   const storage = createInMemoryInventoryDurableStorage({ initialWorld: publishedWorld });
   const before = storage.readSegmentedStockHead();
   expect(before).toEqual(original.readSegmentedStockHead());
@@ -888,4 +893,91 @@ it.each([false, true])("lists configured packages only while bootstrap remains a
     extension: { itemRevisions: [publishedItem], packagingRevisions: [publishedPackage], activeItemRevisionIds: { [publishedItem.itemId]: publishedItem.revisionId } },
   });
   expect(await inventory.read.packagingRevisions({ itemId: configuredItem.itemId })).toEqual([publishedPackage]);
+});
+
+it("uses catalogue-only exact receipt capture while unrelated native receipts advance every capture", async () => {
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({ storage, clock: clockAt(time2) });
+  const selected = itemExtension("receipt-stock-contention").itemRevisions[0];
+  const unrelated = itemExtension("receipt-stock-peer").itemRevisions[0];
+  await inventory.catalog.extend({ operationId: "receipt-stock-base", occurredAtEpochMs: time0, extension: {
+    itemRevisions: [selected, unrelated],
+    activeItemRevisionIds: { [selected.itemId]: selected.revisionId, [unrelated.itemId]: unrelated.revisionId },
+  } });
+  const before = storage.readSegmentedStockHead();
+  const readRecords = storage.readInventoryCatalogRecords.bind(storage);
+  /** Each selected catalogue capture overlaps one real native publication in an unrelated physical pool. */
+  let publications = 0;
+  const reader: InventoryCatalogKeyedReader = storage;
+  const definitions = vi.spyOn(reader, "readInventoryCatalogRecords").mockImplementation(async (input) => {
+    const rows = await readRecords(input);
+    if (input.keys.some((key) => key.kind === InventoryCatalogRecordKind.ActiveItem && key.id === selected.itemId)) {
+      publications += 1;
+      await inventory.stock.receive({ operationId: "receipt-stock-peer-" + publications, occurredAtEpochMs: time1,
+        to: { itemId: unrelated.itemId, placementNodeId: "elsewhere" }, amount: stockAmount("1", "piece") });
+    }
+    return rows;
+  });
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Exact receipt materialized the world."));
+  const commit = vi.spyOn(storage, "commitSegmentedStockEvent");
+  try {
+    const command = { operationId: "receipt-stock-selected", occurredAtEpochMs: time1,
+      to: { itemId: selected.itemId, placementNodeId: "store" }, amount: stockAmount("3", "piece") };
+    const received = await inventory.stock.receive(command);
+    expect(received.replayed).toBe(false);
+    expect(publications).toBe(1);
+    expect(commit.mock.calls.map(([input]) => input.operationId)).toEqual(["receipt-stock-peer-1", command.operationId]);
+    expect(storage.readSegmentedStockHead()).toEqual({ ...before,
+      worldRevision: before.worldRevision + 2, recordSequence: before.recordSequence + 2 });
+    expect(storage.readPositionSegment().positionsByItemRevision(selected.revisionId).map(({ key, measurements }) => [key, measurements.primary.quantity]))
+      .toEqual([[{ itemId: selected.itemId, itemRevisionId: selected.revisionId, placementNodeId: "store" }, parseQuantity("3", "piece")]]);
+    expect(storage.readPositionSegment().positionsByItemRevision(unrelated.revisionId).map(({ measurements }) => measurements.primary.quantity))
+      .toEqual([parseQuantity("1", "piece")]);
+    expect(await inventory.stock.receive(command)).toEqual({ ...received, replayed: true });
+    expect(publications).toBe(1);
+    expect(world).not.toHaveBeenCalled();
+  } finally {
+    definitions.mockRestore(); world.mockRestore(); commit.mockRestore();
+  }
+});
+
+it("returns the matching winner when exact receipt catalogue acquisition rejects", async () => {
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({ storage, clock: clockAt(time2) });
+  const item = itemExtension("receipt-read-failure").itemRevisions[0];
+  await inventory.catalog.extend({ operationId: "receipt-read-base", occurredAtEpochMs: time0,
+    extension: itemExtension(item.itemId) });
+  const command = { operationId: "receipt-read-winner", occurredAtEpochMs: time1,
+    to: { itemId: item.itemId, placementNodeId: "store" }, amount: stockAmount("3", "piece") };
+  const before = storage.readSegmentedStockHead();
+  const readRecords = storage.readInventoryCatalogRecords.bind(storage);
+  /** Fail only the first contender's read after the second real command has published the same identity. */
+  let pendingFailure = true;
+  /** Preserve the actual peer result independently of the contender being asserted. */
+  let winner: Awaited<ReturnType<typeof inventory.stock.receive>> | undefined;
+  const reader: InventoryCatalogKeyedReader = storage;
+  const definitions = vi.spyOn(reader, "readInventoryCatalogRecords").mockImplementation(async (input) => {
+    if (pendingFailure && input.keys.some((key) => key.kind === InventoryCatalogRecordKind.ActiveItem && key.id === item.itemId)) {
+      pendingFailure = false;
+      winner = await inventory.stock.receive(command);
+      throw new Error("Exact catalogue read failed after the matching peer completed.");
+    }
+    return readRecords(input);
+  });
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Receipt read recovery materialized the world."));
+  const commit = vi.spyOn(storage, "commitSegmentedStockEvent");
+  try {
+    const [settled] = await Promise.allSettled([inventory.stock.receive(command)]);
+    expect(winner?.replayed).toBe(false);
+    expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
+    expect(commit.mock.calls.map(([input]) => input.operationId)).toEqual([command.operationId]);
+    expect(storage.readSegmentedStockHead()).toEqual({ ...before,
+      worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1 });
+    expect(storage.readPositionSegment().positionsByItemRevision(item.revisionId).map(({ key, measurements }) => [key, measurements.primary.quantity]))
+      .toEqual([[{ itemId: item.itemId, itemRevisionId: item.revisionId, placementNodeId: "store" }, parseQuantity("3", "piece")]]);
+    expect(settled).toEqual({ status: "fulfilled", value: { ...winner, replayed: true } });
+    expect(world).not.toHaveBeenCalled();
+  } finally {
+    definitions.mockRestore(); world.mockRestore(); commit.mockRestore();
+  }
 });

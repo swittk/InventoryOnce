@@ -12,6 +12,7 @@ import {
   inventoryMeasurement,
   inventoryMeasurementVector,
   parseQuantity,
+  stockAmount,
   type EnsureInventoryScalarCatalogRevisionResult,
   type InventoryCompositionDefinitionRevision,
   type InventoryScalarCatalogDeclaration,
@@ -20,6 +21,8 @@ import {
 import {
   createInMemoryInventoryDurableStorage,
   InventoryCatalogQueryIndex,
+  InventoryCatalogRecordKind,
+  type InventoryCatalogKeyedReader,
   InventoryDurableOperationState,
   type InventoryDurableStorage,
   type InventorySegmentedStockHead,
@@ -1595,5 +1598,110 @@ it.each([false, true])("fences a scalar activation when a peer adds a valid prim
     expect(readWorld?.mock.calls ?? []).toHaveLength(0);
   } finally {
     readWorld?.mockRestore();
+  }
+});
+
+it("uses catalogue-only scalar selection while unrelated native receipts advance every capture", async () => {
+  const storage = createInMemoryInventoryDurableStorage();
+  const selected = defineRevision({ itemId: "scalar-stock-contention", primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "10" }] });
+  const unrelated = defineScalarInventoryItem({ itemId: "scalar-stock-peer", revisionId: "scalar-stock-peer-v1", unit: "piece" });
+  const inventory = createInventoryOnce({ storage });
+  await inventory.catalog.extend({ operationId: "scalar-stock-base", occurredAtEpochMs: time0, extension: {
+    itemRevisions: [selected.item, unrelated], packagingRevisions: selected.packaging,
+    activeItemRevisionIds: { [selected.item.itemId]: selected.item.revisionId, [unrelated.itemId]: unrelated.revisionId },
+  } });
+  const before = storage.readSegmentedStockHead();
+  const readRecords = storage.readInventoryCatalogRecords.bind(storage);
+  /** Native peers change physical stock, while the selected immutable catalogue remains unchanged. */
+  let publications = 0;
+  /** The adapter protocol permits asynchronous reads around real concurrent publication. */
+  const reader: InventoryCatalogKeyedReader = storage;
+  const definitions = vi.spyOn(reader, "readInventoryCatalogRecords").mockImplementation(async (input) => {
+    const rows = await readRecords(input);
+    if (input.keys.some((key) => key.kind === InventoryCatalogRecordKind.ActiveItem && key.id === selected.item.itemId)) {
+      publications += 1;
+      await inventory.stock.receive({ operationId: "scalar-stock-peer-" + publications, occurredAtEpochMs: time1,
+        to: { itemId: unrelated.itemId, placementNodeId: "elsewhere" }, amount: stockAmount("1", "piece") });
+    }
+    return rows;
+  });
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Scalar selection materialized the world."));
+  const commit = vi.spyOn(storage, "commitSegmentedStockEvent");
+  try {
+    const result = await ensureInventoryScalarCatalogRevision({ storage, itemId: selected.item.itemId, requestedUnit: "box",
+      allowCreate: false, operationId: "scalar-stock-selection", occurredAtEpochMs: time2 });
+    expect(result).toMatchObject({ itemRevisionId: selected.item.revisionId, published: false, replayed: false });
+    expect(result.catalog.packagingRevisionsForItemRevision(selected.item.revisionId)).toEqual(selected.packaging);
+    expect(publications).toBe(1);
+    /** World-labelled public inspections still require their complete stock cut. */
+    await expect(inventory.catalog.inspectItem({ itemId: selected.item.itemId })).rejects.toThrow("after 8 attempts");
+    expect(publications).toBe(9);
+    expect(commit.mock.calls.map(([input]) => input.operationId))
+      .toEqual(Array.from({ length: publications }, (_, index) => "scalar-stock-peer-" + (index + 1)));
+    expect(storage.readSegmentedStockHead()).toEqual({ ...before,
+      worldRevision: before.worldRevision + publications, recordSequence: before.recordSequence + publications });
+    expect(storage.readPositionSegment().positionsByItemRevision(unrelated.revisionId).map(({ measurements }) => measurements.primary.quantity))
+      .toEqual([parseQuantity(String(publications), "piece")]);
+    expect(await storage.readOperation("scalar-stock-selection")).toBeUndefined();
+    expect(world).not.toHaveBeenCalled();
+  } finally {
+    definitions.mockRestore(); world.mockRestore(); commit.mockRestore();
+  }
+});
+
+it("uses catalogue-only scalar replay results while unrelated native receipts advance every capture", async () => {
+  const storage = createInMemoryInventoryDurableStorage();
+  const first = defineRevision({ itemId: "scalar-replay-stock", primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "10" }] });
+  const selected = defineRevision({ itemId: first.item.itemId, primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "20" }] });
+  const unrelated = defineScalarInventoryItem({ itemId: "scalar-replay-peer", revisionId: "scalar-replay-peer-v1", unit: "piece" });
+  const inventory = createInventoryOnce({ storage });
+  await inventory.catalog.extend({ operationId: "scalar-replay-stock-base", occurredAtEpochMs: time0, extension: {
+    itemRevisions: [first.item, selected.item, unrelated], packagingRevisions: [...first.packaging, ...selected.packaging],
+    activeItemRevisionIds: { [first.item.itemId]: first.item.revisionId, [unrelated.itemId]: unrelated.revisionId },
+  } });
+  const command = { storage, itemId: first.item.itemId, requestedUnit: "box", allowCreate: false, activateRevision: true,
+    seed: { primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "20" }] },
+    operationId: "scalar-replay-stock-activate", occurredAtEpochMs: time1 };
+  const published = await ensureInventoryScalarCatalogRevision(command);
+  await inventory.catalog.extend({ operationId: "scalar-replay-stock-restore", occurredAtEpochMs: time2,
+    extension: { activeItemRevisionIds: { [first.item.itemId]: first.item.revisionId } } });
+  const before = storage.readSegmentedStockHead();
+  const retained = await storage.readOperation(command.operationId);
+  const readOperation = storage.readOperation.bind(storage);
+  /** Initial selection remains uncontended; the stock peer starts only after replay has found its retained operation. */
+  let retainedReplay = false;
+  const operations = vi.spyOn(storage, "readOperation").mockImplementation(async (operationId) => {
+    const operation = await readOperation(operationId);
+    if (operationId === command.operationId && operation?.state === InventoryDurableOperationState.Completed) retainedReplay = true;
+    return operation;
+  });
+  const readRecords = storage.readInventoryCatalogRecords.bind(storage);
+  /** These ordinary native stock writes overlap only the post-replay catalogue result capture. */
+  let publications = 0;
+  const reader: InventoryCatalogKeyedReader = storage;
+  const definitions = vi.spyOn(reader, "readInventoryCatalogRecords").mockImplementation(async (input) => {
+    const rows = await readRecords(input);
+    if (retainedReplay && input.keys.some((key) => key.kind === InventoryCatalogRecordKind.ActiveItem && key.id === first.item.itemId)) {
+      publications += 1;
+      await inventory.stock.receive({ operationId: "scalar-replay-stock-peer-" + publications, occurredAtEpochMs: time2,
+        to: { itemId: unrelated.itemId, placementNodeId: "elsewhere" }, amount: stockAmount("1", "piece") });
+    }
+    return rows;
+  });
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Scalar replay materialized the world."));
+  try {
+    const replayed = await ensureInventoryScalarCatalogRevision(command);
+    expect(replayed).toMatchObject({ itemRevisionId: published.itemRevisionId, published: false, replayed: true });
+    expect(replayed.catalog.activeItem(first.item.itemId)).toEqual(first.item);
+    expect(replayed.catalog.packagingRevisionsForItemRevision(selected.item.revisionId)).toEqual(selected.packaging);
+    expect(publications).toBe(1);
+    expect(storage.readSegmentedStockHead()).toEqual({ ...before,
+      worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1 });
+    expect(await readOperation(command.operationId)).toEqual(retained);
+    expect(storage.readPositionSegment().positionsByItemRevision(unrelated.revisionId).map(({ measurements }) => measurements.primary.quantity))
+      .toEqual([parseQuantity("1", "piece")]);
+    expect(world).not.toHaveBeenCalled();
+  } finally {
+    definitions.mockRestore(); operations.mockRestore(); world.mockRestore();
   }
 });

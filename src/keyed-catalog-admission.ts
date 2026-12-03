@@ -167,10 +167,11 @@ function inventoryCatalogActiveKey(content: InventoryCatalogDeclaredContent): In
   }
 }
 
-/** Enqueue exact references used by the existing definition and graph validators. */
+/** Enqueue selected definitions, following packaged-output compositions only for admission graph validation. */
 function enqueueInventoryCatalogDependencies(
   content: InventoryCatalogDeclaredContent,
   enqueue: (key: InventoryCatalogKey) => void,
+  includeCompositionGraph: boolean,
 ): void {
   switch (content.kind) {
     case InventoryCatalogRecordKind.ItemRevision:
@@ -188,8 +189,8 @@ function enqueueInventoryCatalogDependencies(
         enqueue({ kind: InventoryCatalogRecordKind.ItemRevision, id: output.itemRevisionId });
         if (output.amount.kind === InventoryCompositionOutputAmountKind.Package) {
           enqueue({ kind: InventoryCatalogRecordKind.PackagingRevision, id: output.amount.packagingRevisionId });
-          // Packaged outputs can own retained compositions even when those revisions are inactive.
-          enqueue({ kind: InventoryCatalogRecordKind.SourceComposition, id: output.amount.packagingRevisionId });
+          // Admission must inspect retained output edges for cycles; selected reads need only their package definitions.
+          if (includeCompositionGraph) enqueue({ kind: InventoryCatalogRecordKind.SourceComposition, id: output.amount.packagingRevisionId });
         }
       }
       return;
@@ -383,6 +384,8 @@ async function loadInventoryCatalogClosure({
 }: ReadInventoryCatalogClosureInput, state: InventoryCatalogClosureState): Promise<void> {
   /** Proposed definitions resolve forward references; retained rows still prove immutable identity. */
   const proposedByKey = new Map<string, InventoryCatalogDeclaredContent>();
+  /** Only a declaration can add composition graph edges that need transitive cycle validation. */
+  const includeCompositionGraph = proposed.length !== 0;
   /** Page results and exact reads share one cache, including accepted absence. */
   const retained = state.retained;
   /** Publish these newly visited identities only after every dependency in this extension succeeds. */
@@ -438,7 +441,7 @@ async function loadInventoryCatalogClosure({
     for (const key of dependencies) {
       const identity = inventoryCatalogKeyIdentity(key);
       const effective = proposedByKey.get(identity) ?? retained.get(identity);
-      if (effective !== undefined) enqueueInventoryCatalogDependencies(effective, enqueue);
+      if (effective !== undefined) enqueueInventoryCatalogDependencies(effective, enqueue, includeCompositionGraph);
     }
   }
   for (const identity of visited) state.visited.add(identity);
