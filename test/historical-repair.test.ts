@@ -139,6 +139,8 @@ describe("late historical repair", () => {
     expect(applying?.event).toBeUndefined();
     const frozen = applying?.plan?.event ?? applying?.segmentedPlan?.event;
     expect(frozen?.historicalRepair?.assertions).toHaveLength(2);
+    /** The interrupted plan has not yet published its event or world revision. */
+    const interruptedRepairHead = backing.readSegmentedStockHead();
     /** Both retry and repair must use the retained event without a current world read. */
     const worldRead = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Retained retry loaded the world."));
     try {
@@ -146,6 +148,13 @@ describe("late historical repair", () => {
       expect(repaired).toEqual({ receipt: applying?.receipt, event: frozen, replayed: true });
       const head = backing.readSegmentedStockHead();
       const completed = await storage.readOperation(command.operationId);
+      expect(completed?.state).toBe(InventoryDurableOperationState.Completed);
+      expect(completed?.event).toEqual(frozen);
+      expect(head).toEqual({
+        ...interruptedRepairHead,
+        worldRevision: interruptedRepairHead.worldRevision + 1,
+        recordSequence: interruptedRepairHead.recordSequence + 1,
+      });
       expect(await inventory.stock.recordHistorical(command)).toEqual(repaired);
       await expect(inventory.stock.recordHistorical({ ...command, reason: "Different repair." })).rejects.toThrow("changed intent");
       expect(backing.readSegmentedStockHead()).toEqual(head);
@@ -179,13 +188,25 @@ describe("late historical repair", () => {
     expect(correcting?.event).toBeUndefined();
     const correctionEvent = correcting?.plan?.event ?? correcting?.segmentedPlan?.event;
     expect(correctionEvent?.correctionReplacement).toBeDefined();
+    /** The correction's first retry must publish one new record before reporting replay. */
+    const interruptedCorrectionHead = backing.readSegmentedStockHead();
     const correctionWorldRead = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Correction retry loaded the world."));
     try {
       const corrected = await inventory.stock.correct(correction);
       expect(corrected).toEqual({ receipt: correcting?.receipt, event: correctionEvent, replayed: true });
       const head = backing.readSegmentedStockHead();
+      /** Completed state independently proves that the first retry finished its frozen plan. */
+      const completed = await storage.readOperation(correction.operationId);
+      expect(completed?.state).toBe(InventoryDurableOperationState.Completed);
+      expect(completed?.event).toEqual(correctionEvent);
+      expect(head).toEqual({
+        ...interruptedCorrectionHead,
+        worldRevision: interruptedCorrectionHead.worldRevision + 1,
+        recordSequence: interruptedCorrectionHead.recordSequence + 1,
+      });
       expect(await inventory.stock.correct(correction)).toEqual(corrected);
       expect(backing.readSegmentedStockHead()).toEqual(head);
+      expect(await storage.readOperation(correction.operationId)).toEqual(completed);
       expect(correctionWorldRead).not.toHaveBeenCalled();
     } finally {
       correctionWorldRead.mockRestore();

@@ -1747,9 +1747,9 @@ it.each([false, true])("keeps effective genealogy creators in the effective even
   /** One exact unit keeps the genealogy component independent of unrelated stock. */
   const one = stockAmount("1", "piece");
   /** Real lot conversion supplies both the stock producer and the genealogy owner. */
-  const line = (lotId: string) => ({
+  const line = (lotId: string, placementNodeId = "effective-genealogy") => ({
     /** Each lot occupies its own exact physical stock key. */
-    position: loosePosition("effective-genealogy", {
+    position: loosePosition(placementNodeId, {
       /** Preserve this conversion line's exact lot identity in the physical position. */
       lotId,
     }),
@@ -1799,30 +1799,33 @@ it.each([false, true])("keeps effective genealogy creators in the effective even
     }],
   });
   /** A real disjoint receipt makes the scoped component a strict subset of the journal. */
-  const unrelated = await inventory.stock.receive({
+  const unrelatedReceipt = await inventory.stock.receive({
     /** Identify the excluded publication independently of the conversion envelope. */
     operationId: "unrelated-effective-receipt",
     /** Publish unrelated stock after the conversion without changing its physical history. */
     occurredAtEpochMs: time2 + 1,
     /** Neither this placement nor its lot participates in the selected conversion. */
-    to: loosePosition("unrelated-effective-genealogy", {
-      /** Keep the receipt outside the conversion's A/B lot component. */
-      lotId: "UNRELATED",
-    }),
+    to: line("UNRELATED-A", "unrelated-effective-genealogy").position,
     /** The independent positive receipt needs no selected stock input. */
     amount: one,
+  });
+  /** A disjoint real conversion gives the excluded component its own durable genealogy relation. */
+  const unrelated = await inventory.stock.transform({
+    operationId: "unrelated-effective-conversion", occurredAtEpochMs: time2 + 2,
+    consume: [line("UNRELATED-A", "unrelated-effective-genealogy")],
+    produce: [line("UNRELATED-B", "unrelated-effective-genealogy")],
   });
   /** Capture the actual immutable journal before evaluating either replay mode. */
   const world = await storage.readWorld();
   /** Preserve both selected producers while excluding the independent receipt. */
   const sourceEvents = Object.values(world.projection.events).filter(
-    /** Drop only the actual unrelated committed event. */
-    (event) => event.eventId !== unrelated.event.eventId,
+    /** Exclude the complete disjoint component, including its genuine genealogy creator. */
+    (event) => event.eventId !== unrelatedReceipt.event.eventId && event.eventId !== unrelated.event.eventId,
   ).sort(
     /** Supply the conforming selected component in its retained publication order. */
     (left, right) => left.recordSequence - right.recordSequence,
   );
-  expect(sourceEvents).toHaveLength(Object.keys(world.projection.events).length - 1);
+  expect(sourceEvents).toHaveLength(Object.keys(world.projection.events).length - 2);
   /** Scoped and complete replay must agree on the selected conversion's creator identity. */
   const replay = replayInventoryHistoricalScenario({
     /** Reuse the current immutable catalogue for both modes. */
@@ -1839,16 +1842,22 @@ it.each([false, true])("keeps effective genealogy creators in the effective even
   /** The actual embedded event owns effective replay's conversion relation. */
   const embeddedEventId = creator.event.historicalRepair?.assertions[0]?.event.eventId;
   if (embeddedEventId === undefined) throw new Error("Expected the real embedded transformation.");
-  /** One physical conversion contributes one genealogy relation in either mode. */
+  /** The selected conversion's effective creator is independent of the unrelated retained relation. */
   const relations = Object.values(replay.actualProjection.traceability.relations);
-  expect(relations).toHaveLength(1);
-  expect(relations[0]?.createdByEventId).toBe(embeddedEventId);
+  expect(relations).toHaveLength(scoped ? 1 : 2);
+  expect(relations.filter((relation) => relation.createdByEventId === embeddedEventId)).toHaveLength(1);
   expect(replay.actualProjection.events[embeddedEventId]?.kind).toBe(InventoryEventKind.Transformation);
   expect(replay.actualProjection.events[creator.event.eventId]).toBeUndefined();
+  /** Keep the exact unrelated durable relation as an independent omission-survival oracle. */
+  const unrelatedRelation = Object.values(world.projection.traceability.relations).find(
+    /** This direct conversion's durable owner is its own committed event. */
+    (relation) => relation.createdByEventId === unrelated.event.eventId,
+  );
+  if (unrelatedRelation === undefined) throw new Error("Expected the disjoint conversion's durable relation.");
   expect(Object.values(world.projection.traceability.relations).map(
-    /** Durable graph creators still address the envelope, independently of effective replay. */
+    /** Durable graph creators address the selected envelope and the unrelated direct conversion. */
     (relation) => relation.createdByEventId,
-  )).toEqual([creator.event.eventId]);
+  ).sort()).toEqual([creator.event.eventId, unrelated.event.eventId].sort());
   expect(createInventoryProjectionDelta(replay.actualProjection, replay.projection).traceabilityChanges).toEqual([]);
   // The unchanged conversion is also a no-op against its durable envelope-owned relation.
   expect(createInventoryProjectionDelta(
@@ -1870,12 +1879,17 @@ it.each([false, true])("keeps effective genealogy creators in the effective even
     } : {}),
   });
   for (const result of [replay, omittedReplay]) {
+    /** Actual durable traceability must use exactly the selected event component. */
+    const durableRelations = Object.values(result.actualTraceability.relations);
+    expect(durableRelations).toHaveLength(scoped ? 1 : 2);
     if (scoped) {
       expect(result.actualProjection.events[unrelated.event.eventId]).toBeUndefined();
       expect(result.projection.events[unrelated.event.eventId]).toBeUndefined();
+      expect(durableRelations).not.toContainEqual(unrelatedRelation);
     } else {
-      expect(result.actualProjection.events[unrelated.event.eventId]?.operationId).toBe("unrelated-effective-receipt");
-      expect(result.projection.events[unrelated.event.eventId]?.operationId).toBe("unrelated-effective-receipt");
+      expect(result.actualProjection.events[unrelated.event.eventId]?.operationId).toBe("unrelated-effective-conversion");
+      expect(result.projection.events[unrelated.event.eventId]?.operationId).toBe("unrelated-effective-conversion");
+      expect(durableRelations).toContainEqual(unrelatedRelation);
     }
   }
   /** Correction construction consumes durable traceability, not the effective projection's embedded creators. */
@@ -1913,5 +1927,5 @@ it.each([false, true])("keeps effective genealogy creators in the effective even
     /** Durable application names the original publication envelope. */
     invalidatesCreatedByEventId: creator.event.eventId,
   });
-  expect(Object.values((await storage.readWorld()).projection.traceability.relations)).toEqual([]);
+  expect(Object.values((await storage.readWorld()).projection.traceability.relations)).toEqual([unrelatedRelation]);
 });

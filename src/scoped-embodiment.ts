@@ -313,6 +313,8 @@ export interface ReconcileInventoryPlacementEmbodimentsInput {
   readonly placement: InventoryEmbodimentPlacementContext;
   /** Event responsible for derived edges and retirement metadata. */
   readonly eventId: string;
+  /** Retained metadata root whose replacement has already passed corrected-history replay. */
+  readonly correctedRootEventId?: string;
   /** Existing occurrence-cut edge selection; omitted for ordinary complete events. */
   readonly selectPlacementChanges?: (changes: readonly InventoryPlacementChange[]) => readonly InventoryPlacementChange[];
 }
@@ -386,11 +388,18 @@ export function reconcileInventoryPlacementEmbodiments(
     const previous = input.previousNode(nodeId);
     const previousEmbodiment = previous?.definition.embodiedBy;
     const currentEmbodiment = projected.definition.embodiedBy;
-    // Depletion can retire only the same resource that already embodied this node before the event.
+    /** Corrected replay can replace the live original serial with one depleted later in that history. */
+    const correctedIncarnation = input.correctedRootEventId !== undefined &&
+      previous?.rootEventId === input.correctedRootEventId &&
+      projected.rootEventId === input.correctedRootEventId &&
+      projected.assertedByEventId === input.eventId;
+    // Ordinary depletion still requires the same established resource. A correction must own
+    // this exact retained node; its existing historical planner has checked the replacement's live cut.
     if (previousEmbodiment === undefined || previous?.retiredByEventId !== undefined ||
         currentEmbodiment === undefined ||
-        inventorySerialIdentity(previousEmbodiment.itemId, previousEmbodiment.serialId) !==
-          inventorySerialIdentity(currentEmbodiment.itemId, currentEmbodiment.serialId)) {
+        (!correctedIncarnation &&
+          inventorySerialIdentity(previousEmbodiment.itemId, previousEmbodiment.serialId) !==
+            inventorySerialIdentity(currentEmbodiment.itemId, currentEmbodiment.serialId))) {
       throw new Error("Placement node '" + nodeId + "' cannot be embodied without one live serialized resource.");
     }
     if (input.placement.hasDirectContents(nodeId)) {

@@ -1179,6 +1179,7 @@ describe("indexed composition preview and opening", () => {
     expect(storage.readSegmentedStockHead()).toEqual(before);
     const result = await inventory.compositions.open(command);
     expect(result.event.stockEffects).toEqual(preview.event.stockEffects);
+    expect(result.event.lotDefinitions).toEqual(preview.event.lotDefinitions);
     expect(result.receipt.worldRevision).toBe(before.worldRevision + 1);
     const head = vi.spyOn(storage, "readSegmentedStockHead").mockImplementation(() => { throw new Error("Completed opening consulted mutable head."); });
     const lot = vi.spyOn(storage, "readSegmentedLotDefinition").mockImplementation(() => { throw new Error("Completed opening consulted source lot."); });

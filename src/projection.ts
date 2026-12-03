@@ -1086,6 +1086,10 @@ function applyInventoryCommittedEventInternal(
       },
     },
     eventId: normalizedEvent.eventId,
+    ...(normalizedEvent.correction === undefined ? {} : {
+      /** Preserve the exact metadata owner authenticated by corrected-history planning. */
+      correctedRootEventId: normalizedEvent.correction.correctsEventId,
+    }),
     ...(countScope === undefined ? {} : {
       /** Keep the existing occurrence-cut edge filter in its semantic replay owner. */
       selectPlacementChanges: (changes: readonly InventoryPlacementChange[]) =>

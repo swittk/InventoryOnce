@@ -331,6 +331,10 @@ export async function planInventorySegmentedEmbodiment({
       hasDirectContents, applyChanges,
     },
     eventId: event.eventId,
+    ...(event.correction === undefined ? {} : {
+      /** Preserve the exact metadata owner authenticated by corrected-history planning. */
+      correctedRootEventId: event.correction.correctsEventId,
+    }),
   });
   for (const change of reconciled.nodeChanges) nextNodes.set(change.nodeId, change.projectedNode);
   assertInventoryPlacementDefinitionsAcceptContents({ definitions, hasDirectContents });

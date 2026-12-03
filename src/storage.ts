@@ -3004,17 +3004,12 @@ export class InMemoryInventoryDurableStorage
     if (event.correction !== undefined) {
       // An omitted metadata/topology root has no explicit stock or placement delta.
       // Publication must update the canonical placement/lot masters before native reads.
-      const correctedRoot = inventorySparseRecordValue(
-        this.world.projection.events,
-        event.correction.correctsEventId
-      );
+      // Native metadata can precede world materialization; the immutable journal owns every retained source.
+      const correctedRoot = this.eventJournal.event(event.correction.correctsEventId);
       const supersededCorrection =
         event.correction.supersedesCorrectionEventId === undefined
           ? undefined
-          : inventorySparseRecordValue(
-              this.world.projection.events,
-              event.correction.supersedesCorrectionEventId
-            );
+          : this.eventJournal.event(event.correction.supersedesCorrectionEventId);
       for (const source of [correctedRoot, supersededCorrection]) {
         if (
           (source?.lotDefinitions?.length ?? 0) !== 0 ||

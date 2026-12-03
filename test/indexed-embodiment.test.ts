@@ -108,19 +108,29 @@ describe("indexed embodied resource lifecycle", () => {
   });
 
   it.each([false, true].flatMap(
-    /** Compare a still-live replacement with one legitimately depleted after the original definition. */
-    (canonical) => [{ canonical, depleted: false }, { canonical, depleted: true }],
-  ))("preserves live-resource admission for replacement embodiments (canonical=$canonical, depleted=$depleted)", async ({ canonical, depleted }) => {
+    /** Corrected replay distinguishes a live replacement, a later depletion, and a never-live serial. */
+    (canonical) => [
+      { canonical, depleted: false, neverLive: false },
+      { canonical, depleted: true, neverLive: false },
+      { canonical, depleted: false, neverLive: true },
+    ],
+  ))("preserves replayed resource lifetimes for replacement embodiments (canonical=$canonical, depleted=$depleted, neverLive=$neverLive)", async ({ canonical, depleted, neverLive }) => {
+    /** Keep exact native observations available in both public storage modes. */
     const backing = createInMemoryInventoryDurableStorage();
+    /** Forwarding selects canonical publication without changing public commands. */
     const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+    /** All assertions use the supported placement correction facade. */
     const inventory = createTestInventory(storage);
     await inventory.stock.receiveMany({
       operationId: "original-carrier-receipt", occurredAtEpochMs: time0,
       lines: [
         { to: loosePosition("store", { serialId: "ORIGINAL" }), amount: stockAmount("1", "piece") },
-        { to: loosePosition("replacement-store", { serialId: "REPLACEMENT" }), amount: stockAmount("1", "piece") },
+        ...(neverLive ? [] : [
+          { to: loosePosition("replacement-store", { serialId: "REPLACEMENT" }), amount: stockAmount("1", "piece") },
+        ]),
       ],
     });
+    /** The immutable original definition owns this node across later corrections. */
     const defined = await inventory.placement.define({
       operationId: "original-carrier-definition", occurredAtEpochMs: time0 + 1, nodeId: "CARRIER",
       placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "ORIGINAL" } },
@@ -131,15 +141,17 @@ describe("indexed embodied resource lifecycle", () => {
         from: loosePosition("replacement-store", { serialId: "REPLACEMENT" }), amount: stockAmount("1", "piece"),
       });
     }
+    /** Rejection must preserve the captured revision and complete published node/stock. */
     const before = backing.readSegmentedStockHead();
     const beforeNode = await inventory.read.placementNode("CARRIER");
     const beforeRows = await inventory.read.positions({ itemId: "item-a" });
+    /** The same replacement is legal only if its resource existed at the original definition cut. */
     const correction = {
       operationId: "replace-carrier-serial", occurredAtEpochMs: time2, nodeId: "CARRIER",
       placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "REPLACEMENT" } },
       reason: "The physical carrier serial was recorded incorrectly.",
     };
-    if (depleted) {
+    if (neverLive) {
       await expect(inventory.placement.correct(correction)).rejects.toThrow("cannot be embodied without one live serialized resource");
       expect(backing.readSegmentedStockHead()).toEqual(before);
       expect(await backing.readOperation(correction.operationId)).toBeUndefined();
@@ -150,22 +162,28 @@ describe("indexed embodied resource lifecycle", () => {
       return;
     }
 
-    // A replacement already live at the original definition and current cuts can take over its node.
+    /** Corrected history attaches the replacement while live, then honors any retained depletion. */
     const replaced = await inventory.placement.correct(correction);
     expect(replaced.replayed).toBe(false);
-    expect(await inventory.read.placementNode("CARRIER")).toMatchObject({
+    expect(replaced.event.stockEffects).toEqual([]);
+    expect(await inventory.read.positions({ itemId: "item-a" })).toEqual(beforeRows);
+    expect(await inventory.read.placementNode("CARRIER")).toEqual({
       rootEventId: defined.event.eventId, assertedByEventId: replaced.event.eventId,
-      definition: { embodiedBy: { itemId: "item-a", serialId: "REPLACEMENT" } },
+      definition: { nodeId: "CARRIER", acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "REPLACEMENT" } },
+      ...(depleted ? { retiredByEventId: replaced.event.eventId } : {}),
     });
-    expect((await inventory.read.placementNode("CARRIER"))?.retiredByEventId).toBeUndefined();
-    expect(await inventory.read.placementAncestry("CARRIER")).toEqual(["CARRIER", "replacement-store"]);
+    expect(await inventory.read.placementAncestry("CARRIER"))
+      .toEqual(depleted ? ["CARRIER"] : ["CARRIER", "replacement-store"]);
     expect(await backing.readSegmentedEmbodimentNodeId({ itemId: "item-a", serialId: "ORIGINAL" })).toBeUndefined();
     expect(await backing.readSegmentedEmbodimentNodeId({ itemId: "item-a", serialId: "REPLACEMENT" })).toBe("CARRIER");
+    expect((await backing.readOperation(correction.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
+    /** An exact retry returns the frozen receipt without another revision or journal record. */
     const accepted = backing.readSegmentedStockHead();
     expect(await inventory.placement.correct(correction)).toEqual({ ...replaced, replayed: true });
     expect(backing.readSegmentedStockHead()).toEqual(accepted);
+    if (depleted) return;
 
-    // Depleting that same established serial still retires its empty node and retains its historical binding.
+    /** Ordinary depletion of the same established serial still retires its empty node. */
     const retired = await inventory.stock.issue({
       operationId: "retire-replacement-carrier", occurredAtEpochMs: time3,
       from: loosePosition("replacement-store", { serialId: "REPLACEMENT" }), amount: stockAmount("1", "piece"),
@@ -440,10 +458,21 @@ describe("indexed embodied resource lifecycle", () => {
         key: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "store", serialId },
         measurements: { primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") }, independent: [] },
       })));
+    /** Snapshot both native assertions and edges at the exact rejected child-occupancy cut. */
+    const beforeChildNodes = serialIds.map((serialId) => storage.readSegmentedPlacementNode(serialId + "-NODE"));
+    const beforeChildParents = await Promise.all(serialIds.map(
+      /** Read each selected carrier's direct native edge without world reconstruction. */
+      (serialId) => storage.readPlacementSegment().parentNodeId(serialId + "-NODE"),
+    ));
     const childTrap = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Occupied count requested the whole world."));
     try {
       await expect(inventory.counts.reconcile(completion)).rejects.toThrow("must be empty");
       expect(await inventory.read.positions(carrierSelector)).toEqual(beforeChildRows);
+      expect(serialIds.map((serialId) => storage.readSegmentedPlacementNode(serialId + "-NODE"))).toEqual(beforeChildNodes);
+      expect(await Promise.all(serialIds.map(
+        /** Observe every final native edge before materialization could repair a discrepancy. */
+        (serialId) => storage.readPlacementSegment().parentNodeId(serialId + "-NODE"),
+      ))).toEqual(beforeChildParents);
       expect(childTrap).not.toHaveBeenCalled();
     } finally {
       childTrap.mockRestore();
@@ -463,10 +492,21 @@ describe("indexed embodied resource lifecycle", () => {
     /** Removing a child and issuing a different payload item leave both carrier rows unchanged. */
     const beforeSignedRows = await inventory.read.positions(carrierSelector);
     expect(beforeSignedRows).toEqual(beforeChildRows);
+    /** Capture the independent signed-stock rejection at its own current native cut. */
+    const beforeSignedNodes = serialIds.map((serialId) => storage.readSegmentedPlacementNode(serialId + "-NODE"));
+    const beforeSignedParents = await Promise.all(serialIds.map(
+      /** Both carriers remain directly placed at their original storage node. */
+      (serialId) => storage.readPlacementSegment().parentNodeId(serialId + "-NODE"),
+    ));
     const signedTrap = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Signed-content count requested the whole world."));
     try {
       await expect(inventory.counts.reconcile(completion)).rejects.toThrow("must be empty");
       expect(await inventory.read.positions(carrierSelector)).toEqual(beforeSignedRows);
+      expect(serialIds.map((serialId) => storage.readSegmentedPlacementNode(serialId + "-NODE"))).toEqual(beforeSignedNodes);
+      expect(await Promise.all(serialIds.map(
+        /** A failed count must leave both native carrier edges intact. */
+        (serialId) => storage.readPlacementSegment().parentNodeId(serialId + "-NODE"),
+      ))).toEqual(beforeSignedParents);
       expect(signedTrap).not.toHaveBeenCalled();
     } finally {
       signedTrap.mockRestore();

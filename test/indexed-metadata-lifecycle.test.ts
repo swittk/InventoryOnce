@@ -2,7 +2,7 @@ import { inventoryOutgoingGenealogyEventKey } from "../src/event-query.js";
 import { inventoryTraceabilityRelationIdentity } from "../src/traceability.js";
 import { describe, expect, it, vi } from "vitest";
 import {
-  createInventoryOnce, defineScalarInventoryItem, InventoryEventKind,
+  createInventoryOnce, defineScalarInventoryItem, InventoryDeficitPolicy, InventoryEventKind,
   InventoryTraceabilityNodeKind, InventoryTraceabilityRelationAction,
   InventoryTraceabilityRelationKind, publishInventoryCatalogIfChanged, stockAmount,
 } from "../src/index.js";
@@ -10,6 +10,9 @@ import {
   createInMemoryInventoryDurableStorage, InventoryDurableOperationState, InventoryStorageWriteStage,
   repairInventoryDurableOperations, type InventoryDurableStorage,
 } from "../src/storage-api.js";
+import { createInventoryCorrectionEvent } from "../src/corrections.js";
+import { commitInventoryOperation } from "../src/coordinator.js";
+import { inventoryEventIntentFingerprint } from "../src/events.js";
 import { canonicalForwardingStorage, clockAt, createTabletCatalog, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 /** Publish the same metadata lifecycle through a real native or canonical adapter. */
@@ -70,6 +73,65 @@ async function publishMetadataLifecycle(storage: InventoryDurableStorage) {
 }
 
 describe("indexed metadata lifecycle", () => {
+
+  it("routes journal-owned lot omission through canonical metadata publication before native reads", async () => {
+    /** The native journal may be ahead of its materialized world after standalone metadata. */
+    const native = createInMemoryInventoryDurableStorage();
+    /** Build the same real prefix through the canonical adapter for correction planning. */
+    const canonical = createInMemoryInventoryDurableStorage();
+    /** Both adapters use identical immutable item definitions and durable record time. */
+    const catalog = createTabletCatalog();
+    const clock = clockAt();
+    const nativeInventory = createTestInventory(native, catalog, clock);
+    const canonicalInventory = createTestInventory(canonicalForwardingStorage(canonical), catalog, clock);
+    /** This zero-stock definition remains in the native metadata overlay before omission. */
+    const definition = {
+      operationId: "journal-owned-lot", occurredAtEpochMs: time1,
+      itemId: "item-a", lotId: "OMITTED", lot: { expiresAtEpochMs: time3 },
+    };
+    const original = await nativeInventory.lots.define(definition);
+    expect(await canonicalInventory.lots.define(definition)).toEqual(original);
+    /** The canonical planner derives a valid omission from the same retained event prefix. */
+    const before = await canonical.readWorld();
+    const omission = createInventoryCorrectionEvent({
+      catalog, projection: before.projection, operationId: "omit-journal-owned-lot",
+      occurredAtEpochMs: time2, correctsEventId: original.event.eventId,
+      reason: "This standalone lot declaration did not occur.",
+    });
+    /** Use the complete immutable event as the low-level operation's exact intent. */
+    const intentFingerprint = inventoryEventIntentFingerprint(omission);
+    const head = native.readSegmentedStockHead();
+    const retainedLot = native.readSegmentedLotDefinition({ itemId: "item-a", lotId: "OMITTED" });
+    expect(retainedLot?.rootEventId).toBe(original.event.eventId);
+    /** Eligibility must consult the retained journal without materializing native state first. */
+    const world = vi.spyOn(native, "readWorld").mockRejectedValue(new Error("Native correction eligibility read the world."));
+    try {
+      expect(await native.commitSegmentedStockEvent({
+        catalogRoot: head.catalogRoot, operationId: omission.operationId, intentFingerprint,
+        recordedAtEpochMs: time3, expectedWorldRevision: head.worldRevision,
+        expectedRecordSequence: head.recordSequence, deficitPolicy: InventoryDeficitPolicy.Record,
+        event: omission,
+      })).toBeUndefined();
+      expect(native.readSegmentedStockHead()).toEqual(head);
+      expect(native.readSegmentedLotDefinition({ itemId: "item-a", lotId: "OMITTED" })).toEqual(retainedLot);
+      expect(await native.readOperation(omission.operationId)).toBeUndefined();
+      expect(world).not.toHaveBeenCalled();
+    } finally {
+      world.mockRestore();
+    }
+    /** The existing canonical owner removes the master before returning successful publication. */
+    const result = await commitInventoryOperation({
+      catalog, storage: native, operationId: omission.operationId, intentFingerprint, clock,
+      deficitPolicy: InventoryDeficitPolicy.Record,
+      /** Reuse the valid frozen correction without revising its assertion. */
+      plan: () => ({ event: omission }),
+    });
+    expect(result.event).toMatchObject(omission);
+    expect(result.receipt.worldRevision).toBe(head.worldRevision + 1);
+    expect(native.readSegmentedLotDefinition({ itemId: "item-a", lotId: "OMITTED" })).toBeUndefined();
+    expect(native.listSegmentedLots("item-a")).toEqual([]);
+    expect((await native.readOperation(omission.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
+  });
 
   it.each(["lot", "placement"] as const)("corrects published %s metadata through a storage-only facade", async (kind) => {
     const storage = createInMemoryInventoryDurableStorage();
