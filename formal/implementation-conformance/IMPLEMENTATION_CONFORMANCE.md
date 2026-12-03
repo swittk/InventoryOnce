@@ -4,7 +4,7 @@ This file is generated from the exact TypeScript surface plus the checked API, f
 
 Use the repository `.nvmrc` when one exists; otherwise run the assurance command with a Node version permitted by `package.json#engines`. Edit only checked source/manifests, run `pnpm assurance:generate` when generated evidence must change, then run `pnpm assurance --write-report`.
 
-Surface SHA-256: `e473d3023dfaa69b2802c3b3f28a13b40d132dbc90f85585dd1bbc8f5747dc97`
+Surface SHA-256: `035619a5c6e2536cfc651bd543a18bfb356577d53b25d91587ad0aed52926a81`
 
 ## Mechanically covered surface
 
@@ -15,7 +15,7 @@ Surface SHA-256: `e473d3023dfaa69b2802c3b3f28a13b40d132dbc90f85585dd1bbc8f5747dc
 - Root callable exports: 114
 - Storage callable exports: 75
 - Migration callable exports: 15
-- Kernel callable exports: 218
+- Kernel callable exports: 221
 - Reachable public data types: 578
 - Classified public fields: 3300
 - Input-reachable fields: 2639
@@ -26,9 +26,9 @@ Surface SHA-256: `e473d3023dfaa69b2802c3b3f28a13b40d132dbc90f85585dd1bbc8f5747dc
 - Optional fields: 1263
 - Explicit undefined-union fields: 11
 - Explicit nullable fields: 9
-- Public call/construct overload signatures: 729
+- Public call/construct overload signatures: 732
 - Directly executed public APIs: 368
-- Public APIs exercised through tested internal call chains: 357
+- Public APIs exercised through tested internal call chains: 360
 - Explicit-gap public APIs: 4
 - Unreferenced public APIs: 0
 - Explicit recursive type edges: 6
@@ -57,7 +57,7 @@ Any added/removed method, callable export, class method, type field, field type,
 | fungibility-movement | 3 | FungibilityPool, ReservationScope, ReservationSafety, UseByReservation, InventoryOperation, PublishedHeadCAS | covered | GAP-FUNGIBILITY-EXACT-SEARCH-BOUND |
 | fungibility-read | 12 | FungibilityPool, UseByReservation | covered | GAP-FUNGIBILITY-EXACT-SEARCH-BOUND |
 | historical-repair | 6 | HistoricalRepair, CorrectionHistory, RecordedDeficit, InventoryOperation, PublishedHeadCAS | covered | — |
-| identity-normalization | 22 | ResourceDimensions, PlacementGraph, TraceabilityGraph, SnapshotSupersededWorkflow | covered | — |
+| identity-normalization | 23 | ResourceDimensions, PlacementGraph, TraceabilityGraph, SnapshotSupersededWorkflow | covered | — |
 | lot-command | 4 | UseByReservation, CorrectionHistory, InventoryOperation | covered | — |
 | migration-definition | 8 | CatalogPublication, PlacementGraph, TraceabilityGraph, ReclassificationConservation, SnapshotSupersededWorkflow, CompositionRevision | covered | GAP-LEGACY-SOURCE-INTERPRETATION, GAP-EXTERNAL-MIGRATION-CALLBACKS |
 | migration-publication | 3 | CatalogPublication, InventoryOperation, PublishedHeadCAS, RepairLiveness, PlacementGraph, TraceabilityGraph, SnapshotSupersededWorkflow | covered | GAP-LEGACY-SOURCE-INTERPRETATION, GAP-DB-IMPLEMENTATION-UNBOUNDED |
@@ -69,7 +69,7 @@ Any added/removed method, callable export, class method, type field, field type,
 | read-history | 24 | HistoricalRepair, CorrectionHistory, PublishedHeadCAS | covered | — |
 | read-snapshot | 24 | PublishedHeadCAS, PlacementGraph | covered | GAP-DB-IMPLEMENTATION-UNBOUNDED |
 | reservation | 21 | ReservationSafety, ReservationScope, UseByReservation, InventoryOperation | covered | — |
-| revision-transition | 3 | RevisionTransition, CatalogPublication, InventoryOperation, PublishedHeadCAS, ReservationScope | covered | — |
+| revision-transition | 5 | RevisionTransition, CatalogPublication, InventoryOperation, PublishedHeadCAS, ReservationScope | covered | — |
 | scrap | 5 | RecordedDeficit, InventoryOperation, PackagingIdentity, DualMeasure, ReservationScope, UseByReservation | covered | — |
 | stock-issue | 4 | InventoryOperation, PackagingIdentity, DualMeasure, ReservationSafety, UseByReservation | covered | — |
 | stock-policy-issue | 2 | InventoryOperation, ReservationScope, ReservationSafety, UseByReservation, PackagingIdentity, RecordedDeficit, FungibilityPool | covered | — |

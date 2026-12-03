@@ -924,7 +924,9 @@
         "memory"
       ],
       "apiEntries": [
+        "entrypoint.kernel.createInventoryRevisionTransitionDraft",
         "entrypoint.kernel.createInventoryRevisionTransitionEvent",
+        "entrypoint.kernel.inventoryRevisionTransitionDraftIntentFingerprint",
         "facade.stock.planRevisionTransition",
         "facade.stock.transitionRevision"
       ],
@@ -1511,6 +1513,7 @@
         "entrypoint.kernel.inventoryMetadataValueFingerprint",
         "entrypoint.kernel.inventoryPackagingRevisionDigest",
         "entrypoint.kernel.inventoryPlacementNodeIdentity",
+        "entrypoint.kernel.inventoryPostingKeysIntersect",
         "entrypoint.kernel.inventorySerialIdentity",
         "entrypoint.kernel.inventoryStockPositionIdentity",
         "entrypoint.kernel.inventoryStockPositionMatchesNormalizedSelector",
