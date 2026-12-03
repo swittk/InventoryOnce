@@ -10,6 +10,7 @@ import type { InventoryProjectedPlacementNodeDefinition } from "./projection.js"
 import {
   assertInventoryExplicitPlacementChanges,
   assertInventoryPlacementDefinitionsAcceptContents,
+  inventoryHistoricalReplacementRetirementSerials,
   planInventoryPlacementNodeDefinitions,
   reconcileInventoryPlacementEmbodiments,
   restoreAuthorizedInventoryPlacementEmbodiments,
@@ -135,6 +136,9 @@ export async function planInventorySegmentedEmbodiment({
       await includeSerial({ itemId: effect.position.itemId, serialId: effect.position.serialId });
     }
   }
+  /** Authored negative replacements retain exact metadata dependencies even with no current stock delta. */
+  const replacementRetirementSerials = inventoryHistoricalReplacementRetirementSerials(event);
+  for (const serial of replacementRetirementSerials.values()) await includeSerial(serial);
   for (const change of event.placementChanges ?? []) {
     includeNode(change.nodeId);
     includeNode(change.toParentNodeId);
@@ -168,8 +172,12 @@ export async function planInventorySegmentedEmbodiment({
   /** Changed bindings use explicit undefined to distinguish release from no change. */
   const nextBindings = new Map<string, string | undefined>();
   for (const change of definitionPlan.bindingChanges) nextBindings.set(change.serialIdentity, change.nodeId);
-  /** Only declarations and serial stock changed by this event can alter a node lifetime. */
+  /** Declarations, serial stock and exact historical retirement replacements can alter a node lifetime. */
   const touchedEmbodiedNodeIds = new Set(definitionPlan.touchedEmbodiedNodeIds);
+  for (const identity of replacementRetirementSerials.keys()) {
+    const nodeId = nextBindings.has(identity) ? nextBindings.get(identity) : previousBindings.get(identity);
+    if (nodeId !== undefined) touchedEmbodiedNodeIds.add(nodeId);
+  }
   for (const effect of event.stockEffects) {
     if (effect.position.serialId === undefined) continue;
     const identity = inventorySerialIdentity(effect.position.itemId, effect.position.serialId);
@@ -210,7 +218,7 @@ export async function planInventorySegmentedEmbodiment({
     node,
     /** Read the selected final serial owner after the existing stock reducer. */
     positivePositionId: (identity) => positivePositionIds.get(identity),
-    touchedEmbodiedNodeIds, event,
+    touchedEmbodiedNodeIds, replacementRetirementSerials, event,
     /** Exact retirement envelopes authenticate same-root corrections and historical omission. */
     retainedEvent: (eventId) => retainedEvents.get(eventId),
   })) nextNodes.set(restored.nodeId, restored.projectedNode);

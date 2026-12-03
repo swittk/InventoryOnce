@@ -4,6 +4,7 @@ import { InventoryReservationStatus, type InventoryReservation, type InventoryRe
 import type { InventoryProjectedPlacementNodeDefinition } from "./projection.js";
 import { applyInventoryTransferLifecycleEvent, type InventoryTransfer } from "./transfers.js";
 import { planInventorySegmentedEmbodiment, type InventorySegmentedEmbodimentPlan, type InventorySegmentedEmbodiedSerial } from "./segmented-embodiment.js";
+import { inventoryHistoricalReplacementRetirementSerials } from "./scoped-embodiment.js";
 import { inventoryReservationRevisionDependencyKeys, inventoryCountRevisionDependencyKeys, inventoryTransferRevisionDependencyKeys, type InventoryRevisionDependencies, type InventorySegmentedMetadataStorageCapability } from "./segmented-metadata.js";
 import { prepareInventoryCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
 import { inventoryCatalogBootstrapIsAvailable, inventoryCatalogKeysForEvent, inventoryStorageSupportsKeyedCatalog } from "./scoped-catalog-context.js";
@@ -3988,6 +3989,8 @@ function inventoryStockEventNeedsStagedPublication(event: InventoryEventDraft): 
   return event.kind === InventoryEventKind.Transformation || event.kind === InventoryEventKind.Pack ||
     event.kind === InventoryEventKind.Unpack || event.kind === InventoryEventKind.RevisionTransition ||
     event.transferLifecycle !== undefined ||
+    // A zero-net historical replacement still publishes the selected serial retirement owner.
+    inventoryHistoricalReplacementRetirementSerials(event).size > 0 ||
     (event.placementNodeDefinitions?.length ?? 0) > 0 || (event.placementChanges?.length ?? 0) > 0 ||
     event.stockEffects.some(
       /** Serial movement can change retained embodiment lifetime and derived topology. */

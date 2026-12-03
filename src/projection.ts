@@ -1,6 +1,7 @@
 import {
   assertInventoryExplicitPlacementChanges,
   assertInventoryPlacementDefinitionsAcceptContents,
+  inventoryHistoricalReplacementRetirementSerials,
   planInventoryPlacementNodeDefinitions,
   reconcileInventoryPlacementEmbodiments,
   restoreAuthorizedInventoryPlacementEmbodiments,
@@ -512,10 +513,24 @@ function applyInventoryCommittedEventInternal(
         inventorySerialIdentity(effect.position.itemId, effect.position.serialId)
       ) !== undefined
   );
+  /** Net-zero historical replacements still name exact serialized retirement owners. */
+  const replacementRetirementSerials = inventoryHistoricalReplacementRetirementSerials(
+    normalizedEvent,
+    countScope === undefined ? undefined :
+      /** Embedded assertions use the same selected stock and carrier dependencies as this private count cut. */
+      (position) => countScope.includesPosition(position, normalizedEvent.recordSequence),
+  );
+  /** Select only actual retained bindings before deciding whether metadata needs a private copy. */
+  const replacementRetirementNodeIds = new Set<string>();
+  for (const identity of replacementRetirementSerials.keys()) {
+    const nodeId = inventorySparseRecordValue(state.placementNodeIdByEmbodiedSerialIdentity, identity);
+    if (nodeId !== undefined) replacementRetirementNodeIds.add(nodeId);
+  }
   /** Whether node metadata, embodiment lifetime, or root ownership needs a private copy. */
   const placementNodeProjectionChanges =
     correctionProjectionChanges ||
     embodiedSerialStockChanges ||
+    replacementRetirementNodeIds.size > 0 ||
     placementNodeDefinitions.length > 0;
   /** Whether lot metadata/root ownership needs a private copy for this event. */
   const lotProjectionChanges = countScope?.topologyOnly !== true && (
@@ -616,7 +631,7 @@ function applyInventoryCommittedEventInternal(
             string
           >);
   /** Embodied nodes whose serial or definition may need topology/lifetime reconciliation. */
-  const touchedEmbodiedNodeIds = new Set<string>();
+  const touchedEmbodiedNodeIds = new Set(replacementRetirementNodeIds);
   /** Retained root ownership survives when one correction temporarily omits node metadata. */
   const placementNodeRootEventIdByNodeId: Record<string, string> =
     mutateProjection
@@ -1019,11 +1034,15 @@ function applyInventoryCommittedEventInternal(
     /** Stock and serial uniqueness have already reached their event-final state. */
     positivePositionId: (serialIdentity: string) => inventorySparseRecordValue(positivePositionIdBySerialIdentity, serialIdentity),
     touchedEmbodiedNodeIds,
+    replacementRetirementSerials,
     event: normalizedEvent,
     /** Exact retirement envelopes establish correction-chain and historical omission authority. */
     retainedEvent: (eventId: string) => inventorySparseRecordValue(state.events, eventId),
   });
-  for (const change of restoredNodes) setInventorySparseRecordValue(placementNodes, change.nodeId, change.projectedNode);
+  for (const change of restoredNodes) {
+    rememberPreviousPlacementNode(change.nodeId);
+    setInventorySparseRecordValue(placementNodes, change.nodeId, change.projectedNode);
+  }
   // Restored parents are active here; carriers depleted by this event have not
   // retired yet, so their selected child debits still use the original admission.
   for (const effect of stockEvent.stockEffects) {

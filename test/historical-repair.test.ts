@@ -3080,6 +3080,107 @@ describe("late historical repair", () => {
     })).toEqual(restoredWorld.projection);
   });
 
+  it.each([false, true])("restores an embodied serial after a zero-net historical scrap replacement (canonical=%s)",
+    /** Omitting an active replacement must follow the effective historical retirement without changing metadata masters. */
+    async (canonical) => {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+      await inventory.stock.receive({
+        /** Fund the ordinary serialized-container workflow before any historical changes. */
+        operationId: "replacement-cab-receive", occurredAtEpochMs: time0,
+        to: loosePosition("store"), amount: stockAmount("1", "piece"),
+      });
+      await inventory.stock.individualize({
+        /** Public individualization establishes both the real serial and immutable container metadata. */
+        operationId: "replacement-cab-individualize", occurredAtEpochMs: time1,
+        from: loosePosition("store"), amount: stockAmount("1", "piece"),
+        serialId: "REPLACEMENT-CAB", asPlacementNode: { category: "cabinet" },
+      });
+      const selector = { itemId: "item-a", serialIds: ["REPLACEMENT-CAB"] };
+      const originalRows = await inventory.read.positions(selector);
+      const originalNode = await inventory.read.placementNode("REPLACEMENT-CAB");
+      const originalAncestry = await inventory.read.placementAncestry("REPLACEMENT-CAB");
+      const first = await inventory.stock.recordHistorical({
+        /** The first retained assertion establishes a genuine retirement at its historical cut. */
+        operationId: "replacement-cab-first", occurredAtEpochMs: time3,
+        reason: "The cabinet was believed to have been scrapped.",
+        assertions: [{
+          /** This exact source assertion can later be replaced through supported omission. */
+          assertionId: "replacement-cab-scrap-a",
+          assert: (plans) => plans.scrap({
+            occurredAtEpochMs: time2, from: loosePosition("store", { serialId: "REPLACEMENT-CAB" }),
+            amount: stockAmount("1", "piece"), reason: "First recorded retirement time.",
+          }),
+        }],
+      });
+      expect((await inventory.read.placementNode("REPLACEMENT-CAB"))?.retiredByEventId).toBe(first.event.eventId);
+      /** Retain the published pre-replacement world to check the metadata owner's copy-on-write boundary. */
+      const beforeReplacement = await backing.readWorld();
+      const replacement = await inventory.stock.recordHistorical({
+        /** Replace the original historical fact without changing today's absent serial stock. */
+        operationId: "replacement-cab-second", occurredAtEpochMs: time3,
+        reason: "Correct the historical retirement time.",
+        omittedAssertionIds: ["replacement-cab-scrap-a"],
+        assertions: [{
+          /** The active replacement has its own identity and genuine later historical cut. */
+          assertionId: "replacement-cab-scrap-b",
+          assert: (plans) => plans.scrap({
+            occurredAtEpochMs: time2 + 1, from: loosePosition("store", { serialId: "REPLACEMENT-CAB" }),
+            amount: stockAmount("1", "piece"), reason: "Corrected retirement time.",
+          }),
+        }],
+      });
+      /** Observe native metadata before a later world read could replay and conceal a stale publication. */
+      expect(backing.readSegmentedPlacementNode("REPLACEMENT-CAB")).toEqual({
+        /** Only the effective retiring envelope changes; the original metadata assertion is retained. */
+        ...originalNode, retiredByEventId: replacement.event.eventId,
+      });
+      expect(beforeReplacement.projection.placementNodes["REPLACEMENT-CAB"]?.retiredByEventId).toBe(first.event.eventId);
+      expect(replacement.event.stockEffects).toEqual([]);
+      expect(await inventory.read.positions(selector)).toEqual([]);
+      expect((await inventory.read.placementNode("REPLACEMENT-CAB"))?.definition).toEqual(originalNode?.definition);
+      const beforeRestore = backing.readSegmentedStockHead();
+      await expect(inventory.stock.receive({
+        /** A fresh ordinary receipt remains unable to revive this retired container. */
+        operationId: "replacement-cab-invalid-revival", occurredAtEpochMs: time3,
+        to: loosePosition("store", { serialId: "REPLACEMENT-CAB" }), amount: stockAmount("1", "piece"),
+      })).rejects.toThrow("cannot become current stock again");
+      expect(backing.readSegmentedStockHead()).toEqual(beforeRestore);
+      expect(await backing.readOperation("replacement-cab-invalid-revival")).toBeUndefined();
+      const restore: InventoryOnceHistoricalRepairInput = {
+        /** Omit only the currently active replacement, preserving the original immutable metadata. */
+        operationId: "replacement-cab-restore", occurredAtEpochMs: time3,
+        reason: "Inspection confirmed that the cabinet was not scrapped.",
+        assertions: [], omittedAssertionIds: ["replacement-cab-scrap-b"],
+      };
+      const planned = await inventory.stock.planHistorical(restore);
+      if (!planned.valid) throw new Error(planned.conflict.message);
+      expect(planned.event.placementNodeDefinitions).toEqual([]);
+      expect(backing.readSegmentedStockHead()).toEqual(beforeRestore);
+      const restored = await inventory.stock.recordHistorical(restore);
+      expect(await inventory.read.positions(selector)).toEqual(originalRows);
+      expect(await inventory.read.placementNode("REPLACEMENT-CAB")).toEqual({
+        /** Effective omission revives the same root and definition; only the current assertion changes. */
+        ...originalNode, assertedByEventId: restored.event.eventId,
+      });
+      expect(await inventory.read.placementAncestry("REPLACEMENT-CAB")).toEqual(originalAncestry);
+      const completed = backing.readSegmentedStockHead();
+      expect(completed).toEqual({
+        ...beforeRestore, worldRevision: beforeRestore.worldRevision + 1, recordSequence: beforeRestore.recordSequence + 1,
+      });
+      expect(await backing.readOperation(restore.operationId)).toMatchObject({
+        /** Successful restoration retains one completed operation for exact retries. */
+        state: InventoryDurableOperationState.Completed, event: restored.event,
+      });
+      expect(await inventory.stock.recordHistorical(restore)).toEqual({ ...restored, replayed: true });
+      expect(backing.readSegmentedStockHead()).toEqual(completed);
+      const world = await inventory.read.world();
+      expect(projectInventoryEvents({
+        /** Independent full replay must retain the same effective lifetime and immutable metadata. */
+        catalog: createTabletCatalog(), events: Object.values(world.projection.events), deficitPolicy: InventoryDeficitPolicy.Reject,
+      })).toEqual(world.projection);
+    });
+
   it("fails closed when v1 historical repair would introduce metadata masters", async () => {
     const inventory = createTestInventory();
     const plan = await inventory.stock.planHistorical({

@@ -1,9 +1,11 @@
 import { inventoryMetadataFingerprint } from "./canonical.js";
-import type { InventoryCommittedEvent } from "./events.js";
+import type { InventoryCommittedEvent, InventoryEventDraft } from "./events.js";
 import {
   inventorySerialIdentity,
   type InventoryPlacementNodeDefinition,
+  type InventoryPlacementNodeEmbodiment,
   type InventoryStockPosition,
+  type InventoryStockPositionKey,
 } from "./model.js";
 import type { InventoryPlacementChange } from "./placement.js";
 import type { InventoryProjectedPlacementNodeDefinition } from "./projection.js";
@@ -206,14 +208,36 @@ export function planInventoryPlacementNodeDefinitions(
   return { nodeChanges, rootChanges, bindingChanges, touchedEmbodiedNodeIds: [...touchedEmbodiedNodeIds] };
 }
 
-/** Selected event-final facts needed to authorize revival before placement admission. */
+/** Select exact serialized negative assertions that can replace an explicitly omitted retirement. */
+export function inventoryHistoricalReplacementRetirementSerials(
+  event: InventoryEventDraft,
+  /** Reuse an existing private count cut's physical selection when provided. */
+  includesPosition?: (position: InventoryStockPositionKey) => boolean,
+): ReadonlyMap<string, InventoryPlacementNodeEmbodiment> {
+  /** Only authored replacement serials are retained; unrelated history and metadata are never scanned. */
+  const serials = new Map<string, InventoryPlacementNodeEmbodiment>();
+  if ((event.historicalRepair?.omittedAssertionIds?.length ?? 0) === 0) return serials;
+  for (const assertion of event.historicalRepair?.assertions ?? []) {
+    for (const effect of assertion.event.stockEffects) {
+      const { itemId, serialId } = effect.position;
+      if (serialId === undefined || effect.measurementsDelta.primary.quantity.amountMinor >= 0 ||
+          includesPosition?.(effect.position) === false) continue;
+      serials.set(inventorySerialIdentity(itemId, serialId), { itemId, serialId });
+    }
+  }
+  return serials;
+}
+
+/** Selected event-final facts needed to authorize retirement replacement or revival before placement admission. */
 export interface RestoreAuthorizedInventoryPlacementEmbodimentsInput {
   /** Current next assertion after this event's declared metadata changes. */
   readonly node: (nodeId: string) => InventoryProjectedPlacementNodeDefinition | undefined;
   /** Exact event-final positive stock identity for one item-qualified serial. */
   readonly positivePositionId: (serialIdentity: string) => string | undefined;
-  /** Only definitions and embodied serials changed by this event. */
+  /** Only definitions, stock effects and exact historical replacement serials changed by this event. */
   readonly touchedEmbodiedNodeIds: ReadonlySet<string>;
+  /** Negative serialized assertions replacing omitted history, selected once by the shared owner. */
+  readonly replacementRetirementSerials: ReadonlyMap<string, InventoryPlacementNodeEmbodiment>;
   /** Full event carrying exact correction or historical omission authority. */
   readonly event: InventoryCommittedEvent;
   /** Read one exact retirement envelope to establish correction-chain or historical omission authority. */
@@ -267,28 +291,35 @@ function inventoryCorrectionOwnsPlacementRetirement(
   );
 }
 
-/** Activate authorized live embodiments before stock or child-placement checks use their parents. */
+/** Advance exact historical retirement ownership or activate authorized live embodiments before placement admission. */
 export function restoreAuthorizedInventoryPlacementEmbodiments(
   input: RestoreAuthorizedInventoryPlacementEmbodimentsInput,
 ): readonly InventoryPlacementNodeUpdate[] {
-  /** Only restored nodes need metadata publication before placement admission. */
+  /** Only a changed retirement owner or a restored node needs metadata publication. */
   const nodeChanges: InventoryPlacementNodeUpdate[] = [];
   for (const nodeId of input.touchedEmbodiedNodeIds) {
     const projected = input.node(nodeId);
     const embodiment = projected?.definition.embodiedBy;
     if (projected === undefined || projected.retiredByEventId === undefined || embodiment === undefined) continue;
     const serialIdentity = inventorySerialIdentity(embodiment.itemId, embodiment.serialId);
-    if (input.positivePositionId(serialIdentity) === undefined) continue;
+    /** The same exact omission proof owns both retirement replacement and later restoration. */
+    const omitsRetirement = historicalRepairOmitsEmbodiedRetirement({
+      omittedAssertionIds: input.event.historicalRepair?.omittedAssertionIds,
+      retainedEvent: input.retainedEvent, retirementEventId: projected.retiredByEventId,
+      itemId: embodiment.itemId, serialId: embodiment.serialId,
+    });
+    if (input.positivePositionId(serialIdentity) === undefined) {
+      // A net-zero replacement still changes which retained assertion must be omitted to restore this serial.
+      if (omitsRetirement && input.replacementRetirementSerials.has(serialIdentity)) {
+        nodeChanges.push({ nodeId, projectedNode: { ...projected, retiredByEventId: input.event.eventId } });
+      }
+      continue;
+    }
     /** The shared authority also covers earlier same-root retirements across intervening corrections. */
     const correctsRetirement = inventoryCorrectionOwnsPlacementRetirement(
       input.event, projected.retiredByEventId, input.retainedEvent,
     );
-    if (!correctsRetirement &&
-        !historicalRepairOmitsEmbodiedRetirement({
-          omittedAssertionIds: input.event.historicalRepair?.omittedAssertionIds,
-          retainedEvent: input.retainedEvent, retirementEventId: projected.retiredByEventId,
-          itemId: embodiment.itemId, serialId: embodiment.serialId,
-        })) {
+    if (!correctsRetirement && !omitsRetirement) {
       throw new Error("Retired embodied serial " + serialIdentity + " cannot become current stock again without correcting its retirement event.");
     }
     const { retiredByEventId: _retiredByEventId, ...restoredProjection } = projected;
