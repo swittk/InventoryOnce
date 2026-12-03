@@ -575,7 +575,17 @@ describe("indexed ordinary reservation lifecycle", () => {
     const pool = storage.readSegmentedStockPool({ selector: { itemId: "item-a", placementNodeIds: ["a"] },
       itemRevisionId: "item-a-v2", reservationAtEpochMs: time1 + 2 });
     expect(pool.reservations.filter(({ allocations }) => allocations.length > 0)).toEqual(compact);
-    expect(pool.reservations.filter(({ allocations }) => allocations.length === 0)).toHaveLength(2);
+    /** Compact broad evidence must retain two different eligible claims, not duplicate one claim. */
+    const broadIds = pool.reservations.filter(
+      /** Separate active broad claims from the exact allocation evidence checked above. */
+      ({ allocations }) => allocations.length === 0,
+    ).map(
+      /** Compare durable claim identities independently of their equivalent pool shape. */
+      ({ reservationId }) => reservationId,
+    );
+    expect(broadIds).toHaveLength(2);
+    expect(new Set(broadIds).size).toBe(2);
+    for (const reservationId of broadIds) expect(["b", "c", "e"]).toContain(reservationId);
   });
 
   it.each([false, true])("keeps subtree policy binding inside its claim while following broad competitors (canonical=%s)", async (canonical) => {

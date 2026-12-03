@@ -87,6 +87,8 @@ interface InventoryWhereaboutsSharedItemMembership {
   readonly itemsByCohort: ReadonlyMap<string, ReadonlySet<string>>;
   /** Selected cohorts, including history-only impacts, that occur later in the lifecycle traversal. */
   remainingConsumers: number;
+  /** Actual Set members retained until the last selected cohort releases this entry. */
+  readonly itemMembershipCount: number;
 }
 
 /** Build lifecycles from current stock and complete retained history for each selected cohort, including correction roots. */
@@ -116,6 +118,10 @@ export function inventoryWhereaboutsLifecycles(
   const itemMembershipByEventId = lifecycleIds.length > 1
     ? new Map<string, InventoryWhereaboutsSharedItemMembership>()
     : undefined;
+  /** Temporary reuse retains at most one item membership per selected cohort identity. */
+  const membershipCacheBudget = lifecycleIds.length;
+  /** Count live retained Set members independently of the number of shared history events. */
+  let cachedItemMembershipCount = 0;
   /** Determine future consumers without retaining a counter for every disjoint event. */
   const remainingCohorts = itemMembershipByEventId === undefined ? undefined : new Set(lifecycleIds);
   /** Bound membership collection before allocation for both exact and multi-cohort reads. */
@@ -171,16 +177,30 @@ export function inventoryWhereaboutsLifecycles(
           for (const cohortId of inventoryEventWhereaboutsMembershipFromItems(event, itemMembership)) {
             if (remainingCohorts?.has(cohortId)) remainingConsumers += 1;
           }
-          if (remainingConsumers > 0) itemMembershipByEventId.set(eventId, {
-            /** Reuse the existing immutable result without copying its maps or sets. */
-            itemsByCohort: itemMembership,
-            /** Release the entry immediately after these remaining consumers have used it. */
-            remainingConsumers,
-          });
+          if (remainingConsumers > 0) {
+            /** Set sizes measure retention without walking the individual item identities again. */
+            let itemMembershipCount = 0;
+            for (const itemIds of itemMembership.values()) itemMembershipCount += itemIds.size;
+            // A map that does not fit still serves this cohort; a later cohort derives it locally again.
+            if (itemMembershipCount <= membershipCacheBudget - cachedItemMembershipCount) {
+              itemMembershipByEventId.set(eventId, {
+                /** Reuse the existing immutable result without copying its maps or sets. */
+                itemsByCohort: itemMembership,
+                /** Release the entry immediately after these remaining consumers have used it. */
+                remainingConsumers,
+                /** Return this exact retention capacity when the last consumer releases the entry. */
+                itemMembershipCount,
+              });
+              cachedItemMembershipCount += itemMembershipCount;
+            }
+          }
         }
       } else if (cachedMembership !== undefined) {
         cachedMembership.remainingConsumers -= 1;
-        if (cachedMembership.remainingConsumers === 0) itemMembershipByEventId?.delete(eventId);
+        if (cachedMembership.remainingConsumers === 0) {
+          itemMembershipByEventId?.delete(eventId);
+          cachedItemMembershipCount -= cachedMembership.itemMembershipCount;
+        }
       }
       for (const itemId of itemMembership.get(whereaboutsId) ?? []) {
         builder.itemIds.add(itemId);

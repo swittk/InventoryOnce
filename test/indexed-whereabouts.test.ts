@@ -280,6 +280,116 @@ describe("indexed item whereabouts reads", () => {
     }
   });
 
+  /** Repeated public corrections must not retain one duplicate item map per shared history event. */
+  it.each([false, true])("bounds retained item membership across shared correction histories (canonical=%s)", async (canonical) => {
+    /** The public fixture supplies two independent cohorts and their one shared Issue event. */
+    const { inventory, storage, resolvedA, resolvedB } = await whereaboutsFixture();
+    /** Retain the actual root identity from the completed public Issue operation. */
+    const root = (await storage.readOperation("resolve-wide"))?.event;
+    if (root === undefined) throw new Error("The shared public Issue event is missing.");
+    /** Each omission is an ordinary supported correction of the same retained physical assertion. */
+    const corrections = 32;
+    for (let index = 0; index < corrections; index += 1) await inventory.stock.correct({
+      /** Independent operation identities retain every correction in durable history. */
+      operationId: "shared-resolution-correction-" + index,
+      /** The correction is recorded after both original cohorts and their Issue. */
+      occurredAtEpochMs: time3,
+      /** Every correction retains the same real multi-cohort root. */
+      correctsEventId: root.eventId,
+      /** Preserve the explicit physical assertion that the shared Issue never occurred. */
+      reason: "Retain the corrected shared Issue assertion.",
+      /** Repeated omission preserves the restored stock while retaining another correction envelope. */
+      replaceWith: (plans) => plans.omit(),
+    });
+    /** The two real cohort identities are the only selected lifecycle results. */
+    const selected = [resolvedA.whereaboutsId, resolvedB.whereaboutsId];
+    /** Read the same supported history through either public storage route. */
+    const reader = canonical ? createInventoryOnce({ storage: canonicalForwardingStorage(storage), clock: clockAt(time3) }) : inventory;
+    /** Observe real derivation so nonretained maps must still serve both complete cohort histories. */
+    const derive = vi.spyOn(whereaboutsMembership, "inventoryEventWhereaboutsItemMembership");
+    /** Observe native Map storage without replacing any caller value, event or membership result. */
+    const nativeSet = Map.prototype.set;
+    /** Observe release of the same native cache entries. */
+    const nativeDelete = Map.prototype.delete;
+    /** Heterogeneous built-in Map arguments require unknown only at this test observation boundary. */
+    const entries: {
+      /** Actual native map retaining the shared membership entry. */
+      readonly cache: Map<unknown, unknown>;
+      /** Exact event identity used as this entry's native map key. */
+      readonly key: unknown;
+      /** Actual item memberships retained by the entry's existing sets. */
+      readonly memberships: number;
+    }[] = [];
+    /** Sum only memberships currently retained by the shared lifecycle cache. */
+    let retainedMemberships = 0;
+    /** The high-water mark exposes accumulation before the later cohort releases entries. */
+    let peakMemberships = 0;
+    /** Observe the private cache's existing value shape while preserving native Map semantics. */
+    const retain = vi.spyOn(Map.prototype, "set").mockImplementation(function (this: Map<unknown, unknown>, key: unknown, value: unknown) {
+      const result = nativeSet.call(this, key, value);
+      if (typeof value === "object" && value !== null && "itemsByCohort" in value &&
+          value.itemsByCohort instanceof Map && "remainingConsumers" in value) {
+        /** Count actual Set entries, without substituting maps or touching retained event data. */
+        let memberships = 0;
+        for (const items of value.itemsByCohort.values()) {
+          if (!(items instanceof Set)) throw new Error("Shared membership observer expected native item sets.");
+          memberships += items.size;
+        }
+        /** Replacing a native entry must replace, rather than duplicate, its observed weight. */
+        const previous = entries.findIndex((entry) => entry.cache === this && entry.key === key);
+        if (previous >= 0) retainedMemberships -= entries.splice(previous, 1)[0]?.memberships ?? 0;
+        entries.push({ cache: this, key, memberships });
+        retainedMemberships += memberships;
+        peakMemberships = Math.max(peakMemberships, retainedMemberships);
+      }
+      return result;
+    });
+    /** Release accounting follows successful native deletion of the exact observed entry. */
+    const release = vi.spyOn(Map.prototype, "delete").mockImplementation(function (this: Map<unknown, unknown>, key: unknown) {
+      const removed = nativeDelete.call(this, key);
+      if (removed) {
+        const index = entries.findIndex((entry) => entry.cache === this && entry.key === key);
+        if (index >= 0) retainedMemberships -= entries.splice(index, 1)[0]?.memberships ?? 0;
+      }
+      return removed;
+    });
+    try {
+      /** The public reader must keep all corrected history and current physical truth. */
+      const lifecycles = await reader.read.whereaboutsHistory({ whereaboutsIds: selected });
+      expect(lifecycles).toHaveLength(2);
+      for (const [cohort, itemId, origin] of [
+        [resolvedA.whereaboutsId, "item-a", "resolved-a"],
+        [resolvedB.whereaboutsId, "item-b", "resolved-b"],
+      ] as const) {
+        const lifecycle = lifecycles.find((row) => row.whereaboutsId === cohort);
+        expect(lifecycle?.itemIds).toEqual([itemId]);
+        expect(lifecycle?.history.map(({ event }) => event.operationId)).toEqual([
+          origin, "resolve-wide", ...Array.from({ length: corrections }, (_, index) => "shared-resolution-correction-" + index),
+        ]);
+        expect(lifecycle?.currentPositions.map(({ measurements }) => measurements.primary.quantity)).toEqual([parseQuantity("2", "piece")]);
+      }
+      expect(retainedMemberships).toBe(0);
+      expect(peakMemberships).toBeGreaterThan(0);
+      expect(peakMemberships).toBeLessThanOrEqual(selected.length);
+      /** Native scoped capture derives each event once before the shared lifecycle cache is constructed. */
+      const captureDerivations = canonical ? 0 : 1;
+      expect(derive.mock.calls.filter(
+        /** The first shared map fits and remains reusable across the selected cohorts. */
+        ([event]) => event.operationId === "resolve-wide",
+      )).toHaveLength(captureDerivations + 1);
+      for (let index = 0; index < corrections; index += 1) {
+        expect(derive.mock.calls.filter(
+          /** Maps that exceed remaining capacity serve each cohort without being retained. */
+          ([event]) => event.operationId === "shared-resolution-correction-" + index,
+        )).toHaveLength(captureDerivations + 2);
+      }
+    } finally {
+      retain.mockRestore();
+      release.mockRestore();
+      derive.mockRestore();
+    }
+  });
+
   /** A shared wide event must derive item membership once while serving two independent cohort histories. */
   it("reuses each wide event's item membership across selected whereabouts lifecycles",
     /** Compare both complete lifecycle results while observing only the shared derivation helper. */

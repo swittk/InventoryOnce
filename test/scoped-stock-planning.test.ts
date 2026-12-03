@@ -5623,19 +5623,37 @@ describe("indexed stock planning and availability", () => {
     const head = storage.readSegmentedStockHead();
     const readOperation = storage.readOperation.bind(storage);
     const lookup = vi.spyOn(storage, "readOperation");
+    /** An actual native peer publication distinguishes this race from canonical fallback. */
+    const nativeCommit = vi.spyOn(storage, "commitSegmentedStockEvent");
+    /** Both the peer and outer invocation must stay on the native owner after seed publication. */
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(
+      new Error("Serialized native race requested the whole world."),
+    );
     let committed: Awaited<ReturnType<typeof inventory.stock.transfer>> | undefined;
     lookup.mockImplementationOnce(async (operationId) => {
       expect(operationId).toBe(command.operationId);
       const prior = await readOperation(operationId);
+      expect(nativeCommit).not.toHaveBeenCalled();
       committed = await inventory.stock.transfer(command);
+      expect(nativeCommit.mock.calls.map(
+        /** Observe the real peer before the outer invocation can publish or replay. */
+        ([input]) => input.operationId,
+      )).toEqual([command.operationId]);
       return prior;
     });
-    const replay = await inventory.stock.transfer(command);
-    expect(committed?.replayed).toBe(false);
-    expect(replay).toEqual({ ...committed, replayed: true });
-    expect(storage.readSegmentedStockHead().worldRevision).toBe(head.worldRevision + 1);
-    await expect(inventory.stock.transfer({ ...command, operationId: "genuinely-empty-serial" }))
-      .rejects.toThrow("Unwitnessed transfer cannot claim a serial identity");
+    try {
+      const replay = await inventory.stock.transfer(command);
+      expect(committed?.replayed).toBe(false);
+      expect(replay).toEqual({ ...committed, replayed: true });
+      expect(storage.readSegmentedStockHead().worldRevision).toBe(head.worldRevision + 1);
+      await expect(inventory.stock.transfer({ ...command, operationId: "genuinely-empty-serial" }))
+        .rejects.toThrow("Unwitnessed transfer cannot claim a serial identity");
+      expect(world).not.toHaveBeenCalled();
+    } finally {
+      lookup.mockRestore();
+      nativeCommit.mockRestore();
+      world.mockRestore();
+    }
   });
 
   it("replays the concurrent winner of the final scoped publication attempt", async () => {

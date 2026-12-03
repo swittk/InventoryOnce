@@ -158,6 +158,15 @@ describe("indexed first-class transfer lifecycle", () => {
       /** Include both real revisions of the selected item. */
       itemId: "item-a"
     });
+    expect(positions).toHaveLength(3);
+    expect(positions.map(
+      /** Check the entire committed partition before it becomes the replay baseline. */
+      (row) => [row.key, row.measurements.primary.quantity],
+    )).toEqual(expect.arrayContaining([
+      [{ ...line.from, itemRevisionId: "item-a-v2" }, parseQuantity("1", "piece")],
+      [{ ...line.from, itemRevisionId: "item-a-v2", transferId: command.transferId }, parseQuantity("1", "piece")],
+      [{ ...line.from, itemRevisionId: "item-a-v1" }, parseQuantity("1", "piece")],
+    ]));
     /** Reopening must preserve the authored choice without resolving the current catalogue again. */
     const reopened = createTestInventory(route);
     /** Completed retries must use their retained intent without fetching current definitions. */
@@ -532,6 +541,53 @@ describe("indexed first-class transfer lifecycle", () => {
       }
     });
 
+  /** Fresh package-owner validation precedes the native publication race, while equivalent callers replay its actual winner. */
+  it("validates package owners before replaying the real native Prepare winner", async () => {
+    /** Retain real catalogue, stock and operation state behind the native public facade. */
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    await receivePackageOwnerStock(inventory);
+    /** One peer publication must be the only stock and record-sequence advance. */
+    const before = storage.readSegmentedStockHead();
+    /** Delegate every publication to the actual native implementation. */
+    const commit = storage.commitSegmentedStockEvent.bind(storage);
+    /** Arm the peer only when a correctly planned Prepare reaches native publication. */
+    let racing = false;
+    /** Count genuine retained native results rather than manufacturing replay responses. */
+    let retainedCommits = 0;
+    /** Keep the actual peer event and receipt as the equivalent caller's oracle. */
+    const peers: Awaited<ReturnType<typeof inventory.transfers.prepare>>[] = [];
+    /** The peer uses the same conforming adapter and immutable public input. */
+    const publication = vi.spyOn(storage, "commitSegmentedStockEvent").mockImplementation(async (input) => {
+      if (input.operationId === "package-owner-prepare" && !racing) {
+        racing = true;
+        peers.push(await inventory.transfers.prepare(packageOwnerPrepare()));
+      }
+      const result = await commit(input);
+      if (input.operationId === "package-owner-prepare" && result?.replayed) retainedCommits += 1;
+      return result;
+    });
+    try {
+      /** A conflicting immutable package owner fails in the existing constructor before this race can occur. */
+      await expect(inventory.transfers.prepare(packageOwnerPrepare("item-a-v1"))).rejects.toThrow("differs from exact package revision");
+      expect(publication).not.toHaveBeenCalled();
+      expect(peers).toHaveLength(0);
+      expect(await storage.readOperation("package-owner-prepare")).toBeUndefined();
+      expect(storage.readSegmentedStockHead()).toEqual(before);
+      /** An explicit matching owner legitimately reaches native commit and replays the concurrent winner. */
+      const result = await inventory.transfers.prepare(packageOwnerPrepare("item-a-v2"));
+      expect(peers).toHaveLength(1);
+      expect(publication).toHaveBeenCalledTimes(2);
+      expect(retainedCommits).toBe(1);
+      expect(result).toEqual({ ...peers[0], replayed: true });
+      expect(peers[0]?.replayed).toBe(false);
+      expect((await storage.readOperation("package-owner-prepare"))?.state).toBe(InventoryDurableOperationState.Completed);
+      expect(storage.readSegmentedStockHead()).toEqual({ ...before, worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1 });
+    } finally {
+      publication.mockRestore();
+    }
+  });
+
   it("replays the real canonical Begin winner with an equivalent package-owned item revision",
     /** A valid peer can publish after planning but before Begin returns its retained operation result. */
     async () => {
@@ -628,6 +684,19 @@ describe("indexed first-class transfer lifecycle", () => {
     /** Public selected reads remain under the same no-materialization trap as lifecycle mutation. */
     const at = (placementNodeId: string) =>
       inventory.read.positions(inventoryStockSelector("item-a", { placementNodeIds: [placementNodeId] }));
+    /** Every lifecycle cut must contain only its complete expected item partition, at any placement. */
+    const expectItemPartition = async (expected: readonly (readonly [InventoryStockPositionKey, string])[]) => {
+      /** The native position owner can inspect all item rows without materializing the whole world. */
+      const rows = await storage.readPositionSegment().queryPositions({ itemId: "item-a" });
+      expect(rows).toHaveLength(expected.length);
+      expect(rows?.map(
+        /** Complete keys reveal unexpected assignments, revisions or placements as well as quantities. */
+        (row) => [row.key, row.measurements.primary.quantity],
+      )).toEqual(expect.arrayContaining(expected.map(
+        /** Parse each expected physical amount through the ordinary quantity representation. */
+        ([key, quantity]) => [key, parseQuantity(quantity, "piece")],
+      )));
+    };
     /** Setup has already established the published catalogue before the native-path assertion. */
     const materialization = vi.spyOn(storage, "readWorld").mockRejectedValue(
       new Error("Ordinary transfer lifecycle requested the whole world.")
@@ -661,6 +730,10 @@ describe("indexed first-class transfer lifecycle", () => {
       // Prepare changes ownership at A; neither later destination receives an early physical credit.
       expect(await at("TRANSIT")).toEqual([]);
       expect(await at("B")).toEqual([]);
+      await expectItemPartition([
+        [freeSourceKey, "4"],
+        [{ ...freeSourceKey, transferId: "NATIVE-T" }, "6"],
+      ]);
       const afterPrepare = await storage.readSegmentedStockHead();
       expect(afterPrepare.worldRevision).toBe(before.worldRevision + 1);
       const replayedPrepare = await inventory.transfers.prepare(prepare);
@@ -702,6 +775,10 @@ describe("indexed first-class transfer lifecycle", () => {
       expect(sourceAfterDispatch[0]?.measurements.primary.quantity).toEqual(parseQuantity("4", "piece"));
       // Dispatch credits transit; the destination remains empty until receive publishes.
       expect(await at("B")).toEqual([]);
+      await expectItemPartition([
+        [freeSourceKey, "4"],
+        [{ ...freeSourceKey, placementNodeId: "TRANSIT", custodianId: "carrier", transferId: "NATIVE-T" }, "6"],
+      ]);
       expect((await storage.readSegmentedStockHead()).worldRevision).toBe(before.worldRevision + 2);
 
       const received = await inventory.transfers.receive(receive);
@@ -727,6 +804,10 @@ describe("indexed first-class transfer lifecycle", () => {
       expect(remaining[0]?.key.transferId).toBeUndefined();
       expect(remaining[0]?.key).toEqual(freeSourceKey);
       expect(remaining[0]?.measurements.primary.quantity).toEqual(parseQuantity("4", "piece"));
+      await expectItemPartition([
+        [freeSourceKey, "4"],
+        [{ ...freeSourceKey, placementNodeId: "B", custodianId: "destination-custodian" }, "6"],
+      ]);
       const afterReceive = await storage.readSegmentedStockHead();
       expect(afterReceive.worldRevision).toBe(before.worldRevision + 3);
       expect(afterReceive.recordSequence).toBe(before.recordSequence + 3);
