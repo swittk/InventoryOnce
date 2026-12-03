@@ -1018,7 +1018,7 @@ function applyInventoryCommittedEventInternal(
     positivePositionId: (serialIdentity: string) => inventorySparseRecordValue(positivePositionIdBySerialIdentity, serialIdentity),
     touchedEmbodiedNodeIds,
     event: normalizedEvent,
-    /** Authenticate historical omission against its exact retained retirement envelope. */
+    /** Exact retirement envelopes establish correction-chain and historical omission authority. */
     retainedEvent: (eventId: string) => inventorySparseRecordValue(state.events, eventId),
   });
   for (const change of restoredNodes) setInventorySparseRecordValue(placementNodes, change.nodeId, change.projectedNode);

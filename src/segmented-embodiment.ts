@@ -196,14 +196,17 @@ export async function planInventorySegmentedEmbodiment({
 
   for (const nodeId of touchedEmbodiedNodeIds) {
     const retiredBy = node(nodeId)?.retiredByEventId;
-    if (retiredBy !== undefined && event.historicalRepair !== undefined) await retainEvent(retiredBy);
+    // Exact retirement ownership remains authoritative across same-root correction supersession.
+    if (retiredBy !== undefined && (event.correction !== undefined || event.historicalRepair !== undefined)) {
+      await retainEvent(retiredBy);
+    }
   }
   for (const restored of restoreAuthorizedInventoryPlacementEmbodiments({
     node,
     /** Read the selected final serial owner after the existing stock reducer. */
     positivePositionId: (identity) => positivePositionIds.get(identity),
     touchedEmbodiedNodeIds, event,
-    /** Only exact retained retirement envelopes authenticate historical omission. */
+    /** Exact retirement envelopes authenticate same-root corrections and historical omission. */
     retainedEvent: (eventId) => retainedEvents.get(eventId),
   })) nextNodes.set(restored.nodeId, restored.projectedNode);
 

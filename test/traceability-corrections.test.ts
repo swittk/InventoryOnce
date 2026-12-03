@@ -1898,8 +1898,11 @@ it.each([false, true])("keeps effective genealogy creators in the effective even
   ).traceabilityChanges;
   expect(invalidations).toHaveLength(1);
   expect(invalidations[0]).toMatchObject({
-    /** Omission removes the one real conversion relation. */
+    /** Omission removes exactly the authored A-to-B genealogy relation. */
     action: InventoryTraceabilityRelationAction.Invalidate,
+    kind: InventoryTraceabilityRelationKind.Genealogy,
+    from: line("A").traceabilityNode,
+    to: line("B").traceabilityNode,
     /** Durable application must address the envelope that published the original relation. */
     invalidatesCreatedByEventId: creator.event.eventId,
   });
@@ -1922,8 +1925,11 @@ it.each([false, true])("keeps effective genealogy creators in the effective even
   });
   expect(removal.event.traceabilityChanges).toHaveLength(1);
   expect(removal.event.traceabilityChanges[0]).toMatchObject({
-    /** The public omission removes the conversion relation. */
+    /** The public omission removes the same exact A-to-B genealogy relation. */
     action: InventoryTraceabilityRelationAction.Invalidate,
+    kind: InventoryTraceabilityRelationKind.Genealogy,
+    from: line("A").traceabilityNode,
+    to: line("B").traceabilityNode,
     /** Durable application names the original publication envelope. */
     invalidatesCreatedByEventId: creator.event.eventId,
   });

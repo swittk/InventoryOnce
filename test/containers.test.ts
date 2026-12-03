@@ -904,9 +904,16 @@ describe("generic placement topology", () => {
     ]);
   });
 
-  /** A later stock correction can supersede one that retired an existing embodied node. */
-  it("restores an embodied node when the stock correction that retired it is superseded", async () => {
-    const inventory = createTestInventory();
+  /** Direct and later corrections use the same retained retirement authority in both storage modes. */
+  it.each([
+    { canonical: false, intermediateCorrections: 0 },
+    { canonical: false, intermediateCorrections: 2 },
+    { canonical: true, intermediateCorrections: 0 },
+    { canonical: true, intermediateCorrections: 2 },
+  ])("restores an embodied node after its retiring correction is superseded (canonical=$canonical, intermediateCorrections=$intermediateCorrections)", async ({ canonical, intermediateCorrections }) => {
+    /** Preserve native receipts and exact publication observations for both public routes. */
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
     await inventory.stock.receive({
       operationId: "superseded-retirement-receive",
       occurredAtEpochMs: time0,
@@ -942,6 +949,34 @@ describe("generic placement topology", () => {
     });
     expect((await inventory.read.placementNode("SUPERSEDED-CAB-NODE"))?.retiredByEventId)
       .toBe(first.event.eventId);
+    /** Repeated supported corrections can retain absence without moving its original retirement marker. */
+    let previousCorrection = first;
+    for (let index = 0; index < intermediateCorrections; index += 1) {
+      const absent = await inventory.stock.correct({
+        operationId: "superseded-retirement-still-absent-" + index,
+        occurredAtEpochMs: time3,
+        correctsEventId: root.event.eventId,
+        reason: "The next audit still reports the cabinet as issued.",
+        replaceWith: (plans) => plans.issue({
+          occurredAtEpochMs: time2,
+          from: loosePosition("store", { serialId: "SUPERSEDED-CAB" }),
+          amount: stockAmount("1", "piece"),
+        }),
+      });
+      expect(absent.event.correction?.supersedesCorrectionEventId).toBe(previousCorrection.event.eventId);
+      expect(absent.event.stockEffects).toEqual([]);
+      expect((await inventory.read.placementNode("SUPERSEDED-CAB-NODE"))?.retiredByEventId)
+        .toBe(first.event.eventId);
+      previousCorrection = absent;
+    }
+    /** A normal receipt cannot revive a retired embodied serial without correcting its history. */
+    const beforeUnauthorized = backing.readSegmentedStockHead();
+    await expect(inventory.stock.receive({
+      operationId: "superseded-retirement-unauthorized-receipt", occurredAtEpochMs: time3,
+      to: loosePosition("store", { serialId: "SUPERSEDED-CAB" }), amount: stockAmount("1", "piece"),
+    })).rejects.toThrow("cannot become current stock again without correcting its retirement event");
+    expect(backing.readSegmentedStockHead()).toEqual(beforeUnauthorized);
+    expect(await backing.readOperation("superseded-retirement-unauthorized-receipt")).toBeUndefined();
     const correctionInput = {
       operationId: "superseded-retirement-confirmed-transfer",
       occurredAtEpochMs: time3,
@@ -956,7 +991,7 @@ describe("generic placement topology", () => {
         }),
     };
     const second = await inventory.stock.correct(correctionInput);
-    expect(second.event.correction?.supersedesCorrectionEventId).toBe(first.event.eventId);
+    expect(second.event.correction?.supersedesCorrectionEventId).toBe(previousCorrection.event.eventId);
     expect((await inventory.read.placementNode("SUPERSEDED-CAB-NODE"))?.retiredByEventId)
       .toBeUndefined();
     expect((await inventory.read.positions({
@@ -964,7 +999,10 @@ describe("generic placement topology", () => {
     }))).toHaveLength(1);
     expect(await inventory.read.placementAncestry("SUPERSEDED-CAB-NODE"))
       .toEqual(["SUPERSEDED-CAB-NODE", "original-room"]);
-    expect((await inventory.stock.correct(correctionInput)).replayed).toBe(true);
+    /** Exact retry preserves the full event, receipt and publication identity. */
+    const completed = backing.readSegmentedStockHead();
+    expect(await inventory.stock.correct(correctionInput)).toEqual({ ...second, replayed: true });
+    expect(backing.readSegmentedStockHead()).toEqual(completed);
   });
 
   it("can embody an already-unique resource but rejects missing or duplicate embodiments", async () => {
@@ -1554,7 +1592,7 @@ it("moves an embodied node with move metadata and no configured catalogue", asyn
 });
 
 
-it.each(["stable", "peer", "failure"] as const)("reads subtree postings concurrently within a bounded publication fence (%s)", async (mode) => {
+it.each(["stable", "peer", "failure"] as const)("reads subtree postings concurrently within a bounded publication fence (%s)", /** Compare the same bounded capture on stable, peer-publication and rejected-read paths. */ async (mode) => {
   const storage = createInMemoryInventoryDurableStorage();
   const setup = createTestInventory(storage);
   /** More direct postings than one read batch prove the operation does not fan out without a bound. */
@@ -1578,6 +1616,7 @@ it.each(["stable", "peer", "failure"] as const)("reads subtree postings concurre
   const positions = storage.readPositionSegment();
   /** Count pending reads, independently of total subtree size and completion order. */
   let active = 0;
+  /** Peak simultaneous direct reads proves the existing bounded fan-out. */
   let maximumActive = 0;
   /** A single peer changes the publication fence while the first posting batch is in flight. */
   let peerPublished = false;

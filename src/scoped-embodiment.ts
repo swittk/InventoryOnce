@@ -209,7 +209,7 @@ export interface RestoreAuthorizedInventoryPlacementEmbodimentsInput {
   readonly touchedEmbodiedNodeIds: ReadonlySet<string>;
   /** Full event carrying exact correction or historical omission authority. */
   readonly event: InventoryCommittedEvent;
-  /** Read one exact retained retirement envelope when its omission authority is needed. */
+  /** Read one exact retirement envelope to establish correction-chain or historical omission authority. */
   readonly retainedEvent: (eventId: string) => InventoryCommittedEvent | undefined;
 }
 
@@ -258,8 +258,15 @@ export function restoreAuthorizedInventoryPlacementEmbodiments(
     if (projected === undefined || projected.retiredByEventId === undefined || embodiment === undefined) continue;
     const serialIdentity = inventorySerialIdentity(embodiment.itemId, embodiment.serialId);
     if (input.positivePositionId(serialIdentity) === undefined) continue;
-    if (input.event.correction?.correctsEventId !== projected.retiredByEventId &&
-        input.event.correction?.supersedesCorrectionEventId !== projected.retiredByEventId &&
+    /** Current correction admission already proves that supersession follows this retained root's chain. */
+    const correction = input.event.correction;
+    /** The exact retiring envelope keeps its authority even after later corrections preserve absence. */
+    const correctsRetirement = correction !== undefined && (
+      correction.correctsEventId === projected.retiredByEventId ||
+      correction.supersedesCorrectionEventId === projected.retiredByEventId ||
+      input.retainedEvent(projected.retiredByEventId)?.correction?.correctsEventId === correction.correctsEventId
+    );
+    if (!correctsRetirement &&
         !historicalRepairOmitsEmbodiedRetirement({
           omittedAssertionIds: input.event.historicalRepair?.omittedAssertionIds,
           retainedEvent: input.retainedEvent, retirementEventId: projected.retiredByEventId,

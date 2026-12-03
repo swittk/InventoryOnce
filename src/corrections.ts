@@ -217,7 +217,7 @@ export interface InventoryProjectionDelta {
 export function createInventoryProjectionDelta(
   actual: InventoryProjectionState,
   desired: InventoryProjectionState,
-  /** Historical invalidations use durable envelope creators while effective projections stay self-consistent. */
+  /** Published actual projections may use their own graph; effective historical replay supplies durable creators. */
   actualTraceability: InventoryTraceabilityState = actual.traceability
 ): InventoryProjectionDelta {
   return {
