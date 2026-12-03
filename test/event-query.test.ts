@@ -29,6 +29,50 @@ import {
 } from "./test-fixtures.js";
 
 describe("indexed retained event history", () => {
+
+  /** One genuine wide placed receipt exercises writer discovery without manufacturing cohort evidence. */
+  it("collects writer whereabouts dimensions with two effect visits per placed row", async () => {
+    const inventory = createTestInventory();
+    const rowCount = 32;
+    const received = await inventory.stock.receiveMany({
+      operationId: "writer-membership-wide", occurredAtEpochMs: time0,
+      lines: Array.from({ length: rowCount }, /** Keep every receipt row physically distinct. */ (_, index) => ({
+        to: loosePosition("writer-membership-" + index), amount: stockAmount("1", "piece"),
+      })),
+    });
+    expect(received.event.stockEffects).toHaveLength(rowCount);
+    const nativeIterator = Array.prototype[Symbol.iterator];
+    let effectVisits = 0;
+    /** Unknown is confined to a behavior-preserving observer of the heterogeneous Array intrinsic. */
+    Array.prototype[Symbol.iterator] = function (this: readonly unknown[]) {
+      const iterator = nativeIterator.call(this);
+      if (this === received.event.stockEffects) {
+        const next = iterator.next.bind(iterator);
+        /** Count actual yielded effects only from this immutable public event's source array. */
+        iterator.next = () => {
+          const entry = next();
+          if (!entry.done) effectVisits += 1;
+          return entry;
+        };
+      }
+      return iterator;
+    };
+    let keys: readonly string[];
+    try { keys = inventoryEventResourceKeys(received.event); }
+    finally { Array.prototype[Symbol.iterator] = nativeIterator; }
+    /** The separate ordinary resource pass remains necessary and must retain every exact physical key. */
+    expect(keys).toEqual([
+      "event:" + received.event.eventId, "item:item-a", "revision:item-a-v2",
+      ...received.event.stockEffects.flatMap(/** Name both ordinary postings for each real receipt row. */ (effect) => [
+        "placement:" + effect.position.placementNodeId,
+        "position:" + inventoryStockPositionIdentity(effect.position),
+      ]),
+    ].sort());
+    expect(keys.some(/** Placed receipts cannot discover a detached or missing cohort. */ (key) => key.startsWith("whereabouts"))).toBe(false);
+    expect(effectVisits).toBeGreaterThan(0);
+    expect(effectVisits).toBe(rowCount * 2);
+  });
+
   it("matches selected event dimensions without constructing journal discovery postings", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
@@ -39,6 +83,7 @@ describe("indexed retained event history", () => {
       from, amount: stockAmount("1", "piece") });
     const whereaboutsId = missing.event.stockEffects.find((effect) => effect.position.whereaboutsId !== undefined)?.position.whereaboutsId;
     if (whereaboutsId === undefined) throw new Error("Expected the public missing operation to retain its cohort.");
+    const discoveryMembership = vi.spyOn(eventWhereaboutsMembership, "inventoryEventWhereaboutsDiscoveryMembership");
     const itemMembership = vi.spyOn(eventWhereaboutsMembership, "inventoryEventWhereaboutsItemMembership");
     const lastPlacementMembership = vi.spyOn(eventWhereaboutsMembership, "inventoryEventWhereaboutsLastPlacementMembership");
     const positionIdentity = vi.spyOn(eventPositionIdentity, "inventoryStockPositionIdentity");
@@ -49,8 +94,10 @@ describe("indexed retained event history", () => {
       const indexedKeys = inventoryEventResourceKeys(missing.event);
       expect(indexedKeys).toContain("whereabouts-item:item-a");
       expect(indexedKeys).toContain("whereabouts-last-placement:query-work-store");
-      expect(itemMembership).toHaveBeenCalledTimes(1);
-      expect(lastPlacementMembership).toHaveBeenCalledTimes(1);
+      expect(indexedKeys).toContain("whereabouts:" + whereaboutsId);
+      expect(discoveryMembership).toHaveBeenCalledTimes(1);
+      expect(itemMembership).not.toHaveBeenCalled();
+      expect(lastPlacementMembership).not.toHaveBeenCalled();
       expect(positionIdentity).toHaveBeenCalled();
       expect(serialIdentity).toHaveBeenCalled();
       expect(lotIdentity).toHaveBeenCalled();
@@ -62,6 +109,7 @@ describe("indexed retained event history", () => {
         { query: { itemIds: ["item-b"] }, expected: false },
         { query: { whereaboutsIds: ["unrelated-cohort"] }, expected: false },
       ]) {
+        discoveryMembership.mockClear();
         itemMembership.mockClear();
         lastPlacementMembership.mockClear();
         positionIdentity.mockClear();
@@ -69,6 +117,7 @@ describe("indexed retained event history", () => {
         lotIdentity.mockClear();
         expect(inventoryEventMatchesQuery(missing.event, normalizeInventoryEventQuery(query))).toBe(expected);
         /** Matching and rejecting these dimensions need neither discovery maps nor unrelated position/serial/lot keys. */
+        expect(discoveryMembership).not.toHaveBeenCalled();
         expect(itemMembership).not.toHaveBeenCalled();
         expect(lastPlacementMembership).not.toHaveBeenCalled();
         expect(positionIdentity).not.toHaveBeenCalled();
@@ -76,6 +125,7 @@ describe("indexed retained event history", () => {
         expect(lotIdentity).not.toHaveBeenCalled();
       }
     } finally {
+      discoveryMembership.mockRestore();
       itemMembership.mockRestore();
       lastPlacementMembership.mockRestore();
       positionIdentity.mockRestore();

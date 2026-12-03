@@ -121,8 +121,10 @@ export async function readInventoryScopedWhereabouts<Result>(
     if (events === undefined) continue;
     /** Retain event indexes and their exact hydration pairs without constructing unused current-position indexes. */
     const history = buildIndexedWhereaboutsReadState(events, selectedCohorts);
-    /** Capture actual current rows for the retained pairs before constructing their position indexes. */
-    const positions = unsupportedSelector ? undefined : await readScopedWhereaboutsPositions(segment, history.cohortsByItemId, selectedCohorts);
+    /** Current item filters discard unrelated physical rows; history still needs every item's rows to determine resolution. */
+    const currentItemIds = input.currentPositions !== undefined && input.itemIds !== undefined ? selectedItems : undefined;
+    /** Keep complete event membership while hydrating only the current query's needed physical pairs. */
+    const positions = unsupportedSelector ? undefined : await readScopedWhereaboutsPositions(segment, history.cohortsByItemId, selectedCohorts, currentItemIds);
     const afterRevision = await segment.revision();
     const latestRevision = await (await storage.readPositionSegment()).revision();
     const after = await storage.readSegmentedStockHead();
@@ -139,11 +141,14 @@ export async function readInventoryScopedWhereabouts<Result>(
 async function readScopedWhereaboutsPositions(
   segment: InventorySegmentedPositionReader,
   cohortsByItemId: ReadonlyMap<string, ReadonlySet<string>>,
-  selectedCohorts: ReadonlySet<string>
+  selectedCohorts: ReadonlySet<string>,
+  /** Only public current item filters may narrow hydration; history and last-placement discovery stay complete. */
+  onlyItemIds?: ReadonlySet<string>
 ): Promise<readonly InventoryStockPosition[] | undefined> {
   /** Retain only current rows for the selected item/cohort pairs under this publication fence. */
   const positions: InventoryStockPosition[] = [];
   for (const [itemId, cohortIds] of cohortsByItemId) {
+    if (onlyItemIds !== undefined && !onlyItemIds.has(itemId)) continue;
     const selected = await segment.queryPositions({ itemId, whereaboutsIds: [...cohortIds] });
     if (selected === undefined) return undefined;
     for (const position of selected) {

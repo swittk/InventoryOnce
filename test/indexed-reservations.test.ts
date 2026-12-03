@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createInventoryOnce, defineInventoryCatalog, defineScalarInventoryItem, defineScalarInventoryPackaging, packageAmount, InventoryAllocationMethod, InventoryDeficitPolicy, InventoryReservationFeasibilityStatus, InventoryReservationStatus, parseQuantity, stockAmount } from "../src/index.js";
+import { createInventoryOnce, defineInventoryCatalog, defineScalarInventoryItem, defineScalarInventoryPackaging, packageAmount, InventoryAllocationMethod, InventoryDeficitPolicy, InventoryReservationFeasibilityStatus, InventoryReservationStatus, parseQuantity, scalarInventoryMeasurements, stockAmount } from "../src/index.js";
 import { createInMemoryInventoryDurableStorage, InventoryDurableOperationState, InventoryReservationQuerySelection,
   inventoryReservationExactEvidencePostings, inventoryReservationExactEvidenceForPool,
   type InventorySegmentedStockPlanningCapability } from "../src/storage-api.js";
@@ -345,11 +345,21 @@ describe("indexed ordinary reservation lifecycle", () => {
     const consumeInput = { operationId: "consume", reservationId: "claim", occurredAtEpochMs: time2 };
     const consumed = await inventory.reservations.consumeAllocated(consumeInput);
     const consumedHead = storage.readSegmentedStockHead();
+    /** Observe both the consumed row and its untouched peer before any exact retry can run. */
+    const consumedPositions = await inventory.read.positions({ itemId: "item-a" });
+    expect(consumedPositions).toEqual([
+      { key: { ...loosePosition("a"), itemRevisionId: "item-a-v2" }, measurements: scalarInventoryMeasurements("pieces", parseQuantity("3", "piece")) },
+      { key: { ...loosePosition("b"), itemRevisionId: "item-a-v2" }, measurements: scalarInventoryMeasurements("pieces", parseQuantity("5", "piece")) },
+    ]);
+    expect(consumed.reservation.status).toBe(InventoryReservationStatus.Consumed);
+    expect(await inventory.read.reservation("claim")).toEqual(consumed.reservation);
     const replayedConsumption = await inventory.reservations.consumeAllocated(consumeInput);
     expect(replayedConsumption).toMatchObject({ replayed: true, receipt: consumed.receipt, reservation: consumed.reservation });
     expect(consumed.event).toBeDefined();
     expect(replayedConsumption.event).toEqual(consumed.event);
     expect(storage.readSegmentedStockHead()).toEqual(consumedHead);
+    expect(await inventory.read.positions({ itemId: "item-a" })).toEqual(consumedPositions);
+    expect(await inventory.read.reservation("claim")).toEqual(consumed.reservation);
     expect(consumed.reservation.status).toBe(InventoryReservationStatus.Consumed);
     expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["a"] }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("3", "piece"));
     const replayed = await inventory.reservations.reserve(input);

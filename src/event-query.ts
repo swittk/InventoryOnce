@@ -1,4 +1,4 @@
-import { inventoryEventWhereaboutsItemMembership, inventoryEventWhereaboutsLastPlacementMembership } from "./whereabouts-membership.js";
+import { inventoryEventWhereaboutsDiscoveryMembership } from "./whereabouts-membership.js";
 import { inventoryIntentFingerprint } from "./canonical.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import {
@@ -508,12 +508,14 @@ export function inventoryEventResourceKeys(
 ): readonly string[] {
   const keys = new Set<string>(["event:" + event.eventId]);
   // Cohort discovery excludes ordinary item stock history and unrelated cohorts in a wide event.
-  for (const [whereaboutsId, itemIds] of inventoryEventWhereaboutsItemMembership(event)) {
+  /** Writer postings need both discovery dimensions from the same retained evidence. */
+  const membership = inventoryEventWhereaboutsDiscoveryMembership(event);
+  for (const [whereaboutsId, itemIds] of membership.itemIdsByWhereaboutsId) {
     // The same public posting covers stock and provenance-only evidence for the exact cohort.
     keys.add(inventoryWhereaboutsEventKey(whereaboutsId));
     for (const itemId of itemIds) keys.add(inventoryWhereaboutsItemEventKey(itemId));
   }
-  for (const nodeIds of inventoryEventWhereaboutsLastPlacementMembership(event).values()) {
+  for (const nodeIds of membership.lastPlacementNodeIdsByWhereaboutsId.values()) {
     for (const nodeId of nodeIds) keys.add(inventoryWhereaboutsLastPlacementEventKey(nodeId));
   }
   for (const assertion of event.historicalRepair?.assertions ?? []) {

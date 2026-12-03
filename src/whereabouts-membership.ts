@@ -27,6 +27,34 @@ export function inventoryEventWhereaboutsMembershipFromItems(
   return [...result].sort(compareInventoryIdentityText);
 }
 
+/** Collect both journal discovery dimensions in one pass over retained whereabouts evidence. */
+export function inventoryEventWhereaboutsDiscoveryMembership(
+  event: InventoryEventDraft
+): {
+  /** Items named by each retained cohort, including provenance-only positions. */
+  readonly itemIdsByWhereaboutsId: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Last-known placements named by the same retained cohorts. */
+  readonly lastPlacementNodeIdsByWhereaboutsId: ReadonlyMap<string, ReadonlySet<string>>;
+} {
+  const itemIdsByWhereaboutsId = new Map<string, Set<string>>();
+  const lastPlacementNodeIdsByWhereaboutsId = new Map<string, Set<string>>();
+  visitInventoryWhereaboutsPositions(event, undefined,
+    /** Both discovery dimensions belong to this exact retained position's cohort. */
+    (position) => {
+      const whereaboutsId = position.whereaboutsId;
+      if (whereaboutsId === undefined) return;
+      let itemIds = itemIdsByWhereaboutsId.get(whereaboutsId);
+      if (itemIds === undefined) itemIdsByWhereaboutsId.set(whereaboutsId, itemIds = new Set());
+      itemIds.add(position.itemId);
+      const lastPlacementNodeId = position.lastPlacementNodeId;
+      if (lastPlacementNodeId === undefined) return;
+      let nodeIds = lastPlacementNodeIdsByWhereaboutsId.get(whereaboutsId);
+      if (nodeIds === undefined) lastPlacementNodeIdsByWhereaboutsId.set(whereaboutsId, nodeIds = new Set());
+      nodeIds.add(lastPlacementNodeId);
+    });
+  return { itemIdsByWhereaboutsId, lastPlacementNodeIdsByWhereaboutsId };
+}
+
 /** Item/cohort pairs named by retained stock/provenance evidence, including historical assertions and correction roots. */
 export function inventoryEventWhereaboutsItemMembership(
   event: InventoryEventDraft,

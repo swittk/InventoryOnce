@@ -428,7 +428,13 @@ it.each([false, true])("admits disjoint one-piece package selectors after expiry
   });
   expect(await inventory.read.reservation("A")).toEqual(first.reservation);
   expect(await inventory.read.reservation("B")).toEqual(second.reservation);
-  expect((await inventory.read.reservationFeasibility()).status).toBe(InventoryReservationFeasibilityStatus.Shortage);
+  const report = await inventory.read.reservationFeasibility();
+  expect(report.status).toBe(InventoryReservationFeasibilityStatus.Shortage);
+  /** Admission of B must retain A's shortage and both claims in the complete public report. */
+  expect(report.groups).toEqual([{
+    itemId: selectorA.itemId, axisId: "pieces", reservationIds: ["A", "B"],
+    requested: parseQuantity("2", "piece"), fulfillable: parseQuantity("1", "piece"), shortage: parseQuantity("1", "piece"),
+  }]);
   expect(storage.readSegmentedStockHead()).toEqual({ ...before, worldRevision: before.worldRevision + 1 });
   expect(await inventory.read.positions({ itemId: selectorA.itemId })).toEqual(physical);
 });

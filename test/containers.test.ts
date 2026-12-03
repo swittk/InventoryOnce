@@ -1885,6 +1885,9 @@ it("moves an embodied node with move metadata and no configured catalogue", asyn
   const moved = await inventory.placement.move(command);
   const published = storage.readSegmentedStockHead();
   expect((await storage.readOperation(command.operationId))?.event?.metadata).toEqual(command.metadata);
+  /** The original move must publish both physical projections before a retained retry can repair anything. */
+  expect(storage.readPlacementSegment().parentNodeId("metadata-node")).toBe("room");
+  expect((await inventory.read.positions({ itemId: "item-a", serialIds: ["metadata-node"] }))[0]?.key.placementNodeId).toBe("room");
   const replay = await inventory.placement.move(command);
   expect(replay.replayed).toBe(true);
   expect(replay.receipt).toEqual(moved.receipt);
@@ -1942,9 +1945,13 @@ it.each(["stable", "peer", "failure"] as const)("reads subtree postings concurre
       try {
         if (mode === "peer" && !peerPublished) {
           peerPublished = true;
-          await setup.stock.receive({
+          await setup.stock.receiveMany({
             operationId: "async-subtree-peer", occurredAtEpochMs: time1,
-            to: loosePosition("subtree-root"), amount: stockAmount("1", "piece"),
+            lines: [
+              { to: loosePosition("subtree-root"), amount: stockAmount("1", "piece") },
+              /** A changed child distinguishes refreshed child rows from a refreshed root alone. */
+              { to: loosePosition("subtree-bin-00"), amount: stockAmount("2", "piece") },
+            ],
           });
         }
         await new Promise<void>(
@@ -2017,8 +2024,8 @@ it.each(["stable", "peer", "failure"] as const)("reads subtree postings concurre
       /** Compare complete authored physical effects in the planner's deterministic order. */
       (effect) => [effect.position.placementNodeId, effect.measurementsDelta.primary.quantity],
     )).toEqual([...nodes].sort().map(
-      /** The concurrent receipt changes only the root's truthful quantity. */
-      (nodeId) => [nodeId, parseQuantity(mode === "peer" && nodeId === "subtree-root" ? "-2" : "-1", "piece")],
+      /** The peer changes the root and one child; all other children remain one-piece controls. */
+      (nodeId) => [nodeId, parseQuantity(mode !== "peer" ? "-1" : nodeId === "subtree-root" ? "-2" : nodeId === "subtree-bin-00" ? "-3" : "-1", "piece")],
     ));
     expect(storage.readSegmentedStockHead().worldRevision).toBe(initial.worldRevision + (mode === "peer" ? 2 : 1));
     expect(positions.positionsByItem("item-a").map((row) => [row.key.placementNodeId, row.measurements.primary.quantity]))

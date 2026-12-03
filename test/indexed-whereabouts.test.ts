@@ -9,6 +9,7 @@ import {
   InventoryWhereaboutsAction,
   stockAmount,
   parseQuantity,
+  scalarInventoryMeasurements,
   type InventoryOnceEventResult,
 } from "../src/index.js";
 import { createInMemoryInventoryDurableStorage, inventoryEventResourceKeys, type InventorySegmentedResourceEventPage } from "../src/storage-api.js";
@@ -120,6 +121,71 @@ async function whereaboutsFixture() {
 }
 
 describe("indexed item whereabouts reads", () => {
+
+  /** A transformation can legitimately retain one detached lifecycle across many different items. */
+  it("hydrates only requested current items while preserving complete shared-cohort history", async () => {
+    const targetItemId = "shared-item-a";
+    const otherItemIds = Array.from({ length: 32 }, /** Give every inherited output its own valid item. */ (_, index) => "shared-item-b-" + index);
+    const itemIds = [targetItemId, ...otherItemIds];
+    const catalog = defineInventoryCatalog({
+      itemRevisions: itemIds.map(/** All transformations use ordinary compatible scalar units. */ (itemId) => defineScalarInventoryItem({
+        itemId, revisionId: itemId + "-v1", axisId: "pieces", unit: "piece",
+      })),
+      activeItemRevisionIds: Object.fromEntries(itemIds.map(/** Resolve every output against its real catalog revision. */ (itemId) => [itemId, itemId + "-v1"])),
+    });
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({ catalog, storage, clock: clockAt(time3) });
+    await inventory.stock.receive({
+      operationId: "shared-cohort-receive", occurredAtEpochMs: time0,
+      to: { itemId: targetItemId, placementNodeId: "shared-store" }, amount: stockAmount("33", "piece"),
+    });
+    const detached = whereaboutsCohort((await inventory.stock.detach({
+      operationId: "shared-cohort-detach", occurredAtEpochMs: time1,
+      from: { itemId: targetItemId, placementNodeId: "shared-store" }, amount: stockAmount("33", "piece"),
+    })).event);
+    const transformed = await inventory.stock.transform({
+      operationId: "shared-cohort-transform", occurredAtEpochMs: time2,
+      consume: [{ position: detached.position, itemRevisionId: targetItemId + "-v1", amount: stockAmount("32", "piece") }],
+      produce: otherItemIds.map(/** Inherit the actual source lifecycle while changing the valid output item and revision. */ (itemId) => ({
+        position: { ...detached.position, itemId, itemRevisionId: itemId + "-v1" },
+        itemRevisionId: itemId + "-v1", amount: stockAmount("1", "piece"),
+      })),
+    });
+    expect(transformed.event.stockEffects).toHaveLength(33);
+    const input = { itemIds: [targetItemId] };
+    const snapshot = await inventory.read.snapshot();
+    const reader = storage.readPositionSegment();
+    const queryPositions = vi.fn(reader.queryPositions.bind(reader));
+    const capability: InventorySegmentedPositionStorageCapability = storage;
+    vi.spyOn(capability, "readPositionSegment").mockReturnValue({ ...reader, queryPositions });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Shared-cohort reads requested the complete world."));
+    const cold = createInventoryOnce({ storage, clock: clockAt(time3) });
+    const current = await cold.read.whereabouts(input);
+    const currentHydrations = queryPositions.mock.calls.filter(/** Exclude initial current-item discovery from exact-cohort hydration. */ ([selector]) => selector.whereaboutsIds !== undefined);
+    queryPositions.mockClear();
+    const history = await cold.read.whereaboutsHistory(input);
+    const historyHydrations = queryPositions.mock.calls.filter(/** History must inspect every retained item's actual current rows. */ ([selector]) => selector.whereaboutsIds !== undefined);
+    expect(current).toEqual(snapshot.whereabouts(input));
+    expect(history).toEqual(snapshot.whereaboutsHistory(input));
+    expect(current).toHaveLength(1);
+    expect(current[0]?.whereaboutsId).toBe(detached.whereaboutsId);
+    expect(current[0]?.itemIds).toEqual([...itemIds].sort());
+    expect(current[0]?.currentPositions).toHaveLength(1);
+    expect(current[0]?.currentPositions[0]?.key.itemId).toBe(targetItemId);
+    expect(current[0]?.currentPositions[0]?.measurements).toEqual(scalarInventoryMeasurements("pieces", parseQuantity("1", "piece")));
+    expect(current[0]?.resolved).toBe(false);
+    expect(current[0]?.history.map(/** Retain the complete lifecycle even though current physical output is item-filtered. */ ({ event }) => event.operationId))
+      .toEqual(["shared-cohort-detach", "shared-cohort-transform"]);
+    expect(history[0]?.itemIds).toEqual([...itemIds].sort());
+    expect(history[0]?.currentPositions).toHaveLength(itemIds.length);
+    expect(history[0]?.resolved).toBe(false);
+    expect(world).not.toHaveBeenCalled();
+    expect({ current: currentHydrations.length, history: historyHydrations.length })
+      .toEqual({ current: 1, history: itemIds.length });
+    expect(currentHydrations.map(/** Every current hydration remains restricted to the requested item and actual cohort. */ ([selector]) => selector))
+      .toEqual([{ itemId: targetItemId, whereaboutsIds: [detached.whereaboutsId] }]);
+  });
+
 
   /** A native adapter can index the public helper's keys without inventing undocumented dependency postings. */
   it.each([false, true])("reads an ordinary detached cohort from public resource postings (canonical=%s)", async (canonical) => {

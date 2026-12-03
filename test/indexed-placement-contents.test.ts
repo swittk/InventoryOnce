@@ -139,6 +139,17 @@ describe("indexed placement subtree contents", () => {
     };
     const scrapRows = await configured.read.positions(scrapSelector);
     expect(scrapRows).toHaveLength(2);
+    /** Pin the independently authored seed balances before later debit expectations reuse these rows. */
+    expect(scrapRows).toEqual(expect.arrayContaining([
+      {
+        key: { ...loosePosition("SCRAP", { ...dimensions, lotId: "DESTROYED", statusId: "damaged" }), itemRevisionId: "item-a-v2" },
+        measurements: scalarInventoryMeasurements("pieces", parseQuantity("3", "piece")),
+      },
+      {
+        key: { ...loosePosition("SCRAP-INNER", { ...dimensions, lotId: "DESTROYED-CHILD", statusId: "damaged" }), itemRevisionId: "item-a-v2" },
+        measurements: scalarInventoryMeasurements("pieces", parseQuantity("5", "piece")),
+      },
+    ]));
     const before = storage.readSegmentedStockHead();
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Subtree disposition read the complete world."));
     const catalogue = vi.spyOn(storage, "queryInventoryCatalogRecords").mockImplementation(() => { throw new Error("Subtree disposition enumerated catalogue definitions."); });
