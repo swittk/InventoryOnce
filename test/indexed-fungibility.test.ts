@@ -20,6 +20,82 @@ function definitions() {
 }
 
 describe("scoped fungibility dependency capture", () => {
+  /** Positive siblings do not expand claim discovery; actual signed debt must still reach their remote backing. */
+  it.each([false, true])("keeps fungibility claim discovery inside the selected lot unless debt connects it (debt=%s)", async (debt) => {
+    const catalog = definitions();
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({ catalog, storage: backing, clock: clockAt(time3), deficitPolicy: InventoryDeficitPolicy.Record });
+    await inventory.stock.receiveMany({
+      /** Produce both the selected lot and the other claim's real backing. */
+      operationId: "member-scope-stock",
+      /** All physical capacity predates the claim. */
+      occurredAtEpochMs: time0,
+      /** L2 spans two placements while L1 is restricted to A. */
+      lines: [
+        { to: { itemId: "first", placementNodeId: "A", lotId: "L1" }, amount: stockAmount("3", "piece") },
+        { to: { itemId: "first", placementNodeId: "A", lotId: "L2" }, amount: stockAmount("2", "piece") },
+        { to: { itemId: "first", placementNodeId: "B", lotId: "L2" }, amount: stockAmount("2", "piece") },
+      ],
+    });
+    await inventory.reservations.reserve({
+      /** Admit a genuine claim that can extend discovery from A to B. */
+      operationId: "member-scope-reserve",
+      /** The member's selected L1 query must not follow this claim without debt. */
+      reservationId: "other-lot",
+      /** Keep the claim within the first fungibility member. */
+      itemRevisionId: "first-v1",
+      /** Only L2 stock at A or B can satisfy its demand. */
+      selector: { itemId: "first", placementNodeIds: ["A", "B"], lotIds: ["L2"] },
+      /** Admission needs stock from both placements. */
+      requested: parseQuantity("3", "piece"),
+      /** Retain this scope before the optional physical loss. */
+      createdAtEpochMs: time1,
+    });
+    if (debt) await inventory.stock.issue({
+      /** Actual excess loss creates a legitimate same-placement debt bridge. */
+      operationId: "member-scope-loss",
+      /** Keep the original claim active while recording physical truth. */
+      occurredAtEpochMs: time2,
+      /** The signed L2 row shares the selected L1 direct pool. */
+      from: { itemId: "first", placementNodeId: "A", lotId: "L2" },
+      /** Two received pieces followed by three issued pieces leave one piece of debt. */
+      amount: stockAmount("3", "piece"),
+    });
+    /** Public request restricts the member scope to L1 at A. */
+    const request = {
+      /** Select the exact retained substitution pool. */
+      fungibilityRevisionId: "pool-v1",
+      /** One basis unit is sufficient to exercise selected availability. */
+      requested: parseQuantity("1", "equivalent"),
+      /** Preserve the ordinary FIFO allocation policy. */
+      method: InventoryAllocationMethod.Fifo,
+      /** Other lot claims are relevant only through genuine debt. */
+      scope: { placementNodeIds: ["A"], lotIds: ["L1"] },
+      /** All lifecycle and physical facts are visible. */
+      atEpochMs: time3,
+    };
+    const expected = planInventoryFungibilityAllocation({ catalog, world: await backing.readWorld(), ...request });
+    /** Capture actual source pool calls without changing returned stock or claims. */
+    const readPool = backing.readSegmentedStockPool.bind(backing);
+    const pools = vi.spyOn(backing, "readSegmentedStockPool").mockImplementation(
+      /** Delegate the current reader while preserving its observable query arguments. */
+      (input) => readPool(input),
+    );
+    const world = vi.spyOn(backing, "readWorld").mockRejectedValue(new Error("Scoped fungibility requested the complete world."));
+    try {
+      expect(await inventory.fungibility.plan(request)).toEqual(expected);
+      const remote = pools.mock.calls.some(
+        /** Only an actual L2 dependency should acquire the remote B pool. */
+        ([input]) => input.selector.placementNodeIds?.includes("B") === true,
+      );
+      expect(remote).toBe(debt);
+      expect(world).not.toHaveBeenCalled();
+    } finally {
+      pools.mockRestore();
+      world.mockRestore();
+    }
+  });
+
   it("keeps each historical claim cut separate after a later rebind and release", async () => {
     const catalog = definitions();
     const backing = createInMemoryInventoryDurableStorage();

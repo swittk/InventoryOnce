@@ -312,7 +312,9 @@ it.each([
       expect(storage.readSegmentedStockHead()).toEqual({ ...beforeAccepted, worldRevision: beforeAccepted.worldRevision + 1 });
       const acceptedHead = storage.readSegmentedStockHead();
       await expect(inventory.reservations.reserve({
-        ...command, operationId: "axis-competing-b", reservationId: "competing-B", requested: parseQuantity("2", "kg"),
+        ...command, operationId: "axis-competing-b", reservationId: "competing-B",
+        /** Expired A still absorbs signed debt, so two kilograms fit alone but not beside B. */
+        requested: parseQuantity("2", "kg"),
       })).rejects.toThrow("cannot all be fulfilled");
       expect(await storage.readOperation("axis-competing-b")).toBeUndefined();
       expect(await inventory.read.reservation("competing-B")).toBeUndefined();
@@ -334,6 +336,15 @@ it.each([
       requested: parseQuantity(hasRealDebt ? "1" : "2", "kg"),
       fulfillable: parseQuantity("1", "kg"), shortage: parseQuantity(hasRealDebt ? "0" : "1", "kg"),
     }]);
+    /** Prove the rejected two-kilogram request fits when B's competing demand is absent. */
+    await inventory.reservations.release({ operationId: "axis-release-b-control", reservationId: "B", occurredAtEpochMs: time3 });
+    const unopposed = await inventory.reservations.reserve({
+      ...command, operationId: "axis-competing-b", reservationId: "competing-B",
+      /** Retain exactly the quantity rejected while B was active. */
+      requested: parseQuantity("2", "kg"),
+    });
+    expect(unopposed.reservation.requested).toEqual(parseQuantity("2", "kg"));
+    expect(await inventory.read.positions({ itemId: item.itemId })).toEqual(physical);
   });
 
 /** Seed real expiring loose stock beside a shared intact ten-piece package on either supported route. */
@@ -1967,3 +1978,143 @@ it.each([
     world.mockRestore();
   }
 }, 30_000);
+
+/** Exact bindings retain their linear solver above the broad graph's edge limit. */
+it.each([false, true])("reports independently admitted exact claims beyond the broad edge limit (canonical=%s)", async (canonical) => {
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage, createTabletCatalog(), clockAt(time3), InventoryDeficitPolicy.Record);
+  await inventory.stock.receive({
+    /** Seed one real row before the large claim is admitted. */
+    operationId: "exact-large-initial",
+    /** Stock precedes the claim. */
+    occurredAtEpochMs: time0,
+    /** The later exact allocation uses this same shelf. */
+    to: loosePosition("exact-large", { lotId: "initial" }),
+    /** One row fully funds the prospective demand. */
+    amount: stockAmount("8193", "piece"),
+  });
+  await inventory.reservations.reserve({
+    /** Admit while one row covers the complete demand. */
+    operationId: "exact-large-reserve",
+    /** Retain this claim during physical replacement. */
+    reservationId: "large-exact",
+    /** Both claims share one immutable report group. */
+    itemRevisionId: "item-a-v2",
+    /** Replacement lots remain within this declared shelf. */
+    selector: { itemId: "item-a", placementNodeIds: ["exact-large"] },
+    /** Demand does not change when backing becomes many rows. */
+    requested: parseQuantity("8193", "piece"),
+    /** The claim predates the recorded loss. */
+    createdAtEpochMs: time1,
+  });
+  await inventory.stock.issue({
+    /** Physical loss must remain recordable with an active claim. */
+    operationId: "exact-large-loss",
+    /** Lose the original backing before replacement arrives. */
+    occurredAtEpochMs: time1,
+    /** Remove only the original large row. */
+    from: loosePosition("exact-large", { lotId: "initial" }),
+    /** Leave the original claim wholly short without cancelling it. */
+    amount: stockAmount("8193", "piece"),
+  });
+  await inventory.stock.receiveMany({
+    /** Create genuine replacement rows through one public batch. */
+    operationId: "exact-large-replacement",
+    /** All replacement stock precedes exact binding. */
+    occurredAtEpochMs: time2,
+    /** Distinct lots require 8,193 exact allocation entries. */
+    lines: Array.from({ length: 8193 },
+      /** Every generated line is ordinary physical stock. */
+      (_, index) => ({
+        /** Distinct lot identity preserves each physical row. */
+        to: loosePosition("exact-large", { lotId: "replacement-" + String(index).padStart(4, "0") }),
+        /** Each divisible row holds exactly one piece. */
+        amount: stockAmount("1", "piece"),
+      })),
+  });
+  /** Real published keys become the exact binding input. */
+  const largeRows = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["exact-large"] });
+  expect(largeRows).toHaveLength(8193);
+  const large = await inventory.reservations.allocate({
+    /** Freeze the replacement stock without a new claim. */
+    operationId: "exact-large-bind",
+    /** Preserve the independently admitted demand. */
+    reservationId: "large-exact",
+    /** Each public row contributes its full unit. */
+    allocations: largeRows.map(
+      /** Retain every complete current physical identity. */
+      ({ key }) => ({
+        /** Preserve item, revision, shelf and lot. */
+        position: key,
+        /** Bind the exact single-piece row. */
+        quantity: parseQuantity("1", "piece"),
+      })),
+    /** Bind after every replacement receipt. */
+    occurredAtEpochMs: time2,
+  });
+  expect(large.reservation.allocations).toHaveLength(8193);
+  await inventory.stock.receive({
+    /** Fund a disconnected second claim. */
+    operationId: "exact-small-stock",
+    /** The large claim is already exactly allocated. */
+    occurredAtEpochMs: time2,
+    /** Separate shelves prevent admission competition. */
+    to: loosePosition("exact-small"),
+    /** Fully cover the second demand. */
+    amount: stockAmount("1", "piece"),
+  });
+  await inventory.reservations.reserve({
+    /** Admit independently from the large bound claim. */
+    operationId: "exact-small-reserve",
+    /** Both retained identities must appear in the report. */
+    reservationId: "small-exact",
+    /** Use the same immutable reservation axis. */
+    itemRevisionId: "item-a-v2",
+    /** This shelf is disjoint from the large allocation. */
+    selector: { itemId: "item-a", placementNodeIds: ["exact-small"] },
+    /** Its real received piece fully funds admission. */
+    requested: parseQuantity("1", "piece"),
+    /** Retain the same report cut. */
+    createdAtEpochMs: time2,
+  });
+  const smallRow = (await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["exact-small"] }))[0];
+  if (smallRow === undefined) throw new Error("Expected the independently received small row.");
+  await inventory.reservations.allocate({
+    /** Make the shared report group entirely exact. */
+    operationId: "exact-small-bind",
+    /** Bind only the independent small demand. */
+    reservationId: "small-exact",
+    /** Use its genuine complete published key. */
+    allocations: [{ position: smallRow.key, quantity: parseQuantity("1", "piece") }],
+    /** Both bindings precede the report. */
+    occurredAtEpochMs: time2,
+  });
+  const before = storage.readSegmentedStockHead();
+  const world = vi.spyOn(storage, "readWorld");
+  if (!canonical) world.mockRejectedValue(new Error("Native exact-only report requested the complete world."));
+  try {
+    const report = await inventory.read.reservationFeasibility(time3);
+    expect(report.status).toBe(InventoryReservationFeasibilityStatus.Feasible);
+    expect(report.groups).toEqual([{
+      /** Both claims retain their common public item group. */
+      itemId: "item-a",
+      /** Their original revision reserves pieces. */
+      axisId: "pieces",
+      /** Neither independently admitted claim may disappear. */
+      reservationIds: ["large-exact", "small-exact"],
+      /** Demand includes every exact allocated row. */
+      requested: parseQuantity("8194", "piece"),
+      /** Existing exact accounting fully covers both claims. */
+      fulfillable: parseQuantity("8194", "piece"),
+      /** No broad assignment search is required. */
+      shortage: parseQuantity("0", "piece"),
+    }]);
+    const availability = await inventory.read.availability({ itemId: "item-a" }, time3);
+    expect(availability.reservationFeasibility).toEqual(report);
+    expect(availability.revisions[0]?.physicalOnHand.primary.quantity).toEqual(parseQuantity("8194", "piece"));
+    expect(storage.readSegmentedStockHead()).toEqual(before);
+    if (!canonical) expect(world).not.toHaveBeenCalled();
+  } finally {
+    world.mockRestore();
+  }
+}, 180_000);

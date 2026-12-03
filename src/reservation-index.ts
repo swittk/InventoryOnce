@@ -11,6 +11,14 @@ export interface InventoryReservationIndexKeyGroup {
   readonly keys: readonly string[];
 }
 
+/** Active alternatives and reusable candidate metadata at one fixed occurrence cut. */
+interface InventoryReservationPreparedKeyGroup extends InventoryReservationIndexKeyGroup {
+  /** Sum of retained posting sizes bounds the active candidate count without another key walk. */
+  readonly retainedCount: number;
+  /** Query-local identity of the exact ordered active keys keeps intersection encoding independent of path depth. */
+  readonly identity: number;
+}
+
 /** One candidate branch; every group must match before the semantic selector check. */
 export interface InventoryReservationIndexClause {
   /** Conjunctive groups of alternative posting keys. */
@@ -473,7 +481,9 @@ export class InMemoryInventoryReservationIndex {
     /** Reuse intersections with no remaining unmatched candidates within this fixed-cut query. */
     const exhaustedIntersections = new Set<string>();
     /** Shared subtree groups resolve their active alternatives only once at this occurrence cut. */
-    const activeGroups = new Map<InventoryReservationIndexKeyGroup, InventoryReservationIndexKeyGroup>();
+    const activeGroups = new Map<InventoryReservationIndexKeyGroup, InventoryReservationPreparedKeyGroup>();
+    /** Equal active key arrays share a compact identity even when their small clause groups are distinct objects. */
+    const groupIdentities = new Map<string, number>();
     /** Count only far enough to prove whether a posting can improve the current candidate bound. */
     const postingCountAtCut = (key: string, limit: number): number => {
       /** Retain traversal progress when a later clause needs a larger bound for this posting. */
@@ -499,54 +509,67 @@ export class InMemoryInventoryReservationIndex {
       const residualInput = input.selection === InventoryReservationQuerySelection.BroadRepresentatives || clause.positionQuery === undefined
         ? input : { ...input, positions: [clause.positionQuery] };
       /** Only alternatives active at this cut can affect membership or the intersection identity. */
-      const groups: InventoryReservationIndexKeyGroup[] = [];
+      const groups: InventoryReservationPreparedKeyGroup[] = [];
+      /** Compact group identities avoid repeatedly serializing a shared long ancestry. */
+      const identities: number[] = [];
+      /** An empty conjunctive group excludes the clause before candidate counting. */
+      let empty = false;
       for (const group of clause.groups) {
         let active = activeGroups.get(group);
         if (active === undefined) {
           const keys: string[] = [];
-          for (const key of group.keys) if (postingCountAtCut(key, 1) > 0) keys.push(key);
+          let retainedCount = 0;
+          for (const key of group.keys) if (postingCountAtCut(key, 1) > 0) {
+            keys.push(key);
+            retainedCount += this.postings.get(key)?.size ?? 0;
+          }
+          /** Serialize a shared group's ordered keys once, before its object is cached. */
+          const keyIdentity = JSON.stringify(keys);
+          let identity = groupIdentities.get(keyIdentity);
+          if (identity === undefined) {
+            identity = groupIdentities.size;
+            groupIdentities.set(keyIdentity, identity);
+          }
           active = {
             /** Omit ended or future subtree postings without rescanning the captured path. */
             keys,
+            /** Reuse the exact retained-size bound for this active key group. */
+            retainedCount,
+            /** Reuse the canonical compact key identity across repeated clauses. */
+            identity,
           };
           activeGroups.set(group, active);
         }
         groups.push(active);
-        if (active.keys.length === 0) break;
+        identities.push(active.identity);
+        if (active.keys.length === 0) { empty = true; break; }
       }
+      if (empty) continue;
+      /** Group identity order preserves the original collision-free intersection definition. */
+      const intersectionIdentity = JSON.stringify(identities);
+      if (exhaustedIntersections.has(intersectionIdentity)) continue;
       /** Retained sizes provide a cheap initial upper bound, never the final active comparison. */
-      let smallest: InventoryReservationIndexKeyGroup | undefined;
+      let smallest: InventoryReservationPreparedKeyGroup | undefined;
       /** Every selected candidate group's actual active count is at most this current bound. */
       let smallestCount = Infinity;
       for (const group of groups) {
-        /** Sum alternative posting sizes without traversing their retained history. */
-        let retainedCount = 0;
-        for (const key of group.keys) retainedCount += this.postings.get(key)?.size ?? 0;
-        if (retainedCount < smallestCount) { smallest = group; smallestCount = retainedCount; }
+        if (group.retainedCount < smallestCount) { smallest = group; smallestCount = group.retainedCount; }
       }
       if (smallestCount === 0) continue;
-      /** Ordered eligible groups identify repeated intersections independently of inactive alternatives. */
-      const eligibleGroups: string[][] = [];
       for (const group of groups) {
         /** Exact when smaller than the current bound, otherwise sufficient to reject this candidate. */
         let count = 0;
-        /** Only alternatives with an interval active at this cut contribute to the group's identity. */
-        const eligibleKeys: string[] = [];
         for (const key of group.keys) {
           /** Single-group queries need presence only, preserving early bounded representative reads. */
           const limit = clause.groups.length === 1 ? 1 : Math.max(1, smallestCount - count);
           /** Continue at most to the current best bound and retain this work for later clauses. */
           const activeCount = postingCountAtCut(key, limit);
-          if (activeCount > 0) { count += activeCount; eligibleKeys.push(key); }
+          if (activeCount > 0) count += activeCount;
         }
-        eligibleGroups.push(eligibleKeys);
         if (count < smallestCount) { smallest = group; smallestCount = count; }
         if (count === 0) break;
       }
       if (smallest === undefined || smallestCount === 0) continue;
-      /** Collision-free identity of the ordered eligible posting groups within this query. */
-      const intersectionIdentity = JSON.stringify(eligibleGroups);
-      if (exhaustedIntersections.has(intersectionIdentity)) continue;
       /** Residual rejections may match another position, so only fully consumed intersections are reusable. */
       let intersectionIsExhausted = true;
       for (const key of smallest.keys) {

@@ -25,7 +25,14 @@ describe("indexed ordinary reservation lifecycle", () => {
     /** Both reads must keep exact binding history while ordinary native work stays bounded. */
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Exact rebind queried the complete world."));
     /** Publish an exact binding through the public lifecycle owner. */
-    const bind = (reservationId: string, placementNodeId: string, operationId: string) =>
+    const bind = ({ reservationId, placementNodeId, operationId }: {
+      /** Existing logical claim being rebound. */
+      readonly reservationId: string;
+      /** Physical destination of this exact allocation. */
+      readonly placementNodeId: string;
+      /** Immutable lifecycle operation identity, including equal-time replacements. */
+      readonly operationId: string;
+    }) =>
       inventory.reservations.allocate({
         /** Distinguish each immutable allocation fact, including equal-time replacements. */
         operationId,
@@ -151,11 +158,11 @@ describe("indexed ordinary reservation lifecycle", () => {
         selector: { itemId: "item-a", placementNodeIds: ["a", "b"] }, requested: parseQuantity("1", "piece"),
         createdAtEpochMs: now, ...(reservationId === "expires" ? { expiresAtEpochMs: time3 } : {}),
       });
-      await bind(reservationId, "a", "first-" + reservationId);
+      await bind({ reservationId, placementNodeId: "a", operationId: "first-" + reservationId });
     }
     now = time2;
-    await bind("expires", "b", "rebind-expires");
-    await bind("releases", "b", "rebind-releases");
+    await bind({ reservationId: "expires", placementNodeId: "b", operationId: "rebind-expires" });
+    await bind({ reservationId: "releases", placementNodeId: "b", operationId: "rebind-releases" });
     expectHolds({
       /** Direct placement whose complete holds are compared. */
       placementNodeId: "a",
@@ -196,7 +203,7 @@ describe("indexed ordinary reservation lifecycle", () => {
       /** Exact immutable allocation operations responsible for those claims. */
       operationIds: ["rebind-expires", "rebind-releases"],
     });
-    await bind("releases", "a", "equal-time-rebind");
+    await bind({ reservationId: "releases", placementNodeId: "a", operationId: "equal-time-rebind" });
     expectHolds({
       /** Direct placement whose complete holds are compared. */
       placementNodeId: "a",
@@ -1565,7 +1572,7 @@ it.each([12, 24])("chooses active posting counts across %i distinct retained lot
 );
 
 /** Real lots at one accepted path must share subtree-key preparation and active alternative reads. */
-it("reuses a captured subtree path and excludes other revisions before posting work", async () => {
+it.each([false, true])("reuses a captured subtree path and excludes other revisions before posting work (activeAncestors=%s)", async (activeAncestors) => {
   const storage = createInMemoryInventoryDurableStorage();
   const inventory = createInventoryOnce({ catalog: createTabletCatalog(), storage, clock: { nowEpochMs: () => time3 } });
   const depth = 24;
@@ -1621,6 +1628,26 @@ it("reuses a captured subtree path and excludes other revisions before posting w
     /** All queried rows and claims exist at this cut. */
     createdAtEpochMs: time1,
   });
+  /** Active ancestor alternatives exercise retained-size and intersection-identity reuse after the first result. */
+  const ancestorClaims: string[] = [];
+  if (activeAncestors) for (let index = 0; index < depth; index += 1) {
+    const reservationId = "shared-path-ancestor-" + String(index).padStart(2, "0");
+    ancestorClaims.push(reservationId);
+    await inventory.reservations.reserve({
+      /** Publish each genuine ancestral scope independently. */
+      operationId: "reserve-" + reservationId,
+      /** Every active scope must survive the repeated physical queries. */
+      reservationId,
+      /** Match the current physical rows. */
+      itemRevisionId: "item-a-v2",
+      /** All ancestor claims share the same received leaf capacity. */
+      selector: { itemId: "item-a", withinPlacementNodeIds: ["shared-path-" + index] },
+      /** Twenty-five total claims fit in the thirty-two genuine pieces. */
+      requested: parseQuantity("1", "piece"),
+      /** Each ancestor posting is active at the measured cut. */
+      createdAtEpochMs: time1,
+    });
+  }
   const pool = storage.readSegmentedStockPool({
     /** Capture real current stock at the selected bin. */
     selector: { itemId: "item-a", placementNodeIds: [bin] },
@@ -1653,7 +1680,7 @@ it("reuses a captured subtree path and excludes other revisions before posting w
     expect(storage.querySegmentedReservations({ positions, atEpochMs: time1 }).operations.map(
       /** Compare complete selected claim membership. */
       ({ reservationId }) => reservationId,
-    )).toEqual(["shared-path-claim"]);
+    )).toEqual([...ancestorClaims, "shared-path-claim"]);
     /** Observe key construction directly, including inactive ancestor alternatives. */
     const subtreeSerializations = stringify.mock.calls.filter(
       /** Distinguish actual posting-key creation from ordinary result/intersection serialization. */

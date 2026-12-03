@@ -383,8 +383,10 @@ export function assertInventoryAffectedReservationsFeasible(input: InventoryAffe
 
 /** Exact pre-event resources whose complete claim competition component must remain feasible. */
 export interface InventoryPhysicalReservationCompetitionInput extends AssertInventoryReservationsFeasibleInput {
-  /** Physical source identities captured before their available stock can disappear. */
+  /** Physical source and target identities affected by the protected operation. */
   readonly positions: readonly InventoryStockPositionKey[];
+  /** A form rewrite also protects real target capacity introduced by its resulting projection. */
+  readonly resultingProjection?: InventoryReservationStockSource;
 }
 
 /** Retain the complete pre-event claim component of a protected physical partition. */
@@ -405,6 +407,8 @@ interface InventoryReservationCompetitionSeedsInput extends AssertInventoryReser
   readonly previousReservation?: InventoryReservation;
   /** Exact pre-event resources affected by physical preparation. */
   readonly positions?: readonly InventoryStockPositionKey[];
+  /** Optional real result rows connect newly funded targets without replacing pre-event source edges. */
+  readonly resultingProjection?: InventoryReservationStockSource;
   /** Global diagnostics retain every active component and its exact signed backing once. */
   readonly allActiveClaims?: boolean;
 }
@@ -606,9 +610,13 @@ function reservationCompetitionComponents(
       readonly capacity: Quantity;
       /** Package or serial restrictions already resolved for this exact physical row. */
       readonly restrictions: ReservationPositionIssueRestrictions;
+      /** Newly created target rows use metadata from the same accepted result projection. */
+      readonly stock?: InventoryReservationStockContext;
     },
   ): ReservationCompetitionComponent | undefined {
     let connected: ReservationCompetitionComponent | undefined;
+    /** Ordinary edges use pre-event metadata; additional target edges retain their actual result context. */
+    const stock = issue?.stock ?? projection;
     const identity = inventoryStockPositionIdentity(query.position);
     /** Only reports retain positive eligibility; admissions keep their original streaming graph. */
     const eligibleClaims = input.allActiveClaims && !query.deficitPool ? new Set<InventoryReservation>() : undefined;
@@ -635,9 +643,9 @@ function reservationCompetitionComponents(
         const eligible = query.deficitPool
           ? claim.allocations.length > 0
             ? scope.allocationPlacementNodes.has(query.position.placementNodeId ?? "")
-            : inventoryStockPositionMatchesSelector(query.position, inventoryRecordedDeficitPoolSelector(claim.selector, claim.itemRevisionId), projection.placement)
+            : inventoryStockPositionMatchesSelector(query.position, inventoryRecordedDeficitPoolSelector(claim.selector, claim.itemRevisionId), stock.placement)
           : (claim.allocations.length === 0 || scope.allocationPositions.has(identity)) &&
-            reservationPositionEligible(claim, projection, query.position, input.atEpochMs);
+            reservationPositionEligible(claim, stock, query.position, input.atEpochMs);
         if (!eligible) continue;
         // Broad claims compete only when an exact storable draw fits within their request.
         // Exact measured bindings and direct-pool debt retain their existing capacity edges.
@@ -709,6 +717,35 @@ function reservationCompetitionComponents(
       if (position !== undefined && position.key.itemRevisionId === pool.revisionId && position.key.transferId === undefined) {
         component.positionIds.add(identity);
       }
+    }
+  }
+  if (input.resultingProjection !== undefined) {
+    /** Reuse the actual result indexes; only affected identities can add new protected capacity. */
+    const resulting = inventoryReservationStockContext(input.resultingProjection);
+    for (const key of input.positions ?? []) {
+      if (!postedRevisionIds.has(key.itemRevisionId)) continue;
+      const position = resulting.positions[inventoryStockPositionIdentity(key)];
+      if (position === undefined || position.key.transferId !== undefined || position.key.placementNodeId === undefined) continue;
+      const item = input.catalog.itemRevision(position.key.itemRevisionId);
+      const axis = input.catalog.measurementAxis(item, item.reservationAxisId);
+      const capacity = inventoryMeasurementAt(position.measurements, axis.axisId, axis.unit);
+      // A zero or negative result adds no positive target resource; original debt edges remain above.
+      if (capacity.amountMinor <= 0) continue;
+      const ancestry = !needsAncestry ? [] : typeof resulting.placement === "function"
+        ? resulting.placement(position.key.placementNodeId) : inventoryPlacementAncestry(resulting.placement, position.key.placementNodeId);
+      connectResource({
+        /** The protected target is an actual row from the projected event. */
+        position: position.key,
+        /** Retain the target's accepted physical path. */
+        ancestry,
+      }, true, {
+        /** Only genuine positive result capacity creates this target edge. */
+        capacity,
+        /** Preserve exact package, serial and loose-stock draw restrictions. */
+        restrictions: createIndivisibleReservationIncrement(input.catalog, position, axis.axisId, capacity, true),
+        /** Eligibility uses the same accepted result metadata. */
+        stock: resulting,
+      });
     }
   }
   /** Resolve every reached identity once after all real capacity and debt edges have joined. */
@@ -808,12 +845,13 @@ export function inspectWorkingInventoryReservationFeasibility({
       /** A nonempty retained allocation list selects the existing exact-claim path. */
       (allocations) => allocations.length > 0
     );
-    // Index lengths give a conservative bound without building a second eligibility graph.
-    // One claim cannot contain disconnected claim components and keeps the existing solver limits.
+    // Exact bindings use their existing stock preparation and linear solver without broad graph limits.
+    // Other groups use index lengths to select the bounded single solver or component discovery.
     const rowCount = projection.positionIdsByItemRevisionId[first.itemRevisionId]?.length ?? 0;
-    const fitsSingleSolver = reservations.length <= MAXIMUM_RESERVATION_FEASIBILITY_RESERVATIONS &&
-      (reservations.length === 1 || (rowCount <= MAXIMUM_RESERVATION_FEASIBILITY_POSITIONS &&
-        (allClaimsExactlyAllocated || reservations.length * rowCount <= MAXIMUM_RESERVATION_FEASIBILITY_EDGES)));
+    const fitsSingleSolver = allClaimsExactlyAllocated ||
+      (reservations.length <= MAXIMUM_RESERVATION_FEASIBILITY_RESERVATIONS &&
+        (reservations.length === 1 || (rowCount <= MAXIMUM_RESERVATION_FEASIBILITY_POSITIONS &&
+          reservations.length * rowCount <= MAXIMUM_RESERVATION_FEASIBILITY_EDGES)));
     const feasibility = fitsSingleSolver
       ? reservationGroupFeasibility({
           /** Preserve the selected immutable catalogue and captured physical authority. */
@@ -1722,6 +1760,8 @@ function reservationGroupFeasibility({
   const broadReservations: InventoryReservation[] = [];
   /** Captured positive eligibility already proved candidate membership at this cut. */
   const candidatePositionIdentities = new Set<string>(capturedEligibility?.keys());
+  /** Retain eligible exact claim references while their allocation positions are already being resolved. */
+  const exactEligibility = new Map<string, Set<InventoryReservation>>();
   /** Resolve indexed claim references to their original allocation and graph slots. */
   const indexByReservation = new Map<InventoryReservation, number>();
   /** Common scale includes requested, allocated and remaining stock quantities. */
@@ -1749,9 +1789,14 @@ function reservationGroupFeasibility({
         reservationPositionEligible(reservation, projection, position.key, atEpochMs)
       ) {
         candidatePositionIdentities.add(identity);
+        let claims = exactEligibility.get(identity);
+        if (claims === undefined) exactEligibility.set(identity, claims = new Set());
+        claims.add(reservation);
       }
     }
   }
+  /** Pure exact groups reuse resolved bindings instead of searching every allocation for every row. */
+  const preparedEligibility = capturedEligibility ?? (broadReservations.length === 0 ? exactEligibility : undefined);
   if (broadReservations.length > 0 && capturedEligibility === undefined) {
     for (const identity of inventorySparseRecordValue(
       projection.positionIdsByItemRevisionId,
@@ -1813,13 +1858,13 @@ function reservationGroupFeasibility({
     /** Whether an eligible prospective claim could draw the whole unfixed row. */
     let broadCanUseWholeRow = false;
     /** Diagnostic edges have already passed the same selector, expiry and legal-increment checks. */
-    const eligibleClaims = capturedEligibility === undefined ? reservations : capturedEligibility.get(identity) ?? [];
+    const eligibleClaims = preparedEligibility === undefined ? reservations : preparedEligibility.get(identity) ?? [];
     for (const reservation of eligibleClaims) {
       // Discovery and this group share the same immutable claim objects.
       const reservationIndex = indexByReservation.get(reservation)!;
       const allocations = allocationsByReservation[reservationIndex];
       if (allocations === undefined) continue;
-      if (capturedEligibility !== undefined || (
+      if (preparedEligibility !== undefined || (
         allocations.length === 0
           ? reservationPositionEligible(
               reservation,

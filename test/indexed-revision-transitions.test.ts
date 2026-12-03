@@ -168,6 +168,119 @@ describe("indexed revision transition", () => {
     if (readWorld !== undefined) expect(readWorld).not.toHaveBeenCalled();
   });
 
+  /** A protected form rewrite retains target claims after their original stock was lost. */
+  it.each([false, true])("protects target claims when transition capacity has no pre-event row (canonical=%s)", async (canonical) => {
+    const { oldInventory, inventory, storage } = await revisionFixture(canonical);
+    await oldInventory.stock.receive({
+      /** Seed source stock for a real conversion. */
+      operationId: "missing-target-source",
+      /** Source stock predates target publication. */
+      occurredAtEpochMs: time1,
+      /** Both forms occupy the same physical pool. */
+      to: { itemId: "subject", placementNodeId: "store" },
+      /** Twenty pieces convert into two boxes. */
+      amount: stockAmount("20", "piece"),
+    });
+    await inventory.catalog.publish({
+      /** Activate the target before its claim is admitted. */
+      operationId: "missing-target-publish",
+      /** Retain the old physical rows under their immutable form. */
+      occurredAtEpochMs: time2,
+    });
+    await inventory.stock.receive({
+      /** Real stock supplies the original target claim. */
+      operationId: "missing-target-stock",
+      /** Receive before reserving the target quantity. */
+      occurredAtEpochMs: time2,
+      /** The rewrite will recreate this same target position. */
+      to: { itemId: "subject", placementNodeId: "store" },
+      /** Fully cover admission before the later loss. */
+      amount: stockAmount("3", "box"),
+    });
+    const admitted = await inventory.reservations.reserve({
+      /** Establish the claim through supported admission. */
+      operationId: "missing-target-reserve",
+      /** Retain this claim through the physical loss. */
+      reservationId: "missing-target-claim",
+      /** Demand belongs to the new immutable form. */
+      itemRevisionId: "subject-v2",
+      /** Only the recreated target pool can fund the claim. */
+      selector: { itemId: "subject", placementNodeIds: ["store"] },
+      /** Two converted boxes alone cannot cover three. */
+      requested: parseQuantity("3", "box"),
+      /** Admission has genuine original backing. */
+      createdAtEpochMs: time2,
+    });
+    await inventory.stock.issue({
+      /** Physical loss must not be vetoed by the active claim. */
+      operationId: "missing-target-loss",
+      /** Remove stock after the supported admission. */
+      occurredAtEpochMs: time2,
+      /** No target row remains for pre-event discovery. */
+      from: { itemId: "subject", placementNodeId: "store" },
+      /** Preserve the active three-box demand without backing. */
+      amount: stockAmount("3", "box"),
+    });
+    expect(storage.readPositionSegment().positionsByItemRevision("subject-v2")).toEqual([]);
+    expect((await inventory.read.reservationFeasibility(time3)).groups.map(
+      /** Observe the actual shortage before the rewrite. */
+      ({ shortage }) => shortage,
+    )).toEqual([parseQuantity("3", "box")]);
+    const world = vi.spyOn(storage, "readWorld");
+    if (!canonical) world.mockRejectedValue(new Error("Native transition requested the complete world."));
+    try {
+      const plan = await inventory.stock.planRevisionTransition(request);
+      expect(plan.applicable).toBe(true);
+      const before = storage.readSegmentedStockHead();
+      await expect(inventory.stock.transitionRevision({
+        /** This explicit form rewrite must protect its target component. */
+        operationId: "missing-target-transition",
+        /** Test both legs against the still-active target demand. */
+        occurredAtEpochMs: time3,
+        /** Use the actual public preview. */
+        plan,
+      })).rejects.toThrow("Inventory reservations cannot all be fulfilled simultaneously: missing-target-claim.");
+      expect(storage.readSegmentedStockHead()).toEqual(before);
+      expect(await storage.readOperation("missing-target-transition")).toBeUndefined();
+      expect(await inventory.read.reservation("missing-target-claim")).toEqual(admitted.reservation);
+      expect(storage.readPositionSegment().positionsByItemRevision("subject-v1").map(
+        /** Rejection preserves the original physical source quantity. */
+        ({ measurements }) => measurements.primary.quantity,
+      )).toEqual([parseQuantity("20", "piece")]);
+      expect(storage.readPositionSegment().positionsByItemRevision("subject-v2")).toEqual([]);
+      await inventory.stock.receive({
+        /** Ordinary receipt may partially fund a shortage without a veto. */
+        operationId: "missing-target-top-up",
+        /** Preserve the active claim at the same cut. */
+        occurredAtEpochMs: time3,
+        /** One box makes the two-box rewrite fully funded. */
+        to: { itemId: "subject", placementNodeId: "store" },
+        /** An existing shortage does not block physical receive. */
+        amount: stockAmount("1", "box"),
+      });
+      const fundedPlan = await inventory.stock.planRevisionTransition(request);
+      expect(fundedPlan.applicable).toBe(true);
+      const applied = await inventory.stock.transitionRevision({
+        /** Reuse the identity rejected before any operation was retained. */
+        operationId: "missing-target-transition",
+        /** Apply the newly funded form rewrite. */
+        occurredAtEpochMs: time3,
+        /** This fresh preview includes the ordinary top-up. */
+        plan: fundedPlan,
+      });
+      expect(applied.replayed).toBe(false);
+      expect(storage.readPositionSegment().positionsByItemRevision("subject-v1")).toEqual([]);
+      expect(storage.readPositionSegment().positionsByItemRevision("subject-v2").map(
+        /** Exact target capacity now covers all retained demand. */
+        ({ measurements }) => measurements.primary.quantity,
+      )).toEqual([parseQuantity("3", "box")]);
+      expect(await inventory.read.reservation("missing-target-claim")).toEqual(admitted.reservation);
+      if (!canonical) expect(world).not.toHaveBeenCalled();
+    } finally {
+      world.mockRestore();
+    }
+  });
+
   it.each([false, true])("transitions selected stock despite a disconnected target-revision shortage and replays exactly (canonical=%s)", async (canonical) => {
     const { oldInventory, inventory, storage } = await revisionFixture(canonical);
     for (const [lotId, quantity] of [["A", "20"], ["B", "10"]] as const) {
@@ -434,12 +547,17 @@ describe("indexed revision transition", () => {
     /** Capture the native event before repair so a regenerated event cannot pass the same transition evidence. */
     const applying = await storage.readOperation(command.operationId);
     expect(applying?.state).toBe(InventoryDurableOperationState.Applying);
-    /** The native Applying plan retains the original exact event identity. */
-    const frozenEvent = applying?.segmentedPlan?.event;
-    expect(frozenEvent).toBeDefined();
+    if (applying === undefined) throw new Error("Missing the retained Applying transition.");
+    /** The native Applying plan retains the complete original event, including provenance. */
+    const frozenEvent = applying.segmentedPlan?.event;
+    if (frozenEvent === undefined) throw new Error("Missing the frozen transition event.");
+    /** The retained row fixes the complete receipt before repair publishes anything. */
+    const frozenReceipt = applying.receipt;
     const repaired = await inventory.stock.transitionRevision(command);
     expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
     expect(repaired.replayed).toBe(true);
+    expect(repaired.event).toEqual(frozenEvent);
+    expect(repaired.receipt).toEqual(frozenReceipt);
     expect(repaired.event.revisionTransition).toEqual(plan.evidence);
     expect(repaired.event.eventId).toBe(frozenEvent?.eventId);
     expect(repaired.receipt.eventId).toBe(frozenEvent?.eventId);

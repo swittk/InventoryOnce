@@ -10,7 +10,6 @@ import {
 import { InventoryCatalogRecordKind, InventoryCatalogRevisionConflictError } from "./keyed-catalog-contract.js";
 import { inventoryLotIdentity, inventorySerialIdentity, inventoryStockPositionIdentity, type InventoryStockPosition, type InventoryStockPositionKey } from "./model.js";
 import { compareInventoryIdentityText } from "./ordering.js";
-import { inventoryAllocationPoolSelector } from "./picking.js";
 import type { InventoryDeficitPolicy, InventoryProjectedPlacementNodeDefinition } from "./projection.js";
 import { createInventoryReservationStockContext } from "./reservation-stock.js";
 import { InventoryReservationQuerySelection, inventoryStorageSupportsSegmentedReservations, type InventoryReservationPositionQuery, type InventorySegmentedReservationStorageCapability } from "./reservation-storage.js";
@@ -55,13 +54,13 @@ export async function readInventoryScopedFungibilityContext(input: ReadInventory
   const definition = catalog.fungibilityRevision(input.fungibilityRevisionId);
   /** Exact declared member selectors, before the signed-pool widening needed for deficits. */
   const memberSelectors = new Map<string, InventoryStockSelector>();
-  /** Complete signed source and potential destination pools share the normal dependency owner. */
+  /** Selected member scopes and potential destinations share the normal signed-stock dependency owner. */
   const initialScopes: InventoryReservationPoolScope[] = [];
   for (const member of definition.members) {
     const item = catalog.itemRevision(member.itemRevisionId);
     const selector = inventoryFungibilityMemberSelector(item, scope);
     memberSelectors.set(member.itemRevisionId, selector);
-    initialScopes.push({ itemRevisionId: member.itemRevisionId, selector: inventoryAllocationPoolSelector({ item, selector }) });
+    initialScopes.push({ itemRevisionId: member.itemRevisionId, selector });
     if (destination !== undefined) initialScopes.push({ itemRevisionId: member.itemRevisionId,
       selector: { itemId: item.itemId, itemRevisionIds: [member.itemRevisionId], placementNodeIds: [destination] } });
   }

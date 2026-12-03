@@ -105,16 +105,18 @@ export async function assertInventoryScopedRevisionTransitionClaims({
     storage, context: catalogContext, state: {}, needsStock: true, initialPositions: positions,
     atEpochMs: recordedAtEpochMs, recordedAtEpochMs,
   });
-  // Required backing pools can include disconnected claims; select the affected pre-event graph explicitly.
-  const book = inventoryReservationCompetitionBookForPositions({
-    catalog: catalogContext.catalog, projection: dependencies.stock, book: dependencies.book,
-    atEpochMs: recordedAtEpochMs, positions,
-  });
   const committed = commitInventoryEvent(event, recordedAtEpochMs, catalogContext.head.recordSequence + 1);
   const afterStock = applyInventoryReservationStockEvent({
     rows: dependencies.rows, stock: dependencies.stock, event: committed,
     expectedRevision: catalogContext.head.worldRevision, nextRevision: catalogContext.head.worldRevision + 1,
     deficitPolicy,
+  });
+  // Preserve pre-event source edges and newly funded targets from the actual result stock.
+  const book = inventoryReservationCompetitionBookForPositions({
+    catalog: catalogContext.catalog, projection: dependencies.stock, book: dependencies.book,
+    atEpochMs: recordedAtEpochMs, positions,
+    /** Newly introduced target rows retain their active claim competition. */
+    resultingProjection: afterStock,
   });
   assertInventoryReservationsFeasible({
     catalog: catalogContext.catalog, projection: afterStock, book, atEpochMs: recordedAtEpochMs,
