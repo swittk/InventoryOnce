@@ -668,10 +668,13 @@ describe("native selected summary acquisition and read contention", () => {
     expect(query).toHaveBeenCalledTimes(1);
     expect(world).toHaveBeenCalledTimes(1);
 
+    query.mockClear();
     world.mockClear();
     world.mockRejectedValue(new Error("A supported empty summary requested the whole world."));
     const emptySelector = inventoryStockSelector("native-zero");
     expect(await reader.read.summary(emptySelector)).toEqual(await canonical.read.summary(emptySelector));
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledWith(emptySelector);
     expect(world).not.toHaveBeenCalled();
   });
 

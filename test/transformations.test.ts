@@ -12,7 +12,7 @@ import {
 } from "../src/index.js";
 import { inventoryCatalogSnapshot, normalizeInventoryCatalogAdmission } from "../src/catalog.js";
 import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
-import { canonicalForwardingStorage, time0 } from "./test-fixtures.js";
+import { canonicalForwardingStorage, clockAt, time0 } from "./test-fixtures.js";
 
 /** Machine-audited trace for retained transformation reads and one-world planning. */
 export const FORMAL_IMPLEMENTATION_TRACE_IDS = [
@@ -205,7 +205,11 @@ describe("reusable physical transformation definitions", () => {
       activeTransformationRevisionIds: { "decline-open": definition.revisionId },
     });
     const backing = createInMemoryInventoryDurableStorage();
-    const writer = createInventoryOnce({ catalog, storage: backing });
+    const writer = createInventoryOnce({
+      catalog, storage: backing,
+      /** Both fixture facts occur at time0 regardless of the host's current date. */
+      clock: clockAt(time0),
+    });
     await writer.placement.move({ operationId: "decline-place", occurredAtEpochMs: time0,
       nodeId: "decline-bin", into: "decline-room" });
     await writer.stock.receive({ operationId: "decline-receive", occurredAtEpochMs: time0,

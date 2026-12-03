@@ -228,8 +228,13 @@ describe("indexed item whereabouts reads", () => {
           /** Sorting committed sequence numbers does not reinterpret event content. */
           (left, right) => left.recordSequence - right.recordSequence,
         );
-        /** Keep the optional capability's documented page cap without scanning unrelated postings. */
-        const page = ordered.slice(0, Math.min(request.limit ?? 1_000, 1_000));
+        /** Reject invalid caller limits just as the reference resource-query adapter does. */
+        const limit = request.limit ?? 1_000;
+        if (!Number.isSafeInteger(limit) || limit <= 0 || limit > 1_000) {
+          throw new Error("Resource event query limit must be a positive safe integer at most 1,000.");
+        }
+        /** Bound the retained posting page without hiding an out-of-contract caller limit. */
+        const page = ordered.slice(0, limit);
         /** A nonterminal page resumes strictly after its final returned event. */
         const last = page[page.length - 1];
         return {
