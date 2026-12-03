@@ -146,15 +146,18 @@ export async function commitInventoryScopedTransferOperation(
   };
   /** Repair a frozen operation, or delegate journal-only facts before any new lifecycle planning. */
   const replay = async (): Promise<InventoryScopedTransferResult | null | undefined> => {
-    const retained = await storage.readOperation(operationId);
+    /** A matching receipt can appear while the exact journal lookup observes a peer publication. */
+    let retained = await storage.readOperation(operationId);
     if (retained === undefined) {
       // Without exact journal identity lookup, new native work cannot be distinguished from a kernel retry.
       if (eventQuery === undefined) return null;
       const fact = await eventQuery.queryInventoryEventsByResourceKeys({
         resourceKeys: ["event:" + inventoryEventIdForOperation(operationId)], limit: 1,
       });
-      // Canonical coordination compares the existing fact and binds a present receipt without posting again.
-      return fact.events.length === 0 ? undefined : null;
+      if (fact.events.length === 0) return undefined;
+      retained = await storage.readOperation(operationId);
+      // Only a genuine journal-only fact needs canonical comparison and binding of its first receipt.
+      if (retained === undefined) return null;
     }
     if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
     if (command.action === InventoryTransferLifecycleAction.Prepare) assertInventoryTransferPrepareRetainedIntent(

@@ -491,6 +491,10 @@ describe("indexed first-class transfer lifecycle", () => {
       await receivePackageOwnerStock(inventory);
       const before = storage.readSegmentedStockHead();
       const command = packageOwnerPrepare();
+      /** Native replay must consume the real peer receipt without canonical world materialization. */
+      const world = canonical ? undefined : vi.spyOn(storage, "readWorld").mockImplementation(() => {
+        throw new Error("Native competing Prepare must not read the world.");
+      });
       const readOperation = storage.readOperation.bind(storage);
       /** Arm one peer publication before the outer absent-operation read returns. */
       let competingPublications = 0;
@@ -528,6 +532,7 @@ describe("indexed first-class transfer lifecycle", () => {
           throw new Error("Expected one complete public competing Prepare publication.");
         }
         if (!conflicting) expect(replayed).toEqual({ ...peer.result, replayed: true });
+        if (world !== undefined) expect(world).not.toHaveBeenCalled();
         expect(competingPublications).toBe(1);
         expect(publications).toHaveLength(1);
         expect(peer.result.replayed).toBe(false);
@@ -538,7 +543,7 @@ describe("indexed first-class transfer lifecycle", () => {
         expect(await inventory.transfers.find({ transferId: command.transferId })).toEqual(peer.result.transfer);
         expect(await inventory.read.positions({ itemId: "item-a" })).toEqual(peer.rows);
       } finally {
-        read.mockRestore();
+        read.mockRestore(); world?.mockRestore();
       }
     });
 

@@ -511,7 +511,11 @@ export interface InventoryTransferPrepareLineInput {
 /** First-class source commitment before any physical dispatch. */
 export interface CreateInventoryTransferPrepareEventInput
   extends InventoryCommandHeader {
-  /** Transfer-lifecycle catalog value retained or supplied by this record. */ readonly catalog: InventoryCatalogLookup;
+  /**
+   * Definitions for each line's selected item revision and source/amount packaging.
+   * Include the active-item lookup only when no exact revision or package owner selects it.
+   */
+  readonly catalog: InventoryCatalogLookup;
   /** Transfer-lifecycle transferId value retained or supplied by this record. */ readonly transferId: string;
   /** Transfer-lifecycle transitPlacementNodeId value retained or supplied by this record. */ readonly transitPlacementNodeId: string;
   /** Transfer-lifecycle destinationPlacementNodeId value retained or supplied by this record. */ readonly destinationPlacementNodeId: string;
@@ -522,7 +526,8 @@ export interface CreateInventoryTransferPrepareEventInput
 /** Dispatch one whole prepared transfer into its dedicated transit partition. */
 export interface CreateInventoryTransferDispatchEventInput
   extends InventoryCommandHeader {
-  /** Transfer-lifecycle catalog value retained or supplied by this record. */ readonly catalog: InventoryCatalogLookup;
+  /** Exact item and packaging definitions retained by the prepared source lines. */
+  readonly catalog: InventoryCatalogLookup;
   /** Transfer-lifecycle transfer value retained or supplied by this record. */ readonly transfer: InventoryTransfer;
   /** Transfer-lifecycle carrierCustodianId value retained or supplied by this record. */ readonly carrierCustodianId?: PartyId;
 }
@@ -536,7 +541,8 @@ export interface InventoryTransferReceiveLineInput {
 /** Receive named quantities, or all remaining quantities when lines are omitted. */
 export interface CreateInventoryTransferReceiveEventInput
   extends InventoryCommandHeader {
-  /** Transfer-lifecycle catalog value retained or supplied by this record. */ readonly catalog: InventoryCatalogLookup;
+  /** Retained source item/package definitions, plus packages explicitly named by receipt amounts. */
+  readonly catalog: InventoryCatalogLookup;
   /** Transfer-lifecycle transfer value retained or supplied by this record. */ readonly transfer: InventoryTransfer;
   /** Transfer-lifecycle lines value retained or supplied by this record. */ readonly lines?: readonly InventoryTransferReceiveLineInput[];
 }
@@ -544,7 +550,8 @@ export interface CreateInventoryTransferReceiveEventInput
 /** Release one prepared transfer before dispatch. */
 export interface CreateInventoryTransferReleaseEventInput
   extends InventoryCommandHeader {
-  /** Transfer-lifecycle catalog value retained or supplied by this record. */ readonly catalog: InventoryCatalogLookup;
+  /** Exact item and packaging definitions retained by the prepared source lines. */
+  readonly catalog: InventoryCatalogLookup;
   /** Transfer-lifecycle transfer value retained or supplied by this record. */ readonly transfer: InventoryTransfer;
 }
 

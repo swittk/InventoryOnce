@@ -5612,7 +5612,7 @@ describe("indexed stock planning and availability", () => {
       .rejects.toThrow("Inventory policy has insufficient eligible stock");
   });
 
-  it("replays an exact serialized transfer that wins the native planning race", async () => {
+  it.each(["operation read", "event lookup"])("replays an exact serialized transfer that wins at %s", async (raceAt) => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage, undefined, undefined, InventoryDeficitPolicy.Record);
     const from = loosePosition("store", { serialId: "race-serial" });
@@ -5623,6 +5623,9 @@ describe("indexed stock planning and availability", () => {
     const head = storage.readSegmentedStockHead();
     const readOperation = storage.readOperation.bind(storage);
     const lookup = vi.spyOn(storage, "readOperation");
+    const queryEvents = storage.queryInventoryEventsByResourceKeys.bind(storage);
+    /** The event lookup can observe publication after the initial operation read captured absence. */
+    const journal = vi.spyOn(storage, "queryInventoryEventsByResourceKeys");
     /** An actual native peer publication distinguishes this race from canonical fallback. */
     const nativeCommit = vi.spyOn(storage, "commitSegmentedStockEvent");
     /** Both the peer and outer invocation must stay on the native owner after seed publication. */
@@ -5630,17 +5633,29 @@ describe("indexed stock planning and availability", () => {
       new Error("Serialized native race requested the whole world."),
     );
     let committed: Awaited<ReturnType<typeof inventory.stock.transfer>> | undefined;
-    lookup.mockImplementationOnce(async (operationId) => {
-      expect(operationId).toBe(command.operationId);
-      const prior = await readOperation(operationId);
+    /** Complete the matching native invocation at either side of the operation/event lookup gap. */
+    const publishPeer = async (): Promise<void> => {
       expect(nativeCommit).not.toHaveBeenCalled();
       committed = await inventory.stock.transfer(command);
       expect(nativeCommit.mock.calls.map(
         /** Observe the real peer before the outer invocation can publish or replay. */
         ([input]) => input.operationId,
       )).toEqual([command.operationId]);
-      return prior;
-    });
+    };
+    if (raceAt === "operation read") {
+      lookup.mockImplementationOnce(async (operationId) => {
+        expect(operationId).toBe(command.operationId);
+        const prior = await readOperation(operationId);
+        await publishPeer();
+        return prior;
+      });
+    } else {
+      journal.mockImplementationOnce(async (query) => {
+        expect(await readOperation(command.operationId)).toBeUndefined();
+        await publishPeer();
+        return queryEvents(query);
+      });
+    }
     try {
       const replay = await inventory.stock.transfer(command);
       expect(committed?.replayed).toBe(false);
@@ -5651,6 +5666,7 @@ describe("indexed stock planning and availability", () => {
       expect(world).not.toHaveBeenCalled();
     } finally {
       lookup.mockRestore();
+      journal.mockRestore();
       nativeCommit.mockRestore();
       world.mockRestore();
     }

@@ -127,8 +127,12 @@ export interface InventorySegmentedStockEventCommitCapability {
    * For new publication, return undefined without writing when a supplied world or journal fence is stale.
    * A changed world head makes the facade replan.
    * When the corresponding segmented planning reads are exposed, ordinary stock,
-   * placement metadata and transfer lifecycle events must commit through this capability;
-   * an ordinary noninstrumented decline at an unchanged head is a contract error.
+   * placement metadata and transfer lifecycle events commit through this capability.
+   * Genealogy cycle validation may reach a correction or historical-repair envelope outside
+   * the native scope; decline before retaining a plan so an unchanged head can use canonical
+   * historical coordination. A stale head instead causes bounded replanning, and exhausting
+   * those attempts remains an error rather than permission for a whole-world fallback.
+   * Other ordinary noninstrumented declines at an unchanged head are contract errors.
    * Reservation consumption instead uses commitSegmentedReservationOperation so its Issue
    * event and reservation-claim delta publish atomically.
    * Explicitly historical or global operations may require canonical coordination.
