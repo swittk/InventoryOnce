@@ -3666,3 +3666,8 @@ Historical correction and repair declarations now give an exact package's omitte
 ## 2026-12-03 — Observe Prepare signed backing at its real acquisition boundary
 
 Prepare captures the complete direct signed stock pool before its physical trial and reservation protection; it does not perform a separate lot-only pool acquisition. The existing local-lot control now observes the raw first result and pins both legitimate local lot rows while preserving the remote-pool trap, unchanged unrelated stock and unchanged claim assertions. Excluding the second local lot from this shared signed authority would be an incorrect test expectation. The complete 25-case transfer file passes on stable source after this observation-only strengthening.
+
+
+## 2026-12-03 — Align the existing exact-claim structure observation
+
+The full conformance trace stage exposed one stale source-structure assertion after reservation eligibility stopped retaining a separate broad-claim array. The existing scale test now observes the equivalent boolean guard collected during the allocation pass. Its exact-feasibility call and indexed-hold assertions remain intact; no production behavior or resource limit changed. The original failed qualification is retained, and the corrected source requires a new complete qualification.

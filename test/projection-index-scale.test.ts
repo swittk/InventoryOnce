@@ -722,7 +722,7 @@ describe("projection index real-world scale", () => {
     expect(availability).toContain("indexScopedAvailabilityHolds(pool, useBy,");
     expect(availability).toContain("exactHolds.get(id)");
     expect(availability).not.toContain("exactAllocationsAtPosition(");
-    expect(reservations).toContain("if (broadReservations.length === 0)");
+    expect(reservations).toContain("if (!hasBroadReservations)");
     expect(reservations).toContain("exactReservationGroupFeasibility({");
     expect(reservations).toContain("allocatedByPositionIdentity");
     expect(projection).toContain("applyInventoryCommittedEventInternal(");
