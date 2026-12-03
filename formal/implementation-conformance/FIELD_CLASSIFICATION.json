@@ -2,13 +2,13 @@
   "counts": {
     "callableFieldSignatures": 25,
     "callableFields": 25,
-    "callbackArgumentFields": 534,
-    "callbackResultFields": 491,
-    "fields": 3299,
-    "inputFields": 2638,
+    "callbackArgumentFields": 535,
+    "callbackResultFields": 492,
+    "fields": 3300,
+    "inputFields": 2639,
     "nullableFields": 9,
-    "optionalFields": 1262,
-    "outputFields": 1360,
+    "optionalFields": 1263,
+    "outputFields": 1361,
     "recursiveTypeReferences": 6,
     "truncatedTypes": 0,
     "types": 578,
@@ -6844,28 +6844,6 @@
       ],
       "gaps": [],
       "optional": false,
-      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
-    },
-    "CreateInventoryCountReconciliationPlanInput.exactPosition": {
-      "allowsNull": false,
-      "allowsUndefined": false,
-      "callSignatures": [],
-      "callable": false,
-      "classification": "abstract-semantic",
-      "declaration": "src/counts.ts",
-      "directions": [
-        "input"
-      ],
-      "discoveredType": "InventoryStockPositionKey",
-      "executableEvidence": [
-        "test/formal-implementation-refinement.test.ts",
-        "test/formal-implementation-conformance.test.ts"
-      ],
-      "formalModels": [
-        "PhysicalCount"
-      ],
-      "gaps": [],
-      "optional": true,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
     "CreateInventoryCountReconciliationPlanInput.operationId": {
@@ -28778,6 +28756,31 @@
       "gaps": [],
       "optional": true,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
+    },
+    "InventoryCount.absolutePosition": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "abstract-semantic",
+      "declaration": "src/counts.ts",
+      "directions": [
+        "callback-argument",
+        "callback-result",
+        "input",
+        "output"
+      ],
+      "discoveredType": "InventoryStockPositionKey",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "PhysicalCount"
+      ],
+      "gaps": [],
+      "optional": true,
+      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
     "InventoryCount.actorId": {
       "allowsNull": false,
@@ -77141,6 +77144,28 @@
       "optional": true,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
+    "StartInventoryCountInput.absolutePosition": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "abstract-semantic",
+      "declaration": "src/counts.ts",
+      "directions": [
+        "input"
+      ],
+      "discoveredType": "InventoryStockPositionKey",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "PhysicalCount"
+      ],
+      "gaps": [],
+      "optional": true,
+      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
+    },
     "StartInventoryCountInput.actorId": {
       "allowsNull": false,
       "allowsUndefined": false,
@@ -77977,7 +78002,7 @@
       "optional": false,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/catalog.ts:3473:13.lotId": {
+    "anonymous@src/catalog.ts:3510:13.lotId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78000,7 +78025,7 @@
       "optional": true,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/catalog.ts:3473:13.qualifiedDimensions": {
+    "anonymous@src/catalog.ts:3510:13.qualifiedDimensions": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78023,7 +78048,7 @@
       "optional": true,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/catalog.ts:3473:13.serialId": {
+    "anonymous@src/catalog.ts:3510:13.serialId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78046,7 +78071,7 @@
       "optional": true,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/catalog.ts:3479:45.dimensionId": {
+    "anonymous@src/catalog.ts:3516:45.dimensionId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78069,7 +78094,7 @@
       "optional": false,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/catalog.ts:3479:45.valueId": {
+    "anonymous@src/catalog.ts:3516:45.valueId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -79481,5 +79506,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "34b05e7226cc498659f295a6a5daa74b0e1e69eff76274b324697f147d738033"
+  "surfaceSha256": "cf349b785304ace2a789e0836b632f39fabaea1cab6f54df96ad436e1a8505b9"
 }
