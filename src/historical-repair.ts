@@ -12,14 +12,16 @@ import {
   defineInventoryEvent,
   type InventoryEventDraft,
   type InventoryHistoricalAssertion,
+  type InventoryHistoricalEmbodimentRetirement,
 } from "./events.js";
 import {
   replayInventoryHistoricalScenario,
   type InventoryHistoricalReplayResult,
 } from "./historical-replay.js";
-import type {
-  InventoryLotDefinition,
-  InventoryPlacementNodeDefinition,
+import {
+  inventorySerialIdentity,
+  type InventoryLotDefinition,
+  type InventoryPlacementNodeDefinition,
 } from "./model.js";
 import { InventoryDeficitPolicy, type InventoryProjectionState } from "./projection.js";
 import { inventorySparseRecordValue } from "./sparse-record.js";
@@ -101,6 +103,8 @@ export function createInventoryHistoricalRepairEvent(
     replay.projection,
     replay.actualTraceability
   );
+  /** Use the accepted final lifetime owner, which may differ from the signs or net of an assertion. */
+  const embodimentRetirements = historicalRepairEmbodimentRetirements(input.assertions, replay.projection);
   const event = defineInventoryEvent({
     catalog: input.catalog,
     event: {
@@ -129,12 +133,41 @@ export function createInventoryHistoricalRepairEvent(
       historicalRepair: {
         assertions: input.assertions,
         omittedAssertionIds: input.omittedAssertionIds ?? [],
+        ...(embodimentRetirements.length === 0 ? {} : { embodimentRetirements }),
       },
       historicalImpact: replay.impact,
       ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
     },
   });
   return { event, replay };
+}
+
+/** Read exact final retirement owners from the already-accepted replay using only authored serial keys. */
+function historicalRepairEmbodimentRetirements(
+  assertions: readonly InventoryHistoricalAssertion[],
+  projection: InventoryProjectionState,
+): readonly InventoryHistoricalEmbodimentRetirement[] {
+  /** Several negative legs can name the same resource, but only its actual retiring assertion owns it. */
+  const retirements = new Map<string, InventoryHistoricalEmbodimentRetirement>();
+  for (const assertion of assertions) {
+    for (const effect of assertion.event.stockEffects) {
+      const { itemId, serialId } = effect.position;
+      if (serialId === undefined || effect.measurementsDelta.primary.quantity.amountMinor >= 0) continue;
+      const identity = inventorySerialIdentity(itemId, serialId);
+      const nodeId = inventorySparseRecordValue(projection.placementNodeIdByEmbodiedSerialIdentity, identity);
+      const node = nodeId === undefined ? undefined : inventorySparseRecordValue(projection.placementNodes, nodeId);
+      if (node?.retiredByEventId !== assertion.event.eventId) continue;
+      retirements.set(identity, {
+        /** Preserve the exact assertion whose omission can later authorize restoration. */
+        assertionId: assertion.assertionId,
+        /** Item namespaces the retained serial binding. */
+        itemId,
+        /** The same immutable resource remains bound to its original placement node. */
+        serialId,
+      });
+    }
+  }
+  return [...retirements.values()];
 }
 
 /** Historical repairs preserve metadata masters, not derived embodiment lifecycle state. */

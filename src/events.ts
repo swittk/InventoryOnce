@@ -279,12 +279,24 @@ export interface InventoryHistoricalAssertion {
   readonly event: InventoryEventDraft;
 }
 
+/** One final embodied retirement proved by replaying a newly added historical assertion. */
+export interface InventoryHistoricalEmbodimentRetirement {
+  /** New assertion that actually removed the serial's final positive instance. */
+  readonly assertionId: string;
+  /** Item owning the stable serial namespace. */
+  readonly itemId: string;
+  /** Serialized physical resource whose embodiment became retired. */
+  readonly serialId: string;
+}
+
 /** Append-only historical-repair evidence retained by one derived current-state delta. */
 export interface InventoryHistoricalRepairEvidence {
   /** New late-discovered assertions introduced by this repair. */
   readonly assertions: readonly InventoryHistoricalAssertion[];
   /** Earlier embedded assertion identities removed from latest effective history. */
   readonly omittedAssertionIds: readonly string[];
+  /** Planner-proven final retirements owned by new assertions; absent when none occurred. */
+  readonly embodimentRetirements?: readonly InventoryHistoricalEmbodimentRetirement[];
 }
 
 /** One correction-only replacement for the current positive-layer FIFO provenance. */
@@ -550,7 +562,12 @@ function normalizeInventoryHistoricalRepairEvidence(
   }
   const omittedAssertionIds = [...omitted];
   omittedAssertionIds.sort(compareInventoryIdentityText);
-  return cloneInventoryRetainedData({ assertions, omittedAssertionIds });
+  return cloneInventoryRetainedData({
+    assertions, omittedAssertionIds,
+    // Lifetime authority is derived by the historical planner from its accepted replay.
+    ...(evidence.embodimentRetirements === undefined || evidence.embodimentRetirements.length === 0
+      ? {} : { embodimentRetirements: evidence.embodimentRetirements }),
+  });
 }
 
 /** Validate deficit intervals against exact retained item revisions and order historical-impact evidence deterministically. */

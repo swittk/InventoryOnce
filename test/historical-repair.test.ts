@@ -18,6 +18,7 @@ import {
   InventoryStockWhereaboutsState,
   inventoryCatalogSnapshot,
   parseQuantity,
+  scalarInventoryMeasurements,
   stockAmount,
   type InventoryOnceHistoricalRepairInput,
 } from "../src/index.js";
@@ -3136,6 +3137,9 @@ describe("late historical repair", () => {
         ...originalNode, retiredByEventId: replacement.event.eventId,
       });
       expect(beforeReplacement.projection.placementNodes["REPLACEMENT-CAB"]?.retiredByEventId).toBe(first.event.eventId);
+      expect(replacement.event.historicalRepair?.embodimentRetirements).toEqual([{
+        assertionId: "replacement-cab-scrap-b", itemId: "item-a", serialId: "REPLACEMENT-CAB",
+      }]);
       expect(replacement.event.stockEffects).toEqual([]);
       expect(await inventory.read.positions(selector)).toEqual([]);
       expect((await inventory.read.placementNode("REPLACEMENT-CAB"))?.definition).toEqual(originalNode?.definition);
@@ -3177,6 +3181,119 @@ describe("late historical repair", () => {
       const world = await inventory.read.world();
       expect(projectInventoryEvents({
         /** Independent full replay must retain the same effective lifetime and immutable metadata. */
+        catalog: createTabletCatalog(), events: Object.values(world.projection.events), deficitPolicy: InventoryDeficitPolicy.Reject,
+      })).toEqual(world.projection);
+    });
+
+
+  it.each([false, true])("keeps retirement ownership when replacing only historical serial moves (canonical=%s)",
+    /** Movement replacement must not appropriate the separate assertion that depleted the serial. */
+    async (canonical) => {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+      await inventory.stock.receive({
+        /** Fund a genuine embodied serial through the ordinary public workflow. */
+        operationId: "move-retirement-receive", occurredAtEpochMs: time0,
+        to: loosePosition("store"), amount: stockAmount("1", "piece"),
+      });
+      await inventory.stock.individualize({
+        /** Keep the original serial and immutable placement metadata through every repair. */
+        operationId: "move-retirement-individualize", occurredAtEpochMs: time1,
+        from: loosePosition("store"), amount: stockAmount("1", "piece"),
+        serialId: "MOVE-RETIRED-CAB", asPlacementNode: { category: "cabinet" },
+      });
+      const selector = { itemId: "item-a", serialIds: ["MOVE-RETIRED-CAB"] };
+      const originalRows = await inventory.read.positions(selector);
+      const originalNode = await inventory.read.placementNode("MOVE-RETIRED-CAB");
+      const originalAncestry = await inventory.read.placementAncestry("MOVE-RETIRED-CAB");
+      const first = await inventory.stock.recordHistorical({
+        /** Conserved movements precede the genuinely depleting assertion in one envelope. */
+        operationId: "move-retirement-first", occurredAtEpochMs: time3,
+        reason: "Record the cabinet movements and later retirement.",
+        assertions: [{
+          /** The outward movement preserves the same physical resource. */
+          assertionId: "move-retirement-out-a",
+          assert: (plans) => plans.transfer({
+            occurredAtEpochMs: time2,
+            from: loosePosition("store", { serialId: "MOVE-RETIRED-CAB" }),
+            toPlacementNodeId: "other-store", amount: stockAmount("1", "piece"),
+          }),
+        }, {
+          /** The return restores the original position before retirement. */
+          assertionId: "move-retirement-back-a",
+          assert: (plans) => plans.transfer({
+            occurredAtEpochMs: time2 + 1,
+            from: loosePosition("other-store", { serialId: "MOVE-RETIRED-CAB" }),
+            toPlacementNodeId: "store", amount: stockAmount("1", "piece"),
+          }),
+        }, {
+          /** Only this assertion owns the disappearance of the serial. */
+          assertionId: "move-retirement-scrap",
+          assert: (plans) => plans.scrap({
+            occurredAtEpochMs: time2 + 2,
+            from: loosePosition("store", { serialId: "MOVE-RETIRED-CAB" }),
+            amount: stockAmount("1", "piece"), reason: "Retire the cabinet.",
+          }),
+        }],
+      });
+      expect(backing.readSegmentedPlacementNode("MOVE-RETIRED-CAB")).toEqual({
+        ...originalNode, retiredByEventId: first.event.eventId,
+      });
+      const replacement = await inventory.stock.recordHistorical({
+        /** Replace only conserved movements, keeping the genuine retirement unchanged. */
+        operationId: "move-retirement-replacement", occurredAtEpochMs: time3,
+        reason: "Correct movement evidence without changing retirement.",
+        omittedAssertionIds: ["move-retirement-out-a", "move-retirement-back-a"],
+        assertions: [{
+          /** Fresh assertion identity still preserves the serial through a debit and credit. */
+          assertionId: "move-retirement-out-b",
+          assert: (plans) => plans.transfer({
+            occurredAtEpochMs: time2,
+            from: loosePosition("store", { serialId: "MOVE-RETIRED-CAB" }),
+            toPlacementNodeId: "other-store", amount: stockAmount("1", "piece"),
+          }),
+        }, {
+          /** The replacement return preserves the same final position. */
+          assertionId: "move-retirement-back-b",
+          assert: (plans) => plans.transfer({
+            occurredAtEpochMs: time2 + 1,
+            from: loosePosition("other-store", { serialId: "MOVE-RETIRED-CAB" }),
+            toPlacementNodeId: "store", amount: stockAmount("1", "piece"),
+          }),
+        }],
+      });
+      expect(first.event.historicalRepair?.embodimentRetirements).toEqual([{
+        assertionId: "move-retirement-scrap", itemId: "item-a", serialId: "MOVE-RETIRED-CAB",
+      }]);
+      expect(replacement.event.historicalRepair?.embodimentRetirements).toBeUndefined();
+      expect(replacement.event.stockEffects).toEqual([]);
+      /** Read the actual index before a world materialization can reconstruct metadata. */
+      expect(backing.readSegmentedPlacementNode("MOVE-RETIRED-CAB")).toEqual({
+        ...originalNode, retiredByEventId: first.event.eventId,
+      });
+      expect(await inventory.read.positions(selector)).toEqual([]);
+      const beforeRestore = backing.readSegmentedStockHead();
+      const restore: InventoryOnceHistoricalRepairInput = {
+        /** Omit the unchanged genuine retirement and restore the original serial. */
+        operationId: "move-retirement-restore", occurredAtEpochMs: time3,
+        reason: "Correct the retirement report.",
+        assertions: [], omittedAssertionIds: ["move-retirement-scrap"],
+      };
+      const restored = await inventory.stock.recordHistorical(restore);
+      expect(backing.readSegmentedPlacementNode("MOVE-RETIRED-CAB")).toEqual({
+        ...originalNode, assertedByEventId: restored.event.eventId,
+      });
+      expect(await inventory.read.positions(selector)).toEqual(originalRows);
+      expect(await inventory.read.placementAncestry("MOVE-RETIRED-CAB")).toEqual(originalAncestry);
+      const completed = backing.readSegmentedStockHead();
+      expect(completed).toEqual({
+        ...beforeRestore, worldRevision: beforeRestore.worldRevision + 1, recordSequence: beforeRestore.recordSequence + 1,
+      });
+      expect(await inventory.stock.recordHistorical(restore)).toEqual({ ...restored, replayed: true });
+      expect(backing.readSegmentedStockHead()).toEqual(completed);
+      const world = await inventory.read.world();
+      expect(projectInventoryEvents({
+        /** Independent replay must retain the same lifetime and complete physical partition. */
         catalog: createTabletCatalog(), events: Object.values(world.projection.events), deficitPolicy: InventoryDeficitPolicy.Reject,
       })).toEqual(world.projection);
     });
@@ -6232,3 +6349,87 @@ describe("late historical repair", () => {
     }
   );
 });
+
+/** A net-zero lot transformation can retire a serial by settling pre-existing debt. */
+it.each([false, true])("advances retirement ownership for a debt-settling transform and rejects reopening its serial debt (canonical=%s)",
+  /** Preserve the same genuine H1 retirement, H2 replacement ownership and H3 omission contract. */
+  async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing,
+      undefined, undefined, InventoryDeficitPolicy.Record);
+    const serialId = "DEBT-TRANSFORM-CAB";
+    const positive = loosePosition("debt-transform-P", { serialId, lotId: "debt-transform-A" });
+    const debt = loosePosition("debt-transform-Q", { serialId, lotId: "debt-transform-B" });
+    await inventory.stock.receive({
+      operationId: "debt-transform-receive", occurredAtEpochMs: time0,
+      to: loosePosition("debt-transform-P", { lotId: "debt-transform-A" }), amount: stockAmount("1", "piece"),
+    });
+    await inventory.stock.individualize({
+      operationId: "debt-transform-individualize", occurredAtEpochMs: time1,
+      from: loosePosition("debt-transform-P", { lotId: "debt-transform-A" }), amount: stockAmount("1", "piece"),
+      serialId, asPlacementNode: { category: "cabinet" },
+    });
+    /** Ordinary Record issue preserves the real positive serial and records a separate exact debt. */
+    await inventory.stock.issue({
+      operationId: "debt-transform-record-debt", occurredAtEpochMs: time2,
+      from: debt, amount: stockAmount("1", "piece"),
+    });
+    const selector = { itemId: "item-a", serialIds: [serialId] };
+    const originalRows = await inventory.read.positions(selector);
+    expect(originalRows).toHaveLength(2);
+    expect(originalRows).toEqual(expect.arrayContaining([
+      { key: { ...positive, itemRevisionId: "item-a-v2" }, measurements: scalarInventoryMeasurements("pieces", parseQuantity("1", "piece")) },
+      { key: { ...debt, itemRevisionId: "item-a-v2" }, measurements: scalarInventoryMeasurements("pieces", parseQuantity("-1", "piece")) },
+    ]));
+    const originalNode = await inventory.read.placementNode(serialId);
+    expect(originalNode?.retiredByEventId).toBeUndefined();
+    expect(originalNode?.definition.embodiedBy).toEqual({ itemId: "item-a", serialId });
+    /** Explicit real lot endpoints avoid a serial self-genealogy edge. */
+    const consume = [{
+      position: positive, itemRevisionId: "item-a-v2", amount: stockAmount("1", "piece"),
+      traceabilityNode: { kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: "debt-transform-A" },
+    }];
+    const produce = [{
+      position: debt, itemRevisionId: "item-a-v2", amount: stockAmount("1", "piece"),
+      traceabilityNode: { kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: "debt-transform-B" },
+    }];
+    const first = await inventory.stock.recordHistorical({
+      operationId: "debt-transform-H1", occurredAtEpochMs: time3, reason: "Retain the earlier debt-settling transformation.",
+      assertions: [{
+        assertionId: "debt-transform-assertion-a",
+        assert: (plans) => plans.transform({ occurredAtEpochMs: time2 + 1, consume, produce }),
+      }],
+    });
+    /** H1 removes the final positive serial while its credit settles the already-present debt. */
+    expect(backing.readSegmentedPlacementNode(serialId)).toEqual({ ...originalNode, retiredByEventId: first.event.eventId });
+    expect(await inventory.read.positions(selector)).toEqual([]);
+    const beforeReplacement = await backing.readWorld();
+    const replacement = await inventory.stock.recordHistorical({
+      operationId: "debt-transform-H2", occurredAtEpochMs: time3, reason: "Replace the transformation assertion at the same physical cut.",
+      omittedAssertionIds: ["debt-transform-assertion-a"],
+      assertions: [{
+        assertionId: "debt-transform-assertion-b",
+        assert: (plans) => plans.transform({ occurredAtEpochMs: time2 + 1, consume, produce }),
+      }],
+    });
+    /** Inspect the indexed owner before a world read could reconstruct missing metadata. */
+    expect(backing.readSegmentedPlacementNode(serialId)).toEqual({ ...originalNode, retiredByEventId: replacement.event.eventId });
+    expect(beforeReplacement.projection.placementNodes[serialId]?.retiredByEventId).toBe(first.event.eventId);
+    expect(replacement.event.stockEffects).toEqual([]);
+    expect(await inventory.read.positions(selector)).toEqual([]);
+    const restore: InventoryOnceHistoricalRepairInput = {
+      operationId: "debt-transform-H3", occurredAtEpochMs: time3, reason: "The historical transformation did not occur.",
+      assertions: [], omittedAssertionIds: ["debt-transform-assertion-b"],
+    };
+    const beforeRestore = backing.readSegmentedStockHead();
+    const planned = await inventory.stock.planHistorical(restore);
+    /** Omitting the settlement would reopen serial debt beyond its actual historical closure. */
+    expect(planned).toMatchObject({
+      valid: false,
+      conflict: { code: "serialized-deficit", eventId: "inventory:event:debt-transform-record-debt" },
+    });
+    expect(backing.readSegmentedStockHead()).toEqual(beforeRestore);
+    expect(backing.readSegmentedPlacementNode(serialId)).toEqual({ ...originalNode, retiredByEventId: replacement.event.eventId });
+    expect(await inventory.read.positions(selector)).toEqual([]);
+    expect(await backing.readOperation(restore.operationId)).toBeUndefined();
+  });

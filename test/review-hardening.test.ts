@@ -2603,24 +2603,36 @@ describe("historical exact-package owner retry equivalence", () => {
         await inventory.stock.receive({ operationId: "historical-movement-supply", occurredAtEpochMs: time0,
           to: loosePosition("historical-movement-source"), amount: packageAmount(2, "item-a-box-24-v1") });
         /** The same source and output package declarations exercise each shared historical fingerprint owner. */
-        const publish = (itemRevisionId?: string) => inventory.stock.recordHistorical({
+        const publish = (itemRevisionId?: string, produceRevisionId = itemRevisionId) => inventory.stock.recordHistorical({
           operationId: "historical-movement", occurredAtEpochMs: time2, reason: "Record the earlier package movement.",
           assertions: [{ assertionId: "movement", assert: (plans) => {
             const amount = packageAmount(1, "item-a-box-24-v1");
             const owner = itemRevisionId === undefined ? {} : { itemRevisionId };
+            /** Output ownership varies independently from the consumed package owner. */
+            const outputOwner = produceRevisionId === undefined ? {} : { itemRevisionId: produceRevisionId };
             const from = loosePosition("historical-movement-source");
             const to = loosePosition("historical-movement-destination");
             if (method === "transfer") return plans.transfer({ occurredAtEpochMs: time1, from, amount,
               toPlacementNodeId: "historical-movement-destination", ...owner });
             if (method === "transform") return plans.transform({ occurredAtEpochMs: time1,
-              consume: [{ position: from, amount, ...owner }], produce: [{ position: to, amount, ...owner }] });
+              consume: [{ position: from, amount, ...owner }], produce: [{ position: to, amount, ...outputOwner }] });
             return plans.reclassifyMany({ occurredAtEpochMs: time1,
-              consume: [{ from, amount, ...owner }], produce: [{ to, amount, ...owner }] });
+              consume: [{ from, amount, ...owner }], produce: [{ to, amount, ...outputOwner }] });
           } }],
         });
         const first = await publish();
+        const publishedHead = backing.readSegmentedStockHead();
         await expect(publish("item-a-v1")).rejects.toThrow("changed intent");
+        if (method !== "transfer") {
+          /** Keep consume ownership omitted while independently testing only the output owner. */
+          await expect(publish(undefined, "item-a-v1")).rejects.toThrow("changed intent");
+          expect(await publish(undefined, "item-a-v2")).toEqual({ ...first, replayed: true });
+        }
         expect(await publish("item-a-v2")).toEqual({ ...first, replayed: true });
+        expect(backing.readSegmentedStockHead()).toEqual(publishedHead);
+        expect(await backing.readOperation("historical-movement")).toMatchObject({
+          state: InventoryDurableOperationState.Completed, event: first.event,
+        });
       });
     }
   }

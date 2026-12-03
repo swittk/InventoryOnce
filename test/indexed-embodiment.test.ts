@@ -262,6 +262,13 @@ describe("indexed embodied resource lifecycle", () => {
           ? await inventory.stock.issue(terminal)
           : await inventory.stock.scrap(terminal);
         retirementEventByNode.set(nodeId, retired.event.eventId);
+        /** Inspect actual indexed lifetime and binding before replay or canonical materialization. */
+        expect(await storage.readSegmentedPlacementNode(nodeId)).toEqual({
+          definition: { nodeId, category: "cart", acceptsPlacement: true, metadata, embodiedBy: { itemId: "item-a", serialId } },
+          rootEventId: defined.event.eventId, assertedByEventId: defined.event.eventId,
+          retiredByEventId: retired.event.eventId,
+        });
+        expect(await storage.readSegmentedEmbodimentNodeId({ itemId: "item-a", serialId })).toBe(nodeId);
         const retainedHead = await storage.readSegmentedStockHead();
         const replay = disposition === "issue"
           ? await inventory.stock.issue(terminal)

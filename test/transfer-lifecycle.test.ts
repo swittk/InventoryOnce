@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
+import { emptyInventoryWorldState } from "../src/world.js";
 import { InventoryCatalog } from "../src/catalog.js";
 import {
+  commitInventoryEvent,
+  createInventoryReceiptEvent,
+  projectInventoryEvents,
   createInventoryTransferDispatchEvent,
   createInventoryTransferPrepareEvent,
   createInventoryTransferReceiveEvent,
@@ -15,6 +19,7 @@ import {
   InventoryDeficitPolicy,
   InventoryTransferStatus,
   InventoryEventKind,
+  inventoryCatalogSnapshot,
   inventoryStockSelector,
   negateInventoryMeasurements,
   packageAmount,
@@ -22,7 +27,7 @@ import {
   scalarInventoryMeasurements,
   stockAmount,
 } from "../src/index.js";
-import { createInMemoryInventoryDurableStorage, InventoryWorldRevisionConflictError } from "../src/storage-api.js";
+import { createInMemoryInventoryDurableStorage, InventoryWorldRevisionConflictError, inventoryCatalogRootFromSnapshot } from "../src/storage-api.js";
 import {
   abstractInventoryState,
   abstractOperationResult,
@@ -46,6 +51,62 @@ export const FORMAL_IMPLEMENTATION_TRACE_IDS = [
 ] as const;
 
 describe("first-class physical transfer lifecycle", () => {
+
+  it.each([false, true])("binds a present receipt to a retained kernel Prepare without posting again (canonical=%s)", async (canonical) => {
+    const catalog = createTabletCatalog();
+    const command = {
+      /** This exact immutable Prepare is first published through the public kernel. */
+      operationId: "kernel-prepare", transferId: "kernel-transfer", occurredAtEpochMs: time1,
+      transitPlacementNodeId: "kernel-transit", destinationPlacementNodeId: "kernel-destination",
+      lines: [{
+        /** Leave one unrelated loose piece after the original preparation. */
+        lineId: "kernel-line", from: loosePosition("kernel-source"),
+        itemRevisionId: "item-a-v2", amount: stockAmount("1", "piece"),
+      }],
+    };
+    const events = [
+      createInventoryReceiptEvent({
+        catalog, operationId: "kernel-prepare-seed", occurredAtEpochMs: time0,
+        to: loosePosition("kernel-source"), amount: stockAmount("2", "piece"),
+      }),
+      createInventoryTransferPrepareEvent({ catalog, ...command }),
+    ].map((event, index) => commitInventoryEvent(event, time2, index + 1));
+    const snapshot = inventoryCatalogSnapshot(catalog);
+    const initialWorld = {
+      /** Ordinary kernel facts have no originating durable receipt to reconstruct. */
+      ...emptyInventoryWorldState(), revision: 2, catalog: snapshot,
+      catalogCommitment: inventoryCatalogRootFromSnapshot(snapshot),
+      projection: projectInventoryEvents({ catalog, events, deficitPolicy: InventoryDeficitPolicy.Reject }),
+    };
+    const backing = createInMemoryInventoryDurableStorage({ initialWorld });
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, catalog, clockAt(time3));
+    expect(await backing.readOperation(command.operationId)).toBeUndefined();
+    const before = backing.readSegmentedStockHead();
+    const first = await inventory.transfers.prepare(command);
+    expect(first.replayed).toBe(false);
+    expect(first.event).toEqual(events[1]);
+    expect(first.event.operationReplay).toBeUndefined();
+    expect(first.transfer).toEqual(initialWorld.projection.transfers[command.transferId]);
+    expect(first.receipt).toEqual({
+      operationId: command.operationId, eventId: first.event.eventId,
+      recordedAtEpochMs: time2, worldRevision: before.worldRevision + 1,
+    });
+    expect(backing.readSegmentedStockHead()).toEqual({ ...before, worldRevision: before.worldRevision + 1 });
+    expect((await backing.readWorld()).projection).toEqual(initialWorld.projection);
+    const published = backing.readSegmentedStockHead();
+    /** Once the present receipt is bound, exact replay must not materialize the world. */
+    const wholeWorld = canonical ? undefined : vi.spyOn(backing, "readWorld").mockRejectedValue(new Error("Retained Prepare replay read the world."));
+    try {
+      expect(await inventory.transfers.prepare(command)).toEqual({ ...first, replayed: true });
+      await expect(inventory.transfers.prepare({
+        ...command, destinationPlacementNodeId: "changed-kernel-destination",
+      })).rejects.toThrow("changed intent");
+      if (wholeWorld !== undefined) expect(wholeWorld).not.toHaveBeenCalled();
+      expect(backing.readSegmentedStockHead()).toEqual(published);
+    } finally { wholeWorld?.mockRestore(); }
+  });
+
+
   it.each(["separate", "mixed", "disjoint", "connected", "missing-source"] as const)("replays only lifecycle stock the count depends on (%s)", async (scenario) => {
     const counted = defineScalarInventoryItem({ itemId: "counted", revisionId: "counted-v1", axisId: "pieces", unit: "piece" });
     const other = defineScalarInventoryItem({ itemId: "other", revisionId: "other-v1", axisId: "pieces", unit: "piece" });
@@ -485,6 +546,8 @@ describe("first-class physical transfer lifecycle", () => {
         transferId: "carrier-transfer",
       });
       expect(await inventory.read.placementAncestry("inner")).toEqual(["inner", "cart", "transit"]);
+      /** Dispatch changes ancestry while preserving every nested stock row and quantity. */
+      expect(await inventory.read.positions({ itemId: "contents" })).toEqual(contentsBefore);
       /** The isolated claim now proves its own loss of origin eligibility after the real move. */
       const after = await inventory.read.reservationFeasibility();
       expect(after.groups.find(

@@ -4491,7 +4491,13 @@ async function commitInventoryScopedMovement({
         const concurrent = await readScopedReplay();
         if (concurrent === null) break;
         if (concurrent !== undefined) return concurrent;
-        if (context !== undefined && (await storage.readSegmentedStockHead()).worldRevision !== context.head.worldRevision) continue;
+        if (context !== undefined) {
+          try {
+            if ((await storage.readSegmentedStockHead()).worldRevision !== context.head.worldRevision) continue;
+          } catch {
+            // A failed diagnostic probe cannot replace the original planning error.
+          }
+        }
         throw error;
       }
     }

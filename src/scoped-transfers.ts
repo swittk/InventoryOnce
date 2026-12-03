@@ -2,6 +2,7 @@ import { InventoryAmountKind } from "./amounts.js";
 import type { InventoryCatalog } from "./catalog.js";
 import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { resumeInventoryDurableOperation, type InventoryClock } from "./coordinator.js";
+import { inventoryEventIdForOperation } from "./commands.js";
 import {
   assertInventoryEpochMilliseconds, commitInventoryEvent, InventoryTransferLifecycleAction,
   type InventoryCommittedEvent, type InventoryEventDraft,
@@ -22,7 +23,7 @@ import { inventoryStorageSupportsSegmentedMetadata, type InventorySegmentedMetad
 import { applyInventoryReservationStockEvent, readInventoryReservationDependencies, type InventoryReservationDependencyStorage } from "./scoped-reservations.js";
 import { inventoryStorageSupportsSegmentedStockEventCommit, type InventorySegmentedStockEventCommitCapability } from "./segmented-state.js";
 import {
-  InventoryApplyingOperationConflictError, InventoryWorldRevisionConflictError,
+  inventoryStorageSupportsEventQuery, InventoryApplyingOperationConflictError, InventoryWorldRevisionConflictError,
   type InventoryDurableStorage, type InventoryOperationReceipt,
 } from "./storage.js";
 import {
@@ -135,16 +136,26 @@ export async function commitInventoryScopedTransferOperation(
     : undefined;
   if (command.action === InventoryTransferLifecycleAction.Prepare && protectPrepare === undefined) return undefined;
 
+  /** Exact event identity distinguishes new work from a retained kernel fact without a durable receipt. */
+  const eventQuery = inventoryStorageSupportsEventQuery(storage) ? storage : undefined;
   /** Return current lifecycle truth without rebuilding the original operation or reading a world. */
   const currentTransfer = async (): Promise<InventoryTransfer> => {
     const transfer = await storage.readSegmentedTransfer(transferId);
     if (transfer === undefined) throw new Error("Inventory transfer '" + transferId + "' is missing after publication.");
     return transfer;
   };
-  /** Repair the exact frozen operation before reading the clock, catalogue or planning head. */
-  const replay = async (): Promise<InventoryScopedTransferResult | undefined> => {
+  /** Repair a frozen operation, or delegate journal-only facts before any new lifecycle planning. */
+  const replay = async (): Promise<InventoryScopedTransferResult | null | undefined> => {
     const retained = await storage.readOperation(operationId);
-    if (retained === undefined) return undefined;
+    if (retained === undefined) {
+      // Without exact journal identity lookup, new native work cannot be distinguished from a kernel retry.
+      if (eventQuery === undefined) return null;
+      const fact = await eventQuery.queryInventoryEventsByResourceKeys({
+        resourceKeys: ["event:" + inventoryEventIdForOperation(operationId)], limit: 1,
+      });
+      // Canonical coordination compares the existing fact and binds a present receipt without posting again.
+      return fact.events.length === 0 ? undefined : null;
+    }
     if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
     if (command.action === InventoryTransferLifecycleAction.Prepare) assertInventoryTransferPrepareRetainedIntent(
       command.input, retained.event ?? retained.plan?.event ?? retained.segmentedPlan?.event);
@@ -157,6 +168,7 @@ export async function commitInventoryScopedTransferOperation(
 
   for (let attempt = 0; attempt < 8; attempt += 1) {
     const retained = await replay();
+    if (retained === null) return undefined;
     if (retained !== undefined) return retained;
     const head = await storage.readSegmentedStockHead();
     /** Once storage begins publication, non-conflict failures remain visible for explicit repair. */
@@ -205,12 +217,14 @@ export async function commitInventoryScopedTransferOperation(
       if (error instanceof InventoryWorldRevisionConflictError || error instanceof InventoryCatalogRevisionConflictError) continue;
       if (publicationAttempted) throw error;
       const concurrent = await replay();
+      if (concurrent === null) return undefined;
       if (concurrent !== undefined) return concurrent;
       if (!inventoryPublicationHeadsMatch(head, await storage.readSegmentedStockHead())) continue;
       throw error;
     }
   }
   const concurrent = await replay();
+  if (concurrent === null) return undefined;
   if (concurrent !== undefined) return concurrent;
   throw new Error("Inventory transfer '" + operationId + "' could not freeze a current revision after 8 attempts.");
 }

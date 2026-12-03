@@ -7814,3 +7814,53 @@ it.each([false, true])("normalizes each logical summary row identity at most onc
     }
   },
 );
+
+/** A failed diagnostic probe must not replace the stock planner's authoritative failure. */
+it("preserves the movement planning error when its diagnostic head probe fails", async () => {
+  const backing = createInMemoryInventoryDurableStorage();
+  const inventory = createTestInventory(backing);
+  await inventory.stock.receive({
+    operationId: "planning-error-seed", occurredAtEpochMs: time0,
+    to: loosePosition("planning-error"), amount: stockAmount("3", "piece"),
+  });
+  const command = {
+    operationId: "planning-error-issue", occurredAtEpochMs: time1,
+    selector: { itemId: "item-a", placementNodeIds: ["planning-error"] },
+    amount: stockAmount("1", "piece"), method: InventoryAllocationMethod.Fifo,
+  };
+  const before = backing.readSegmentedStockHead();
+  const beforeRows = await inventory.read.positions(command.selector);
+  const planningError = new Error("Selected physical pool could not be read.");
+  const diagnosticError = new Error("Later diagnostic head read failed.");
+  const nativeHead = backing.readSegmentedStockHead.bind(backing);
+  /** All opening reads succeed; only the probe after the actual pool failure rejects. */
+  let poolFailed = false;
+  let diagnosticReads = 0;
+  const head = vi.spyOn(backing, "readSegmentedStockHead").mockImplementation(() => {
+    if (!poolFailed) return nativeHead();
+    diagnosticReads += 1;
+    throw diagnosticError;
+  });
+  const pool = vi.spyOn(backing, "readSegmentedStockPool").mockImplementation(() => {
+    poolFailed = true;
+    throw planningError;
+  });
+  const publication = vi.spyOn(backing, "commitSegmentedStockEvent");
+  const wholeWorld = vi.spyOn(backing, "readWorld").mockRejectedValue(new Error("Planning failure requested the whole world."));
+  try {
+    await expect(inventory.stock.issueByPolicy(command)).rejects.toBe(planningError);
+    expect(pool).toHaveBeenCalledTimes(1);
+    expect(diagnosticReads).toBe(1);
+    expect(publication).not.toHaveBeenCalled();
+    expect(wholeWorld).not.toHaveBeenCalled();
+  } finally {
+    wholeWorld.mockRestore(); publication.mockRestore(); pool.mockRestore(); head.mockRestore();
+  }
+  expect(backing.readSegmentedStockHead()).toEqual(before);
+  expect(await backing.readOperation(command.operationId)).toBeUndefined();
+  expect(await inventory.read.positions(command.selector)).toEqual(beforeRows);
+  const recovered = await inventory.stock.issueByPolicy(command);
+  expect(recovered.replayed).toBe(false);
+  expect((await inventory.read.positions(command.selector)).map((row) => row.measurements.primary.quantity))
+    .toEqual([parseQuantity("2", "piece")]);
+});

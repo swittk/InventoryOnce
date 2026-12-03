@@ -208,7 +208,7 @@ export function planInventoryPlacementNodeDefinitions(
   return { nodeChanges, rootChanges, bindingChanges, touchedEmbodiedNodeIds: [...touchedEmbodiedNodeIds] };
 }
 
-/** Select exact serialized negative assertions that can replace an explicitly omitted retirement. */
+/** Select exact replay-proven serialized retirements that replace explicitly omitted history. */
 export function inventoryHistoricalReplacementRetirementSerials(
   event: InventoryEventDraft,
   /** Reuse an existing private count cut's physical selection when provided. */
@@ -217,12 +217,20 @@ export function inventoryHistoricalReplacementRetirementSerials(
   /** Only authored replacement serials are retained; unrelated history and metadata are never scanned. */
   const serials = new Map<string, InventoryPlacementNodeEmbodiment>();
   if ((event.historicalRepair?.omittedAssertionIds?.length ?? 0) === 0) return serials;
+  /** The planner's final lifetime owner distinguishes movement legs and debt-settling transformations. */
+  const retirementAssertionBySerial = new Map<string, string>();
+  for (const retirement of event.historicalRepair?.embodimentRetirements ?? []) {
+    retirementAssertionBySerial.set(inventorySerialIdentity(retirement.itemId, retirement.serialId), retirement.assertionId);
+  }
+  if (retirementAssertionBySerial.size === 0) return serials;
   for (const assertion of event.historicalRepair?.assertions ?? []) {
     for (const effect of assertion.event.stockEffects) {
       const { itemId, serialId } = effect.position;
       if (serialId === undefined || effect.measurementsDelta.primary.quantity.amountMinor >= 0 ||
           includesPosition?.(effect.position) === false) continue;
-      serials.set(inventorySerialIdentity(itemId, serialId), { itemId, serialId });
+      const identity = inventorySerialIdentity(itemId, serialId);
+      if (retirementAssertionBySerial.get(identity) !== assertion.assertionId) continue;
+      serials.set(identity, { itemId, serialId });
     }
   }
   return serials;
@@ -236,7 +244,7 @@ export interface RestoreAuthorizedInventoryPlacementEmbodimentsInput {
   readonly positivePositionId: (serialIdentity: string) => string | undefined;
   /** Only definitions, stock effects and exact historical replacement serials changed by this event. */
   readonly touchedEmbodiedNodeIds: ReadonlySet<string>;
-  /** Negative serialized assertions replacing omitted history, selected once by the shared owner. */
+  /** Replay-proven serialized retirements replacing omitted history, selected once by the shared owner. */
   readonly replacementRetirementSerials: ReadonlyMap<string, InventoryPlacementNodeEmbodiment>;
   /** Full event carrying exact correction or historical omission authority. */
   readonly event: InventoryCommittedEvent;
@@ -254,7 +262,7 @@ interface HistoricalRepairOmitsEmbodiedRetirementInput {
   readonly retirementEventId: string;
   /** Item owning this serial namespace. */
   readonly itemId: string;
-  /** Serial whose negative assertion must be explicitly omitted. */
+  /** Serial whose replay-proven retirement assertion must be explicitly omitted. */
   readonly serialId: string;
 }
 
@@ -267,12 +275,9 @@ function historicalRepairOmitsEmbodiedRetirement({
   if (retiredBy?.historicalRepair === undefined) return false;
   /** Match only assertions explicitly omitted by the current authorized repair. */
   const omitted = new Set(omittedAssertionIds);
-  for (const assertion of retiredBy.historicalRepair.assertions) {
-    if (!omitted.has(assertion.assertionId)) continue;
-    for (const effect of assertion.event.stockEffects) {
-      if (effect.position.itemId === itemId && effect.position.serialId === serialId &&
-          effect.measurementsDelta.primary.quantity.amountMinor < 0) return true;
-    }
+  for (const retirement of retiredBy.historicalRepair.embodimentRetirements ?? []) {
+    if (retirement.itemId === itemId && retirement.serialId === serialId &&
+        omitted.has(retirement.assertionId)) return true;
   }
   return false;
 }
