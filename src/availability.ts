@@ -165,6 +165,7 @@ export function summarizeInventoryAvailability({
       activeReservations.push(reservation);
     }
   }
+  const claimsByRevision = inventoryAvailabilityReservationsByRevision(activeReservations);
   const revisionIds = inventoryAvailabilityRevisionIds(
     catalog,
     selector,
@@ -178,7 +179,7 @@ export function summarizeInventoryAvailability({
         projection,
         selector,
         positions: positionsByRevision.get(revisionId) ?? [],
-        activeReservations,
+        activeReservations: claimsByRevision.get(revisionId) ?? [],
         revisionId,
         atEpochMs,
       })
@@ -195,6 +196,19 @@ export function summarizeInventoryAvailability({
       atEpochMs,
     }),
   };
+}
+
+/** Group active authority rows once for all revision summaries without changing global feasibility inputs. */
+export function inventoryAvailabilityReservationsByRevision(
+  reservations: readonly InventoryReservation[]
+): ReadonlyMap<ItemRevisionId, readonly InventoryReservation[]> {
+  const groups = new Map<ItemRevisionId, InventoryReservation[]>();
+  for (const reservation of reservations) {
+    let rows = groups.get(reservation.itemRevisionId);
+    if (rows === undefined) { rows = []; groups.set(reservation.itemRevisionId, rows); }
+    rows.push(reservation);
+  }
+  return groups;
 }
 
 /** Group selected physical positions by exact frozen item revision. */
@@ -287,7 +301,7 @@ export interface SummarizeInventoryAvailabilityRevisionFromPoolInput {
   readonly positions: readonly InventoryStockPosition[];
   /** Complete signed pools backing the selection, without lot/package filtering. */
   readonly signedRows: readonly InventoryScopedStockPosition[];
-  /** All active claims at the requested cut; each summary selects its own revision. */
+  /** Active claims of this exact revision at the requested cut. */
   readonly activeReservations: readonly InventoryReservation[];
   /** Exact retained revision reported by this summary. */
   readonly revisionId: ItemRevisionId;

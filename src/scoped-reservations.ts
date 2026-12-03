@@ -1,6 +1,6 @@
 import type { InventoryCommittedEvent } from "./events.js";
 import { inventoryPlacementAncestry } from "./placement.js";
-import { inventoryAvailabilityRevisionIds, summarizeInventoryAvailabilityRevisionFromPool, summarizeInventoryAvailability, type InventoryAvailabilitySummary } from "./availability.js";
+import { inventoryAvailabilityReservationsByRevision, inventoryAvailabilityRevisionIds, summarizeInventoryAvailabilityRevisionFromPool, summarizeInventoryAvailability, type InventoryAvailabilitySummary } from "./availability.js";
 import { inventoryScopedStockMatches } from "./stock-scope.js";
 import type { InventoryCatalog } from "./catalog.js";
 import type { InventoryCatalogLookup } from "./catalog-lookup.js";
@@ -608,6 +608,7 @@ export async function readInventoryScopedGlobalAvailability(input: ReadInventory
         });
         if (!inventoryPublicationHeadsMatch(context.head, await storage.readSegmentedStockHead())) continue;
         const activeReservations = active.operations.map(/** The interval index already selected the latest eligible active row at this cut. */ (operation) => operation.reservationAfter);
+        const claimsByRevision = inventoryAvailabilityReservationsByRevision(activeReservations);
         /** Group captured rows once, retaining their order within each requested revision. */
         const rowsByRevision = new Map<string, InventoryScopedStockPosition[]>();
         for (const row of dependencies.rows) {
@@ -626,7 +627,7 @@ export async function readInventoryScopedGlobalAvailability(input: ReadInventory
               if (inventoryScopedStockMatches(row.position.key, poolSelector, row.ancestry)) signedRows.push(row);
               if (inventoryScopedStockMatches(row.position.key, selector, row.ancestry)) positions.push(row.position);
             }
-            return summarizeInventoryAvailabilityRevisionFromPool({ catalog: context.catalog, stock: dependencies.stock, selector, positions, signedRows, activeReservations, revisionId, atEpochMs });
+            return summarizeInventoryAvailabilityRevisionFromPool({ catalog: context.catalog, stock: dependencies.stock, selector, positions, signedRows, activeReservations: claimsByRevision.get(revisionId) ?? [], revisionId, atEpochMs });
           }),
           reservationFeasibility: inspectInventoryReservationFeasibility({ catalog: context.catalog, projection: dependencies.stock, book: dependencies.book, atEpochMs }),
         };

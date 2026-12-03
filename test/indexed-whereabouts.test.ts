@@ -1003,3 +1003,47 @@ describe("indexed item whereabouts reads", () => {
     expect(world).not.toHaveBeenCalled();
   });
 });
+
+/** A full shared cache must not rebuild every selected cohort's item set for each later uncached history. */
+it.each([false, true])("derives only current cohort items for nonretained shared events (canonical=%s)", async (canonical) => {
+  const item = defineScalarInventoryItem({ itemId: "wide-membership", revisionId: "wide-membership-v1", axisId: "pieces", unit: "piece" });
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({ storage, clock: clockAt(time3),
+    catalog: defineInventoryCatalog({ itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId } }) });
+  const size = 64;
+  const source = { itemId: item.itemId, placementNodeId: "wide-source" };
+  await inventory.stock.receive({ operationId: "wide-membership-stock", occurredAtEpochMs: time0, to: source, amount: stockAmount(String(size * 2), "piece") });
+  const cohorts = [];
+  for (let index = 0; index < size; index += 1) cohorts.push(whereaboutsCohort((await inventory.stock.detach({
+    operationId: "wide-origin-" + index, occurredAtEpochMs: time1, from: source, amount: stockAmount("2", "piece"),
+  })).event));
+  for (const operationId of ["wide-first", "wide-second"]) await inventory.stock.issueMany({
+    operationId, occurredAtEpochMs: time2,
+    lines: cohorts.map(({ position }) => ({ from: position, amount: stockAmount("1", "piece") })),
+  });
+  const reader = canonical ? createInventoryOnce({ storage: canonicalForwardingStorage(storage), clock: clockAt(time3) }) : inventory;
+  const derive = vi.spyOn(whereaboutsMembership, "inventoryEventWhereaboutsItemMembership");
+  try {
+    const result = await reader.read.whereaboutsHistory({ whereaboutsIds: cohorts.map(({ whereaboutsId }) => whereaboutsId) });
+    expect(result).toHaveLength(size);
+    for (const [index, { whereaboutsId }] of cohorts.entries()) {
+      const row = result.find((lifecycle) => lifecycle.whereaboutsId === whereaboutsId);
+      expect(row?.itemIds).toEqual([item.itemId]);
+      expect(row?.history.map(({ event }) => event.operationId)).toEqual(["wide-origin-" + index, "wide-first", "wide-second"]);
+      expect(row?.currentPositions).toEqual([]);
+    }
+    const captureDerivations = canonical ? 0 : 1;
+    const first = derive.mock.calls.filter(([event]) => event.operationId === "wide-first");
+    expect(first).toHaveLength(captureDerivations + 1);
+    let secondMemberships = 0;
+    for (const [index, [event]] of derive.mock.calls.entries()) {
+      if (event.operationId !== "wide-second") continue;
+      const derived = derive.mock.results[index];
+      if (derived?.type !== "return") throw new Error("The membership observer expected a real completed derivation.");
+      for (const items of derived.value.values()) secondMemberships += items.size;
+    }
+    console.info("nonretained shared membership cells", { canonical, size, secondMemberships });
+    expect(secondMemberships).toBeGreaterThan(0);
+    expect(secondMemberships).toBeLessThanOrEqual(size * (captureDerivations + 1));
+  } finally { derive.mockRestore(); }
+});

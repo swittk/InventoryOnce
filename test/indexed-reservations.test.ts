@@ -1,14 +1,43 @@
 import { describe, expect, it, vi } from "vitest";
-import { createInventoryOnce, InventoryAllocationMethod, InventoryDeficitPolicy, InventoryReservationFeasibilityStatus, InventoryReservationStatus, parseQuantity, stockAmount } from "../src/index.js";
+import { createInventoryOnce, defineInventoryCatalog, defineScalarInventoryItem, InventoryAllocationMethod, InventoryDeficitPolicy, InventoryReservationFeasibilityStatus, InventoryReservationStatus, parseQuantity, stockAmount } from "../src/index.js";
 import { createInMemoryInventoryDurableStorage, InventoryDurableOperationState, InventoryReservationQuerySelection,
   inventoryReservationExactEvidencePostings, inventoryReservationExactEvidenceForPool,
   type InventorySegmentedStockPlanningCapability } from "../src/storage-api.js";
 import { InMemoryInventoryReservationIndex } from "../src/reservation-index.js";
-import { inventoryReservationCompetitionBookForPositions } from "../src/reservations.js";
+import { inventoryReservationCompetitionBookForPositions, inventoryReservationsAt } from "../src/reservations.js";
+import * as availabilityRules from "../src/availability.js";
 import * as measurementRules from "../src/measurements.js";
 import { planInventoryReservationBindingInPool, resolveAllocationItemAndSelector } from "../src/picking.js";
 import { inventoryStorageSupportsSegmentedReservations, type InventorySegmentedReservationStorageCapability } from "../src/reservation-storage.js";
 import { canonicalForwardingStorage, createTabletCatalog, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
+
+/** Count advances of the real cut-count iterators without counting the separate candidate traversals. */
+function observeReservationPostingCounts<Result>({ query }: {
+  /** Execute one synchronous query against the genuine native reservation index. */
+  readonly query: () => Result;
+}): { result: Result; advances: number } {
+  const countIterators = new WeakSet<object>();
+  let advances = 0;
+  const nativeSet = Map.prototype.set;
+  /** Unknown is confined to observation of heterogeneous native Map values. */
+  const retain = vi.spyOn(Map.prototype, "set").mockImplementation(function (this: Map<unknown, unknown>, key: unknown, value: unknown) {
+    if (typeof value === "object" && value !== null && "count" in value && typeof value.count === "number" &&
+        "intervals" in value && typeof value.intervals === "object" && value.intervals !== null && "next" in value.intervals) {
+      countIterators.add(value.intervals);
+    }
+    return nativeSet.call(this, key, value);
+  });
+  /** The common native generator prototype is used only to observe next calls on captured count iterators. */
+  const generatorPrototype: Generator<unknown, unknown, unknown> = Object.getPrototypeOf(Object.getPrototypeOf((function* () { yield undefined; })()));
+  const nativeNext = generatorPrototype.next;
+  const next = vi.spyOn(generatorPrototype, "next").mockImplementation(function (this: Generator<unknown, unknown, unknown>, ...args: [] | [unknown]) {
+    const result = nativeNext.apply(this, args);
+    if (countIterators.has(this) && !result.done) advances += 1;
+    return result;
+  });
+  try { return { result: query(), advances }; }
+  finally { next.mockRestore(); retain.mockRestore(); }
+}
 
 describe("indexed ordinary reservation lifecycle", () => {
 
@@ -310,7 +339,14 @@ describe("indexed ordinary reservation lifecycle", () => {
     await inventory.reservations.allocateByPolicy({ operationId: "allocate", reservationId: "claim",
       method: InventoryAllocationMethod.Fifo, occurredAtEpochMs: time1 });
     now = time3;
-    const consumed = await inventory.reservations.consumeAllocated({ operationId: "consume", reservationId: "claim", occurredAtEpochMs: time2 });
+    const consumeInput = { operationId: "consume", reservationId: "claim", occurredAtEpochMs: time2 };
+    const consumed = await inventory.reservations.consumeAllocated(consumeInput);
+    const consumedHead = storage.readSegmentedStockHead();
+    const replayedConsumption = await inventory.reservations.consumeAllocated(consumeInput);
+    expect(replayedConsumption).toMatchObject({ replayed: true, receipt: consumed.receipt, reservation: consumed.reservation });
+    expect(consumed.event).toBeDefined();
+    expect(replayedConsumption.event).toEqual(consumed.event);
+    expect(storage.readSegmentedStockHead()).toEqual(consumedHead);
     expect(consumed.reservation.status).toBe(InventoryReservationStatus.Consumed);
     expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["a"] }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("3", "piece"));
     const replayed = await inventory.reservations.reserve(input);
@@ -1496,8 +1532,9 @@ it.each([12, 24])("chooses active posting counts across %i distinct retained lot
         return has.call(this, value);
       },
     );
+    let countingAdvances = 0;
     try {
-      expect(storage.querySegmentedReservations({
+      const counted = observeReservationPostingCounts({ query: () => storage.querySegmentedReservations({
         /** Every query row is copied from actual publicly received stock. */
         positions: selected.map(
           /** No explicit parent placement exists in this direct-shelf fixture. */
@@ -1510,7 +1547,9 @@ it.each([12, 24])("chooses active posting counts across %i distinct retained lot
         ),
         /** All ended Q intervals are excluded at this current cut. */
         atEpochMs: time2,
-      }).operations).toEqual([]);
+      }) });
+      expect(counted.result.operations).toEqual([]);
+      countingAdvances = counted.advances;
     } finally {
       visits.mockRestore();
     }
@@ -1523,7 +1562,7 @@ it.each([12, 24])("chooses active posting counts across %i distinct retained lot
       /** This is the actual peer backing lot. */
       lotIds: ["posting-peer-lot"],
     });
-    expect(storage.querySegmentedReservations({
+    const positiveCounted = observeReservationPostingCounts({ query: () => storage.querySegmentedReservations({
       /** Query genuine matching physical rows. */
       positions: positive.map(
         /** Preserve the direct position and empty explicit ancestry. */
@@ -1536,7 +1575,9 @@ it.each([12, 24])("chooses active posting counts across %i distinct retained lot
       ),
       /** Current active peers are eligible at this cut. */
       atEpochMs: time2,
-    }).operations.map(
+    }) });
+    expect(positiveCounted.advances).toBeGreaterThan(0);
+    expect(positiveCounted.result.operations.map(
       /** Compare the complete distinct result membership. */
       ({ reservationId }) => reservationId,
     )).toEqual(peerIds);
@@ -1575,8 +1616,12 @@ it.each([12, 24])("chooses active posting counts across %i distinct retained lot
       size,
       /** Actual live P candidate identity checks in the empty-result query. */
       peerVisits,
+      /** Advances of only the captured posting-count iterators in the empty-result query. */
+      countingAdvances,
     }));
     expect(peerVisits).toBeLessThanOrEqual(size * 2);
+    expect(countingAdvances).toBeGreaterThan(0);
+    expect(countingAdvances).toBeLessThanOrEqual(size * 8);
   },
   30_000,
 );
@@ -1757,4 +1802,108 @@ it("skips revision stock capacities for an empty claim component", async () => {
   } finally {
     capacity.mockRestore();
   }
+});
+
+/** Current physical competition needs retained claim rows; only a historical cut needs lifecycle replay. */
+it("skips lifecycle history for current competition and retains historical cuts", async () => {
+  const catalog = createTabletCatalog();
+  const storage = createInMemoryInventoryDurableStorage();
+  let now = time0;
+  const inventory = createInventoryOnce({ catalog, storage, clock: { nowEpochMs: () => now } });
+  await inventory.stock.receiveMany({ operationId: "current-history-stock", occurredAtEpochMs: time0, lines: [
+    { to: loosePosition("history-A"), amount: stockAmount("2", "piece") },
+    { to: loosePosition("history-B"), amount: stockAmount("2", "piece") },
+  ] });
+  now = time1;
+  await inventory.reservations.reserve({ operationId: "current-history-reserve", reservationId: "history-claim", itemRevisionId: "item-a-v2",
+    selector: { itemId: "item-a", placementNodeIds: ["history-A"] }, requested: parseQuantity("1", "piece"), createdAtEpochMs: now });
+  for (let index = 0; index < 32; index += 1) {
+    now += 1;
+    await inventory.reservations.refine({ operationId: `current-history-refine-${index}`, reservationId: "history-claim",
+      selector: { itemId: "item-a", placementNodeIds: ["history-A"] }, occurredAtEpochMs: now });
+  }
+  const world = await storage.readWorld();
+  const rows = await inventory.read.positions({ itemId: "item-a" });
+  const values = vi.spyOn(Object, "values");
+  try {
+    const current = inventoryReservationCompetitionBookForPositions({ catalog, projection: world.projection, book: world.reservations,
+      positions: rows.filter(({ key }) => key.placementNodeId === "history-A").map(({ key }) => key), atEpochMs: now });
+    const unrelated = inventoryReservationCompetitionBookForPositions({ catalog, projection: world.projection, book: world.reservations,
+      positions: rows.filter(({ key }) => key.placementNodeId === "history-B").map(({ key }) => key), atEpochMs: now });
+    const currentHistoryEnumerations = values.mock.calls.filter(([value]) => value === world.reservations.operations).length;
+    expect(inventoryReservationsAt(current, now).map(({ reservationId }) => reservationId)).toEqual(["history-claim"]);
+    expect(inventoryReservationsAt(unrelated, now)).toEqual([]);
+    values.mockClear();
+    const historical = inventoryReservationCompetitionBookForPositions({ catalog, projection: world.projection, book: world.reservations,
+      positions: rows.filter(({ key }) => key.placementNodeId === "history-A").map(({ key }) => key), atEpochMs: time1 });
+    expect(inventoryReservationsAt(historical, time1).map(({ lastChangedAtEpochMs }) => lastChangedAtEpochMs)).toEqual([time1]);
+    expect(values.mock.calls.filter(([value]) => value === world.reservations.operations).length).toBeGreaterThan(0);
+    expect(currentHistoryEnumerations).toBe(0);
+  } finally { values.mockRestore(); }
+});
+
+/** Distinct live lot alternatives must not restart a fully returned placement posting. */
+it("does not revisit returned claims across distinct live lot intersections", async () => {
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({ catalog: createTabletCatalog(), storage, clock: { nowEpochMs: () => time1 } });
+  const peerIds = Array.from({ length: 12 }, (_, index) => `shared-posting-${String(index).padStart(2, "0")}`);
+  const lotIds = Array.from({ length: 24 }, (_, index) => `shared-lot-${index}`);
+  await inventory.stock.receiveMany({ operationId: "shared-posting-stock", occurredAtEpochMs: time0,
+    lines: ["P", "Q"].flatMap((placementNodeId) => lotIds.map((lotId) => ({
+      to: { ...loosePosition(placementNodeId), lotId }, amount: stockAmount("12", "piece"),
+    }))),
+  });
+  for (const reservationId of peerIds) await inventory.reservations.reserve({
+    operationId: "reserve-" + reservationId, reservationId, itemRevisionId: "item-a-v2",
+    selector: { itemId: "item-a", placementNodeIds: ["P"] }, requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+  });
+  for (const lotId of lotIds) await inventory.reservations.reserve({
+    operationId: "reserve-" + lotId, reservationId: lotId, itemRevisionId: "item-a-v2",
+    selector: { itemId: "item-a", placementNodeIds: ["Q"], lotIds: [lotId] }, requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+  });
+  const rows = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["P"] });
+  let peerVisits = 0;
+  const nativeHas = Set.prototype.has;
+  /** Observe distinct claim candidate checks while delegating the native membership operation unchanged. */
+  const visits = vi.spyOn(Set.prototype, "has").mockImplementation(function (this: Set<unknown>, value: unknown) {
+    if (typeof value === "string" && value.startsWith("shared-posting-")) peerVisits += 1;
+    return nativeHas.call(this, value);
+  });
+  try {
+    expect(storage.querySegmentedReservations({ positions: rows.map(({ key }) => ({ position: key, ancestry: [] })), atEpochMs: time1 })
+      .operations.map(({ reservationId }) => reservationId)).toEqual(peerIds);
+  } finally { visits.mockRestore(); }
+  console.info("shared posting candidate checks", peerVisits);
+  expect(peerVisits).toBeGreaterThan(0);
+  expect(peerVisits).toBeLessThanOrEqual(peerIds.length * 2);
+});
+
+/** Revision summaries consume only their own claims while the report retains complete global feasibility. */
+it("groups active availability claims once across retained item revisions", async () => {
+  const items = Array.from({ length: 12 }, (_, index) => defineScalarInventoryItem({
+    itemId: "availability-item", revisionId: "availability-revision-" + index, axisId: "pieces", unit: "piece",
+  }));
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({ storage, clock: { nowEpochMs: () => time1 }, catalog: defineInventoryCatalog({
+    itemRevisions: items, activeItemRevisionIds: Object.fromEntries(items.map(({ itemId, revisionId }) => [itemId, revisionId])),
+  }) });
+  await inventory.stock.receiveMany({ operationId: "availability-groups-stock", occurredAtEpochMs: time0,
+    lines: items.map(({ itemId, revisionId }) => ({ to: { itemId, placementNodeId: "A" }, itemRevisionId: revisionId, amount: stockAmount("5", "piece") })),
+  });
+  for (const { itemId, revisionId } of items) await inventory.reservations.reserve({
+    operationId: "reserve-" + revisionId, reservationId: "claim-" + revisionId, itemRevisionId: revisionId,
+    selector: { itemId, itemRevisionIds: [revisionId], placementNodeIds: ["A"] }, requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+  });
+  const canonical = createInventoryOnce({ storage: canonicalForwardingStorage(storage), clock: { nowEpochMs: () => time1 } });
+  const expected = await canonical.read.availability({ itemId: "availability-item" });
+  expect(expected.reservationFeasibility.groups).toHaveLength(items.length);
+  expect(expected.reservationFeasibility.status).toBe(InventoryReservationFeasibilityStatus.Feasible);
+  const summary = vi.spyOn(availabilityRules, "summarizeInventoryAvailabilityRevisionFromPool");
+  try {
+    expect(await inventory.read.availability({ itemId: "availability-item" })).toEqual(expected);
+    expect(summary).toHaveBeenCalledTimes(items.length);
+    const claimVisits = summary.mock.calls.reduce((count, [input]) => count + input.activeReservations.length, 0);
+    expect(claimVisits).toBe(items.length);
+    for (const [input] of summary.mock.calls) expect(input.activeReservations.map(({ itemRevisionId }) => itemRevisionId)).toEqual([input.revisionId]);
+  } finally { summary.mockRestore(); }
 });

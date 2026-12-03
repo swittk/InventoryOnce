@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import * as selectorRules from "../src/selectors.js";
 import * as stockScope from "../src/stock-scope.js";
+import * as reservationStock from "../src/reservation-stock.js";
 
 import {
   InventoryDeficitPolicy,
@@ -2219,14 +2220,14 @@ async ({ canonical, unrelatedRows }) => {
     operationId: "split-debt-stock",
     /** All supply predates the claims and later loss. */
     occurredAtEpochMs: time0,
-    /** Only unrelated C rows differ between the small and partitioned complete worlds. */
+    /** Only ineligible B lot rows differ between the small and partitioned captured pools. */
     lines: [
       { to: { itemId: item.itemId, placementNodeId: "A", lotId: "a-loose" }, amount: stockAmount("1", "piece") },
       { to: { itemId: item.itemId, placementNodeId: "A", lotId: "b-pack" }, amount: packageAmount(20, packaging.revisionId) },
       { to: { itemId: item.itemId, placementNodeId: "B", lotId: "b-loose" }, amount: stockAmount("1", "piece") },
       ...Array.from({ length: unrelatedRows },
-        /** Every unrelated row is a real public receipt on the same revision outside both selectors. */
-        (_, index) => ({ to: { itemId: item.itemId, placementNodeId: "C", lotId: "unrelated-" + index }, amount: stockAmount("1", "piece") })),
+        /** Every padding lot belongs to B signed backing but lies outside both claims' eligible stock. */
+        (_, index) => ({ to: { itemId: item.itemId, placementNodeId: "B", lotId: "unrelated-" + index }, amount: stockAmount("1", "piece") })),
     ],
   });
   for (const reservationId of ["A", "B"]) await inventory.reservations.reserve({
@@ -2237,7 +2238,7 @@ async ({ canonical, unrelatedRows }) => {
     /** Both claims use the actual received stock revision. */
     itemRevisionId: item.revisionId,
     /** Separate direct pools ensure the second claim is independently satisfiable. */
-    selector: { itemId: item.itemId, placementNodeIds: [reservationId] },
+    selector: { itemId: item.itemId, placementNodeIds: [reservationId], ...(reservationId === "B" ? { lotIds: ["b-loose"] } : {}) },
     /** Neither broad claim can take the precision-restricted package row. */
     requested: parseQuantity("1", "piece"),
     /** Both claims begin while ordinary loose capacity is sufficient. */
@@ -2254,6 +2255,8 @@ async ({ canonical, unrelatedRows }) => {
     amount: stockAmount("1", "piece"),
   });
   const head = storage.readSegmentedStockHead();
+  const capturedStock = vi.spyOn(reservationStock, "inventoryReservationStockContext");
+  const partitions = vi.spyOn(reservationStock, "selectInventoryReservationStockContext");
   const world = vi.spyOn(storage, "readWorld");
   if (!canonical) world.mockRejectedValue(new Error("Native split-debt reporting requested the complete world."));
   try {
@@ -2271,10 +2274,16 @@ async ({ canonical, unrelatedRows }) => {
       /** Component selection must not invent a one-piece shortage. */
       shortage: parseQuantity("0", "piece"),
     }]);
+    const capturedRowCounts = capturedStock.mock.results.flatMap((result) => result.type === "return" ? [result.value.positionIdsByItemRevisionId[item.revisionId]?.length ?? 0] : []);
+    expect(capturedRowCounts).toContain(4 + unrelatedRows);
+    if (unrelatedRows > 0) expect(partitions).toHaveBeenCalled();
+    else expect(partitions).not.toHaveBeenCalled();
     expect(storage.readSegmentedStockHead()).toEqual(head);
     if (!canonical) expect(world).not.toHaveBeenCalled();
   } finally {
     world.mockRestore();
+    capturedStock.mockRestore();
+    partitions.mockRestore();
   }
 });
 
@@ -2337,3 +2346,51 @@ it("retains native report backing without rescanning each broad claim's competit
     world.mockRestore();
   }
 });
+
+/** Exact-only components retain their linear solver when an unrelated broad claim shares the revision. */
+it.each([false, true])("reports disconnected exact bindings beyond the broad edge limit (canonical=%s)", async (canonical) => {
+  const item = defineScalarInventoryItem({ itemId: "exact-edge", revisionId: "exact-edge-v1", axisId: "pieces", unit: "piece" });
+  const catalog = defineInventoryCatalog({ itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId } });
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage, catalog, clockAt(time1));
+  await inventory.stock.receiveMany({
+    operationId: "exact-edge-stock", occurredAtEpochMs: time0,
+    lines: [
+      { to: { itemId: item.itemId, placementNodeId: "A", lotId: "exact-0" }, amount: stockAmount("8194", "piece") },
+      { to: { itemId: item.itemId, placementNodeId: "B" }, amount: stockAmount("1", "piece") },
+    ],
+  });
+  await inventory.reservations.reserve({
+    operationId: "exact-edge-reserve", reservationId: "exact", itemRevisionId: item.revisionId,
+    selector: { itemId: item.itemId, placementNodeIds: ["A"] }, requested: parseQuantity("8193", "piece"), createdAtEpochMs: time1,
+  });
+  // Increasing physical stock after a valid single-row admission creates the later exact allocation rows.
+  await inventory.stock.receiveMany({
+    operationId: "exact-edge-expand", occurredAtEpochMs: time1,
+    lines: Array.from({ length: 8192 }, (_, index) => ({
+      to: { itemId: item.itemId, placementNodeId: "A", lotId: `exact-${index + 1}` }, amount: stockAmount("2", "piece"),
+    })),
+  });
+  const exactRows = await inventory.read.positions({ itemId: item.itemId, placementNodeIds: ["A"] });
+  expect(exactRows).toHaveLength(8193);
+  await inventory.reservations.allocate({
+    operationId: "exact-edge-bind", reservationId: "exact", occurredAtEpochMs: time1,
+    allocations: exactRows.map(({ key }) => ({ position: key, quantity: parseQuantity("1", "piece") })),
+  });
+  await inventory.reservations.reserve({
+    operationId: "exact-edge-broad", reservationId: "broad", itemRevisionId: item.revisionId,
+    selector: { itemId: item.itemId, placementNodeIds: ["B"] }, requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+  });
+  const expected = {
+    atEpochMs: time1, status: InventoryReservationFeasibilityStatus.Feasible,
+    groups: [{ itemId: item.itemId, axisId: "pieces", reservationIds: ["broad", "exact"],
+      requested: parseQuantity("8194", "piece"), fulfillable: parseQuantity("8194", "piece"), shortage: parseQuantity("0", "piece") }],
+  };
+  expect(await inventory.read.reservationFeasibility(time1)).toEqual(expected);
+  expect((await inventory.read.availability({ itemId: item.itemId })).reservationFeasibility).toEqual(expected);
+  // A real broad competitor still reaches every exact binding and remains subject to the unchanged edge limit.
+  await expect(inventory.reservations.reserve({
+    operationId: "exact-edge-connected", reservationId: "connected", itemRevisionId: item.revisionId,
+    selector: { itemId: item.itemId, placementNodeIds: ["A"] }, requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+  })).rejects.toThrow("too many eligible claim/stock pairs");
+}, 30_000);

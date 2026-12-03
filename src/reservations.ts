@@ -429,6 +429,8 @@ interface ReservationCompetitionComponent {
   readonly claimsByPosition?: Map<string, ReadonlySet<InventoryReservation>>;
   /** Number of real positive edges already retained for this diagnostic component. */
   edgeCount: number;
+  /** Only components containing a broad claim use the bounded assignment graph. */
+  hasBroadClaim: boolean;
 }
 
 /** A current or prior scope fragment sharing one logical claim component. */
@@ -497,6 +499,8 @@ function reservationCompetitionComponents(
         } : {}),
         /** No capacity row has connected this claim yet. */
         edgeCount: 0,
+        /** Exact bindings retain their linear solver until a real broad competitor joins them. */
+        hasBroadClaim: claims.get(id)?.allocations.length === 0,
       };
       components.set(id, component);
     }
@@ -532,11 +536,12 @@ function reservationCompetitionComponents(
     second.parent = first;
     first.size += second.size;
     first.seeded ||= second.seeded;
+    first.hasBroadClaim ||= second.hasBroadClaim;
     for (const identity of second.positionIds) first.positionIds.add(identity);
     if (first.claimsByPosition !== undefined && second.claimsByPosition !== undefined) {
       for (const [identity, claims] of second.claimsByPosition) first.claimsByPosition.set(identity, claims);
       first.edgeCount += second.edgeCount;
-      assertReservationFeasibilityEdgeCount(first.edgeCount);
+      if (first.hasBroadClaim) assertReservationFeasibilityEdgeCount(first.edgeCount);
     }
     for (const [group, count] of second.groups) first.groups.set(group, (first.groups.get(group) ?? 0) + count);
     checkReachedLimit(first);
@@ -653,17 +658,19 @@ function reservationCompetitionComponents(
             !reservationClaimCanUseStockIncrement(claim.requested, issue.capacity, issue.restrictions)) continue;
         if (eligibleClaims !== undefined) {
           eligibleClaims.add(claim);
-          assertReservationFeasibilityEdgeCount(eligibleClaims.size);
         }
         const component = rootOf(scope.component);
         if (seed) { component.seeded = true; checkReachedLimit(component); }
         connected = connected === undefined ? component : join(connected, component);
+        if (eligibleClaims !== undefined && connected.hasBroadClaim) {
+          assertReservationFeasibilityEdgeCount(connected.edgeCount + eligibleClaims.size);
+        }
       }
     }
     if (connected?.claimsByPosition !== undefined && eligibleClaims !== undefined) {
       connected.claimsByPosition.set(identity, eligibleClaims);
       connected.edgeCount += eligibleClaims.size;
-      assertReservationFeasibilityEdgeCount(connected.edgeCount);
+      if (connected.hasBroadClaim) assertReservationFeasibilityEdgeCount(connected.edgeCount);
     }
     return connected;
   }
@@ -759,14 +766,15 @@ function reservationCompetitionComponents(
 
 /** Keep the existing admission book shape while sharing its physical component authority with reports. */
 function reservationCompetitionBookFromSeeds(input: InventoryReservationCompetitionSeedsInput): InventoryReservationBook {
-  const selected = reservationCompetitionComponents(input);
+  const current = currentInventoryReservationsAt(input.book, input.atEpochMs);
+  const selected = reservationCompetitionComponents(input, current);
   const reservations = createInventorySparseRecord<InventoryReservation>();
   const operations = createInventorySparseRecord<InventoryReservationOperation>();
   for (const id of selected.keys()) {
     const row = inventorySparseRecordValue(input.book.reservations, id);
     if (row !== undefined) setInventorySparseRecordValue(reservations, id, row);
   }
-  for (const operation of Object.values(input.book.operations)) {
+  if (current === undefined) for (const operation of Object.values(input.book.operations)) {
     if (selected.has(operation.reservationId)) setInventorySparseRecordValue(operations, operation.operationId, operation);
   }
   return { reservations, operations };

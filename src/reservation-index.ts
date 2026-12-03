@@ -478,6 +478,30 @@ export class InMemoryInventoryReservationIndex {
     const seen = new Set<string>();
     /** Reuse bounded active counts across postings shared by distinct selected positions. */
     const countsAtCut = new Map<string, InventoryReservationPostingCount>();
+    /** Keep only unreturned candidates from each lazily traversed posting at this fixed occurrence cut. */
+    const candidatesAtCut = new Map<string, {
+      /** Advance the posting once, preserving early termination for bounded representative queries. */
+      readonly intervals: Iterator<InventoryReservationInterval>;
+      /** Group or residual rejections remain eligible for later selected positions. */
+      readonly remaining: Set<InventoryReservationInterval>;
+      /** A completed posting never restarts its interval traversal. */
+      complete: boolean;
+    }>();
+    /** Revisit only unreturned candidates, then continue the same posting's unvisited suffix. */
+    const candidatesForPosting = function* (key: string, root: InventoryReservationIntervalNode | undefined): Iterable<InventoryReservationInterval> {
+      let posting = candidatesAtCut.get(key);
+      if (posting === undefined) {
+        posting = { intervals: reservationIntervalsAt(root, input.atEpochMs)[Symbol.iterator](), remaining: new Set(), complete: false };
+        candidatesAtCut.set(key, posting);
+      }
+      yield* posting.remaining;
+      while (!posting.complete) {
+        const next = posting.intervals.next();
+        if (next.done) { posting.complete = true; break; }
+        posting.remaining.add(next.value);
+        yield next.value;
+      }
+    };
     /** Reuse intersections with no remaining unmatched candidates within this fixed-cut query. */
     const exhaustedIntersections = new Set<string>();
     /** Shared subtree groups resolve their active alternatives only once at this occurrence cut. */
@@ -575,9 +599,9 @@ export class InMemoryInventoryReservationIndex {
       /** Residual rejections may match another position, so only fully consumed intersections are reusable. */
       let intersectionIsExhausted = true;
       for (const key of smallest.keys) {
-        for (const interval of reservationIntervalsAt(this.postings.get(key), input.atEpochMs)) {
+        for (const interval of candidatesForPosting(key, this.postings.get(key))) {
           // Already returned claims cannot contribute another result from any remaining position.
-          if (seen.has(interval.operation.reservationId)) continue;
+          if (seen.has(interval.operation.reservationId)) { candidatesAtCut.get(key)?.remaining.delete(interval); continue; }
           let matches = true;
           for (const group of groups) {
             let matchedGroup = false;
@@ -593,6 +617,7 @@ export class InMemoryInventoryReservationIndex {
             continue;
           }
           seen.add(interval.operation.reservationId);
+          candidatesAtCut.get(key)?.remaining.delete(interval);
           yield interval;
         }
       }

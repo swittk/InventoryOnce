@@ -126,8 +126,12 @@ export function inventoryWhereaboutsLifecycles(
   const remainingCohorts = itemMembershipByEventId === undefined ? undefined : new Set(lifecycleIds);
   /** Bound membership collection before allocation for both exact and multi-cohort reads. */
   const selectedCohorts = onlyWhereaboutsIds ?? new Set(lifecycleIds);
+  /** Retain at most one identity per failed shared-map attempt among events encountered in selected histories. */
+  const nonretainedMembershipEvents = new Set<string>();
   for (const whereaboutsId of lifecycleIds) {
     remainingCohorts?.delete(whereaboutsId);
+    /** Uncached histories need item sets only for the cohort currently being reduced. */
+    const currentCohort = new Set([whereaboutsId]);
     const sequences =
       inventorySparseRecordValue(
         projection.eventSequencesByWhereaboutsId,
@@ -169,8 +173,13 @@ export function inventoryWhereaboutsLifecycles(
         const rootId = event.correction?.correctsEventId;
         /** Resolve the retained root from the same immutable history cut. */
         const root = rootId === undefined ? undefined : inventorySparseRecordValue(projection.events, rootId);
-        itemMembership = inventoryEventWhereaboutsItemMembership(event, root, selectedCohorts);
-        if (itemMembershipByEventId !== undefined &&
+        /** Historical envelopes may share an empty map even when ordinary item membership fills the cache. */
+        const mayShareEmptyMembership = (event.historicalImpact?.whereaboutsIds.length ?? 0) > 1;
+        /** Attempt a shared map at most once when there is capacity or a possible history-only map. */
+        const canShare = itemMembershipByEventId !== undefined && remainingCohorts !== undefined && remainingCohorts.size > 0 &&
+          (cachedItemMembershipCount < membershipCacheBudget || mayShareEmptyMembership) && !nonretainedMembershipEvents.has(eventId);
+        itemMembership = inventoryEventWhereaboutsItemMembership(event, root, canShare ? selectedCohorts : currentCohort);
+        if (canShare && itemMembershipByEventId !== undefined &&
             itemMembership.size + (event.historicalImpact?.whereaboutsIds.length ?? 0) > 1) {
           /** Only later selected cohorts justify retention, including consumers of an empty history-only membership. */
           let remainingConsumers = 0;
@@ -181,7 +190,7 @@ export function inventoryWhereaboutsLifecycles(
             /** Set sizes measure retention without walking the individual item identities again. */
             let itemMembershipCount = 0;
             for (const itemIds of itemMembership.values()) itemMembershipCount += itemIds.size;
-            // A map that does not fit still serves this cohort; a later cohort derives it locally again.
+            // A failed shared attempt serves this cohort once; later misses derive only their own item sets.
             if (itemMembershipCount <= membershipCacheBudget - cachedItemMembershipCount) {
               itemMembershipByEventId.set(eventId, {
                 /** Reuse the existing immutable result without copying its maps or sets. */
@@ -192,7 +201,7 @@ export function inventoryWhereaboutsLifecycles(
                 itemMembershipCount,
               });
               cachedItemMembershipCount += itemMembershipCount;
-            }
+            } else nonretainedMembershipEvents.add(eventId);
           }
         }
       } else if (cachedMembership !== undefined) {
