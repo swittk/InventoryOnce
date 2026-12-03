@@ -1796,3 +1796,39 @@ it.each([
   ] : []);
   expect(backing.readSegmentedStockHead()).toMatchObject({ worldRevision: 2, recordSequence: 2 });
 });
+
+
+it.each([false, true])("retains append-only audit text when a peer publishes the candidate item before its packages (canonical=%s)", async (canonical) => {
+  const backing = createInMemoryInventoryDurableStorage();
+  const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+  const inventory = createInventoryOnce({ storage });
+  const first = defineRevision({ itemId: "scalar-package-audit", primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "10" }] });
+  const candidate = defineRevision({ itemId: first.item.itemId, primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "20" }] });
+  await inventory.catalog.extend({
+    operationId: "scalar-package-audit-base", occurredAtEpochMs: time0,
+    extension: { itemRevisions: [first.item], packagingRevisions: first.packaging,
+      activeItemRevisionIds: { [first.item.itemId]: first.item.revisionId } },
+  });
+  /** Adding missing candidate packages remains append-only even when its immutable item row is already retained. */
+  const reason = vi.fn((kind: InventoryScalarCatalogPublicationKind) => "Accepted package path: " + kind);
+  const command = {
+    storage, itemId: first.item.itemId, requestedUnit: "box", allowCreate: true, activateRevision: false,
+    seed: { primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "20" }] }, defineRevision, reason,
+    operationId: "scalar-package-audit-command", occurredAtEpochMs: time1,
+  };
+  const publishAfterPeer = holdScalarCatalogPublication({ storage, backing, canonical, operationId: command.operationId });
+  const pending = ensureInventoryScalarCatalogRevision(command);
+  await publishAfterPeer(pending, async () => {
+    await inventory.catalog.extend({
+      operationId: "scalar-package-audit-peer", occurredAtEpochMs: time1,
+      extension: { itemRevisions: [candidate.item] },
+    });
+  });
+  const published = await pending;
+  expect(published).toMatchObject({ itemRevisionId: candidate.item.revisionId, published: true, replayed: false });
+  expect(published.catalog.activeItem(first.item.itemId)).toEqual(first.item);
+  expect(published.catalog.packagingRevisionsForItemRevision(candidate.item.revisionId)).toEqual(candidate.packaging);
+  expect((await backing.readOperation(command.operationId))?.event?.reason).toBe("Accepted package path: append-only");
+  expect(reason.mock.calls).toEqual([[InventoryScalarCatalogPublicationKind.AppendOnly]]);
+  expect(backing.readSegmentedStockHead()).toMatchObject({ worldRevision: 3, recordSequence: 3 });
+});

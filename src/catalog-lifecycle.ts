@@ -426,13 +426,14 @@ async function publishScalarCatalog({
         throw new Error("Inventory selected package family changed; select the scalar declaration again.");
       }
       if (catalogDelta.records.length > 0) {
-        /** A peer may retain the candidate first; only this attempt's newly admitted item makes it an append. */
-        const appendsSelectedRevision = catalogDelta.records.some(
-          /** Distinguish a new immutable selected revision from a retained activation. */
-          (record) => record.kind === InventoryCatalogRecordKind.ItemRevision && record.id === selectedItemRevisionId,
+        /** Newly admitted item or package definitions make this an append even if a peer retained the item first. */
+        const appendsSelectedDefinitions = catalogDelta.records.some(
+          /** Item and package rows jointly define the selected physical family. */
+          (record) => (record.kind === InventoryCatalogRecordKind.ItemRevision && record.id === selectedItemRevisionId) ||
+            (record.kind === InventoryCatalogRecordKind.PackagingRevision && record.definition.itemRevisionId === selectedItemRevisionId),
         );
         /** Describe the writes admitted against this predecessor, rather than the losing initial selection. */
-        const acceptedKind = !appendsSelectedRevision
+        const acceptedKind = !appendsSelectedDefinitions
           ? InventoryScalarCatalogPublicationKind.ActivateExisting
           : baseActiveItem === undefined
           ? InventoryScalarCatalogPublicationKind.FirstRevision
