@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import * as selectorRules from "../src/selectors.js";
+import * as stockScope from "../src/stock-scope.js";
 
 import {
   InventoryDeficitPolicy,
@@ -1965,6 +1966,7 @@ it.each([
     const after = await inventory.read.reservationFeasibility(time2);
     /** Each claim has its private rows and one common capacity edge, not a full claim-by-row product. */
     const eligibleEdges = ids.length * (perClaimRows + 1);
+    expect(matches.mock.calls.length).toBeGreaterThan(0);
     expect(matches.mock.calls.length).toBeLessThanOrEqual(eligibleEdges * 8);
     expect(after.status).toBe(InventoryReservationFeasibilityStatus.Feasible);
     expect(after.groups).toEqual(before.groups);
@@ -1972,6 +1974,51 @@ it.each([
     expect(availability.revisions[0]?.physicalOnHand.primary.quantity).toEqual(parseQuantity(String(ids.length * perClaimRows + 1), "piece"));
     expect(availability.reservationFeasibility).toEqual(after);
     expect(storage.readSegmentedStockHead()).toEqual(head);
+    /** The shared receipt is surplus: private rows alone still cover every admitted claim. */
+    const prepare = {
+      /** Retain one exact physical preparation across retries. */
+      operationId: "joined-surplus-prepare",
+      /** Prepare only after the shared stock has physically arrived. */
+      occurredAtEpochMs: time2,
+      /** Keep its reservation-owned stock separate from ordinary private capacity. */
+      transferId: "joined-surplus-transfer",
+      /** Give the later dispatch a real transit identity. */
+      transitPlacementNodeId: "joined-transit",
+      /** Keep the physical destination outside every claim's private source. */
+      destinationPlacementNodeId: "joined-destination",
+      /** Debit only the common surplus, preserving every original private assignment. */
+      lines: [{
+        /** Retain the authored line identity. */
+        lineId: "shared-surplus",
+        /** Select exactly the subsequently received common piece. */
+        from: loosePosition("joined-store-0", { lotId: "shared" }),
+        /** Removing this one piece leaves all private backing intact. */
+        amount: stockAmount("1", "piece"),
+      }],
+    };
+    const prepared = await inventory.transfers.prepare(prepare);
+    const preparedHead = storage.readSegmentedStockHead();
+    expect(await inventory.transfers.prepare(prepare)).toEqual({ ...prepared, replayed: true });
+    expect(storage.readSegmentedStockHead()).toEqual(preparedHead);
+    expect((await inventory.read.reservationFeasibility(time2)).groups).toEqual(before.groups);
+    await expect(inventory.transfers.prepare({
+      ...prepare,
+      /** A distinct operation must still protect genuinely needed private capacity. */
+      operationId: "joined-private-prepare",
+      /** No retained transfer may survive this infeasible preparation. */
+      transferId: "joined-private-transfer",
+      /** The common surplus is already held, so this private piece is now indispensable. */
+      lines: [{
+        /** Identify the independently rejected physical line. */
+        lineId: "private-needed",
+        /** This lot is the first claim's original backing. */
+        from: loosePosition("joined-store-0", { lotId: ids[0]! }),
+        /** Removing the piece would create a real claim shortage. */
+        amount: stockAmount("1", "piece"),
+      }],
+    })).rejects.toThrow("cannot all be fulfilled");
+    expect(await storage.readOperation("joined-private-prepare")).toBeUndefined();
+    expect(storage.readSegmentedStockHead()).toEqual(preparedHead);
     if (!canonical) expect(world).not.toHaveBeenCalled();
   } finally {
     matches.mockRestore();
@@ -2118,3 +2165,175 @@ it.each([false, true])("reports independently admitted exact claims beyond the b
     world.mockRestore();
   }
 }, 180_000);
+
+
+/** Exact split eligibility must assign physical debt identically before and after component routing. */
+it.each([
+  { canonical: false, unrelatedRows: 0 }, { canonical: true, unrelatedRows: 0 },
+  { canonical: false, unrelatedRows: 510 }, { canonical: true, unrelatedRows: 510 },
+])("keeps split-ineligible debt backing independent of unrelated row counts (canonical=$canonical, unrelated=$unrelatedRows)",
+/** Two disjoint broad claims exercise the real public routing threshold without forcing an internal solver. */
+async ({ canonical, unrelatedRows }) => {
+  /** Loose stock may omit the independent axis; packaged stock retains its exact measured split constraint. */
+  const item = defineInventoryItem({
+    ...defineScalarInventoryItem({ itemId: "split-debt", revisionId: "split-debt-v1", axisId: "pieces", unit: "piece" }),
+    /** Optional volume is present on the package and absent on ordinary loose receipts. */
+    independentAxes: [{
+      /** Preserve the separate physical volume axis. */
+      axisId: "volume",
+      /** Volume is conserved independently of piece count. */
+      role: InventoryMeasurementAxisRole.Independent,
+      /** Use the exact package's volume unit. */
+      unit: unitCode("L"),
+      /** Omitted volume on loose pieces is a supported current item contract. */
+      requirement: InventoryMeasurementRequirement.Optional,
+    }],
+  });
+  /** Twenty packages fit exact storage, whereas a one-package take leaves an unstorable nineteen-package remainder. */
+  const packaging = defineInventoryPackaging({
+    /** Keep the current item identity. */
+    itemId: item.itemId,
+    /** Bind the physical package to the selected immutable revision. */
+    itemRevisionId: item.revisionId,
+    /** Give this package its exact immutable identity. */
+    revisionId: "split-debt-box",
+    /** Count whole boxes independently of their primary pieces. */
+    packageUnit: unitCode("box"),
+    /** Freeze the exact quantity of both physical axes in each whole box. */
+    fixedContents: inventoryMeasurementVector({ axisId: "pieces", quantity: parseQuantity("1", "piece") }, [
+      { axisId: "volume", quantity: parseQuantity("1.000000000000001", "L") },
+    ]),
+  }, item);
+  const catalog = defineInventoryCatalog({
+    /** Both routes resolve the same single current item. */
+    itemRevisions: [item],
+    /** Omitted public revision choices select the fixture's immutable revision. */
+    activeItemRevisionIds: { [item.itemId]: item.revisionId },
+    /** The received boxes retain their exact per-package measurements. */
+    packagingRevisions: [packaging],
+  });
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage, catalog, clockAt(time3), InventoryDeficitPolicy.Record);
+  await inventory.stock.receiveMany({
+    /** Publish genuine physical stock before admitting either claim. */
+    operationId: "split-debt-stock",
+    /** All supply predates the claims and later loss. */
+    occurredAtEpochMs: time0,
+    /** Only unrelated C rows differ between the small and partitioned complete worlds. */
+    lines: [
+      { to: { itemId: item.itemId, placementNodeId: "A", lotId: "a-loose" }, amount: stockAmount("1", "piece") },
+      { to: { itemId: item.itemId, placementNodeId: "A", lotId: "b-pack" }, amount: packageAmount(20, packaging.revisionId) },
+      { to: { itemId: item.itemId, placementNodeId: "B", lotId: "b-loose" }, amount: stockAmount("1", "piece") },
+      ...Array.from({ length: unrelatedRows },
+        /** Every unrelated row is a real public receipt on the same revision outside both selectors. */
+        (_, index) => ({ to: { itemId: item.itemId, placementNodeId: "C", lotId: "unrelated-" + index }, amount: stockAmount("1", "piece") })),
+    ],
+  });
+  for (const reservationId of ["A", "B"]) await inventory.reservations.reserve({
+    /** Use distinct ordinary public admission identities. */
+    operationId: "split-debt-reserve-" + reservationId,
+    /** Keep both broad claims visible in one public competing-axis group. */
+    reservationId,
+    /** Both claims use the actual received stock revision. */
+    itemRevisionId: item.revisionId,
+    /** Separate direct pools ensure the second claim is independently satisfiable. */
+    selector: { itemId: item.itemId, placementNodeIds: [reservationId] },
+    /** Neither broad claim can take the precision-restricted package row. */
+    requested: parseQuantity("1", "piece"),
+    /** Both claims begin while ordinary loose capacity is sufficient. */
+    createdAtEpochMs: time1,
+  });
+  await inventory.stock.issue({
+    /** Record a genuine physical deficit without silently cancelling either claim. */
+    operationId: "split-debt-loss",
+    /** The loss follows both successful admissions. */
+    occurredAtEpochMs: time2,
+    /** A distinct lot retains signed debt instead of netting the selected loose row. */
+    from: { itemId: item.itemId, placementNodeId: "A", lotId: "z-debt" },
+    /** The noncandidate packaged backing can absorb this one-piece pool debt. */
+    amount: stockAmount("1", "piece"),
+  });
+  const head = storage.readSegmentedStockHead();
+  const world = vi.spyOn(storage, "readWorld");
+  if (!canonical) world.mockRejectedValue(new Error("Native split-debt reporting requested the complete world."));
+  try {
+    expect((await inventory.read.reservationFeasibility(time2)).groups).toEqual([{
+      /** Both disjoint pools retain their one shared public item grouping. */
+      itemId: item.itemId,
+      /** Piece count is the configured reservation axis. */
+      axisId: "pieces",
+      /** Adding unrelated rows cannot drop either real claim. */
+      reservationIds: ["A", "B"],
+      /** Both one-piece claims remain fully backed by their private loose stock. */
+      requested: parseQuantity("2", "piece"),
+      /** Debt is attributed to ineligible packaged backing before either claim's loose piece. */
+      fulfillable: parseQuantity("2", "piece"),
+      /** Component selection must not invent a one-piece shortage. */
+      shortage: parseQuantity("0", "piece"),
+    }]);
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+    if (!canonical) expect(world).not.toHaveBeenCalled();
+  } finally {
+    world.mockRestore();
+  }
+});
+
+
+/** All-active reporting captures signed backing once without rediscovering its complete claim selection. */
+it("retains native report backing without rescanning each broad claim's competition selector", async () => {
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createTestInventory(storage, createTabletCatalog(), clockAt(time3));
+  await inventory.stock.receiveMany({
+    /** Supply both disjoint lots before either claim is admitted. */
+    operationId: "report-capture-stock",
+    /** The physical stock predates every report claim. */
+    occurredAtEpochMs: time0,
+    /** Distinct narrow claim scopes share one signed direct-placement pool. */
+    lines: [
+      { to: loosePosition("report-capture", { lotId: "a" }), amount: stockAmount("1", "piece") },
+      { to: loosePosition("report-capture", { lotId: "b" }), amount: stockAmount("1", "piece") },
+    ],
+  });
+  /** Observe only the dependency reader's existing narrow competition-matching boundary. */
+  const discovery = vi.spyOn(stockScope, "inventoryScopedStockMatches");
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Native report capture requested the complete world."));
+  try {
+    for (const lotId of ["a", "b"]) await inventory.reservations.reserve({
+      /** Separate public admissions exercise required competitor discovery. */
+      operationId: "report-capture-reserve-" + lotId,
+      /** Retain both active identities in the later complete report. */
+      reservationId: lotId,
+      /** Resolve the genuine received item revision. */
+      itemRevisionId: "item-a-v2",
+      /** Each broad claim selects its own lot inside the same signed backing pool. */
+      selector: { itemId: "item-a", placementNodeIds: ["report-capture"], lotIds: [lotId] },
+      /** One real received piece fully backs each claim. */
+      requested: parseQuantity("1", "piece"),
+      /** Both claims predate the report's authority cut. */
+      createdAtEpochMs: time1,
+    });
+    expect(discovery).toHaveBeenCalled();
+    discovery.mockClear();
+    const head = storage.readSegmentedStockHead();
+    expect((await inventory.read.reservationFeasibility(time2)).groups).toEqual([{
+      /** Both independently admitted claims concern one item. */
+      itemId: "item-a",
+      /** Piece count remains the original reservation axis. */
+      axisId: "pieces",
+      /** The complete active query supplies these claims before stock acquisition begins. */
+      reservationIds: ["a", "b"],
+      /** Retain the full original demand. */
+      requested: parseQuantity("2", "piece"),
+      /** Signed backing capture must still fund both claims. */
+      fulfillable: parseQuantity("2", "piece"),
+      /** No shortage is introduced by omitting redundant discovery. */
+      shortage: parseQuantity("0", "piece"),
+    }]);
+    expect(discovery).not.toHaveBeenCalled();
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+    expect(world).not.toHaveBeenCalled();
+  } finally {
+    discovery.mockRestore();
+    world.mockRestore();
+  }
+});

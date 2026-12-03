@@ -6979,7 +6979,7 @@ it("intersects declared qualified dimensions before visiting reservation interva
     );
   if (entryKey === undefined) throw new Error("Expected a present broad-claim placement membership boundary.");
   /** Count only this index's interval-local first-group checks, not unrelated Set operations or iterator internals. */
-  let intervalVisits = 0;
+  let placementMembershipChecks = 0;
   const checks = [...measuredIndex["intervals"].values()].map(
     /** Preserve the retained interval's membership semantics while observing its existing traversal check. */
     (interval) => {
@@ -6987,37 +6987,37 @@ it("intersects declared qualified dimensions before visiting reservation interva
       return vi.spyOn(interval.keys, "has").mockImplementation(
         /** The present placement alternative is tested once for each unvisited yielded candidate in this fixture. */
         (key) => {
-          if (key === entryKey) intervalVisits += 1;
+          if (key === entryKey) placementMembershipChecks += 1;
           return has(key);
         });
     });
   /** Separate positive-control counts from the original complete-frontier work budget. */
-  let narrowVisits = 0;
+  let narrowMembershipChecks = 0;
   /** Keep the broad positive-control measurement separate from the bounded frontier. */
-  let broadVisits = 0;
+  let broadMembershipChecks = 0;
   try {
     expect(measuredIndex.query(narrowQuery).operations.map((operation) => operation.reservationId)).toEqual(["dimension-0"]);
-    narrowVisits = intervalVisits;
-    expect(narrowVisits).toBe(1);
-    intervalVisits = 0;
-    /** A real deficit-pool query deliberately removes grade restrictions and must visit all retained claims. */
+    narrowMembershipChecks = placementMembershipChecks;
+    expect(narrowMembershipChecks).toBe(1);
+    placementMembershipChecks = 0;
+    /** A real deficit-pool query deliberately removes grade restrictions and must check all retained claims. */
     const broadQuery = { positions: [{ position: firstPosition, ancestry: ["dimension-store"], deficitPool: true }], atEpochMs: time1 };
     const broad = measuredIndex.query(broadQuery);
     expect(broad).toEqual(storage.querySegmentedReservations(broadQuery));
     expect(broad.operations.map((operation) => operation.reservationId).sort()).toEqual([...claimIds].sort());
-    broadVisits = intervalVisits;
-    expect(broadVisits).toBe(count);
-    expect(broadVisits).toBeGreaterThan(narrowVisits);
-    intervalVisits = 0;
+    broadMembershipChecks = placementMembershipChecks;
+    expect(broadMembershipChecks).toBe(count);
+    expect(broadMembershipChecks).toBeGreaterThan(narrowMembershipChecks);
+    placementMembershipChecks = 0;
     const selected = measuredIndex.query(query);
     expect(selected).toEqual(storage.querySegmentedReservations(query));
     expect(selected.operations.map((operation) => operation.reservationId).sort()).toEqual([...claimIds].sort());
   } finally {
     for (const check of checks) check.mockRestore();
   }
-  console.info(JSON.stringify({ qualifiedPositionCount: count, narrowVisits, broadVisits, intervalVisits }));
-  expect(intervalVisits).toBeGreaterThan(0);
-  expect(intervalVisits).toBeLessThanOrEqual(count * 2);
+  console.info(JSON.stringify({ qualifiedPositionCount: count, narrowMembershipChecks, broadMembershipChecks, placementMembershipChecks }));
+  expect(placementMembershipChecks).toBeGreaterThan(0);
+  expect(placementMembershipChecks).toBeLessThanOrEqual(count * 2);
   /** Wildcards and constraints on another dimension must remain complete for the same physical row. */
   const controls = [
     { id: "wildcard", qualifiedDimensions: undefined },

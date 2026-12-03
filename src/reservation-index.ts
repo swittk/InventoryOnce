@@ -565,6 +565,8 @@ export class InMemoryInventoryReservationIndex {
           /** Continue at most to the current best bound and retain this work for later clauses. */
           const activeCount = postingCountAtCut(key, limit);
           if (activeCount > 0) count += activeCount;
+          // Remaining alternatives cannot make this group smaller after it reaches the best known bound.
+          if (count >= smallestCount) break;
         }
         if (count < smallestCount) { smallest = group; smallestCount = count; }
         if (count === 0) break;

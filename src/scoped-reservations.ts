@@ -391,8 +391,8 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
     }
     expiry.set(identity, inventoryLotAndPlacementUseBy(lotExpires, placementUseBy));
   }
-  /** Retain narrow competition separately from its complete signed backing pool. */
-  async function addScope(selector: InventoryStockSelector, itemRevisionId: string, discoverPositions = true): Promise<void> {
+  /** Retain signed backing; only partial claim selections need narrow competition rediscovery. */
+  async function addScope(selector: InventoryStockSelector, itemRevisionId: string, discoverPositions = input.activeOperations === undefined): Promise<void> {
     addCatalogKey({ kind: InventoryCatalogRecordKind.ItemRevision, id: itemRevisionId });
     if (!input.needsStock) return;
     const poolSelector = inventoryRecordedDeficitPoolSelector(selector, itemRevisionId);

@@ -1728,17 +1728,20 @@ describe("indexed physical count lifecycle", () => {
   );
 
   it("keeps pure fresh count preparation safe when its replay read overlaps a retained peer", async () => {
-    /** Observe pure preparation without adding durable writes or changing its deterministic quote. */
+    /** Observe pure preparation and distinct external quotes without adding durable writes. */
     class OverlappingCountStorage extends InMemoryInventoryDurableStorage {
       /** Actual preflights supplied to the adapter policy, retained only for test observation. */
       readonly preparations: PrepareInventorySegmentedCountStartInput[] = [];
 
-      /** Return the same side-effect-free quote for the same physical discrepancy. */
+      /** Current external policy quote visible to a pure preparation. */
+      pricingQuote = "unchanged-preflight";
+
+      /** Return the current side-effect-free quote for this captured physical discrepancy. */
       prepareSegmentedCountStart(input: PrepareInventorySegmentedCountStartInput) {
         this.preparations.push(input);
         return {
           /** Stable policy output reused by the winning retained start. */
-          pricingQuote: "unchanged-preflight",
+          pricingQuote: this.pricingQuote,
         };
       }
     }
@@ -1844,11 +1847,14 @@ describe("indexed physical count lifecycle", () => {
       expect(retainedCount?.status).toBe(InventoryCountStatus.Started);
       expect(retainedCount?.metadata?.pricingQuote).toBe("unchanged-preflight");
       expect(storage.preparations).toHaveLength(1);
+      // A real policy change distinguishes the losing preparation from the retained winner.
+      storage.pricingQuote = "unused-loser-preflight";
       releaseRead();
       /** The fresh loser may finish pure preparation, but must reuse the winner's retained start. */
       const result = await first;
       expect(storage.preparations).toHaveLength(2);
       expect(result.count.metadata?.pricingQuote).toBe("unchanged-preflight");
+      expect(result.count.metadata).toEqual(retainedCount?.metadata);
       expect(result.count.status).toBe(InventoryCountStatus.Completed);
       expect(result.event?.stockEffects.map(
         /** Compare the entire retained physical discrepancy independently of the returned receipt. */

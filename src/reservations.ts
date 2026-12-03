@@ -514,16 +514,16 @@ function reservationCompetitionComponents(
     }
     return root;
   }
-  /** Bound new admissions before expansion; reports decide from actual divisible or whole-stock capacity. */
+  /** Bound changed-claim admission; physical seeds retain dependencies for the later post-event solver. */
   function checkReachedLimit(component: ReservationCompetitionComponent): void {
-    if (!component.seeded || input.allActiveClaims) return;
+    if (!component.seeded || input.allActiveClaims || input.reservationId === undefined) return;
     for (const count of component.groups.values()) {
       if (count > MAXIMUM_RESERVATION_FEASIBILITY_RESERVATIONS) {
         throw new InventoryReservationFeasibilityLimitError("Reservation feasibility group has too many claims; narrow or partition the scope.");
       }
     }
   }
-  /** Join a real capacity edge and immediately enforce the existing group bound when seeded. */
+  /** Join a real capacity edge and enforce the existing group bound for changed-claim admission. */
   function join(left: ReservationCompetitionComponent, right: ReservationCompetitionComponent): ReservationCompetitionComponent {
     let first = rootOf(left);
     let second = rootOf(right);
@@ -1757,9 +1757,8 @@ function reservationGroupFeasibility({
     /** Freeze one reservation's exact allocation list before graph construction. */
     (reservation) => reservation.allocations
   );
-  const broadReservations: InventoryReservation[] = [];
-  /** Captured positive eligibility already proved candidate membership at this cut. */
-  const candidatePositionIdentities = new Set<string>(capturedEligibility?.keys());
+  /** Broad claims need selector and exact-split checks unless component discovery already captured them. */
+  let hasBroadReservations = false;
   /** Retain eligible exact claim references while their allocation positions are already being resolved. */
   const exactEligibility = new Map<string, Set<InventoryReservation>>();
   /** Resolve indexed claim references to their original allocation and graph slots. */
@@ -1777,7 +1776,7 @@ function reservationGroupFeasibility({
     indexByReservation.set(reservation, reservationIndex);
     decimals = Math.max(decimals, reservation.requested.decimals);
     if (allocations.length === 0) {
-      broadReservations.push(reservation);
+      hasBroadReservations = true;
       continue;
     }
     for (const allocation of allocations) {
@@ -1788,7 +1787,6 @@ function reservationGroupFeasibility({
         capturedEligibility === undefined && position !== undefined &&
         reservationPositionEligible(reservation, projection, position.key, atEpochMs)
       ) {
-        candidatePositionIdentities.add(identity);
         let claims = exactEligibility.get(identity);
         if (claims === undefined) exactEligibility.set(identity, claims = new Set());
         claims.add(reservation);
@@ -1796,28 +1794,7 @@ function reservationGroupFeasibility({
     }
   }
   /** Pure exact groups reuse resolved bindings instead of searching every allocation for every row. */
-  const preparedEligibility = capturedEligibility ?? (broadReservations.length === 0 ? exactEligibility : undefined);
-  if (broadReservations.length > 0 && capturedEligibility === undefined) {
-    for (const identity of inventorySparseRecordValue(
-      projection.positionIdsByItemRevisionId,
-      first.itemRevisionId
-    ) ?? []) {
-      const position = projection.positions[identity];
-      if (position === undefined) {
-        throw new Error(
-          `Reservation item-revision index references missing position ${identity}.`
-        );
-      }
-      for (const reservation of broadReservations) {
-        if (
-          reservationPositionEligible(reservation, projection, position.key, atEpochMs)
-        ) {
-          candidatePositionIdentities.add(identity);
-          break;
-        }
-      }
-    }
-  }
+  const preparedEligibility = capturedEligibility ?? (hasBroadReservations ? undefined : exactEligibility);
   const placementNodeIds = reservationFeasibilityPlacementNodeIds(
     projection,
     reservations,
@@ -1848,10 +1825,10 @@ function reservationGroupFeasibility({
     if (capacity.amountMinor <= 0n) {
       continue;
     }
-    const reservationCandidate = candidatePositionIdentities.has(identity);
-    const { indivisibleIncrement, stockSplit, frozenWeightSplit } = createIndivisibleReservationIncrement(
-      catalog, position, axis.axisId, capacity, reservationCandidate
-    );
+    /** A row bears candidate-priority debt only when a retained claim can make a legal positive draw. */
+    let reservationCandidate = false;
+    /** Resolve exact split restrictions once, only after a claim matches this physical row. */
+    let issueRestrictions: ReservationPositionIssueRestrictions | undefined;
     let eligibleReservationCount = 0;
     /** Claims carrying a measured binding for this row. Only unfixed multi-package rows need this list. */
     let frozenWeightClaims: number[] | undefined;
@@ -1885,17 +1862,24 @@ function reservationGroupFeasibility({
                 )
             )
       )) {
-        // A prospective claim needs at least one legal increment; retained measured bindings keep their own evidence.
-        if (indivisibleIncrement !== undefined && allocations.length === 0 &&
-            compareQuantity(reservation.requested, indivisibleIncrement) < 0) continue;
+        issueRestrictions ??= createIndivisibleReservationIncrement(catalog, position, axis.axisId, capacity, true);
+        // The single and component routes share exact two-sided split admission before attributing debt.
+        // Retained measured bindings preserve their evidence; captured broad edges already passed this owner.
+        if (allocations.length === 0 && preparedEligibility === undefined &&
+            !reservationClaimCanUseStockIncrement(reservation.requested, capacity, issueRestrictions)) continue;
+        reservationCandidate = true;
         eligibleReservationCount += 1;
-        if (frozenWeightSplit === true) {
+        if (issueRestrictions.frozenWeightSplit === true) {
           if (allocations.length > 0) (frozenWeightClaims ??= []).push(reservationIndex);
           else broadCanUseWholeRow = true;
         }
       }
     }
-    // A selector match below the legal whole increment creates no prospective claim edge.
+    /** Noncandidate backing retains its nominal debt increment without imposing an unneeded physical split. */
+    const { indivisibleIncrement, stockSplit } = issueRestrictions ?? createIndivisibleReservationIncrement(
+      catalog, position, axis.axisId, capacity, false
+    );
+    // A selector match without a storable positive draw remains backing, never a prospective claim edge.
     burdenPositions.push({
       identity,
       position: position.key,
@@ -1903,7 +1887,7 @@ function reservationGroupFeasibility({
       reservationCandidate,
       eligibleReservationCount,
       ...(indivisibleIncrement === undefined ? {} : { indivisibleIncrement }),
-      ...(stockSplit === undefined ? {} : { stockSplit }),
+      ...(!reservationCandidate || stockSplit === undefined ? {} : { stockSplit }),
       ...(frozenWeightClaims === undefined ? {} : broadCanUseWholeRow ? { frozenWeightClaims } : { frozenWeightOnly: true }),
     });
   }
@@ -1981,7 +1965,7 @@ function reservationGroupFeasibility({
   }
   positions.sort(compareFeasibilityPosition);
 
-  if (broadReservations.length === 0) {
+  if (!hasBroadReservations) {
     return exactReservationGroupFeasibility({
       reservations,
       allocationsByReservation,
