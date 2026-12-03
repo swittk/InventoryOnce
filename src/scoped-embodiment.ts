@@ -412,18 +412,18 @@ export function reconcileInventoryPlacementEmbodiments(
     const previous = input.previousNode(nodeId);
     const previousEmbodiment = previous?.definition.embodiedBy;
     const currentEmbodiment = projected.definition.embodiedBy;
-    /** Corrected replay can replace the live original serial with one depleted later in that history. */
+    /** Corrected replay may introduce or replace an embodiment that was depleted later in that history. */
     const correctedIncarnation = input.correctedRootEventId !== undefined &&
-      previous?.rootEventId === input.correctedRootEventId &&
+      (previous === undefined || previous.rootEventId === input.correctedRootEventId) &&
       projected.rootEventId === input.correctedRootEventId &&
       projected.assertedByEventId === input.eventId;
     // Ordinary depletion still requires the same established resource. A correction must own
-    // this exact retained node; its existing historical planner has checked the replacement's live cut.
-    if (previousEmbodiment === undefined || (previous?.retiredByEventId !== undefined && !correctedIncarnation) ||
-        currentEmbodiment === undefined ||
+    // this exact retained node; its existing historical planner has checked the embodiment's live cut.
+    if (currentEmbodiment === undefined ||
         (!correctedIncarnation &&
-          inventorySerialIdentity(previousEmbodiment.itemId, previousEmbodiment.serialId) !==
-            inventorySerialIdentity(currentEmbodiment.itemId, currentEmbodiment.serialId))) {
+          (previousEmbodiment === undefined || previous?.retiredByEventId !== undefined ||
+           inventorySerialIdentity(previousEmbodiment.itemId, previousEmbodiment.serialId) !==
+             inventorySerialIdentity(currentEmbodiment.itemId, currentEmbodiment.serialId)))) {
       throw new Error("Placement node '" + nodeId + "' cannot be embodied without one live serialized resource.");
     }
     if (input.placement.hasDirectContents(nodeId)) {

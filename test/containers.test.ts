@@ -637,6 +637,81 @@ describe("generic placement topology", () => {
     expect(rows[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
   });
 
+  it.each([false, true].flatMap(
+    /** Cover both publication routes with both supported prior metadata states. */
+    (canonical) => ["new", "generic"].map(
+      /** A corrected node may be absent or previously lack an embodiment. */
+      (priorNode) => ({ canonical, priorNode }),
+    ),
+  ))("retires an embodiment first introduced by its historical correction (canonical=$canonical, prior=$priorNode)",
+    /** Replay proves that the physical serial was live at the corrected cut and depleted later. */
+    async ({ canonical, priorNode }) => {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+      const nodeId = "CORRECTION-INTRODUCED";
+      const originalNodeId = priorNode === "new" ? "ORIGINAL-GENERIC" : nodeId;
+      await inventory.stock.receive({
+        /** Establish a real serialized resource before the original metadata assertion. */
+        operationId: "introduced-serial", occurredAtEpochMs: time0,
+        to: loosePosition("introduced-origin", { serialId: "INTRODUCED-SERIAL" }), amount: stockAmount("1", "piece"),
+      });
+      const root = await inventory.placement.define({
+        /** The retained root initially defines only ordinary generic metadata. */
+        operationId: "introduced-root", occurredAtEpochMs: time0 + 1, nodeId: originalNodeId,
+        placementNode: { acceptsPlacement: true },
+      });
+      await inventory.stock.issue({
+        /** Real later depletion remains effective after correcting the earlier metadata. */
+        operationId: "introduced-depletion", occurredAtEpochMs: time1,
+        from: loosePosition("introduced-origin", { serialId: "INTRODUCED-SERIAL" }), amount: stockAmount("1", "piece"),
+      });
+      const before = backing.readSegmentedStockHead();
+      await expect(inventory.placement.define({
+        /** An ordinary current-time declaration still cannot embody the depleted resource. */
+        operationId: "introduced-invalid-ordinary", occurredAtEpochMs: time2, nodeId: "INVALID-CURRENT-NODE",
+        placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "INTRODUCED-SERIAL" } },
+      })).rejects.toThrow("cannot be embodied");
+      expect(backing.readSegmentedStockHead()).toEqual(before);
+      expect(await backing.readOperation("introduced-invalid-ordinary")).toBeUndefined();
+      expect(await inventory.read.placementNode("INVALID-CURRENT-NODE")).toBeUndefined();
+      /** Historical correction retains its established canonical replay route on both capability configurations. */
+      const world = vi.spyOn(backing, "readWorld");
+      try {
+        const command: Parameters<typeof inventory.stock.correct>[0] = {
+          /** Keep exact correction identity for the later retained replay. */
+          operationId: "introduced-correction", occurredAtEpochMs: time2,
+          correctsEventId: root.event.eventId, reason: "The earlier metadata described the physical serial.",
+          /** Introduce the embodiment at its live historical cut with the existing public planner. */
+          replaceWith: (plans) => plans.placementNodeMetadata({
+            occurredAtEpochMs: time0 + 1, nodeId,
+            placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "INTRODUCED-SERIAL" } },
+          }),
+        };
+        const corrected = await inventory.stock.correct(command);
+        expect(corrected.event.correction?.correctsEventId).toBe(root.event.eventId);
+        expect(await inventory.read.placementNode(nodeId)).toEqual({
+          /** The original metadata root owns the assertion and the exact correction owns its retirement. */
+          rootEventId: root.event.eventId, assertedByEventId: corrected.event.eventId, retiredByEventId: corrected.event.eventId,
+          definition: { nodeId, acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "INTRODUCED-SERIAL" } },
+        });
+        expect(await backing.readSegmentedEmbodimentNodeId({ itemId: "item-a", serialId: "INTRODUCED-SERIAL" })).toBe(nodeId);
+        expect(await inventory.read.placementAncestry(nodeId)).toEqual([nodeId]);
+        expect(await inventory.read.positions({ itemId: "item-a" })).toEqual([]);
+        if (priorNode === "new") expect(await inventory.read.placementNode(originalNodeId)).toBeUndefined();
+        expect(await backing.readOperation(command.operationId)).toMatchObject({
+          state: InventoryDurableOperationState.Completed, event: corrected.event,
+          receipt: { worldRevision: before.worldRevision + 1 },
+        });
+        const completed = backing.readSegmentedStockHead();
+        expect(completed).toEqual({ ...before, worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1 });
+        expect(await inventory.stock.correct(command)).toEqual({ ...corrected, replayed: true });
+        expect(backing.readSegmentedStockHead()).toEqual(completed);
+        expect(world).toHaveBeenCalled();
+      } finally {
+        world.mockRestore();
+      }
+    });
+
   it.each([false, true])("omits an empty embodied metadata assertion through its retained root (canonical=%s)", /** Metadata removal precedes explicit parent removal while the physical serial remains live. */ async (canonical) => {
     const backing = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
@@ -723,7 +798,7 @@ describe("generic placement topology", () => {
     expect(await inventory.read.positions({ itemId: "item-b", withinPlacementNodeIds: ["origin"] })).toEqual([]);
     const payload = await inventory.read.positions({ itemId: "item-b", placementNodeIds: ["generic-node"] });
     expect(payload).toHaveLength(1);
-    expect(payload[0]?.measurements.primary.quantity.amountMinor).toBe(1);
+    expect(payload[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
     expect((await inventory.read.placementNode("generic-node"))?.definition.embodiedBy).toBeUndefined();
   });
 

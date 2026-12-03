@@ -301,6 +301,41 @@ describe("indexed item whereabouts reads", () => {
       /** Repeated omission preserves the restored stock while retaining another correction envelope. */
       replaceWith: (plans) => plans.omit(),
     });
+    /** Real omission-only envelopes share the restored cohorts while retaining no item sets. */
+    const repairOperations: string[] = [];
+    for (let index = 0; index < 8; index += 1) {
+      const prefix = "bounded-empty-membership-" + index;
+      await inventory.stock.recordHistorical({
+        /** A conserved relot-and-return pair leaves each cohort's final physical stock unchanged. */
+        operationId: prefix + "-add", occurredAtEpochMs: time3, reason: "Retain the historical relot-and-return interval.",
+        assertions: [resolvedA, resolvedB].flatMap<NonNullable<Parameters<typeof inventory.stock.recordHistorical>[0]["assertions"]>[number]>(
+          /** Both ordinary recipes retain the same real cohort and exact one-piece resource. */
+          (cohort, ordinal) => [{
+            assertionId: prefix + "-" + ordinal + "-out",
+            assert: (plans) => plans.reclassifyMany({
+              occurredAtEpochMs: time1 + 1,
+              consume: [{ from: cohort.position, amount: stockAmount("1", "piece") }],
+              produce: [{ to: { ...cohort.position, lotId: prefix }, amount: stockAmount("1", "piece") }],
+            }),
+          }, {
+            assertionId: prefix + "-" + ordinal + "-back",
+            assert: (plans) => plans.reclassifyMany({
+              occurredAtEpochMs: time1 + 2,
+              consume: [{ from: { ...cohort.position, lotId: prefix }, amount: stockAmount("1", "piece") }],
+              produce: [{ to: cohort.position, amount: stockAmount("1", "piece") }],
+            }),
+          }],
+        ),
+      });
+      const omitted = await inventory.stock.recordHistorical({
+        /** Omit both assertions to restore the stock while retaining the empty-membership history. */
+        operationId: prefix + "-omit", occurredAtEpochMs: time3, reason: "Omit the superseded recovered interval.",
+        assertions: [], omittedAssertionIds: [prefix + "-0-out", prefix + "-0-back", prefix + "-1-out", prefix + "-1-back"],
+      });
+      expect(whereaboutsMembership.inventoryEventWhereaboutsItemMembership(omitted.event).size).toBe(0);
+      expect(omitted.event.historicalImpact?.whereaboutsIds.slice().sort()).toEqual([resolvedA.whereaboutsId, resolvedB.whereaboutsId].sort());
+      repairOperations.push(prefix + "-add", prefix + "-omit");
+    }
     /** The two real cohort identities are the only selected lifecycle results. */
     const selected = [resolvedA.whereaboutsId, resolvedB.whereaboutsId];
     /** Read the same supported history through either public storage route. */
@@ -324,6 +359,8 @@ describe("indexed item whereabouts reads", () => {
     let retainedMemberships = 0;
     /** The high-water mark exposes accumulation before the later cohort releases entries. */
     let peakMemberships = 0;
+    /** Empty maps still retain entries; observe that allocation independently of item membership. */
+    let peakEntries = 0;
     /** Observe the private cache's existing value shape while preserving native Map semantics. */
     const retain = vi.spyOn(Map.prototype, "set").mockImplementation(function (this: Map<unknown, unknown>, key: unknown, value: unknown) {
       const result = nativeSet.call(this, key, value);
@@ -341,6 +378,7 @@ describe("indexed item whereabouts reads", () => {
         entries.push({ cache: this, key, memberships });
         retainedMemberships += memberships;
         peakMemberships = Math.max(peakMemberships, retainedMemberships);
+        peakEntries = Math.max(peakEntries, entries.length);
       }
       return result;
     });
@@ -365,12 +403,16 @@ describe("indexed item whereabouts reads", () => {
         expect(lifecycle?.itemIds).toEqual([itemId]);
         expect(lifecycle?.history.map(({ event }) => event.operationId)).toEqual([
           origin, "resolve-wide", ...Array.from({ length: corrections }, (_, index) => "shared-resolution-correction-" + index),
+          ...repairOperations,
         ]);
         expect(lifecycle?.currentPositions.map(({ measurements }) => measurements.primary.quantity)).toEqual([parseQuantity("2", "piece")]);
       }
       expect(retainedMemberships).toBe(0);
       expect(peakMemberships).toBeGreaterThan(0);
       expect(peakMemberships).toBeLessThanOrEqual(selected.length);
+      expect(entries).toHaveLength(0);
+      expect(peakEntries).toBeGreaterThan(0);
+      expect(peakEntries).toBeLessThanOrEqual(selected.length);
       /** Native scoped capture derives each event once before the shared lifecycle cache is constructed. */
       const captureDerivations = canonical ? 0 : 1;
       expect(derive.mock.calls.filter(
@@ -433,8 +475,8 @@ describe("indexed item whereabouts reads", () => {
     )).toHaveLength(1);
   });
 
-  /** Shared history-only envelopes must retain derivation reuse even when their item-membership map is empty. */
-  it("reuses omission-only membership across two real historical cohorts", async () => {
+  /** Empty history-only envelopes remain correct without retaining uncharged shared entries. */
+  it("keeps omission-only membership local across two real historical cohorts", async () => {
     /** The existing public fixture supplies both funded source items and the current canonical journal. */
     const { storage, inventory } = await whereaboutsFixture();
     /** One real historical envelope introduces independent missing/recovery pairs for both items. */
@@ -517,11 +559,15 @@ describe("indexed item whereabouts reads", () => {
         ({ event }) => event.operationId,
       )).toEqual(["shared-history-add", "shared-history-omit"]);
     }
-    expect(derive).toHaveBeenCalledTimes(2);
+    expect(derive).toHaveBeenCalledTimes(3);
     expect(derive.mock.calls.filter(
-      /** The empty omission membership is shared rather than recomputed for the second cohort. */
-      ([event]) => event.operationId === "shared-history-omit",
+      /** Nonempty addition membership still shares the existing positive cache capacity. */
+      ([event]) => event.operationId === "shared-history-add",
     )).toHaveLength(1);
+    expect(derive.mock.calls.filter(
+      /** Each selected cohort derives its empty omission locally without a retained cache entry. */
+      ([event]) => event.operationId === "shared-history-omit",
+    )).toHaveLength(2);
   });
 
   /** A public exact read must not allocate intermediate membership for the other cohort in a wide event. */
@@ -850,6 +896,16 @@ describe("indexed item whereabouts reads", () => {
       /** The read must actually use last-placement discovery before exact cohort hydration. */
       ([request]) => request.resourceKeys.includes("whereabouts-last-placement:shelf")
     )).toBe(true);
+    /** Exact hydration must visit both independently known cohorts, together or in separate batches. */
+    const requestedKeys = new Set(resources.mock.calls.flatMap(
+      /** Collect observed resource keys without prescribing adapter batching. */
+      ([request]) => request.resourceKeys,
+    ));
+    expect(requestedKeys).toEqual(new Set([
+      "whereabouts-last-placement:shelf",
+      "whereabouts:" + currentA.whereaboutsId,
+      "whereabouts:" + currentB.whereaboutsId,
+    ]));
     expect(queryPositions).toHaveBeenCalled();
     for (const [selector] of queryPositions.mock.calls) {
       expect(selector.whereaboutsIds).toBeDefined();

@@ -118,7 +118,7 @@ export function inventoryWhereaboutsLifecycles(
   const itemMembershipByEventId = lifecycleIds.length > 1
     ? new Map<string, InventoryWhereaboutsSharedItemMembership>()
     : undefined;
-  /** Temporary reuse retains at most one item membership per selected cohort identity. */
+  /** Positive membership charges bound both retained items and shared entries by the selected cohort count. */
   const membershipCacheBudget = lifecycleIds.length;
   /** Count live retained Set members independently of the number of shared history events. */
   let cachedItemMembershipCount = 0;
@@ -173,11 +173,9 @@ export function inventoryWhereaboutsLifecycles(
         const rootId = event.correction?.correctsEventId;
         /** Resolve the retained root from the same immutable history cut. */
         const root = rootId === undefined ? undefined : inventorySparseRecordValue(projection.events, rootId);
-        /** Historical envelopes may share an empty map even when ordinary item membership fills the cache. */
-        const mayShareEmptyMembership = (event.historicalImpact?.whereaboutsIds.length ?? 0) > 1;
-        /** Attempt a shared map at most once when there is capacity or a possible history-only map. */
+        /** Attempt a shared map only while positive retention capacity remains. */
         const canShare = itemMembershipByEventId !== undefined && remainingCohorts !== undefined && remainingCohorts.size > 0 &&
-          (cachedItemMembershipCount < membershipCacheBudget || mayShareEmptyMembership) && !nonretainedMembershipEvents.has(eventId);
+          cachedItemMembershipCount < membershipCacheBudget && !nonretainedMembershipEvents.has(eventId);
         itemMembership = inventoryEventWhereaboutsItemMembership(event, root, canShare ? selectedCohorts : currentCohort);
         if (canShare && itemMembershipByEventId !== undefined &&
             itemMembership.size + (event.historicalImpact?.whereaboutsIds.length ?? 0) > 1) {
@@ -190,8 +188,8 @@ export function inventoryWhereaboutsLifecycles(
             /** Set sizes measure retention without walking the individual item identities again. */
             let itemMembershipCount = 0;
             for (const itemIds of itemMembership.values()) itemMembershipCount += itemIds.size;
-            // A failed shared attempt serves this cohort once; later misses derive only their own item sets.
-            if (itemMembershipCount <= membershipCacheBudget - cachedItemMembershipCount) {
+            // Empty history-only maps stay local; every shared entry must consume positive capacity.
+            if (itemMembershipCount > 0 && itemMembershipCount <= membershipCacheBudget - cachedItemMembershipCount) {
               itemMembershipByEventId.set(eventId, {
                 /** Reuse the existing immutable result without copying its maps or sets. */
                 itemsByCohort: itemMembership,
@@ -201,7 +199,7 @@ export function inventoryWhereaboutsLifecycles(
                 itemMembershipCount,
               });
               cachedItemMembershipCount += itemMembershipCount;
-            } else nonretainedMembershipEvents.add(eventId);
+            } else if (itemMembershipCount > 0) nonretainedMembershipEvents.add(eventId);
           }
         }
       } else if (cachedMembership !== undefined) {
