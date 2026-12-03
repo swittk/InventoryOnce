@@ -347,6 +347,50 @@ function lookupTransformation({
 }
 
 describe("keyed catalogue admission", () => {
+  it("normalizes repeated items before direct immutable catalogue extension", () => {
+    /** One correctly typed declaration retains its original unordered dimension sequence. */
+    const declared: InventoryItemDefinitionRevision = {
+      ...pieceItem("direct-repeat", "direct-repeat-v1"),
+      qualifiedDimensions: [
+        { dimensionId: "z", description: "Last dimension." },
+        { dimensionId: "a", description: "First dimension." },
+      ],
+    };
+    const catalog = defineInventoryCatalog({
+      itemRevisions: [declared], activeItemRevisionIds: { [declared.itemId]: declared.revisionId },
+    });
+    const retained = catalog.itemRevision(declared.revisionId);
+    expect(retained.qualifiedDimensions).toEqual([
+      { dimensionId: "a", description: "First dimension." },
+      { dimensionId: "z", description: "Last dimension." },
+    ]);
+    expect(extendInventoryCatalog({ catalog, itemRevisions: [declared] })).toBe(catalog);
+    const packaging = defineScalarInventoryPackaging({
+      item: declared, revisionId: "direct-repeat-box", packageUnit: "box", contains: "10",
+    });
+    const extended = extendInventoryCatalog({
+      catalog, itemRevisions: [declared], packagingRevisions: [packaging],
+    });
+    expect(extended.itemRevision(declared.revisionId)).toEqual(retained);
+    expect(extended.packagingRevision(packaging.revisionId)).toEqual(packaging);
+    expect(catalog.packagingRevisions).toEqual([]);
+    expect(extendInventoryCatalog({
+      catalog: extended, itemRevisions: [declared], packagingRevisions: [packaging],
+    })).toBe(extended);
+    for (const dimension of [
+      { dimensionId: "a", description: "Changed description." },
+      { dimensionId: "different", description: "First dimension." },
+    ]) {
+      expect(() => extendInventoryCatalog({
+        catalog: extended, itemRevisions: [{ ...declared, qualifiedDimensions: [
+          { dimensionId: "z", description: "Last dimension." }, dimension,
+        ] }],
+      })).toThrow("cannot be redefined");
+    }
+    expect(extended.itemRevision(declared.revisionId)).toEqual(retained);
+    expect(extended.packagingRevisions).toEqual([packaging]);
+  });
+
   it("writes only a new item's normalized revision and explicit active pointer", async () => {
     const fixture = keyedCatalogFixture(defineInventoryCatalog({
       itemRevisions: [], activeItemRevisionIds: {},

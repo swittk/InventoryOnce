@@ -2993,7 +2993,8 @@ export function extendInventoryCatalog({
   const extended = defineInventoryCatalog({
     itemRevisions: mergeInventoryCatalogRevisionFamily(
       catalog.itemRevisions,
-      itemRevisions,
+      // Compare repeated declarations in the same normalized order as retained items.
+      itemRevisions.map(defineInventoryItem),
       /** Read one immutable item revision identity. */
       (revision) => revision.revisionId,
       inventoryItemRevisionDigest,
