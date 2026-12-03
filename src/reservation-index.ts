@@ -504,6 +504,8 @@ export class InMemoryInventoryReservationIndex {
     };
     /** Reuse intersections with no remaining unmatched candidates within this fixed-cut query. */
     const exhaustedIntersections = new Set<string>();
+    /** A complete posting pass can prove one group excludes every still-unreturned candidate. */
+    const exhaustedPostingGroups = new Map<string, Set<number>>();
     /** Shared subtree groups resolve their active alternatives only once at this occurrence cut. */
     const activeGroups = new Map<InventoryReservationIndexKeyGroup, InventoryReservationPreparedKeyGroup>();
     /** Equal active key arrays share a compact identity even when their small clause groups are distinct objects. */
@@ -599,18 +601,33 @@ export class InMemoryInventoryReservationIndex {
       /** Residual rejections may match another position, so only fully consumed intersections are reusable. */
       let intersectionIsExhausted = true;
       for (const key of smallest.keys) {
+        /** Reuse a shared rejection even when another clause group, such as its lot, changes. */
+        const exhaustedGroups = exhaustedPostingGroups.get(key);
+        /** Any proved-empty conjunct excludes this posting from the current clause. */
+        let excluded = false;
+        if (exhaustedGroups !== undefined) for (const group of groups) {
+          if (exhaustedGroups.has(group.identity)) { excluded = true; break; }
+        }
+        if (excluded) continue;
+        /** Only the same failed group for every candidate proves this smaller intersection empty. */
+        let rejectedGroupIdentity: number | undefined;
+        /** Distinguish the first candidate from a pass whose rejection reasons already differ. */
+        let inspectedCandidate = false;
         for (const interval of candidatesForPosting(key, this.postings.get(key))) {
           // Already returned claims cannot contribute another result from any remaining position.
           if (seen.has(interval.operation.reservationId)) { candidatesAtCut.get(key)?.remaining.delete(interval); continue; }
-          let matches = true;
+          /** A successful group intersection cannot prove a shared group exclusion. */
+          let failedGroupIdentity: number | undefined;
           for (const group of groups) {
             let matchedGroup = false;
             for (const otherKey of group.keys) {
               if (interval.keys.has(otherKey)) { matchedGroup = true; break; }
             }
-            if (!matchedGroup) { matches = false; break; }
+            if (!matchedGroup) { failedGroupIdentity = group.identity; break; }
           }
-          if (!matches) continue;
+          if (!inspectedCandidate) { rejectedGroupIdentity = failedGroupIdentity; inspectedCandidate = true; }
+          else if (rejectedGroupIdentity !== failedGroupIdentity) rejectedGroupIdentity = undefined;
+          if (failedGroupIdentity !== undefined) continue;
           // An unmatched residual still needs a later position even when its posting groups repeat.
           if (!inventoryReservationMatchesQuery(interval.operation, residualInput, interval)) {
             intersectionIsExhausted = false;
@@ -619,6 +636,12 @@ export class InMemoryInventoryReservationIndex {
           seen.add(interval.operation.reservationId);
           candidatesAtCut.get(key)?.remaining.delete(interval);
           yield interval;
+        }
+        // Retain only the exclusion proof; the base candidates can still satisfy another owner or lot.
+        if (rejectedGroupIdentity !== undefined) {
+          let exhausted = exhaustedPostingGroups.get(key);
+          if (exhausted === undefined) { exhausted = new Set(); exhaustedPostingGroups.set(key, exhausted); }
+          exhausted.add(rejectedGroupIdentity);
         }
       }
       if (intersectionIsExhausted) exhaustedIntersections.add(intersectionIdentity);

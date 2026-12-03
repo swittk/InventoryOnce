@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   InventoryAllocationMethod,
   InventoryDeficitPolicy,
@@ -9,6 +9,7 @@ import {
   parseQuantity,
   stockAmount,
 } from "../src/index.js";
+import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
 import {
   createTestInventory,
   loosePosition,
@@ -526,4 +527,35 @@ describe("truthful native availability read model", () => {
     expect(revision.exactlyAllocatedUsable.amountMinor).toBe(5);
     expect(revision.unallocatedUsablePhysical.amountMinor).toBe(4);
   });
+});
+
+/** A diagnostic head failure must preserve the original public scoped-read failure. */
+it("preserves the availability pool error when its head probe also fails", async () => {
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createTestInventory(storage);
+  await inventory.stock.receive({ operationId: "availability-error-stock", to: loosePosition("availability-error"),
+    amount: stockAmount("3", "piece"), occurredAtEpochMs: time0 });
+  const input = { selector: { itemId: "item-a", itemRevisionIds: ["item-a-v2"], placementNodeIds: ["availability-error"] }, atEpochMs: time1 };
+  /** The same ordinary public read succeeds before adapter failures are introduced. */
+  const before = await inventory.read.scoped(input);
+  expect(before.revisions).toHaveLength(1);
+  const poolError = new Error("Availability pool read failed.");
+  const diagnosticError = new Error("Availability diagnostic head read failed.");
+  const nativeHead = storage.readSegmentedStockHead.bind(storage);
+  let headReads = 0;
+  /** The opening head is genuine; only the later diagnostic read fails. */
+  const head = vi.spyOn(storage, "readSegmentedStockHead").mockImplementation(() => {
+    headReads += 1;
+    if (headReads === 1) return nativeHead();
+    throw diagnosticError;
+  });
+  const pool = vi.spyOn(storage, "readSegmentedStockPool").mockRejectedValue(poolError);
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Availability failure requested the whole world."));
+  try {
+    await expect(inventory.read.scoped(input)).rejects.toBe(poolError);
+    expect(pool).toHaveBeenCalledTimes(1);
+    expect(head).toHaveBeenCalledTimes(2);
+    expect(world).not.toHaveBeenCalled();
+  } finally { world.mockRestore(); pool.mockRestore(); head.mockRestore(); }
+  expect(await inventory.read.scoped(input)).toEqual(before);
 });

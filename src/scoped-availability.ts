@@ -158,7 +158,13 @@ export async function readInventoryScopedAvailability(
         if ((await storage.readSegmentedStockHead()).worldRevision !== head.worldRevision) continue;
         return summarizeScopedAvailability({ catalog, selector, atEpochMs, worldRevision: head.worldRevision, pools });
       } catch (error) {
-        if (error instanceof InventoryCatalogRevisionConflictError || (await storage.readSegmentedStockHead()).worldRevision !== head.worldRevision) continue;
+        if (error instanceof InventoryCatalogRevisionConflictError) continue;
+        try {
+          if ((await storage.readSegmentedStockHead()).worldRevision !== head.worldRevision) continue;
+        } catch {
+          // A failed diagnostic cannot replace the original availability read failure.
+          throw error;
+        }
         throw error;
       }
     }

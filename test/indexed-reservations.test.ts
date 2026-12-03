@@ -1907,3 +1907,69 @@ it("groups active availability claims once across retained item revisions", asyn
     for (const [input] of summary.mock.calls) expect(input.activeReservations.map(({ itemRevisionId }) => itemRevisionId)).toEqual([input.revisionId]);
   } finally { summary.mockRestore(); }
 });
+
+/** Distinct lots share one rejected placement/owner intersection without consuming its base posting. */
+it.each([12, 24])("reuses rejected owner intersections across %i distinct lot clauses", async (size) => {
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({ catalog: createTabletCatalog(), storage, clock: { nowEpochMs: () => time1 } });
+  const lotIds = Array.from({ length: size }, (_, index) => `owner-query-lot-${String(index).padStart(2, "0")}`);
+  const peerIds = Array.from({ length: size }, (_, index) => `rejected-owner-${String(index).padStart(2, "0")}`);
+  await inventory.stock.receiveMany({ operationId: "owner-intersection-stock", occurredAtEpochMs: time0, lines: [
+    { to: loosePosition("owner-P", { ownerId: "X", lotId: "owner-backing" }), amount: stockAmount(String(size), "piece") },
+    ...lotIds.flatMap((lotId) => [
+      { to: loosePosition("owner-P", { ownerId: "Y", lotId }), amount: stockAmount("1", "piece") },
+      { to: loosePosition("owner-Q", { ownerId: "Y", lotId }), amount: stockAmount(String(size + 2), "piece") },
+    ]),
+  ] });
+  for (const reservationId of peerIds) await inventory.reservations.reserve({
+    operationId: "reserve-" + reservationId, reservationId, itemRevisionId: "item-a-v2",
+    selector: { itemId: "item-a", placementNodeIds: ["owner-P"], ownerIds: ["X"] },
+    requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+  });
+  for (let index = 0; index <= size; index += 1) await inventory.reservations.reserve({
+    operationId: "reserve-owner-wide-" + index, reservationId: "owner-wide-" + index, itemRevisionId: "item-a-v2",
+    selector: { itemId: "item-a", placementNodeIds: ["owner-Q"], ownerIds: ["Y"] },
+    requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+  });
+  for (const lotId of lotIds) await inventory.reservations.reserve({
+    operationId: "reserve-owner-lot-" + lotId, reservationId: "owner-lot-" + lotId, itemRevisionId: "item-a-v2",
+    selector: { itemId: "item-a", placementNodeIds: ["owner-Q"], ownerIds: ["Y"], lotIds: [lotId] },
+    requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+  });
+  const selected = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["owner-P"], ownerIds: ["Y"] });
+  const positive = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["owner-P"], ownerIds: ["X"] });
+  expect(selected).toHaveLength(size);
+  expect(positive).toHaveLength(1);
+  /** Real returned position keys make each adapter query a supported physical selection. */
+  const positions = selected.map(({ key }) => ({ position: key, ancestry: [] }));
+  /** Observe owner membership separately, including filtering done before reservation-ID deduplication. */
+  const selectedOwnerPosting = JSON.stringify(["broad", "item-a-v2", "owner", "value", "Y"]);
+  let candidateVisits = 0;
+  let ownerMembershipProbes = 0;
+  const nativeHas = Set.prototype.has;
+  /** Keep native Set semantics and stored immutable records intact while counting real membership work. */
+  const visits = vi.spyOn(Set.prototype, "has").mockImplementation(function <Value>(this: Set<Value>, value: Value): boolean {
+    if (typeof value === "string" && value.startsWith("rejected-owner-")) candidateVisits += 1;
+    if (value === selectedOwnerPosting) ownerMembershipProbes += 1;
+    return nativeHas.call(this, value);
+  });
+  let countingAdvances = 0;
+  try {
+    const counted = observeReservationPostingCounts({ query: () => storage.querySegmentedReservations({ positions, atEpochMs: time1 }) });
+    expect(counted.result.operations).toEqual([]);
+    countingAdvances = counted.advances;
+  } finally { visits.mockRestore(); }
+  /** A later owner-X clause in this same query still needs all rejected placement candidates. */
+  expect(storage.querySegmentedReservations({
+    positions: [...positions, ...positive.map(({ key }) => ({ position: key, ancestry: [] }))], atEpochMs: time1,
+  }).operations.map(({ reservationId }) => reservationId)).toEqual(peerIds);
+  /** A separate positive query also preserves the exact immutable reserve operation identities. */
+  expect(storage.querySegmentedReservations({
+    positions: positive.map(({ key }) => ({ position: key, ancestry: [] })), atEpochMs: time1,
+  }).operations.map(({ operationId }) => operationId)).toEqual(peerIds.map((id) => "reserve-" + id));
+  console.info("rejected owner intersection work", JSON.stringify({ size, candidateVisits, ownerMembershipProbes, countingAdvances }));
+  expect(ownerMembershipProbes).toBeGreaterThan(0);
+  expect(countingAdvances).toBeGreaterThan(0);
+  expect(ownerMembershipProbes).toBeLessThanOrEqual(size * 2);
+  expect(candidateVisits).toBeLessThanOrEqual(size * 2);
+}, 30_000);
