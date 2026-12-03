@@ -215,6 +215,35 @@ describe("late historical repair", () => {
       .map((position) => position.measurements.primary.quantity)).toEqual([parseQuantity("4", "piece")]);
   });
 
+  it.each([false, true])("keeps unrelated published associations unchanged during a stock-only repair (canonical=%s)", /** Only effective changes introduced by this repair may reconcile the durable graph. */ async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+    const from = { kind: InventoryTraceabilityNodeKind.PlacementNode, id: "unrelated-parent" };
+    const to = { kind: InventoryTraceabilityNodeKind.PlacementNode, id: "unrelated-child" };
+    await inventory.stock.recordHistorical({
+      operationId: "unrelated-association", occurredAtEpochMs: time2, reason: "Retain the witnessed relation.",
+      assertions: [{ assertionId: "unrelated-association-assertion", assert: (plans) => plans.associate({
+        occurredAtEpochMs: time1, from, to,
+      }) }],
+    });
+    await inventory.traceability.disassociate({
+      operationId: "earlier-association-removal", occurredAtEpochMs: time0, from, to,
+    });
+    expect(Object.values((await inventory.read.world()).projection.traceability.relations)).toEqual([]);
+    const repair = await inventory.stock.recordHistorical({
+      operationId: "disjoint-stock-repair", occurredAtEpochMs: time3, reason: "Add only the unrelated missing stock receipt.",
+      assertions: [{ assertionId: "disjoint-stock-receipt", assert: (plans) => plans.receive({
+        occurredAtEpochMs: time2, to: loosePosition("disjoint-stock"), amount: stockAmount("1", "piece"),
+      }) }],
+    });
+    expect(repair.event.traceabilityChanges).toEqual([]);
+    expect(Object.values((await inventory.read.world()).projection.traceability.relations)).toEqual([]);
+    const rows = await inventory.read.positions({ itemId: "item-a" });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.key).toEqual({ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "disjoint-stock" });
+    expect(rows[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
+  });
+
   it("loads the retained genealogy creator for an indexed repair envelope invalidation", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
@@ -1102,8 +1131,9 @@ describe("late historical repair", () => {
           },
         });
         expect((await backing.readWorld()).catalog?.itemRevisions).toContainEqual(extra);
-        expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["repair"] }))[0]?.measurements.primary.quantity)
-          .toEqual(parseQuantity("1", "piece"));
+        const repairedRows = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["repair"] });
+        expect(repairedRows.map(/** Check every published key and its exact quantity independently of the returned event. */ ({ key, measurements }) => ({ key, quantity: measurements.primary.quantity })))
+          .toEqual([{ key: { itemId: "item-a", itemRevisionId: catalog.activeItem("item-a").revisionId, placementNodeId: "repair" }, quantity: parseQuantity("1", "piece") }]);
         expect(await readOperation(command.operationId)).toMatchObject({
           state: InventoryDurableOperationState.Completed,
           receipt: recorded.receipt, event: recorded.event,

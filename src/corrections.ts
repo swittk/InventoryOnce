@@ -217,7 +217,7 @@ export interface InventoryProjectionDelta {
 export function createInventoryProjectionDelta(
   actual: InventoryProjectionState,
   desired: InventoryProjectionState,
-  /** Published actual projections may use their own graph; effective historical replay supplies durable creators. */
+  /** Published presence and durable creators apply only to edges changed between these replay projections. */
   actualTraceability: InventoryTraceabilityState = actual.traceability
 ): InventoryProjectionDelta {
   return {
@@ -236,8 +236,9 @@ export function createInventoryProjectionDelta(
           .embodiedBy !== undefined
     ),
     traceabilityChanges: createCorrectionTraceabilityChanges(
-      actualTraceability.relations,
-      desired.traceability.relations
+      actual.traceability.relations,
+      desired.traceability.relations,
+      actualTraceability.relations
     ),
   };
 }
@@ -357,10 +358,11 @@ function createCorrectionPlacementChanges(
   return changes;
 }
 
-/** Create relation changes that make current graph equal the hypothetical replacement graph. */
+/** Publish only effective relation changes caused by this repair, using the actual durable creator for invalidation. */
 function createCorrectionTraceabilityChanges(
   actual: Readonly<Record<string, InventoryTraceabilityRelation>>,
-  desired: Readonly<Record<string, InventoryTraceabilityRelation>>
+  desired: Readonly<Record<string, InventoryTraceabilityRelation>>,
+  published: Readonly<Record<string, InventoryTraceabilityRelation>>
 ): readonly InventoryTraceabilityRelationChange[] {
   const relationIds = new Set<string>();
   for (const identity of Object.keys(actual)) relationIds.add(identity);
@@ -369,8 +371,11 @@ function createCorrectionTraceabilityChanges(
   orderedRelationIds.sort();
   const changes: InventoryTraceabilityRelationChange[] = [];
   for (const identity of orderedRelationIds) {
-    const actualRelation = actual[identity];
     const desiredRelation = desired[identity];
+    // Occurrence replay may already differ from publication order outside this repair.
+    // Preserve those unrelated published edges instead of globally reconciling both histories.
+    if ((actual[identity] !== undefined) === (desiredRelation !== undefined)) continue;
+    const actualRelation = published[identity];
     if (actualRelation !== undefined && desiredRelation === undefined) {
       changes.push({
         action: InventoryTraceabilityRelationAction.Invalidate,

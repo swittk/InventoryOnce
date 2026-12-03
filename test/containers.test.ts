@@ -530,6 +530,174 @@ describe("generic placement topology", () => {
     expect(await inventory.read.world()).toEqual(after);
   });
 
+  it.each([false, true])("restores the original embodiment after a corrected replacement retired (canonical=%s)", /** The same metadata root may supersede its own retirement without reviving the depleted replacement. */ async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+    await inventory.stock.receiveMany({
+      operationId: "rebind-receive", occurredAtEpochMs: time0,
+      lines: [
+        { to: loosePosition("original-store", { serialId: "ORIGINAL" }), amount: stockAmount("1", "piece") },
+        { to: loosePosition("replacement-store", { serialId: "REPLACEMENT" }), amount: stockAmount("1", "piece") },
+      ],
+    });
+    const root = await inventory.placement.define({
+      operationId: "rebind-root", occurredAtEpochMs: time0 + 1, nodeId: "REBIND-NODE",
+      placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "ORIGINAL" } },
+    });
+    await inventory.stock.issue({
+      operationId: "rebind-deplete", occurredAtEpochMs: time1,
+      from: loosePosition("replacement-store", { serialId: "REPLACEMENT" }), amount: stockAmount("1", "piece"),
+    });
+    const retired = await inventory.placement.correct({
+      operationId: "rebind-retire", occurredAtEpochMs: time2, nodeId: "REBIND-NODE",
+      placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "REPLACEMENT" } },
+      reason: "Correct the recorded serial to the resource depleted later.",
+    });
+    expect(retired.event.placementChanges).toEqual([]);
+    expect((await inventory.read.placementNode("REBIND-NODE"))?.retiredByEventId).toBe(retired.event.eventId);
+    expect(await inventory.read.placementAncestry("REBIND-NODE")).toEqual(["REBIND-NODE"]);
+    const input = {
+      operationId: "rebind-restore", occurredAtEpochMs: time3, nodeId: "REBIND-NODE",
+      placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "ORIGINAL" } },
+      reason: "Restore the verified original serial on the same retained root.",
+    };
+    const restored = await inventory.placement.correct(input);
+    expect(restored.event.correction).toMatchObject({
+      correctsEventId: root.event.eventId, supersedesCorrectionEventId: retired.event.eventId,
+    });
+    expect(await inventory.read.placementNode("REBIND-NODE")).toEqual({
+      rootEventId: root.event.eventId, assertedByEventId: restored.event.eventId,
+      definition: { nodeId: "REBIND-NODE", ...input.placementNode },
+    });
+    expect(await inventory.read.placementAncestry("REBIND-NODE")).toEqual(["REBIND-NODE", "original-store"]);
+    expect(await backing.readSegmentedEmbodimentNodeId({ itemId: "item-a", serialId: "ORIGINAL" })).toBe("REBIND-NODE");
+    expect(await backing.readSegmentedEmbodimentNodeId({ itemId: "item-a", serialId: "REPLACEMENT" })).toBeUndefined();
+    const rows = await inventory.read.positions({ itemId: "item-a" });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.key).toEqual({ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "original-store", serialId: "ORIGINAL" });
+    expect(rows[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
+    const completed = backing.readSegmentedStockHead();
+    expect(await inventory.placement.correct(input)).toEqual({ ...restored, replayed: true });
+    expect(backing.readSegmentedStockHead()).toEqual(completed);
+  });
+
+  it.each([false, true])("replaces an earlier correction-owned retired incarnation through the same metadata root (canonical=%s)", /** Later same-root replacements release obsolete bindings and independently determine their next lifetime. */ async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, undefined, clockAt(time3 + 3));
+    await inventory.stock.receiveMany({
+      operationId: "retired-chain-receive", occurredAtEpochMs: time0,
+      lines: [
+        { to: loosePosition("chain-live", { serialId: "CHAIN-LIVE" }), amount: stockAmount("1", "piece") },
+        { to: loosePosition("chain-first", { serialId: "CHAIN-FIRST" }), amount: stockAmount("1", "piece") },
+        { to: loosePosition("chain-next", { serialId: "CHAIN-NEXT" }), amount: stockAmount("1", "piece") },
+      ],
+    });
+    const root = await inventory.placement.define({
+      operationId: "retired-chain-root", occurredAtEpochMs: time0 + 1, nodeId: "CHAIN-NODE",
+      placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "CHAIN-LIVE" } },
+    });
+    for (const [serialId, placementNodeId] of [["CHAIN-FIRST", "chain-first"], ["CHAIN-NEXT", "chain-next"]]) {
+      if (serialId === undefined || placementNodeId === undefined) throw new Error("The retired-incarnation fixture needs both serial and placement.");
+      await inventory.stock.issue({ operationId: `retired-chain-issue-${serialId}`, occurredAtEpochMs: time1,
+        from: loosePosition(placementNodeId, { serialId }), amount: stockAmount("1", "piece") });
+    }
+    const first = await inventory.placement.correct({
+      operationId: "retired-chain-first", occurredAtEpochMs: time2, nodeId: "CHAIN-NODE",
+      placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "CHAIN-FIRST" } },
+      reason: "The first recorded replacement was depleted later.",
+    });
+    const intermediate = await inventory.placement.correct({
+      operationId: "retired-chain-intermediate", occurredAtEpochMs: time3, nodeId: "CHAIN-NODE",
+      placementNode: { acceptsPlacement: false, embodiedBy: { itemId: "item-a", serialId: "CHAIN-FIRST" } },
+      reason: "Correct admission metadata while preserving the retired serial.",
+    });
+    expect((await inventory.read.placementNode("CHAIN-NODE"))?.retiredByEventId).toBe(first.event.eventId);
+    const replacement = await inventory.placement.correct({
+      operationId: "retired-chain-next", occurredAtEpochMs: time3 + 1, nodeId: "CHAIN-NODE",
+      placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "CHAIN-NEXT" } },
+      reason: "Replace the earlier retired assertion with another historically live resource.",
+    });
+    expect(replacement.event.correction).toMatchObject({ correctsEventId: root.event.eventId, supersedesCorrectionEventId: intermediate.event.eventId });
+    expect((await inventory.read.placementNode("CHAIN-NODE"))?.retiredByEventId).toBe(replacement.event.eventId);
+    expect(await inventory.read.placementAncestry("CHAIN-NODE")).toEqual(["CHAIN-NODE"]);
+    expect(await backing.readSegmentedEmbodimentNodeId({ itemId: "item-a", serialId: "CHAIN-FIRST" })).toBeUndefined();
+    expect(await backing.readSegmentedEmbodimentNodeId({ itemId: "item-a", serialId: "CHAIN-NEXT" })).toBe("CHAIN-NODE");
+    const generic = await inventory.placement.correct({
+      operationId: "retired-chain-generic", occurredAtEpochMs: time3 + 2, nodeId: "CHAIN-NODE",
+      placementNode: { acceptsPlacement: true }, reason: "Correct the root to an ordinary generic node.",
+    });
+    expect(await inventory.read.placementNode("CHAIN-NODE")).toEqual({
+      rootEventId: root.event.eventId, assertedByEventId: generic.event.eventId,
+      definition: { nodeId: "CHAIN-NODE", acceptsPlacement: true },
+    });
+    expect(await backing.readSegmentedEmbodimentNodeId({ itemId: "item-a", serialId: "CHAIN-NEXT" })).toBeUndefined();
+    const rows = await inventory.read.positions({ itemId: "item-a" });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.key).toEqual({ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "chain-live", serialId: "CHAIN-LIVE" });
+    expect(rows[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
+  });
+
+  it.each([false, true])("omits an empty embodied metadata assertion through its retained root (canonical=%s)", /** Metadata removal precedes explicit parent removal while the physical serial remains live. */ async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+    await inventory.stock.receive({
+      operationId: "omit-node-serial", occurredAtEpochMs: time0,
+      to: loosePosition("omit-node-parent", { serialId: "OMIT-NODE" }), amount: stockAmount("1", "piece"),
+    });
+    const root = await inventory.placement.define({
+      operationId: "omit-node-root", occurredAtEpochMs: time1, nodeId: "OMIT-NODE",
+      placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "OMIT-NODE" } },
+    });
+    const corrected = await inventory.stock.correct({
+      operationId: "omit-node-correction", occurredAtEpochMs: time2,
+      correctsEventId: root.event.eventId, reason: "The physical resource was never an asserted storage node.",
+      replaceWith: (plans) => plans.omit(),
+    });
+    expect(corrected.event.placementChanges).toEqual([{ nodeId: "OMIT-NODE", fromParentNodeId: "omit-node-parent" }]);
+    expect(await inventory.read.placementNode("OMIT-NODE")).toBeUndefined();
+    expect(await inventory.read.placementAncestry("OMIT-NODE")).toEqual(["OMIT-NODE"]);
+    expect(await backing.readSegmentedEmbodimentNodeId({ itemId: "item-a", serialId: "OMIT-NODE" })).toBeUndefined();
+    const rows = await inventory.read.positions({ itemId: "item-a" });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.key.serialId).toBe("OMIT-NODE");
+    expect(rows[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
+  });
+
+  it.each([false, true])("records a signed shortage at a closed node consistently (canonical=%s)", /** Record-policy debits share signed admission while a positive receipt still fails. */ async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, undefined, undefined, InventoryDeficitPolicy.Record);
+    await inventory.placement.define({
+      operationId: "closed-shortage-node", occurredAtEpochMs: time0, nodeId: "CLOSED-SHORTAGE",
+      placementNode: { acceptsPlacement: false },
+    });
+    const nativeCommit = vi.spyOn(backing, "commitSegmentedStockEvent");
+    const input = {
+      operationId: "closed-shortage-debit", occurredAtEpochMs: time1,
+      from: loosePosition("CLOSED-SHORTAGE"), amount: stockAmount("1", "piece"),
+    };
+    const issued = await inventory.stock.issue(input);
+    expect(issued.event.kind).toBe(InventoryEventKind.Issue);
+    expect(issued.event.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("-1", "piece"));
+    if (canonical) expect(nativeCommit).not.toHaveBeenCalled();
+    else {
+      expect(nativeCommit).toHaveBeenCalledTimes(1);
+      expect(await nativeCommit.mock.results[0]?.value).toBeDefined();
+    }
+    const rows = await inventory.read.positions({ itemId: "item-a" });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.measurements.primary.quantity).toEqual(parseQuantity("-1", "piece"));
+    const beforePositive = backing.readSegmentedStockHead();
+    await expect(inventory.stock.receive({
+      operationId: "closed-shortage-positive", occurredAtEpochMs: time2,
+      to: loosePosition("CLOSED-SHORTAGE"), amount: stockAmount("1", "piece"),
+    })).rejects.toThrow("does not accept stock");
+    expect(backing.readSegmentedStockHead()).toEqual(beforePositive);
+    expect(await backing.readOperation("closed-shortage-positive")).toBeUndefined();
+    expect(await inventory.stock.issue(input)).toEqual({ ...issued, replayed: true });
+    expect(backing.readSegmentedStockHead()).toEqual(beforePositive);
+    nativeCommit.mockRestore();
+  });
+
   it.each([false, true])("removes the parent when a corrected embodied node becomes generic (canonical=%s)", /** The replacement must remove the derived edge while preserving later contents. */ async (canonical) => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage, createHeterogeneousPlacementCatalog());

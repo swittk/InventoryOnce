@@ -641,6 +641,8 @@ function applyInventoryCommittedEventInternal(
     rootEventId: (nodeId: string) => inventorySparseRecordValue(placementNodeRootEventIdByNodeId, nodeId),
     /** Include reserved bindings of retired embodied resources. */
     boundNodeId: (serialIdentity: string) => inventorySparseRecordValue(placementNodeIdByEmbodiedSerialIdentity, serialIdentity),
+    /** Reuse exact retirement ownership when this root changes an embodied assertion. */
+    retainedEvent: (eventId: string) => inventorySparseRecordValue(state.events, eventId),
   });
   for (const change of nodeDefinitionPlan.nodeChanges) {
     rememberPreviousPlacementNode(change.nodeId);

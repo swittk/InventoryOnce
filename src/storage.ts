@@ -2855,7 +2855,7 @@ export class InMemoryInventoryDurableStorage
     for (const effect of event.stockEffects) {
       const placementNodeId = effect.position.placementNodeId;
       if (placementNodeId === undefined) continue;
-      assertInventoryStockPlacementAcceptsStock(this.placementNodeRows, placementNodeId);
+      assertInventoryStockPlacementAcceptsStock(this.placementNodeRows, placementNodeId, effect.measurementsDelta);
     }
 
     this.eventJournal.validateAppend(event);

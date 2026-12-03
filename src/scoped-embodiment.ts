@@ -66,6 +66,8 @@ export interface PlanInventoryPlacementNodeDefinitionsInput {
   readonly rootEventId: (nodeId: string) => string | undefined;
   /** Read a historical/current item-qualified serial binding. */
   readonly boundNodeId: (serialIdentity: string) => string | undefined;
+  /** Read an exact retiring envelope when a correction replaces its own embodied assertion. */
+  readonly retainedEvent: (eventId: string) => InventoryCommittedEvent | undefined;
 }
 
 /** Plan the same node ownership, immutable metadata and simultaneous binding rules on selected facts. */
@@ -123,9 +125,14 @@ export function planInventoryPlacementNodeDefinitions(
     const rootEventId = correctedRootEventId ?? input.event.eventId;
     const existingRootEventId = nextRoots.get(nodeId) ?? input.rootEventId(nodeId);
     const current = node(nodeId);
-    if (current?.retiredByEventId !== undefined &&
-        (current.definition.embodiedBy?.itemId !== definition.embodiedBy?.itemId ||
-         current.definition.embodiedBy?.serialId !== definition.embodiedBy?.serialId)) {
+    /** A correction may replace the incarnation retired by its own retained metadata root. */
+    const embodimentChanged = current?.definition.embodiedBy?.itemId !== definition.embodiedBy?.itemId ||
+      current?.definition.embodiedBy?.serialId !== definition.embodiedBy?.serialId;
+    /** Clear an obsolete incarnation only when both metadata and retirement belong to this correction root. */
+    const replacesRetiredEmbodiment = current?.retiredByEventId !== undefined &&
+      current.rootEventId === correctedRootEventId && embodimentChanged &&
+      inventoryCorrectionOwnsPlacementRetirement(input.event, current.retiredByEventId, input.retainedEvent);
+    if (current?.retiredByEventId !== undefined && embodimentChanged && !replacesRetiredEmbodiment) {
       throw new Error("Retired embodied placement node '" + nodeId + "' cannot change its physical embodiment.");
     }
     if (current?.definition.embodiedBy !== undefined || definition.embodiedBy !== undefined) {
@@ -157,7 +164,7 @@ export function planInventoryPlacementNodeDefinitions(
       definition,
       rootEventId: existingRootEventId,
       assertedByEventId: input.event.eventId,
-      ...(current?.retiredByEventId === undefined ? {} : { retiredByEventId: current.retiredByEventId }),
+      ...(current?.retiredByEventId === undefined || replacesRetiredEmbodiment ? {} : { retiredByEventId: current.retiredByEventId }),
     });
   }
 
@@ -246,6 +253,20 @@ function historicalRepairOmitsEmbodiedRetirement({
   return false;
 }
 
+/** Authenticate retirement ownership through the already-admitted correction chain and its exact retiring envelope. */
+function inventoryCorrectionOwnsPlacementRetirement(
+  event: InventoryCommittedEvent,
+  retirementEventId: string,
+  retainedEvent: (eventId: string) => InventoryCommittedEvent | undefined,
+): boolean {
+  const correction = event.correction;
+  return correction !== undefined && (
+    correction.correctsEventId === retirementEventId ||
+    correction.supersedesCorrectionEventId === retirementEventId ||
+    retainedEvent(retirementEventId)?.correction?.correctsEventId === correction.correctsEventId
+  );
+}
+
 /** Activate authorized live embodiments before stock or child-placement checks use their parents. */
 export function restoreAuthorizedInventoryPlacementEmbodiments(
   input: RestoreAuthorizedInventoryPlacementEmbodimentsInput,
@@ -258,13 +279,9 @@ export function restoreAuthorizedInventoryPlacementEmbodiments(
     if (projected === undefined || projected.retiredByEventId === undefined || embodiment === undefined) continue;
     const serialIdentity = inventorySerialIdentity(embodiment.itemId, embodiment.serialId);
     if (input.positivePositionId(serialIdentity) === undefined) continue;
-    /** Current correction admission already proves that supersession follows this retained root's chain. */
-    const correction = input.event.correction;
-    /** The exact retiring envelope keeps its authority even after later corrections preserve absence. */
-    const correctsRetirement = correction !== undefined && (
-      correction.correctsEventId === projected.retiredByEventId ||
-      correction.supersedesCorrectionEventId === projected.retiredByEventId ||
-      input.retainedEvent(projected.retiredByEventId)?.correction?.correctsEventId === correction.correctsEventId
+    /** The shared authority also covers earlier same-root retirements across intervening corrections. */
+    const correctsRetirement = inventoryCorrectionOwnsPlacementRetirement(
+      input.event, projected.retiredByEventId, input.retainedEvent,
     );
     if (!correctsRetirement &&
         !historicalRepairOmitsEmbodiedRetirement({
@@ -402,7 +419,7 @@ export function reconcileInventoryPlacementEmbodiments(
       projected.assertedByEventId === input.eventId;
     // Ordinary depletion still requires the same established resource. A correction must own
     // this exact retained node; its existing historical planner has checked the replacement's live cut.
-    if (previousEmbodiment === undefined || previous?.retiredByEventId !== undefined ||
+    if (previousEmbodiment === undefined || (previous?.retiredByEventId !== undefined && !correctedIncarnation) ||
         currentEmbodiment === undefined ||
         (!correctedIncarnation &&
           inventorySerialIdentity(previousEmbodiment.itemId, previousEmbodiment.serialId) !==

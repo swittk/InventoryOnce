@@ -144,6 +144,9 @@ export async function planInventorySegmentedEmbodiment({
     const projected = await reader.node(nodeId);
     previousNodes.set(nodeId, projected);
     roots.set(nodeId, await reader.rootEventId(nodeId));
+    if (event.correction !== undefined && projected?.retiredByEventId !== undefined) {
+      await retainEvent(projected.retiredByEventId);
+    }
     if (projected?.definition.embodiedBy !== undefined) await includeSerial(projected.definition.embodiedBy);
   }
 
@@ -156,6 +159,8 @@ export async function planInventorySegmentedEmbodiment({
     rootEventId: (nodeId) => roots.get(nodeId),
     /** The lookup includes current and retired serial reservations. */
     boundNodeId: (identity) => previousBindings.get(identity),
+    /** Resolve only retirement envelopes reached by these selected metadata rows. */
+    retainedEvent: (eventId) => retainedEvents.get(eventId),
   });
   /** Metadata changes are overlaid privately until every lifetime/topology check succeeds. */
   const nextNodes = new Map<string, InventoryProjectedPlacementNodeDefinition | undefined>();

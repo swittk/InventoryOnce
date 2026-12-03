@@ -1058,13 +1058,13 @@ export function inventoryTransferPrepareIntentFingerprint(
   /** Package amounts already fix their immutable item owner; non-package explicit revision choices remain distinct. */
   const encodedLines = orderedLines.map(
     /** Freeze one authored line without resolving an active item or package definition. */
-    (line) => [
+    (line): InventoryIntentFingerprintValue => [
       line.lineId,
       sourcePositionFingerprint(inventoryPositionWithAmountPackaging(
         line.from, line.amount.kind === InventoryAmountKind.Package ? line.amount.packagingRevisionId : undefined)),
       line.amount.kind === InventoryAmountKind.Package ? null : line.itemRevisionId ?? null,
       inventoryTransferAmountIntentValue(line.amount),
-    ] as const
+    ]
   );
   return inventoryTransferActionIntentFingerprint(
     input,
@@ -1190,9 +1190,9 @@ function inventoryTransferAmountIntentValue(
   );
   const independent = orderedIndependent.map(
     /** Parse the authored decimal with the same exact quantity owner as physical event construction. */
-    (axis) => {
+    (axis): InventoryIntentFingerprintValue => {
       const parsed = parseQuantity(axis.value, axis.unit);
-      return [axis.axisId, quantityToDecimalString(parsed), parsed.unit] as const;
+      return [axis.axisId, quantityToDecimalString(parsed), parsed.unit];
     }
   );
   if (amount.kind === InventoryAmountKind.Measured) {

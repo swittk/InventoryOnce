@@ -280,7 +280,12 @@ describe("generic InventoryOnce read model", () => {
 type NativeSummaryReadKind = "collection" | "fungibility" | "summary" | "positions" | "parent" | "children" | "ancestry";
 
 /** Common physical dimensions shared by all members in the native summary fixture. */
-const nativeSummaryScope = { withinPlacementNodeIds: ["native-room"], ownerIds: ["clinic"] };
+const nativeSummaryScope = {
+  /** Include the room and its descendants, excluding otherwise matching stock outside it. */
+  withinPlacementNodeIds: ["native-room"],
+  /** Keep ownership independent of placement and retained item-revision membership. */
+  ownerIds: ["clinic"],
+};
 
 /** Exercise the existing public read contract without replacing its semantic aggregation. */
 function readNativeSummaryFixture(kind: NativeSummaryReadKind, inventory: ReturnType<typeof createInventoryOnce>) {
@@ -333,8 +338,18 @@ async function nativeSummaryFixture() {
   for (const nodeId of ["native-alpha", "native-zeta", "native-debt"]) {
     await writer.placement.move({ operationId: `place-${nodeId}`, nodeId, into: "native-room", occurredAtEpochMs: time0 });
   }
+  /** Vary exact revision, physical placement, and owner independently; quantity is the authored piece count. */
   const receipts = [
-    { item: old, node: "native-alpha", owner: "clinic", quantity: "3" },
+    {
+      /** Exact retained item revision selected for this receipt. */
+      item: old,
+      /** Physical placement tested against the shared ancestry scope. */
+      node: "native-alpha",
+      /** Ownership tested independently of placement and revision. */
+      owner: "clinic",
+      /** Authored decimal count in the common piece unit. */
+      quantity: "3",
+    },
     { item: old, node: "native-zeta", owner: "clinic", quantity: "2" },
     { item: old, node: "native-alpha", owner: "elsewhere", quantity: "70" },
     { item: active, node: "native-alpha", owner: "clinic", quantity: "50" },

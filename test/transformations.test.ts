@@ -216,7 +216,9 @@ describe("reusable physical transformation definitions", () => {
       to: { itemId: "med-a", placementNodeId: "decline-bin" }, itemRevisionId: bottle.revisionId,
       amount: stockAmount("3", "bottle") });
     const input = {
+      /** Keep the same immutable conversion in both selector-capability cases. */
       transformationRevisionId: definition.revisionId,
+      /** This hierarchy selector requires ancestry support, which the direct index explicitly declines. */
       selectorsByInputLine: { "bottle-in": { itemId: "med-a", withinPlacementNodeIds: ["decline-room"] } },
     };
     const canonical = createInventoryOnce({ storage: canonicalForwardingStorage(backing) });
@@ -255,6 +257,7 @@ describe("reusable physical transformation definitions", () => {
     world.mockClear();
     world.mockRejectedValue(new Error("An empty supported transformation selection requested the whole world."));
     const emptyInput = { ...input,
+      /** Direct placement is supported; its empty result must not trigger canonical fallback. */
       selectorsByInputLine: { "bottle-in": { itemId: "med-a", placementNodeIds: ["empty-room"] } } };
     const empty = await reader.transformations.plan(emptyInput);
     expect(empty).toEqual(await canonical.transformations.plan(emptyInput));
