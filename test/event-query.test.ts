@@ -54,25 +54,27 @@ describe("indexed retained event history", () => {
       expect(positionIdentity).toHaveBeenCalled();
       expect(serialIdentity).toHaveBeenCalled();
       expect(lotIdentity).toHaveBeenCalled();
-      for (const query of [
-        { kinds: [missing.event.kind] },
-        { itemIds: ["item-a"] },
-        { whereaboutsIds: [whereaboutsId] },
+      for (const { query, expected } of [
+        { query: { kinds: [missing.event.kind] }, expected: true },
+        { query: { itemIds: ["item-a"] }, expected: true },
+        { query: { whereaboutsIds: [whereaboutsId] }, expected: true },
+        { query: { kinds: [InventoryEventKind.Receipt] }, expected: false },
+        { query: { itemIds: ["item-b"] }, expected: false },
+        { query: { whereaboutsIds: ["unrelated-cohort"] }, expected: false },
       ]) {
         itemMembership.mockClear();
         lastPlacementMembership.mockClear();
         positionIdentity.mockClear();
         serialIdentity.mockClear();
         lotIdentity.mockClear();
-        expect(inventoryEventMatchesQuery(missing.event, normalizeInventoryEventQuery(query))).toBe(true);
-        /** Matching these dimensions needs neither discovery maps nor unrelated position/serial/lot keys. */
+        expect(inventoryEventMatchesQuery(missing.event, normalizeInventoryEventQuery(query))).toBe(expected);
+        /** Matching and rejecting these dimensions need neither discovery maps nor unrelated position/serial/lot keys. */
         expect(itemMembership).not.toHaveBeenCalled();
         expect(lastPlacementMembership).not.toHaveBeenCalled();
         expect(positionIdentity).not.toHaveBeenCalled();
         expect(serialIdentity).not.toHaveBeenCalled();
         expect(lotIdentity).not.toHaveBeenCalled();
       }
-      expect(inventoryEventMatchesQuery(missing.event, normalizeInventoryEventQuery({ whereaboutsIds: ["unrelated-cohort"] }))).toBe(false);
     } finally {
       itemMembership.mockRestore();
       lastPlacementMembership.mockRestore();

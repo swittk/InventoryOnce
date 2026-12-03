@@ -7,9 +7,13 @@ export function inventoryEventWhereaboutsMembership(
   event: InventoryEventDraft,
   correctedRoot?: InventoryEventDraft
 ): readonly string[] {
-  return inventoryEventWhereaboutsMembershipFromItems(
-    event, inventoryEventWhereaboutsItemMembership(event, correctedRoot),
-  );
+  /** Journal lifecycle postings need cohort identities without item/cohort discovery maps. */
+  const result = new Set<string>();
+  visitInventoryWhereaboutsPositions(event, correctedRoot,
+    /** Physical membership is independent of effect sign and current row existence. */
+    (position) => { if (position.whereaboutsId !== undefined) result.add(position.whereaboutsId); });
+  for (const whereaboutsId of event.historicalImpact?.whereaboutsIds ?? []) result.add(whereaboutsId);
+  return [...result].sort(compareInventoryIdentityText);
 }
 
 /** Reuse retained item membership while preserving history-only cohorts named by an omission or correction. */
@@ -51,24 +55,6 @@ function inventoryEventWhereaboutsPositionMembership(
 ): ReadonlyMap<string, ReadonlySet<string>> {
   /** Allocate identity sets only for cohorts accepted by the caller's current selection. */
   const result = new Map<string, Set<string>>();
-  addDirectInventoryWhereaboutsPositionMembership(result, event, field, onlyWhereaboutsIds);
-  for (const assertion of event.historicalRepair?.assertions ?? []) {
-    addDirectInventoryWhereaboutsPositionMembership(result, assertion.event, field, onlyWhereaboutsIds);
-  }
-  if (correctedRoot !== undefined) {
-    addDirectInventoryWhereaboutsPositionMembership(result, correctedRoot, field, onlyWhereaboutsIds);
-  }
-  return result;
-}
-
-/** Add exact cohort/identity pairs without coupling unrelated positions in a wide event. */
-function addDirectInventoryWhereaboutsPositionMembership(
-  result: Map<string, Set<string>>,
-  event: InventoryEventDraft,
-  field: "itemId" | "lastPlacementNodeId",
-  /** Filter before creating a map entry or set for an unrelated cohort in a wide event. */
-  onlyWhereaboutsIds?: ReadonlySet<string>
-): void {
   /** The queried identity belongs only to the cohort named by this exact position. */
   const addPosition = (position: InventoryStockPositionKey): void => {
     /** Physical membership remains independent of effect sign and current row existence. */
@@ -82,10 +68,26 @@ function addDirectInventoryWhereaboutsPositionMembership(
     if (identities === undefined) result.set(whereaboutsId, identities = new Set());
     identities.add(identity);
   };
-  for (const effect of event.stockEffects) addPosition(effect.position);
-  for (const transfer of event.positiveLayerProvenanceTransfers ?? []) {
-    addPosition(transfer.from);
-    addPosition(transfer.to);
-  }
-  for (const override of event.positiveLayerProvenanceOverrides ?? []) addPosition(override.position);
+  visitInventoryWhereaboutsPositions(event, correctedRoot, addPosition);
+  return result;
+}
+
+/** Visit the same retained evidence for cohort-only postings and exact discovery memberships. */
+function visitInventoryWhereaboutsPositions(
+  event: InventoryEventDraft,
+  correctedRoot: InventoryEventDraft | undefined,
+  visit: (position: InventoryStockPositionKey) => void,
+): void {
+  /** Replacement-only evidence is deliberately excluded from retained lifecycle membership. */
+  const visitDirect = (retained: InventoryEventDraft): void => {
+    for (const effect of retained.stockEffects) visit(effect.position);
+    for (const transfer of retained.positiveLayerProvenanceTransfers ?? []) {
+      visit(transfer.from);
+      visit(transfer.to);
+    }
+    for (const override of retained.positiveLayerProvenanceOverrides ?? []) visit(override.position);
+  };
+  visitDirect(event);
+  for (const assertion of event.historicalRepair?.assertions ?? []) visitDirect(assertion.event);
+  if (correctedRoot !== undefined) visitDirect(correctedRoot);
 }

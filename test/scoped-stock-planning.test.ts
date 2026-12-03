@@ -7009,31 +7009,58 @@ it("intersects declared qualified dimensions before visiting reservation interva
           return has(key);
         });
     });
+  /** Observe candidates as they leave a posting, before any qualified intersection rejects them. */
+  let postingCandidateVisits = 0;
+  let observingCandidates = false;
+  const nativeHas = Set.prototype.has;
+  const candidates = vi.spyOn(Set.prototype, "has").mockImplementation(function <Value>(this: Set<Value>, value: Value) {
+    if (observingCandidates && typeof value === "string" && nativeHas.call(claimIds, value)) postingCandidateVisits += 1;
+    return nativeHas.call(this, value);
+  });
+  /** Keep observations local to this measured index, excluding the independent durable result comparison. */
+  const measuredQuery = (input: Parameters<typeof measuredIndex.query>[0]) => {
+    observingCandidates = true;
+    try { return measuredIndex.query(input); }
+    finally { observingCandidates = false; }
+  };
+  let narrowCandidateVisits = 0;
+  let broadCandidateVisits = 0;
   /** Separate positive-control counts from the original complete-frontier work budget. */
   let narrowMembershipChecks = 0;
   /** Keep the broad positive-control measurement separate from the bounded frontier. */
   let broadMembershipChecks = 0;
   try {
-    expect(measuredIndex.query(narrowQuery).operations.map((operation) => operation.reservationId)).toEqual(["dimension-0"]);
+    expect(measuredQuery(narrowQuery).operations.map((operation) => operation.reservationId)).toEqual(["dimension-0"]);
+    narrowCandidateVisits = postingCandidateVisits;
+    expect(narrowCandidateVisits).toBe(1);
+    postingCandidateVisits = 0;
     narrowMembershipChecks = placementMembershipChecks;
     expect(narrowMembershipChecks).toBe(1);
     placementMembershipChecks = 0;
     /** A real deficit-pool query deliberately removes grade restrictions and must check all retained claims. */
     const broadQuery = { positions: [{ position: firstPosition, ancestry: ["dimension-store"], deficitPool: true }], atEpochMs: time1 };
-    const broad = measuredIndex.query(broadQuery);
+    const broad = measuredQuery(broadQuery);
+    broadCandidateVisits = postingCandidateVisits;
+    expect(broadCandidateVisits).toBe(count);
+    expect(broadCandidateVisits).toBeGreaterThan(narrowCandidateVisits);
+    postingCandidateVisits = 0;
     expect(broad).toEqual(storage.querySegmentedReservations(broadQuery));
     expect(broad.operations.map((operation) => operation.reservationId).sort()).toEqual([...claimIds].sort());
     broadMembershipChecks = placementMembershipChecks;
     expect(broadMembershipChecks).toBe(count);
     expect(broadMembershipChecks).toBeGreaterThan(narrowMembershipChecks);
     placementMembershipChecks = 0;
-    const selected = measuredIndex.query(query);
+    const selected = measuredQuery(query);
     expect(selected).toEqual(storage.querySegmentedReservations(query));
     expect(selected.operations.map((operation) => operation.reservationId).sort()).toEqual([...claimIds].sort());
   } finally {
+    candidates.mockRestore();
     for (const check of checks) check.mockRestore();
   }
-  console.info(JSON.stringify({ qualifiedPositionCount: count, narrowMembershipChecks, broadMembershipChecks, placementMembershipChecks }));
+  console.info(JSON.stringify({ qualifiedPositionCount: count, narrowCandidateVisits, broadCandidateVisits, postingCandidateVisits,
+    narrowMembershipChecks, broadMembershipChecks, placementMembershipChecks }));
+  expect(postingCandidateVisits).toBeGreaterThan(0);
+  expect(postingCandidateVisits).toBeLessThanOrEqual(count * 2);
   expect(placementMembershipChecks).toBeGreaterThan(0);
   expect(placementMembershipChecks).toBeLessThanOrEqual(count * 2);
   /** Wildcards and constraints on another dimension must remain complete for the same physical row. */

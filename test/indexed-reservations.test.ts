@@ -1973,3 +1973,53 @@ it.each([12, 24])("reuses rejected owner intersections across %i distinct lot cl
   expect(ownerMembershipProbes).toBeLessThanOrEqual(size * 2);
   expect(candidateVisits).toBeLessThanOrEqual(size * 2);
 }, 30_000);
+
+/** Two broad claims share real loose rows, so the admitted edge-limit fixture must build and run a flow network. */
+it("bounds sparse flow adjacency work at the admitted loose edge limit", async () => {
+  const rows = 4_096;
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({ catalog: createTabletCatalog(), storage, clock: { nowEpochMs: () => time1 } });
+  await inventory.stock.receiveMany({ operationId: "flow-adjacency-stock", occurredAtEpochMs: time0,
+    lines: Array.from({ length: rows }, (_, index) => ({
+      to: loosePosition("flow-adjacency-store", { lotId: "flow-lot-" + index }), amount: stockAmount("1", "piece"),
+    })) });
+  for (const reservationId of ["flow-claim-a", "flow-claim-b"]) await inventory.reservations.reserve({
+    operationId: "reserve-" + reservationId, reservationId, itemRevisionId: "item-a-v2",
+    selector: { itemId: "item-a", placementNodeIds: ["flow-adjacency-store"] },
+    requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+  });
+  const head = storage.readSegmentedStockHead();
+  /** Only the actual flow owner uses numeric adjacency maps during this native read. */
+  const adjacencyArrays = new WeakSet<object>();
+  let flowCapacityWrites = 0;
+  let arrayNeighborMembershipCells = 0;
+  const nativeSet = Map.prototype.set;
+  /** Unknown is limited to observing heterogeneous native Map values without changing their semantics. */
+  const retain = vi.spyOn(Map.prototype, "set").mockImplementation(function (this: Map<unknown, unknown>, key: unknown, value: unknown) {
+    if (typeof key === "number" && Array.isArray(value)) adjacencyArrays.add(value);
+    if (typeof key === "string" && /^\d+:\d+$/.test(key) && typeof value === "bigint") flowCapacityWrites += 1;
+    return nativeSet.call(this, key, value);
+  });
+  const nativeIncludes = Array.prototype.includes;
+  /** A missing neighbor makes native includes inspect the complete retained adjacency array. */
+  const includes = vi.spyOn(Array.prototype, "includes").mockImplementation(function <Value>(this: Value[], value: Value, fromIndex?: number) {
+    const found = nativeIncludes.call(this, value, fromIndex);
+    if (adjacencyArrays.has(this) && typeof value === "number" && !found) arrayNeighborMembershipCells += this.length;
+    return found;
+  });
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Loose flow report requested the complete world."));
+  try {
+    const report = await inventory.read.reservationFeasibility(time1);
+    expect(report.status).toBe(InventoryReservationFeasibilityStatus.Feasible);
+    expect(report.groups).toEqual([{ itemId: "item-a", axisId: "pieces", reservationIds: ["flow-claim-a", "flow-claim-b"],
+      requested: parseQuantity("2", "piece"), fulfillable: parseQuantity("2", "piece"), shortage: parseQuantity("0", "piece") }]);
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+    expect(world).not.toHaveBeenCalled();
+  } finally {
+    world.mockRestore(); includes.mockRestore(); retain.mockRestore();
+  }
+  console.info("loose flow adjacency", { rows, eligibleEdges: rows * 2, flowCapacityWrites, arrayNeighborMembershipCells });
+  /** Actual residual publication is the positive control that rules out a shortcut bypassing flow. */
+  expect(flowCapacityWrites).toBeGreaterThan(rows * 2);
+  expect(arrayNeighborMembershipCells).toBeLessThanOrEqual(rows * 8);
+}, 30_000);

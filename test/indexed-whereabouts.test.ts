@@ -1010,6 +1010,7 @@ it.each([false, true])("derives only current cohort items for nonretained shared
   const storage = createInMemoryInventoryDurableStorage();
   const inventory = createInventoryOnce({ storage, clock: clockAt(time3),
     catalog: defineInventoryCatalog({ itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId } }) });
+  /** The first shared event contributes one item cell per selected cohort, exactly filling the retention budget. */
   const size = 64;
   const source = { itemId: item.itemId, placementNodeId: "wide-source" };
   await inventory.stock.receive({ operationId: "wide-membership-stock", occurredAtEpochMs: time0, to: source, amount: stockAmount(String(size * 2), "piece") });
@@ -1017,6 +1018,7 @@ it.each([false, true])("derives only current cohort items for nonretained shared
   for (let index = 0; index < size; index += 1) cohorts.push(whereaboutsCohort((await inventory.stock.detach({
     operationId: "wide-origin-" + index, occurredAtEpochMs: time1, from: source, amount: stockAmount("2", "piece"),
   })).event));
+  /** Each detach holds two pieces; these one-piece issues both touch every cohort before resolving it. */
   for (const operationId of ["wide-first", "wide-second"]) await inventory.stock.issueMany({
     operationId, occurredAtEpochMs: time2,
     lines: cohorts.map(({ position }) => ({ from: position, amount: stockAmount("1", "piece") })),
@@ -1046,4 +1048,53 @@ it.each([false, true])("derives only current cohort items for nonretained shared
     expect(secondMemberships).toBeGreaterThan(0);
     expect(secondMemberships).toBeLessThanOrEqual(size * (captureDerivations + 1));
   } finally { derive.mockRestore(); }
+});
+
+/** Cohort-only journal membership should not build item/cohort discovery sets for a real wide public event. */
+it("collects wide journal cohort membership without discarded item sets", async () => {
+  const size = 32;
+  const items = Array.from({ length: size }, (_, index) => defineScalarInventoryItem({
+    itemId: "cohort-only-item-" + index, revisionId: "cohort-only-item-" + index + "-v1", axisId: "pieces", unit: "piece",
+  }));
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({ storage, clock: clockAt(time3), catalog: defineInventoryCatalog({
+    itemRevisions: items, activeItemRevisionIds: Object.fromEntries(items.map((item) => [item.itemId, item.revisionId])),
+  }) });
+  await inventory.stock.receiveMany({ operationId: "cohort-only-stock", occurredAtEpochMs: time0,
+    lines: items.map((item) => ({ to: { itemId: item.itemId, placementNodeId: "cohort-only-store" }, amount: stockAmount("1", "piece") })) });
+  const cohorts = [];
+  for (const item of items) cohorts.push(whereaboutsCohort((await inventory.stock.detach({
+    operationId: "detach-" + item.itemId, occurredAtEpochMs: time1,
+    from: { itemId: item.itemId, placementNodeId: "cohort-only-store" }, amount: stockAmount("1", "piece"),
+  })).event));
+  const issued = await inventory.stock.issueMany({ operationId: "cohort-only-resolve", occurredAtEpochMs: time2,
+    lines: cohorts.map(({ position }) => ({ from: position, amount: stockAmount("1", "piece") })) });
+  const cohortIds = new Set(cohorts.map(({ whereaboutsId }) => whereaboutsId));
+  const itemIds = new Set(items.map((item) => item.itemId));
+  let cohortItemSetEntries = 0;
+  let itemSetAdds = 0;
+  const nativeMapSet = Map.prototype.set;
+  /** Unknown is confined to observing heterogeneous native map storage while retaining the actual published event. */
+  const retain = vi.spyOn(Map.prototype, "set").mockImplementation(function (this: Map<unknown, unknown>, key: unknown, value: unknown) {
+    if (typeof key === "string" && cohortIds.has(key) && value instanceof Set) cohortItemSetEntries += 1;
+    return nativeMapSet.call(this, key, value);
+  });
+  const nativeAdd = Set.prototype.add;
+  const add = vi.spyOn(Set.prototype, "add").mockImplementation(function <Value>(this: Set<Value>, value: Value) {
+    if (typeof value === "string" && itemIds.has(value)) itemSetAdds += 1;
+    return nativeAdd.call(this, value);
+  });
+  try {
+    expect(whereaboutsMembership.inventoryEventWhereaboutsMembership(issued.event)).toEqual([...cohortIds].sort());
+    const cohortOnly = { cohortItemSetEntries, itemSetAdds };
+    cohortItemSetEntries = 0; itemSetAdds = 0;
+    /** Discovery still needs the complete per-cohort item sets and supplies a live positive control. */
+    const discovered = whereaboutsMembership.inventoryEventWhereaboutsItemMembership(issued.event);
+    /** Freeze the real observation before assertions construct their independent expected maps. */
+    const discovery = { cohortItemSetEntries, itemSetAdds };
+    expect(discovered).toEqual(new Map(cohorts.map(({ whereaboutsId, position }) => [whereaboutsId, new Set([position.itemId])])));
+    console.info("wide journal membership", { size, cohortOnly, discovery });
+    expect(discovery).toEqual({ cohortItemSetEntries: size, itemSetAdds: size });
+    expect(cohortOnly).toEqual({ cohortItemSetEntries: 0, itemSetAdds: 0 });
+  } finally { add.mockRestore(); retain.mockRestore(); }
 });

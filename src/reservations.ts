@@ -3390,8 +3390,8 @@ function compareReservationIndivisibleGroup(
 class BigIntFlowNetwork {
   /** Directed residual capacities keyed by from/to node. */
   private readonly residual = new Map<string, bigint>();
-  /** Bidirectional adjacency used by breadth-first augmenting-path search. */
-  private readonly adjacency = new Map<number, number[]>();
+  /** Unique bidirectional neighbors preserve insertion order for breadth-first augmenting-path search. */
+  private readonly adjacency = new Map<number, Set<number>>();
 
   /** Add one directed capacity and its zero-capacity reverse edge. */
   addEdge(from: number, to: number, capacity: bigint): void {
@@ -3468,9 +3468,9 @@ class BigIntFlowNetwork {
 
   /** Add one neighbor once while preserving deterministic insertion order. */
   private addNeighbor(node: number, neighbor: number): void {
-    const neighbors = this.adjacency.get(node) ?? [];
-    if (!neighbors.includes(neighbor)) neighbors.push(neighbor);
-    this.adjacency.set(node, neighbors);
+    let neighbors = this.adjacency.get(node);
+    if (neighbors === undefined) this.adjacency.set(node, neighbors = new Set());
+    neighbors.add(neighbor);
   }
 
   /** Read one directed residual capacity, defaulting missing edges to zero. */
