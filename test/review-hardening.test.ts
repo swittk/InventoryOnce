@@ -2564,7 +2564,7 @@ describe("historical exact-package owner retry equivalence", () => {
               expect((await backing.readOperation("historical-package-owner"))?.state).toBe(InventoryDurableOperationState.Completed);
               expect(backing.readSegmentedStockHead()).toEqual(publishedHead);
               /** Observe the physical package effect while all current-catalogue/world guards remain active. */
-              const packageRows = backing.readPositionSegment().positionsByItemRevision("item-a-v2");
+              const packageRows = backing.readPositionSegment().positionsByItem("item-a");
               expect(packageRows.map(
                 /** One exact package row distinguishes correction from an additional historical receipt. */
                 (row) => [row.key, row.measurements.primary.quantity],

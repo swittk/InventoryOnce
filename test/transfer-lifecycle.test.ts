@@ -1258,17 +1258,21 @@ describe("custody collapse is atomically rejected at the publishing boundary", (
     const item = defineScalarInventoryItem({
       itemId: "published-transfer", revisionId: "published-transfer-v1", axisId: "pieces", unit: "piece",
     });
+    const peer = defineScalarInventoryItem({
+      itemId: item.itemId, revisionId: "published-transfer-v2", axisId: "pieces", unit: "piece",
+    });
     await inventory.catalog.extend({
       operationId: "transfer-catalog-append", occurredAtEpochMs: time0,
-      extension: { itemRevisions: [item], activeItemRevisionIds: { "published-transfer": item.revisionId } },
+      extension: { itemRevisions: [item, peer], activeItemRevisionIds: { "published-transfer": item.revisionId } },
     });
     const from = { itemId: item.itemId, placementNodeId: "A" };
     await inventory.stock.receive({
-      operationId: "transfer-catalog-stock", occurredAtEpochMs: time0,
+      operationId: "transfer-catalog-stock", occurredAtEpochMs: time0, itemRevisionId: item.revisionId,
       to: from, amount: stockAmount("10", "piece"),
     });
-    const peer = defineScalarInventoryItem({
-      itemId: "transfer-peer", revisionId: "transfer-peer-v1", axisId: "pieces", unit: "piece",
+    await inventory.stock.receive({
+      operationId: "transfer-catalog-stock-v2", occurredAtEpochMs: time0, itemRevisionId: peer.revisionId,
+      to: from, amount: stockAmount("10", "piece"),
     });
     /** Capture the publication fence used by the first prepare attempt. */
     const beforePrepare = backing.readSegmentedStockHead();
@@ -1302,14 +1306,12 @@ describe("custody collapse is atomically rejected at the publishing boundary", (
           operationId: "transfer-catalog-peer",
           /** A valid earlier occurrence still creates a later durable publication. */
           occurredAtEpochMs: time0,
-          /** Add a real unrelated item while changing the publication fence. */
+          /** Change the default revision selected by the held transfer line. */
           extension: {
-            /** Retain the peer's new immutable definition. */
-            itemRevisions: [peer],
-            /** Activate the newly published item in the same atomic extension. */
+            /** Both revisions already have physical backing; the peer now selects the second. */
             activeItemRevisionIds: {
-              /** The new pointer belongs only to the peer item. */
-              "transfer-peer": peer.revisionId,
+              /** The retried Prepare must resolve this changed pointer. */
+              [item.itemId]: peer.revisionId,
             },
           },
         });
@@ -1332,7 +1334,7 @@ describe("custody collapse is atomically rejected at the publishing boundary", (
         lines: [{ lineId: "stock", from, amount: stockAmount("6", "piece") }],
       });
       expect(prepared.transfer.status).toBe(InventoryTransferStatus.Prepared);
-      expect(prepared.transfer.lines[0]?.sourcePosition.itemRevisionId).toBe(item.revisionId);
+      expect(prepared.transfer.lines[0]?.sourcePosition.itemRevisionId).toBe(peer.revisionId);
       if (peerHead === undefined) throw new Error("The catalogue peer did not publish.");
       expect(peerHead.worldRevision).toBe(beforePrepare.worldRevision + 1);
       expect(prepareFences).toEqual([{
@@ -1372,6 +1374,7 @@ describe("custody collapse is atomically rejected at the publishing boundary", (
       placementNodeIds: ["B"],
     });
     expect(destinationRows).toHaveLength(1);
+    expect(destinationRows[0]?.key.itemRevisionId).toBe(peer.revisionId);
     expect(destinationRows[0]?.measurements.primary.quantity).toEqual(parseQuantity("6", "piece"));
     /** Published definitions also authorize a facade reopened without a configured catalogue. */
     const reopened = createInventoryOnce({ storage, clock: clockAt(time3) });
@@ -1385,9 +1388,12 @@ describe("custody collapse is atomically rejected at the publishing boundary", (
     });
     expect(released.transfer.status).toBe(InventoryTransferStatus.Released);
     const sourceRows = await reopened.read.positions({ itemId: item.itemId, placementNodeIds: ["A"] });
-    expect(sourceRows).toHaveLength(1);
-    expect(sourceRows[0]?.measurements.primary.quantity).toEqual(parseQuantity("4", "piece"));
-    expect(sourceRows[0]?.key.transferId).toBeUndefined();
+    expect(sourceRows).toHaveLength(2);
+    expect(sourceRows.map((row) => [row.key, row.measurements.primary.quantity])).toEqual(expect.arrayContaining([
+      [{ ...from, itemRevisionId: item.revisionId }, parseQuantity("10", "piece")],
+      [{ ...from, itemRevisionId: peer.revisionId }, parseQuantity("4", "piece")],
+    ]));
+    expect(sourceRows.every((row) => row.key.transferId === undefined)).toBe(true);
   });
 
   it("replays authored prepare intent without active-item resolution or clock reads after a revision changes", async () => {

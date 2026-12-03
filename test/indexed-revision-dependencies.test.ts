@@ -120,6 +120,10 @@ describe("indexed current revision dependencies", () => {
         operationId: "dispatch-mixed", transferId: "T-mixed", occurredAtEpochMs: time2,
       });
       expect(backing.readSegmentedRevisionDependencies(oldRevision).transfers).toEqual([dispatched.transfer]);
+      /** Dispatch refreshes the same transfer in both revision buckets before any receipt can repair a stale row. */
+      const dispatchedCurrentTransfers = backing.readSegmentedRevisionDependencies(newRevision).transfers;
+      expect(dispatchedCurrentTransfers).toHaveLength(2);
+      expect(dispatchedCurrentTransfers).toEqual(expect.arrayContaining([dispatched.transfer, preparedRelease.transfer]));
       const partial = await inventory.transfers.receive({
         operationId: "receive-old-lines", transferId: "T-mixed", occurredAtEpochMs: time2,
         lines: [

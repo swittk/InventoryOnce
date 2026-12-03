@@ -273,6 +273,8 @@ describe("indexed revision transition", () => {
       const plan = await inventory.stock.planRevisionTransition(request);
       expect(plan.applicable).toBe(true);
       const before = storage.readSegmentedStockHead();
+      /** Rejection must preserve every source key and measurement, not only its total quantity. */
+      const sourceBefore = storage.readPositionSegment().positionsByItemRevision("subject-v1");
       await expect(inventory.stock.transitionRevision({
         /** This explicit form rewrite must protect its target component. */
         operationId: "missing-target-transition",
@@ -284,7 +286,9 @@ describe("indexed revision transition", () => {
       expect(storage.readSegmentedStockHead()).toEqual(before);
       expect(await storage.readOperation("missing-target-transition")).toBeUndefined();
       expect(await inventory.read.reservation("missing-target-claim")).toEqual(admitted.reservation);
-      expect(storage.readPositionSegment().positionsByItemRevision("subject-v1").map(
+      const sourceAfter = storage.readPositionSegment().positionsByItemRevision("subject-v1");
+      expect(sourceAfter).toEqual(sourceBefore);
+      expect(sourceAfter.map(
         /** Rejection preserves the original physical source quantity. */
         ({ measurements }) => measurements.primary.quantity,
       )).toEqual([parseQuantity("20", "piece")]);
