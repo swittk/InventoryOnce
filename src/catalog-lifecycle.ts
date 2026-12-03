@@ -384,6 +384,11 @@ async function publishScalarCatalog({
     declaration: { kind: "extension", extension },
     /** Keep this attempt's complete selected family and exact packages without acquiring the published world. */
     prepareCatalog: async ({ reader, catalogDelta }) => {
+      /** Only a published active pointer may resolve a physical tie; the proposed activation is not authority. */
+      const [baseActiveItem] = await reader.readInventoryCatalogRecords({
+        catalogRoot: catalogDelta.baseCatalogRoot,
+        keys: [{ kind: InventoryCatalogRecordKind.ActiveItem, id: itemId }],
+      });
       const prepared = await prepareInventoryExtensibleCatalogLookup({
         reader, catalogRoot: catalogDelta.baseCatalogRoot, admittedRecords: catalogDelta.records,
         keys: [{ kind: InventoryCatalogRecordKind.ActiveItem, id: itemId }],
@@ -395,7 +400,9 @@ async function publishScalarCatalog({
       ));
       /** Recheck complete packages and exact-match ambiguity against this attempt's admitted family. */
       const selected = selectScalarPhysicalRevision(
-        matchingScalarPhysicalRevisions(catalog, declaration), catalog.activeItem(itemId).revisionId, itemId,
+        matchingScalarPhysicalRevisions(catalog, declaration),
+        baseActiveItem?.kind === InventoryCatalogRecordKind.ActiveItem ? baseActiveItem.revisionId : undefined,
+        itemId,
       );
       if (selected?.revisionId !== selectedItemRevisionId) {
         throw new Error(

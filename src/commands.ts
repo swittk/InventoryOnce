@@ -112,7 +112,11 @@ export interface InventoryPlacementNodeMetadataInput {
 
 /** Inputs for adopting stock that existed before InventoryOnce became authoritative. */
 export interface CreateInventoryOpeningInput extends InventoryCommandHeader {
-  /** Frozen catalogue used to resolve exact item/package definitions. */
+  /**
+   * Prepared lookup retaining the selected exact item/package definitions.
+   * Lot metadata additionally requires the destination item's active pointer and its referenced revision,
+   * even when this opening explicitly selects a retained item revision.
+   */
   readonly catalog: InventoryCatalogLookup;
   /** Exact opening position; package identity is added from package amount. */
   readonly to: InventoryStockIntakePositionInput;
@@ -297,7 +301,11 @@ export interface InventoryReclassificationDestinationLine {
 /** Inputs for atomic conserved split/merge/reclassification across exact stock positions. */
 export interface CreateInventoryReclassificationManyInput
   extends InventoryCommandHeader {
-  /** Frozen catalogue used to resolve every item/package definition. */
+  /**
+   * Prepared lookup retaining every selected exact item/package definition.
+   * Each destination asserting lot metadata also requires its item's active pointer and referenced revision,
+   * even when that line explicitly selects a retained item revision.
+   */
   readonly catalog: InventoryCatalogLookup;
   /** Non-empty exact source lines. */
   readonly consume: readonly InventoryReclassificationSourceLine[];
@@ -482,7 +490,11 @@ export interface InventoryTransformationLine {
 /** Inputs for consuming arbitrary resources and producing explicit outputs atomically. */
 export interface CreateInventoryTransformationInput
   extends InventoryCommandHeader {
-  /** Frozen catalogue used to resolve every item/package definition. */
+  /**
+   * Prepared lookup retaining every selected exact item/package definition.
+   * Each consumed or produced line asserting lot metadata also requires its item's active pointer and referenced revision,
+   * even when that line explicitly selects a retained item revision.
+   */
   readonly catalog: InventoryCatalogLookup;
   /** Positive inputs that disappear. */
   readonly consume: readonly InventoryTransformationLine[];

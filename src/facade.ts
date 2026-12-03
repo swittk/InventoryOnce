@@ -2624,18 +2624,27 @@ function inventoryItemCatalogInspection({
   };
 }
 
-/** Keep selected metadata coherent while exact package relationships add their dependency closure. */
+/** Bind inspection metadata to one complete world and journal fence. */
 async function inspectInventoryItemCatalog(
   internals: InventoryOnceInternals,
   input: InventoryOnceInspectItemCatalogInput,
 ): Promise<InventoryOnceItemCatalogInspection> {
+  return inventoryItemCatalogInspection(await captureInventoryItemCatalog(internals, input, true));
+}
+
+/** Capture one item family at a catalogue root, requiring the stock fence only for world-labelled inspection. */
+async function captureInventoryItemCatalog(
+  internals: InventoryOnceInternals,
+  input: InventoryOnceInspectItemCatalogInput,
+  requireStockFence: boolean,
+): Promise<InventoryItemCatalogInspectionInput> {
   const { storage } = internals;
   if (!inventoryStorageSupportsKeyedCatalog(storage)) {
     const world = await storage.readWorld();
     const catalog = inventoryCatalogForPublishedWorld(world, internals.configuredCatalog);
     const packageIds = new Set<string>();
     for (const item of catalog.itemRevisionsForItem(input.itemId)) for (const packaging of catalog.packagingRevisionsForItemRevision(item.revisionId)) packageIds.add(packaging.revisionId);
-    return inventoryItemCatalogInspection({
+    return {
       input, catalog,
       /** Canonical inspection uses the exact world and journal cut already captured. */
       fence: {
@@ -2648,7 +2657,7 @@ async function inspectInventoryItemCatalog(
       compositions: input.includeCompositions === true ? catalog.compositionRevisions.filter(
         /** Retain canonical compositions whose source package belongs to this item. */
         (composition) => packageIds.has(composition.sourcePackagingRevisionId)) : [],
-    });
+    };
   }
   for (let attempt = 0; attempt < 8; attempt += 1) {
     const head = await storage.readSegmentedStockHead();
@@ -2657,14 +2666,16 @@ async function inspectInventoryItemCatalog(
         const catalog = internals.configuredCatalog;
         const packageIds = new Set<string>();
         for (const item of catalog.itemRevisionsForItem(input.itemId)) for (const packaging of catalog.packagingRevisionsForItemRevision(item.revisionId)) packageIds.add(packaging.revisionId);
-        const result = inventoryItemCatalogInspection({
+        const result = {
           input, catalog, fence: head,
           /** Genesis uses the same selected family from the configured complete catalogue. */
           compositions: input.includeCompositions === true ? catalog.compositionRevisions.filter(
             /** Select the same item-owned package family from the bootstrap catalogue. */
             (composition) => packageIds.has(composition.sourcePackagingRevisionId)) : [],
-        });
-        if ((await storage.readSegmentedStockHead()).worldRevision !== head.worldRevision) continue;
+        };
+        const after = await storage.readSegmentedStockHead();
+        if (!inventoryCatalogBootstrapIsAvailable(after.catalogRoot, after.recordSequence) ||
+            (requireStockFence && (after.worldRevision !== head.worldRevision || after.recordSequence !== head.recordSequence))) continue;
         return result;
       }
       const keys: InventoryCatalogKey[] = [{ kind: InventoryCatalogRecordKind.ActiveItem, id: input.itemId }];
@@ -2690,10 +2701,10 @@ async function inspectInventoryItemCatalog(
       }
       const compositions = compositionSources.map(/** Resolve each selected package’s unique immutable composition. */ (id) => catalog.compositionForSourcePackagingRevision(id));
       compositions.sort(compareCompositionRevision);
-      const result = inventoryItemCatalogInspection({ input, catalog, fence: head, compositions });
       const after = await storage.readSegmentedStockHead();
-      if (after.worldRevision !== head.worldRevision || after.recordSequence !== head.recordSequence || after.catalogRoot !== head.catalogRoot) continue;
-      return result;
+      if (after.catalogRoot !== head.catalogRoot ||
+          (requireStockFence && (after.worldRevision !== head.worldRevision || after.recordSequence !== head.recordSequence))) continue;
+      return { input, catalog, fence: head, compositions };
     } catch (error) {
       if (error instanceof InventoryCatalogRevisionConflictError) continue;
       throw error;
@@ -12049,7 +12060,7 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
   ): Promise<ReturnType<typeof listInventoryPackagingRevisions>> {
     const internals = requireInventoryOnceInternals(this.owner);
     const catalog = input.itemRevisionId === undefined
-      ? (await inspectInventoryItemCatalog(internals, { itemId: input.itemId })).lookup
+      ? (await captureInventoryItemCatalog(internals, { itemId: input.itemId }, false)).catalog
       : await readInventoryCatalogForFacade(internals,
           [{ kind: InventoryCatalogRecordKind.ItemRevision, id: input.itemRevisionId }],
           [{ index: InventoryCatalogQueryIndex.PackagingByItemRevision, id: input.itemRevisionId }]);

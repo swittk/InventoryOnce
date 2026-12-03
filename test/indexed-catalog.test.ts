@@ -8,12 +8,17 @@ import {
   createInMemoryInventoryDurableStorage, InMemoryInventoryDurableStorage,
   InventoryCatalogQueryIndex, InventoryCatalogRecordKind, InventoryCatalogRevisionConflictError,
   inventoryStorageSupportsSegmentedCatalog, InventoryDurableOperationState, InventoryStorageWriteStage, repairInventoryDurableOperations,
-  type CommitInventorySegmentedCatalogOperationInput, type InventoryDurableStorage,
+  type CommitInventorySegmentedCatalogOperationInput, type InventoryDurableStorage, type InventoryCatalogKeyedReader,
 } from "../src/storage-api.js";
 import { canonicalForwardingStorage, clockAt, createTabletCatalog, time0, time1, time2 } from "./test-fixtures.js";
 
 /** One immutable additional item with an explicit activation, matching first-use application declarations. */
-function itemExtension(itemId: string) {
+function itemExtension(itemId: string): {
+  /** The fixture always declares exactly one immutable item revision. */
+  readonly itemRevisions: readonly [ReturnType<typeof defineScalarInventoryItem>];
+  /** Explicitly activate that one item revision for later public operations. */
+  readonly activeItemRevisionIds: Readonly<Record<string, string>>;
+} {
   const item = defineScalarInventoryItem({ itemId, revisionId: itemId + "-v1", axisId: "pieces", unit: "piece" });
   return {
     /** Retain the immutable definition; this alone does not select it for new stock. */
@@ -45,7 +50,7 @@ describe("indexed catalogue declarations", () => {
       itemId: "first-use", itemRevisions: [], packagingRevisions: [], compositions: [], compositionOutputItemRevisions: [],
     });
     const extension = itemExtension("first-use");
-    const item = extension.itemRevisions[0]!;
+    const item = extension.itemRevisions[0];
     const first = await inventory.catalog.extend({ extension, operationId: "first", occurredAtEpochMs: time0 });
     expect(first).toMatchObject({ published: true, replayed: false, receipt: { worldRevision: 1 } });
     const packaging = defineScalarInventoryPackaging({ item, revisionId: "box-10", packageUnit: "box", contains: "10" });
@@ -779,4 +784,102 @@ it.each([false, true])("bootstraps transformation buckets and publishes single a
   expect(storage.readSegmentedStockHead()).toEqual(noOpHead);
   expect(await storage.readOperation("bootstrap-bulk-collision")).toBeUndefined();
   await expectPages(noOpHead.catalogRoot, bulkIds, "bootstrap-tail-001");
+});
+
+
+it.each(["item", "revision", "inspection", "catalogue"])("keeps package reads on their required publication fence (%s)", async (mode) => {
+  const storage = createInMemoryInventoryDurableStorage();
+  const first = defineScalarInventoryItem({ itemId: "package-fence-tea", revisionId: "package-fence-tea-v1", unit: "piece" });
+  const second = defineScalarInventoryItem({ itemId: first.itemId, revisionId: "package-fence-tea-v2", unit: "piece" });
+  const unrelated = defineScalarInventoryItem({ itemId: "package-fence-peer", revisionId: "package-fence-peer-v1", unit: "piece" });
+  const firstPackage = defineScalarInventoryPackaging({ item: first, revisionId: "package-fence-z", packageUnit: "box", contains: "10" });
+  const secondPackage = defineScalarInventoryPackaging({ item: second, revisionId: "package-fence-a", packageUnit: "box", contains: "20" });
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [first, second, unrelated], packagingRevisions: [firstPackage, secondPackage],
+    activeItemRevisionIds: { [first.itemId]: second.revisionId, [unrelated.itemId]: unrelated.revisionId },
+  });
+  const inventory = createInventoryOnce({ storage, catalog, clock: clockAt(time1) });
+  await inventory.catalog.publish({ operationId: "package-fence-base", occurredAtEpochMs: time0 });
+  const before = storage.readSegmentedStockHead();
+  /** A real catalogue publisher adds a third retained revision only in the catalogue-conflict control. */
+  const addedItem = defineScalarInventoryItem({ itemId: first.itemId, revisionId: "package-fence-tea-v3", unit: "piece" });
+  const addedPackage = defineScalarInventoryPackaging({ item: addedItem, revisionId: "package-fence-m", packageUnit: "box", contains: "30" });
+  /** Count real peer publications while the selected catalogue pages are pending. */
+  let peerPublications = 0;
+  /** Async catalogue pages are part of the public storage reader contract. */
+  const reader: InventoryCatalogKeyedReader = storage;
+  const query = reader.queryInventoryCatalogRecords.bind(reader);
+  const pages = vi.spyOn(reader, "queryInventoryCatalogRecords").mockImplementation(
+    /** Return genuine retained records after an unrelated writer advances the stock head. */
+    async (input) => {
+      const page = await query(input);
+      if (input.index === InventoryCatalogQueryIndex.PackagingByItemRevision && mode === "catalogue" && peerPublications === 0) {
+        peerPublications += 1;
+        await inventory.catalog.extend({
+          operationId: "package-fence-peer-catalogue", occurredAtEpochMs: time1,
+          extension: { itemRevisions: [addedItem], packagingRevisions: [addedPackage] },
+        });
+      } else if (input.index === InventoryCatalogQueryIndex.PackagingByItemRevision && mode !== "catalogue" &&
+          (mode !== "inspection" || peerPublications === 0)) {
+        peerPublications += 1;
+        await inventory.stock.receive({
+          operationId: "package-fence-peer-" + peerPublications, occurredAtEpochMs: time1,
+          to: { itemId: unrelated.itemId, placementNodeId: "package-fence-peer-store" }, amount: stockAmount("1", "piece"),
+        });
+      }
+      return page;
+    },
+  );
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Package family read materialized stock history."));
+  try {
+    if (mode === "inspection") {
+      const inspection = await inventory.catalog.inspectItem({ itemId: first.itemId });
+      expect(inspection.packagingRevisions).toEqual([secondPackage, firstPackage]);
+      expect(inspection).toMatchObject({ worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1 });
+      expect(pages.mock.calls.filter(
+        /** A world-fenced inspection must reacquire the selected family after the intervening receipt. */
+        ([input]) => input.index === InventoryCatalogQueryIndex.ItemRevisionsByItem,
+      )).toHaveLength(2);
+    } else {
+      const listed = await inventory.read.packagingRevisions({
+        itemId: first.itemId, ...(mode === "revision" ? { itemRevisionId: first.revisionId } : {}),
+      });
+      expect(listed).toEqual(mode === "revision" ? [firstPackage]
+        : mode === "catalogue" ? [secondPackage, addedPackage, firstPackage] : [secondPackage, firstPackage]);
+      expect(peerPublications).toBe(mode === "item" ? 2 : 1);
+    }
+    const after = storage.readSegmentedStockHead();
+    expect(after).toMatchObject({ worldRevision: before.worldRevision + peerPublications, recordSequence: before.recordSequence + peerPublications });
+    if (mode === "catalogue") expect(after.catalogRoot).not.toBe(before.catalogRoot);
+    else expect(after.catalogRoot).toBe(before.catalogRoot);
+    expect(world).not.toHaveBeenCalled();
+  } finally {
+    pages.mockRestore();
+    world.mockRestore();
+  }
+});
+
+it.each([false, true])("lists configured packages only while bootstrap remains available (canonical=%s)", async (canonical) => {
+  const backing = createInMemoryInventoryDurableStorage();
+  const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+  const configuredItem = defineScalarInventoryItem({ itemId: "package-bootstrap", revisionId: "package-bootstrap-configured", unit: "piece" });
+  const configuredPackage = defineScalarInventoryPackaging({ item: configuredItem, revisionId: "package-bootstrap-configured-box", packageUnit: "box", contains: "10" });
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [configuredItem], packagingRevisions: [configuredPackage],
+    activeItemRevisionIds: { [configuredItem.itemId]: configuredItem.revisionId },
+  });
+  const inventory = createInventoryOnce({ storage, catalog });
+  expect(await inventory.read.packagingRevisions({ itemId: configuredItem.itemId })).toEqual([configuredPackage]);
+  await createInventoryOnce({ storage }).catalog.extend({
+    operationId: "package-bootstrap-eventless", occurredAtEpochMs: time0, extension: {},
+  });
+  expect(backing.readSegmentedStockHead()).toMatchObject({ worldRevision: 1, recordSequence: 0 });
+  expect(await inventory.read.packagingRevisions({ itemId: configuredItem.itemId })).toEqual([configuredPackage]);
+  const publishedItem = defineScalarInventoryItem({ itemId: configuredItem.itemId, revisionId: "package-bootstrap-published", unit: "piece" });
+  const publishedPackage = defineScalarInventoryPackaging({ item: publishedItem, revisionId: "package-bootstrap-published-box", packageUnit: "box", contains: "20" });
+  await createInventoryOnce({ storage }).catalog.extend({
+    operationId: "package-bootstrap-published", occurredAtEpochMs: time1,
+    extension: { itemRevisions: [publishedItem], packagingRevisions: [publishedPackage], activeItemRevisionIds: { [publishedItem.itemId]: publishedItem.revisionId } },
+  });
+  expect(await inventory.read.packagingRevisions({ itemId: configuredItem.itemId })).toEqual([publishedPackage]);
 });

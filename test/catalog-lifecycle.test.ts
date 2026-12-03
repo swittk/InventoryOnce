@@ -1245,28 +1245,77 @@ it.each([
       extension: { itemRevisions: [peerItem], packagingRevisions: [peerPackage] },
     });
   });
+  await expect(pending).rejects.toThrow("matches 2 retained revisions");
+  expect(await backing.readOperation(command.operationId)).toBeUndefined();
+  expect(backing.readSegmentedStockHead()).toEqual(peerHead);
+  /** A fresh selection sees only the peer's retained match after the ambiguous candidate was rejected. */
+  const selected = await ensureInventoryScalarCatalogRevision(command);
+  expect(selected).toMatchObject({ itemRevisionId: peerItem.revisionId, published: activateRevision, replayed: false });
+  expect(selected.catalog.activeItem(first.item.itemId)).toEqual(activateRevision ? peerItem : first.item);
+  expect(selected.catalog.itemRevisionsForItem(first.item.itemId)).toHaveLength(2);
+  expect(selected.catalog.packagingRevisionsForItemRevision(peerItem.revisionId)).toEqual([peerPackage]);
+  expect(() => selected.catalog.itemRevision("scalar-matching-race:piece:box-20")).toThrow();
+  expect((await backing.readOperation(command.operationId))?.state)
+    .toBe(activateRevision ? InventoryDurableOperationState.Completed : undefined);
   if (activateRevision) {
-    const published = await pending;
-    expect(published).toMatchObject({ itemRevisionId: "scalar-matching-race:piece:box-20", published: true, replayed: false });
-    expect(published.catalog.activeItem(first.item.itemId).revisionId).toBe(published.itemRevisionId);
-    expect(published.catalog.itemRevision(peerItem.revisionId)).toEqual(peerItem);
-    expect(backing.readSegmentedStockHead().worldRevision).toBe(peerHead.worldRevision + 1);
-  } else {
+    expect(backing.readSegmentedStockHead()).toMatchObject({
+      worldRevision: peerHead.worldRevision + 1, recordSequence: peerHead.recordSequence + 1,
+    });
+    expect(backing.readSegmentedStockHead().catalogRoot).not.toBe(peerHead.catalogRoot);
+  } else expect(backing.readSegmentedStockHead()).toEqual(peerHead);
+});
+
+
+it.each([
+  { canonical: false, competingMatch: true }, { canonical: true, competingMatch: true },
+  { canonical: false, competingMatch: false }, { canonical: true, competingMatch: false },
+])("rechecks retained scalar activation using the published active pointer (canonical=$canonical, competing=$competingMatch)", async ({ canonical, competingMatch }) => {
+  const backing = createInMemoryInventoryDurableStorage();
+  const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+  const first = defineRevision({ itemId: "scalar-retained-match-race", primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "10" }] });
+  const selected = defineRevision({ itemId: first.item.itemId, primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "20" }] });
+  const peerItem = defineScalarInventoryItem({ itemId: first.item.itemId, revisionId: "scalar-retained-peer", axisId: "stock", unit: "piece" });
+  const peerPackage = defineScalarInventoryPackaging({
+    revisionId: "scalar-retained-peer-box", item: peerItem, packageUnit: "box", contains: competingMatch ? "20" : "30",
+  });
+  const inventory = createInventoryOnce({ storage });
+  await inventory.catalog.extend({
+    operationId: "scalar-retained-match-base", occurredAtEpochMs: time0,
+    extension: { itemRevisions: [first.item, selected.item], packagingRevisions: [...first.packaging, ...selected.packaging],
+      activeItemRevisionIds: { [first.item.itemId]: first.item.revisionId } },
+  });
+  /** Selecting an already retained revision must never call the application definition factory. */
+  const factory = vi.fn(defineRevision);
+  const command = {
+    storage, itemId: first.item.itemId, requestedUnit: "box", allowCreate: false, activateRevision: true,
+    seed: { primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "20" }] },
+    operationId: "scalar-retained-match-activate", occurredAtEpochMs: time1, defineRevision: factory,
+  };
+  const publishAfterPeer = holdScalarCatalogPublication({ storage, backing, canonical, operationId: command.operationId });
+  const pending = ensureInventoryScalarCatalogRevision(command);
+  const peerHead = await publishAfterPeer(pending, async () => {
+    await inventory.catalog.extend({
+      operationId: "scalar-retained-match-peer", occurredAtEpochMs: time2,
+      extension: { itemRevisions: [peerItem], packagingRevisions: [peerPackage] },
+    });
+  });
+  if (competingMatch) {
     await expect(pending).rejects.toThrow("matches 2 retained revisions");
     expect(await backing.readOperation(command.operationId)).toBeUndefined();
     expect(backing.readSegmentedStockHead()).toEqual(peerHead);
-    /** Re-selection after the rejected append sees one retained match and remains publication-free. */
-    const selected = await ensureInventoryScalarCatalogRevision(command);
-    expect(selected).toMatchObject({ itemRevisionId: peerItem.revisionId, published: false, replayed: false });
-    expect(selected.catalog.activeItem(first.item.itemId)).toEqual(first.item);
-    expect(selected.catalog.itemRevisionsForItem(first.item.itemId)).toHaveLength(2);
-    expect(selected.catalog.packagingRevisionsForItemRevision(peerItem.revisionId)).toEqual([peerPackage]);
-    expect(() => selected.catalog.itemRevision("scalar-matching-race:piece:box-20")).toThrow();
-    expect(await backing.readOperation(command.operationId)).toBeUndefined();
-    expect(backing.readSegmentedStockHead()).toEqual(peerHead);
+    expect((await inventory.catalog.activeItem(first.item.itemId)).revisionId).toBe(first.item.revisionId);
+  } else {
+    const published = await pending;
+    expect(published).toMatchObject({ itemRevisionId: selected.item.revisionId, published: true, replayed: false });
+    expect(published.catalog.activeItem(first.item.itemId)).toEqual(selected.item);
+    expect(published.catalog.packagingRevisionsForItemRevision(selected.item.revisionId)).toEqual(selected.packaging);
+    expect(backing.readSegmentedStockHead()).toMatchObject({
+      worldRevision: peerHead.worldRevision + 1, recordSequence: peerHead.recordSequence + 1,
+    });
+    expect((await backing.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
   }
+  expect(factory).not.toHaveBeenCalled();
 });
-
 
 it.each([
   { canonical: false, changed: "none" }, { canonical: true, changed: "none" },
@@ -1477,8 +1526,15 @@ it("prepares one admitted scalar package bucket above the argument-count limit",
     expect(result).toMatchObject({ itemRevisionId: "scalar-large-v1", published: true, replayed: false });
     const packages = result.catalog.packagingRevisionsForItemRevision(result.itemRevisionId);
     expect(packages).toHaveLength(packageCount);
-    expect(packages[0]?.revisionId).toBe("large-package-000000");
-    expect(packages[packageCount - 1]?.revisionId).toBe("large-package-199999");
+    /** The authored numeric identities define the order independently of either catalogue reader. */
+    const expectedPackageIds = Array.from({ length: packageCount },
+      /** Ascending padded identities must survive the factory's reversed declaration order. */
+      (_, index) => "large-package-" + String(index).padStart(6, "0"),
+    );
+    expect(packages.map(
+      /** Observe every admitted package identity, including interior order. */
+      (packaging) => packaging.revisionId,
+    )).toEqual(expectedPackageIds);
     expect(result.catalog.packagingRevision("large-package-100000").fixedContents.primary.quantity)
       .toEqual(parseQuantity("1", "piece"));
     /** The public listing reacquires this whole valid family through bounded catalogue pages. */
@@ -1490,10 +1546,7 @@ it("prepares one admitted scalar package bucket above the argument-count limit",
     expect(listed.map(
       /** Observe the complete published listing order without expanding it into call arguments. */
       (packaging) => packaging.revisionId,
-    )).toEqual(packages.map(
-      /** The selected catalogue already exposes the exact canonical revision order. */
-      (packaging) => packaging.revisionId,
-    ));
+    )).toEqual(expectedPackageIds);
     expect(query).toHaveBeenCalled();
     for (const [input] of query.mock.calls) expect(input.limit).toBe(256);
     expect(storage.readSegmentedStockHead()).toMatchObject({ worldRevision: 1, recordSequence: 1 });
