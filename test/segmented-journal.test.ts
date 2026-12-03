@@ -125,6 +125,8 @@ describe("segmented inventory event journal", () => {
     });
     const inventory = createTestInventory(undefined, catalog);
     const journal = createInMemoryInventorySegmentedEventJournal();
+    /** Retain the public receipt order independently of either query's cursor and page-window logic. */
+    const receiptEventIds: string[] = [];
     for (let round = 0; round < 16; round += 1) {
       for (const itemId of ["query-a", "query-b"]) {
         const receipt = await inventory.stock.receiveMany({
@@ -151,6 +153,7 @@ describe("segmented inventory event journal", () => {
           ),
         });
         journal.append(receipt.event);
+        receiptEventIds.push(receipt.event.eventId);
         /** A real issue shares the selected lot but must be rejected by the receipt-kind posting. */
         const issue = await inventory.stock.issue({
           /** Each issue is an independent public operation following its matching receipt. */
@@ -172,12 +175,16 @@ describe("segmented inventory event journal", () => {
         journal.append(issue.event);
       }
     }
-    /** Canonical results are an independent full-state oracle obtained before measured reads. */
+    /** Compare full-state results separately from the authored receipt-order oracle below. */
     const snapshot = await inventory.read.snapshot();
     /** Observe actual retained body acquisitions while preserving the private Map's declared type. */
     const eventReads = vi.spyOn(journal["eventsById"], "get");
     try {
       for (const direction of [InventoryEventQueryDirection.Ascending, InventoryEventQueryDirection.Descending]) {
+        /** Direction changes only the independently retained publication order, never its cursor boundary. */
+        const expectedReceiptIds = direction === InventoryEventQueryDirection.Ascending
+          ? receiptEventIds
+          : [...receiptEventIds].reverse();
         /** Both posting groups are populated, but no event can touch these different item namespaces. */
         const disjoint = {
           /** Select all query-a receipt sequences. */
@@ -216,6 +223,8 @@ describe("segmented inventory event journal", () => {
         eventReads.mockClear();
         const first = journal.queryEvents(matching);
         expect(first).toEqual(snapshot.events(matching));
+        expect(first.events.map(/** Compare exactly the first three authored matching receipts. */ (event) => event.eventId))
+          .toEqual(expectedReceiptIds.slice(0, 3));
         expect(new Set(first.events.flatMap(
           /** Every returned receipt contributes its actual item-qualified stock effects. */
           (event) => event.stockEffects.map(
@@ -233,7 +242,10 @@ describe("segmented inventory event journal", () => {
           /** Continue from the exact captured journal window. */
           cursor,
         };
-        expect(journal.queryEvents(next)).toEqual(snapshot.events(next));
+        const second = journal.queryEvents(next);
+        expect(second).toEqual(snapshot.events(next));
+        expect(second.events.map(/** The fourth authored receipt starts page two in either direction. */ (event) => event.eventId))
+          .toEqual(expectedReceiptIds.slice(3, 6));
         expect(eventReads).toHaveBeenCalledTimes(4);
       }
     } finally {
