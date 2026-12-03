@@ -7218,7 +7218,11 @@ describe("captured reservation authority after a public clock rollback", /** Com
       const command = { operationId: "clock-target-bind", reservationId: "target", occurredAtEpochMs: time1,
         allocations: [{ position: a, quantity: parseQuantity("8", "piece") }] };
       if (shortage) {
+        /** A rejected allocation must retain the complete current target row as well as its publication fence. */
+        const targetBefore = (await backing.readSegmentedReservationState({ reservationId: "target" })).reservation;
+        expect(targetBefore).toBeDefined();
         await expect(reopened.reservations.allocate(command)).rejects.toThrow("cannot all be fulfilled simultaneously");
+        expect((await backing.readSegmentedReservationState({ reservationId: "target" })).reservation).toEqual(targetBefore);
         expect(await backing.readSegmentedStockHead()).toEqual(before);
         expect(await backing.readOperation(command.operationId)).toBeUndefined();
       } else {

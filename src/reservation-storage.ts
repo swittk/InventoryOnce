@@ -125,7 +125,8 @@ export interface InventorySegmentedReservationStorageCapability extends Inventor
   readSegmentedReservationState(input: ReadInventorySegmentedReservationStateInput): InventorySegmentedResult<InventorySegmentedReservationState>;
   /**
    * Read active rows at the requested lifecycle cut through current/history claim indexes.
-   * A position query returns only exact holds or broad selectors matching a selected position.
+   * A Matching position query returns exact holds or broad selectors matching a selected position.
+   * With deficitPool enabled, Matching also includes claims on other lots sharing that direct placement's debt.
    * Without positions the caller explicitly requests every active claim, optionally by revision.
    * ExactAllocations returns only claims holding a supplied exact position, without broad selectors.
    * BroadRepresentatives returns at most two distinct active broad identities for the one revision.

@@ -13,6 +13,8 @@ export interface InventoryReservationIndexKeyGroup {
 
 /** Active alternatives and reusable candidate metadata at one fixed occurrence cut. */
 interface InventoryReservationPreparedKeyGroup extends InventoryReservationIndexKeyGroup {
+  /** Match long shared groups by probing the smaller retained interval key set. */
+  readonly membership: ReadonlySet<string>;
   /** Sum of retained posting sizes bounds the active candidate count without another key walk. */
   readonly retainedCount: number;
   /** Query-local identity of the exact ordered active keys keeps intersection encoding independent of path depth. */
@@ -559,6 +561,8 @@ export class InMemoryInventoryReservationIndex {
           active = {
             /** Omit ended or future subtree postings without rescanning the captured path. */
             keys,
+            /** Retain active membership once for every clause sharing this prepared group. */
+            membership: new Set(keys),
             /** Reuse the exact retained-size bound for this active key group. */
             retainedCount,
             /** Reuse the canonical compact key identity across repeated clauses. */
@@ -620,8 +624,15 @@ export class InMemoryInventoryReservationIndex {
           let failedGroupIdentity: number | undefined;
           for (const group of groups) {
             let matchedGroup = false;
-            for (const otherKey of group.keys) {
-              if (interval.keys.has(otherKey)) { matchedGroup = true; break; }
+            // A shared deep ancestry can be wider than one claim's complete indexed memberships.
+            if (group.keys.length <= interval.keys.size) {
+              for (const otherKey of group.keys) {
+                if (interval.keys.has(otherKey)) { matchedGroup = true; break; }
+              }
+            } else {
+              for (const intervalKey of interval.keys) {
+                if (group.membership.has(intervalKey)) { matchedGroup = true; break; }
+              }
             }
             if (!matchedGroup) { failedGroupIdentity = group.identity; break; }
           }

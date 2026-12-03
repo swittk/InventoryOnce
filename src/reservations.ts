@@ -922,6 +922,8 @@ function partitionedReservationGroupFeasibility(
   /** Exact working totals remain unrestricted until the public report materializes quantities. */
   const requested: ExactQuantityDigits = { minor: 0n, decimals: 0 };
   const fulfillable: ExactQuantityDigits = { minor: 0n, decimals: 0 };
+  /** Every partition belongs to this one original competing group and spends from its existing state budget. */
+  const visitAssignmentState = reservationAssignmentStateVisitor();
   for (const [component, claims] of partitions) {
     const result = reservationGroupFeasibility({
       /** Preserve the exact catalogue used by indexed component discovery. */
@@ -932,6 +934,8 @@ function partitionedReservationGroupFeasibility(
       reservations: claims,
       /** Eligibility and fulfillment share the same occurrence cut. */
       atEpochMs: input.atEpochMs,
+      /** Preserve one original-group counter across otherwise independent component searches. */
+      visitAssignmentState,
       ...(component.claimsByPosition === undefined ? {} : {
         /** Reuse indexed positive eligibility instead of repeating all claim/row comparisons. */
         capturedEligibility: component.claimsByPosition,
@@ -1748,11 +1752,14 @@ interface ReservationGroupFeasibilityInput {
   readonly capturedAllocations?: readonly (readonly InventoryReservationAllocation[])[];
   /** Real positive edges retained by indexed diagnostic component discovery. */
   readonly capturedEligibility?: ReadonlyMap<string, ReadonlySet<InventoryReservation>>;
+  /** Reuse the original competing group's budget when this call evaluates only one partition. */
+  readonly visitAssignmentState?: () => void;
 }
 
 /** Return the exact maximum simultaneous assignment for one competing group. */
 function reservationGroupFeasibility({
   catalog, projection, reservations, atEpochMs, capturedAllocations, capturedEligibility,
+  visitAssignmentState: sharedVisitAssignmentState,
 }: ReservationGroupFeasibilityInput): ReservationGroupFeasibility {
   const first = reservations[0];
   if (first === undefined) {
@@ -1981,10 +1988,14 @@ function reservationGroupFeasibility({
       projection,
       atEpochMs,
       decimals,
+      ...(sharedVisitAssignmentState === undefined ? {} : {
+        /** Only precision-restricted exact rows charge states; ordinary exact sums remain direct. */
+        visitAssignmentState: sharedVisitAssignmentState,
+      }),
     });
   }
 
-  // Exact bindings above do not search assignments; loose-only reports use the existing flow below.
+  // Exact bindings above retain their sparse route; loose-only reports use the existing flow below.
   if (hasWholeStock && reservations.length > MAXIMUM_RESERVATION_FEASIBILITY_RESERVATIONS) {
     throw new InventoryReservationFeasibilityLimitError(
       "Reservation feasibility group has too many claims; narrow or partition the scope."
@@ -2155,7 +2166,7 @@ function reservationGroupFeasibility({
     decimals,
   };
   /** Every independent component spends from this same original assignment budget. */
-  const visitAssignmentState = reservationAssignmentStateVisitor();
+  const visitAssignmentState = sharedVisitAssignmentState ?? reservationAssignmentStateVisitor();
   /** Loose-only graphs keep the ordinary single-flow route without component discovery. */
   const components = indivisibleGroups.length > 0 && requestedByReservation.length > 1
     ? independentReservationStockGraphs(graph) : [graph];
@@ -2593,6 +2604,8 @@ interface ExactReservationGroupFeasibilityInput {
   readonly atEpochMs: number;
   /** Shared exact decimal scale. */
   readonly decimals: number;
+  /** Reuse the original group counter only if a precision-constrained row needs assignment search. */
+  readonly visitAssignmentState?: () => void;
 }
 
 /**
@@ -2607,6 +2620,7 @@ function exactReservationGroupFeasibility({
   projection,
   atEpochMs,
   decimals,
+  visitAssignmentState,
 }: ExactReservationGroupFeasibilityInput): ReservationGroupFeasibility {
   const stockByIdentity = new Map<string, {
     /** Available shared-scale quantity after deficit burden. */
@@ -2684,8 +2698,8 @@ function exactReservationGroupFeasibility({
   }
 
   let fulfillable = 0n;
-  /** Share the usual work limit across the independently constrained rows. */
-  let visitRestrictedAssignment: (() => void) | undefined;
+  /** Share the original group budget across constrained rows, creating a local counter only when needed. */
+  let visitRestrictedAssignment = visitAssignmentState;
   for (const [identity, { capacity, increment, stockSplit }] of stockByIdentity) {
     const counts = restrictedCountsByPosition.get(identity);
     if (counts !== undefined && increment !== undefined && stockSplit !== undefined) {

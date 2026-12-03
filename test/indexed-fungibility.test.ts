@@ -4,7 +4,7 @@ import {
   createInventoryOnce, defineInventoryCatalog, defineScalarInventoryFungibilityPool,
   defineScalarInventoryItem, parseQuantity, planInventoryFungibilityAllocation, stockAmount,
 } from "../src/index.js";
-import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
+import { createInMemoryInventoryDurableStorage, InventoryReservationQuerySelection } from "../src/storage-api.js";
 import { clockAt, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 /** A tiny substitution pool with separate cargo and unrelated warehouse definitions. */
@@ -222,6 +222,20 @@ describe("scoped fungibility dependency capture", () => {
         return result;
       },
     );
+    /** Keep complete matching dependencies distinct from the intentional bounded broad-presence diagnostic. */
+    const claimReads: {
+      /** The default is the complete Matching recipe. */
+      readonly selection: InventoryReservationQuerySelection;
+      /** Preserve exact returned claim identities without changing the underlying immutable rows. */
+      readonly reservationIds: readonly string[];
+    }[] = [];
+    const query = backing.querySegmentedReservations.bind(backing);
+    const claims = vi.spyOn(backing, "querySegmentedReservations").mockImplementation((input) => {
+      const result = query(input);
+      claimReads.push({ selection: input.selection ?? InventoryReservationQuerySelection.Matching,
+        reservationIds: result.operations.map(({ reservationId }) => reservationId) });
+      return result;
+    });
     const world = vi.spyOn(backing, "readWorld").mockRejectedValue(new Error("Scoped fungibility requested the complete world."));
     try {
       expect(await inventory.fungibility.plan(request)).toEqual(expected);
@@ -230,6 +244,13 @@ describe("scoped fungibility dependency capture", () => {
         ([input]) => input.selector.placementNodeIds?.includes("B") === true,
       );
       expect(remote).toBe(debt);
+      expect(claimReads.some(({ selection }) => selection === InventoryReservationQuerySelection.Matching)).toBe(true);
+      expect(claimReads.some(({ selection, reservationIds }) =>
+        selection === InventoryReservationQuerySelection.Matching && reservationIds.includes("other-lot"))).toBe(debt);
+      /** This diagnostic deliberately reports broad presence even when its claim is outside the selected lot. */
+      expect(claimReads.some(({ selection, reservationIds }) =>
+        selection === InventoryReservationQuerySelection.BroadRepresentatives && reservationIds.includes("other-lot"))).toBe(true);
+      console.info("fungibility claim query recipes", JSON.stringify({ debt, claimReads }));
       if (!debt) {
         for (const pool of returnedPools) {
           expect(pool.positions.some((row) => row.position.key.placementNodeId === "B")).toBe(false);
@@ -238,6 +259,7 @@ describe("scoped fungibility dependency capture", () => {
       expect(world).not.toHaveBeenCalled();
     } finally {
       pools.mockRestore();
+      claims.mockRestore();
       world.mockRestore();
     }
   });

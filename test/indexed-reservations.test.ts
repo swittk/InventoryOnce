@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createInventoryOnce, defineInventoryCatalog, defineScalarInventoryItem, InventoryAllocationMethod, InventoryDeficitPolicy, InventoryReservationFeasibilityStatus, InventoryReservationStatus, parseQuantity, stockAmount } from "../src/index.js";
+import { createInventoryOnce, defineInventoryCatalog, defineScalarInventoryItem, defineScalarInventoryPackaging, packageAmount, InventoryAllocationMethod, InventoryDeficitPolicy, InventoryReservationFeasibilityStatus, InventoryReservationStatus, parseQuantity, stockAmount } from "../src/index.js";
 import { createInMemoryInventoryDurableStorage, InventoryDurableOperationState, InventoryReservationQuerySelection,
   inventoryReservationExactEvidencePostings, inventoryReservationExactEvidenceForPool,
   type InventorySegmentedStockPlanningCapability } from "../src/storage-api.js";
@@ -7,6 +7,8 @@ import { InMemoryInventoryReservationIndex } from "../src/reservation-index.js";
 import { inventoryReservationCompetitionBookForPositions, inventoryReservationsAt } from "../src/reservations.js";
 import * as availabilityRules from "../src/availability.js";
 import * as measurementRules from "../src/measurements.js";
+import * as canonicalRules from "../src/canonical.js";
+import { InventoryReservationFeasibilityLimitError } from "../src/reservation-feasibility-limit.js";
 import { planInventoryReservationBindingInPool, resolveAllocationItemAndSelector } from "../src/picking.js";
 import { inventoryStorageSupportsSegmentedReservations, type InventorySegmentedReservationStorageCapability } from "../src/reservation-storage.js";
 import { canonicalForwardingStorage, createTabletCatalog, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
@@ -1970,6 +1972,8 @@ it.each([12, 24])("reuses rejected owner intersections across %i distinct lot cl
   console.info("rejected owner intersection work", JSON.stringify({ size, candidateVisits, ownerMembershipProbes, countingAdvances }));
   expect(ownerMembershipProbes).toBeGreaterThan(0);
   expect(countingAdvances).toBeGreaterThan(0);
+  /** This scalar fixture permits one bounded posting-count sweep, independent of its lot-clause count. */
+  expect(countingAdvances).toBeLessThanOrEqual(size * 14);
   expect(ownerMembershipProbes).toBeLessThanOrEqual(size * 2);
   expect(candidateVisits).toBeLessThanOrEqual(size * 2);
 }, 30_000);
@@ -2023,3 +2027,176 @@ it("bounds sparse flow adjacency work at the admitted loose edge limit", async (
   expect(flowCapacityWrites).toBeGreaterThan(rows * 2);
   expect(arrayNeighborMembershipCells).toBeLessThanOrEqual(rows * 8);
 }, 30_000);
+
+
+it.each([{ depth: 32, lotCount: 8 }, { depth: 64, lotCount: 16 }])(
+  "bounds ancestry intersection work across $lotCount lots below $depth active ancestors",
+  /** Publish distinct lot claims whose only matching subtree key is the shared outer root. */
+  async ({ depth, lotCount }) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({ catalog: createTabletCatalog(), storage, clock: { nowEpochMs: () => time3 } });
+    /** Every node and edge belongs to the ordinary public placement graph. */
+    const nodes = Array.from({ length: depth }, (_, index) => "lot-ancestry-" + index);
+    for (const [index, nodeId] of nodes.entries()) {
+      await inventory.placement.define({ operationId: "define-" + nodeId, occurredAtEpochMs: time0,
+        nodeId, placementNode: { acceptsPlacement: true } });
+      if (index > 0) await inventory.placement.move({ operationId: "move-" + nodeId, occurredAtEpochMs: time0,
+        nodeId, into: nodes[index - 1]! });
+    }
+    const root = nodes[0]!;
+    const bin = nodes[depth - 1]!;
+    const lots = Array.from({ length: lotCount }, (_, index) => "ancestry-selected-" + String(index).padStart(2, "0"));
+    await inventory.stock.receiveMany({ operationId: "ancestry-lot-stock", occurredAtEpochMs: time0, lines: [
+      ...lots.map((lotId) => ({ to: loosePosition(bin, { lotId }), amount: stockAmount("1", "piece") })),
+      { to: loosePosition(bin, { lotId: "ancestry-peer" }), amount: stockAmount(String(depth), "piece") },
+    ] });
+    /** These genuine peer claims keep every earlier ancestry alternative active without matching a selected lot. */
+    const peerIds: string[] = [];
+    for (const [index, nodeId] of nodes.entries()) {
+      const reservationId = "ancestry-peer-" + String(index).padStart(2, "0");
+      peerIds.push(reservationId);
+      await inventory.reservations.reserve({ operationId: "reserve-" + reservationId, reservationId,
+        itemRevisionId: "item-a-v2", selector: { itemId: "item-a", lotIds: ["ancestry-peer"], withinPlacementNodeIds: [nodeId] },
+        requested: parseQuantity("1", "piece"), createdAtEpochMs: time1 });
+    }
+    const selectedIds: string[] = [];
+    for (const lotId of lots) {
+      const reservationId = "claim-" + lotId;
+      selectedIds.push(reservationId);
+      await inventory.reservations.reserve({ operationId: "reserve-" + reservationId, reservationId,
+        itemRevisionId: "item-a-v2", selector: { itemId: "item-a", lotIds: [lotId], withinPlacementNodeIds: [root] },
+        requested: parseQuantity("1", "piece"), createdAtEpochMs: time1 });
+    }
+    const pool = storage.readSegmentedStockPool({
+      selector: { itemId: "item-a", placementNodeIds: [bin] }, itemRevisionId: "item-a-v2",
+      reservationAtEpochMs: time1, physicalOnly: true,
+    });
+    const selected = pool.positions.filter((row) => row.position.key.lotId !== "ancestry-peer")
+      .map((row) => ({ position: row.position.key, ancestry: row.ancestry }));
+    const peer = pool.positions.find((row) => row.position.key.lotId === "ancestry-peer");
+    if (peer === undefined) throw new Error("Expected the public peer lot.");
+    expect(selected).toHaveLength(lotCount);
+    expect(selected[0]?.ancestry).toHaveLength(depth);
+    expect(selected[0]?.ancestry[depth - 1]).toBe(root);
+    const before = storage.readSegmentedStockHead();
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Ancestry intersection requested the complete world."));
+    /** Count real subtree-key membership checks while preserving every intrinsic Set result. */
+    let ancestryMembershipChecks = 0;
+    const has = Set.prototype.has;
+    const membership = vi.spyOn(Set.prototype, "has").mockImplementation(function <Value>(this: Set<Value>, key: Value): boolean {
+      if (typeof key === "string" && key.startsWith('["broad","item-a-v2","within",')) ancestryMembershipChecks += 1;
+      return has.call(this, key);
+    });
+    let operations: ReturnType<typeof storage.querySegmentedReservations>["operations"];
+    try {
+      operations = storage.querySegmentedReservations({ positions: selected, atEpochMs: time1 }).operations;
+    } finally {
+      membership.mockRestore();
+    }
+    try {
+      expect(operations.map(({ reservationId }) => reservationId)).toEqual(selectedIds);
+      expect(storage.querySegmentedReservations({ positions: [{ position: peer.position.key, ancestry: peer.ancestry }], atEpochMs: time1 })
+        .operations.map(({ reservationId }) => reservationId)).toEqual(peerIds);
+      expect(storage.readSegmentedStockHead()).toEqual(before);
+      expect(world).not.toHaveBeenCalled();
+      console.info(JSON.stringify({ depth, lotCount, ancestryMembershipChecks }));
+      expect(ancestryMembershipChecks).toBeGreaterThan(0);
+      expect(ancestryMembershipChecks).toBeLessThanOrEqual(lotCount * 2);
+    } finally {
+      world.mockRestore();
+    }
+  },
+);
+
+
+it.each([
+  { groupCount: 1, componentCount: 64, exceedsGroupBudget: true },
+  { groupCount: 3, componentCount: 18, exceedsGroupBudget: false },
+])("keeps independent assignment budgets for $groupCount groups with $componentCount partitions each",
+  /** Real receipts and claims admit each small connected component before its loose backing is issued. */
+  async ({ groupCount, componentCount, exceedsGroupBudget }) => {
+    const weights = [486965, 899129, 412179, 901103, 633847, 850937, 391793, 728743, 964213, 523109, 610057, 312839, 795727, 436891];
+    const total = weights.reduce((sum, weight) => sum + weight, 0);
+    const items = Array.from({ length: groupCount }, (_, group) => defineScalarInventoryItem({
+      itemId: "budget-packs-" + group, revisionId: "budget-packs-" + group + "-v1", axisId: "pieces", unit: "piece",
+    }));
+    const packsByGroup = items.map((item, group) => weights.map((weight, index) => defineScalarInventoryPackaging({
+      revisionId: "budget-pack-" + group + "-" + index, item, packageUnit: "box", contains: String(weight),
+    })));
+    const catalog = defineInventoryCatalog({ itemRevisions: items,
+      activeItemRevisionIds: Object.fromEntries(items.map((item) => [item.itemId, item.revisionId])),
+      packagingRevisions: packsByGroup.flat() });
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({ catalog, storage, clock: { nowEpochMs: () => time3 } });
+    for (const [group, item] of items.entries()) for (let component = 0; component < componentCount; component += 1) {
+      const placementNodeId = "budget-store-" + group + "-" + component;
+      await inventory.stock.receiveMany({ operationId: "budget-stock-" + group + "-" + component, occurredAtEpochMs: time0, lines: [
+        { to: { itemId: item.itemId, placementNodeId }, amount: stockAmount(String(total), "piece") },
+        ...packsByGroup[group]!.map((pack) => ({ to: { itemId: item.itemId, placementNodeId }, amount: packageAmount(1, pack.revisionId) })),
+      ] });
+      for (let claim = 0; claim < 2; claim += 1) {
+        const reservationId = "budget-claim-" + group + "-" + String(component).padStart(2, "0") + "-" + claim;
+        await inventory.reservations.reserve({ operationId: "reserve-" + reservationId, reservationId,
+          itemRevisionId: item.revisionId, selector: { itemId: item.itemId, placementNodeIds: [placementNodeId] },
+          requested: parseQuantity(String(total / 2), "piece"), createdAtEpochMs: group === 0 && component === 0 ? time1 : time2 });
+      }
+      await inventory.stock.issue({ operationId: "budget-loose-loss-" + group + "-" + component, occurredAtEpochMs: time2,
+        from: { itemId: item.itemId, placementNodeId }, amount: stockAmount(String(total), "piece") });
+    }
+    const before = storage.readSegmentedStockHead();
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Partitioned budget report requested the complete world."));
+    /** Each retained assignment-state fingerprint follows a genuine charged search visit. */
+    let stateFingerprints = 0;
+    const fingerprint = canonicalRules.inventoryIntentFingerprint;
+    const states = vi.spyOn(canonicalRules, "inventoryIntentFingerprint").mockImplementation((value) => {
+      if (Array.isArray(value) && typeof value[0] === "number" && Array.isArray(value[1])) stateFingerprints += 1;
+      return fingerprint(value);
+    });
+    try {
+      /** Only the first pair is active at this cut; its exact shortage is independent of the other groups. */
+      const single = await inventory.read.reservationFeasibility(time1);
+      expect(single).toEqual({ atEpochMs: time1, status: InventoryReservationFeasibilityStatus.Shortage, groups: [{
+        itemId: items[0]!.itemId, axisId: "pieces", reservationIds: ["budget-claim-0-00-0", "budget-claim-0-00-1"],
+        requested: parseQuantity(String(total), "piece"), fulfillable: parseQuantity("8634693", "piece"),
+        shortage: parseQuantity("312839", "piece"),
+      }] });
+      const singleStateFingerprints = stateFingerprints;
+      expect(singleStateFingerprints).toBeGreaterThan(0);
+      stateFingerprints = 0;
+      let bounded = false;
+      let complete: Awaited<ReturnType<typeof inventory.read.reservationFeasibility>> | undefined;
+      try {
+        complete = await inventory.read.reservationFeasibility(time2);
+      } catch (error) {
+        if (!(error instanceof InventoryReservationFeasibilityLimitError)) throw error;
+        expect(error.message).toBe("Reservation indivisible assignment exceeded its safe search bound; narrow the selectors.");
+        bounded = true;
+      }
+      console.info("partitioned assignment budget", JSON.stringify({ groupCount, componentCount, singleStateFingerprints, stateFingerprints, bounded }));
+      expect(storage.readSegmentedStockHead()).toEqual(before);
+      expect(world).not.toHaveBeenCalled();
+      expect(stateFingerprints).toBeGreaterThan(0);
+      expect(bounded).toBe(exceedsGroupBudget);
+      if (exceedsGroupBudget) {
+        expect(complete).toBeUndefined();
+        expect(stateFingerprints).toBeLessThanOrEqual(100_000);
+      } else {
+        /** Combined work may exceed one budget when every distinct competing group stays within its own limit. */
+        expect(stateFingerprints).toBeGreaterThan(100_000);
+        expect(complete).toEqual({ atEpochMs: time2, status: InventoryReservationFeasibilityStatus.Shortage,
+          groups: items.map((item, group) => ({
+            itemId: item.itemId, axisId: "pieces",
+            reservationIds: Array.from({ length: componentCount }, (_, component) => [0, 1].map(
+              (claim) => "budget-claim-" + group + "-" + String(component).padStart(2, "0") + "-" + claim,
+            )).flat(),
+            requested: parseQuantity(String(total * componentCount), "piece"),
+            fulfillable: parseQuantity(String(8634693 * componentCount), "piece"),
+            shortage: parseQuantity(String(312839 * componentCount), "piece"),
+          })),
+        });
+      }
+    } finally {
+      states.mockRestore();
+      world.mockRestore();
+    }
+  }, 30_000);
