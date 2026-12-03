@@ -193,23 +193,9 @@ export async function readInventoryScopedPositionSelection<Result>(
   throw new Error("Inventory summary read could not capture one published revision after 3 attempts.");
 }
 
-/** Retain already ordered rows directly and allocate cached sort keys only after finding an inversion. */
+/** Normalize each row identity once and sort only when the adapter's rows need canonical ordering. */
 function orderedSummaryPositions(rows: readonly InventoryStockPosition[]): readonly InventoryStockPosition[] {
-  /** Canonical adapters can retain their immutable rows without per-row wrappers or an intermediate array. */
-  let ordered = true;
-  /** The adjacent comparison needs only the preceding physical row's canonical identity. */
-  let previous: string | undefined;
-  for (const position of rows) {
-    /** Normalize the current row without retaining a wrapper on the already ordered path. */
-    const identity = inventoryStockPositionIdentity(position.key);
-    if (previous !== undefined && compareInventoryIdentityText(previous, identity) > 0) {
-      ordered = false;
-      break;
-    }
-    previous = identity;
-  }
-  if (ordered) return rows;
-  /** Unordered adapters pay for one cached identity per physical row before sorting. */
+  /** One cached canonical identity accompanies each actual selected physical row. */
   const identified = rows.map(
     /** Keep exact row references while computing the shared identity once per selected row. */
     (position) => ({
@@ -219,6 +205,15 @@ function orderedSummaryPositions(rows: readonly InventoryStockPosition[]): reado
       position,
     }),
   );
+  /** Canonical adapters can retain their existing immutable row order. */
+  let ordered = true;
+  /** Compare adjacent identities without indexing assumptions or repeated normalization. */
+  let previous: string | undefined;
+  for (const { identity } of identified) {
+    if (previous !== undefined && compareInventoryIdentityText(previous, identity) > 0) ordered = false;
+    previous = identity;
+  }
+  if (ordered) return rows;
   identified.sort(
     /** Compare cached canonical identities while retaining the existing ordering owner. */
     (left, right) => compareInventoryIdentityText(left.identity, right.identity),
