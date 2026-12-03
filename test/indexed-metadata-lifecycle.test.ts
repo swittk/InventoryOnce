@@ -135,16 +135,37 @@ describe("indexed metadata lifecycle", () => {
     expect((await native.readOperation(omission.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
   });
 
-  it.each(["lot", "placement"] as const)("corrects published %s metadata through a storage-only facade", async (kind) => {
+  it.each([
+    ["lot", false], ["lot", true], ["placement", false], ["placement", true],
+  ] as const)("corrects published %s metadata through a storage-only facade (incidental identities=%s)", async (kind, incidental) => {
     const storage = createInMemoryInventoryDurableStorage();
     const clock = clockAt();
     await publishInventoryCatalogIfChanged({ storage, catalog: createTabletCatalog(), clock, operationId: "correction-catalog", occurredAtEpochMs: time0 });
     const inventory = createInventoryOnce({ storage, clock });
     if (kind === "lot") {
-      await inventory.lots.define({
+      /** Both item identities exist so a misplaced assertion is observable without a catalogue rejection. */
+      const otherItem = defineScalarInventoryItem({ itemId: "item-b", revisionId: "item-b-v1", axisId: "pieces", unit: "piece" });
+      await inventory.catalog.extend({
+        /** Retain the unrelated item's normal public catalogue declaration. */
+        operationId: "correction-other-item",
+        /** Both items exist before the original lot assertion. */
+        occurredAtEpochMs: time0,
+        /** The incidental application identity names a valid separate item. */
+        extension: { itemRevisions: [otherItem], activeItemRevisionIds: { "item-b": otherItem.revisionId } },
+      });
+      const root = await inventory.lots.define({
         operationId: "original-lot", occurredAtEpochMs: time1, itemId: "item-a", lotId: "LOT",
         lot: { expiresAtEpochMs: time3, metadata: { supplier: "original" } },
       });
+      /** The ordinary metadata control changes only the authored expiry and supplier facts. */
+      const correctedLot = {
+        /** Correct the original expiry without changing the selected lot. */
+        expiresAtEpochMs: time3 + 1,
+        /** Corrected supplier evidence. */
+        metadata: { supplier: "corrected" },
+      };
+      /** This unchanged structural variable carries incidental identities outside the metadata contract. */
+      const applicationLot = { ...correctedLot, itemId: "item-b", lotId: "APPLICATION-LOT" };
       /** Correct the retained lot assertion without supplying a separate catalogue snapshot. */
       const command = {
         /** Stable identity for this correction and all exact retries. */
@@ -156,28 +177,42 @@ describe("indexed metadata lifecycle", () => {
         /** Exact lot whose original assertion is replaced. */
         lotId: "LOT",
         /** Required operator explanation for the metadata correction. */
-        reason: "Correct the supplier.",
-        /** Retain expiry while changing the erroneous application fact. */
-        lot: {
-          /** The original physical expiry remains unchanged. */
-          expiresAtEpochMs: time3,
-          /** Corrected supplier evidence. */
-          metadata: { supplier: "corrected" },
-        },
+        reason: "Correct the supplier and expiry.",
+        /** Both ordinary and structural metadata variables describe the same supported correction. */
+        lot: incidental ? applicationLot : correctedLot,
       };
       const result = await inventory.lots.correct(command);
       expect(result.event.kind).toBe(InventoryEventKind.Correction);
-      expect(await inventory.read.lot("item-a", "LOT")).toMatchObject({ definition: { ...command.lot, itemId: "item-a", lotId: "LOT" } });
+      expect(result.event.correction?.correctsEventId).toBe(root.event.eventId);
+      const expectedDefinition = { ...correctedLot, itemId: "item-a", lotId: "LOT" };
+      expect(result.event.correctionReplacement?.lotDefinitions).toEqual([expectedDefinition]);
+      expect(await inventory.read.lot("item-a", "LOT")).toEqual({
+        rootEventId: root.event.eventId, assertedByEventId: result.event.eventId, definition: expectedDefinition,
+      });
+      expect(await inventory.read.lot("item-b", "APPLICATION-LOT")).toBeUndefined();
+      expect((await storage.readOperation(command.operationId))?.receipt).toEqual(result.receipt);
       const head = storage.readSegmentedStockHead();
       const fresh = createInventoryOnce({ storage, clock });
       expect(await fresh.lots.correct(command)).toEqual({ ...result, replayed: true });
+      expect(await fresh.lots.correct({ ...command, lot: correctedLot })).toEqual({ ...result, replayed: true });
       await expect(fresh.lots.correct({ ...command, reason: "A different correction." })).rejects.toThrow("changed intent");
       expect(storage.readSegmentedStockHead()).toEqual(head);
     } else {
-      await inventory.placement.define({
+      const root = await inventory.placement.define({
         operationId: "original-node", occurredAtEpochMs: time1, nodeId: "ROOM",
         placementNode: { category: "room", acceptsPlacement: true, metadata: { label: "original" } },
       });
+      /** The ordinary control preserves placement policy and corrects its application label. */
+      const correctedNode = {
+        /** The node remains a room. */
+        category: "room",
+        /** The room continues accepting physical placement. */
+        acceptsPlacement: true,
+        /** Corrected application label. */
+        metadata: { label: "corrected" },
+      };
+      /** An ordinary immutable application variable may carry its own unrelated identifier. */
+      const applicationNode = { ...correctedNode, nodeId: "APPLICATION-NODE" };
       /** Correct the original placement definition using the same accepted-world owner. */
       const command = {
         /** Stable identity for this correction and all exact retries. */
@@ -188,22 +223,23 @@ describe("indexed metadata lifecycle", () => {
         nodeId: "ROOM",
         /** Required operator explanation for the metadata correction. */
         reason: "Correct the room label.",
-        /** Preserve placement semantics while correcting the label. */
-        placementNode: {
-          /** The node remains a room. */
-          category: "room",
-          /** The room continues accepting physical placement. */
-          acceptsPlacement: true,
-          /** Corrected application label. */
-          metadata: { label: "corrected" },
-        },
+        /** Incidental application identity cannot select a different correction target. */
+        placementNode: incidental ? applicationNode : correctedNode,
       };
       const result = await inventory.placement.correct(command);
       expect(result.event.kind).toBe(InventoryEventKind.Correction);
-      expect(await inventory.read.placementNode("ROOM")).toMatchObject({ definition: { ...command.placementNode, nodeId: "ROOM" } });
+      expect(result.event.correction?.correctsEventId).toBe(root.event.eventId);
+      const expectedDefinition = { ...correctedNode, nodeId: "ROOM" };
+      expect(result.event.correctionReplacement?.placementNodeDefinitions).toEqual([expectedDefinition]);
+      expect(await inventory.read.placementNode("ROOM")).toEqual({
+        rootEventId: root.event.eventId, assertedByEventId: result.event.eventId, definition: expectedDefinition,
+      });
+      expect(await inventory.read.placementNode("APPLICATION-NODE")).toBeUndefined();
+      expect((await storage.readOperation(command.operationId))?.receipt).toEqual(result.receipt);
       const head = storage.readSegmentedStockHead();
       const fresh = createInventoryOnce({ storage, clock });
       expect(await fresh.placement.correct(command)).toEqual({ ...result, replayed: true });
+      expect(await fresh.placement.correct({ ...command, placementNode: correctedNode })).toEqual({ ...result, replayed: true });
       await expect(fresh.placement.correct({ ...command, reason: "A different correction." })).rejects.toThrow("changed intent");
       expect(storage.readSegmentedStockHead()).toEqual(head);
     }

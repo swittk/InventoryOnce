@@ -8182,8 +8182,9 @@ class InventoryOncePlacementImplementation
       input.placementNode === undefined
         ? undefined
         : {
-            nodeId: input.nodeId,
             ...input.placementNode,
+            /** The explicit command target owns identity even when structural metadata carries incidental fields. */
+            nodeId: input.nodeId,
           };
     const intentFingerprint = inventoryIntentFingerprint([
       "placement-node-correction",
@@ -9084,9 +9085,11 @@ class InventoryOnceLotsImplementation implements InventoryOnceLotsApi {
       input.lot === undefined
         ? undefined
         : {
-            itemId: input.itemId,
-            lotId: input.lotId,
             ...input.lot,
+            /** The explicit item owns the retained lot's namespace. */
+            itemId: input.itemId,
+            /** The explicit lot selects the assertion corrected within that namespace. */
+            lotId: input.lotId,
           };
     const intentFingerprint = inventoryIntentFingerprint([
       "lot-correction",

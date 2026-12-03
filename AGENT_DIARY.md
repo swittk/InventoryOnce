@@ -4015,3 +4015,9 @@ Both strict TypeScript configurations passed. The complete 15-file run passed 94
 
 - Full qualification exposed an outdated surface digest in the generated Markdown report after the assurance JSON had been refreshed.
 - Preserved the incomplete attempt and committed the generated report correction before restarting qualification on a clean frozen commit. Runtime source and tests are unchanged by this correction.
+
+### 2026-12-04 — Direct metadata correction identity
+
+- Direct placement-node and lot corrections now apply the explicit node/item/lot identity after the existing metadata spread, matching the definition constructors. Ordinary unchanged structural metadata variables cannot redirect a historical replacement to an incidental application identity. Intent fingerprints, original-root lookup and canonical append-only correction remain unchanged.
+- Expanded the existing storage-only direct correction fixture with an ordinary metadata control and a structural metadata variable for each producer. The controls passed before the fix; both structural cases previously committed the wrong replacement identity. Corrected cases now preserve the selected definition and root, exclude the incidental target, retain the durable receipt and replay exactly with either equivalent input shape. Existing physical-stock and changed-intent controls remain covered.
+- Both strict TypeScript configurations and all 130 cases in the complete metadata-lifecycle, container, lot, catalogue-publication and documentation suites pass.
