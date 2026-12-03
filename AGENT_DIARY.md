@@ -3717,3 +3717,9 @@ Actor: chatgpt-inventory-indexed-clinical-20261203b. On exact public30dc, I10/I1
 I03 reproduced unnecessary whereabouts discovery during kind-only event matching. Matching now skips all resource work without resource filters and asks the existing key owner only for selected dimensions, retaining provenance-only cohort and historical-impact matches. Complete journal indexing remains unchanged. The public-producer observation includes a positive control of both discovery collectors and irrelevant position/serial/lot identities.
 
 Authentic failures and corrections are retained under takeover-20261203/review22-root, including an initial signed-delta property compile error. Final source/test strict compilation passed; all85 cases in containers, event-query, indexed-whereabouts, indexed-embodiment, indexed-placement-contents and documentation passed on352 stable inputs. No full qualification, artifact, app, provider request or merge credit is claimed here.
+
+## 2026-12-03 — Retain exact count scope through world reopening
+
+Absolute counts now publish their exact selected bucket as kernel-owned count state. Start intent, reconciliation math, completion identity and lifecycle integrity retain that same scope. Reopening a fully published world no longer depends on recovering an eventless start receipt, and ordinary selector counts continue treating application metadata as opaque.
+
+The public regression preserves a genuine transfer-bound observation, then records an ordinary unit with an earlier occurrence time. Both reopened native and canonical routes previously debited that unrelated unit; retained-adapter controls passed. All four variants now preserve both buckets. The ordinary metadata control also covers world reopening. Strict source and test compilation and all 340 cases across the three complete count suites plus documentation passed on stable inputs.

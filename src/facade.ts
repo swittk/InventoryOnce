@@ -10542,13 +10542,13 @@ class InventoryOnceCountsImplementation implements InventoryOnceCountsApi {
         );
         const count = inventorySparseRecordValue(book.counts, input.countId);
         if (count === undefined) throw new Error("Unknown inventory count.");
-        const exactPosition = await readRetainedAbsoluteCountPosition(internals.storage, count);
+        /** Published count state owns exact scope even when an eventless start receipt is no longer retained. */
+        const exactPosition = count.absolutePosition;
         const relevantEvents = await events(count.selector, exactPosition);
         const catalog = await catalogForEvents(relevantEvents);
         const plan = createInventoryCountReconciliationPlan({
           catalog,
           events: relevantEvents,
-          ...(exactPosition === undefined ? {} : { exactPosition }),
           deficitPolicy: internals.deficitPolicy,
           book,
           operationId: input.operationId,
@@ -10731,6 +10731,8 @@ async function commitAbsoluteCountStart({
         operationId: startOperationId,
         itemRevisionId: item.revisionId,
         selector: exactSelector,
+        /** Preserve exact physical scope independently of application metadata and durable receipt retention. */
+        absolutePosition: observedPosition,
         startedAtEpochMs: input.occurredAtEpochMs,
         ...(input.actorId === undefined ? {} : { actorId: input.actorId }),
         ...(input.sourceReference === undefined
@@ -10769,7 +10771,6 @@ async function commitAbsoluteCountStart({
       const reconciliation = createInventoryCountReconciliationPlan({
         catalog,
         events: relevantEvents,
-        exactPosition: observedPosition,
         deficitPolicy: internals.deficitPolicy,
         book: observed.book,
         operationId: reconcileOperationId,
@@ -10976,21 +10977,6 @@ function absoluteCountPositionMetadataValue(
         ),
     position.transferId ?? null,
   ];
-}
-
-/** Interpret reserved position evidence only when the immutable durable start owns that absolute intent. */
-async function readRetainedAbsoluteCountPosition(
-  storage: InventoryDurableStorage,
-  count: InventoryCount
-): Promise<InventoryStockPositionKey | undefined> {
-  const evidence = count.metadata?.[inventoryAbsoluteCountMetadataKey];
-  if (evidence === undefined || evidence === null || typeof evidence !== "object" ||
-      isAbsoluteCountMetadataArray(evidence) || typeof evidence.intentFingerprint !== "string") return undefined;
-  const start = await storage.readOperation(count.operationId);
-  if (start?.intentFingerprint !== inventoryIntentFingerprint([
-    "absolute-count-start-v2", count.countId, evidence.intentFingerprint,
-  ])) return undefined;
-  return readAbsoluteCountPosition(count, evidence.intentFingerprint);
 }
 
 /** Recover the exact bucket frozen into the durable absolute-count start metadata. */

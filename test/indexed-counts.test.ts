@@ -170,7 +170,66 @@ describe("indexed physical count lifecycle", () => {
     }
   });
 
-  it("keeps ordinary count application metadata opaque during reconciliation", async () => {
+  it.each([false, true].flatMap(
+    /** Keep canonical and indexed reopening on the same supported physical history. */
+    (canonical) => [false, true].map(
+      /** Compare the retained adapter with a fresh adapter over its published world. */
+      (reopen) => ({ canonical, reopen })
+    )
+  ))("preserves an absolute bucket after reopening its published count world (canonical=$canonical, reopen=$reopen)", async ({ canonical, reopen }) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage);
+    await inventory.stock.receive({ operationId: "reopened-count-stock", occurredAtEpochMs: time0,
+      to: loosePosition("A"), amount: stockAmount("1", "piece") });
+    await inventory.transfers.prepare({ operationId: "reopened-count-prepare", transferId: "REOPENED-COUNT",
+      occurredAtEpochMs: time1, transitPlacementNodeId: "B", destinationPlacementNodeId: "C",
+      lines: [{ lineId: "stock", from: loosePosition("A"), amount: stockAmount("1", "piece") }] });
+    await inventory.transfers.dispatch({ operationId: "reopened-count-dispatch", transferId: "REOPENED-COUNT", occurredAtEpochMs: time2 });
+    /** The observation covers the sole current B bucket, which still belongs to the real transfer. */
+    const command = { operationId: "reopened-absolute-count", countId: "reopened-absolute-count",
+      selector: { itemId: "item-a", placementNodeIds: ["B"] }, observedMeasurements: observed("1"), occurredAtEpochMs: time2 + 1 };
+    /** Preserve the actual public reconcile request when the caller stops after durable observation. */
+    let reconcileInput: Parameters<typeof inventory.counts.reconcile>[0] | undefined;
+    const interruption = vi.spyOn(inventory.counts, "reconcile").mockImplementationOnce(async () => {
+      throw new Error("Stopped after the absolute observation.");
+    });
+    try {
+      await expect(inventory.counts.replaceAbsolute(command)).rejects.toThrow("Stopped after the absolute observation.");
+      reconcileInput = interruption.mock.calls[0]?.[0];
+    } finally {
+      interruption.mockRestore();
+    }
+    if (reconcileInput === undefined) throw new Error("Expected the actual absolute reconciliation request.");
+    expect((await inventory.read.count(command.countId))?.status).toBe(InventoryCountStatus.Observed);
+    // This later recorded receipt belongs to the observation-time cut, but its ordinary bucket was never counted.
+    await inventory.stock.receive({ operationId: "reopened-count-backdated-stock", occurredAtEpochMs: time1 + 1,
+      to: loosePosition("B"), amount: stockAmount("1", "piece") });
+    const beforeRows = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["B"] });
+    expect(beforeRows).toHaveLength(2);
+    /** Reopen only the adapter's legitimate fully published world, without fabricating any count or event. */
+    const resumedStorage = reopen
+      ? createInMemoryInventoryDurableStorage({ initialWorld: await storage.readWorld() })
+      : storage;
+    const resumed = createTestInventory(canonical ? canonicalForwardingStorage(resumedStorage) : resumedStorage);
+    expect(await resumed.read.count(command.countId)).toEqual(await inventory.read.count(command.countId));
+    const world = canonical ? undefined : vi.spyOn(resumedStorage, "readWorld").mockRejectedValue(new Error("Reopened exact count requested a whole world."));
+    const broad = vi.spyOn(resumedStorage, "queryInventoryEvents");
+    try {
+      const result = await resumed.counts.reconcile(reconcileInput);
+      const afterRows = await resumed.read.positions({ itemId: "item-a", placementNodeIds: ["B"] });
+      expect(result.count.status).toBe(InventoryCountStatus.Completed);
+      expect({ event: result.event, rows: afterRows }).toEqual({ event: undefined, rows: beforeRows });
+      if (!canonical) {
+        expect(world).not.toHaveBeenCalled();
+        expect(broad).not.toHaveBeenCalled();
+      }
+    } finally {
+      world?.mockRestore();
+      broad.mockRestore();
+    }
+  });
+
+  it.each([false, true])("keeps ordinary count application metadata opaque during reconciliation (reopen=%s)", async (reopen) => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
     await inventory.stock.receive({ operationId: "ordinary-receive", occurredAtEpochMs: time0, to: loosePosition("store"), amount: stockAmount("10", "piece") });
@@ -192,16 +251,25 @@ describe("indexed physical count lifecycle", () => {
       operationId: "ordinary-observe", countId: "ordinary-count", observedAtEpochMs: time1,
       observations: [{ position: { ...loosePosition("store"), itemRevisionId: "item-a-v2" }, measurements: observed("9") }],
     });
-    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Ordinary count requested the complete world."));
-    const result = await inventory.counts.reconcile({ operationId: "ordinary-reconcile", countId: "ordinary-count", completedAtEpochMs: time2 });
-    expect(result.count.status).toBe(InventoryCountStatus.Completed);
-    expect(result.count.metadata).toEqual(metadata);
-    expect(result.event?.stockEffects).toHaveLength(1);
-    expect(result.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("-1", "piece"));
-    expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["store"] }))[0]?.measurements).toEqual(observed("9"));
-    expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["other-store"] }))[0]?.measurements).toEqual(observed("4"));
-    expect(result.event?.stockEffects[0]?.position.placementNodeId).toBe("store");
-    expect(world).not.toHaveBeenCalled();
+    /** Ordinary selector scope also survives reopening; copied application metadata never grants absolute ownership. */
+    const resumedStorage = reopen
+      ? createInMemoryInventoryDurableStorage({ initialWorld: await storage.readWorld() })
+      : storage;
+    const resumed = createTestInventory(resumedStorage);
+    const world = vi.spyOn(resumedStorage, "readWorld").mockRejectedValue(new Error("Ordinary count requested the complete world."));
+    try {
+      const result = await resumed.counts.reconcile({ operationId: "ordinary-reconcile", countId: "ordinary-count", completedAtEpochMs: time2 });
+      expect(result.count.status).toBe(InventoryCountStatus.Completed);
+      expect(result.count.metadata).toEqual(metadata);
+      expect(result.event?.stockEffects).toHaveLength(1);
+      expect(result.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("-1", "piece"));
+      expect((await resumed.read.positions({ itemId: "item-a", placementNodeIds: ["store"] }))[0]?.measurements).toEqual(observed("9"));
+      expect((await resumed.read.positions({ itemId: "item-a", placementNodeIds: ["other-store"] }))[0]?.measurements).toEqual(observed("4"));
+      expect(result.event?.stockEffects[0]?.position.placementNodeId).toBe("store");
+      expect(world).not.toHaveBeenCalled();
+    } finally {
+      world.mockRestore();
+    }
   });
 
   it("uses published definitions for canonical count start and absolute surplus", async () => {
