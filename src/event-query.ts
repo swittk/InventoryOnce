@@ -443,7 +443,27 @@ export function inventoryEventMatchesQuery(
           assertion.occurredAtEpochMs <= query.occurredThroughEpochMs)
     )
   ) return false;
-  const keys = new Set(inventoryEventResourceKeys(event));
+  if (query.itemIds === undefined && query.itemRevisionIds === undefined &&
+      query.serialIdentities === undefined && query.lotIdentities === undefined &&
+      query.placementNodeIds === undefined && query.whereaboutsIds === undefined) return true;
+  const keys = new Set<string>();
+  if (query.whereaboutsIds !== undefined) {
+    for (const whereaboutsId of event.historicalImpact?.whereaboutsIds ?? []) {
+      keys.add(inventoryWhereaboutsEventKey(whereaboutsId));
+    }
+    // Retained provenance names cohorts even without a stock delta. Replacement-only
+    // transfers do not establish membership, matching the journal discovery owner.
+    for (const retained of [event, ...(event.historicalRepair?.assertions.map(
+      /** Traverse the same retained ordinary assertions used by cohort discovery. */
+      (assertion) => assertion.event,
+    ) ?? [])]) {
+      for (const transfer of retained.positiveLayerProvenanceTransfers ?? []) {
+        if (transfer.from.whereaboutsId !== undefined) keys.add(inventoryWhereaboutsEventKey(transfer.from.whereaboutsId));
+        if (transfer.to.whereaboutsId !== undefined) keys.add(inventoryWhereaboutsEventKey(transfer.to.whereaboutsId));
+      }
+    }
+  }
+  for (const assertion of assertions) collectOneEventResourceKeys(assertion, keys, query);
   if (!matchesResourceGroup(keys, query.itemIds, inventoryItemEventKey)) return false;
   if (!matchesResourceGroup(keys, query.itemRevisionIds, inventoryRevisionEventKey)) return false;
   if (!matchesResourceGroup(keys, query.serialIdentities, inventorySerialEventKey)) return false;
@@ -541,81 +561,79 @@ function inventoryEventEffectiveAssertions(
   ];
 }
 
-/** Add public resource-index keys for one stock position. */
+/** Add the requested public resource dimensions, or every journal key when no query is supplied. */
 function collectPositionResourceKeys(
   position: InventoryStockPositionKey,
   itemRevisionId: string,
-  keys: Set<string>
+  keys: Set<string>,
+  query?: NormalizedInventoryEventQuery,
 ): void {
-  keys.add(inventoryItemEventKey(position.itemId));
-  keys.add(inventoryRevisionEventKey(itemRevisionId));
-  keys.add("position:" + inventoryStockPositionIdentity(position));
-  if (position.serialId !== undefined) {
+  if (query === undefined || query.itemIds !== undefined) keys.add(inventoryItemEventKey(position.itemId));
+  if (query === undefined || query.itemRevisionIds !== undefined) keys.add(inventoryRevisionEventKey(itemRevisionId));
+  if (query === undefined) keys.add("position:" + inventoryStockPositionIdentity(position));
+  if ((query === undefined || query.serialIdentities !== undefined) && position.serialId !== undefined) {
     keys.add(inventorySerialEventKey(inventorySerialIdentity(position.itemId, position.serialId)));
   }
-  if (position.lotId !== undefined) {
+  if ((query === undefined || query.lotIdentities !== undefined) && position.lotId !== undefined) {
     keys.add(inventoryLotEventKey(inventoryLotIdentity(position.itemId, position.lotId)));
   }
-  if (position.placementNodeId !== undefined) keys.add(inventoryPlacementEventKey(position.placementNodeId));
-  if (position.lastPlacementNodeId !== undefined) keys.add(inventoryPlacementEventKey(position.lastPlacementNodeId));
-  if (position.whereaboutsId !== undefined) keys.add(inventoryWhereaboutsEventKey(position.whereaboutsId));
-  if (position.transferId !== undefined) keys.add("transfer:" + position.transferId);
+  if (query === undefined || query.placementNodeIds !== undefined) {
+    if (position.placementNodeId !== undefined) keys.add(inventoryPlacementEventKey(position.placementNodeId));
+    if (position.lastPlacementNodeId !== undefined) keys.add(inventoryPlacementEventKey(position.lastPlacementNodeId));
+  }
+  if ((query === undefined || query.whereaboutsIds !== undefined) && position.whereaboutsId !== undefined) {
+    keys.add(inventoryWhereaboutsEventKey(position.whereaboutsId));
+  }
+  if (query === undefined && position.transferId !== undefined) keys.add("transfer:" + position.transferId);
 }
 
-/** Collect one ordinary/envelope event's directly named resource identities. */
+/** Collect directly named resources, restricting query work to dimensions used by the matcher. */
 function collectOneEventResourceKeys(
   event: InventoryEventDraft,
-  keys: Set<string>
+  keys: Set<string>,
+  query?: NormalizedInventoryEventQuery,
 ): void {
   for (const effect of event.stockEffects) {
-    collectPositionResourceKeys(effect.position, effect.itemRevisionId, keys);
+    collectPositionResourceKeys(effect.position, effect.itemRevisionId, keys, query);
   }
   for (const override of event.positiveLayerProvenanceOverrides ?? []) {
-    collectPositionResourceKeys(
-      override.position,
-      override.position.itemRevisionId,
-      keys
-    );
+    collectPositionResourceKeys(override.position, override.position.itemRevisionId, keys, query);
   }
-  if (event.transferLifecycle !== undefined) {
+  if (query === undefined && event.transferLifecycle !== undefined) {
     keys.add("transfer:" + event.transferLifecycle.transferId);
   }
-  for (const change of event.placementChanges ?? []) {
-    keys.add(inventoryPlacementEventKey(change.nodeId));
-    if (change.fromParentNodeId !== undefined) keys.add(inventoryPlacementEventKey(change.fromParentNodeId));
-    if (change.toParentNodeId !== undefined) keys.add(inventoryPlacementEventKey(change.toParentNodeId));
-  }
-  for (const definition of event.placementNodeDefinitions ?? []) {
-    keys.add(inventoryPlacementEventKey(definition.nodeId));
-    if (definition.embodiedBy !== undefined) {
-      keys.add(inventoryItemEventKey(definition.embodiedBy.itemId));
-      keys.add(
-        inventorySerialEventKey(
-          inventorySerialIdentity(
-            definition.embodiedBy.itemId,
-            definition.embodiedBy.serialId
-          )
-        )
-      );
+  if (query === undefined || query.placementNodeIds !== undefined) {
+    for (const change of event.placementChanges ?? []) {
+      keys.add(inventoryPlacementEventKey(change.nodeId));
+      if (change.fromParentNodeId !== undefined) keys.add(inventoryPlacementEventKey(change.fromParentNodeId));
+      if (change.toParentNodeId !== undefined) keys.add(inventoryPlacementEventKey(change.toParentNodeId));
     }
   }
-  for (const definition of event.lotDefinitions ?? []) {
-    keys.add(inventoryItemEventKey(definition.itemId));
-    keys.add(inventoryLotEventKey(inventoryLotIdentity(definition.itemId, definition.lotId)));
-  }
-  for (const change of event.traceabilityChanges) {
-    keys.add(
-      "relation:" +
-        inventoryTraceabilityRelationIdentity(change.kind, change.from, change.to)
-    );
-    keys.add("trace-node:" + JSON.stringify([change.from.kind, change.from.id]));
-    keys.add("trace-node:" + JSON.stringify([change.to.kind, change.to.id]));
-    if (change.kind === InventoryTraceabilityRelationKind.Genealogy) {
-      keys.add(inventoryOutgoingGenealogyEventKey(change.from));
+  if (query === undefined || query.placementNodeIds !== undefined || query.itemIds !== undefined || query.serialIdentities !== undefined) {
+    for (const definition of event.placementNodeDefinitions ?? []) {
+      if (query === undefined || query.placementNodeIds !== undefined) keys.add(inventoryPlacementEventKey(definition.nodeId));
+      if (definition.embodiedBy !== undefined) {
+        if (query === undefined || query.itemIds !== undefined) keys.add(inventoryItemEventKey(definition.embodiedBy.itemId));
+        if (query === undefined || query.serialIdentities !== undefined) {
+          keys.add(inventorySerialEventKey(inventorySerialIdentity(definition.embodiedBy.itemId, definition.embodiedBy.serialId)));
+        }
+      }
     }
   }
-  if (event.correction !== undefined) {
-    keys.add("event:" + event.correction.correctsEventId);
+  if (query === undefined || query.itemIds !== undefined || query.lotIdentities !== undefined) {
+    for (const definition of event.lotDefinitions ?? []) {
+      if (query === undefined || query.itemIds !== undefined) keys.add(inventoryItemEventKey(definition.itemId));
+      if (query === undefined || query.lotIdentities !== undefined) keys.add(inventoryLotEventKey(inventoryLotIdentity(definition.itemId, definition.lotId)));
+    }
+  }
+  if (query === undefined) {
+    for (const change of event.traceabilityChanges) {
+      keys.add("relation:" + inventoryTraceabilityRelationIdentity(change.kind, change.from, change.to));
+      keys.add("trace-node:" + JSON.stringify([change.from.kind, change.from.id]));
+      keys.add("trace-node:" + JSON.stringify([change.to.kind, change.to.id]));
+      if (change.kind === InventoryTraceabilityRelationKind.Genealogy) keys.add(inventoryOutgoingGenealogyEventKey(change.from));
+    }
+    if (event.correction !== undefined) keys.add("event:" + event.correction.correctsEventId);
   }
 }
 

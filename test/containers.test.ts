@@ -530,6 +530,65 @@ describe("generic placement topology", () => {
     expect(await inventory.read.world()).toEqual(after);
   });
 
+  it.each([false, true])("removes the parent when a corrected embodied node becomes generic (canonical=%s)", /** The replacement must remove the derived edge while preserving later contents. */ async (canonical) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage, createHeterogeneousPlacementCatalog());
+    await inventory.stock.receive({
+      operationId: "generic-serial", occurredAtEpochMs: time0,
+      to: loosePosition("origin", { serialId: "generic-serial" }), amount: stockAmount("1", "piece"),
+    });
+    await inventory.placement.define({
+      operationId: "generic-node", occurredAtEpochMs: time1, nodeId: "generic-node",
+      placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "generic-serial" } },
+    });
+    expect(await inventory.read.placementAncestry("generic-node")).toEqual(["generic-node", "origin"]);
+    await inventory.stock.receive({
+      operationId: "generic-content", occurredAtEpochMs: time2,
+      to: { itemId: "item-b", placementNodeId: "generic-node" }, amount: stockAmount("1", "piece"),
+    });
+    const corrected = await inventory.placement.correct({
+      operationId: "generic-replace", occurredAtEpochMs: time3, nodeId: "generic-node",
+      placementNode: { acceptsPlacement: true }, reason: "The node was generic.",
+    });
+    expect(corrected.event.placementChanges).toEqual([{ nodeId: "generic-node", fromParentNodeId: "origin" }]);
+    expect(await inventory.read.placementAncestry("generic-node")).toEqual(["generic-node"]);
+    expect(await inventory.read.positions({ itemId: "item-b", withinPlacementNodeIds: ["origin"] })).toEqual([]);
+    const payload = await inventory.read.positions({ itemId: "item-b", placementNodeIds: ["generic-node"] });
+    expect(payload).toHaveLength(1);
+    expect(payload[0]?.measurements.primary.quantity.amountMinor).toBe(1);
+    expect((await inventory.read.placementNode("generic-node"))?.definition.embodiedBy).toBeUndefined();
+  });
+
+  it.each([false, true])("allows a correction to empty and close its stock node (canonical=%s)", /** Negative correction effects may empty a closed node; later positive intake must still fail atomically. */ async (canonical) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage);
+    const original = await inventory.stock.receive({
+      operationId: "close-original", occurredAtEpochMs: time0,
+      to: loosePosition("closed-node"), amount: stockAmount("1", "piece"),
+      placementNode: { acceptsPlacement: true },
+    });
+    const corrected = await inventory.stock.correct({
+      operationId: "close-replace", occurredAtEpochMs: time1,
+      correctsEventId: original.event.eventId, reason: "The node was empty and closed.",
+      /** Use the existing public replacement planner and original occurrence cut. */
+      replaceWith: (plans) => plans.placementNodeMetadata({
+        occurredAtEpochMs: time0, nodeId: "closed-node",
+        placementNode: { acceptsPlacement: false },
+      }),
+    });
+    expect(corrected.event.kind).toBe(InventoryEventKind.Correction);
+    expect(await inventory.read.positions({ itemId: "item-a" })).toEqual([]);
+    expect((await inventory.read.placementNode("closed-node"))?.definition.acceptsPlacement).toBe(false);
+    const beforeRejectedIntake = await storage.readSegmentedStockHead();
+    await expect(inventory.stock.receive({
+      operationId: "close-rejected-intake", occurredAtEpochMs: time2,
+      to: loosePosition("closed-node"), amount: stockAmount("1", "piece"),
+    })).rejects.toThrow("accept");
+    expect(await storage.readSegmentedStockHead()).toEqual(beforeRejectedIntake);
+    expect(await storage.readOperation("close-rejected-intake")).toBeUndefined();
+    expect(await inventory.read.positions({ itemId: "item-a" })).toEqual([]);
+  });
+
   it("corrects an embodied serial transfer using its stock-derived placement parent", async () => {
     const inventory = createTestInventory(undefined, createHeterogeneousPlacementCatalog());
     await inventory.stock.receive({

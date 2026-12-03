@@ -1026,7 +1026,7 @@ function applyInventoryCommittedEventInternal(
   // retired yet, so their selected child debits still use the original admission.
   for (const effect of stockEvent.stockEffects) {
     if (effect.position.placementNodeId !== undefined) {
-      assertInventoryStockPlacementAcceptsStock(placementNodes, effect.position.placementNodeId);
+      assertInventoryStockPlacementAcceptsStock(placementNodes, effect.position.placementNodeId, effect.measurementsDelta);
     }
   }
   const eventPlacementChanges = normalizedEvent.placementChanges ?? [];

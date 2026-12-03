@@ -218,7 +218,7 @@ export async function planInventorySegmentedEmbodiment({
   }
   for (const effect of event.stockEffects) {
     if (effect.position.placementNodeId !== undefined) {
-      assertInventoryStockPlacementAcceptsStock(selectedMetadata, effect.position.placementNodeId);
+      assertInventoryStockPlacementAcceptsStock(selectedMetadata, effect.position.placementNodeId, effect.measurementsDelta);
     }
   }
 

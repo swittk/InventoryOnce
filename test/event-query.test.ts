@@ -2,7 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 import {
   inventoryEventDependencyIndexKeys,
   inventoryEventDependencyKeys,
+  inventoryEventMatchesQuery,
+  inventoryEventResourceKeys,
+  normalizeInventoryEventQuery,
 } from "../src/event-query.js";
+import * as eventWhereaboutsMembership from "../src/whereabouts-membership.js";
+import * as eventPositionIdentity from "../src/model.js";
 import { loadInventoryHistoricalDependencies } from "../src/historical-dependencies.js";
 import { inventoryLotIdentity, inventoryStockPositionIdentity } from "../src/model.js";
 import { projectInventoryEvents } from "../src/projection.js";
@@ -24,6 +29,59 @@ import {
 } from "./test-fixtures.js";
 
 describe("indexed retained event history", () => {
+  it("matches selected event dimensions without constructing journal discovery postings", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    const from = loosePosition("query-work-store", { serialId: "query-work-serial", lotId: "query-work-lot" });
+    await inventory.stock.receive({ operationId: "query-work-receive", occurredAtEpochMs: time0,
+      to: from, amount: stockAmount("1", "piece") });
+    const missing = await inventory.stock.markMissing({ operationId: "query-work-missing", occurredAtEpochMs: time1,
+      from, amount: stockAmount("1", "piece") });
+    const whereaboutsId = missing.event.stockEffects.find((effect) => effect.position.whereaboutsId !== undefined)?.position.whereaboutsId;
+    if (whereaboutsId === undefined) throw new Error("Expected the public missing operation to retain its cohort.");
+    const itemMembership = vi.spyOn(eventWhereaboutsMembership, "inventoryEventWhereaboutsItemMembership");
+    const lastPlacementMembership = vi.spyOn(eventWhereaboutsMembership, "inventoryEventWhereaboutsLastPlacementMembership");
+    const positionIdentity = vi.spyOn(eventPositionIdentity, "inventoryStockPositionIdentity");
+    const serialIdentity = vi.spyOn(eventPositionIdentity, "inventorySerialIdentity");
+    const lotIdentity = vi.spyOn(eventPositionIdentity, "inventoryLotIdentity");
+    try {
+      /** The full journal index still produces and exercises both discovery dimensions. */
+      const indexedKeys = inventoryEventResourceKeys(missing.event);
+      expect(indexedKeys).toContain("whereabouts-item:item-a");
+      expect(indexedKeys).toContain("whereabouts-last-placement:query-work-store");
+      expect(itemMembership).toHaveBeenCalledTimes(1);
+      expect(lastPlacementMembership).toHaveBeenCalledTimes(1);
+      expect(positionIdentity).toHaveBeenCalled();
+      expect(serialIdentity).toHaveBeenCalled();
+      expect(lotIdentity).toHaveBeenCalled();
+      for (const query of [
+        { kinds: [missing.event.kind] },
+        { itemIds: ["item-a"] },
+        { whereaboutsIds: [whereaboutsId] },
+      ]) {
+        itemMembership.mockClear();
+        lastPlacementMembership.mockClear();
+        positionIdentity.mockClear();
+        serialIdentity.mockClear();
+        lotIdentity.mockClear();
+        expect(inventoryEventMatchesQuery(missing.event, normalizeInventoryEventQuery(query))).toBe(true);
+        /** Matching these dimensions needs neither discovery maps nor unrelated position/serial/lot keys. */
+        expect(itemMembership).not.toHaveBeenCalled();
+        expect(lastPlacementMembership).not.toHaveBeenCalled();
+        expect(positionIdentity).not.toHaveBeenCalled();
+        expect(serialIdentity).not.toHaveBeenCalled();
+        expect(lotIdentity).not.toHaveBeenCalled();
+      }
+      expect(inventoryEventMatchesQuery(missing.event, normalizeInventoryEventQuery({ whereaboutsIds: ["unrelated-cohort"] }))).toBe(false);
+    } finally {
+      itemMembership.mockRestore();
+      lastPlacementMembership.mockRestore();
+      positionIdentity.mockRestore();
+      serialIdentity.mockRestore();
+      lotIdentity.mockRestore();
+    }
+  });
+
   it("queries serial/resource history, embedded historical assertions, and stable pages", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);

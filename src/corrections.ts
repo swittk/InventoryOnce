@@ -230,10 +230,8 @@ export function createInventoryProjectionDelta(
     placementChanges: createCorrectionPlacementChanges(
       actual.placement.relationByNodeId,
       desired.placement.relationByNodeId,
-      /** Embodied parents are always derived from their one serialized stock row. */
+      /** Derive a parent from stock only while the corrected node remains embodied. */
       (nodeId) =>
-        inventorySparseRecordValue(actual.placementNodes, nodeId)?.definition
-          .embodiedBy !== undefined ||
         inventorySparseRecordValue(desired.placementNodes, nodeId)?.definition
           .embodiedBy !== undefined
     ),
