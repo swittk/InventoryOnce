@@ -2115,6 +2115,16 @@ describe("policy issue replay catalogue authority", () => {
       }
       expect(await storage.readOperation(command.operationId)).toEqual(retained);
       expect(storage.readSegmentedStockHead()).toEqual(head);
+      /** A different current unit must not reinterpret the retained two-piece v2 deficit. */
+      const third = defineScalarInventoryItem({
+        itemId: "item-a", revisionId: "item-a-v3", axisId: "litres", unit: "litre",
+      });
+      await inventory.catalog.extend({
+        operationId: "policy-replay-deficit-activate-v3", occurredAtEpochMs: time2,
+        extension: { itemRevisions: [third], activeItemRevisionIds: { [third.itemId]: third.revisionId } },
+      });
+      const replayHead = storage.readSegmentedStockHead();
+      expect(replayHead.catalogRoot).not.toBe(head.catalogRoot);
       /** A healthy replay must still perform the real evidence lookup, not return an unchecked payload. */
       const keyedRead = vi.spyOn(storage, "readInventoryCatalogRecords");
       /** Observe only the canonical route's supported full-world lookup. */
@@ -2131,8 +2141,8 @@ describe("policy issue replay catalogue authority", () => {
         } else {
           expect(worldRead).not.toHaveBeenCalled();
           expect(keyedRead).toHaveBeenCalledWith(expect.objectContaining({
-            /** Decode against the unchanged committed catalogue root. */
-            catalogRoot: head.catalogRoot,
+            /** Decode the retained revision under the newer published catalogue root. */
+            catalogRoot: replayHead.catalogRoot,
             /** The exact retained item revision is required, not merely an active-item lookup. */
             keys: expect.arrayContaining([expect.objectContaining({
               /** This immutable revision interprets the stored deficit amount. */
@@ -2145,7 +2155,7 @@ describe("policy issue replay catalogue authority", () => {
         worldRead.mockRestore();
       }
       expect(await storage.readOperation(command.operationId)).toEqual(retained);
-      expect(storage.readSegmentedStockHead()).toEqual(head);
+      expect(storage.readSegmentedStockHead()).toEqual(replayHead);
     },
   );
 });
@@ -2304,7 +2314,11 @@ describe("physical package-owner retry equivalence", () => {
           const initial = command(explicitFirst ? "item-a-v2" : undefined);
           /** Completed cases retain the complete public result as their replay oracle. */
           const first = applying ? undefined : await inventory.stock.receive(initial);
-          if (applying) await expect(inventory.stock.receive(initial)).rejects.toThrow("Interrupted physical package receipt.");
+          if (applying) {
+            await expect(inventory.stock.receive(initial)).rejects.toThrow("Interrupted physical package receipt.");
+            expect(storage.readSegmentedStockHead()).toEqual(before);
+            expect(await inventory.read.positions({ itemId: "item-a" })).toEqual([]);
+          }
           /** Capture the actual operation, including its original receipt and event evidence. */
           const retained = await storage.readOperation(initial.operationId);
           if (retained === undefined) throw new Error("Expected a public physical receipt operation.");

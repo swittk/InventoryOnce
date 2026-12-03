@@ -132,25 +132,16 @@ describe("indexed ordinary transformations", () => {
       lotId: "B" });
     if (published) expect(outputLotBeforeRepair?.definition.expiresAtEpochMs).toBe(time3);
     else expect(outputLotBeforeRepair).toBeUndefined();
-    // Both physical legs must agree with the publication cut before recovery changes either row.
-    const sources = await inventory.read.positions({ itemId: "item-a", lotIds: ["A"] });
-    const outputs = await inventory.read.positions({ itemId: "item-a", lotIds: ["B"] });
-    expect(sources.map(
-      /** Preserve the complete consumed key and its exact quantity before publication. */
+    // The complete item partition must contain exactly one leg at this cut, with no extra lot or misplaced row.
+    const interruptedRows = await inventory.read.positions({ itemId: "item-a" });
+    expect(interruptedRows.map(
+      /** Preserve every physical key and quantity before repair can conceal an extra publication. */
       (row) => [row.key, row.measurements.primary.quantity],
-    )).toEqual(published ? [] : [[{
-      ...line("A").position,
-      /** The seeded stock uses this retained immutable item definition. */
+    )).toEqual([[{
+      ...line(published ? "B" : "A").position,
+      /** Both source and output use the retained item definition. */
       itemRevisionId: "item-a-v2",
     }, parseQuantity("1", "piece")]]);
-    expect(outputs.map(
-      /** Observe the complete produced key before repair can conceal a misplaced row. */
-      (row) => [row.key, row.measurements.primary.quantity],
-    )).toEqual(published ? [[{
-      ...line("B").position,
-      /** Transformation preserves the selected item definition on its output. */
-      itemRevisionId: "item-a-v2",
-    }, parseQuantity("1", "piece")]] : []);
     /** Genealogy must become visible at the same cut as both stock legs and the output lot. */
     const genealogyBeforeRepair = await storage["segmentedOutgoingGenealogy"]({
       kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: "A",
@@ -199,9 +190,8 @@ describe("indexed ordinary transformations", () => {
     expect(storage.readSegmentedStockHead()).toEqual(completedHead);
     expect(repairReceipts.map(({ operationId }) => operationId)).toContain(command.operationId);
     expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
-    expect(await inventory.read.positions({ itemId: "item-a", lotIds: ["A"] })).toEqual([]);
-    /** Repair itself must publish the complete output leg before public replay is invoked. */
-    const repairedOutputs = await inventory.read.positions({ itemId: "item-a", lotIds: ["B"] });
+    /** Repair must leave exactly the complete output row across the whole item before public replay. */
+    const repairedOutputs = await inventory.read.positions({ itemId: "item-a" });
     expect(repairedOutputs.map((row) => [row.key, row.measurements.primary.quantity])).toEqual([
       [{ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "store", lotId: "B" }, parseQuantity("1", "piece")],
     ]);

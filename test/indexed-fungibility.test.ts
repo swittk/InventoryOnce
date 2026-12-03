@@ -212,9 +212,15 @@ describe("scoped fungibility dependency capture", () => {
     const expected = planInventoryFungibilityAllocation({ catalog, world: await backing.readWorld(), ...request });
     /** Capture actual source pool calls without changing returned stock or claims. */
     const readPool = backing.readSegmentedStockPool.bind(backing);
+    /** Retain each actual returned pool so an item-wide selector cannot hide remote stock acquisition. */
+    const returnedPools: ReturnType<typeof backing.readSegmentedStockPool>[] = [];
     const pools = vi.spyOn(backing, "readSegmentedStockPool").mockImplementation(
-      /** Delegate the current reader while preserving its observable query arguments. */
-      (input) => readPool(input),
+      /** Preserve both the reader's genuine rows and its observable query arguments. */
+      (input) => {
+        const result = readPool(input);
+        returnedPools.push(result);
+        return result;
+      },
     );
     const world = vi.spyOn(backing, "readWorld").mockRejectedValue(new Error("Scoped fungibility requested the complete world."));
     try {
@@ -224,6 +230,11 @@ describe("scoped fungibility dependency capture", () => {
         ([input]) => input.selector.placementNodeIds?.includes("B") === true,
       );
       expect(remote).toBe(debt);
+      if (!debt) {
+        for (const pool of returnedPools) {
+          expect(pool.positions.some((row) => row.position.key.placementNodeId === "B")).toBe(false);
+        }
+      }
       expect(world).not.toHaveBeenCalled();
     } finally {
       pools.mockRestore();

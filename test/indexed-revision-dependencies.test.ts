@@ -110,7 +110,7 @@ describe("indexed current revision dependencies", () => {
       });
       expect(backing.readSegmentedRevisionDependencies(oldRevision).transfers).toEqual([mixed.transfer]);
       expect(backing.readSegmentedRevisionDependencies(newRevision).transfers).toEqual([mixed.transfer]);
-      await inventory.transfers.prepare({
+      const preparedRelease = await inventory.transfers.prepare({
         operationId: "prepare-release", transferId: "T-release", occurredAtEpochMs: time1,
         transitPlacementNodeId: "transit", destinationPlacementNodeId: "destination",
         lines: [{ lineId: "new", from: source, itemRevisionId: newRevision, amount: stockAmount("1", "piece") }],
@@ -130,6 +130,10 @@ describe("indexed current revision dependencies", () => {
       expect(partial.transfer.status).toBe(InventoryTransferStatus.PartiallyReceived);
       // An unfinished transfer still retains all its source revisions, even for received lines.
       expect(backing.readSegmentedRevisionDependencies(oldRevision).transfers).toEqual([partial.transfer]);
+      /** The same partial transfer remains in its other revision bucket beside the independent prepared transfer. */
+      const currentTransfers = backing.readSegmentedRevisionDependencies(newRevision).transfers;
+      expect(currentTransfers).toHaveLength(2);
+      expect(currentTransfers).toEqual(expect.arrayContaining([partial.transfer, preparedRelease.transfer]));
       await inventory.transfers.receive({ operationId: "receive-rest", transferId: "T-mixed", occurredAtEpochMs: time3 });
       expect(backing.readSegmentedRevisionDependencies(oldRevision).transfers).toEqual([]);
       expect(backing.readSegmentedRevisionDependencies(newRevision).transfers.map((row) => row.transferId)).toEqual(["T-release"]);

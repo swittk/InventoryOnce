@@ -538,7 +538,8 @@ describe("native selected summary acquisition and read contention", () => {
                 await writer.catalog.extend({ operationId: "native-race-definition", occurredAtEpochMs: time2,
                   extension: { itemRevisions: [added], activeItemRevisionIds: { [added.itemId]: added.revisionId } } });
                 await writer.stock.receive({ operationId: "native-race-stock", occurredAtEpochMs: time2,
-                  to: { itemId: "native-member", placementNodeId: "native-zeta", ownerId: "clinic" }, amount: stockAmount("3", "piece") });
+                  to: { itemId: "native-shared", placementNodeId: "native-zeta", ownerId: "clinic" },
+                  itemRevisionId: "native-shared-v1", amount: stockAmount("3", "piece") });
                 await writer.placement.move({ operationId: "native-race-topology", occurredAtEpochMs: time2,
                   nodeId: "native-alpha", into: "native-outside" });
               }
