@@ -3068,11 +3068,11 @@ export function normalizeInventoryCatalogAdmission({
   extension,
   context,
 }: NormalizeInventoryCatalogAdmissionInput): NormalizedInventoryCatalogAdmission {
-  /** Newly admitted items supply dependencies for every other definition family. */
+  /** Compare proposed items in the same normalized order as retained immutable definitions. */
   const itemRevisions = inventoryCatalogNewRevisions({
-    retained: context.itemRevisions, appended: extension.itemRevisions ?? [],
+    retained: context.itemRevisions, appended: (extension.itemRevisions ?? []).map(defineInventoryItem),
     digest: inventoryItemRevisionDigest, label: "item",
-  }).map(defineInventoryItem);
+  });
   itemRevisions.sort(compareItemRevision);
   /** Retained and new item definitions available to the existing family normalizers. */
   const allItemRevisions = [...context.itemRevisions, ...itemRevisions];
@@ -3291,10 +3291,10 @@ interface InventoryCatalogNewRevisionsInput<T extends InventoryCatalogRevisionId
   readonly label: string;
 }
 
-/** Reuse immutable merge semantics, then remove the already-retained context from the publication result. */
+/** Merge immutable definitions and return an owned list containing only newly admitted revisions. */
 function inventoryCatalogNewRevisions<T extends InventoryCatalogRevisionIdentity>({
   retained, appended, digest, label,
-}: InventoryCatalogNewRevisionsInput<T>): readonly T[] {
+}: InventoryCatalogNewRevisionsInput<T>): T[] {
   const merged = mergeInventoryCatalogRevisionFamily(
     retained, appended,
     /** Every definition family's immutable key is its revision identity. */
@@ -3304,6 +3304,7 @@ function inventoryCatalogNewRevisions<T extends InventoryCatalogRevisionIdentity
   /** Retained closure rows participate in validation without becoming writes. */
   const retainedIds = new Set<string>();
   for (const revision of retained) retainedIds.add(revision.revisionId);
+  /** Each family normalizer may order this fresh result without changing the retained or supplied arrays. */
   const revisions: T[] = [];
   for (const revision of merged) {
     if (!retainedIds.has(revision.revisionId)) revisions.push(revision);

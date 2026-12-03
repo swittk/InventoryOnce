@@ -1484,6 +1484,13 @@ it.each([false, true])("keeps normalized factory item and package meaning stable
     { dimensionId: "a", description: "Earlier normalized dimension." },
     { dimensionId: "z", description: "Later normalized dimension." },
   ]);
+  /** The fixture declares these exact revisions in canonical box-then-carton order. */
+  const expectedPackageIds = [
+    "scalar-normalized-meaning:piece:box-20:carton-100:package:box",
+    "scalar-normalized-meaning:piece:box-20:carton-100:package:carton",
+  ];
+  expect(published.catalog.packagingRevisionsForItemRevision(published.itemRevisionId)
+    .map((packaging) => packaging.revisionId)).toEqual(expectedPackageIds);
   const retained = await backing.readOperation(command.operationId);
   await inventory.catalog.extend({
     operationId: "scalar-normalized-peer", occurredAtEpochMs: time2,
@@ -1493,6 +1500,8 @@ it.each([false, true])("keeps normalized factory item and package meaning stable
   const replayed = await ensureInventoryScalarCatalogRevision(command);
   expect(replayed).toMatchObject({ itemRevisionId: published.itemRevisionId, published: false, replayed: true });
   expect(replayed.catalog.itemRevision(published.itemRevisionId)).toEqual(published.catalog.itemRevision(published.itemRevisionId));
+  expect(replayed.catalog.packagingRevisionsForItemRevision(published.itemRevisionId)
+    .map((packaging) => packaging.revisionId)).toEqual(expectedPackageIds);
   expect(replayed.catalog.packagingRevisionsForItemRevision(published.itemRevisionId))
     .toEqual(published.catalog.packagingRevisionsForItemRevision(published.itemRevisionId));
   expect(replayed.catalog.activeItem(first.item.itemId)).toEqual(first.item);

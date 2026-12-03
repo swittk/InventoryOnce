@@ -819,6 +819,7 @@ describe("prepared keyed catalogue lookup", () => {
     expect(fixture.queryCalls.filter((call) => call.index === InventoryCatalogQueryIndex.PackagingByItemRevision)
       .map((call) => call.afterRevisionId ?? null)).toEqual([null, first.revisionId]);
     expect(fixture.queryCalls.every((call) => call.catalogRoot === fixture.catalogRoot)).toBe(true);
+    expect(fixture.queryCalls.every((call) => call.limit === 256)).toBe(true);
     expect(fixture.queryCalls.every((call) =>
       (call.index === InventoryCatalogQueryIndex.ItemRevisionsByItem && call.id === "item") ||
       (call.index === InventoryCatalogQueryIndex.PackagingByItemRevision && call.id === old.revisionId))).toBe(true);
@@ -1120,6 +1121,11 @@ it("continues separate same-root catalogue reads after a transient dependency fa
       { kind: InventoryCatalogRecordKind.ItemRevision, id: unrelated.revisionId },
     ]);
     const results = Promise.allSettled([first, second]);
+    // The pending closure must not expose partial definitions or absence before its dependency settles.
+    expect(() => context.catalog.packagingRevision(outer.revisionId)).toThrow("was not prepared");
+    expect(() => context.catalog.packagingRevision(inner.revisionId)).toThrow("was not prepared");
+    expect(() => context.catalog.activeItem("recoverable-absent-item")).toThrow("was not prepared");
+    expect(context.catalog.itemRevision(item.revisionId)).toEqual(item);
     releaseDependency();
     const [firstResult, secondResult] = await results;
     expect(firstResult?.status).toBe("rejected");

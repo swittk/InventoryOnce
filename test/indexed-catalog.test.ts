@@ -1038,6 +1038,66 @@ it.each([false, true])("replays interrupted catalogue extensions with normalized
   })).rejects.toThrow("changed intent");
 });
 
+it.each([false, true])("normalizes repeated item definitions before immutable extension admission (canonical=%s)", async (canonical) => {
+  const backing = createInMemoryInventoryDurableStorage();
+  const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+  const inventory = createInventoryOnce({ storage });
+  /** Plain typed declarations may provide the unordered dimension set in any order. */
+  const item = {
+    ...defineScalarInventoryItem({
+      itemId: "repeated-dimensions", revisionId: "repeated-dimensions-v1", axisId: "pieces", unit: "piece",
+    }),
+    qualifiedDimensions: [
+      { dimensionId: "z", description: "Last dimension." },
+      { dimensionId: "a", description: "First dimension." },
+    ],
+  };
+  const world = canonical ? undefined : vi.spyOn(backing, "readWorld")
+    .mockRejectedValue(new Error("Repeated catalogue admission materialized the world."));
+  try {
+    await inventory.catalog.extend({
+      operationId: "repeated-dimensions-first", occurredAtEpochMs: time0,
+      extension: { itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId } },
+    });
+    const retained = await inventory.catalog.itemRevision(item.revisionId);
+    expect(retained.qualifiedDimensions).toEqual([
+      { dimensionId: "a", description: "First dimension." },
+      { dimensionId: "z", description: "Last dimension." },
+    ]);
+    const packaging = defineScalarInventoryPackaging({
+      item, revisionId: "repeated-dimensions-box", packageUnit: "box", contains: "10",
+    });
+    const before = backing.readSegmentedStockHead();
+    const published = await inventory.catalog.extend({
+      operationId: "repeated-dimensions-package", occurredAtEpochMs: time1,
+      extension: { itemRevisions: [item], packagingRevisions: [packaging] },
+    });
+    expect(published).toMatchObject({ published: true, replayed: false });
+    expect(await inventory.catalog.itemRevision(item.revisionId)).toEqual(retained);
+    expect(await inventory.catalog.packagingRevision(packaging.revisionId)).toEqual(packaging);
+    expect(backing.readSegmentedStockHead()).toMatchObject({
+      worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1,
+    });
+    const publishedHead = backing.readSegmentedStockHead();
+    for (const dimension of [
+      { dimensionId: "a", description: "Changed description." },
+      { dimensionId: "different", description: "First dimension." },
+    ]) {
+      await expect(inventory.catalog.extend({
+        operationId: "repeated-dimensions-change-" + dimension.dimensionId, occurredAtEpochMs: time2,
+        extension: { itemRevisions: [{ ...item, qualifiedDimensions: [
+          { dimensionId: "z", description: "Last dimension." }, dimension,
+        ] }] },
+      })).rejects.toThrow("cannot be redefined");
+    }
+    expect(await inventory.catalog.itemRevision(item.revisionId)).toEqual(retained);
+    expect(backing.readSegmentedStockHead()).toEqual(publishedHead);
+    expect(world?.mock.calls ?? []).toHaveLength(0);
+  } finally {
+    world?.mockRestore();
+  }
+});
+
 it.each([
   { canonical: false, maxRevisionRetries: 1 }, { canonical: true, maxRevisionRetries: 1 },
   { canonical: false, maxRevisionRetries: 2 }, { canonical: true, maxRevisionRetries: 2 },
