@@ -1583,16 +1583,21 @@ it.each(["stable", "peer", "failure"] as const)("reads subtree postings concurre
   let peerPublished = false;
   /** Retain the first failed-read condition until an explicit retry is started. */
   let failRead = mode === "failure";
-  /** Exactly selected direct-posting identities, including legitimate retry reads. */
-  const readNodes: string[] = [];
+  /** Exact direct-posting captures, including the published revision of each legitimate retry read. */
+  const captures: {
+    /** Selected subtree node whose direct rows were read. */
+    readonly nodeId: string;
+    /** Native stock revision at the synchronous posting capture before any asynchronous delay. */
+    readonly revision: number;
+  }[] = [];
   const reader: InventorySegmentedPositionReader = {
     ...positions,
     /** Delay the existing reader without manufacturing any rows or changing its ownership. */
     positionsByPlacement: async (nodeId) => {
-      readNodes.push(nodeId);
       active += 1;
       maximumActive = Math.max(maximumActive, active);
       const captured = positions.positionsByPlacement(nodeId);
+      captures.push({ nodeId, revision: positions.revision() });
       try {
         if (mode === "peer" && !peerPublished) {
           peerPublished = true;
@@ -1660,7 +1665,13 @@ it.each(["stable", "peer", "failure"] as const)("reads subtree postings concurre
     expect(maximumActive).toBeGreaterThan(1);
     expect(maximumActive).toBeLessThanOrEqual(8);
     expect(active).toBe(0);
-    expect(new Set(readNodes)).toEqual(new Set(nodes));
+    expect(new Set(captures.map((capture) => capture.nodeId))).toEqual(new Set(nodes));
+    /** Every selected posting must belong to the final planning cut after any peer publication. */
+    const plannedRevision = issued.receipt.worldRevision - 1;
+    expect(new Set(captures.filter(
+      /** Earlier captured rows cannot stand in for a re-read after a conflicting publication. */
+      (capture) => capture.revision === plannedRevision,
+    ).map((capture) => capture.nodeId))).toEqual(new Set(nodes));
     expect(issued.event.stockEffects.map(
       /** Compare complete authored physical effects in the planner's deterministic order. */
       (effect) => [effect.position.placementNodeId, effect.measurementsDelta.primary.quantity],

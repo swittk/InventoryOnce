@@ -448,7 +448,7 @@ describe("indexed first-class transfer lifecycle", () => {
         const repaired = await inventory.transfers.prepare(packageOwnerPrepare(explicitFirst ? undefined : "item-a-v2"));
         expect(repaired.replayed).toBe(true);
         expect(repaired.receipt).toEqual(pending.receipt);
-        expect(repaired.event.transferLifecycle).toEqual(frozenEvent.transferLifecycle);
+        expect(repaired.event).toEqual(frozenEvent);
         expect(repaired.transfer.status).toBe(InventoryTransferStatus.Prepared);
         expect(repaired.transfer.lines[0]?.sourcePosition.itemRevisionId).toBe("item-a-v2");
         expect(repaired.transfer.lines[0]?.preparedMeasurements.primary.quantity).toEqual(parseQuantity("24", "piece"));

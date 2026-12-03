@@ -53,6 +53,9 @@ describe("indexed ordinary transformations", () => {
     const result = await inventory.stock.transform(command);
     /** Freeze only the admission reads made by this original public transformation. */
     const admissionKeys = resources.mock.calls.flatMap(([query]) => query.resourceKeys);
+    expect([...new Set(admissionKeys)]).toEqual([
+      inventoryOutgoingGenealogyEventKey({ kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: "B" }),
+    ]);
     expect(result.receipt.worldRevision).toBe(2);
     for (const [lotId, quantity] of [["A", "2"], ["B", "3"]] as const) {
       expect(await inventory.read.positions({
@@ -77,11 +80,6 @@ describe("indexed ordinary transformations", () => {
       }]);
     }
     expect(storage.readSegmentedLotDefinition({ itemId: "item-a", lotId: "B" })?.definition.expiresAtEpochMs).toBe(time3);
-    expect(resources).toHaveBeenCalled();
-    expect([...new Set(admissionKeys)]).toEqual([
-      inventoryOutgoingGenealogyEventKey({ kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: "B" }),
-    ]);
-    expect(resources.mock.calls.every(([query]) => query.resourceKeys.every((key) => key === inventoryOutgoingGenealogyEventKey({ kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: "B" })))).toBe(true);
     // Check the original publication before a retry could restore a missing source edge.
     expect(await storage["segmentedOutgoingGenealogy"]({
       kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: "A",

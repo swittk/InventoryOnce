@@ -89,6 +89,40 @@ describe("indexed placement subtree contents", () => {
     };
     const changed = await inventory.placement.changeContentsStatus(statusCommand);
     expect(changed.event.kind).toBe(InventoryEventKind.Reclassification);
+    expect(changed.event.stockEffects).toHaveLength(selected.length * 2);
+    for (const position of selected) {
+      /** Both recorded legs preserve exact measurements and the retained one-package evidence. */
+      const evidence = {
+        /** The status change does not change any physical quantity axis. */
+        transactedMeasurements: position.measurements,
+        ...(position.key.packagingRevisionId === undefined ? {} : {
+          /** Preserve the exact package identity of the selected stock row. */
+          packagingRevisionId: position.key.packagingRevisionId,
+          /** The nested fixture carries one complete package. */
+          packageCount: "1",
+        }),
+      };
+      expect(changed.event.stockEffects).toContainEqual({
+        /** Debit the original frozen item form. */
+        itemRevisionId: position.key.itemRevisionId,
+        /** Remove the complete original status-free physical identity. */
+        position: position.key,
+        /** Debit every measured axis of this exact row. */
+        measurementsDelta: negateInventoryMeasurements(position.measurements),
+        /** Retain exact transaction and package evidence on the debit. */
+        evidence,
+      });
+      expect(changed.event.stockEffects).toContainEqual({
+        /** Credit the same immutable item form. */
+        itemRevisionId: position.key.itemRevisionId,
+        /** Add only the requested status to the original physical identity. */
+        position: { ...position.key, statusId: "quarantine" },
+        /** Preserve every measured axis on the status-bearing row. */
+        measurementsDelta: position.measurements,
+        /** Retain the same transaction and package evidence on the credit. */
+        evidence,
+      });
+    }
     const quarantined = await inventory.read.positions(selector);
     expect(quarantined.map(/** Compare every preserved physical dimension after adding status. */ (position) => position.key)).toEqual(
       selected.map(/** Only status changes on each exact retained row. */ (position) => ({ ...position.key, statusId: "quarantine" })),
