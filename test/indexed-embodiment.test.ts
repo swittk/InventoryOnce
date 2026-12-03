@@ -290,6 +290,57 @@ describe("indexed embodied resource lifecycle", () => {
     }
   });
 
+  it.each([false, true].flatMap(
+    /** Both current adapter routes must retain whether metadata was actually authored. */
+    (canonical) => ["node", "destination"].flatMap(
+      /** The moved node and its destination own independent assertions. */
+      (field) => [false, true].map(
+        /** Check omitted-to-empty and empty-to-omitted retries. */
+        (present) => ({
+          /** Current indexed adapter or supported canonical forwarder. */
+          canonical,
+          /** Select one of the two independent metadata assertions. */
+          field,
+          /** Whether the first public command authored an empty assertion. */
+          present,
+        }),
+      ),
+    ),
+  ))("freezes empty placement metadata presence on retry (canonical=$canonical, field=$field, present=$present)", async ({ canonical, field, present }) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage);
+    /** Keep the physical movement identical while varying only assertion presence. */
+    const movement = {
+      /** Both commands use this retained operation identity. */
+      operationId: "empty-placement-assertion",
+      /** A genuine public parent change from the initial unplaced node. */
+      occurredAtEpochMs: time1,
+      /** Generic topology needs no serialized stock setup. */
+      nodeId: "ASSERTED-NODE",
+      /** The destination can also carry an empty metadata assertion. */
+      into: "ASSERTED-DESTINATION",
+    };
+    /** An empty object still authors an assertion for exactly one selected node. */
+    const assertion = field === "node"
+      ? {
+        /** Assert the moved node's default metadata. */
+        node: {},
+      }
+      : {
+        /** Assert the destination's default metadata. */
+        destination: {},
+      };
+    const command = present ? { ...movement, ...assertion } : movement;
+    const moved = await inventory.placement.move(command);
+    const selectedNode = field === "node" ? movement.nodeId : movement.into;
+    expect(moved.event.placementNodeDefinitions?.map(({ nodeId }) => nodeId) ?? []).toEqual(present ? [selectedNode] : []);
+    const beforeHead = storage.readSegmentedStockHead();
+    expect(await inventory.placement.move(command)).toEqual({ ...moved, replayed: true });
+    await expect(inventory.placement.move(present ? movement : { ...movement, ...assertion })).rejects.toThrow("changed intent");
+    expect(storage.readSegmentedStockHead()).toEqual(beforeHead);
+    expect(await storage.readPlacementSegment().parentNodeId(movement.nodeId)).toBe(movement.into);
+  });
+
   it.each([false, true])("shares metadata-bearing placement, unplacement and replay semantics (canonical=%s)", async (canonical) => {
     const backing = createInMemoryInventoryDurableStorage();
     const storage = canonical ? canonicalForwardingStorage(backing) : backing;
@@ -473,6 +524,8 @@ describe("indexed embodied resource lifecycle", () => {
         /** Observe every final native edge before materialization could repair a discrepancy. */
         (serialId) => storage.readPlacementSegment().parentNodeId(serialId + "-NODE"),
       ))).toEqual(beforeChildParents);
+      /** Observe the occupied child's own edge before world materialization or a later command. */
+      expect(await storage.readPlacementSegment().parentNodeId("CHILD")).toBe("Z-BLOCKED-NODE");
       expect(childTrap).not.toHaveBeenCalled();
     } finally {
       childTrap.mockRestore();

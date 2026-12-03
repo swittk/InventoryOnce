@@ -8295,6 +8295,8 @@ async function commitInventoryPlacementTopologyChange(
     input.destinationPartyId ?? null,
     input.sourceReference ?? null,
     input.reason ?? null,
+    // An empty object authors metadata; omission leaves the node's metadata untouched.
+    input.node !== undefined,
     input.node?.category ?? null,
     input.node?.acceptsPlacement ?? null,
     input.node?.embodiedBy?.itemId ?? null,
@@ -8303,6 +8305,8 @@ async function commitInventoryPlacementTopologyChange(
     input.node?.openedAtEpochMs ?? null,
     input.node?.useByEpochMs ?? null,
     inventoryMetadataFingerprint(input.node?.metadata),
+    // Destination metadata presence is independent of the moved node's assertion.
+    destinationMetadata !== undefined,
     destinationMetadata?.category ?? null,
     destinationMetadata?.acceptsPlacement ?? null,
     destinationMetadata?.embodiedBy?.itemId ?? null,

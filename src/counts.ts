@@ -442,9 +442,6 @@ export function createInventoryCountReconciliationPlan(
   }
   const observedByPosition = new Map<string, InventoryCountObservationLine>();
   for (const observation of count.observations) {
-    if (exactPositionId !== undefined && inventoryStockPositionIdentity(observation.position) !== exactPositionId) {
-      throw new Error("Inventory count observation differs from its frozen exact bucket.");
-    }
     // Placement can change after the count, and a movement can be durably recorded later.
     if (count.selector.withinPlacementNodeIds !== undefined) {
       assertPositionInsideSelector(observation.position, count.selector, expectedProjection.placement);
@@ -678,7 +675,7 @@ export function abandonInventoryCount(
   return { book, count: value, replayed: false };
 }
 
-/** Validate static row scope and measurements, deduplicate, and sort complete observations. */
+/** Validate frozen row scope and measurements before retaining a complete observation. */
 function normalizeCountObservations(
   catalog: InventoryCatalogLookup,
   count: InventoryCount,
@@ -686,6 +683,9 @@ function normalizeCountObservations(
 ): readonly InventoryCountObservationLine[] {
   /** Subtree membership is checked at reconciliation using the same cut as the expected stock. */
   const { withinPlacementNodeIds: _within, ...directSelector } = count.selector;
+  /** Absolute observation admission owns the exact bucket before the count can become Observed. */
+  const exactPositionId = count.absolutePosition === undefined
+    ? undefined : inventoryStockPositionIdentity(count.absolutePosition);
   const normalized: InventoryCountObservationLine[] = [];
   const seenPositions = new Set<string>();
   for (const observation of observations) {
@@ -710,6 +710,9 @@ function normalizeCountObservations(
       );
     }
     const identity = inventoryStockPositionIdentity(observation.position);
+    if (exactPositionId !== undefined && identity !== exactPositionId) {
+      throw new Error("Inventory count observation differs from its frozen exact bucket.");
+    }
     if (seenPositions.has(identity)) {
       throw new Error(`Count observation repeats position ${identity}.`);
     }
