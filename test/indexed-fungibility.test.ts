@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  InventoryAllocationMethod, InventoryDeficitPolicy, InventoryFungibilityReservationEffectKind,
+  InventoryAllocationMethod, InventoryDeficitPolicy, InventoryFungibilityReservationEffectKind, InventoryStockWhereaboutsState,
   createInventoryOnce, defineInventoryCatalog, defineScalarInventoryFungibilityPool,
   defineScalarInventoryItem, parseQuantity, planInventoryFungibilityAllocation, stockAmount,
 } from "../src/index.js";
@@ -20,6 +20,141 @@ function definitions() {
 }
 
 describe("scoped fungibility dependency capture", () => {
+  /** Both preview routes exclude publicly detached carriers before ordinary depletion selection. */
+  it.each([false, true])("excludes publicly detached serial carriers from ordinary preview (hasChild=%s)", async (hasChild) => {
+    const catalog = definitions();
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({
+      /** Keep the serial and its safe peer in one exact pool member. */
+      catalog,
+      /** Exercise indexed storage after establishing the canonical reference. */
+      storage: backing,
+      /** Every fixture fact precedes this clock. */
+      clock: clockAt(time3),
+    });
+    await inventory.stock.receive({
+      /** Public intake starts at a known placement. */
+      operationId: "unplaced-carrier",
+      /** Make the serial older than the placed peer. */
+      occurredAtEpochMs: time0,
+      /** Select the serial that will be detached. */
+      to: {
+        /** First member of the substitution pool. */
+        itemId: "first",
+        /** Physical identity retained through detachment. */
+        serialId: "carrier",
+        /** Required current direct placement for intake. */
+        placementNodeId: "store",
+      },
+      /** One indivisible serial is physically present. */
+      amount: stockAmount("1", "piece"),
+    });
+    await inventory.placement.define({
+      /** Bind the received serial through the public owner. */
+      operationId: "bind-unplaced-carrier",
+      /** The binding follows receipt. */
+      occurredAtEpochMs: time0 + 1,
+      /** Retained node identity of the serial. */
+      nodeId: "carrier",
+      /** Allow the nonempty control to attach a child. */
+      placementNode: {
+        /** This carrier accepts physical children. */
+        acceptsPlacement: true,
+        /** Exact serial-to-node binding. */
+        embodiedBy: {
+          /** Item owning the physical serial. */
+          itemId: "first",
+          /** Serial supplied by the preceding receipt. */
+          serialId: "carrier",
+        },
+      },
+    });
+    await inventory.placement.unplace({
+      /** Produce unplaced positive stock through its supported lifecycle. */
+      operationId: "detach-carrier",
+      /** Detach before receiving the alternative. */
+      occurredAtEpochMs: time0 + 2,
+      /** Unplace the actual embodied node. */
+      nodeId: "carrier",
+      /** Preserve optimistic parent intent. */
+      expectedParent: "store",
+    });
+    /** Both controls retain this exact positive detached row throughout preview. */
+    const serial = await backing.readPositionSegment().positivePositionBySerial("first", "carrier");
+    expect(serial?.key.placementNodeId).toBeUndefined();
+    expect(serial?.key.whereaboutsState).toBe(InventoryStockWhereaboutsState.Detached);
+    expect(serial?.key.lastPlacementNodeId).toBe("store");
+    expect(serial?.key.detachedAtEpochMs).toBe(time0 + 2);
+    expect(serial?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
+    await inventory.stock.receive({
+      /** The placed peer keeps the same member eligible for ordinary allocation. */
+      operationId: "placed-alternative",
+      /** A later eligible row must win over the older detached serial. */
+      occurredAtEpochMs: time1,
+      /** Ordinary stock remains at a known direct placement. */
+      to: {
+        /** Match the detached serial's member family. */
+        itemId: "first",
+        /** Authored safe allocation position. */
+        placementNodeId: "store",
+      },
+      /** Supply the complete one-piece request. */
+      amount: stockAmount("1", "piece"),
+    });
+    if (hasChild) await inventory.placement.move({
+      /** Make the bound node nonempty without changing member balances. */
+      operationId: "attach-child",
+      /** The child exists before preview. */
+      occurredAtEpochMs: time1,
+      /** A real implicit child prohibits retirement. */
+      nodeId: "child",
+      /** Attach it to the detached carrier. */
+      into: "carrier",
+    });
+    /** Preview must not publish or retire stock. */
+    const head = backing.readSegmentedStockHead();
+    /** Reference planning consumes the same supported history as indexed planning. */
+    const world = await backing.readWorld();
+    const request = {
+      /** Retain the exact two-member substitution rule. */
+      fungibilityRevisionId: "pool-v1",
+      /** One eligible piece supplies one equivalent. */
+      requested: parseQuantity("1", "equivalent"),
+      /** The older detached serial must remain ineligible under FIFO. */
+      method: InventoryAllocationMethod.Fifo,
+      /** Inspect after all fixture facts. */
+      atEpochMs: time2,
+    };
+    const expected = planInventoryFungibilityAllocation({
+      /** Resolve the same exact member revisions. */
+      catalog,
+      /** Use the complete reference state only for the independent oracle. */
+      world,
+      /** Apply the same ordinary allocation request to both routes. */
+      ...request,
+    });
+    expect(expected.shortfall).toEqual(parseQuantity("0", "equivalent"));
+    expect(expected.lines).toHaveLength(1);
+    expect(expected.lines[0]?.position).toEqual({
+      /** The safe peer belongs to the same member as the detached serial. */
+      itemId: "first",
+      /** No revision substitution is needed. */
+      itemRevisionId: "first-v1",
+      /** Both empty and nonempty controls select the placed peer. */
+      placementNodeId: "store",
+    });
+    const readWorld = vi.spyOn(backing, "readWorld").mockRejectedValue(new Error("Unplaced serial preview requested the world."));
+    try {
+      expect(await inventory.fungibility.plan(request)).toEqual(expected);
+      expect(backing.readSegmentedStockHead()).toEqual(head);
+      expect(backing.readSegmentedPlacementNode("carrier")?.retiredByEventId).toBeUndefined();
+      expect(await backing.readPositionSegment().positivePositionBySerial("first", "carrier")).toEqual(serial);
+      expect(readWorld).not.toHaveBeenCalled();
+    } finally {
+      readWorld.mockRestore();
+    }
+  });
+
   /** Positive siblings do not expand claim discovery; actual signed debt must still reach their remote backing. */
   it.each([false, true])("keeps fungibility claim discovery inside the selected lot unless debt connects it (debt=%s)", async (debt) => {
     const catalog = definitions();

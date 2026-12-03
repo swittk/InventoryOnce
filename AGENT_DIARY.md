@@ -3671,3 +3671,10 @@ Prepare captures the complete direct signed stock pool before its physical trial
 ## 2026-12-03 — Align the existing exact-claim structure observation
 
 The full conformance trace stage exposed one stale source-structure assertion after reservation eligibility stopped retaining a separate broad-claim array. The existing scale test now observes the equivalent boolean guard collected during the allocation pass. Its exact-feasibility call and indexed-hold assertions remain intact; no production behavior or resource limit changed. The original failed qualification is retained, and the corrected source requires a new complete qualification.
+
+
+## 2026-12-03 — Preserve ordinary allocation exclusion for detached carriers
+
+Both indexed and canonical fungibility previews already exclude stock without a current direct placement before constructing ordinary pick candidates. A placed row of the same member does not make an older detached serial eligible. Public receive, bind and unplace histories now pin that behavior for empty and nonempty carrier nodes, with an exact placed-peer oracle, unchanged retained serial and publication head, and a world-read trap on the indexed route. Strict test/source compilation and the complete 13-case indexed fungibility suite pass. No extra binding lookup or production guard is needed.
+
+The first attempted direct unplaced receipt was correctly rejected by the public intake contract; its original evidence remains alongside the corrected supported fixture. Two identical migration commitment selections remain explicit at their dry-run and durable owners; extracting a helper solely for hypothetical drift would not correct current behavior.
