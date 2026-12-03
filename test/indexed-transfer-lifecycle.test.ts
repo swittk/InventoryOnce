@@ -7,6 +7,7 @@ import {
   parseQuantity,
   stockAmount,
   type InventoryOncePrepareTransferInput,
+  type InventoryStockPositionKey,
 } from "../src/index.js";
 import { inventoryStockPositionMatchesSelector } from "../src/kernel.js";
 import { createInMemoryInventoryDurableStorage, InventoryDurableOperationState, InventoryStorageWriteStage } from "../src/storage-api.js";
@@ -935,7 +936,13 @@ describe("indexed first-class transfer lifecycle", () => {
     /** Reject attempted remote acquisition; permitted pool reads delegate unchanged. */
     let remotePoolAttempts = 0;
     const readPool = storage.readSegmentedStockPool.bind(storage);
+    /** Prepare first captures complete direct signed backing for both physical trial and reservation protection. */
+    const initialSignedPoolKeys: InventoryStockPositionKey[] = [];
+    /** Mark the first acquisition independently of whether its captured result is empty. */
+    let captureInitialSignedPool = true;
     const pools = vi.spyOn(storage, "readSegmentedStockPool").mockImplementation(input => {
+      const initial = captureInitialSignedPool;
+      captureInitialSignedPool = false;
       /** The matcher sees only actual P1 rows and their captured real ancestry. */
       const reachesRemote = remoteRows.some(row =>
         inventoryStockPositionMatchesSelector(row.key, input.selector, () => remoteAncestry));
@@ -943,7 +950,9 @@ describe("indexed first-class transfer lifecycle", () => {
         remotePoolAttempts += 1;
         throw new Error("Disjoint Prepare requested a remote or revision-global pool: " + JSON.stringify(input.selector));
       }
-      return readPool(input);
+      const pool = readPool(input);
+      if (initial) for (const row of pool.positions) initialSignedPoolKeys.push(row.position.key);
+      return pool;
     });
     /** Only the ordinary Prepare operation is inside these read traps. */
     const materialization = vi.spyOn(storage, "readWorld").mockRejectedValue(
@@ -958,6 +967,17 @@ describe("indexed first-class transfer lifecycle", () => {
       expect(prepared.transfer.status).toBe(InventoryTransferStatus.Prepared);
       expect(prepared.event.stockEffects).toHaveLength(2);
       expect(prepared.transfer.lines[0]?.sourcePosition.lotId).toBe("lot-a");
+      expect(initialSignedPoolKeys).toEqual([{
+        /** The selected source remains part of its direct signed backing pool. */
+        ...selected,
+        /** The public receipt selected this exact immutable item revision. */
+        itemRevisionId: "item-a-v2",
+      }, {
+        /** Lot B is legitimate local signed backing, while the separate P1 trap excludes remote capacity. */
+        ...loosePosition("P0", { lotId: "lot-b" }),
+        /** Both local rows belong to the same captured revision pool. */
+        itemRevisionId: "item-a-v2",
+      }]);
       expect(remotePoolAttempts).toBe(0);
       expect(materialization).not.toHaveBeenCalled();
     } finally {
