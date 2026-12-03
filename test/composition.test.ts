@@ -1350,7 +1350,60 @@ describe("indexed composition preview and opening", () => {
     }
   });
 
-  it("retries a preview whose exact lot read spans a genuine catalogue publication", /** Make one real publication invalidate the first lot read and require a coherent preview retry. */ async () => {
+  it.each([false, true])("preserves the original lot error without proven revision conflict (probe fails=%s)", /** A diagnostic read cannot replace the failure that caused public preview to stop. */ async (probeFails) => {
+    const fixture = ocpCatalog();
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({ storage, catalog: fixture.catalog, clock: clockAt(time3) });
+    /** A real published package and lot make the preview reach its exact metadata read. */
+    const from = {
+      /** Select the package's retained item identity. */
+      itemId: fixture.oldPackItem.itemId,
+      /** Keep the source package in its original room. */
+      placementNodeId: "room",
+      /** Require the exact published lot metadata. */
+      lotId: "PACK-LOT",
+      /** Retain the composition's immutable package definition. */
+      packagingRevisionId: fixture.oldPack.revisionId,
+    };
+    await inventory.stock.receive({ operationId: "preview-error-seed", occurredAtEpochMs: time0,
+      to: from, amount: packageAmount(1, fixture.oldPack.revisionId), lot: { expiresAtEpochMs: time3 } });
+    const readHead = storage.readSegmentedStockHead.bind(storage);
+    const before = readHead();
+    /** The public adapter contract permits both metadata and head reads to reject asynchronously. */
+    const reader: Pick<InventorySegmentedCompositionStorageCapability, "readSegmentedLotDefinition" | "readSegmentedStockHead"> = storage;
+    const lotError = new Error("Exact source lot read failed.");
+    const probeError = new Error("Diagnostic head read failed.");
+    /** Fail only the diagnostic head probe after the original lot read has rejected. */
+    let lotFailed = false;
+    /** Count diagnostic probes independently of normal catalogue capture reads. */
+    let probeReads = 0;
+    const lot = vi.spyOn(reader, "readSegmentedLotDefinition").mockImplementation(
+      /** Preserve one exact error object from the initiating adapter read. */
+      async () => { lotFailed = true; throw lotError; });
+    const head = vi.spyOn(reader, "readSegmentedStockHead").mockImplementation(
+      /** Neither a stable head nor a failed probe establishes a retryable revision conflict. */
+      async () => {
+        if (lotFailed) {
+          probeReads += 1;
+          if (probeFails) throw probeError;
+        }
+        return readHead();
+      });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Preview error fell back to a whole world."));
+    try {
+      await expect(inventory.compositions.previewOpen({ operationId: "preview-error", occurredAtEpochMs: time1,
+        from, packageCount: 1 })).rejects.toBe(lotError);
+      expect(lot).toHaveBeenCalledTimes(1);
+      expect(probeReads).toBe(1);
+      expect(readHead()).toEqual(before);
+      expect(await storage.readOperation("preview-error")).toBeUndefined();
+      expect(world).not.toHaveBeenCalled();
+    } finally {
+      lot.mockRestore(); head.mockRestore(); world.mockRestore();
+    }
+  });
+
+  it.each([false, true])("retries a preview whose exact lot read spans a genuine catalogue publication (lot fails=%s)", /** A real publication allows rebasing both a completed and a rejected lot read. */ async (failLotRead) => {
     const fixture = ocpCatalog();
     const storage = createInMemoryInventoryDurableStorage();
     const initial = createInventoryOnce({ storage, catalog: fixture.catalog, clock: clockAt(time3) });
@@ -1388,6 +1441,7 @@ describe("indexed composition preview and opening", () => {
               activeItemRevisionIds: { [other.itemId]: other.revisionId },
             },
           });
+          if (failLotRead) throw new Error("Lot read rejected after a genuine publication.");
         }
         return current;
       },

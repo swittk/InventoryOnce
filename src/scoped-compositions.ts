@@ -106,7 +106,12 @@ export async function prepareInventoryCompositionOpen(input: PrepareInventoryCom
       return { catalog, event, catalogRoot: head.catalogRoot, worldRevision: head.worldRevision, recordSequence: head.recordSequence,
         ...(context.initialCatalog === undefined ? {} : { initialCatalog: context.initialCatalog }) };
     } catch (error) {
-      if (error instanceof InventoryCatalogRevisionConflictError || (await storage.readSegmentedStockHead()).worldRevision !== head.worldRevision) continue;
+      if (error instanceof InventoryCatalogRevisionConflictError) continue;
+      try {
+        if ((await storage.readSegmentedStockHead()).worldRevision !== head.worldRevision) continue;
+      } catch {
+        // A failed diagnostic probe cannot establish a revision conflict or replace the original read error.
+      }
       throw error;
     }
   }
