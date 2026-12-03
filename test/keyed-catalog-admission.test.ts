@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { inventoryCatalogExtensionDigest } from "../src/catalog.js";
 import {
   InventoryCollectionMemberKind,
   InventoryCompositionOutputAmountKind,
@@ -627,6 +628,14 @@ describe("keyed catalogue admission", () => {
       fungibilityRevisions: [pool],
       activeFungibilityRevisionIds: { equivalent: pool.revisionId },
     };
+    const reordered = { ...extension,
+      itemRevisions: [...extension.itemRevisions].reverse(),
+      packagingRevisions: [...extension.packagingRevisions].reverse(),
+      collectionRevisions: [{ ...collection, members: [...collection.members].reverse() }],
+      fungibilityRevisions: [{ ...pool, members: [...pool.members].reverse() }],
+    };
+    expect(defineInventoryCatalog(reordered)).toEqual(defineInventoryCatalog(extension));
+    expect(inventoryCatalogExtensionDigest(reordered)).toBe(inventoryCatalogExtensionDigest(extension));
     const expected = keyedCatalogFixture(defineInventoryCatalog(extension));
     const empty = keyedCatalogFixture(defineInventoryCatalog({
       itemRevisions: [], activeItemRevisionIds: {},
@@ -1402,4 +1411,23 @@ it("reads only direct dependencies for one exact composition definition in a ret
   } finally {
     definitions.mockRestore(); world.mockRestore(); query.mockRestore();
   }
+});
+
+it("publishes output-only transformation membership through the reference store", async () => {
+  const from = pieceItem("transformation-source", "transformation-source-v1");
+  const to = pieceItem("transformation-output", "transformation-output-v1");
+  const transformation = lookupTransformation({
+    transformationId: "source-to-output", revisionId: "source-to-output-v1", from, to, outputQuantity: "2",
+  });
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({ storage });
+  await inventory.catalog.extend({ operationId: "publish-output-membership", occurredAtEpochMs: 1,
+    extension: { itemRevisions: [from, to], transformationRevisions: [transformation],
+      activeItemRevisionIds: { [from.itemId]: from.revisionId, [to.itemId]: to.revisionId },
+      activeTransformationRevisionIds: { [transformation.transformationId]: transformation.revisionId } } });
+  const lookup = await prepareInventoryCatalogLookup({
+    reader: storage, catalogRoot: storage.readSegmentedStockHead().catalogRoot, keys: [],
+    indexes: [{ index: InventoryCatalogQueryIndex.TransformationsForItem, id: to.itemId }],
+  });
+  expect(lookup.transformationsForItem(to.itemId)).toEqual([transformation]);
 });

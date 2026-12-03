@@ -852,7 +852,10 @@ it.each([false, true])("resumes authored historical callbacks from frozen Applyi
       .rejects.toThrow("Interrupted authored callback publication.");
     const applying = await backing.readOperation(operationId);
     expect(applying?.state).toBe(InventoryDurableOperationState.Applying);
-    const frozenEvent = applying?.plan?.event ?? applying?.segmentedPlan?.event;
+    // With an injected failpoint, these receipt-shaped historical envelopes select the canonical frozen plan.
+    expect(applying?.plan).toBeDefined();
+    expect(applying?.segmentedPlan).toBeUndefined();
+    const frozenEvent = applying?.plan?.event;
     if (applying === undefined || frozenEvent === undefined) throw new Error("Missing frozen authored callback fixture.");
     expect(backing.readSegmentedStockHead()).toEqual(before);
     const reopened = createInventoryOnce({ storage, clock: clockAt(time3) });

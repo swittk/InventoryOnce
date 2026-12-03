@@ -385,7 +385,7 @@ async function publishScalarCatalog({
     allowCreate, activateRevision, authoredReason ?? null,
   ]);
   const publication = await commitInventoryCatalogOperation({
-    storage, header, allowUnchanged: true, intentFingerprint,
+    storage, header, allowUnchanged: true, unchangedIsRead: true, intentFingerprint,
     declaration: { kind: "extension", extension },
     /** Keep this attempt's complete selected family and exact packages without acquiring the published world. */
     prepareCatalog: async ({ reader, catalogDelta }) => {

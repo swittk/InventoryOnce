@@ -500,9 +500,24 @@ it.each(["single", "batch"] as const)("decodes a %s policy winner from its retai
   await inventory.catalog.extend({ operationId: "policy-replay-activate-v3", occurredAtEpochMs: time0,
     extension: { itemRevisions: [third], activeItemRevisionIds: { [third.itemId]: third.revisionId } } });
   const afterActivation = storage.readSegmentedStockHead();
-  expect(await execute()).toEqual(result);
-  expect(storage.readSegmentedStockHead()).toEqual(afterActivation);
-  expect(world).not.toHaveBeenCalled();
+  const readCatalog = storage.readInventoryCatalogRecords.bind(storage);
+  /** A completed policy retry must not acquire the later active pointer or its definition. */
+  let currentDefinitionReads = 0;
+  const currentDefinition = vi.spyOn(storage, "readInventoryCatalogRecords").mockImplementation((input) => {
+    if (input.keys.some((key) =>
+      (key.kind === InventoryCatalogRecordKind.ActiveItem && key.id === third.itemId) ||
+      (key.kind === InventoryCatalogRecordKind.ItemRevision && key.id === third.revisionId))) {
+      currentDefinitionReads += 1;
+      throw new Error("Policy replay acquired a later active definition.");
+    }
+    return readCatalog(input);
+  });
+  try {
+    expect(await execute()).toEqual(result);
+    expect(storage.readSegmentedStockHead()).toEqual(afterActivation);
+    expect(currentDefinitionReads).toBe(0);
+    expect(world).not.toHaveBeenCalled();
+  } finally { currentDefinition.mockRestore(); }
 });
 
 
@@ -980,4 +995,109 @@ it("returns the matching winner when exact receipt catalogue acquisition rejects
   } finally {
     definitions.mockRestore(); world.mockRestore(); commit.mockRestore();
   }
+});
+
+it.each([false, true])("replays interrupted catalogue extensions with normalized dimension order (canonical=%s)", async (canonical) => {
+  const item = defineScalarInventoryItem({
+    itemId: "ordered-extension", revisionId: "ordered-extension-v1", axisId: "pieces", unit: "piece",
+    qualifiedDimensions: [
+      { dimensionId: "a", description: "First dimension." },
+      { dimensionId: "z", description: "Last dimension." },
+    ],
+  });
+  const operationId = "ordered-extension-publish";
+  /** Interrupt the actual publication once after its immutable plan has been retained. */
+  let interrupted = false;
+  const backing = createInMemoryInventoryDurableStorage({ failpoint: (point) => {
+    if (!interrupted && point.operationId === operationId &&
+        point.stage === InventoryStorageWriteStage.Begin && point.timing === "after") {
+      interrupted = true;
+      throw new Error("Interrupted ordered extension.");
+    }
+  } });
+  const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+  const before = backing.readSegmentedStockHead();
+  const command = { storage, operationId, occurredAtEpochMs: time0,
+    extension: { itemRevisions: [{ ...item, qualifiedDimensions: [...item.qualifiedDimensions].reverse() }],
+      activeItemRevisionIds: { [item.itemId]: item.revisionId } } };
+  await expect(publishInventoryCatalogExtension(command)).rejects.toThrow("Interrupted ordered extension.");
+  const applying = await backing.readOperation(operationId);
+  expect(applying?.state).toBe(InventoryDurableOperationState.Applying);
+  expect(backing.readSegmentedStockHead()).toEqual(before);
+  const replayed = await publishInventoryCatalogExtension({ ...command,
+    extension: { ...command.extension, itemRevisions: [item] } });
+  expect(replayed).toMatchObject({ published: true, replayed: true, receipt: applying?.receipt });
+  expect((await backing.readOperation(operationId))?.state).toBe(InventoryDurableOperationState.Completed);
+  expect(backing.readSegmentedStockHead()).toMatchObject({
+    worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1,
+  });
+  expect(await createInventoryOnce({ storage }).catalog.activeItem(item.itemId)).toEqual(item);
+  await expect(publishInventoryCatalogExtension({ ...command,
+    extension: { ...command.extension, itemRevisions: [{ ...item,
+      qualifiedDimensions: [{ dimensionId: "a", description: "Changed dimension." }, ...item.qualifiedDimensions.slice(1)] }] },
+  })).rejects.toThrow("changed intent");
+});
+
+it.each([
+  { canonical: false, maxRevisionRetries: 1 }, { canonical: true, maxRevisionRetries: 1 },
+  { canonical: false, maxRevisionRetries: 2 }, { canonical: true, maxRevisionRetries: 2 },
+])("bounds catalogue publication fences after a stock-only race (canonical=$canonical, attempts=$maxRevisionRetries)", async ({ canonical, maxRevisionRetries }) => {
+  const backing = createInMemoryInventoryDurableStorage();
+  const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+  const inventory = createInventoryOnce({ storage });
+  const peer = createInventoryOnce({ storage: backing });
+  await inventory.catalog.extend({ operationId: "bounded-catalog-base", occurredAtEpochMs: time0,
+    extension: itemExtension("bounded-stock") });
+  const before = backing.readSegmentedStockHead();
+  const operationId = "bounded-catalog-publish";
+  /** Count only this command's real publication fences, leaving the peer receipt unmodified. */
+  let publicationAttempts = 0;
+  /** Keep the actual peer publication head for the exhausted-budget assertion. */
+  let peerHead = before;
+  /** Advance stock without changing the catalogue before this command's first fence. */
+  const publishPeer = async (): Promise<void> => {
+    publicationAttempts += 1;
+    if (publicationAttempts !== 1) return;
+    await peer.stock.receive({ operationId: "bounded-catalog-peer", occurredAtEpochMs: time1,
+      to: { itemId: "bounded-stock", placementNodeId: "store" }, amount: stockAmount("1", "piece") });
+    peerHead = backing.readSegmentedStockHead();
+    expect(peerHead).toEqual({ ...before, worldRevision: before.worldRevision + 1,
+      recordSequence: before.recordSequence + 1 });
+  };
+  /** Restore the one route-specific fence interceptor after the public command settles. */
+  let restore = (): void => {};
+  if (canonical) {
+    const begin = storage.begin.bind(storage);
+    const intercepted = vi.spyOn(storage, "begin").mockImplementation(async (input) => {
+      if (input.operationId === operationId) await publishPeer();
+      return begin(input);
+    });
+    restore = () => { intercepted.mockRestore(); };
+  } else {
+    const commit = backing.commitSegmentedCatalogOperation.bind(backing);
+    const intercepted = vi.spyOn(backing, "commitSegmentedCatalogOperation").mockImplementation(async (input) => {
+      if (input.operationId === operationId) await publishPeer();
+      return commit(input);
+    });
+    restore = () => { intercepted.mockRestore(); };
+  }
+  try {
+    const pending = publishInventoryCatalogExtension({ storage, operationId, occurredAtEpochMs: time1,
+      extension: itemExtension("bounded-pending"), maxRevisionRetries });
+    if (maxRevisionRetries === 1) {
+      await expect(pending).rejects.toThrow(/after 1 attempts/);
+      expect(await backing.readOperation(operationId)).toBeUndefined();
+      expect(backing.readSegmentedStockHead()).toEqual(peerHead);
+    } else {
+      const result = await pending;
+      expect(result).toMatchObject({ published: true, replayed: false, receipt: { worldRevision: before.worldRevision + 2 } });
+      expect(await inventory.catalog.activeItem("bounded-pending")).toEqual(itemExtension("bounded-pending").itemRevisions[0]);
+      expect(backing.readSegmentedStockHead().recordSequence).toBe(before.recordSequence + 2);
+    }
+    expect(publicationAttempts).toBe(maxRevisionRetries);
+    expect(await peer.read.positions({ itemId: "bounded-stock" })).toMatchObject([
+      { key: { itemId: "bounded-stock", placementNodeId: "store" },
+        measurements: { primary: { quantity: parseQuantity("1", "piece") } } },
+    ]);
+  } finally { restore(); }
 });

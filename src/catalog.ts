@@ -2930,9 +2930,46 @@ export function defineInventoryCatalog(
   return InventoryCatalog.define(input);
 }
 
-/** Fingerprint only the declared append/activation intent using the catalogue's existing revision owners. */
+/** Fingerprint declared intent with admission's unordered-field ordering, independent of the current catalogue. */
 export function inventoryCatalogExtensionDigest(extension: Omit<ExtendInventoryCatalogInput, "catalog">): string {
-  return inventoryCatalogDigest({ ...extension, itemRevisions: extension.itemRevisions ?? [], activeItemRevisionIds: extension.activeItemRevisionIds ?? {} });
+  return inventoryCatalogDigest({
+    ...extension,
+    itemRevisions: (extension.itemRevisions ?? []).map(
+      /** Item admission orders axes and qualified dimensions by their existing identity comparators. */
+      (item) => ({ ...item,
+        independentAxes: [...item.independentAxes].sort(compareMeasurementAxisDefinition),
+        qualifiedDimensions: [...item.qualifiedDimensions].sort(compareDimensionDefinition),
+      }),
+    ),
+    activeItemRevisionIds: extension.activeItemRevisionIds ?? {},
+    compositionRevisions: (extension.compositionRevisions ?? []).map(
+      /** Output declaration order does not change admitted composition meaning. */
+      (composition) => ({ ...composition, outputs: [...composition.outputs].sort(compareCompositionOutput) }),
+    ),
+    transformationRevisions: (extension.transformationRevisions ?? []).map(
+      /** Inputs and outputs keep separate meanings while each line family follows admission order. */
+      (transformation) => ({ ...transformation,
+        inputs: [...transformation.inputs].sort(compareTransformationLine),
+        outputs: [...transformation.outputs].sort(compareTransformationLine),
+      }),
+    ),
+    collectionRevisions: (extension.collectionRevisions ?? []).map(
+      /** Collection membership and scalar rollups use the same ordering as their definition owner. */
+      (collection) => {
+        /** Normalize each rollup's members before ordering the independent rollup identities. */
+        const rollups = (collection.rollups ?? []).map(
+          /** Preserve exact conversions while normalizing each unordered rollup member family. */
+          (rollup) => ({ ...rollup, members: [...rollup.members].sort(compareCollectionRollupMember) }),
+        );
+        rollups.sort(compareCollectionRollup);
+        return { ...collection, members: [...collection.members].sort(compareCollectionMember), rollups };
+      },
+    ),
+    fungibilityRevisions: (extension.fungibilityRevisions ?? []).map(
+      /** Pool equivalence preserves each exact member conversion independently of declaration order. */
+      (pool) => ({ ...pool, members: [...pool.members].sort(compareFungibilityMember) }),
+    ),
+  });
 }
 
 /**
