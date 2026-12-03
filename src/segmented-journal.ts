@@ -341,31 +341,48 @@ export class InMemoryInventorySegmentedEventJournal
         if (visit(sequence)) break;
       }
     } else {
-      // Seek this page directly, intersect retained indexes, then apply remaining semantic predicates.
-      for (const sequence of inventoryJournalPostingSequences({
-        /** Only the smallest in-window posting group needs hydration. */
+      /** The smallest in-window union leads the ordered intersection. */
+      const sequences = inventoryJournalPostingSequences({
+        /** Retain the selected group without materializing its union. */
         postings: selectedPostings,
         /** Preserve direction, explicit bounds and the captured continuation head. */
         window,
-      })) {
-        /** Every dimension is conjunctive, while its retained posting alternatives form a union. */
-        let inEveryGroup = true;
-        for (const postings of candidateGroups) {
-          if (postings === selectedPostings) continue;
-          /** Binary membership probes avoid hydrating bodies rejected by another indexed filter. */
-          let inGroup = false;
-          for (const rows of postings) {
-            if (rows[inventoryJournalPostingLowerBound(rows, sequence)] === sequence) {
-              inGroup = true;
-              break;
-            }
+      });
+      /** Each other dimension retains one current union value and advances only toward the next possible match. */
+      const otherGroups: InventoryJournalPostingIntersectionCursor[] = [];
+      for (const postings of candidateGroups) {
+        if (postings === selectedPostings) continue;
+        otherGroups.push({
+          /** Alternative postings merge lazily in the same durable direction. */
+          sequences: inventoryJournalPostingSequences({
+            /** Preserve the dimension's OR semantics without scanning each list for every candidate. */
+            postings,
+            /** All conjunctive groups share the first page's captured sequence window. */
+            window,
+          }),
+          /** Delay heap initialization until the selected group has an actual candidate. */
+          current: undefined,
+        });
+      }
+      /** A nonterminal result identifies the next candidate in the selected union. */
+      let candidate = sequences.next();
+      intersection: while (!candidate.done) {
+        /** Only a sequence present in every dimension may acquire an event body. */
+        const sequence = candidate.value;
+        for (const group of otherGroups) {
+          if (group.current === undefined) group.current = group.sequences.next();
+          if (!group.current.done && (group.current.value - sequence) * window.step < 0) {
+            group.current = group.sequences.next(sequence);
           }
-          if (!inGroup) {
-            inEveryGroup = false;
-            break;
+          if (group.current.done) break intersection;
+          if (group.current.value !== sequence) {
+            // This group's next value is ahead: skip the selected union directly to that possible match.
+            candidate = sequences.next(group.current.value);
+            continue intersection;
           }
         }
-        if (inEveryGroup && visit(sequence)) break;
+        if (visit(sequence)) break;
+        candidate = sequences.next();
       }
     }
     return createInventoryEventPage(
@@ -770,10 +787,18 @@ interface InventoryJournalPostingTraversalInput {
   readonly window: InventoryEventQuerySequenceWindow;
 }
 
-/** Merge only the requested sequence window, seeking each existing posting directly to its cursor. */
+/** One conjunctive dimension's lazy union and last yielded durable sequence. */
+interface InventoryJournalPostingIntersectionCursor {
+  /** Resuming with a sequence skips the union toward that value in the captured direction. */
+  readonly sequences: Generator<number, void, number | undefined>;
+  /** Undefined means unstarted; done means this dimension cannot supply another intersection. */
+  current: IteratorResult<number, void> | undefined;
+}
+
+/** Merge a bounded posting window; a resumed sequence seeks directly toward the next possible intersection. */
 function* inventoryJournalPostingSequences({
   postings, window,
-}: InventoryJournalPostingTraversalInput): Iterable<number> {
+}: InventoryJournalPostingTraversalInput): Generator<number, void, number | undefined> {
   if ((window.lastRecordSequence - window.firstRecordSequence) * window.step < 0) return;
   /** At most one bounded cursor per posting; the root is next in the requested direction. */
   const heap: InventoryResourcePostingCursor[] = [];
@@ -809,17 +834,25 @@ function* inventoryJournalPostingSequences({
   }
   /** Overlapping alternative postings must return each durable event only once. */
   let previous: number | undefined;
+  /** An intersecting union can skip earlier entries without enumerating its gaps. */
+  let seekSequence: number | undefined;
   while (heap.length > 0) {
     /** The dense nonempty heap exposes its next bounded posting cursor. */
     const first = heap[0]!;
     /** This cursor was admitted only after its index and window bounds were checked. */
     const sequence = first.rows[first.index]!;
-    if (sequence !== previous) {
+    if ((seekSequence === undefined || (sequence - seekSequence) * window.step >= 0) &&
+        sequence !== previous) {
       previous = sequence;
-      yield sequence;
+      seekSequence = yield sequence;
     }
-    /** Advance only the posting that supplied this occurrence. */
-    const nextIndex = first.index + window.step;
+    /** Advance only this posting, seeking past a gap requested by another intersecting union. */
+    let nextIndex = first.index + window.step;
+    if (seekSequence !== undefined && (seekSequence - sequence) * window.step > 1) {
+      nextIndex = window.step === 1
+        ? inventoryJournalPostingLowerBound(first.rows, seekSequence)
+        : inventoryJournalPostingLowerBound(first.rows, seekSequence + 1) - 1;
+    }
     /** Replace the consumed root with its successor or the last remaining cursor. */
     let nextCursor: InventoryResourcePostingCursor;
     if (nextIndex >= 0 && nextIndex < first.rows.length &&

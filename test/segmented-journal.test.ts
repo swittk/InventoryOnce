@@ -151,15 +151,31 @@ describe("segmented inventory event journal", () => {
           ),
         });
         journal.append(receipt.event);
+        /** A real issue shares the selected lot but must be rejected by the receipt-kind posting. */
+        const issue = await inventory.stock.issue({
+          /** Each issue is an independent public operation following its matching receipt. */
+          operationId: itemId + "-issue-" + round,
+          /** Keep both kinds within the fixed test clock. */
+          occurredAtEpochMs: time0 + round,
+          /** Debit one of the physical rows just received for the same exact lot. */
+          from: {
+            /** Retain the receipt's item namespace. */
+            itemId,
+            /** Retain the receipt's exact item-qualified lot. */
+            lotId: itemId + "-lot",
+            /** This bin was credited in the preceding receipt. */
+            placementNodeId: "query-bin-0",
+          },
+          /** Every issue removes one of the just-received physical pieces. */
+          amount: stockAmount("1", "piece"),
+        });
+        journal.append(issue.event);
       }
     }
     /** Canonical results are an independent full-state oracle obtained before measured reads. */
     const snapshot = await inventory.read.snapshot();
-    // The reference adapter keeps event bodies in one Map; observe its reads without changing records.
-    const eventRows: unknown = Reflect.get(journal, "eventsById");
-    if (!(eventRows instanceof Map)) throw new Error("Expected the reference journal event-row Map.");
-    /** Count actual retained body acquisitions, not only result rows or elapsed time. */
-    const eventReads = vi.spyOn(eventRows, "get");
+    /** Observe actual retained body acquisitions while preserving the private Map's declared type. */
+    const eventReads = vi.spyOn(journal["eventsById"], "get");
     try {
       for (const direction of [InventoryEventQueryDirection.Ascending, InventoryEventQueryDirection.Descending]) {
         /** Both posting groups are populated, but no event can touch these different item namespaces. */
@@ -180,8 +196,16 @@ describe("segmented inventory event journal", () => {
         const matching = {
           /** Alternatives within a dimension remain a union. */
           itemIds: ["query-a", "query-b"],
-          /** Conjunction with this exact lot selects query-b only. */
-          lots: [{ itemId: "query-b", lotId: "query-b-lot" }],
+          /** Both exact lots must survive the alternatives within the item and lot dimensions. */
+          lots: ["query-a", "query-b"].map(
+            /** Bind each lot to its own real item namespace. */
+            (itemId) => ({
+              /** Item identity is part of the lot identity. */
+              itemId,
+              /** Each item has its own retained lot. */
+              lotId: itemId + "-lot",
+            }),
+          ),
           /** Kind is another indexed conjunction that must retain all receipts. */
           kinds: [InventoryEventKind.Receipt],
           /** Preserve ascending and descending page semantics. */
@@ -192,6 +216,13 @@ describe("segmented inventory event journal", () => {
         eventReads.mockClear();
         const first = journal.queryEvents(matching);
         expect(first).toEqual(snapshot.events(matching));
+        expect(new Set(first.events.flatMap(
+          /** Every returned receipt contributes its actual item-qualified stock effects. */
+          (event) => event.stockEffects.map(
+            /** The first page must include both alternatives rather than silently losing one. */
+            (effect) => effect.position.itemId,
+          ),
+        ))).toEqual(new Set(["query-a", "query-b"]));
         expect(eventReads).toHaveBeenCalledTimes(4);
         /** The extra matching row must expose an actual continuation, not an optional empty value. */
         const cursor = first.nextCursor;
@@ -209,6 +240,114 @@ describe("segmented inventory event journal", () => {
       eventReads.mockRestore();
     }
   });
+
+  /** More placement alternatives must not multiply every rejected candidate's index work. */
+  it.each([InventoryEventQueryDirection.Ascending, InventoryEventQueryDirection.Descending])(
+    "intersects alternative posting unions with bounded indexed work (%s)",
+    async (direction) => {
+      /** Keep candidate population fixed while increasing the number of alternative placement postings. */
+      const postingReads: number[] = [];
+      for (const alternativeCount of [16, 64]) {
+        /** Each public item has its own exact scalar revision. */
+        const itemRevisions = ["intersection-a", "intersection-b"].map(
+          /** Equal stock axes let the query difference come only from item and placement identities. */
+          (itemId) => defineScalarInventoryItem({
+            /** Stable item namespace used by the public receipt. */
+            itemId,
+            /** Exact revision retained in the event's stock effects. */
+            revisionId: itemId + "-v1",
+            /** Both items count physical pieces. */
+            axisId: "pieces",
+            /** No conversion is needed for one physical piece. */
+            unit: "piece",
+          }),
+        );
+        /** Supply both definitions before any real stock is received. */
+        const catalog = defineInventoryCatalog({
+          /** Retain both immutable scalar definitions. */
+          itemRevisions,
+          /** Resolve each public item to its own exact revision. */
+          activeItemRevisionIds: {
+            /** First namespace supplies candidate sequences. */
+            "intersection-a": "intersection-a-v1",
+            /** Second namespace supplies disjoint placement alternatives. */
+            "intersection-b": "intersection-b-v1",
+          },
+        });
+        /** Real facade operations populate the index under measurement. */
+        const inventory = createTestInventory(undefined, catalog);
+        /** Reuse the exact events produced by those public operations. */
+        const journal = createInMemoryInventorySegmentedEventJournal();
+        /** Placement alternatives partition the second item's 128 receipts. */
+        const placementNodeIds = Array.from({ length: alternativeCount },
+          /** Every alternative has a stable physical placement identity. */
+          (_, index) => "intersection-b-bin-" + index,
+        );
+        for (let round = 0; round < 128; round += 1) {
+          for (const itemId of ["intersection-a", "intersection-b"]) {
+            /** Interleaved receipts force a real empty intersection throughout the durable order. */
+            const receipt = await inventory.stock.receive({
+              /** Freeze one independent physical delivery. */
+              operationId: itemId + "-receipt-" + round,
+              /** Keep all deliveries within the fixed test clock. */
+              occurredAtEpochMs: time0 + round,
+              /** The item-a placement never occurs in the item-b alternatives. */
+              to: {
+                /** Select the current item's exact active revision. */
+                itemId,
+                /** Each item-b receipt belongs to exactly one alternative placement. */
+                placementNodeId: itemId === "intersection-a"
+                  ? "intersection-a-bin"
+                  : "intersection-b-bin-" + (round % alternativeCount),
+              },
+              /** Each event adds one real physical piece. */
+              amount: stockAmount("1", "piece"),
+            });
+            journal.append(receipt.event);
+          }
+        }
+        /** Count reads of real numeric posting elements, including binary seeks and heap comparisons. */
+        let visitedPostings = 0;
+        /** Preserve exact original list references for restoration after the observation. */
+        const retainedPostings = [...journal["sequencesByResourceKey"]];
+        /** Body reads remain separately observable from private posting-element reads. */
+        const eventReads = vi.spyOn(journal["eventsById"], "get");
+        try {
+          for (const [key, rows] of retainedPostings) {
+            journal["sequencesByResourceKey"].set(key, new Proxy(rows, {
+              /** Observe only dense sequence-element access and forward the unmodified list behavior. */
+              get(target, property, receiver) {
+                if (typeof property === "string" && /^\d+$/.test(property)) visitedPostings += 1;
+                return Reflect.get(target, property, receiver);
+              },
+            }));
+          }
+          /** Equal-size groups have no common event despite both dimensions being populated. */
+          const page = journal.queryEvents({
+            /** This item supplies exactly 128 real receipt sequences. */
+            itemIds: ["intersection-a"],
+            /** These alternatives collectively supply the other 128 receipt sequences. */
+            placementNodeIds,
+            /** Both directions must seek and stop under the same intersection rule. */
+            direction,
+            /** Empty results cannot justify scanning every alternative for every candidate. */
+            limit: 3,
+          });
+          expect(page.events).toEqual([]);
+          expect(page.nextCursor).toBeUndefined();
+          expect(eventReads).not.toHaveBeenCalled();
+          postingReads.push(visitedPostings);
+        } finally {
+          for (const [key, rows] of retainedPostings) journal["sequencesByResourceKey"].set(key, rows);
+          eventReads.mockRestore();
+        }
+      }
+      /** Retain exact observed work in the baseline and fixed test logs. */
+      console.info("journal alternative posting reads", direction, postingReads);
+      // Quadrupling alternatives with the same 256 receipts should grow merge work, not multiply every candidate probe.
+      expect(postingReads[1]).toBeLessThan(postingReads[0]! * 2);
+    },
+  );
 
   it("indexes operation, sequence, whereabouts, and current correction without flat-world scans", () => {
     const journal = createInMemoryInventorySegmentedEventJournal();
