@@ -1,7 +1,7 @@
 import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { inventoryCatalogBootstrapIsAvailable, prepareInventoryScopedCatalog, inventoryStorageSupportsKeyedCatalog, type InventoryKeyedCatalogStorageCapability } from "./scoped-catalog-context.js";
 import { InventoryCatalogRecordKind, InventoryCatalogRevisionConflictError, type InventoryCatalogKey } from "./keyed-catalog-contract.js";
-import { inventoryCatalogFromSnapshot, type InventoryCatalog, type InventoryCatalogSnapshot } from "./catalog.js";
+import { InventoryCompositionOutputLotPolicy, inventoryCatalogFromSnapshot, type InventoryCatalog, type InventoryCatalogSnapshot } from "./catalog.js";
 import { createInventoryCompositionOpenEvent, type CreateInventoryCompositionOpenEventInput } from "./composition.js";
 import type { InventoryEventDraft } from "./events.js";
 import { inventoryLotIdentity, type ItemId, type LotId } from "./model.js";
@@ -86,17 +86,24 @@ export async function prepareInventoryCompositionOpen(input: PrepareInventoryCom
     try {
       /** Output lot assertions also validate their owning item's published tracking definition. */
       let catalog = context.catalog;
+      const composition = catalog.compositionForSourcePackagingRevision(command.from.packagingRevisionId);
       if (context.initialCatalog === undefined) {
         /** Only output item pointers remain outside the already captured source dependency closure. */
         const keys: InventoryCatalogKey[] = [];
-        for (const output of catalog.compositionForSourcePackagingRevision(command.from.packagingRevisionId).outputs) {
+        for (const output of composition.outputs) {
           keys.push({ kind: InventoryCatalogRecordKind.ActiveItem, id: catalog.itemRevision(output.itemRevisionId).itemId });
         }
         catalog = await context.catalogForKeys(keys);
       }
-      /** The builder consumes only its exact source lot, without a stock/history projection. */
+      /** Only inheriting output policies consume the exact source lot's metadata. */
+      const inheritsSourceLot = composition.outputs.some(
+        /** Explicit or lot-free outputs cannot depend on the source lot assertion. */
+        (output) => output.lotPolicy === InventoryCompositionOutputLotPolicy.InheritSource ||
+          output.lotPolicy === InventoryCompositionOutputLotPolicy.InheritSourceWhenPresent,
+      );
+      /** The builder consumes only its required source lot, without a stock/history projection. */
       const lots = createInventorySparseRecord<InventoryProjectedLotDefinition>();
-      if (command.from.lotId !== undefined) {
+      if (command.from.lotId !== undefined && inheritsSourceLot) {
         const lot = await storage.readSegmentedLotDefinition({ itemId: command.from.itemId, lotId: command.from.lotId });
         if (lot !== undefined) setInventorySparseRecordValue(lots, inventoryLotIdentity(command.from.itemId, command.from.lotId), lot);
       }

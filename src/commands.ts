@@ -1384,6 +1384,13 @@ export function createInventoryReclassificationManyEvent(
 export function createInventoryRevisionTransitionEvent(
   input: CreateInventoryRevisionTransitionInput
 ): InventoryEventDraft {
+  return defineInventoryEvent({ catalog: input.catalog, event: createInventoryRevisionTransitionDraft(input) });
+}
+
+/** Build the reviewed transition's exact fields before current-catalogue admission or retained-operation replay. */
+export function createInventoryRevisionTransitionDraft(
+  input: Omit<CreateInventoryRevisionTransitionInput, "catalog">
+): InventoryEventDraft {
   assertNonEmptyMovementLines(input.lines, "revision-transition");
   const stockEffects: InventoryStockEffect[] = [];
   const transfers: InventoryPositiveLayerProvenanceTransfer[] = [];
@@ -1414,18 +1421,15 @@ export function createInventoryRevisionTransitionEvent(
     });
     transfers.push({ from, to });
   }
-  return defineInventoryEvent({
-    catalog: input.catalog,
-    event: {
-      ...movementEventDraft({
-        kind: InventoryEventKind.RevisionTransition,
-        header: input,
-        stockEffects,
-      }),
-      revisionTransition: input.transition,
-      positiveLayerProvenanceTransfers: transfers,
-    },
-  });
+  return {
+    ...movementEventDraft({
+      kind: InventoryEventKind.RevisionTransition,
+      header: input,
+      stockEffects,
+    }),
+    revisionTransition: input.transition,
+    positiveLayerProvenanceTransfers: transfers,
+  };
 }
 
 /** Create an explicit loose/inner -> intact-package event. */

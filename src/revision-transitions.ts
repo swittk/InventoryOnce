@@ -352,12 +352,13 @@ export function planInventoryRevisionTransitionInContext({
   };
 }
 
-/** Recheck the supplied request against its frozen evidence before checking or replaying an operation.
- * Caller-owned preview objects are not an authorization to change a conversion's intent.
+/** Recheck the request against its frozen evidence before checking or replaying an operation.
+ * Replay uses the approved units without a current catalogue read; new event admission still verifies their exact definitions.
+ * Callers already holding a catalogue may also check that ownership here.
  */
 export function assertInventoryRevisionTransitionPlanIntent(
   plan: InventoryRevisionTransitionPlan,
-  catalog: InventoryCatalogLookup
+  catalog?: InventoryCatalogLookup
 ): void {
   const request = plan.request;
   const evidence = plan.evidence;
@@ -379,17 +380,17 @@ export function assertInventoryRevisionTransitionPlanIntent(
   if (inventoryStockSelectorIdentity(selector) !== evidence.selectorIdentity) {
     throw new Error("Revision-transition request selector differs from the approved conversion scope.");
   }
-  const source = catalog.itemRevision(request.fromRevisionId);
-  const target = catalog.itemRevision(request.toRevisionId);
+  const source = catalog?.itemRevision(request.fromRevisionId);
+  const target = catalog?.itemRevision(request.toRevisionId);
   if (
-    source.itemId !== request.itemId ||
-    target.itemId !== request.itemId ||
+    (source !== undefined && source.itemId !== request.itemId) ||
+    (target !== undefined && target.itemId !== request.itemId) ||
     !quantityEq(
-      parseQuantity(request.conversion.sourceAmount, source.primaryAxis.unit),
+      parseQuantity(request.conversion.sourceAmount, source?.primaryAxis.unit ?? evidence.sourceUnit.unit),
       evidence.sourceUnit
     ) ||
     !quantityEq(
-      parseQuantity(request.conversion.targetAmount, target.primaryAxis.unit),
+      parseQuantity(request.conversion.targetAmount, target?.primaryAxis.unit ?? evidence.targetUnit.unit),
       evidence.targetUnit
     )
   ) {

@@ -222,12 +222,10 @@ export async function captureInventoryItemCatalog(
         for (const item of catalog.itemRevisionsForItem(input.itemId)) for (const packaging of catalog.packagingRevisionsForItemRevision(item.revisionId)) {
           sourceKeys.push({ kind: InventoryCatalogRecordKind.SourceComposition, id: packaging.revisionId });
         }
-        const bindings = await storage.readInventoryCatalogRecords({ catalogRoot: head.catalogRoot, keys: sourceKeys });
-        for (const binding of bindings) if (binding !== undefined) {
-          keys.push({ kind: InventoryCatalogRecordKind.SourceComposition, id: binding.id });
-          compositionSources.push(binding.id);
+        catalog = await prepared.catalogForKeys(sourceKeys);
+        for (const key of sourceKeys) {
+          if (prepared.recordForKey(key) !== undefined) compositionSources.push(key.id);
         }
-        if (compositionSources.length !== 0) catalog = await prepared.catalogForKeys(keys);
       }
       const compositions = compositionSources.map(/** Resolve each selected package’s unique immutable composition. */ (id) => catalog.compositionForSourcePackagingRevision(id));
       compositions.sort(compareCompositionRevision);

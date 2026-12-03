@@ -74,6 +74,8 @@ function inventoryCatalogLookupBucketIdentity({
 export interface InventoryExtensibleCatalogLookup {
   /** Synchronous access to definitions already prepared for this attempt. */
   readonly catalog: InventoryCatalogLookup;
+  /** Read one prepared exact row or its captured absence without another adapter request. */
+  readonly recordForKey: (key: InventoryCatalogKey) => InventoryCatalogRecord | undefined;
   /** Load only unseen exact keys and dependencies, retaining the same semantic lookup. */
   readonly catalogForKeys: (keys: readonly InventoryCatalogKey[]) => Promise<InventoryCatalogLookup>;
   /** Complete only new relationship buckets at this captured root, retaining earlier pages and dependencies. */
@@ -402,6 +404,8 @@ export async function prepareInventoryExtensibleCatalogLookup({
   };
   return {
     catalog: lookup,
+    /** The existing closure distinguishes a known absence from an unprepared key. */
+    recordForKey: readRecord,
     /** Later selected pools share the captured root and only follow unseen exact dependencies. */
     catalogForKeys: async (additionalKeys) => {
       await extendInventoryCatalogClosure({ reader, catalogRoot, keys: additionalKeys }, closure);

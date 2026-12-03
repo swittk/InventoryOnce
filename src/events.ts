@@ -1103,6 +1103,41 @@ export function inventoryEventIntentFingerprint(
   ]);
 }
 
+/** Fingerprint the transition constructor's draft in publication order; new work still requires defineInventoryEvent. */
+export function inventoryRevisionTransitionDraftIntentFingerprint(event: InventoryEventDraft): string {
+  /** The constructor already normalizes positions; reuse the event owner's existing effect ordering. */
+  const effects = event.stockEffects.map(
+    /** Cache each selected position identity once, exactly as published-effect normalization does. */
+    (effect) => ({
+      /** Preserve the constructor's exact selected leg. */
+      effect,
+      /** Share publication's canonical position-order key. */
+      positionIdentity: inventoryStockPositionIdentity(effect.position),
+    }),
+  );
+  effects.sort(compareNormalizedStockEffect);
+  /** Revision transitions retain paired FIFO continuity in the same order as their admitted event. */
+  const transfers = (event.positiveLayerProvenanceTransfers ?? []).map(
+    /** Cache both endpoints for the existing destination/source comparator. */
+    (transfer) => ({
+      /** Preserve this exact FIFO continuity pair. */
+      transfer,
+      /** Resolve equal destination ordering by the retained source identity. */
+      fromIdentity: inventoryStockPositionIdentity(transfer.from),
+      /** Publication orders continuity pairs by their destination first. */
+      toIdentity: inventoryStockPositionIdentity(transfer.to),
+    }),
+  );
+  transfers.sort(compareNormalizedPositiveLayerProvenanceTransfer);
+  return inventoryEventIntentFingerprint({
+    ...event,
+    /** Compare exact stock legs in their admitted event order. */
+    stockEffects: effects.map(unwrapNormalizedStockEffect),
+    /** Compare the same paired continuity assertions in their admitted event order. */
+    positiveLayerProvenanceTransfers: transfers.map(unwrapNormalizedPositiveLayerProvenanceTransfer),
+  });
+}
+
 /** Validate and normalize one structured physical transfer lifecycle transition. */
 function normalizeInventoryTransferLifecycleChange(
   kind: InventoryEventKind,

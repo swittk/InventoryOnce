@@ -2930,6 +2930,43 @@ export function defineInventoryCatalog(
   return InventoryCatalog.define(input);
 }
 
+/** Order a composition declaration exactly as admission does before comparing retained immutable content. */
+function orderInventoryCompositionDeclaration(
+  composition: InventoryCompositionDefinitionRevision
+): InventoryCompositionDefinitionRevision {
+  return { ...composition, outputs: [...composition.outputs].sort(compareCompositionOutput) };
+}
+
+/** Preserve input/output roles while applying admission's independent line ordering to a declaration. */
+function orderInventoryTransformationDeclaration(
+  transformation: InventoryTransformationDefinitionRevision
+): InventoryTransformationDefinitionRevision {
+  return { ...transformation,
+    inputs: [...transformation.inputs].sort(compareTransformationLine),
+    outputs: [...transformation.outputs].sort(compareTransformationLine),
+  };
+}
+
+/** Match collection admission's member and rollup ordering without fetching retained dependencies again. */
+function orderInventoryCollectionDeclaration(
+  collection: InventoryCollectionDefinitionRevision
+): InventoryCollectionDefinitionRevision {
+  /** Normalize each rollup's members before ordering the independent rollup identities. */
+  const rollups = (collection.rollups ?? []).map(
+    /** Preserve exact conversions while normalizing each unordered rollup member family. */
+    (rollup) => ({ ...rollup, members: [...rollup.members].sort(compareCollectionRollupMember) }),
+  );
+  rollups.sort(compareCollectionRollup);
+  return { ...collection, members: [...collection.members].sort(compareCollectionMember), rollups };
+}
+
+/** Keep exact pool conversions while matching admission's unordered member ordering. */
+function orderInventoryFungibilityDeclaration(
+  pool: InventoryFungibilityPoolDefinitionRevision
+): InventoryFungibilityPoolDefinitionRevision {
+  return { ...pool, members: [...pool.members].sort(compareFungibilityMember) };
+}
+
 /** Fingerprint declared intent with admission's unordered-field ordering, independent of the current catalogue. */
 export function inventoryCatalogExtensionDigest(extension: Omit<ExtendInventoryCatalogInput, "catalog">): string {
   return inventoryCatalogDigest({
@@ -2942,33 +2979,10 @@ export function inventoryCatalogExtensionDigest(extension: Omit<ExtendInventoryC
       }),
     ),
     activeItemRevisionIds: extension.activeItemRevisionIds ?? {},
-    compositionRevisions: (extension.compositionRevisions ?? []).map(
-      /** Output declaration order does not change admitted composition meaning. */
-      (composition) => ({ ...composition, outputs: [...composition.outputs].sort(compareCompositionOutput) }),
-    ),
-    transformationRevisions: (extension.transformationRevisions ?? []).map(
-      /** Inputs and outputs keep separate meanings while each line family follows admission order. */
-      (transformation) => ({ ...transformation,
-        inputs: [...transformation.inputs].sort(compareTransformationLine),
-        outputs: [...transformation.outputs].sort(compareTransformationLine),
-      }),
-    ),
-    collectionRevisions: (extension.collectionRevisions ?? []).map(
-      /** Collection membership and scalar rollups use the same ordering as their definition owner. */
-      (collection) => {
-        /** Normalize each rollup's members before ordering the independent rollup identities. */
-        const rollups = (collection.rollups ?? []).map(
-          /** Preserve exact conversions while normalizing each unordered rollup member family. */
-          (rollup) => ({ ...rollup, members: [...rollup.members].sort(compareCollectionRollupMember) }),
-        );
-        rollups.sort(compareCollectionRollup);
-        return { ...collection, members: [...collection.members].sort(compareCollectionMember), rollups };
-      },
-    ),
-    fungibilityRevisions: (extension.fungibilityRevisions ?? []).map(
-      /** Pool equivalence preserves each exact member conversion independently of declaration order. */
-      (pool) => ({ ...pool, members: [...pool.members].sort(compareFungibilityMember) }),
-    ),
+    compositionRevisions: (extension.compositionRevisions ?? []).map(orderInventoryCompositionDeclaration),
+    transformationRevisions: (extension.transformationRevisions ?? []).map(orderInventoryTransformationDeclaration),
+    collectionRevisions: (extension.collectionRevisions ?? []).map(orderInventoryCollectionDeclaration),
+    fungibilityRevisions: (extension.fungibilityRevisions ?? []).map(orderInventoryFungibilityDeclaration),
   });
 }
 
@@ -3014,7 +3028,7 @@ export function extendInventoryCatalog({
     ),
     compositionRevisions: mergeInventoryCatalogRevisionFamily(
       catalog.compositionRevisions,
-      compositionRevisions,
+      compositionRevisions.map(orderInventoryCompositionDeclaration),
       /** Read one immutable composition revision identity. */
       (revision) => revision.revisionId,
       inventoryCompositionRevisionDigest,
@@ -3026,7 +3040,7 @@ export function extendInventoryCatalog({
     },
     transformationRevisions: mergeInventoryCatalogRevisionFamily(
       catalog.transformationRevisions,
-      transformationRevisions,
+      transformationRevisions.map(orderInventoryTransformationDeclaration),
       /** Read one immutable transformation revision identity. */
       (revision) => revision.revisionId,
       inventoryTransformationRevisionDigest,
@@ -3038,7 +3052,7 @@ export function extendInventoryCatalog({
     },
     collectionRevisions: mergeInventoryCatalogRevisionFamily(
       catalog.collectionRevisions,
-      collectionRevisions,
+      collectionRevisions.map(orderInventoryCollectionDeclaration),
       /** Read one immutable collection revision identity. */
       (revision) => revision.revisionId,
       inventoryCollectionRevisionDigest,
@@ -3050,7 +3064,7 @@ export function extendInventoryCatalog({
     },
     fungibilityRevisions: mergeInventoryCatalogRevisionFamily(
       catalog.fungibilityRevisions,
-      fungibilityRevisions,
+      fungibilityRevisions.map(orderInventoryFungibilityDeclaration),
       /** Read one immutable fungibility revision identity. */
       (revision) => revision.revisionId,
       inventoryFungibilityRevisionDigest,
@@ -3102,7 +3116,7 @@ export function normalizeInventoryCatalogAdmission({
   /** Normalize new heterogeneous definitions with the existing output and lot-policy owner. */
   const compositionRevisions: InventoryCompositionDefinitionRevision[] = [];
   for (const definition of inventoryCatalogNewRevisions({
-    retained: context.compositionRevisions, appended: extension.compositionRevisions ?? [],
+    retained: context.compositionRevisions, appended: (extension.compositionRevisions ?? []).map(orderInventoryCompositionDeclaration),
     digest: inventoryCompositionRevisionDigest, label: "composition",
   })) {
     // Retained collision rows need not have unrelated dependencies loaded. Supply only this new definition's inputs.
@@ -3153,7 +3167,7 @@ export function normalizeInventoryCatalogAdmission({
   /** Reusable transformations retain the existing exact line and measurement validation. */
   const transformationRevisions: InventoryTransformationDefinitionRevision[] = [];
   for (const definition of inventoryCatalogNewRevisions({
-    retained: context.transformationRevisions, appended: extension.transformationRevisions ?? [],
+    retained: context.transformationRevisions, appended: (extension.transformationRevisions ?? []).map(orderInventoryTransformationDeclaration),
     digest: inventoryTransformationRevisionDigest, label: "transformation",
   })) {
     /** Supply only this recipe's exact inputs and outputs; missing revisions remain the shared validator's decision. */
@@ -3172,7 +3186,7 @@ export function normalizeInventoryCatalogAdmission({
 
   /** Resolve arbitrary-order new collections together with their retained nested closure. */
   const rawCollections = inventoryCatalogNewRevisions({
-    retained: context.collectionRevisions, appended: extension.collectionRevisions ?? [],
+    retained: context.collectionRevisions, appended: (extension.collectionRevisions ?? []).map(orderInventoryCollectionDeclaration),
     digest: inventoryCollectionRevisionDigest, label: "collection",
   });
   const collectionRevisions: InventoryCollectionDefinitionRevision[] = [];
@@ -3208,7 +3222,7 @@ export function normalizeInventoryCatalogAdmission({
   /** Fungibility quantities and axis compatibility remain owned by the existing normalizer. */
   const fungibilityRevisions: InventoryFungibilityPoolDefinitionRevision[] = [];
   for (const definition of inventoryCatalogNewRevisions({
-    retained: context.fungibilityRevisions, appended: extension.fungibilityRevisions ?? [],
+    retained: context.fungibilityRevisions, appended: (extension.fungibilityRevisions ?? []).map(orderInventoryFungibilityDeclaration),
     digest: inventoryFungibilityRevisionDigest, label: "fungibility",
   })) {
     /** Supply this pool's exact members; missing references and axis/quantity validity remain the normalizer's decision. */

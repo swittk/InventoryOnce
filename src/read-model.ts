@@ -89,7 +89,11 @@ export interface InventoryStockSummary {
 
 /** Inputs for building one generic physical stock summary. */
 export interface SummarizeInventoryStockInput {
-  /** Frozen catalogue retaining active and historical item/package revisions. */
+  /**
+   * Complete catalogue or prepared lookup with ItemRevision keys for every requested or returned row revision.
+   * Omitting selector.itemRevisionIds also requires the selector item's ActiveItem pointer and its target revision.
+   * A complete InventoryCatalog already supplies these lookups.
+   */
   readonly catalog: InventoryCatalogLookup;
   /** Current committed physical stock projection. */
   readonly projection: InventoryProjectionState;
@@ -126,7 +130,11 @@ export function findInventoryEventByOperationId(
 
 /** Inputs for listing exact package revisions available to application unit pickers. */
 export interface ListInventoryPackagingRevisionsInput {
-  /** Frozen catalogue containing current and historical package definitions. */
+  /**
+   * Complete catalogue or prepared lookup with PackagingByItemRevision for an exact itemRevisionId.
+   * A broad request also needs ItemRevisionsByItem and a complete package bucket for each retained revision.
+   * Exact package rows alone do not establish complete bucket membership; InventoryCatalog supplies both.
+   */
   readonly catalog: InventoryCatalogLookup;
   /** Stable item whose package revisions should be returned. */
   readonly itemId: ItemId;
@@ -148,7 +156,11 @@ export function summarizeInventoryStock({
 
 /** Physical summary inputs already resolved at one published revision. */
 interface SummarizeInventoryStockPositionsInput {
-  /** Catalogue published at the same revision as the stock rows. */
+  /**
+   * Same-cut catalogue with ItemRevision keys for every selected or returned row revision.
+   * Without selector.itemRevisionIds, prepare ActiveItem for selector.itemId and its target ItemRevision too.
+   * A complete InventoryCatalog already supplies these lookups.
+   */
   readonly catalog: InventoryCatalogLookup;
   /** Normalized selector used to obtain the rows. */
   readonly selector: InventoryStockSelector;

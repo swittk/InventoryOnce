@@ -1178,6 +1178,20 @@ describe("indexed composition preview and opening", () => {
     expect(await storage.readOperation("open-pack")).toBeUndefined();
     expect(storage.readSegmentedStockHead()).toEqual(before);
     const result = await inventory.compositions.open(command);
+    expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
+    expect(storage.readPositionSegment().positionsByItem(fixture.oldPackItem.itemId)).toEqual([]);
+    expect(storage.readPositionSegment().positionsByItem("active-a")).toEqual([{
+      /** The original native publication credits the exact inherited-lot component position. */
+      key: { itemId: "active-a", itemRevisionId: "active-a-v1", placementNodeId: "room", lotId: "PACK-LOT" },
+      /** Observe all 21 tablets before replay could complete any missing leg. */
+      measurements: tablets("21"),
+    }]);
+    expect(storage.readPositionSegment().positionsByItem("placebo-a")).toEqual([{
+      /** The second output remains a separate exact physical component. */
+      key: { itemId: "placebo-a", itemRevisionId: "placebo-a-v1", placementNodeId: "room", lotId: "PACK-LOT" },
+      /** Require all seven placebo tablets in the same completed publication. */
+      measurements: tablets("7"),
+    }]);
     expect(result.event.stockEffects).toEqual(preview.event.stockEffects);
     expect(result.event.lotDefinitions).toEqual(preview.event.lotDefinitions);
     expect(result.receipt.worldRevision).toBe(before.worldRevision + 1);
@@ -1408,7 +1422,12 @@ describe("indexed composition preview and opening", () => {
     const storage = createInMemoryInventoryDurableStorage();
     const initial = createInventoryOnce({ storage, catalog: fixture.catalog, clock: clockAt(time3) });
     const from = { itemId: fixture.oldPackItem.itemId, placementNodeId: "room", lotId: "PACK-LOT", packagingRevisionId: fixture.oldPack.revisionId };
-    await initial.stock.receive({ operationId: "receive-pack", occurredAtEpochMs: time0, to: from, amount: packageAmount(1, fixture.oldPack.revisionId), lot: { expiresAtEpochMs: time3 } });
+    const root = await initial.stock.receive({ operationId: "receive-pack", occurredAtEpochMs: time0, to: from, amount: packageAmount(1, fixture.oldPack.revisionId), lot: { expiresAtEpochMs: time3 } });
+    const peer = createInventoryOnce({ storage: {
+      ...canonicalForwardingStorage(storage),
+      /** The authorized metadata correction uses its own canonical reader outside the native preview guard. */
+      readWorld: storage.readWorld.bind(storage),
+    }, clock: clockAt(time3) });
     const before = storage.readSegmentedStockHead();
     /** Publish the peer on the first lot read and prove the preview reads again after rebasing. */
     let lotReads = 0;
@@ -1441,6 +1460,15 @@ describe("indexed composition preview and opening", () => {
               activeItemRevisionIds: { [other.itemId]: other.revisionId },
             },
           });
+          await peer.stock.correct({
+            operationId: "correct-preview-source-lot", occurredAtEpochMs: time2,
+            correctsEventId: root.event.eventId, reason: "Correct the retained receipt's expiry.",
+            /** Only the original metadata root may legitimately change this lot assertion. */
+            replaceWith: (plans) => plans.receive({
+              occurredAtEpochMs: time0, to: from, amount: packageAmount(1, fixture.oldPack.revisionId),
+              lot: { expiresAtEpochMs: time2 },
+            }),
+          });
           if (failLotRead) throw new Error("Lot read rejected after a genuine publication.");
         }
         return current;
@@ -1455,10 +1483,14 @@ describe("indexed composition preview and opening", () => {
       const preview = await inventory.compositions.previewOpen({ operationId: "preview", occurredAtEpochMs: time1, from, packageCount: 1 });
       /** Compare the returned preview with the actual head published by the peer. */
       const published = storage.readSegmentedStockHead();
-      expect(published).toMatchObject({ worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1 });
+      expect(published).toMatchObject({ worldRevision: before.worldRevision + 2, recordSequence: before.recordSequence + 2 });
       expect(published.catalogRoot).not.toBe(before.catalogRoot);
       expect(preview).toMatchObject({ worldRevision: published.worldRevision, recordSequence: published.recordSequence });
       expect(lotReads).toBe(2);
+      expect(preview.event.lotDefinitions).toEqual([
+        { itemId: "active-a", lotId: "PACK-LOT", expiresAtEpochMs: time2 },
+        { itemId: "placebo-a", lotId: "PACK-LOT", expiresAtEpochMs: time2 },
+      ]);
       expect(world).not.toHaveBeenCalled();
     } finally {
       lot.mockRestore();
@@ -1711,5 +1743,65 @@ it.each([false, true].flatMap(
   if (worldRead !== undefined) {
     expect(worldRead).not.toHaveBeenCalled();
     worldRead.mockRestore();
+  }
+});
+
+
+it("previews and opens lot-free outputs without reading unused source-lot metadata", async () => {
+  const fixture = ocpCatalog();
+  const retained = fixture.catalog.compositionRevision("brand-x-composition-v1");
+  const catalog = defineInventoryCatalog({
+    itemRevisions: fixture.catalog.itemRevisions,
+    activeItemRevisionIds: fixture.catalog.activeItemRevisionIds,
+    packagingRevisions: fixture.catalog.packagingRevisions,
+    compositionRevisions: [{ ...retained, outputs: retained.outputs.map(
+      /** The immutable output policies deliberately discard source-lot identity and metadata. */
+      (output) => ({ ...output, lotPolicy: InventoryCompositionOutputLotPolicy.None }),
+    ) }],
+    activeCompositionRevisionIds: { [retained.compositionId]: retained.revisionId },
+  });
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({ storage, catalog, clock: clockAt(time3) });
+  const from = { itemId: fixture.oldPackItem.itemId, placementNodeId: "room",
+    lotId: "PACK-LOT", packagingRevisionId: fixture.oldPack.revisionId };
+  await inventory.stock.receive({ operationId: "receive-lot-free-output-pack", occurredAtEpochMs: time0,
+    to: from, amount: packageAmount(1, fixture.oldPack.revisionId),
+    lot: { manufacturedAtEpochMs: time0, expiresAtEpochMs: time3 } });
+  const before = storage.readSegmentedStockHead();
+  const lot = vi.spyOn(storage, "readSegmentedLotDefinition").mockImplementation(
+    /** An unrelated unavailable metadata dependency must not block outputs that cannot inherit it. */
+    () => { throw new Error("Unused source-lot metadata was requested."); },
+  );
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Lot-free opening materialized the complete world."));
+  try {
+    const command = { operationId: "open-lot-free-outputs", occurredAtEpochMs: time1, from, packageCount: 1 };
+    const preview = await inventory.compositions.previewOpen(command);
+    expect(preview).toMatchObject({ worldRevision: before.worldRevision, recordSequence: before.recordSequence });
+    expect(preview.event.lotDefinitions ?? []).toEqual([]);
+    expect(preview.event.stockEffects.map(
+      /** Keep all exact debit and credit positions, including the source package's retained lot. */
+      (effect) => ({ position: effect.position, quantity: effect.measurementsDelta.primary.quantity }),
+    ).sort((left, right) => left.position.itemId.localeCompare(right.position.itemId))).toEqual([
+      { position: { itemId: "active-a", itemRevisionId: "active-a-v1", placementNodeId: "room" }, quantity: parseQuantity("21", "tablet") },
+      { position: { ...from, itemRevisionId: fixture.oldPackItem.revisionId }, quantity: parseQuantity("-1", "pack") },
+      { position: { itemId: "placebo-a", itemRevisionId: "placebo-a-v1", placementNodeId: "room" }, quantity: parseQuantity("7", "tablet") },
+    ]);
+    expect(storage.readSegmentedStockHead()).toEqual(before);
+    expect(await storage.readOperation(command.operationId)).toBeUndefined();
+    const opened = await inventory.compositions.open(command);
+    expect(opened.event.stockEffects).toEqual(preview.event.stockEffects);
+    expect(opened.event.lotDefinitions ?? []).toEqual([]);
+    expect(storage.readPositionSegment().positionsByItemRevision("active-a-v1").map(
+      /** Observe the complete published output row independently of the returned event. */
+      (position) => ({ key: position.key, quantity: position.measurements.primary.quantity }),
+    )).toEqual([{ key: { itemId: "active-a", itemRevisionId: "active-a-v1", placementNodeId: "room" }, quantity: parseQuantity("21", "tablet") }]);
+    expect(storage.readPositionSegment().positionsByItemRevision("placebo-a-v1").map(
+      /** Preserve the second component's exact lot-free physical row. */
+      (position) => ({ key: position.key, quantity: position.measurements.primary.quantity }),
+    )).toEqual([{ key: { itemId: "placebo-a", itemRevisionId: "placebo-a-v1", placementNodeId: "room" }, quantity: parseQuantity("7", "tablet") }]);
+    expect(lot).not.toHaveBeenCalled();
+    expect(world).not.toHaveBeenCalled();
+  } finally {
+    lot.mockRestore(); world.mockRestore();
   }
 });

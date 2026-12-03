@@ -308,29 +308,68 @@ async function nativeSummaryFixture() {
   const zero = defineScalarInventoryItem({ itemId: "native-zero", revisionId: "native-zero-v1", axisId: "pieces", unit: "piece" });
   const cold = defineScalarInventoryItem({ itemId: "native-cold", revisionId: "native-cold-v1", axisId: "pieces", unit: "piece" });
   const catalog = defineInventoryCatalog({
+    /** Retain both generations and the independent nonmember alongside the exact members. */
     itemRevisions: [old, active, member, zero, cold],
+    /** Current item activation must not replace the nested collection's historical membership. */
     activeItemRevisionIds: { [old.itemId]: active.revisionId, [member.itemId]: member.revisionId, [zero.itemId]: zero.revisionId, [cold.itemId]: cold.revisionId },
+    /** Freeze nested exact membership and the scalar conversion used by the read model. */
     collectionRevisions: [{
-      collectionId: "native-collection", revisionId: "native-collection-v1",
+      /** Stable top-level collection requested by the public reader. */
+      collectionId: "native-collection",
+      /** Exact retained collection whose membership supplies the expected totals. */
+      revisionId: "native-collection-v1",
+      /** Include the historical nested member, an independent member, and a zero-balance member. */
       members: [
         { kind: InventoryCollectionMemberKind.CollectionRevision, revisionId: "native-nested-v1" },
         { kind: InventoryCollectionMemberKind.ItemRevision, revisionId: member.revisionId },
         { kind: InventoryCollectionMemberKind.ItemRevision, revisionId: zero.revisionId },
       ],
-      rollups: [{ rollupId: "pieces", basisAxisId: "pieces", basisUnit: unitCode("piece"),
+      /** The collection's one-to-one rollup distinguishes it from the pool's member conversion below. */
+      rollups: [{
+        /** Exact scalar rollup selected in the returned collection summary. */
+        rollupId: "pieces",
+        /** Shared counting axis across all retained members. */
+        basisAxisId: "pieces",
+        /** Keep quantities in pieces without introducing a different unit conversion. */
+        basisUnit: unitCode("piece"),
+        /** Preserve signed and zero contributions for all three exact member revisions. */
         members: [old, member, zero].map(
-          /** Exact 1:1 roll-up keeps the zero and signed contributions visible. */
-          (item) => ({ itemRevisionId: item.revisionId, measurementAxisId: "pieces", memberQuantity: parseQuantity("1", "piece"), rollupQuantity: parseQuantity("1", "piece") })),
+          /** Each retained item contributes one piece for each physical piece. */
+          (item) => ({
+            /** Resolve the exact retained revision, including native-shared-v1. */
+            itemRevisionId: item.revisionId,
+            /** Read the declared primary counting axis. */
+            measurementAxisId: "pieces",
+            /** One physical member piece is the conversion denominator. */
+            memberQuantity: parseQuantity("1", "piece"),
+            /** The collection numerator stays one, unlike the fungibility member's two below. */
+            rollupQuantity: parseQuantity("1", "piece"),
+          })),
       }],
     }, {
-      collectionId: "native-nested", revisionId: "native-nested-v1",
+      /** Stable nested collection containing the shared item's historical form. */
+      collectionId: "native-nested",
+      /** Parent membership names this exact collection revision. */
+      revisionId: "native-nested-v1",
+      /** Select retained native-shared-v1 even while native-shared-v2 is active. */
       members: [{ kind: InventoryCollectionMemberKind.ItemRevision, revisionId: old.revisionId }],
     }],
+    /** Active pointers select each declared collection without rewriting their exact members. */
     activeCollectionRevisionIds: { "native-collection": "native-collection-v1", "native-nested": "native-nested-v1" },
+    /** Mutual fungibility reuses the same exact members with a distinct contribution for member. */
     fungibilityRevisions: [defineScalarInventoryFungibilityPool({
-      poolId: "native-pool", revisionId: "native-pool-v1", basisAxisId: "equivalent", basisUnit: "piece",
+      /** Stable pool requested by the public reader. */
+      poolId: "native-pool",
+      /** Exact retained pool defining these conversion ratios. */
+      revisionId: "native-pool-v1",
+      /** Pool equivalence is separate from each item's physical counting axis. */
+      basisAxisId: "equivalent",
+      /** Report the converted aggregate in piece-equivalents. */
+      basisUnit: "piece",
+      /** The independent member contributes two pool pieces per physical piece; old and zero remain one-to-one. */
       members: [{ item: old }, { item: member, poolQuantity: "2" }, { item: zero }],
     })],
+    /** Select this exact pool for active-pool reads. */
     activeFungibilityRevisionIds: { "native-pool": "native-pool-v1" },
   });
   const backing = createInMemoryInventoryDurableStorage();
@@ -758,7 +797,17 @@ describe("native selected summary acquisition and read contention", () => {
   });
 
   it.each(["collection", "fungibility", "summary", "positions", "parent", "children", "ancestry"] as const)("preserves canonical %s reads when optional capabilities are absent", async (kind) => {
-    const { native, canonical } = await nativeSummaryFixture();
-    expect(await readNativeSummaryFixture(kind, native)).toEqual(await readNativeSummaryFixture(kind, canonical));
+    const { backing, native, canonical } = await nativeSummaryFixture();
+    const readWorld = backing.readWorld.bind(backing);
+    const world = vi.spyOn(backing, "readWorld").mockRejectedValue(new Error("Native summary used the canonical world route."));
+    try {
+      const actual = await readNativeSummaryFixture(kind, native);
+      expect(world).not.toHaveBeenCalled();
+      world.mockImplementation(readWorld);
+      expect(actual).toEqual(await readNativeSummaryFixture(kind, canonical));
+      expect(world).toHaveBeenCalledTimes(1);
+    } finally {
+      world.mockRestore();
+    }
   });
 });

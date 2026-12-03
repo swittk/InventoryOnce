@@ -67,7 +67,12 @@ describe("indexed ordinary transformations", () => {
         measurements: scalarInventoryMeasurements("pieces", parseQuantity(quantity, "piece")),
       }]);
     }
-    expect(storage.readSegmentedLotDefinition({ itemId: "item-a", lotId: "B" })?.definition.expiresAtEpochMs).toBe(time3);
+    expect(storage.readSegmentedLotDefinition({ itemId: "item-a", lotId: "B" })).toMatchObject({
+      /** The output lot belongs to this transformation, independently of the genealogy edge's creator. */
+      rootEventId: result.event.eventId,
+      /** Preserve the original independent expiry observation. */
+      definition: { expiresAtEpochMs: time3 },
+    });
     // Check the original publication before a retry could restore a missing source edge.
     expect(await storage["segmentedOutgoingGenealogy"]({
       kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: "A",

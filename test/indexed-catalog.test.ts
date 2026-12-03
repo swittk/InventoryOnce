@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import {
   InventoryAllocationMethod, InventoryDeficitPolicy, defineInventoryCatalog, createInventoryOnce, defineScalarInventoryItem, defineScalarInventoryPackaging, inventoryCatalogFromSnapshot,
   publishInventoryCatalogExtension, publishInventoryCatalogIfChanged, parseQuantity, scalarInventoryMeasurements, stockAmount,
-  type InventoryTransformationDefinitionRevision,
+  InventoryCollectionMemberKind, InventoryCompositionOutputAmountKind, InventoryCompositionOutputLotPolicy,
+  defineInventoryComposition, defineInventoryTransformation, defineScalarInventoryFungibilityPool, extendInventoryCatalog,
+  type InventoryCollectionDefinitionRevision, type InventoryTransformationDefinitionRevision,
 } from "../src/index.js";
 import {
   createInMemoryInventoryDurableStorage, InMemoryInventoryDurableStorage,
@@ -11,6 +13,7 @@ import {
   type CommitInventorySegmentedCatalogOperationInput, type InventoryDurableStorage, type InventoryCatalogKeyedReader,
 } from "../src/storage-api.js";
 import { canonicalForwardingStorage, clockAt, createTabletCatalog, time0, time1, time2 } from "./test-fixtures.js";
+import type { InventoryCatalogExtension, InventoryCatalogKey } from "../src/keyed-catalog-contract.js";
 
 /** One immutable additional item with an explicit activation, matching first-use application declarations. */
 function itemExtension(itemId: string): {
@@ -1160,4 +1163,216 @@ it.each([
         measurements: { primary: { quantity: parseQuantity("1", "piece") } } },
     ]);
   } finally { restore(); }
+});
+
+
+for (const family of ["composition", "transformation", "collection", "fungibility"] as const) {
+  it.each([false, true])("normalizes repeated " + family + " declarations before immutable extension admission (canonical=%s)", async (canonical) => {
+    const a = itemExtension("family-a").itemRevisions[0];
+    const b = itemExtension("family-b").itemRevisions[0];
+    const tradePack = itemExtension("family-trade-pack").itemRevisions[0];
+    const itemRevisions = [a, b, tradePack];
+    const packaging = defineScalarInventoryPackaging({
+      item: tradePack, revisionId: "family-pack", packageUnit: "pack", contains: "1",
+    });
+    const amount = scalarInventoryMeasurements("pieces", parseQuantity("1", "piece"));
+    const composition = defineInventoryComposition({
+      definition: {
+        compositionId: "family-open", revisionId: "family-open-v1", sourcePackagingRevisionId: packaging.revisionId,
+        outputs: [
+          { outputId: "a", itemRevisionId: a.revisionId, lotPolicy: InventoryCompositionOutputLotPolicy.None,
+            amount: { kind: InventoryCompositionOutputAmountKind.Measured, measurements: amount } },
+          { outputId: "z", itemRevisionId: b.revisionId, lotPolicy: InventoryCompositionOutputLotPolicy.None,
+            amount: { kind: InventoryCompositionOutputAmountKind.Measured, measurements: amount } },
+        ],
+      },
+      itemRevisions, packagingRevisions: [packaging],
+    });
+    const transformation = defineInventoryTransformation({
+      definition: {
+        transformationId: "family-convert", revisionId: "family-convert-v1",
+        inputs: [{ lineId: "input-a", itemRevisionId: a.revisionId, amount }, { lineId: "input-z", itemRevisionId: b.revisionId, amount }],
+        outputs: [{ lineId: "output-a", itemRevisionId: a.revisionId, amount }, { lineId: "output-z", itemRevisionId: b.revisionId, amount }],
+      },
+      itemRevisions,
+    });
+    const collection: InventoryCollectionDefinitionRevision = {
+      collectionId: "family-set", revisionId: "family-set-v1",
+      members: [
+        { kind: InventoryCollectionMemberKind.ItemRevision, revisionId: a.revisionId },
+        { kind: InventoryCollectionMemberKind.ItemRevision, revisionId: b.revisionId },
+      ],
+    };
+    const pool = defineScalarInventoryFungibilityPool({
+      poolId: "family-pool", revisionId: "family-pool-v1", basisAxisId: "equivalent", basisUnit: "equivalent",
+      members: [{ item: a }, { item: b }],
+    });
+    const catalog = defineInventoryCatalog({
+      itemRevisions, activeItemRevisionIds: { [a.itemId]: a.revisionId, [b.itemId]: b.revisionId, [tradePack.itemId]: tradePack.revisionId },
+      packagingRevisions: [packaging],
+      compositionRevisions: [composition], activeCompositionRevisionIds: { [composition.compositionId]: composition.revisionId },
+      transformationRevisions: [transformation], activeTransformationRevisionIds: { [transformation.transformationId]: transformation.revisionId },
+      collectionRevisions: [collection], activeCollectionRevisionIds: { [collection.collectionId]: collection.revisionId },
+      fungibilityRevisions: [pool], activeFungibilityRevisionIds: { [pool.poolId]: pool.revisionId },
+    });
+    /** Each declaration repeats one retained unordered family without mutating the original definition. */
+    const repeats: Record<typeof family, InventoryCatalogExtension> = {
+      composition: { compositionRevisions: [{ ...composition, outputs: [...composition.outputs].reverse() }] },
+      transformation: { transformationRevisions: [{ ...transformation, inputs: [...transformation.inputs].reverse(), outputs: [...transformation.outputs].reverse() }] },
+      collection: { collectionRevisions: [{ ...collection, members: [...collection.members].reverse() }] },
+      fungibility: { fungibilityRevisions: [{ ...pool, members: [...pool.members].reverse() }] },
+    };
+    /** A true quantity or membership change remains a redefinition for each retained family. */
+    const changes: Record<typeof family, InventoryCatalogExtension> = {
+      composition: { compositionRevisions: [{ ...composition, outputs: composition.outputs.map(/** Change a retained output amount without changing its identity. */ (output) => ({
+        ...output, amount: { kind: InventoryCompositionOutputAmountKind.Measured,
+          measurements: scalarInventoryMeasurements("pieces", parseQuantity("2", "piece")) },
+      })) }] },
+      transformation: { transformationRevisions: [{ ...transformation, outputs: transformation.outputs.map(/** Change a retained transformation output while keeping its exact identity. */ (output) => ({
+        ...output, amount: scalarInventoryMeasurements("pieces", parseQuantity("2", "piece")),
+      })) }] },
+      collection: { collectionRevisions: [{ ...collection, members: collection.members.slice(0, 1) }] },
+      fungibility: { fungibilityRevisions: [{ ...pool, members: pool.members.map(/** Change the conversion ratio of the retained pool member. */ (member) => ({
+        ...member, poolQuantity: parseQuantity("2", pool.basisUnit),
+      })) }] },
+    };
+    /** Exact retained record keys make the post-publication observation independent of family list ordering. */
+    const keys: Record<typeof family, InventoryCatalogKey> = {
+      composition: { kind: InventoryCatalogRecordKind.CompositionRevision, id: composition.revisionId },
+      transformation: { kind: InventoryCatalogRecordKind.TransformationRevision, id: transformation.revisionId },
+      collection: { kind: InventoryCatalogRecordKind.CollectionRevision, id: collection.revisionId },
+      fungibility: { kind: InventoryCatalogRecordKind.FungibilityRevision, id: pool.revisionId },
+    };
+    const backing = createInMemoryInventoryDurableStorage();
+    const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+    await publishInventoryCatalogIfChanged({ storage, catalog, operationId: "family-seed", occurredAtEpochMs: time0 });
+    const inventory = createInventoryOnce({ storage, clock: clockAt(time2) });
+    const before = backing.readSegmentedStockHead();
+    const retained = await backing.readInventoryCatalogRecords({ catalogRoot: before.catalogRoot, keys: [keys[family]] });
+    const world = canonical ? undefined : vi.spyOn(backing, "readWorld")
+      .mockRejectedValue(new Error("Repeated family admission requested a complete world."));
+    try {
+      const unrelated = itemExtension("unrelated-family-item");
+      const extension = { ...repeats[family], ...unrelated };
+      const command = { operationId: "family-repeat", occurredAtEpochMs: time1, extension };
+      const result = await inventory.catalog.extend(command);
+      expect(result).toMatchObject({ published: true, replayed: false });
+      expect(await inventory.catalog.activeItem("unrelated-family-item")).toEqual(unrelated.itemRevisions[0]);
+      const after = backing.readSegmentedStockHead();
+      expect(await backing.readInventoryCatalogRecords({ catalogRoot: after.catalogRoot, keys: [keys[family]] })).toEqual(retained);
+      expect(after).toMatchObject({ worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1 });
+      expect(await inventory.catalog.extend(command)).toEqual({ ...result, replayed: true });
+      await expect(inventory.catalog.extend({ operationId: "family-changed", occurredAtEpochMs: time2, extension: changes[family] }))
+        .rejects.toThrow("cannot be redefined");
+      expect(backing.readSegmentedStockHead()).toEqual(after);
+      expect(extendInventoryCatalog({ catalog, ...repeats[family] })).toBe(catalog);
+      expect(() => extendInventoryCatalog({ catalog, ...changes[family] })).toThrow("cannot be redefined");
+      expect(world?.mock.calls ?? []).toHaveLength(0);
+    } finally {
+      world?.mockRestore();
+    }
+  });
+}
+
+
+it("reads each present or absent composition binding once during item inspection", async () => {
+  const source = itemExtension("inspection-pack").itemRevisions[0];
+  const output = itemExtension("inspection-output").itemRevisions[0];
+  const bound = defineScalarInventoryPackaging({ item: source, revisionId: "inspection-bound", packageUnit: "pack", contains: "1" });
+  const plain = defineScalarInventoryPackaging({ item: source, revisionId: "inspection-plain", packageUnit: "pack", contains: "2" });
+  const composition = defineInventoryComposition({
+    definition: {
+      compositionId: "inspection-open", revisionId: "inspection-open-v1", sourcePackagingRevisionId: bound.revisionId,
+      outputs: [{ outputId: "component", itemRevisionId: output.revisionId, lotPolicy: InventoryCompositionOutputLotPolicy.None,
+        amount: { kind: InventoryCompositionOutputAmountKind.Measured,
+          measurements: scalarInventoryMeasurements("pieces", parseQuantity("1", "piece")) } }],
+    },
+    itemRevisions: [source, output], packagingRevisions: [bound, plain],
+  });
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [source, output], activeItemRevisionIds: { [source.itemId]: source.revisionId, [output.itemId]: output.revisionId },
+    packagingRevisions: [bound, plain], compositionRevisions: [composition],
+    activeCompositionRevisionIds: { [composition.compositionId]: composition.revisionId },
+  });
+  const storage = createInMemoryInventoryDurableStorage();
+  await publishInventoryCatalogIfChanged({ storage, catalog, operationId: "inspection-seed", occurredAtEpochMs: time0 });
+  const inventory = createInventoryOnce({ storage });
+  const before = storage.readSegmentedStockHead();
+  const records = vi.spyOn(storage, "readInventoryCatalogRecords");
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Item inspection materialized the complete world."));
+  try {
+    const inspection = await inventory.catalog.inspectItem({ itemId: source.itemId, includeCompositions: true });
+    expect(inspection).toMatchObject({ worldRevision: before.worldRevision, recordSequence: before.recordSequence });
+    expect(inspection.packagingRevisions).toEqual([bound, plain]);
+    expect(inspection.compositions).toEqual([composition]);
+    expect(inspection.compositionOutputItemRevisions).toEqual([output]);
+    expect(records.mock.calls.flatMap(
+      /** Count exact binding keys submitted to the adapter, including the known absent plain package. */
+      ([input]) => input.keys.filter((key) => key.kind === InventoryCatalogRecordKind.SourceComposition).map((key) => key.id),
+    ).sort()).toEqual([bound.revisionId, plain.revisionId]);
+    expect(storage.readSegmentedStockHead()).toEqual(before);
+    expect(world).not.toHaveBeenCalled();
+  } finally {
+    records.mockRestore(); world.mockRestore();
+  }
+});
+
+it("starts allocation pool reads after catalogue-only capture during unrelated stock contention", async () => {
+  const selected = itemExtension("allocation-selected").itemRevisions[0];
+  const peer = itemExtension("allocation-peer").itemRevisions[0];
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({ storage, clock: clockAt(time2) });
+  await inventory.catalog.extend({ operationId: "allocation-base", occurredAtEpochMs: time0, extension: {
+    itemRevisions: [selected, peer], activeItemRevisionIds: { [selected.itemId]: selected.revisionId, [peer.itemId]: peer.revisionId },
+  } });
+  await inventory.stock.receive({ operationId: "allocation-stock", occurredAtEpochMs: time0,
+    to: { itemId: selected.itemId, placementNodeId: "store" }, amount: stockAmount("5", "piece") });
+  const before = storage.readSegmentedStockHead();
+  /** The peer remains active until the preview starts its first physical pool read. */
+  let poolStarted = false;
+  /** Every competing publication is a genuine unrelated receipt through the public facade. */
+  let peerPublications = 0;
+  const reader: InventoryCatalogKeyedReader = storage;
+  const readRecords = reader.readInventoryCatalogRecords.bind(reader);
+  const records = vi.spyOn(reader, "readInventoryCatalogRecords").mockImplementation(
+    /** Interleave real stock only during opening definition reads, keeping the catalogue root unchanged. */
+    async (input) => {
+      const rows = await readRecords(input);
+      if (!poolStarted && input.keys.some((key) => key.kind === InventoryCatalogRecordKind.ActiveItem && key.id === selected.itemId)) {
+        peerPublications += 1;
+        await inventory.stock.receive({ operationId: "allocation-peer-" + peerPublications, occurredAtEpochMs: time1,
+          to: { itemId: peer.itemId, placementNodeId: "elsewhere" }, amount: stockAmount("1", "piece") });
+      }
+      return rows;
+    },
+  );
+  const readPool = storage.readSegmentedStockPool.bind(storage);
+  const pools = vi.spyOn(storage, "readSegmentedStockPool").mockImplementation(
+    /** The first physical read ends the finite contention window without fabricating any head. */
+    (input) => { poolStarted = true; return readPool(input); },
+  );
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Allocation preview materialized the complete world."));
+  try {
+    const plan = await inventory.read.planAllocation({
+      selector: { itemId: selected.itemId, placementNodeIds: ["store"] },
+      amount: stockAmount("3", "piece"), method: InventoryAllocationMethod.Fifo, atEpochMs: time2,
+    });
+    expect(plan.shortfall).toEqual(parseQuantity("0", "piece"));
+    expect(plan.lines.map(
+      /** Observe the actual selected position and exact allocated quantity from the accepted pool. */
+      (line) => ({ position: line.position, quantity: line.allocatedPrimary }),
+    )).toEqual([{ position: { itemId: selected.itemId, itemRevisionId: selected.revisionId, placementNodeId: "store" },
+      quantity: parseQuantity("3", "piece") }]);
+    expect(peerPublications).toBe(1);
+    expect(pools).toHaveBeenCalledTimes(2);
+    expect(storage.readSegmentedStockHead()).toEqual({ ...before,
+      worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1 });
+    expect(storage.readPositionSegment().positionsByItemRevision(selected.revisionId).map(
+      /** Preview leaves the selected physical stock untouched. */
+      (position) => position.measurements.primary.quantity,
+    )).toEqual([parseQuantity("5", "piece")]);
+    expect(world).not.toHaveBeenCalled();
+  } finally {
+    records.mockRestore(); pools.mockRestore(); world.mockRestore();
+  }
 });

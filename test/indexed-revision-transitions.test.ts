@@ -4,6 +4,7 @@ import {
   extendInventoryCatalog, parseQuantity, stockAmount, unitCode,
 } from "../src/index.js";
 import { planInventoryRevisionTransition } from "../src/revision-transitions.js";
+import { inventoryEventIntentFingerprint } from "../src/events.js";
 import type { InventoryCatalogKeyedReader } from "../src/keyed-catalog-contract.js";
 import * as embodimentPlanner from "../src/segmented-embodiment.js";
 import {
@@ -59,7 +60,7 @@ const request = {
 
 describe("indexed revision transition", () => {
 
-  it("replays a completed transition while unrelated physical writes advance every catalogue capture", async () => {
+  it("replays a completed transition before current catalogue reads after unrelated physical writes", async () => {
     const { oldInventory, inventory, storage } = await revisionFixture();
     await oldInventory.stock.receive({ operationId: "replay-source", occurredAtEpochMs: time1,
       to: { itemId: "subject", placementNodeId: "store" }, amount: stockAmount("20", "piece") });
@@ -72,10 +73,16 @@ describe("indexed revision transition", () => {
     const first = await inventory.stock.transitionRevision(command);
     const retained = await storage.readOperation(command.operationId);
     /** A real canonical publisher advances stock without entering the reader under observation. */
-    const peer = createInventoryOnce({ storage: canonicalForwardingStorage(storage), clock: clockAt(time3) });
+    const peer = createInventoryOnce({ storage: {
+      ...canonicalForwardingStorage(storage),
+      /** Keep the legitimate canonical peer independent of the replay route's whole-world guard. */
+      readWorld: storage.readWorld.bind(storage),
+    }, clock: clockAt(time3) });
     const readRecords = storage.readInventoryCatalogRecords.bind(storage);
     /** Every captured definition read is followed by an ordinary unrelated stock publication. */
-    let publications = 0;
+    let publications = 1;
+    await peer.stock.receive({ operationId: "transition-replay-peer-1", occurredAtEpochMs: time3,
+      to: { itemId: "unrelated", placementNodeId: "elsewhere" }, amount: stockAmount("1", "piece") });
     /** The adapter protocol permits asynchronous keyed reads even though this reference reader is synchronous. */
     const reader: InventoryCatalogKeyedReader = storage;
     const definitions = vi.spyOn(reader, "readInventoryCatalogRecords").mockImplementation(async (input) => {
@@ -85,13 +92,16 @@ describe("indexed revision transition", () => {
         to: { itemId: "unrelated", placementNodeId: "elsewhere" }, amount: stockAmount("1", "piece") });
       return rows;
     });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Transition replay used the canonical world route."));
     try {
       expect(await inventory.stock.transitionRevision(command)).toEqual({ ...first, replayed: true });
-      expect(publications).toBeGreaterThan(0);
+      expect(publications).toBe(1);
       await expect(inventory.stock.transitionRevision({ ...command, plan: changedPlan })).rejects.toThrow("changed intent");
       expect(await storage.readOperation(command.operationId)).toEqual(retained);
+      expect(definitions).not.toHaveBeenCalled();
+      expect(world).not.toHaveBeenCalled();
     } finally {
-      definitions.mockRestore();
+      definitions.mockRestore(); world.mockRestore();
     }
     expect(storage.readPositionSegment().positionsByItemRevision("subject-v2").map(({ measurements }) => measurements.primary.quantity))
       .toEqual([parseQuantity("2", "box")]);
@@ -623,4 +633,79 @@ describe("indexed revision transition", () => {
     ]);
     expect(readWorld).not.toHaveBeenCalled();
   });
+});
+
+
+it("resolves a completed transition before unrelated catalogue-root captures", async () => {
+  const { oldInventory, inventory, storage } = await revisionFixture();
+  await oldInventory.stock.receive({ operationId: "catalogue-replay-source", occurredAtEpochMs: time1,
+    to: { itemId: "subject", placementNodeId: "store-a" }, amount: stockAmount("20", "piece") });
+  await oldInventory.stock.receive({ operationId: "catalogue-replay-second-source", occurredAtEpochMs: time1,
+    to: { itemId: "subject", placementNodeId: "store-b" }, amount: stockAmount("10", "piece") });
+  await inventory.catalog.publish({ operationId: "catalogue-replay-target", occurredAtEpochMs: time2 });
+  const plan = await inventory.stock.planRevisionTransition(request);
+  const changedPlan = await inventory.stock.planRevisionTransition({
+    ...request, conversion: { sourceAmount: "2", targetAmount: "1" },
+  });
+  const command = { operationId: "catalogue-replay-transition", occurredAtEpochMs: time3, plan };
+  const first = await inventory.stock.transitionRevision(command);
+  const retained = await storage.readOperation(command.operationId);
+  expect(retained?.state).toBe(InventoryDurableOperationState.Completed);
+  /** Publisher receipt evidence carries the intent; it is not part of the caller's physical event fingerprint. */
+  const { operationReplay: receiptEvidence, ...physicalIntent } = first.event;
+  expect(retained?.intentFingerprint).toBe(inventoryEventIntentFingerprint(physicalIntent));
+  expect(receiptEvidence?.intentFingerprint).toBe(retained?.intentFingerprint);
+  const peer = createInventoryOnce({ storage: {
+    ...canonicalForwardingStorage(storage),
+    /** The legitimate canonical publisher has its own reader, independent of the replay route's guard. */
+    readWorld: storage.readWorld.bind(storage),
+  }, clock: clockAt(time3) });
+  /** Add one ordinary unrelated definition without mutating a retained item or manufacturing a head. */
+  const publishPeer = async (index: number) => {
+    const item = defineScalarInventoryItem({ itemId: "catalogue-replay-peer-" + index,
+      revisionId: "catalogue-replay-peer-" + index + "-v1", axisId: "count", unit: "piece" });
+    await peer.catalog.extend({ operationId: "catalogue-replay-peer-" + index, occurredAtEpochMs: time3,
+      extension: { itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId } } });
+  };
+  await publishPeer(0);
+  const beforeReplay = storage.readSegmentedStockHead();
+  const reader: InventoryCatalogKeyedReader = storage;
+  const readRecords = reader.readInventoryCatalogRecords.bind(reader);
+  /** The finite peer window can exhaust all eight captures if replay asks for current definitions. */
+  let captures = 0;
+  const definitions = vi.spyOn(reader, "readInventoryCatalogRecords").mockImplementation(
+    /** Each rejected capture overlaps a real catalogue-root publication through the canonical peer. */
+    async (input) => {
+      const rows = await readRecords(input);
+      if (captures < 8) await publishPeer(++captures);
+      return rows;
+    },
+  );
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Transition replay requested the current world."));
+  try {
+    expect(await inventory.stock.transitionRevision(command)).toEqual({ ...first, replayed: true });
+    expect(await inventory.stock.transitionRevision({ ...command, plan: {
+      ...plan,
+      /** Equivalent decimal spelling and an explicit source selector preserve the approved request meaning. */
+      request: { ...plan.request, conversion: { sourceAmount: "10.0", targetAmount: "1.00" },
+        selector: { itemId: "subject", itemRevisionIds: ["subject-v1"] } },
+    } })).toEqual({ ...first, replayed: true });
+    await expect(inventory.stock.transitionRevision({ ...command, plan: changedPlan })).rejects.toThrow("changed intent");
+    await expect(inventory.stock.transitionRevision({ ...command, sourceReference: "different-authored-reference" }))
+      .rejects.toThrow("changed intent");
+    expect(await storage.readOperation(command.operationId)).toEqual(retained);
+    expect(storage.readSegmentedStockHead()).toEqual(beforeReplay);
+    expect(storage.readPositionSegment().positionsByItem("subject").map(
+      /** The exact completed physical conversion remains unchanged before and after replay. */
+      (position) => ({ key: position.key, quantity: position.measurements.primary.quantity }),
+    )).toEqual([
+      { key: { itemId: "subject", itemRevisionId: "subject-v2", placementNodeId: "store-a" }, quantity: parseQuantity("2", "box") },
+      { key: { itemId: "subject", itemRevisionId: "subject-v2", placementNodeId: "store-b" }, quantity: parseQuantity("1", "box") },
+    ]);
+    expect(captures).toBe(0);
+    expect(definitions).not.toHaveBeenCalled();
+    expect(world).not.toHaveBeenCalled();
+  } finally {
+    definitions.mockRestore(); world.mockRestore();
+  }
 });

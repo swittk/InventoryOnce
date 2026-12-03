@@ -120,6 +120,7 @@ import {
   createInventoryReclassificationEvent,
   createInventoryReclassificationManyEvent,
   createInventoryRevisionTransitionEvent,
+  createInventoryRevisionTransitionDraft,
   createInventoryScrapEvent,
   createInventoryScrapManyEvent,
   createInventoryTraceabilityEvent,
@@ -197,6 +198,7 @@ import {
   InventoryTraceabilityRelationKind,
   defineInventoryEvent,
   inventoryEventIntentFingerprint,
+  inventoryRevisionTransitionDraftIntentFingerprint,
   type InventoryCommittedEvent,
   type InventoryEventDraft,
   type InventoryHistoricalAssertion,
@@ -3329,23 +3331,20 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
     if (!input.plan.applicable) {
       throw new Error("Revision-transition preview is blocked; resolve its reported dependencies first.");
     }
-    // Exact operation replay still validates the caller's own request/evidence relationship.
-    const catalog = await readInventoryScopedCatalog({
-      storage: internals.storage,
-      ...(internals.configuredCatalog === undefined ? {} : { configuredCatalog: internals.configuredCatalog }),
-      keys: [
-        ...inventoryRevisionTransitionCatalogKeys(input.plan.request),
-        ...inventoryCatalogKeysForStockLines(input.plan.lines.map(/** Retain exact package definitions from the approved rows. */ (line) => ({ position: line.from, itemRevisionId: line.from.itemRevisionId }))),
-      ],
+    // Exact operation replay validates the caller's request against its frozen approval before current reads.
+    assertInventoryRevisionTransitionPlanIntent(input.plan);
+    const draft = createInventoryRevisionTransitionDraft({
+      ...input, transition: input.plan.evidence, lines: input.plan.lines,
     });
-    assertInventoryRevisionTransitionPlanIntent(input.plan, catalog);
-    const event = createInventoryRevisionTransitionEvent({
-      ...input, catalog, transition: input.plan.evidence, lines: input.plan.lines,
-    });
+    /** Preserve the existing normalized event fingerprint while deferring catalogue validation for new work. */
+    const intentFingerprint = inventoryRevisionTransitionDraftIntentFingerprint(draft);
+    /** Only a new publication or retained kernel fact needs the event owner's current-definition validation. */
+    const buildEvent = (catalog: InventoryCatalogLookup): InventoryEventDraft => defineInventoryEvent({ catalog, event: draft });
     const nativeStorage = inventoryStorageSupportsScopedRevisionTransitions(internals.storage) ? internals.storage : undefined;
     const planScoped = nativeStorage === undefined ? undefined :
       /** Recheck the approved facts and protect their complete claim component at the accepted native head. */
       async (catalogContext: InventoryScopedCatalogContext, recordedAtEpochMs: number): Promise<InventoryEventDraft> => {
+        const event = buildEvent(catalogContext.catalog);
         const current = await readInventoryScopedRevisionTransitionContext({
           storage: nativeStorage, catalogContext, request: input.plan.request,
         });
@@ -3356,16 +3355,20 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
         return event;
       };
     return commitInventoryScopedMovement({
-      internals, operationId: input.operationId, intentFingerprint: inventoryEventIntentFingerprint(event),
-      requestedEvent: event, catalogKeys: inventoryRevisionTransitionCatalogKeys(input.plan.request),
+      internals, operationId: input.operationId, intentFingerprint,
+      buildRequestedEvent: buildEvent,
+      catalogKeys: [
+        ...inventoryRevisionTransitionCatalogKeys(input.plan.request),
+        ...inventoryCatalogKeysForStockLines(input.plan.lines.map(/** Retain exact package definitions from approved rows. */ (line) => ({ position: line.from, itemRevisionId: line.from.itemRevisionId }))),
+      ],
       reservationProtection: InventoryReservationProtection.ProtectClaims,
       ...(planScoped === undefined ? {} : { planScoped }),
       /** The canonical route supplies its actual complete world to the same reviewed-plan checks. */
-      planCanonical: (world) => {
+      planCanonical: (world, _recordedAtEpochMs, catalog) => {
         assertInventoryRevisionTransitionPlanCurrent({
           plan: input.plan, context: inventoryRevisionTransitionContextFromWorld(world, input.plan.request),
         });
-        return event;
+        return buildEvent(catalog);
       },
     });
   }
@@ -11933,9 +11936,10 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
     if (inventoryStorageSupportsSegmentedStockPlanning(storage)) {
       const keys = inventoryCatalogKeysForPolicyRequests([{ selector, amount, ...(itemRevisionId === undefined ? {} : { itemRevisionId }) }]);
       for (let attempt = 0; attempt < 3; attempt += 1) {
-        const context = await prepareInventoryScopedCatalog({ storage, keys,
-          ...(internals.configuredCatalog === undefined ? {} : { configuredCatalog: internals.configuredCatalog }) });
         try {
+          // Definition capture needs only its catalogue root; the closing check fences the physical pool.
+          const context = await captureInventoryScopedCatalog({ storage, keys, requireStockFence: false,
+            ...(internals.configuredCatalog === undefined ? {} : { configuredCatalog: internals.configuredCatalog }) });
           // Authority time is sampled after the opening head so visible claims are included.
           const atEpochMs = requestedAt ?? internals.clock.nowEpochMs();
           const reservationAtEpochMs = requestedReservationAt ?? atEpochMs;

@@ -2521,19 +2521,26 @@ describe("historical exact-package owner retry equivalence", () => {
                   } }] });
             };
             const before = backing.readSegmentedStockHead();
+            /** Preserve the complete item partition before any historical Begin or rejected owner assertion. */
+            const beforeRows = backing.readPositionSegment().positionsByItem("item-a");
             await expect(publish(inventory, "item-a-v1", "historical-package-wrong-new"))
               .rejects.toThrow("item revision differs from exact package revision");
             expect(await backing.readOperation("historical-package-wrong-new")).toBeUndefined();
             expect(backing.readSegmentedStockHead()).toEqual(before);
             const first = applying ? undefined : await publish(inventory, explicitFirst ? "item-a-v2" : undefined);
-            if (applying) await expect(publish(inventory, explicitFirst ? "item-a-v2" : undefined))
-              .rejects.toThrow("Interrupted historical package owner.");
+            if (applying) {
+              await expect(publish(inventory, explicitFirst ? "item-a-v2" : undefined))
+                .rejects.toThrow("Interrupted historical package owner.");
+              expect(backing.readPositionSegment().positionsByItem("item-a")).toEqual(beforeRows);
+            }
             const retained = await backing.readOperation("historical-package-owner");
             if (retained === undefined) throw new Error("Expected the historical package envelope.");
             expect(retained.state).toBe(applying ? InventoryDurableOperationState.Applying : InventoryDurableOperationState.Completed);
             const event = retained.event ?? retained.plan?.event ?? retained.segmentedPlan?.event;
             if (event === undefined) throw new Error("Expected frozen historical event evidence.");
             const retainedHead = backing.readSegmentedStockHead();
+            /** Wrong-owner replay must preserve every row before an equivalent retry may repair the operation. */
+            const retainedRows = backing.readPositionSegment().positionsByItem("item-a");
             /** Both entry points publish exactly one historical envelope, including unchanged corrections. */
             const publishedHead = {
               ...before,
@@ -2558,6 +2565,7 @@ describe("historical exact-package owner retry equivalence", () => {
               await expect(publish(reopened, "item-a-v1")).rejects.toThrow("changed intent");
               expect(await backing.readOperation("historical-package-owner")).toEqual(retained);
               expect(backing.readSegmentedStockHead()).toEqual(retainedHead);
+              expect(backing.readPositionSegment().positionsByItem("item-a")).toEqual(retainedRows);
               const replayed = await publish(reopened, explicitFirst ? undefined : "item-a-v2");
               expect(replayed).toEqual({ receipt: retained.receipt, event, replayed: true });
               if (first !== undefined) expect(replayed).toEqual({ ...first, replayed: true });
