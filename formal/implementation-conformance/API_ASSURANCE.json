@@ -4,7 +4,7 @@
     "callAndConstructSignatures": 729,
     "classMethods": 134,
     "compilerCallGraphCallables": 7474,
-    "compilerCallGraphEdges": 23085,
+    "compilerCallGraphEdges": 23084,
     "compilerCallGraphTestRoots": 81,
     "compilerCallGraphUnresolvedApis": 0,
     "compilerCallGraphWitnessedApis": 729,
@@ -23922,7 +23922,7 @@
           "path": "src/scoped-revision-transitions.ts"
         },
         {
-          "occurrences": 15,
+          "occurrences": 13,
           "path": "src/scoped-summaries.ts"
         },
         {
@@ -48771,7 +48771,7 @@
           "path": "src/scoped-revision-transitions.ts"
         },
         {
-          "occurrences": 3,
+          "occurrences": 2,
           "path": "src/scoped-summaries.ts"
         },
         {
@@ -100806,10 +100806,6 @@
         {
           "occurrences": 1,
           "path": "src/reservations.ts"
-        },
-        {
-          "occurrences": 1,
-          "path": "src/scoped-summaries.ts"
         }
       ],
       "invariants": [

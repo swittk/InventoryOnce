@@ -1,7 +1,7 @@
 {
   "counts": {
     "callables": 7474,
-    "edges": 23085,
+    "edges": 23084,
     "publicEntries": 729,
     "publicEntriesWithTargets": 729,
     "publicEntriesWithWitnesses": 729,
