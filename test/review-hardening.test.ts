@@ -2516,9 +2516,19 @@ describe("historical exact-package owner retry equivalence", () => {
               .rejects.toThrow("Interrupted historical package owner.");
             const retained = await backing.readOperation("historical-package-owner");
             if (retained === undefined) throw new Error("Expected the historical package envelope.");
+            expect(retained.state).toBe(applying ? InventoryDurableOperationState.Applying : InventoryDurableOperationState.Completed);
             const event = retained.event ?? retained.plan?.event ?? retained.segmentedPlan?.event;
             if (event === undefined) throw new Error("Expected frozen historical event evidence.");
             const retainedHead = backing.readSegmentedStockHead();
+            /** Both entry points publish exactly one historical envelope, including unchanged corrections. */
+            const publishedHead = {
+              ...before,
+              /** The envelope changes the public world exactly once. */
+              worldRevision: before.worldRevision + 1,
+              /** The retained historical event occupies one journal position. */
+              recordSequence: before.recordSequence + 1,
+            };
+            expect(retainedHead).toEqual(applying ? before : publishedHead);
             const reopened = createTestInventory(storage);
             /** A retained package owner must be checked from its frozen event, even after reopening. */
             const definitions = vi.spyOn(backing, "readInventoryCatalogRecords").mockImplementation(() => {
@@ -2538,6 +2548,19 @@ describe("historical exact-package owner retry equivalence", () => {
               expect(replayed).toEqual({ receipt: retained.receipt, event, replayed: true });
               if (first !== undefined) expect(replayed).toEqual({ ...first, replayed: true });
               expect((await backing.readOperation("historical-package-owner"))?.state).toBe(InventoryDurableOperationState.Completed);
+              expect(backing.readSegmentedStockHead()).toEqual(publishedHead);
+              /** Observe the physical package effect while all current-catalogue/world guards remain active. */
+              const packageRows = backing.readPositionSegment().positionsByItemRevision("item-a-v2");
+              expect(packageRows.map(
+                /** One exact package row distinguishes correction from an additional historical receipt. */
+                (row) => [row.key, row.measurements.primary.quantity],
+              )).toEqual([[{
+                ...loosePosition("historical-package-shelf"),
+                /** The exact package belongs to the retained current item revision. */
+                itemRevisionId: "item-a-v2",
+                /** Preserve the explicitly selected 24-piece package definition. */
+                packagingRevisionId: "item-a-box-24-v1",
+              }, parseQuantity(correction ? "24" : "48", "piece")]]);
               expect(definitions).not.toHaveBeenCalled();
               expect(buckets).not.toHaveBeenCalled();
               expect(world).not.toHaveBeenCalled();

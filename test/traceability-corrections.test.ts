@@ -1846,7 +1846,11 @@ it.each([false, true])("keeps effective genealogy creators in the effective even
   const relations = Object.values(replay.actualProjection.traceability.relations);
   expect(relations).toHaveLength(scoped ? 1 : 2);
   expect(relations.filter((relation) => relation.createdByEventId === embeddedEventId)).toHaveLength(1);
-  expect(replay.actualProjection.events[embeddedEventId]?.kind).toBe(InventoryEventKind.Transformation);
+  /** Sequence lookup must resolve the same embedded creator as the effective event map. */
+  const effectiveCreator = replay.actualProjection.events[embeddedEventId];
+  if (effectiveCreator === undefined) throw new Error("Expected the embedded transformation in the effective event map.");
+  expect(effectiveCreator.kind).toBe(InventoryEventKind.Transformation);
+  expect(replay.actualProjection.eventIdsBySequence[String(effectiveCreator.recordSequence)]).toBe(embeddedEventId);
   expect(replay.actualProjection.events[creator.event.eventId]).toBeUndefined();
   /** Keep the exact unrelated durable relation as an independent omission-survival oracle. */
   const unrelatedRelation = Object.values(world.projection.traceability.relations).find(

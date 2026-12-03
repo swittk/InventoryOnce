@@ -693,6 +693,7 @@ describe("indexed physical count lifecycle", () => {
     armed = true;
     const command = { operationId: "reconcile", countId: "count", completedAtEpochMs: time2 };
     await expect(inventory.counts.reconcile(command)).rejects.toThrow("Interrupted count.");
+    expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Applying);
     expect((await inventory.read.count("count"))?.status).toBe(published ? InventoryCountStatus.Completed : InventoryCountStatus.Observed);
     expect((await inventory.read.positions({ itemId: "item-a" }))[0]?.measurements.primary.quantity).toEqual(parseQuantity(published ? "8" : "10", "piece"));
     expect(storage.readSegmentedStockHead()).toEqual(published

@@ -198,6 +198,12 @@ describe("indexed current revision dependencies", () => {
     });
     try {
       await expect(inventory.transfers.release(command)).rejects.toThrow("Interrupted dependency publication.");
+      /** Freeze the original Release evidence before generic repair can complete it. */
+      const retainedOperation = await storage.readOperation(command.operationId);
+      /** Native publication retains the complete Release event in its Applying plan. */
+      const retainedEvent = retainedOperation?.segmentedPlan?.event;
+      if (retainedOperation === undefined || retainedEvent === undefined) throw new Error("Missing retained Release event before repair.");
+      expect(retainedOperation.state).toBe(InventoryDurableOperationState.Applying);
       expect(storage.readSegmentedRevisionDependencies("item-a-v2").transfers)
         .toEqual(timing === "before" ? [prepared.transfer] : []);
       expect(storage.readSegmentedStockHead()).toEqual({
@@ -230,10 +236,14 @@ describe("indexed current revision dependencies", () => {
           transferId: "T-repair",
         }, parseQuantity("2", "piece")],
       ] : [[sourcePosition, parseQuantity("4", "piece")]]));
-      await repairInventoryDurableOperations({ storage });
+      /** Repair must return the receipt frozen by the interrupted Release. */
+      const repairReceipts = await repairInventoryDurableOperations({ storage });
+      expect(repairReceipts).toEqual([retainedOperation.receipt]);
       /** The completed release, rather than the earlier Prepare, owns the receipt and event returned on retry. */
       const repairedOperation = await storage.readOperation(command.operationId);
       expect(repairedOperation?.state).toBe(InventoryDurableOperationState.Completed);
+      expect(repairedOperation?.receipt).toEqual(retainedOperation.receipt);
+      expect(repairedOperation?.event).toEqual(retainedEvent);
       /** Repair must leave exactly the original free partition across every item placement. */
       const repairedRows = await inventory.read.positions({
         /** Keep the same item-wide coverage after the generic repair owner completes. */
@@ -251,8 +261,8 @@ describe("indexed current revision dependencies", () => {
       const repairedHead = storage.readSegmentedStockHead();
       const replayed = await inventory.transfers.release(command);
       expect(replayed.replayed).toBe(true);
-      expect(replayed.receipt).toEqual(repairedOperation?.receipt);
-      expect(replayed.event).toEqual(repairedOperation?.event);
+      expect(replayed.receipt).toEqual(retainedOperation.receipt);
+      expect(replayed.event).toEqual(retainedEvent);
       expect(storage.readSegmentedStockHead()).toEqual(repairedHead);
       expect(await inventory.read.positions({
         /** Replay must preserve all item partitions, including absence outside source. */

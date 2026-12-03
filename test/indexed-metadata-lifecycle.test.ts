@@ -338,6 +338,7 @@ describe("indexed metadata lifecycle", () => {
     const command = { ...endpoints, operationId: "relation-interrupted", occurredAtEpochMs: time2 };
     await expect(inventory.traceability.disassociate(command)).rejects.toThrow("Interrupted association removal.");
     const frozen = await storage.readOperation(command.operationId);
+    expect(frozen?.state).toBe(InventoryDurableOperationState.Applying);
     expect(frozen?.event?.stockEffects).toEqual([]);
     const published = storage.readSegmentedStockHead();
     expect(published).toMatchObject({ worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1 });

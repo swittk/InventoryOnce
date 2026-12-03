@@ -1477,11 +1477,11 @@ it("opens a retained composition through a canonical facade without configured d
     from: { itemId: fixture.oldPackItem.itemId, placementNodeId: "store", lotId: "retained-lot", packagingRevisionId: fixture.oldPack.revisionId },
     packageCount: 1 };
   const opened = await inventory.compositions.open(command);
-  expect(await inventory.compositions.open(command)).toEqual({
-    ...opened,
-    /** An exact retry reports replay while retaining the complete first result. */
-    replayed: true,
-  });
+  expect((await backing.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
+  expect(await inventory.read.positions({
+    /** The first opening must consume every seeded source-package row before replay. */
+    itemId: fixture.oldPackItem.itemId,
+  })).toEqual([]);
   /** Keep the retained active output distinct from the placebo output. */
   const activeRows = await inventory.read.positions({
     /** Select the active component of the retained composition. */
@@ -1506,8 +1506,33 @@ it("opens a retained composition through a canonical facade without configured d
   });
   expect(activeRows).toHaveLength(1);
   expect(placeboRows).toHaveLength(1);
-  expect(activeRows[0]?.measurements.primary.quantity).toEqual(parseQuantity("21", "tablet"));
-  expect(placeboRows[0]?.measurements.primary.quantity).toEqual(parseQuantity("7", "tablet"));
+  expect(activeRows[0]?.key).toEqual({
+    /** The retained composition produces the active component. */
+    itemId: "active-a",
+    /** Retain its exact immutable definition. */
+    itemRevisionId: "active-a-v1",
+    /** Opening keeps the source placement. */
+    placementNodeId: "store",
+    /** Opening keeps the source lot. */
+    lotId: "retained-lot",
+  });
+  expect(placeboRows[0]?.key).toEqual({
+    /** The other retained output is the placebo component. */
+    itemId: "placebo-a",
+    /** Retain its own exact immutable definition. */
+    itemRevisionId: "placebo-a-v1",
+    /** Both outputs remain at the source placement. */
+    placementNodeId: "store",
+    /** Both outputs retain the same source lot. */
+    lotId: "retained-lot",
+  });
+  expect(activeRows[0]?.measurements).toEqual(tablets("21"));
+  expect(placeboRows[0]?.measurements).toEqual(tablets("7"));
+  expect(await inventory.compositions.open(command)).toEqual({
+    ...opened,
+    /** An exact retry reports replay while retaining the complete first result. */
+    replayed: true,
+  });
 });
 
 it.each([false, true])("opens composition at an attached source without consuming its placement (canonical=%s)", async (canonical) => {

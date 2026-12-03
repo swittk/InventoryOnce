@@ -3678,3 +3678,12 @@ The full conformance trace stage exposed one stale source-structure assertion af
 Both indexed and canonical fungibility previews already exclude stock without a current direct placement before constructing ordinary pick candidates. A placed row of the same member does not make an older detached serial eligible. Public receive, bind and unplace histories now pin that behavior for empty and nonempty carrier nodes, with an exact placed-peer oracle, unchanged retained serial and publication head, and a world-read trap on the indexed route. Strict test/source compilation and the complete 13-case indexed fungibility suite pass. No extra binding lookup or production guard is needed.
 
 The first attempted direct unplaced receipt was correctly rejected by the public intake contract; its original evidence remains alongside the corrected supported fixture. Two identical migration commitment selections remain explicit at their dry-run and durable owners; extracting a helper solely for hypothetical drift would not correct current behavior.
+
+
+## 2026-12-03 — Observe publication and frozen recovery evidence before retry
+
+The canonical composition control now checks completion, source-package absence and both complete output identities and quantities before replay can finish any missing work. Interrupted counts and published relation removal must still be Applying before generic repair. Transfer Release recovery compares its completed event, repair receipt and public replay with the original Applying plan, rather than comparing two results obtained only after repair.
+
+Transformation interruption cuts now compare complete stock keys as well as quantities. Both historical replay modes require sequence lookup to resolve the embedded effective creator. Historical package-owner retries distinguish the Applying pre-publication head from the Completed control, then require one publication and the exact package balance for correction versus an additional historical receipt.
+
+These seven existing-test improvements pass on the unchanged 933d4f6 production implementation; they do not claim another production defect. Strict source and test compilation and all 229 tests across the seven complete affected files plus documentation passed on Node 24.14.1 with CI unset. Tracked inputs stayed unchanged during those checks. The assembled successor still needs its full qualification.

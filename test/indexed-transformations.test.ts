@@ -135,9 +135,22 @@ describe("indexed ordinary transformations", () => {
     // Both physical legs must agree with the publication cut before recovery changes either row.
     const sources = await inventory.read.positions({ itemId: "item-a", lotIds: ["A"] });
     const outputs = await inventory.read.positions({ itemId: "item-a", lotIds: ["B"] });
-    expect(sources.map((row) => row.measurements.primary.quantity)).toEqual(published ? [] : [parseQuantity("1", "piece")]);
-    expect(outputs).toHaveLength(published ? 1 : 0);
-    expect(outputs.map((row) => row.measurements.primary.quantity)).toEqual(published ? [parseQuantity("1", "piece")] : []);
+    expect(sources.map(
+      /** Preserve the complete consumed key and its exact quantity before publication. */
+      (row) => [row.key, row.measurements.primary.quantity],
+    )).toEqual(published ? [] : [[{
+      ...line("A").position,
+      /** The seeded stock uses this retained immutable item definition. */
+      itemRevisionId: "item-a-v2",
+    }, parseQuantity("1", "piece")]]);
+    expect(outputs.map(
+      /** Observe the complete produced key before repair can conceal a misplaced row. */
+      (row) => [row.key, row.measurements.primary.quantity],
+    )).toEqual(published ? [[{
+      ...line("B").position,
+      /** Transformation preserves the selected item definition on its output. */
+      itemRevisionId: "item-a-v2",
+    }, parseQuantity("1", "piece")]] : []);
     /** Genealogy must become visible at the same cut as both stock legs and the output lot. */
     const genealogyBeforeRepair = await storage["segmentedOutgoingGenealogy"]({
       kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: "A",
