@@ -2297,6 +2297,11 @@ describe("physical package-owner retry equivalence", () => {
             occurredAtEpochMs: time0,
             /** Receive into one exact package partition. */
             to: loosePosition("package-owner-shelf"),
+            /** Author a real placement definition so native cases retain the staged receipt plan. */
+            placementNode: {
+              /** The newly authored shelf accepts this physical package. */
+              acceptsPlacement: true,
+            },
             /** This immutable package always belongs to item-a-v2. */
             amount: packageAmount(1, "item-a-box-24-v1"),
             ...(itemRevisionId === undefined ? {} : { itemRevisionId }),
@@ -2323,6 +2328,16 @@ describe("physical package-owner retry equivalence", () => {
           const retained = await storage.readOperation(initial.operationId);
           if (retained === undefined) throw new Error("Expected a public physical receipt operation.");
           expect(retained.state).toBe(applying ? InventoryDurableOperationState.Applying : InventoryDurableOperationState.Completed);
+          if (applying) {
+            // Positive retained-plan attribution prevents canonical repair from satisfying a native-labelled case.
+            if (canonical) {
+              expect(retained.plan).toBeDefined();
+              expect(retained.segmentedPlan).toBeUndefined();
+            } else {
+              expect(retained.segmentedPlan).toBeDefined();
+              expect(retained.plan).toBeUndefined();
+            }
+          }
           /** Applying and Completed store the same owner in their respective retained event slots. */
           const event = retained.event ?? retained.plan?.event ?? retained.segmentedPlan?.event;
           if (event === undefined) throw new Error("Expected retained physical receipt event.");

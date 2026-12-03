@@ -477,18 +477,71 @@ describe("indexed metadata lifecycle", () => {
     expect(history.events[0]).toEqual(original.event);
     await inventory.stock.receive({ operationId: "genealogy-history-new-source", occurredAtEpochMs: time2 + 1,
       to: line("B").position, amount: line("B").amount });
+    /** The exact reverse operation distinguishes historical publication from setup and later reads. */
+    const operationId = "genealogy-history-reverse";
     const world = vi.spyOn(storage, "readWorld");
-    const result = await inventory.stock.transform({ operationId: "genealogy-history-reverse", occurredAtEpochMs: time3,
-      consume: [line("B")], produce: [line("A")] });
-    expect(world).toHaveBeenCalled();
-    expect(result.event.traceabilityChanges).toEqual([{
-      action: InventoryTraceabilityRelationAction.Add, kind: InventoryTraceabilityRelationKind.Genealogy,
-      from: line("B").traceabilityNode, to: line("A").traceabilityNode,
-    }]);
-    world.mockRestore();
-    expect(Object.values((await storage.readWorld()).projection.traceability.relations)).toEqual([{
-      kind: InventoryTraceabilityRelationKind.Genealogy, from: line("B").traceabilityNode, to: line("A").traceabilityNode,
-      createdByEventId: result.event.eventId,
-    }]);
+    /** A stable historical-scope decline must reach a successful canonical Begin. */
+    const canonicalBegin = vi.spyOn(storage, "begin");
+    /** Observe the native response without replacing its real historical admission checks. */
+    const nativePublication = vi.spyOn(storage, "commitSegmentedStockEvent");
+    try {
+      const result = await inventory.stock.transform({
+        /** Retain the identity used to match both publisher observations. */
+        operationId,
+        /** The reverse relation follows the retained historical removal. */
+        occurredAtEpochMs: time3,
+        /** Spend the fresh B stock rather than the removed historical output. */
+        consume: [line("B")],
+        /** Publish the only effective genealogy relation from B to A. */
+        produce: [line("A")],
+      });
+      const acceptedIndex = canonicalBegin.mock.calls.findIndex(
+        /** Select this reverse operation's actual Begin result. */
+        ([input]) => input.operationId === operationId,
+      );
+      const accepted = canonicalBegin.mock.results[acceptedIndex];
+      expect(accepted?.type).toBe("return");
+      if (accepted?.type !== "return") throw new Error("Expected canonical historical genealogy admission.");
+      expect(await accepted.value).toMatchObject({
+        /** The historical fallback creates the original reverse-operation plan. */
+        created: true,
+        /** The accepted operation must be this exact public transformation. */
+        operation: {
+          /** Match the command's durable identity. */
+          operationId,
+        },
+      });
+      for (const [index, [input]] of nativePublication.mock.calls.entries()) {
+        if (input.operationId !== operationId) continue;
+        const attempted = nativePublication.mock.results[index];
+        expect(attempted?.type).toBe("return");
+        if (attempted?.type === "return") expect(await attempted.value).toBeUndefined();
+      }
+      expect(world).toHaveBeenCalled();
+      expect(result.event.traceabilityChanges).toEqual([{
+        /** The new effective edge replaces no other surviving relation. */
+        action: InventoryTraceabilityRelationAction.Add,
+        /** Preserve the public transformation's genealogy semantics. */
+        kind: InventoryTraceabilityRelationKind.Genealogy,
+        /** Start at the independently received source lot. */
+        from: line("B").traceabilityNode,
+        /** Finish at the public transformation's output lot. */
+        to: line("A").traceabilityNode,
+      }]);
+      expect(Object.values((await storage.readWorld()).projection.traceability.relations)).toEqual([{
+        /** Only the newly accepted genealogy relation survives historical replay. */
+        kind: InventoryTraceabilityRelationKind.Genealogy,
+        /** The fresh source lot owns the beginning of this effective edge. */
+        from: line("B").traceabilityNode,
+        /** The reverse transformation created this output lot. */
+        to: line("A").traceabilityNode,
+        /** Retain the exact accepted transformation event as the relation's author. */
+        createdByEventId: result.event.eventId,
+      }]);
+    } finally {
+      nativePublication.mockRestore();
+      canonicalBegin.mockRestore();
+      world.mockRestore();
+    }
   });
 });

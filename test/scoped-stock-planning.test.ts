@@ -200,18 +200,27 @@ describe("indexed stock planning and availability", () => {
     const reads: Array<readonly ["head" | "catalog", string]> = [];
     /** Publish once, clearing the flag before nested writes so retries cannot publish again. */
     let publish = true;
+    /** Forward the real adapter while interleaving one catalogue and selected-stock publication. */
     const racing: InventorySegmentedStockPlanningCapability = {
+      /** Record the actual catalogue root observed by each unchanged head read. */
       readSegmentedStockHead: () => {
         const head = storage.readSegmentedStockHead();
         reads.push(["head", head.catalogRoot]);
         return head;
       },
+      /** Forward the published position reader without changing its rows. */
       readPositionSegment: () => storage.readPositionSegment(),
+      /** Forward the current placement reader without changing its ancestry. */
       readPlacementSegment: () => storage.readPlacementSegment(),
+      /** Preserve the real selected stock and reservation pool. */
       readSegmentedStockPool: (input) => storage.readSegmentedStockPool(input),
+      /** Forward direct contents under the same storage authority. */
       readSegmentedDirectContents: (input) => storage.readSegmentedDirectContents(input),
+      /** Preserve the actual native publication protocol. */
       commitSegmentedStockEvent: (input) => storage.commitSegmentedStockEvent(input),
+      /** Forward relationship queries at the requested catalogue root. */
       queryInventoryCatalogRecords: (input) => storage.queryInventoryCatalogRecords(input),
+      /** Record the requested root and publish real catalogue and stock changes before delegating once. */
       readInventoryCatalogRecords: async (input) => {
         reads.push(["catalog", input.catalogRoot]);
         if (publish) {
@@ -5892,6 +5901,64 @@ describe("indexed stock planning and availability", () => {
     const beforeRead = await storage.readWorld();
     const canonical = createTestInventory(canonicalForwardingStorage(storage), catalog, clockAt(time3), InventoryDeficitPolicy.Record);
     const canonicalScoped = await canonical.read.scoped({ selector: tree, atEpochMs: time2 });
+    /** A partial adapter can read exact pools without supporting physical revision discovery. */
+    const partial: InventoryDurableStorage & InventoryKeyedCatalogStorageCapability &
+      Pick<InventorySegmentedStockPlanningCapability, "readSegmentedStockPool"> = {
+        /** Keep canonical persistence and fallback reads without adding a position-reader capability. */
+        ...canonicalForwardingStorage(storage),
+        /** Forward the publication fence used to close exact-pool reads. */
+        readSegmentedStockHead: () => storage.readSegmentedStockHead(),
+        /** Forward exact definitions from the captured catalogue root. */
+        readInventoryCatalogRecords: (input) => storage.readInventoryCatalogRecords(input),
+        /** Forward selected retained definition buckets from that same root. */
+        queryInventoryCatalogRecords: (input) => storage.queryInventoryCatalogRecords(input),
+        /** Preserve the real scoped rows, exact holds and ancestor expiry evidence. */
+        readSegmentedStockPool: (input) => storage.readSegmentedStockPool(input),
+      };
+    const partialInventory = createTestInventory(partial, catalog, clockAt(time3), InventoryDeficitPolicy.Record);
+    /** Omitting revision IDs requires physical discovery, unlike the existing exact-revision selector. */
+    const unrestricted = inventoryStockSelector("item-a", {
+      /** Keep the same physical subtree so both dispatch paths use the established fixture. */
+      withinPlacementNodeIds: ["store"],
+    });
+    const canonicalUnrestricted = await canonical.read.scoped({
+      /** Supply the independent canonical result for the unrestricted public read. */
+      selector: unrestricted,
+      /** Hold expiry and allocation evaluation at the same physical cut. */
+      atEpochMs: time2,
+    });
+    /** Observe the public adapter's actual fallback rather than inferring it from result parity. */
+    const partialWorld = vi.spyOn(partial, "readWorld");
+    /** Exact revisions must positively acquire the existing indexed pool. */
+    const partialPools = vi.spyOn(partial, "readSegmentedStockPool");
+    try {
+      expect(await partialInventory.read.scoped({
+        /** Without a position reader, this request needs canonical revision discovery. */
+        selector: unrestricted,
+        /** Retain the same expiry cut as the canonical oracle. */
+        atEpochMs: time2,
+      })).toEqual(canonicalUnrestricted);
+      expect(partialWorld).toHaveBeenCalledTimes(1);
+      expect(partialPools).not.toHaveBeenCalled();
+      partialWorld.mockClear();
+      partialWorld.mockRejectedValue(new Error("Exact-revision partial adapter requested the whole world."));
+      expect(await partialInventory.read.scoped({
+        /** Explicit revisions bypass the unavailable position-reader discovery capability. */
+        selector: tree,
+        /** The exact pool and canonical oracle share one expiry cut. */
+        atEpochMs: time2,
+      })).toEqual(canonicalScoped);
+      expect(partialWorld).not.toHaveBeenCalled();
+      expect(partialPools).toHaveBeenCalledWith(expect.objectContaining({
+        /** Positively identify the exact requested retained revision. */
+        itemRevisionId: "item-a-v2",
+        /** Physical availability needs exact holds rather than broad reservation feasibility. */
+        exactHoldsOnly: true,
+      }));
+    } finally {
+      partialPools.mockRestore();
+      partialWorld.mockRestore();
+    }
     const full = (await inventory.read.availability(tree, time2)).revisions[0];
     if (full === undefined) throw new Error("Expected canonical availability revision.");
     const { broadRequested, broadReservationIds, unbackedExactlyAllocated, unbackedReservationIds, ...physical } = full;
@@ -7851,6 +7918,7 @@ it("preserves the movement planning error when its diagnostic head probe fails",
   const nativeHead = backing.readSegmentedStockHead.bind(backing);
   /** All opening reads succeed; only the probe after the actual pool failure rejects. */
   let poolFailed = false;
+  /** Count attempted diagnostic head probes only after the selected pool has failed. */
   let diagnosticReads = 0;
   const head = vi.spyOn(backing, "readSegmentedStockHead").mockImplementation(() => {
     if (!poolFailed) return nativeHead();

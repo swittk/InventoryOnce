@@ -45,8 +45,22 @@ async function whereaboutsFixture() {
   const a = { itemId: "item-a", placementNodeId: "shelf" };
   const b = { itemId: "item-b", placementNodeId: "shelf" };
   await inventory.stock.receiveMany({
-    operationId: "seed", occurredAtEpochMs: time0,
-    lines: [{ to: a, amount: stockAmount("12", "piece") }, { to: b, amount: stockAmount("8", "piece") }],
+    /** One retained receipt funds both items before their independent cohort histories. */
+    operationId: "seed",
+    /** The later detach operations create the cohorts after this physical supply exists. */
+    occurredAtEpochMs: time0,
+    /** Fund the two resolved cohorts and the fixture's later histories without sharing item identity. */
+    lines: [{
+      /** Place item A at the original shared shelf. */
+      to: a,
+      /** Supply the resolved cohort and later item-A operations. */
+      amount: stockAmount("12", "piece"),
+    }, {
+      /** Place item B independently at the same shelf. */
+      to: b,
+      /** Supply the resolved item-B cohort and its later histories. */
+      amount: stockAmount("8", "piece"),
+    }],
   });
   const resolvedA = whereaboutsCohort((await inventory.stock.detach({
     operationId: "resolved-a", occurredAtEpochMs: time1, from: a, amount: stockAmount("2", "piece"),
@@ -55,8 +69,22 @@ async function whereaboutsFixture() {
     operationId: "resolved-b", occurredAtEpochMs: time1, from: b, amount: stockAmount("2", "piece"),
   })).event);
   await inventory.stock.issueMany({
-    operationId: "resolve-wide", occurredAtEpochMs: time2,
-    lines: [{ from: resolvedA.position, amount: stockAmount("2", "piece") }, { from: resolvedB.position, amount: stockAmount("2", "piece") }],
+    /** One shared event resolves the two independently detached cohorts. */
+    operationId: "resolve-wide",
+    /** Resolve both cohorts after their detach assertions. */
+    occurredAtEpochMs: time2,
+    /** Consume each cohort's complete quantity in the same retained event. */
+    lines: [{
+      /** Select the kernel-owned item-A cohort position. */
+      from: resolvedA.position,
+      /** Resolve all two pieces detached for item A. */
+      amount: stockAmount("2", "piece"),
+    }, {
+      /** Select the distinct kernel-owned item-B cohort position. */
+      from: resolvedB.position,
+      /** Resolve all two pieces detached for item B. */
+      amount: stockAmount("2", "piece"),
+    }],
   });
   const currentA = whereaboutsCohort((await inventory.stock.detach({
     operationId: "current-a", occurredAtEpochMs: time1, from: a, amount: stockAmount("3", "piece"),
@@ -794,6 +822,10 @@ describe("indexed item whereabouts reads", () => {
       /** This read needs no catalogue authority beyond already published stock identities. */
       () => { throw new Error("Whereabouts does not need catalogue reads"); }
     );
+    vi.spyOn(storage, "queryInventoryCatalogRecords").mockImplementation(
+      /** Relationship buckets are also unnecessary for current cohort selection. */
+      () => { throw new Error("Whereabouts does not need catalogue relationship queries"); }
+    );
     vi.spyOn(storage, "readSegmentedStockPool").mockImplementation(
       /** Whereabouts selection must not acquire reservation-planning pools. */
       () => { throw new Error("Whereabouts does not need claims"); }
@@ -950,6 +982,10 @@ describe("indexed item whereabouts reads", () => {
     vi.spyOn(storage, "readInventoryCatalogRecords").mockImplementation(
       /** Current whereabouts selection does not require a catalogue read. */
       () => { throw new Error("Whereabouts does not need catalogue reads"); }
+    );
+    vi.spyOn(storage, "queryInventoryCatalogRecords").mockImplementation(
+      /** Last-placement discovery uses retained event postings, not catalogue relationship buckets. */
+      () => { throw new Error("Whereabouts does not need catalogue relationship queries"); }
     );
     vi.spyOn(storage, "readSegmentedStockPool").mockImplementation(
       /** No reservation-planning pool is needed to discover these physical cohorts. */
@@ -1196,8 +1232,8 @@ it("collects wide journal cohort membership without discarded item sets", async 
   let cohortItemSetEntries = 0;
   let itemSetAdds = 0;
   const nativeMapSet = Map.prototype.set;
-  /** Unknown is confined to observing heterogeneous native map storage while retaining the actual published event. */
-  const retain = vi.spyOn(Map.prototype, "set").mockImplementation(function (this: Map<unknown, unknown>, key: unknown, value: unknown) {
+  /** Observe cohort membership while preserving the map's key and value types. */
+  const retain = vi.spyOn(Map.prototype, "set").mockImplementation(function <Key, Value>(this: Map<Key, Value>, key: Key, value: Value) {
     if (typeof key === "string" && cohortIds.has(key) && value instanceof Set) cohortItemSetEntries += 1;
     return nativeMapSet.call(this, key, value);
   });

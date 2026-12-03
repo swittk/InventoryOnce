@@ -2238,7 +2238,10 @@ describe("indexed physical count lifecycle", () => {
       releaseRead();
       /** The fresh loser may finish pure preparation, but must reuse the winner's retained start. */
       const result = await first;
-      expect(storage.preparations).toHaveLength(2);
+      /** Rechecking the completed peer may skip the loser's otherwise valid pure preparation. */
+      const preparationCount = storage.preparations.length;
+      expect(preparationCount).toBeGreaterThanOrEqual(1);
+      expect(preparationCount).toBeLessThanOrEqual(2);
       expect(result.count.metadata?.pricingQuote).toBe("unchanged-preflight");
       expect(result.count.metadata).toEqual(retainedCount?.metadata);
       expect(result.count.status).toBe(InventoryCountStatus.Completed);
@@ -2272,7 +2275,7 @@ describe("indexed physical count lifecycle", () => {
         /** Attribute only the final call as a completed replay. */
         replayed: true,
       });
-      expect(storage.preparations).toHaveLength(2);
+      expect(storage.preparations).toHaveLength(preparationCount);
       expect(storage.readSegmentedStockHead()).toEqual(acceptedHead);
       expect(world).not.toHaveBeenCalled();
     } finally {

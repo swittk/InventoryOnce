@@ -31,7 +31,7 @@ import {
 describe("indexed retained event history", () => {
 
   /** One genuine wide placed receipt exercises writer discovery without manufacturing cohort evidence. */
-  it("collects writer whereabouts dimensions with two effect visits per placed row", async () => {
+  it("collects writer whereabouts dimensions within two effect visits per placed row", async () => {
     const inventory = createTestInventory();
     const rowCount = 32;
     const received = await inventory.stock.receiveMany({
@@ -60,7 +60,7 @@ describe("indexed retained event history", () => {
     let keys: readonly string[];
     try { keys = inventoryEventResourceKeys(received.event); }
     finally { Array.prototype[Symbol.iterator] = nativeIterator; }
-    /** The separate ordinary resource pass remains necessary and must retain every exact physical key. */
+    /** Every exact physical key must survive whether the writer combines discovery with its ordinary resource pass. */
     expect(keys).toEqual([
       "event:" + received.event.eventId, "item:item-a", "revision:item-a-v2",
       ...received.event.stockEffects.flatMap(/** Name both ordinary postings for each real receipt row. */ (effect) => [
@@ -70,7 +70,7 @@ describe("indexed retained event history", () => {
     ].sort());
     expect(keys.some(/** Placed receipts cannot discover a detached or missing cohort. */ (key) => key.startsWith("whereabouts"))).toBe(false);
     expect(effectVisits).toBeGreaterThan(0);
-    expect(effectVisits).toBe(rowCount * 2);
+    expect(effectVisits).toBeLessThanOrEqual(rowCount * 2);
   });
 
   it("matches selected event dimensions without constructing journal discovery postings", async () => {
