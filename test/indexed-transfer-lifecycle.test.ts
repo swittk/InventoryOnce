@@ -5,6 +5,7 @@ import {
   inventoryStockSelector,
   packageAmount,
   parseQuantity,
+  scalarInventoryMeasurements,
   stockAmount,
   type InventoryOncePrepareTransferInput,
   type InventoryStockPositionKey,
@@ -866,7 +867,20 @@ describe("indexed first-class transfer lifecycle", () => {
       expect(released.event.kind).toBe(InventoryEventKind.Reclassification);
       expect(released.event.transferLifecycle?.action).toBe("release");
       expect(released.event.stockEffects).toHaveLength(2);
-      expect(released.event.stockEffects.map(effect => effect.position.placementNodeId)).toEqual(["A", "A"]);
+      expect(released.event.stockEffects.map(
+        /** Compare both exact partitions and signed vectors independently of stored stock and replay. */
+        ({ position, measurementsDelta }) => ({ position, measurementsDelta }),
+      )).toEqual([{
+        /** Release consumes only the six pieces assigned to this exact prepared transfer. */
+        position: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "A", transferId: "NATIVE-REL" },
+        /** Remove the full measured amount from the assigned partition. */
+        measurementsDelta: scalarInventoryMeasurements("pieces", parseQuantity("-6", "piece")),
+      }, {
+        /** Restore the same immutable item form to the complete unassigned source key. */
+        position: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "A" },
+        /** Credit exactly the released amount without a residual transfer tag. */
+        measurementsDelta: scalarInventoryMeasurements("pieces", parseQuantity("6", "piece")),
+      }]);
       expect(await inventory.transfers.find({ transferId: "NATIVE-REL" })).toEqual(released.transfer);
       /** Observe every item row at both Release and rejected Dispatch cuts. */
       const selector = inventoryStockSelector("item-a");

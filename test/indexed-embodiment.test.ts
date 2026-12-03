@@ -545,6 +545,13 @@ describe("indexed embodied resource lifecycle", () => {
     /** Removing a child and issuing a different payload item leave both carrier rows unchanged. */
     const beforeSignedRows = await inventory.read.positions(carrierSelector);
     expect(beforeSignedRows).toEqual(beforeChildRows);
+    /** Keep the complete genuine debt row separate from the serialized carrier partition. */
+    const cargoSelector = { itemId: "item-b", placementNodeIds: ["Z-BLOCKED-NODE"] };
+    const beforeSignedCargo = await inventory.read.positions(cargoSelector);
+    expect(beforeSignedCargo).toHaveLength(1);
+    expect(beforeSignedCargo[0]?.measurements).toEqual(scalarInventoryMeasurements("pieces", parseQuantity("-3", "piece")));
+    /** A failed reconciliation may advance neither stock truth nor its native publication head. */
+    const beforeSignedHead = storage.readSegmentedStockHead();
     /** Capture the independent signed-stock rejection at its own current native cut. */
     const beforeSignedNodes = serialIds.map((serialId) => storage.readSegmentedPlacementNode(serialId + "-NODE"));
     const beforeSignedParents = await Promise.all(serialIds.map(
@@ -555,6 +562,8 @@ describe("indexed embodied resource lifecycle", () => {
     try {
       await expect(inventory.counts.reconcile(completion)).rejects.toThrow("must be empty");
       expect(await inventory.read.positions(carrierSelector)).toEqual(beforeSignedRows);
+      expect(await inventory.read.positions(cargoSelector)).toEqual(beforeSignedCargo);
+      expect(storage.readSegmentedStockHead()).toEqual(beforeSignedHead);
       expect(serialIds.map((serialId) => storage.readSegmentedPlacementNode(serialId + "-NODE"))).toEqual(beforeSignedNodes);
       expect(await Promise.all(serialIds.map(
         /** A failed count must leave both native carrier edges intact. */

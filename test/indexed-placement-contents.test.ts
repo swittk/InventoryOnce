@@ -1,9 +1,77 @@
 import { describe, expect, it, vi } from "vitest";
-import { createInventoryOnce, InventoryEventKind, negateInventoryMeasurements, packageAmount, parseQuantity, scalarInventoryMeasurements, stockAmount } from "../src/index.js";
+import { createInventoryOnce, InventoryDeficitPolicy, InventoryEventKind, negateInventoryMeasurements, packageAmount, parseQuantity, scalarInventoryMeasurements, stockAmount } from "../src/index.js";
 import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
-import { createTabletCatalog, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
+import { canonicalForwardingStorage, createTabletCatalog, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 describe("indexed placement subtree contents", () => {
+  it.each([false, true])("rejects Record-policy shortages at a retired carrier (canonical=%s)", /** Ordinary retirement must also exclude a newly recorded negative stock row. */ async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, undefined, undefined, InventoryDeficitPolicy.Record);
+    await inventory.stock.receive({
+      /** Establish the actual serialized resource before defining its storage role. */
+      operationId: "retired-shortage-carrier",
+      /** The resource arrives before its declaration and retirement. */
+      occurredAtEpochMs: time0,
+      /** Keep the embodied resource outside its own empty node. */
+      to: loosePosition("store", { serialId: "RETIRED-CARRIER" }),
+      /** Exactly one serialized piece owns this carrier. */
+      amount: stockAmount("1", "piece"),
+    });
+    await inventory.placement.define({
+      /** Declare the carrier through the ordinary public producer. */
+      operationId: "retired-shortage-definition",
+      /** The declaration follows the physical receipt. */
+      occurredAtEpochMs: time1,
+      /** Later debt must not create contents at this retired node. */
+      nodeId: "RETIRED-NODE",
+      /** A live accepting carrier is retired by consuming its genuine resource. */
+      placementNode: {
+        /** Stock would have been admissible before retirement. */
+        acceptsPlacement: true,
+        /** Bind the real serialized resource without fabricating projection metadata. */
+        embodiedBy: { itemId: "item-a", serialId: "RETIRED-CARRIER" },
+      },
+    });
+    const retired = await inventory.stock.issue({
+      /** This successful public issue owns the actual retirement fact. */
+      operationId: "retire-shortage-carrier",
+      /** Retirement follows declaration while the carrier remains empty. */
+      occurredAtEpochMs: time2,
+      /** Consume the serialized carrier from its real parent location. */
+      from: loosePosition("store", { serialId: "RETIRED-CARRIER" }),
+      /** Remove the entire one-piece resource. */
+      amount: stockAmount("1", "piece"),
+    });
+    const beforeNode = await inventory.read.placementNode("RETIRED-NODE");
+    expect(beforeNode?.retiredByEventId).toBe(retired.event.eventId);
+    const beforeRows = await inventory.read.positions({ itemId: "item-a" });
+    expect(beforeRows).toEqual([]);
+    const beforeHead = backing.readSegmentedStockHead();
+    /** Observe the indexed rejection before a world read could rebuild a partial stock publication. */
+    const world = vi.spyOn(backing, "readWorld");
+    if (!canonical) world.mockRejectedValue(new Error("Retired-node issue requested the complete world."));
+    try {
+      await expect(inventory.stock.issue({
+        /** This fresh command must fail without retaining an operation or stock debit. */
+        operationId: "retired-shortage-debit",
+        /** The attempted shortage occurs after genuine public retirement. */
+        occurredAtEpochMs: time3,
+        /** No serial is supplied: Record would otherwise create a fresh loose debt bucket. */
+        from: loosePosition("RETIRED-NODE"),
+        /** An empty source would become minus one piece if admitted. */
+        amount: stockAmount("1", "piece"),
+      })).rejects.toThrow("Retired placement node 'RETIRED-NODE' cannot receive stock.");
+      expect(backing.readSegmentedStockHead()).toEqual(beforeHead);
+      expect(await inventory.read.positions({ itemId: "item-a" })).toEqual(beforeRows);
+      expect(await inventory.read.placementNode("RETIRED-NODE")).toEqual(beforeNode);
+      expect(await backing.readOperation("retired-shortage-debit")).toBeUndefined();
+      if (canonical) expect(world).toHaveBeenCalled();
+      else expect(world).not.toHaveBeenCalled();
+    } finally {
+      world.mockRestore();
+    }
+  });
+
   it("records all four subtree dispositions without world reads or catalogue enumeration", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const clock = { /** Record all physical actions at one known authority time. */ nowEpochMs: vi.fn(() => time3) };
@@ -194,9 +262,7 @@ describe("indexed placement subtree contents", () => {
     for (const position of selected) {
       const effect = issued.event.stockEffects.find(/** Match the full row consumed at this unique selected node. */ (candidate) => candidate.position.placementNodeId === position.key.placementNodeId);
       expect(effect?.position).toEqual(position.key);
-      expect(effect?.measurementsDelta.primary.quantity).toEqual({
-        ...position.measurements.primary.quantity, amountMinor: -position.measurements.primary.quantity.amountMinor,
-      });
+      expect(effect?.measurementsDelta).toEqual(negateInventoryMeasurements(position.measurements));
     }
     expect(await inventory.read.positions(selector)).toEqual([]);
     const scrapCommand = {
