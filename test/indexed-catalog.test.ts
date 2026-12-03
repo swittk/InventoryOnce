@@ -1376,3 +1376,96 @@ it("starts allocation pool reads after catalogue-only capture during unrelated s
     records.mockRestore(); pools.mockRestore(); world.mockRestore();
   }
 });
+
+
+it.each([8, 16])("activates a retained composition without traversing its %i-edge output graph", async (chainLength) => {
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({ storage });
+  const even = defineScalarInventoryItem({ itemId: "pointer-even", revisionId: "pointer-even-v1", axisId: "pieces", unit: "piece" });
+  const odd = defineScalarInventoryItem({ itemId: "pointer-odd", revisionId: "pointer-odd-v1", axisId: "pieces", unit: "piece" });
+  const itemRevisions = [even, odd];
+  const packagingRevisions: ReturnType<typeof defineScalarInventoryPackaging>[] = [];
+  const compositionRevisions: ReturnType<typeof defineInventoryComposition>[] = [];
+  const activeCompositionRevisionIds: Record<string, string> = {};
+  for (let index = 0; index <= chainLength + 1; index += 1) {
+    packagingRevisions.push(defineScalarInventoryPackaging({
+      revisionId: "pointer-package-" + index, item: index % 2 === 0 ? even : odd,
+      packageUnit: "pack-" + index, contains: "1",
+    }));
+  }
+  /** A leaf-directed immutable graph supplies real retained output dependencies. */
+  for (let index = 1; index <= chainLength + 1; index += 1) {
+    const source = packagingRevisions[index];
+    const output = packagingRevisions[index === chainLength + 1 ? 0 : index - 1];
+    if (source === undefined || output === undefined) throw new Error("Missing pointer activation fixture package.");
+    /** The last independent source provides the current revision of the head's stable composition. */
+    const compositionId = index >= chainLength ? "pointer-root" : "pointer-composition-" + index;
+    const revisionId = "pointer-composition-v" + index;
+    compositionRevisions.push(defineInventoryComposition({
+      definition: {
+        compositionId, revisionId, sourcePackagingRevisionId: source.revisionId,
+        outputs: [{
+          outputId: "output", itemRevisionId: output.itemRevisionId,
+          lotPolicy: InventoryCompositionOutputLotPolicy.None,
+          amount: { kind: InventoryCompositionOutputAmountKind.Package, packagingRevisionId: output.revisionId, packageCount: 1 },
+        }],
+      },
+      itemRevisions, packagingRevisions: [source, output],
+    }));
+    activeCompositionRevisionIds[compositionId] = revisionId;
+  }
+  await inventory.catalog.extend({
+    operationId: "pointer-chain-publish", occurredAtEpochMs: time0,
+    extension: { itemRevisions, packagingRevisions, compositionRevisions, activeCompositionRevisionIds,
+      activeItemRevisionIds: { [even.itemId]: even.revisionId, [odd.itemId]: odd.revisionId } },
+  });
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Pointer activation requested the complete world."));
+  const reads = vi.spyOn(storage, "readInventoryCatalogRecords");
+  const result = await inventory.catalog.extend({
+    operationId: "pointer-chain-activate", occurredAtEpochMs: time1,
+    extension: { activeCompositionRevisionIds: { "pointer-root": "pointer-composition-v" + chainLength } },
+  });
+  /** Capture publication reads before the independent selected-pointer observation below. */
+  const sourceReads = reads.mock.calls.flatMap(
+    /** Count real exact-key requests, including any repeated binding request. */
+    ([input]) => input.keys,
+  ).filter(
+    /** Only source ownership bindings can expand the retained output graph. */
+    (key) => key.kind === InventoryCatalogRecordKind.SourceComposition,
+  );
+  expect(result).toMatchObject({ published: true, replayed: false });
+  expect(await storage.readInventoryCatalogRecords({
+    catalogRoot: storage.readSegmentedStockHead().catalogRoot,
+    keys: [{ kind: InventoryCatalogRecordKind.ActiveComposition, id: "pointer-root" }],
+  })).toMatchObject([{ kind: InventoryCatalogRecordKind.ActiveComposition, id: "pointer-root", revisionId: "pointer-composition-v" + chainLength }]);
+  expect(sourceReads).toEqual([{ kind: InventoryCatalogRecordKind.SourceComposition, id: "pointer-package-" + chainLength }]);
+  expect(world).not.toHaveBeenCalled();
+});
+
+it.each([false, true])("reads a complete package family once when compositions are omitted (canonical=%s)", async (canonical) => {
+  const backing = createInMemoryInventoryDurableStorage();
+  const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+  const item = defineScalarInventoryItem({ itemId: "package-only", revisionId: "package-only-v1", axisId: "pieces", unit: "piece" });
+  const packagingRevisions = Array.from({ length: 16 },
+    /** Distinct ordinary package meanings remain in their public unit ordering. */
+    (_, index) => defineScalarInventoryPackaging({
+      revisionId: "package-only-" + String(index).padStart(2, "0"), item, packageUnit: "pack-" + String(index).padStart(2, "0"), contains: String(index + 1),
+    }),
+  );
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId }, packagingRevisions,
+  });
+  const readPackages = catalog.packagingRevisionsForItemRevision.bind(catalog);
+  /** Count the actual retained rows returned to each family walk, without changing any definition or adapter result. */
+  let visitedPackages = 0;
+  const packages = vi.spyOn(catalog, "packagingRevisionsForItemRevision").mockImplementation((revisionId) => {
+    const rows = readPackages(revisionId);
+    visitedPackages += rows.length;
+    return rows;
+  });
+  const inventory = createInventoryOnce({ storage, catalog });
+  expect(await inventory.read.packagingRevisions({ itemId: item.itemId })).toEqual(packagingRevisions);
+  expect(visitedPackages).toBe(packagingRevisions.length);
+  expect(packages).toHaveBeenCalledTimes(1);
+  expect(backing.readSegmentedStockHead()).toMatchObject({ worldRevision: 0, recordSequence: 0 });
+});

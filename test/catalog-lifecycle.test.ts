@@ -1757,3 +1757,42 @@ it.each([false, true])("keeps a peer-completed scalar selection read-only before
   expect((await backing.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
   expect(backing.readSegmentedStockHead().worldRevision).toBe(restoredHead.worldRevision + 1);
 });
+
+
+it.each([
+  { canonical: false, callback: false }, { canonical: true, callback: false },
+  { canonical: false, callback: true }, { canonical: true, callback: true },
+])("records the accepted scalar publication kind after a peer creates the item (canonical=$canonical, callback=$callback)", async ({ canonical, callback }) => {
+  const backing = createInMemoryInventoryDurableStorage();
+  const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+  const inventory = createInventoryOnce({ storage });
+  const peer = defineRevision({ itemId: "scalar-first-rebase", primaryUnit: "kg", packageLevels: [] });
+  /** Observe generated audit text without making the selected kind part of authored retry identity. */
+  const reason = vi.fn((kind: InventoryScalarCatalogPublicationKind) => "Accepted scalar path: " + kind);
+  const command = {
+    storage, itemId: peer.item.itemId, requestedUnit: "piece", allowCreate: true, activateRevision: true,
+    seed: { primaryUnit: "piece", packageLevels: [] }, defineRevision,
+    operationId: "scalar-first-rebase-command", occurredAtEpochMs: time1,
+    ...(callback ? { reason } : {}),
+  };
+  const publishAfterPeer = holdScalarCatalogPublication({ storage, backing, canonical, operationId: command.operationId });
+  const pending = ensureInventoryScalarCatalogRevision(command);
+  await publishAfterPeer(pending, async () => {
+    await inventory.catalog.extend({
+      operationId: "scalar-first-rebase-peer", occurredAtEpochMs: time0,
+      extension: { itemRevisions: [peer.item], activeItemRevisionIds: { [peer.item.itemId]: peer.item.revisionId } },
+    });
+  });
+  const published = await pending;
+  expect(published).toMatchObject({ itemRevisionId: "scalar-first-rebase:piece", published: true, replayed: false });
+  expect(published.catalog.activeItem(peer.item.itemId).revisionId).toBe(published.itemRevisionId);
+  const retained = await backing.readOperation(command.operationId);
+  expect(retained?.event?.reason).toBe(callback
+    ? "Accepted scalar path: append-and-activate"
+    : "Append and activate an immutable scalar inventory definition revision.");
+  expect(reason.mock.calls).toEqual(callback ? [
+    [InventoryScalarCatalogPublicationKind.FirstRevision],
+    [InventoryScalarCatalogPublicationKind.AppendAndActivate],
+  ] : []);
+  expect(backing.readSegmentedStockHead()).toMatchObject({ worldRevision: 2, recordSequence: 2 });
+});

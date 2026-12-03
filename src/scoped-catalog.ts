@@ -134,10 +134,18 @@ interface PrepareInventoryCatalogPublicationLookupInput {
   readonly catalogDelta: InventoryCatalogDelta;
 }
 
+/** Selected semantics and optional generated audit text bound to one admitted publication attempt. */
+interface PreparedInventoryCatalogPublication {
+  /** Exact selected family validated against this attempt's predecessor and admitted rows. */
+  readonly catalog: InventoryCatalogLookup;
+  /** Generated audit text may follow the accepted attempt without changing frozen authored intent. */
+  readonly reason?: string;
+}
+
 /** Internal publication request that must prepare its selected semantic result before attempting the fence. */
 interface CommitInventoryCatalogOperationWithLookupInput extends CommitInventoryCatalogOperationInput {
   /** Acquire and validate the result against this attempt's captured reader and admitted rows. */
-  readonly prepareCatalog: (input: PrepareInventoryCatalogPublicationLookupInput) => Promise<InventoryCatalogLookup>;
+  readonly prepareCatalog: (input: PrepareInventoryCatalogPublicationLookupInput) => Promise<PreparedInventoryCatalogPublication>;
   /** Return an unchanged prepared selection without retaining an eventless operation. */
   readonly unchangedIsRead?: boolean;
 }
@@ -241,14 +249,18 @@ export async function commitInventoryCatalogOperation(
       const changed = catalogDelta.records.length > 0;
       if (!changed && !allowUnchanged) throw new Error("This inventory catalogue is already the current durable catalogue.");
       const lookup = await prepareInventoryCatalogLookup({ reader, catalogRoot: head.catalogRoot, keys: [] });
-      const event = changed ? createInventoryCatalogDeltaPublicationEvent({ ...header, catalog: lookup, catalogDelta }) : undefined;
       /** A failed result acquisition cannot follow a successful fresh commit; every fence retry prepares again. */
       const preparedCatalog = "prepareCatalog" in input ? await input.prepareCatalog({ reader, catalogDelta }) : undefined;
+      /** Generated audit text and selected semantics must describe this same admitted attempt. */
+      const event = changed ? createInventoryCatalogDeltaPublicationEvent({
+        ...header, ...(preparedCatalog?.reason === undefined ? {} : { reason: preparedCatalog.reason }),
+        catalog: lookup, catalogDelta,
+      }) : undefined;
       if (!changed && "prepareCatalog" in input && input.unchangedIsRead && preparedCatalog !== undefined) {
         // A matching publisher may have retained the operation while this read was being prepared.
         const concurrent = await replay();
         if (concurrent !== undefined) return concurrent;
-        return { catalog: preparedCatalog, published: false, replayed: false };
+        return { catalog: preparedCatalog.catalog, published: false, replayed: false };
       }
       const recordedAtEpochMs = input.clock?.nowEpochMs() ?? Date.now();
       assertInventoryEpochMilliseconds(recordedAtEpochMs, "inventory durable record time");
@@ -262,7 +274,7 @@ export async function commitInventoryCatalogOperation(
         });
         if (result !== undefined) {
           if (result.replayed || preparedCatalog === undefined) return result;
-          return { ...result, replayed: false, catalog: preparedCatalog };
+          return { ...result, replayed: false, catalog: preparedCatalog.catalog };
         }
         continue;
       }
@@ -291,7 +303,7 @@ export async function commitInventoryCatalogOperation(
       });
       const publication = { receipt: result.receipt, ...(result.event === undefined ? {} : { event: result.event }), published: result.event !== undefined, replayed: result.replayed };
       if (result.replayed || preparedCatalog === undefined) return publication;
-      return { ...publication, replayed: false, catalog: preparedCatalog };
+      return { ...publication, replayed: false, catalog: preparedCatalog.catalog };
     } catch (error) {
       if (error instanceof InventoryApplyingOperationConflictError) {
         await resumeInventoryDurableOperation(storage, error.applyingOperationId);

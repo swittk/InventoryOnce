@@ -1791,6 +1791,7 @@ it("previews and opens lot-free outputs without reading unused source-lot metada
     const opened = await inventory.compositions.open(command);
     expect(opened.event.stockEffects).toEqual(preview.event.stockEffects);
     expect(opened.event.lotDefinitions ?? []).toEqual([]);
+    expect(storage.readPositionSegment().positionsByItem(fixture.oldPackItem.itemId)).toEqual([]);
     expect(storage.readPositionSegment().positionsByItemRevision("active-a-v1").map(
       /** Observe the complete published output row independently of the returned event. */
       (position) => ({ key: position.key, quantity: position.measurements.primary.quantity }),

@@ -384,8 +384,11 @@ async function loadInventoryCatalogClosure({
 }: ReadInventoryCatalogClosureInput, state: InventoryCatalogClosureState): Promise<void> {
   /** Proposed definitions resolve forward references; retained rows still prove immutable identity. */
   const proposedByKey = new Map<string, InventoryCatalogDeclaredContent>();
-  /** Only a declaration can add composition graph edges that need transitive cycle validation. */
-  const includeCompositionGraph = proposed.length !== 0;
+  /** Only proposed composition definitions can add graph edges; changing an active pointer cannot. */
+  const includeCompositionGraph = proposed.some(
+    /** Retained active targets still load their direct dependencies without reopening their output graph. */
+    (record) => record.kind === InventoryCatalogRecordKind.CompositionRevision,
+  );
   /** Page results and exact reads share one cache, including accepted absence. */
   const retained = state.retained;
   /** Publish these newly visited identities only after every dependency in this extension succeeds. */

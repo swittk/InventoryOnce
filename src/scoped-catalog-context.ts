@@ -172,8 +172,11 @@ export async function captureInventoryItemCatalog(
   if (!inventoryStorageSupportsKeyedCatalog(storage)) {
     const world = await storage.readWorld();
     const catalog = inventoryCatalogForCapturedWorld(world, internals.configuredCatalog);
-    const packageIds = new Set<string>();
-    for (const item of catalog.itemRevisionsForItem(input.itemId)) for (const packaging of catalog.packagingRevisionsForItemRevision(item.revisionId)) packageIds.add(packaging.revisionId);
+    /** Package membership is needed only when the caller requests source-owned compositions. */
+    const packageIds = input.includeCompositions === true ? new Set<string>() : undefined;
+    if (packageIds !== undefined) {
+      for (const item of catalog.itemRevisionsForItem(input.itemId)) for (const packaging of catalog.packagingRevisionsForItemRevision(item.revisionId)) packageIds.add(packaging.revisionId);
+    }
     return {
       input, catalog,
       /** Canonical inspection uses the exact world and journal cut already captured. */
@@ -184,9 +187,9 @@ export async function captureInventoryItemCatalog(
         recordSequence: world.projection.lastRecordSequence,
       },
       /** Include only compositions owned by this item's exact package family. */
-      compositions: input.includeCompositions === true ? catalog.compositionRevisions.filter(
+      compositions: packageIds === undefined ? [] : catalog.compositionRevisions.filter(
         /** Retain canonical compositions whose source package belongs to this item. */
-        (composition) => packageIds.has(composition.sourcePackagingRevisionId)) : [],
+        (composition) => packageIds.has(composition.sourcePackagingRevisionId)),
     };
   }
   for (let attempt = 0; attempt < 8; attempt += 1) {
@@ -194,14 +197,17 @@ export async function captureInventoryItemCatalog(
     try {
       if (inventoryCatalogBootstrapIsAvailable(head.catalogRoot, head.recordSequence) && internals.configuredCatalog !== undefined) {
         const catalog = internals.configuredCatalog;
-        const packageIds = new Set<string>();
-        for (const item of catalog.itemRevisionsForItem(input.itemId)) for (const packaging of catalog.packagingRevisionsForItemRevision(item.revisionId)) packageIds.add(packaging.revisionId);
+        /** Bootstrap package-only reads do not need the source-composition membership set. */
+        const packageIds = input.includeCompositions === true ? new Set<string>() : undefined;
+        if (packageIds !== undefined) {
+          for (const item of catalog.itemRevisionsForItem(input.itemId)) for (const packaging of catalog.packagingRevisionsForItemRevision(item.revisionId)) packageIds.add(packaging.revisionId);
+        }
         const result = {
           input, catalog, fence: head,
           /** Genesis uses the same selected family from the configured complete catalogue. */
-          compositions: input.includeCompositions === true ? catalog.compositionRevisions.filter(
+          compositions: packageIds === undefined ? [] : catalog.compositionRevisions.filter(
             /** Select the same item-owned package family from the bootstrap catalogue. */
-            (composition) => packageIds.has(composition.sourcePackagingRevisionId)) : [],
+            (composition) => packageIds.has(composition.sourcePackagingRevisionId)),
         };
         const after = await storage.readSegmentedStockHead();
         if (!inventoryCatalogBootstrapIsAvailable(after.catalogRoot, after.recordSequence) ||

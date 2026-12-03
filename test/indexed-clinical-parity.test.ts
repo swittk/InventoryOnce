@@ -319,7 +319,9 @@ describe("public retry and read capability parity", () => {
       /** This exact package revision supplies identity when the position omits it. */
       amount: packageAmount(1, packagingRevisionId),
     };
+    const assertPublication = observeStockPublicationRoute(storage, canonical);
     const first = await inventory.stock.receive(command);
+    await assertPublication(command.operationId);
     expect(first.event.stockEffects[0]?.position.packagingRevisionId).toBe(packagingRevisionId);
     expect(first.event.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("24", "piece"));
     /** A reopened facade must replay without publishing another physical receipt. */
@@ -381,11 +383,13 @@ describe("public retry and read capability parity", () => {
       /** Open the one package present at the source. */
       packageCount: 1,
     };
+    const assertPublication = observeStockPublicationRoute(storage, canonical);
     const first = await inventory.stock.unpack(explicitFirst ? {
       ...command,
       /** Explicitly naming the source leaves the contents in the same place. */
       toPlacementNodeId: "store",
     } : command);
+    await assertPublication(command.operationId);
     const head = storage.readSegmentedStockHead();
     const rows = storage.readPositionSegment().positionsByPlacement("store");
     expect(rows).toHaveLength(1);

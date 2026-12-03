@@ -65,6 +65,8 @@ async function publishMetadataLifecycle(storage: InventoryDurableStorage) {
     otherAssociation,
     /** Removal of the first association only. */
     removed,
+    /** Removed item-qualified endpoint, retained for direct indexed publication observations. */
+    from,
     /** Surviving item-qualified lot endpoint. */
     other,
     /** Shared external certificate endpoint. */
@@ -221,6 +223,16 @@ describe("indexed metadata lifecycle", () => {
     expect(result).toEqual(canonicalResult);
     expect(native.readSegmentedStockHead()).toMatchObject({ worldRevision: 7, recordSequence: 7 });
     expect(world).not.toHaveBeenCalled();
+    // Observe the published index before complete journal materialization can reconstruct these rows.
+    expect(native["segmentedTraceabilityRelation"](inventoryTraceabilityRelationIdentity(
+      InventoryTraceabilityRelationKind.Association, result.from, result.to,
+    ))).toBeUndefined();
+    expect(native["segmentedTraceabilityRelation"](inventoryTraceabilityRelationIdentity(
+      InventoryTraceabilityRelationKind.Association, result.other, result.to,
+    ))).toEqual({
+      kind: InventoryTraceabilityRelationKind.Association, from: result.other, to: result.to,
+      createdByEventId: result.otherAssociation.event.eventId,
+    });
     world.mockRestore();
     const finalWorld = await native.readWorld();
     expect(finalWorld).toEqual(await canonical.readWorld());

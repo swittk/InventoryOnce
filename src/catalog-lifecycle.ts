@@ -88,8 +88,8 @@ export interface EnsureInventoryScalarCatalogRevisionInput {
   ) => InventoryScalarCatalogDefinitions;
   /**
    * Optional audit text selected after the publication kind is known.
-   * Constant text belongs to retained intent. A kind callback runs once per selected publication path,
-   * including replay; the retained operation keeps its original emitted text.
+   * Constant text belongs to retained intent. A kind callback runs for the selected publication path,
+   * including replay, and again only if a rebase changes that kind. Retained events keep their original text.
    */
   readonly reason?:
     | string
@@ -225,10 +225,8 @@ export async function ensureInventoryScalarCatalogRevision({
       operationId,
       occurredAtEpochMs,
       activeItemRevisionIds: { [normalizedItemId]: selected.revisionId },
-      reason: scalarCatalogPublicationReason(
-        reason,
-        InventoryScalarCatalogPublicationKind.ActivateExisting
-      ),
+      reason,
+      publicationKind: InventoryScalarCatalogPublicationKind.ActivateExisting,
     });
   }
 
@@ -262,14 +260,12 @@ export async function ensureInventoryScalarCatalogRevision({
       activeItem === undefined || activateRevision
         ? { [normalizedItemId]: definitions.item.revisionId }
         : {},
-    reason: scalarCatalogPublicationReason(
-      reason,
-      activeItem === undefined
-        ? InventoryScalarCatalogPublicationKind.FirstRevision
-        : activateRevision
-        ? InventoryScalarCatalogPublicationKind.AppendAndActivate
-        : InventoryScalarCatalogPublicationKind.AppendOnly
-    ),
+    reason,
+    publicationKind: activeItem === undefined
+      ? InventoryScalarCatalogPublicationKind.FirstRevision
+      : activateRevision
+      ? InventoryScalarCatalogPublicationKind.AppendAndActivate
+      : InventoryScalarCatalogPublicationKind.AppendOnly,
   });
 }
 
@@ -327,8 +323,10 @@ interface PublishScalarCatalogInput {
   readonly requireAbsentActiveItem?: boolean;
   /** Active revision used to derive any omitted physical declaration fields. */
   readonly expectedActiveItemRevisionId?: string;
-  /** Human/operator reason retained on the catalogue event. */
-  readonly reason: string;
+  /** Authored constant or generated kind-dependent text for the accepted catalogue event. */
+  readonly reason: EnsureInventoryScalarCatalogRevisionInput["reason"];
+  /** Initial selected path, also observed by the audit callback before retained replay. */
+  readonly publicationKind: InventoryScalarCatalogPublicationKind;
 }
 
 /** Publish one exact extension with its selected result prepared before each fresh commit. */
@@ -349,6 +347,7 @@ async function publishScalarCatalog({
   requireAbsentActiveItem = false,
   expectedActiveItemRevisionId,
   reason,
+  publicationKind,
 }: PublishScalarCatalogInput): Promise<EnsureInventoryScalarCatalogRevisionResult> {
   /** Candidate and retained activation paths select the same exact immutable revision identity. */
   const selectedItemRevisionId = selectedDefinitions.item.revisionId;
@@ -358,8 +357,12 @@ async function publishScalarCatalog({
     assertScalarUnitResolves(catalog, itemId, selectedItemRevisionId, requestedUnit);
     return catalog;
   };
-  /** These values publish this attempt; scalar retry identity is frozen independently below. */
-  const header = { operationId: requireCatalogIdentity(operationId, "operationId"), occurredAtEpochMs, reason };
+  /** Reuse generated audit text across attempts whose selected publication kind stays the same. */
+  let selectedPublicationKind = publicationKind;
+  /** Retained replay observes the initial selection but keeps the original event's emitted text. */
+  let publicationReason = scalarCatalogPublicationReason(reason, selectedPublicationKind);
+  /** Stable authored metadata stays independent of an attempt's prepared audit text. */
+  const header = { operationId: requireCatalogIdentity(operationId, "operationId"), occurredAtEpochMs, reason: publicationReason };
   /** A retry may need fewer writes while retaining the same complete selected family. */
   const extension = { itemRevisions, packagingRevisions, activeItemRevisionIds };
   /** Use admission normalization so raw factory dimension order cannot change retained item meaning. */
@@ -422,7 +425,26 @@ async function publishScalarCatalog({
       )) {
         throw new Error("Inventory selected package family changed; select the scalar declaration again.");
       }
-      return selectedCatalog(catalog);
+      if (catalogDelta.records.length > 0) {
+        /** A peer may retain the candidate first; only this attempt's newly admitted item makes it an append. */
+        const appendsSelectedRevision = catalogDelta.records.some(
+          /** Distinguish a new immutable selected revision from a retained activation. */
+          (record) => record.kind === InventoryCatalogRecordKind.ItemRevision && record.id === selectedItemRevisionId,
+        );
+        /** Describe the writes admitted against this predecessor, rather than the losing initial selection. */
+        const acceptedKind = !appendsSelectedRevision
+          ? InventoryScalarCatalogPublicationKind.ActivateExisting
+          : baseActiveItem === undefined
+          ? InventoryScalarCatalogPublicationKind.FirstRevision
+          : activateRevision
+          ? InventoryScalarCatalogPublicationKind.AppendAndActivate
+          : InventoryScalarCatalogPublicationKind.AppendOnly;
+        if (acceptedKind !== selectedPublicationKind) {
+          selectedPublicationKind = acceptedKind;
+          publicationReason = scalarCatalogPublicationReason(reason, acceptedKind);
+        }
+      }
+      return { catalog: selectedCatalog(catalog), reason: publicationReason };
     },
     ...(requireAbsentActiveItem ? { requireAbsentActiveItemId: itemId } : {}),
     ...(expectedActiveItemRevisionId === undefined ? {} : {
