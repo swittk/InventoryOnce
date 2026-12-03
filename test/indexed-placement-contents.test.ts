@@ -1,9 +1,87 @@
 import { describe, expect, it, vi } from "vitest";
 import { createInventoryOnce, InventoryDeficitPolicy, InventoryEventKind, negateInventoryMeasurements, packageAmount, parseQuantity, scalarInventoryMeasurements, stockAmount } from "../src/index.js";
-import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
+import { createInMemoryInventoryDurableStorage, InMemoryInventorySegmentedPlacementStore, InventoryDurableOperationState } from "../src/storage-api.js";
 import { canonicalForwardingStorage, createTabletCatalog, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 describe("indexed placement subtree contents", () => {
+  it.each([1, 32])("keeps staged independent contents moves outside source ancestry at depth %s", async (depth) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    for (let index = 1; index <= depth; index += 1) {
+      await inventory.placement.move({
+        /** Each real source ancestor has its own public placement fact. */
+        operationId: "source-path-" + index,
+        /** Build the existing forest before moving its contents. */
+        occurredAtEpochMs: time0,
+        /** The last node becomes the deeply nested contents source. */
+        nodeId: "source-node-" + index,
+        /** Preserve the earlier source ancestry throughout the tested move. */
+        into: "source-node-" + (index - 1),
+      });
+    }
+    const source = "source-node-" + depth;
+    for (const child of ["child-a", "child-b"]) await inventory.placement.move({
+      /** Seed two independent siblings without embodied stock. */
+      operationId: "seed-" + child,
+      /** Both direct edges precede the composite move. */
+      occurredAtEpochMs: time0,
+      /** The child is selected only through its exact source edge. */
+      nodeId: child,
+      /** Its former source may have any allowed ancestry depth. */
+      into: source,
+    });
+    await inventory.placement.move({
+      /** A genuine descendant verifies that contents movement changes only direct sibling edges. */
+      operationId: "seed-grandchild",
+      /** Create the descendant before capturing the move. */
+      occurredAtEpochMs: time0,
+      /** This descendant must remain attached to child-a. */
+      nodeId: "grandchild",
+      /** Preserve the child's own subtree. */
+      into: "child-a",
+    });
+    const command = {
+      /** Retain one native staged operation through interruption and exact replay. */
+      operationId: "move-independent-contents",
+      /** The move follows every seeded edge. */
+      occurredAtEpochMs: time1,
+      /** Select only this node's immediate contents. */
+      nodeId: source,
+      /** The destination is a separate root, outside all source ancestry. */
+      into: "destination",
+    };
+    const before = storage.readSegmentedStockHead();
+    const parents = vi.spyOn(InMemoryInventorySegmentedPlacementStore.prototype, "parentNodeId");
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Independent contents move read the world."));
+    const complete = vi.spyOn(storage, "complete").mockRejectedValueOnce(new Error("interrupt frozen contents publication"));
+    try {
+      await expect(inventory.placement.moveContents(command)).rejects.toThrow("interrupt frozen contents publication");
+      const applying = await storage.readOperation(command.operationId);
+      expect(applying?.state).toBe(InventoryDurableOperationState.Applying);
+      expect(applying?.segmentedPlan?.embodiment?.placementChanges).toEqual([
+        { nodeId: "child-a", fromParentNodeId: source, toParentNodeId: "destination" },
+        { nodeId: "child-b", fromParentNodeId: source, toParentNodeId: "destination" },
+      ]);
+      expect(storage.readSegmentedStockHead()).toEqual(before);
+      const moved = await inventory.placement.moveContents(command);
+      expect(moved.replayed).toBe(true);
+      expect(moved.receipt.worldRevision).toBe(before.worldRevision + 1);
+      expect(moved.event.placementChanges).toEqual(applying?.segmentedPlan?.embodiment?.placementChanges);
+      expect(storage.readSegmentedStockHead().worldRevision).toBe(before.worldRevision + 1);
+      for (const [nodeId] of parents.mock.calls) expect(nodeId.startsWith("source-node-")).toBe(false);
+      const placement = storage.readPlacementSegment();
+      expect(await placement.parentNodeId("child-a")).toBe("destination");
+      expect(await placement.parentNodeId("child-b")).toBe("destination");
+      expect(await placement.parentNodeId("grandchild")).toBe("child-a");
+      expect(await placement.parentNodeId(source)).toBe("source-node-" + (depth - 1));
+      expect(world).not.toHaveBeenCalled();
+    } finally {
+      complete.mockRestore();
+      parents.mockRestore();
+      world.mockRestore();
+    }
+  });
+
   it.each([false, true])("rejects Record-policy shortages at a retired carrier (canonical=%s)", /** Ordinary retirement must also exclude a newly recorded negative stock row. */ async (canonical) => {
     const backing = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, undefined, undefined, InventoryDeficitPolicy.Record);

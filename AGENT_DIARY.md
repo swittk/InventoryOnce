@@ -3989,3 +3989,9 @@ Both strict TypeScript configurations passed. The complete 15-file run passed 94
 - Preserve the native Prepare race control that traps whole-world reads. The adjacent recorded-transfer fixture now observes both the initial operation-read race and publication during the event lookup; its existing final replay already handles both without a production change.
 - Clarify the supported pre-retention historical-genealogy decline and each transfer builder's selected catalogue definitions. No catalogue breadth, lifecycle semantics or retry budget changed.
 - Both TypeScript configurations and all 503 tests across the complete transfer, scoped-stock and documentation files passed. Full package and formal qualification follow integration of the remaining changes.
+
+### 2026-12-04 — Native admission and independent contents publication
+
+- Shared eventless admission now rejects an unrepresentable next world revision after retained replay and stale-head checks, before any new Applying row is retained. Catalogue, count and reservation publication retain the final representable commit and exact replay at the boundary.
+- Independent sibling contents moves capture their exact current child edges and complete destination ancestry without reading the abandoned source ancestry. Declarations, historical changes and embodiment-derived movement retain the general forest capture; metadata acceptance, exact predecessor checks, the shared final-forest validator and staged repair remain unchanged.
+- Regression coverage exercises all three eventless families and interrupted/replayed contents moves from one-edge and 32-edge sources, preserving the children's own descendants. Both strict TypeScript configurations and all 272 cases in eight affected/adjacent suites, including the documentation guard, pass.

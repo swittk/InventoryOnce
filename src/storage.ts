@@ -1055,7 +1055,7 @@ export class InMemoryInventoryDurableStorage
     return { receipt, ...(event === undefined ? {} : { event }), published: event !== undefined, replayed: !begun };
   }
 
-  /** Check shared native identity and fences without changing route-specific catalogue preparation. */
+  /** Check shared native identity, fences and fresh revision capacity before retaining a plan. */
   private checkSegmentedEventlessAdmission(input: InventorySegmentedEventlessAdmissionInput): boolean | undefined {
     /** A retained durable row owns replay before the current publication head matters. */
     const stored = this.operations.get(input.operationId)?.value;
@@ -1077,6 +1077,10 @@ export class InMemoryInventoryDurableStorage
     if (input.expectedWorldRevision !== this.positionSegment.revision() ||
         input.expectedRecordSequence !== this.eventJournal.lastRecordSequence()) return undefined;
     if (input.catalogRoot !== this.catalogStore.root()) return undefined;
+    // Exact replay and stale planners above need no new revision; fresh plans must remain completable.
+    if (!Number.isSafeInteger(input.expectedWorldRevision + 1)) {
+      throw new Error("Inventory segmented nextRevision must be a safe integer.");
+    }
     return true;
   }
 

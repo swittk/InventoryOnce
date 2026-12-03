@@ -248,9 +248,35 @@ export async function planInventorySegmentedEmbodiment({
   }
   /** Only explicit edges and touched embodiments can change the placement forest. */
   const explicitChanges = event.placementChanges ?? [];
+  /** A sibling move needs the abandoned source edge, never the ancestry above that source. */
+  const source = explicitChanges[0]?.fromParentNodeId;
+  /** All selected siblings must move to the same destination outside their source subtree. */
+  const destination = explicitChanges[0]?.toParentNodeId;
+  /** Declarations, history changes and derived embodiment movement retain the general forest capture. */
+  let independentSiblingMove = source !== undefined && destination !== undefined &&
+    definitions.length === 0 && touchedEmbodiedNodeIds.size === 0 &&
+    event.correction === undefined && event.historicalRepair === undefined;
+  if (independentSiblingMove) {
+    for (const change of explicitChanges) {
+      if (change.fromParentNodeId !== source || change.toParentNodeId !== destination) {
+        independentSiblingMove = false;
+        break;
+      }
+    }
+  }
+  if (independentSiblingMove && source !== undefined && destination !== undefined) {
+    await includeAncestry(destination);
+    // This complete destination path proves the direct-contents topology contract.
+    independentSiblingMove = !parents.has(source);
+  }
   for (const change of explicitChanges) {
-    await includeAncestry(change.nodeId);
-    if (change.toParentNodeId !== undefined) await includeAncestry(change.toParentNodeId);
+    if (independentSiblingMove) {
+      // The shared final-forest owner below still validates every exact predecessor and node policy.
+      parents.set(change.nodeId, await reader.parentNodeId(change.nodeId));
+    } else {
+      await includeAncestry(change.nodeId);
+      if (change.toParentNodeId !== undefined) await includeAncestry(change.toParentNodeId);
+    }
   }
   for (const nodeId of touchedEmbodiedNodeIds) {
     await includeAncestry(nodeId);

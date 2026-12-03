@@ -12,7 +12,7 @@ import {
   inventoryStorageSupportsSegmentedCatalog, inventoryCatalogRootFromSnapshot, InventoryDurableOperationState, InventoryStorageWriteStage, repairInventoryDurableOperations,
   type CommitInventorySegmentedCatalogOperationInput, type InventoryDurableStorage, type InventoryCatalogKeyedReader,
 } from "../src/storage-api.js";
-import { canonicalForwardingStorage, clockAt, createTabletCatalog, time0, time1, time2 } from "./test-fixtures.js";
+import { canonicalForwardingStorage, clockAt, createTabletCatalog, createTestInventory, loosePosition, time0, time1, time2 } from "./test-fixtures.js";
 import type { InventoryCatalogExtension, InventoryCatalogKey } from "../src/keyed-catalog-contract.js";
 
 /** One immutable additional item with an explicit activation, matching first-use application declarations. */
@@ -44,6 +44,78 @@ function canonicalCatalogStorage(storage: InMemoryInventoryDurableStorage): Inve
 }
 
 describe("indexed catalogue declarations", () => {
+  it.each(["catalogue", "count", "reservation"])("rejects exhausted eventless %s admission without retaining Applying", async (family) => {
+    const seeded = createInMemoryInventoryDurableStorage();
+    await createTestInventory(seeded).stock.receive({
+      /** Seed real stock and catalogue facts before constructing a supported imported revision boundary. */
+      operationId: "revision-boundary-seed",
+      /** The physical receipt precedes every tested eventless operation. */
+      occurredAtEpochMs: time0,
+      /** One exact row can support either the count or reservation command. */
+      to: loosePosition("revision-boundary-bin"),
+      /** Avoid any shortage or feasibility failure before shared native admission. */
+      amount: stockAmount("2", "piece"),
+    });
+    const storage = createInMemoryInventoryDurableStorage({
+      /** A new immutable imported world uses the last representable predecessor accepted by the adapter. */
+      initialWorld: { ...(await seeded.readWorld()), revision: Number.MAX_SAFE_INTEGER - 1 },
+    });
+    const inventory = createTestInventory(storage);
+    /** Each fresh operation has independent domain identity but shares native eventless admission. */
+    const apply = (operationId: string) => {
+      if (family === "catalogue") return inventory.catalog.extend({
+        /** Freeze each unchanged declaration under its own durable identity. */
+        operationId,
+        /** The declaration is later than the seed. */
+        occurredAtEpochMs: time1,
+        /** A supported unchanged extension still publishes an eventless receipt. */
+        extension: {},
+      });
+      if (family === "count") return inventory.counts.start({
+        /** Keep exact retries distinct from a fresh count attempt. */
+        operationId,
+        /** Every new attempt addresses a new valid count. */
+        countId: operationId,
+        /** Count the seed's ordinary stock scope. */
+        selector: { itemId: "item-a" },
+        /** The count begins at one stable authority cut. */
+        startedAtEpochMs: time1,
+      });
+      return inventory.reservations.reserve({
+        /** Keep exact retries distinct from a fresh reservation attempt. */
+        operationId,
+        /** Every new attempt addresses an independent claim. */
+        reservationId: operationId,
+        /** Use the seed's exact active item form. */
+        itemRevisionId: "item-a-v2",
+        /** Reserve only the seeded item. */
+        selector: { itemId: "item-a" },
+        /** The two-piece seed can satisfy both independently valid one-piece requests. */
+        requested: parseQuantity("1", "piece"),
+        /** Both requests use the same valid planning time. */
+        createdAtEpochMs: time1,
+      });
+    };
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Eventless admission read the world."));
+    try {
+      const committed = await apply("last-safe-operation");
+      expect(committed.receipt.worldRevision).toBe(Number.MAX_SAFE_INTEGER);
+      expect(await storage.readOperation("last-safe-operation")).toMatchObject({
+        state: InventoryDurableOperationState.Completed, receipt: committed.receipt,
+      });
+      expect((await storage.readOperation("last-safe-operation"))?.event).toBeUndefined();
+      const published = storage.readSegmentedStockHead();
+      expect(await apply("last-safe-operation")).toEqual({ ...committed, replayed: true });
+      await expect(apply("exhausted-operation")).rejects.toThrow("nextRevision");
+      expect(await storage.readOperation("exhausted-operation")).toBeUndefined();
+      expect(await storage.listApplyingOperations({ limit: 10 })).toEqual([]);
+      expect(storage.readSegmentedStockHead()).toEqual(published);
+      expect(world).not.toHaveBeenCalled();
+    } finally {
+      world.mockRestore();
+    }
+  });
+
   it("publishes first-use items and additional packages without rebuilding stock or history", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     expect(inventoryStorageSupportsSegmentedCatalog(storage)).toBe(true);
