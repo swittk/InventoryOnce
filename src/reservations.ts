@@ -1,4 +1,4 @@
-import { inventoryReservationIndexKeys, inventoryReservationIndexClauses } from "./reservation-index.js";
+import { createInventoryReservationIndexClauseBuilder, inventoryReservationIndexKeys, type InventoryReservationIndexKeyGroup } from "./reservation-index.js";
 import { inventoryPlacementAncestry } from "./placement.js";
 import type { InventoryReservationPositionQuery } from "./reservation-storage.js";
 import type { InventoryCatalogLookup } from "./catalog-lookup.js";
@@ -610,10 +610,15 @@ function reservationCompetitionComponents(
   }
   /** Equal key groups share one local identity across different physical rows. */
   const preparedGroups = new Map<string, PreparedCompetitionKeyGroup>();
+  /** Reused source groups skip serialization without retaining ephemeral row-specific groups. */
+  const preparedGroupSources = new WeakMap<InventoryReservationIndexKeyGroup, PreparedCompetitionKeyGroup>();
   /** Only a complete posting pass can establish one group's universal exclusion. */
   const excludedPostingGroups = new Map<string, Set<PreparedCompetitionKeyGroup>>();
   /** Prepare one immutable group without changing its ordered posting alternatives. */
-  function prepareGroup(keys: readonly string[]): PreparedCompetitionKeyGroup {
+  function prepareGroup(source: InventoryReservationIndexKeyGroup): PreparedCompetitionKeyGroup {
+    const prepared = preparedGroupSources.get(source);
+    if (prepared !== undefined) return prepared;
+    const keys = source.keys;
     const identity = JSON.stringify(keys);
     let group = preparedGroups.get(identity);
     if (group === undefined) {
@@ -622,7 +627,45 @@ function reservationCompetitionComponents(
       group = { keys, membership: new Set(keys), postingCount };
       preparedGroups.set(identity, group);
     }
+    preparedGroupSources.set(source, group);
     return group;
+  }
+  /** A before/after stock capture owns its own accepted paths and shared clause groups. */
+  interface CompetitionIndexContext {
+    /** Resolve one direct placement path once for this immutable stock capture. */
+    readonly ancestryByPlacement: Map<string, readonly string[]>;
+    /** The common index helper retains revision/path groups while rows remain separate residual queries. */
+    readonly clauses: ReturnType<typeof createInventoryReservationIndexClauseBuilder>;
+  }
+  /** Resulting physical stock can have different topology at the same placement identity. */
+  const indexContexts = new Map<InventoryReservationStockContext, CompetitionIndexContext>();
+  /** Unconstrained claims never need to resolve or allocate placement paths. */
+  const emptyAncestry: readonly string[] = [];
+  /** Keep immutable group preparation separate for each accepted stock owner. */
+  function indexContext(stock: InventoryReservationStockContext): CompetitionIndexContext {
+    let context = indexContexts.get(stock);
+    if (context === undefined) {
+      context = {
+        /** A direct node has one accepted ancestry within this capture. */
+        ancestryByPlacement: new Map(),
+        /** Retain the existing shared encoding and ordered alternatives. */
+        clauses: createInventoryReservationIndexClauseBuilder(qualifiedDimensions),
+      };
+      indexContexts.set(stock, context);
+    }
+    return context;
+  }
+  /** Capture a needed direct-to-root path once before any row expands its subtree keys. */
+  function ancestryFor(stock: InventoryReservationStockContext, placementNodeId: string): readonly string[] {
+    if (!needsAncestry) return emptyAncestry;
+    const paths = indexContext(stock).ancestryByPlacement;
+    let ancestry = paths.get(placementNodeId);
+    if (ancestry === undefined) {
+      ancestry = typeof stock.placement === "function"
+        ? stock.placement(placementNodeId) : inventoryPlacementAncestry(stock.placement, placementNodeId);
+      paths.set(placementNodeId, ancestry);
+    }
+    return ancestry;
   }
   /** Exact pre-event resources remain seeds even if their present stock row has disappeared. */
   const positionSeeds = new Set((input.positions ?? []).map(inventoryStockPositionIdentity));
@@ -653,12 +696,12 @@ function reservationCompetitionComponents(
     const eligibleClaims = input.allActiveClaims && !query.deficitPool ? new Set<InventoryReservation>() : undefined;
     /** A fragment may occur in several alternative postings but contributes one edge here. */
     const seen = new Set<ReservationCompetitionScope>();
-    for (const clause of inventoryReservationIndexClauses({ positions: [query], atEpochMs: input.atEpochMs }, qualifiedDimensions)) {
+    for (const clause of indexContext(stock).clauses({ positions: [query], atEpochMs: input.atEpochMs })) {
       const groups: PreparedCompetitionKeyGroup[] = [];
       let smallest: PreparedCompetitionKeyGroup | undefined;
       let smallestCount = Infinity;
       for (const source of clause.groups) {
-        const group = prepareGroup(source.keys);
+        const group = prepareGroup(source);
         groups.push(group);
         if (group.postingCount < smallestCount) { smallest = group; smallestCount = group.postingCount; }
       }
@@ -737,8 +780,7 @@ function reservationCompetitionComponents(
       // Missing or zero measurements cannot consume the pool's later genuine debt bridge.
       const capacity = inventoryMeasurementAt(position.measurements, axis.axisId, axis.unit);
       if (capacity.amountMinor === 0) continue;
-      const ancestry = !needsAncestry ? [] : typeof projection.placement === "function"
-        ? projection.placement(position.key.placementNodeId) : inventoryPlacementAncestry(projection.placement, position.key.placementNodeId);
+      const ancestry = ancestryFor(projection, position.key.placementNodeId);
       if (capacity.amountMinor > 0) {
         /** Reuse one exact split description for every prospective claim on this accepted row. */
         const issueRestrictions = createIndivisibleReservationIncrement(input.catalog, position, axis.axisId, capacity, true);
@@ -785,8 +827,7 @@ function reservationCompetitionComponents(
       const capacity = inventoryMeasurementAt(position.measurements, axis.axisId, axis.unit);
       // A zero or negative result adds no positive target resource; original debt edges remain above.
       if (capacity.amountMinor <= 0) continue;
-      const ancestry = !needsAncestry ? [] : typeof resulting.placement === "function"
-        ? resulting.placement(position.key.placementNodeId) : inventoryPlacementAncestry(resulting.placement, position.key.placementNodeId);
+      const ancestry = ancestryFor(resulting, position.key.placementNodeId);
       connectResource({
         /** The protected target is an actual row from the projected event. */
         position: position.key,

@@ -45,9 +45,19 @@ export async function readInventoryScopedStockAvailability({
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const head = await storage.readSegmentedStockHead();
     try {
+      /** Exact selector definitions use this published root; configured definitions are valid only at genesis. */
       const catalog = inventoryCatalogBootstrapIsAvailable(head.catalogRoot, head.recordSequence) && configuredCatalog !== undefined ? configuredCatalog : await prepareInventoryCatalogLookup({
-        reader: storage, catalogRoot: head.catalogRoot,
-        keys: [...inventoryCatalogKeysForSelector(selector), { kind: InventoryCatalogRecordKind.ItemRevision, id: itemRevisionId }],
+        /** Read exact definitions through the same accepted durable adapter. */
+        reader: storage,
+        /** Bind every selected definition to the opening publication. */
+        catalogRoot: head.catalogRoot,
+        /** Include normalized selector dependencies and the separately requested retained revision. */
+        keys: [...inventoryCatalogKeysForSelector(selector), {
+          /** This summary always validates one exact retained item definition. */
+          kind: InventoryCatalogRecordKind.ItemRevision,
+          /** Preserve the caller's requested revision rather than inferring the active one. */
+          id: itemRevisionId,
+        }],
       });
       const item = catalog.itemRevision(itemRevisionId);
       if (item.itemId !== selector.itemId || (selector.itemRevisionIds !== undefined &&
@@ -132,10 +142,16 @@ export async function readInventoryScopedAvailability(
       const atEpochMs = requestedAt ?? clock.nowEpochMs();
       assertInventoryEpochMilliseconds(atEpochMs, "inventory availability authority time");
       try {
+        /** Exact selector dependencies accompany the complete retained definitions for the selected item. */
         const keys: InventoryCatalogKey[] = [...inventoryCatalogKeysForSelector(selector)];
-        const indexes: Pick<QueryInventoryCatalogRecordsInput, "index" | "id">[] = [
-          { index: InventoryCatalogQueryIndex.ItemRevisionsByItem, id: selector.itemId },
-        ];
+        /** Grouped results expose every retained revision of this item, including revisions with no selected stock. */
+        const indexes: Pick<QueryInventoryCatalogRecordsInput, "index" | "id">[] = [{
+          /** Read only the selected item's complete retained revision bucket. */
+          index: InventoryCatalogQueryIndex.ItemRevisionsByItem,
+          /** The normalized selector owns the stable item identity. */
+          id: selector.itemId,
+        }];
+        /** Carry this root's selected item definitions and all their retained packages into the summary. */
         let catalog: InventoryCatalogLookup;
         if (inventoryCatalogBootstrapIsAvailable(head.catalogRoot, head.recordSequence) && configuredCatalog !== undefined) {
           catalog = configuredCatalog;

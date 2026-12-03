@@ -977,3 +977,160 @@ it.each(["catalogue", "stock"] as const)("rebases a canonical catalogue append a
   await expect(inventory.catalog.extend({ ...command, reason: "changed authored intent" })).rejects.toThrow("changed intent");
   expect(await storage.readWorld()).toEqual(beforeReplay);
 });
+
+
+/** Stable command identities remain authoritative for ordinary immutable application metadata. */
+it.each([false, true])("keeps explicit placement metadata identity with incidental application fields (canonical=%s)", async (canonical) => {
+  const backing = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({
+    /** Both current publication routes receive the same supported command. */
+    storage: canonical ? canonicalForwardingStorage(backing) : backing,
+    /** Metadata-only nodes use the ordinary configured catalogue. */
+    catalog: createTabletCatalog(),
+    /** Keep occurrence and publication chronology deterministic. */
+    clock: clockAt(time3),
+  });
+  /** An unchanged structural variable may carry application fields outside the metadata contract. */
+  const applicationNode = { category: "bin", acceptsPlacement: true, nodeId: "application-node" };
+  const command = {
+    /** Replays retain the same explicit identity and declared metadata. */
+    operationId: "declared-node-metadata",
+    /** The original node definition predates its correction. */
+    occurredAtEpochMs: time0,
+    /** This command field owns the resulting node identity. */
+    nodeId: "declared-node",
+    /** Incidental application fields never grant identity authority. */
+    placementNode: applicationNode,
+  };
+  const first = await inventory.placement.define(command);
+  expect(first.event.placementNodeDefinitions).toEqual([{ nodeId: "declared-node", category: "bin", acceptsPlacement: true }]);
+  expect((await inventory.read.placementNode("declared-node"))?.definition.nodeId).toBe("declared-node");
+  expect(await inventory.read.placementNode("application-node")).toBeUndefined();
+  const head = backing.readSegmentedStockHead();
+  expect(await inventory.placement.define({ ...command, placementNode: { category: "bin", acceptsPlacement: true } }))
+    .toEqual({ ...first, replayed: true });
+  await expect(inventory.placement.define({ ...command, nodeId: "changed-node" })).rejects.toThrow("changed intent");
+  expect(backing.readSegmentedStockHead()).toEqual(head);
+
+  /** The same event builder owns a valid historical replacement of this metadata assertion. */
+  const replacementNode = { category: "cupboard", acceptsPlacement: true, nodeId: "application-replacement" };
+  const corrected = await inventory.stock.correct({
+    /** This correction retains an independent durable receipt. */
+    operationId: "declared-node-correction",
+    /** Correction approval follows the original occurrence. */
+    occurredAtEpochMs: time2,
+    /** Replace only this original metadata assertion. */
+    correctsEventId: first.event.eventId,
+    /** Record the actual metadata correction. */
+    reason: "Correct the node category.",
+    /** The explicitly selected node must remain authoritative inside replacement planning. */
+    replaceWith: (plans) => plans.placementNodeMetadata({
+      occurredAtEpochMs: time0, nodeId: "declared-node", placementNode: replacementNode,
+    }),
+  });
+  expect(corrected.event.correctionReplacement?.placementNodeDefinitions)
+    .toEqual([{ nodeId: "declared-node", category: "cupboard", acceptsPlacement: true }]);
+  expect((await inventory.read.placementNode("declared-node"))?.definition.category).toBe("cupboard");
+  expect(await inventory.read.placementNode("application-replacement")).toBeUndefined();
+});
+
+/** Lot metadata uses separately commanded item and lot identities on both current routes. */
+it.each([false, true])("keeps explicit lot metadata identities with incidental application fields (canonical=%s)", async (canonical) => {
+  const item = defineScalarInventoryItem({ itemId: "declared-item", revisionId: "declared-item-v1", axisId: "pieces", unit: "piece" });
+  const other = defineScalarInventoryItem({ itemId: "application-item", revisionId: "application-item-v1", axisId: "pieces", unit: "piece" });
+  const backing = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({
+    /** Use either supported publication route without changing the metadata request. */
+    storage: canonical ? canonicalForwardingStorage(backing) : backing,
+    /** Both identities exist, so an unintended override is observable rather than a missing-catalogue failure. */
+    catalog: defineInventoryCatalog({ itemRevisions: [item, other],
+      activeItemRevisionIds: { "declared-item": item.revisionId, "application-item": other.revisionId } }),
+    /** Keep authority time fixed beyond both assertions. */
+    clock: clockAt(time3),
+  });
+  /** Ordinary immutable application metadata can include its own identifiers. */
+  const applicationLot = { expiresAtEpochMs: time3 + 1, itemId: other.itemId, lotId: "application-lot" };
+  const command = {
+    /** One stable identity freezes the declared lot meaning. */
+    operationId: "declared-lot-metadata",
+    /** The lot assertion precedes its correction. */
+    occurredAtEpochMs: time0,
+    /** Explicit product identity owns this lot definition. */
+    itemId: item.itemId,
+    /** Explicit batch identity owns this lot definition. */
+    lotId: "declared-lot",
+    /** Extra application identifiers do not replace the separately supplied identities. */
+    lot: applicationLot,
+  };
+  const first = await inventory.lots.define(command);
+  expect(first.event.lotDefinitions).toEqual([{ itemId: item.itemId, lotId: "declared-lot", expiresAtEpochMs: time3 + 1 }]);
+  const head = backing.readSegmentedStockHead();
+  expect(await inventory.lots.define({ ...command, lot: { expiresAtEpochMs: time3 + 1 } }))
+    .toEqual({ ...first, replayed: true });
+  await expect(inventory.lots.define({ ...command, lotId: "changed-lot" })).rejects.toThrow("changed intent");
+  expect(backing.readSegmentedStockHead()).toEqual(head);
+
+  /** Replacement planning shares the lot builder and must retain its explicit identities too. */
+  const replacementLot = { expiresAtEpochMs: time3 + 2, itemId: other.itemId, lotId: "application-replacement" };
+  const corrected = await inventory.stock.correct({
+    /** Keep correction retry identity separate from the original definition. */
+    operationId: "declared-lot-correction",
+    /** Approval follows the original lot assertion. */
+    occurredAtEpochMs: time2,
+    /** Correct only the declared original lot. */
+    correctsEventId: first.event.eventId,
+    /** Record the actual authored change. */
+    reason: "Correct the lot expiry.",
+    /** The replacement's explicit item and lot own its durable definition. */
+    replaceWith: (plans) => plans.lotMetadata({
+      occurredAtEpochMs: time0, itemId: item.itemId, lotId: "declared-lot", lot: replacementLot,
+    }),
+  });
+  expect(corrected.event.correctionReplacement?.lotDefinitions)
+    .toEqual([{ itemId: item.itemId, lotId: "declared-lot", expiresAtEpochMs: time3 + 2 }]);
+});
+
+/** A topology command's node and destination metadata cannot redirect its exact edge endpoints. */
+it.each([false, true])("keeps explicit topology identities with incidental application fields (canonical=%s)", async (canonical) => {
+  const backing = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({
+    /** Preserve the same public topology command across supported storage routes. */
+    storage: canonical ? canonicalForwardingStorage(backing) : backing,
+    /** Use the ordinary catalogue while authoring new generic nodes. */
+    catalog: createTabletCatalog(),
+    /** Keep the exact retained receipt deterministic. */
+    clock: clockAt(time3),
+  });
+  /** These immutable metadata variables are structurally assignable without a cast. */
+  const node = { category: "tray", acceptsPlacement: true, nodeId: "application-tray" };
+  const destination = { category: "shelf", acceptsPlacement: true, nodeId: "application-shelf" };
+  const command = {
+    /** Retry identity freezes both explicit topology endpoints. */
+    operationId: "declared-topology",
+    /** The move and its definitions are one current physical fact. */
+    occurredAtEpochMs: time0,
+    /** This explicit node must receive the authored tray metadata. */
+    nodeId: "declared-tray",
+    /** This explicit parent must receive the authored shelf metadata. */
+    into: "declared-shelf",
+    /** Include new source metadata as part of this supported move. */
+    node,
+    /** Include new destination metadata as part of the same fact. */
+    destination,
+  };
+  const first = await inventory.placement.move(command);
+  expect(first.event.placementNodeDefinitions).toEqual([
+    { nodeId: "declared-shelf", category: "shelf", acceptsPlacement: true },
+    { nodeId: "declared-tray", category: "tray", acceptsPlacement: true },
+  ]);
+  expect(first.event.placementChanges).toEqual([{ nodeId: "declared-tray", toParentNodeId: "declared-shelf" }]);
+  expect(await inventory.read.placementParent("declared-tray")).toBe("declared-shelf");
+  expect(await inventory.read.placementNode("application-tray")).toBeUndefined();
+  expect(await inventory.read.placementNode("application-shelf")).toBeUndefined();
+  const head = backing.readSegmentedStockHead();
+  expect(await inventory.placement.move({ ...command,
+    node: { category: "tray", acceptsPlacement: true }, destination: { category: "shelf", acceptsPlacement: true },
+  })).toEqual({ ...first, replayed: true });
+  await expect(inventory.placement.move({ ...command, into: "changed-shelf" })).rejects.toThrow("changed intent");
+  expect(backing.readSegmentedStockHead()).toEqual(head);
+});

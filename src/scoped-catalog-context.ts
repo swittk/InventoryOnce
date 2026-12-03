@@ -11,7 +11,7 @@ import {
 } from "./keyed-catalog-contract.js";
 import { InventoryAmountKind, type InventoryAmount } from "./amounts.js";
 import type { InventoryEventDraft } from "./events.js";
-import type { InventoryStockPositionInput } from "./model.js";
+import type { InventoryStockPositionInput, InventoryStockPositionKey } from "./model.js";
 import { InventoryOptionalIdentityConstraintKind, normalizeInventoryStockSelector, type InventoryStockSelector } from "./selectors.js";
 import type { InventoryDurableStorage, InventorySegmentedStockHead } from "./storage.js";
 import type { InventorySegmentedResult } from "./segmented-state.js";
@@ -273,24 +273,30 @@ export function inventoryCatalogKeysForStockLines(lines: readonly InventoryCatal
 
 /** Collect immutable references needed to validate a built physical event at the current catalogue root. */
 export function inventoryCatalogKeysForEvent(event: InventoryEventDraft): readonly InventoryCatalogKey[] {
+  /** Deduplicate exact dependencies while preserving their original first-seen order. */
   const keys = new Map<string, InventoryCatalogKey>();
+  /** Every retained physical position names its exact item and optional package definitions. */
+  function addPositionKeys(position: InventoryStockPositionKey): void {
+    addCatalogKey(keys, InventoryCatalogRecordKind.ItemRevision, position.itemRevisionId);
+    if (position.packagingRevisionId !== undefined) addCatalogKey(keys, InventoryCatalogRecordKind.PackagingRevision, position.packagingRevisionId);
+  }
   /** Embedded historical assertions carry the same exact dependencies as ordinary events. */
   const pending = [event];
   for (const current of pending) {
-    const positions = current.stockEffects.map(/** Start with the event’s exact physical postings. */ (effect) => effect.position);
+    // Evidence package references precede physical keys in the existing first-seen dependency order.
     for (const effect of current.stockEffects) {
       if (effect.evidence?.packagingRevisionId !== undefined) addCatalogKey(keys, InventoryCatalogRecordKind.PackagingRevision, effect.evidence.packagingRevisionId);
     }
+    for (const effect of current.stockEffects) addPositionKeys(effect.position);
     for (const movement of current.unwitnessedStockMovements ?? []) {
-      positions.push(movement.from);
-      if (movement.to !== undefined) positions.push(movement.to);
+      addPositionKeys(movement.from);
+      if (movement.to !== undefined) addPositionKeys(movement.to);
     }
-    for (const transfer of current.positiveLayerProvenanceTransfers ?? []) positions.push(transfer.from, transfer.to);
-    for (const override of current.positiveLayerProvenanceOverrides ?? []) positions.push(override.position);
-    for (const position of positions) {
-      addCatalogKey(keys, InventoryCatalogRecordKind.ItemRevision, position.itemRevisionId);
-      if (position.packagingRevisionId !== undefined) addCatalogKey(keys, InventoryCatalogRecordKind.PackagingRevision, position.packagingRevisionId);
+    for (const transfer of current.positiveLayerProvenanceTransfers ?? []) {
+      addPositionKeys(transfer.from);
+      addPositionKeys(transfer.to);
     }
+    for (const override of current.positiveLayerProvenanceOverrides ?? []) addPositionKeys(override.position);
     for (const lot of current.lotDefinitions ?? []) addCatalogKey(keys, InventoryCatalogRecordKind.ActiveItem, lot.itemId);
     for (const node of current.placementNodeDefinitions ?? []) {
       if (node.embodiedBy !== undefined) addCatalogKey(keys, InventoryCatalogRecordKind.ActiveItem, node.embodiedBy.itemId);

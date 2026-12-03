@@ -1828,7 +1828,8 @@ export function createInventoryLotMetadataEvent(
     kind: InventoryEventKind.LotMetadata,
     header: input,
     stockEffects: [],
-    lotDefinitions: [{ itemId: input.itemId, lotId: input.lotId, ...input.lot }],
+    /** Stable command identities remain authoritative when application metadata has incidental fields. */
+    lotDefinitions: [{ ...input.lot, itemId: input.itemId, lotId: input.lotId }],
   });
 }
 
@@ -1841,7 +1842,8 @@ export function createInventoryPlacementNodeMetadataEvent(
     kind: InventoryEventKind.PlacementNodeMetadata,
     header: input,
     stockEffects: [],
-    placementNodeDefinitions: [{ nodeId: input.nodeId, ...input.placementNode }],
+    /** The separately commanded node owns this metadata assertion. */
+    placementNodeDefinitions: [{ ...input.placementNode, nodeId: input.nodeId }],
   });
 }
 
@@ -1851,7 +1853,8 @@ export function createInventoryPlacementEvent(
 ): InventoryEventDraft {
   const definitions: InventoryPlacementNodeDefinition[] = [];
   if (input.node !== undefined) {
-    definitions.push({ nodeId: input.nodeId, ...input.node });
+    // Metadata belongs to the explicit moved node, regardless of incidental application fields.
+    definitions.push({ ...input.node, nodeId: input.nodeId });
   }
   if (input.parent !== undefined) {
     if (input.toParentNodeId === undefined) {
@@ -1859,7 +1862,8 @@ export function createInventoryPlacementEvent(
         "Placement parent metadata requires a destination parent node."
       );
     }
-    definitions.push({ nodeId: input.toParentNodeId, ...input.parent });
+    // Destination metadata uses the same explicit parent as the authored edge.
+    definitions.push({ ...input.parent, nodeId: input.toParentNodeId });
   }
   return createMovementEvent({
     catalog: input.catalog,

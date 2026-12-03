@@ -78,6 +78,38 @@ export function inventoryReservationIndexKeys(reservation: InventoryReservation,
 
 /** Describe indexed candidate intersections; adapters still use the shared exact semantic matcher. */
 export function inventoryReservationIndexClauses(input: QueryInventorySegmentedReservationsInput, qualifiedDimensionIdsForRevision: InventoryReservationQualifiedDimensionsForRevision): readonly InventoryReservationIndexClause[] {
+  return buildInventoryReservationIndexClauses(input, qualifiedDimensionIdsForRevision);
+}
+
+/** Shared clause inputs are valid only within one immutable stock and catalogue capture. */
+interface InventoryReservationIndexClauseCapture {
+  /** Resolve each retained revision's complete qualified-dimension universe once. */
+  readonly dimensionsByRevision: Map<string, readonly string[]>;
+  /** Reuse ordered subtree alternatives only for the same retained revision and captured ancestry. */
+  readonly subtreeGroupsByRevision: Map<string, Map<readonly string[], InventoryReservationIndexKeyGroup>>;
+}
+
+/** Reuse clause preparation across a streamed calculation bound to one accepted stock capture. */
+export function createInventoryReservationIndexClauseBuilder(
+  qualifiedDimensionIdsForRevision: InventoryReservationQualifiedDimensionsForRevision,
+): (input: QueryInventorySegmentedReservationsInput) => readonly InventoryReservationIndexClause[] {
+  /** One caller-owned calculation retains these immutable revision/path preparations. */
+  const capture: InventoryReservationIndexClauseCapture = {
+    /** Definitions stay fixed throughout the accepted calculation. */
+    dimensionsByRevision: new Map(),
+    /** Different stock captures receive different path-group owners. */
+    subtreeGroupsByRevision: new Map(),
+  };
+  /** The shared key owner preserves each row's exact residual query and clause order. */
+  return (input) => buildInventoryReservationIndexClauses(input, qualifiedDimensionIdsForRevision, capture);
+}
+
+/** Build one indexed query while optionally retaining preparations across the same accepted capture. */
+function buildInventoryReservationIndexClauses(
+  input: QueryInventorySegmentedReservationsInput,
+  qualifiedDimensionIdsForRevision: InventoryReservationQualifiedDimensionsForRevision,
+  capture?: InventoryReservationIndexClauseCapture,
+): readonly InventoryReservationIndexClause[] {
   if (input.selection === InventoryReservationQuerySelection.BroadRepresentatives) return [{
     groups: [{ keys: [reservationIndexKey("broad-revision", input.itemRevisionId)] }],
   }];
@@ -100,9 +132,9 @@ export function inventoryReservationIndexClauses(input: QueryInventorySegmentedR
   /** Exact and broad alternatives retain the originating position for residual matching. */
   const clauses: InventoryReservationIndexClause[] = [];
   /** Immutable definitions are read once per revision, even when many frontier rows share it. */
-  const dimensionsByRevision = new Map<string, readonly string[]>();
+  const dimensionsByRevision = capture?.dimensionsByRevision ?? new Map<string, readonly string[]>();
   /** Lots at one accepted placement share the same immutable ancestry and subtree alternatives. */
-  const subtreeGroupsByRevision = new Map<string, Map<readonly string[], InventoryReservationIndexKeyGroup>>();
+  const subtreeGroupsByRevision = capture?.subtreeGroupsByRevision ?? new Map<string, Map<readonly string[], InventoryReservationIndexKeyGroup>>();
   for (const positionQuery of input.positions) {
     const { position, ancestry, deficitPool } = positionQuery;
     const revisionId = position.itemRevisionId;

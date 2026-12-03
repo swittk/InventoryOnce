@@ -2347,3 +2347,74 @@ it("retains uncovered pool rows for later matching claim scopes", async () => {
   expect(storage.readSegmentedStockHead()).toEqual(head);
   expect((await storage.readSegmentedReservationState({ reservationId: "later-A" })).reservation).toBeUndefined();
 });
+
+
+/** A public feasibility read prepares one full subtree group for lots sharing a captured placement. */
+it("reuses complete ancestry posting groups across public feasibility stock rows", async () => {
+  const depth = 12;
+  /** A real large group selects component discovery; each lot remains independently feasible. */
+  const lotCount = 129;
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({
+    /** Use the real current native adapter throughout graph and claim publication. */
+    storage,
+    /** Keep immutable revision, qualified dimensions and units from the ordinary fixture. */
+    catalog: createTabletCatalog(),
+    /** The report observes all claims at one deterministic authority cut. */
+    clock: { nowEpochMs: () => time1 },
+  });
+  const nodes = Array.from({ length: depth }, (_, index) => "competition-path-" + index);
+  for (const [index, nodeId] of nodes.entries()) {
+    await inventory.placement.define({
+      operationId: "define-" + nodeId, occurredAtEpochMs: time0, nodeId, placementNode: { acceptsPlacement: true },
+    });
+    if (index > 0) await inventory.placement.move({
+      operationId: "move-" + nodeId, occurredAtEpochMs: time0, nodeId, into: nodes[index - 1]!,
+    });
+  }
+  const root = nodes[0]!;
+  const bin = nodes[depth - 1]!;
+  const lots = Array.from({ length: lotCount }, (_, index) => "competition-lot-" + String(index).padStart(3, "0"));
+  await inventory.stock.receiveMany({
+    operationId: "competition-lot-stock", occurredAtEpochMs: time0,
+    lines: lots.map((lotId) => ({ to: loosePosition(bin, { lotId }), amount: stockAmount("2", "piece") })),
+  });
+  for (const lotId of lots) await inventory.reservations.reserve({
+    operationId: "reserve-" + lotId, reservationId: "claim-" + lotId, itemRevisionId: "item-a-v2",
+    selector: { itemId: "item-a", lotIds: [lotId], withinPlacementNodeIds: [root] },
+    requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+  });
+  /** Canonical parity is captured before the indexed read's whole-world trap is installed. */
+  const canonical = createInventoryOnce({ storage: canonicalForwardingStorage(storage), clock: { nowEpochMs: () => time1 } });
+  const expected = await canonical.read.reservationFeasibility(time1);
+  expect(expected.status).toBe(InventoryReservationFeasibilityStatus.Feasible);
+  expect(expected.groups).toEqual([{
+    itemId: "item-a", axisId: "pieces", reservationIds: lots.map((lotId) => "claim-" + lotId),
+    requested: parseQuantity(String(lotCount), "piece"), fulfillable: parseQuantity(String(lotCount), "piece"),
+    shortage: parseQuantity("0", "piece"),
+  }]);
+  const before = storage.readSegmentedStockHead();
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Feasibility ancestry preparation requested the whole world."));
+  /** The intrinsic spy delegates every call and observes only complete subtree-key arrays. */
+  const stringify = vi.spyOn(JSON, "stringify");
+  let completeGroupSerializations = 0;
+  let subtreeKeySerializations = 0;
+  try {
+    expect(await inventory.read.reservationFeasibility(time1)).toEqual(expected);
+    for (const [value] of stringify.mock.calls) {
+      if (!Array.isArray(value)) continue;
+      if (value[0] === "broad" && value[2] === "within") subtreeKeySerializations += 1;
+      if (value.length === depth + 1 && value[0] === '["broad","item-a-v2","within","any"]') completeGroupSerializations += 1;
+    }
+    expect(world).not.toHaveBeenCalled();
+    expect(storage.readSegmentedStockHead()).toEqual(before);
+  } finally {
+    stringify.mockRestore();
+    world.mockRestore();
+  }
+  console.info("feasibility subtree preparation", { depth, lotCount, completeGroupSerializations, subtreeKeySerializations });
+  expect(completeGroupSerializations).toBeGreaterThan(0);
+  expect(completeGroupSerializations).toBeLessThanOrEqual(1);
+  // Each claim contributes its one root key; the shared physical path is expanded only once.
+  expect(subtreeKeySerializations).toBeLessThanOrEqual(lotCount + depth + 1);
+});

@@ -36,18 +36,22 @@ export function inventoryEventWhereaboutsDiscoveryMembership(
   /** Last-known placements named by the same retained cohorts. */
   readonly lastPlacementNodeIdsByWhereaboutsId: ReadonlyMap<string, ReadonlySet<string>>;
 } {
+  /** Retained item/cohort discovery is independent of whether a last placement is known. */
   const itemIdsByWhereaboutsId = new Map<string, Set<string>>();
+  /** Only positions with a last-known node contribute to this separate discovery dimension. */
   const lastPlacementNodeIdsByWhereaboutsId = new Map<string, Set<string>>();
   visitInventoryWhereaboutsPositions(event, undefined,
     /** Both discovery dimensions belong to this exact retained position's cohort. */
     (position) => {
       const whereaboutsId = position.whereaboutsId;
       if (whereaboutsId === undefined) return;
+      /** Reuse this call-local item set across every retained position in the cohort. */
       let itemIds = itemIdsByWhereaboutsId.get(whereaboutsId);
       if (itemIds === undefined) itemIdsByWhereaboutsId.set(whereaboutsId, itemIds = new Set());
       itemIds.add(position.itemId);
       const lastPlacementNodeId = position.lastPlacementNodeId;
       if (lastPlacementNodeId === undefined) return;
+      /** Reuse this cohort's last-placement set without changing its independent item membership. */
       let nodeIds = lastPlacementNodeIdsByWhereaboutsId.get(whereaboutsId);
       if (nodeIds === undefined) lastPlacementNodeIdsByWhereaboutsId.set(whereaboutsId, nodeIds = new Set());
       nodeIds.add(lastPlacementNodeId);

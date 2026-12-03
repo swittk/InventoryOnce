@@ -177,9 +177,9 @@ export function inventoryWhereaboutsLifecycles(
         const canShare = itemMembershipByEventId !== undefined && remainingCohorts !== undefined && remainingCohorts.size > 0 &&
           cachedItemMembershipCount < membershipCacheBudget && !nonretainedMembershipEvents.has(eventId);
         itemMembership = inventoryEventWhereaboutsItemMembership(event, root, canShare ? selectedCohorts : currentCohort);
-        if (canShare && itemMembershipByEventId !== undefined &&
+        if (canShare && itemMembershipByEventId !== undefined && itemMembership.size > 0 &&
             itemMembership.size + (event.historicalImpact?.whereaboutsIds.length ?? 0) > 1) {
-          /** Only later selected cohorts justify retention, including consumers of an empty history-only membership. */
+          /** A nonempty shared item map may also serve later history-only cohort consumers. */
           let remainingConsumers = 0;
           for (const cohortId of inventoryEventWhereaboutsMembershipFromItems(event, itemMembership)) {
             if (remainingCohorts?.has(cohortId)) remainingConsumers += 1;
