@@ -358,14 +358,19 @@ async function publishScalarCatalog({
     assertScalarUnitResolves(catalog, itemId, selectedItemRevisionId, requestedUnit);
     return catalog;
   };
+  /** These values publish this attempt; scalar retry identity is frozen independently below. */
   const header = { operationId: requireCatalogIdentity(operationId, "operationId"), occurredAtEpochMs, reason };
+  /** A retry may need fewer writes while retaining the same complete selected family. */
   const extension = { itemRevisions, packagingRevisions, activeItemRevisionIds };
   /** Use admission normalization so raw factory dimension order cannot change retained item meaning. */
   const selectedItemMeaning = inventoryItemRevisionDigest(defineInventoryItem(selectedDefinitions.item));
   /** Scalar validation and admission preserve each selected package's complete exact meaning. */
   const selectedPackageMeanings: string[] = [];
+  /** Immutable package identities prove family equality without rehashing every definition on each attempt. */
+  const selectedPackageIds = new Set<string>();
   for (const packaging of selectedDefinitions.packaging) {
     selectedPackageMeanings.push(inventoryPackagingRevisionDigest(packaging));
+    selectedPackageIds.add(packaging.revisionId);
   }
   // Factory order may differ from the retained bucket while selecting the same exact package revisions.
   selectedPackageMeanings.sort(compareInventoryIdentityText);
@@ -408,6 +413,14 @@ async function publishScalarCatalog({
         throw new Error(
           "Inventory revision '" + selectedItemRevisionId + "' no longer matches the complete scalar declaration for '" + itemId + "'; select the scalar declaration again.",
         );
+      }
+      /** Physical matching deliberately ignores primary aliases; frozen retry identity retains those exact packages. */
+      const preparedPackages = catalog.packagingRevisionsForItemRevision(selectedItemRevisionId);
+      if (preparedPackages.length !== selectedPackageIds.size || preparedPackages.some(
+        /** Admission already enforces immutable meaning for each retained package identity. */
+        (packaging) => !selectedPackageIds.has(packaging.revisionId),
+      )) {
+        throw new Error("Inventory selected package family changed; select the scalar declaration again.");
       }
       return selectedCatalog(catalog);
     },

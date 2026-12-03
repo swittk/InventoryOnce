@@ -2458,7 +2458,125 @@ describe("physical package-owner Begin race", () => {
     /** Verify the published stock independently of the returned receipt. */
     const rows = storage.readPositionSegment().positionsByItemRevision("item-a-v2");
     expect(rows).toHaveLength(1);
-    expect(rows[0]?.key.packagingRevisionId).toBe("item-a-box-24-v1");
+    expect(rows[0]?.key).toEqual({
+      itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "package-owner-race", packagingRevisionId: "item-a-box-24-v1",
+    });
     expect(rows[0]?.measurements.primary.quantity).toEqual(parseQuantity("24", "piece"));
   });
+});
+
+
+describe("historical exact-package owner retry equivalence", () => {
+  for (const canonical of [false, true]) {
+    for (const applying of [false, true]) {
+      for (const explicitFirst of [false, true]) {
+        for (const correction of [false, true]) {
+          it(`replays equivalent historical package owners (canonical=${canonical}, applying=${applying}, explicitFirst=${explicitFirst}, correction=${correction})`, async () => {
+            /** Retain the real interrupted envelope, without manufacturing an operation record. */
+            let interrupted = false;
+            const backing = createInMemoryInventoryDurableStorage({
+              /** Both historical entry points retain their immutable plan at Begin. */
+              failpoint: ({ operationId, stage, timing }) => {
+                if (applying && !interrupted && operationId === "historical-package-owner" &&
+                    stage === InventoryStorageWriteStage.Begin && timing === "after") {
+                  interrupted = true;
+                  throw new Error("Interrupted historical package owner.");
+                }
+              },
+            });
+            const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+            const inventory = createTestInventory(storage);
+            const root = await inventory.stock.receive({ operationId: "historical-package-root", occurredAtEpochMs: time0,
+              to: loosePosition("historical-package-shelf"), amount: packageAmount(1, "item-a-box-24-v1") });
+            /** Vary only the redundant owner assertion inside the same typed historical declaration. */
+            const publish = (owner: typeof inventory, itemRevisionId?: string, operationId = "historical-package-owner") => {
+              const receive = { occurredAtEpochMs: time0, to: loosePosition("historical-package-shelf"),
+                amount: packageAmount(1, "item-a-box-24-v1"), ...(itemRevisionId === undefined ? {} : { itemRevisionId }) };
+              return correction
+                ? owner.stock.correct({ operationId, occurredAtEpochMs: time1, correctsEventId: root.event.eventId,
+                  reason: "Confirm the exact received package.", replaceWith: (plans) => {
+                    // An unused, valid different-package candidate must not replace the returned plan's owner authority.
+                    plans.receive({ ...receive, amount: packageAmount(1, "item-a-box-20-v1"), itemRevisionId: "item-a-v1" });
+                    return plans.receive(receive);
+                  } })
+                : owner.stock.recordHistorical({ operationId, occurredAtEpochMs: time1, reason: "Record an earlier received package.",
+                  assertions: [{ assertionId: "received-package", assert: (plans) => {
+                    // Historical callbacks may also build an unselected candidate from another immutable package owner.
+                    plans.receive({ ...receive, amount: packageAmount(1, "item-a-box-20-v1"), itemRevisionId: "item-a-v1" });
+                    return plans.receive(receive);
+                  } }] });
+            };
+            const before = backing.readSegmentedStockHead();
+            await expect(publish(inventory, "item-a-v1", "historical-package-wrong-new"))
+              .rejects.toThrow("item revision differs from exact package revision");
+            expect(await backing.readOperation("historical-package-wrong-new")).toBeUndefined();
+            expect(backing.readSegmentedStockHead()).toEqual(before);
+            const first = applying ? undefined : await publish(inventory, explicitFirst ? "item-a-v2" : undefined);
+            if (applying) await expect(publish(inventory, explicitFirst ? "item-a-v2" : undefined))
+              .rejects.toThrow("Interrupted historical package owner.");
+            const retained = await backing.readOperation("historical-package-owner");
+            if (retained === undefined) throw new Error("Expected the historical package envelope.");
+            const event = retained.event ?? retained.plan?.event ?? retained.segmentedPlan?.event;
+            if (event === undefined) throw new Error("Expected frozen historical event evidence.");
+            const retainedHead = backing.readSegmentedStockHead();
+            const reopened = createTestInventory(storage);
+            /** A retained package owner must be checked from its frozen event, even after reopening. */
+            const definitions = vi.spyOn(backing, "readInventoryCatalogRecords").mockImplementation(() => {
+              throw new Error("Historical package replay read current definitions.");
+            });
+            const buckets = vi.spyOn(backing, "queryInventoryCatalogRecords").mockImplementation(() => {
+              throw new Error("Historical package replay queried current packages.");
+            });
+            const world = vi.spyOn(backing, "readWorld").mockImplementation(async () => {
+              throw new Error("Historical package replay read the world.");
+            });
+            try {
+              await expect(publish(reopened, "item-a-v1")).rejects.toThrow("changed intent");
+              expect(await backing.readOperation("historical-package-owner")).toEqual(retained);
+              expect(backing.readSegmentedStockHead()).toEqual(retainedHead);
+              const replayed = await publish(reopened, explicitFirst ? undefined : "item-a-v2");
+              expect(replayed).toEqual({ receipt: retained.receipt, event, replayed: true });
+              if (first !== undefined) expect(replayed).toEqual({ ...first, replayed: true });
+              expect((await backing.readOperation("historical-package-owner"))?.state).toBe(InventoryDurableOperationState.Completed);
+              expect(definitions).not.toHaveBeenCalled();
+              expect(buckets).not.toHaveBeenCalled();
+              expect(world).not.toHaveBeenCalled();
+            } finally {
+              definitions.mockRestore(); buckets.mockRestore(); world.mockRestore();
+            }
+          });
+        }
+      }
+    }
+  }
+
+  for (const canonical of [false, true]) {
+    for (const method of ["transfer", "transform", "reclassifyMany"] as const) {
+      it(`normalizes package owners across historical movement builders (canonical=${canonical}, method=${method})`, async () => {
+        const backing = createInMemoryInventoryDurableStorage();
+        const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+        await inventory.stock.receive({ operationId: "historical-movement-supply", occurredAtEpochMs: time0,
+          to: loosePosition("historical-movement-source"), amount: packageAmount(2, "item-a-box-24-v1") });
+        /** The same source and output package declarations exercise each shared historical fingerprint owner. */
+        const publish = (itemRevisionId?: string) => inventory.stock.recordHistorical({
+          operationId: "historical-movement", occurredAtEpochMs: time2, reason: "Record the earlier package movement.",
+          assertions: [{ assertionId: "movement", assert: (plans) => {
+            const amount = packageAmount(1, "item-a-box-24-v1");
+            const owner = itemRevisionId === undefined ? {} : { itemRevisionId };
+            const from = loosePosition("historical-movement-source");
+            const to = loosePosition("historical-movement-destination");
+            if (method === "transfer") return plans.transfer({ occurredAtEpochMs: time1, from, amount,
+              toPlacementNodeId: "historical-movement-destination", ...owner });
+            if (method === "transform") return plans.transform({ occurredAtEpochMs: time1,
+              consume: [{ position: from, amount, ...owner }], produce: [{ position: to, amount, ...owner }] });
+            return plans.reclassifyMany({ occurredAtEpochMs: time1,
+              consume: [{ from, amount, ...owner }], produce: [{ to, amount, ...owner }] });
+          } }],
+        });
+        const first = await publish();
+        await expect(publish("item-a-v1")).rejects.toThrow("changed intent");
+        expect(await publish("item-a-v2")).toEqual({ ...first, replayed: true });
+      });
+    }
+  }
 });

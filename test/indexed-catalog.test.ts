@@ -495,7 +495,13 @@ it.each(["single", "batch"] as const)("decodes a %s policy winner from its retai
   expect(result.replayed).toBe(true);
   expect(result.event.stockEffects.length).toBeGreaterThan(0);
   expect(result.event.stockEffects.every((effect) => effect.position.itemRevisionId === "policy-replay-v2")).toBe(true);
+  /** A distinct later active revision cannot reinterpret the retained v2 allocation or its deficit. */
+  const third = defineScalarInventoryItem({ itemId: "policy-replay", revisionId: "policy-replay-v3", axisId: "pieces", unit: "piece" });
+  await inventory.catalog.extend({ operationId: "policy-replay-activate-v3", occurredAtEpochMs: time0,
+    extension: { itemRevisions: [third], activeItemRevisionIds: { [third.itemId]: third.revisionId } } });
+  const afterActivation = storage.readSegmentedStockHead();
   expect(await execute()).toEqual(result);
+  expect(storage.readSegmentedStockHead()).toEqual(afterActivation);
   expect(world).not.toHaveBeenCalled();
 });
 

@@ -4,6 +4,7 @@ import {
   extendInventoryCatalog, parseQuantity, stockAmount, unitCode,
 } from "../src/index.js";
 import { planInventoryRevisionTransition } from "../src/revision-transitions.js";
+import type { InventoryCatalogKeyedReader } from "../src/keyed-catalog-contract.js";
 import * as embodimentPlanner from "../src/segmented-embodiment.js";
 import {
   InventoryDurableOperationState, InventoryStorageGuarantee, InventoryStorageWriteStage, createInMemoryInventoryDurableStorage,
@@ -57,6 +58,46 @@ const request = {
 };
 
 describe("indexed revision transition", () => {
+
+  it("replays a completed transition while unrelated physical writes advance every catalogue capture", async () => {
+    const { oldInventory, inventory, storage } = await revisionFixture();
+    await oldInventory.stock.receive({ operationId: "replay-source", occurredAtEpochMs: time1,
+      to: { itemId: "subject", placementNodeId: "store" }, amount: stockAmount("20", "piece") });
+    await inventory.catalog.publish({ operationId: "replay-target", occurredAtEpochMs: time2 });
+    const plan = await inventory.stock.planRevisionTransition(request);
+    const changedPlan = await inventory.stock.planRevisionTransition({
+      ...request, conversion: { sourceAmount: "2", targetAmount: "1" },
+    });
+    const command = { operationId: "replay-transition", occurredAtEpochMs: time3, plan };
+    const first = await inventory.stock.transitionRevision(command);
+    const retained = await storage.readOperation(command.operationId);
+    /** A real canonical publisher advances stock without entering the reader under observation. */
+    const peer = createInventoryOnce({ storage: canonicalForwardingStorage(storage), clock: clockAt(time3) });
+    const readRecords = storage.readInventoryCatalogRecords.bind(storage);
+    /** Every captured definition read is followed by an ordinary unrelated stock publication. */
+    let publications = 0;
+    /** The adapter protocol permits asynchronous keyed reads even though this reference reader is synchronous. */
+    const reader: InventoryCatalogKeyedReader = storage;
+    const definitions = vi.spyOn(reader, "readInventoryCatalogRecords").mockImplementation(async (input) => {
+      const rows = await readRecords(input);
+      publications += 1;
+      await peer.stock.receive({ operationId: `transition-replay-peer-${publications}`, occurredAtEpochMs: time3,
+        to: { itemId: "unrelated", placementNodeId: "elsewhere" }, amount: stockAmount("1", "piece") });
+      return rows;
+    });
+    try {
+      expect(await inventory.stock.transitionRevision(command)).toEqual({ ...first, replayed: true });
+      expect(publications).toBeGreaterThan(0);
+      await expect(inventory.stock.transitionRevision({ ...command, plan: changedPlan })).rejects.toThrow("changed intent");
+      expect(await storage.readOperation(command.operationId)).toEqual(retained);
+    } finally {
+      definitions.mockRestore();
+    }
+    expect(storage.readPositionSegment().positionsByItemRevision("subject-v2").map(({ measurements }) => measurements.primary.quantity))
+      .toEqual([parseQuantity("2", "box")]);
+    expect(storage.readPositionSegment().positionsByItemRevision("unrelated-v1").map(({ measurements }) => measurements.primary.quantity))
+      .toEqual([parseQuantity(String(publications), "piece")]);
+  });
   it.each([false, true])("uses the configured genesis catalogue for an empty revision preview (canonical=%s)", async (canonical) => {
     const source = defineScalarInventoryItem({ itemId: "subject", revisionId: "subject-v1", axisId: "count", unit: "piece" });
     const target = defineInventoryItem({ ...source, revisionId: "subject-v2",
@@ -316,6 +357,13 @@ describe("indexed revision transition", () => {
     const before = storage.readSegmentedStockHead();
     const plan = await inventory.stock.planRevisionTransition(selectedRequest);
     expect(plan).toEqual(expected);
+    if (!canonical) expect(pools.mock.calls.map(
+      /** This observation ends before mutation may legitimately acquire reservation backing from lot B. */
+      ([input]) => input,
+    )).toEqual([{
+      selector: { itemId: "subject", placementNodeIds: ["store"], lotIds: ["A"], itemRevisionIds: ["subject-v1"] },
+      itemRevisionId: "subject-v1", physicalOnly: true, reservationAtEpochMs: 0,
+    }]);
     // A second real preview supplies coherent request, evidence and lines for the changed-intent retry.
     const changedPlan = await inventory.stock.planRevisionTransition({
       ...selectedRequest, conversion: { sourceAmount: "2", targetAmount: "1" },

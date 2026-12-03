@@ -561,6 +561,7 @@ it.each([false, true])("fences an implicit first-revision activation after a com
   const publishAfterPeer = holdScalarCatalogPublication({
     storage, backing, canonical, operationId: "scalar-race-loser",
   });
+  /** This complete physical seed stays authored even if a peer selects another active revision. */
   const command = {
     storage, itemId: "scalar-race", requestedUnit: "box", allowCreate: true,
     seed: { primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "20" }] },
@@ -609,6 +610,7 @@ it.each([false, true])("fences a partial explicit first activation and inherits 
   const publishAfterPeer = holdScalarCatalogPublication({
     storage, backing, canonical, operationId: "scalar-partial-loser",
   });
+  /** Omitted package levels deliberately inherit the active family, unlike the complete seed above. */
   const command = {
     storage, itemId: "scalar-partial", requestedUnit: "piece", allowCreate: true, activateRevision: true,
     seed: { primaryUnit: "piece" },
@@ -1510,7 +1512,7 @@ it("prepares one admitted scalar package bucket above the argument-count limit",
         (level) => defineScalarInventoryPackaging({
           revisionId: "large-" + level.unit, item, packageUnit: level.unit, contains: level.primaryQuantity,
         }),
-      ),
+      ).reverse(),
     };
   };
   const query = vi.spyOn(storage, "queryInventoryCatalogRecords");
@@ -1557,3 +1559,41 @@ it("prepares one admitted scalar package bucket above the argument-count limit",
     readWorld.mockRestore();
   }
 }, 60_000);
+
+
+it.each([false, true])("fences a scalar activation when a peer adds a valid primary-unit package alias (canonical=%s)", async (canonical) => {
+  const backing = createInMemoryInventoryDurableStorage();
+  const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+  const inventory = createInventoryOnce({ storage });
+  const active = defineRevision({ itemId: "alias-race", primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "20" }] });
+  const selected = defineRevision({ itemId: "alias-race", primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "10" }] });
+  await inventory.catalog.extend({ operationId: "alias-race-base", occurredAtEpochMs: time0,
+    extension: { itemRevisions: [active.item, selected.item], packagingRevisions: [...active.packaging, ...selected.packaging],
+      activeItemRevisionIds: { "alias-race": active.item.revisionId } } });
+  const readWorld = canonical ? undefined : vi.spyOn(backing, "readWorld").mockImplementation(() => {
+    throw new Error("Scalar alias activation read the complete world.");
+  });
+  const publishAfterPeer = holdScalarCatalogPublication({ storage, backing, canonical, operationId: "alias-race-activation" });
+  const command = { storage, itemId: "alias-race", requestedUnit: "box", allowCreate: false, activateRevision: true,
+    seed: { primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "10" }] },
+    operationId: "alias-race-activation", occurredAtEpochMs: time1 };
+  /** The physical declaration remains equivalent, but exact immutable package membership changes. */
+  const alias = defineScalarInventoryPackaging({ revisionId: "alias-race-piece", item: selected.item, packageUnit: "piece", contains: "1" });
+  const pending = ensureInventoryScalarCatalogRevision(command);
+  try {
+    const peerHead = await publishAfterPeer(pending, async () => {
+      await inventory.catalog.extend({ operationId: "alias-race-peer", occurredAtEpochMs: time0,
+        extension: { packagingRevisions: [alias] } });
+    });
+    await expect(pending).rejects.toThrow("select the scalar declaration again");
+    expect(backing.readSegmentedStockHead()).toEqual(peerHead);
+    expect(await backing.readOperation(command.operationId)).toBeUndefined();
+    expect((await inventory.catalog.activeItem(command.itemId)).revisionId).toBe(active.item.revisionId);
+    const retried = await ensureInventoryScalarCatalogRevision(command);
+    expect(retried).toMatchObject({ itemRevisionId: selected.item.revisionId, published: true, replayed: false });
+    expect(retried.catalog.packagingRevisionsForItemRevision(selected.item.revisionId)).toContainEqual(alias);
+    expect(readWorld?.mock.calls ?? []).toHaveLength(0);
+  } finally {
+    readWorld?.mockRestore();
+  }
+});

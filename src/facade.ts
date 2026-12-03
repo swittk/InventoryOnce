@@ -2311,18 +2311,22 @@ function assertInventoryPhysicalPackageOwners({ lines, event }: AssertInventoryP
   for (const line of lines) {
     if (line.amount?.kind !== InventoryAmountKind.Package || line.itemRevisionId === undefined) continue;
     if (packagePositions === undefined) {
-      /** Every genuine packaged effect retains its immutable package and item owner together. */
-      const positions = new Map<string, InventoryStockPositionKey>();
-      for (const effect of event?.stockEffects ?? []) {
-        if (effect.position.packagingRevisionId !== undefined) positions.set(effect.position.packagingRevisionId, effect.position);
-      }
-      packagePositions = positions;
+      packagePositions = inventoryRetainedPackagePositions(event);
     }
     const position = packagePositions.get(line.amount.packagingRevisionId);
     if (position?.itemId !== line.position.itemId || position.itemRevisionId !== line.itemRevisionId) {
       throw new Error("Inventory operationId was retried with changed intent.");
     }
   }
+}
+
+/** Index immutable package owners once for physical or historical retry assertions. */
+function inventoryRetainedPackagePositions(event: InventoryEventDraft | undefined): ReadonlyMap<string, InventoryStockPositionKey> {
+  const positions = new Map<string, InventoryStockPositionKey>();
+  for (const effect of event?.stockEffects ?? []) {
+    if (effect.position.packagingRevisionId !== undefined) positions.set(effect.position.packagingRevisionId, effect.position);
+  }
+  return positions;
 }
 
 /**
@@ -3431,7 +3435,7 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
       throw new Error("Revision-transition preview is blocked; resolve its reported dependencies first.");
     }
     // Exact operation replay still validates the caller's own request/evidence relationship.
-    const context = await prepareInventoryScopedCatalog({
+    const catalog = await readInventoryScopedCatalog({
       storage: internals.storage,
       ...(internals.configuredCatalog === undefined ? {} : { configuredCatalog: internals.configuredCatalog }),
       keys: [
@@ -3439,9 +3443,9 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
         ...inventoryCatalogKeysForStockLines(input.plan.lines.map(/** Retain exact package definitions from the approved rows. */ (line) => ({ position: line.from, itemRevisionId: line.from.itemRevisionId }))),
       ],
     });
-    assertInventoryRevisionTransitionPlanIntent(input.plan, context.catalog);
+    assertInventoryRevisionTransitionPlanIntent(input.plan, catalog);
     const event = createInventoryRevisionTransitionEvent({
-      ...input, catalog: context.catalog, transition: input.plan.evidence, lines: input.plan.lines,
+      ...input, catalog, transition: input.plan.evidence, lines: input.plan.lines,
     });
     const nativeStorage = inventoryStorageSupportsScopedRevisionTransitions(internals.storage) ? internals.storage : undefined;
     const planScoped = nativeStorage === undefined ? undefined :
@@ -7096,19 +7100,19 @@ function inventoryReplacementHeaderIntent(header: Omit<InventoryCommandHeader, "
   ];
 }
 
-/** Project one authored source movement without resolving an omitted item revision or copying caller properties. */
-function inventoryReplacementSourceIntent(input: Omit<InventoryOnceDimensionChangeInput, "operationId">): InventoryIntentFingerprintValue {
+/** Project one authored source movement while retaining measured defaults and equivalent exact-package ownership. */
+function inventoryReplacementSourceIntent(input: Omit<InventoryOnceDimensionChangeInput, "operationId">, itemRevisionIntent: string | null): InventoryIntentFingerprintValue {
   return [
     inventoryReplacementHeaderIntent(input), inventoryAmountPositionFingerprint(input.from, input.amount),
-    inventoryParsedAmountIntent(input.amount), input.itemRevisionId ?? null,
+    inventoryParsedAmountIntent(input.amount), itemRevisionIntent,
   ];
 }
 
-/** Freeze the declared destination, measurements and optional metadata shared by openings and receipts. */
-function inventoryReplacementIntakeIntent(input: InventoryOnceOpeningReplacementInput): InventoryIntentFingerprintValue {
+/** Freeze intake meaning with normalized exact-package ownership and unchanged measured-revision defaults. */
+function inventoryReplacementIntakeIntent(input: InventoryOnceOpeningReplacementInput, itemRevisionIntent: string | null): InventoryIntentFingerprintValue {
   return [
     inventoryReplacementHeaderIntent(input), inventoryAmountPositionFingerprint(input.to, input.amount),
-    inventoryParsedAmountIntent(input.amount), input.itemRevisionId ?? null,
+    inventoryParsedAmountIntent(input.amount), itemRevisionIntent,
     inventoryLotMetadataIntent(input.lot), inventoryPlacementNodeMetadataIntent(input.placementNode),
   ];
 }
@@ -7122,11 +7126,11 @@ function inventoryReplacementIndividualizedNodeIntent(node: InventoryOnceIndivid
   ];
 }
 
-/** Retain every declared transformation-line field without reordering the surrounding input or output list. */
-function inventoryReplacementTransformationLineIntent(line: InventoryTransformationLine): InventoryIntentFingerprintValue {
+/** Retain each ordered transformation line with its normalized exact-package owner and authored metadata. */
+function inventoryReplacementTransformationLineIntent(line: InventoryTransformationLine, itemRevisionIntent: string | null): InventoryIntentFingerprintValue {
   return [
     inventoryAmountPositionFingerprint(line.position, line.amount), inventoryParsedAmountIntent(line.amount),
-    line.itemRevisionId ?? null,
+    itemRevisionIntent,
     line.traceabilityNode === undefined ? null : inventoryTraceabilityNodeIdentity(line.traceabilityNode),
     inventoryLotMetadataIntent(line.lot), inventoryPlacementNodeMetadataIntent(line.placementNode),
     inventoryMetadataFingerprint(line.metadata),
@@ -7261,6 +7265,8 @@ class InventoryOnceReplacementPlansImplementation
 {
   /** Current published catalogue for new work, or the original frozen draft for replay. */
   private readonly source: InventoryReplacementPlanSource;
+  /** Frozen package owners are indexed only when an explicit retry assertion needs them. */
+  private retainedPackagePositions: ReadonlyMap<string, InventoryStockPositionKey> | undefined;
   /** Ordered inputOf/outputOf references used while authoring this assertion. */
   private readonly references: InventoryIntentFingerprintValue[] = [];
   /** Synthetic stable operation identity used only inside the replacement assertion. */
@@ -7282,6 +7288,20 @@ class InventoryOnceReplacementPlansImplementation
   /** Retain authored graph edges even when different references resolve to the same physical position. */
   protected rememberReference(direction: string, assertionId: string, index: number): void {
     this.references.push([direction, assertionId, index]);
+  }
+
+  /** Exact packages already name their owner; measured declarations retain their active/default distinction. */
+  private itemRevisionIntent(amount: InventoryAmount, itemRevisionId: string | undefined): string | null {
+    if (amount.kind !== InventoryAmountKind.Package) return itemRevisionId ?? null;
+    if (itemRevisionId !== undefined && "retained" in this.source) {
+      this.retainedPackagePositions ??= inventoryRetainedPackagePositions(this.source.retained);
+      if (this.retainedPackagePositions.get(amount.packagingRevisionId)?.itemRevisionId !== itemRevisionId) {
+        // Only the returned candidate owns retry intent; preserve a mismatch so its normal fingerprint check rejects it.
+        return itemRevisionId;
+      }
+    }
+    // Fresh constructors validate explicit owners against definitions; retained plans use only their frozen evidence.
+    return null;
   }
 
   /** Capture typed intent once; only new work invokes the existing semantic event constructor. */
@@ -7315,7 +7335,7 @@ class InventoryOnceReplacementPlansImplementation
     input: InventoryOnceOpeningReplacementInput
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "opening", InventoryEventKind.Opening, inventoryReplacementIntakeIntent(input),
+      "opening", InventoryEventKind.Opening, inventoryReplacementIntakeIntent(input, this.itemRevisionIntent(input.amount, input.itemRevisionId)),
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryOpeningEvent({
         ...input,
@@ -7330,7 +7350,7 @@ class InventoryOnceReplacementPlansImplementation
     input: Omit<InventoryOnceReceiveInput, "operationId">
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "receive", InventoryEventKind.Receipt, inventoryReplacementIntakeIntent(input),
+      "receive", InventoryEventKind.Receipt, inventoryReplacementIntakeIntent(input, this.itemRevisionIntent(input.amount, input.itemRevisionId)),
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryReceiptEvent({
         ...input,
@@ -7345,7 +7365,7 @@ class InventoryOnceReplacementPlansImplementation
     input: Omit<InventoryOnceIssueInput, "operationId">
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "issue", InventoryEventKind.Issue, inventoryReplacementSourceIntent(input),
+      "issue", InventoryEventKind.Issue, inventoryReplacementSourceIntent(input, this.itemRevisionIntent(input.amount, input.itemRevisionId)),
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryIssueEvent({
         ...input,
@@ -7361,7 +7381,7 @@ class InventoryOnceReplacementPlansImplementation
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
       "transfer", InventoryEventKind.Transfer, [
-        inventoryReplacementSourceIntent(input),
+        inventoryReplacementSourceIntent(input, this.itemRevisionIntent(input.amount, input.itemRevisionId)),
         /** Match the existing transfer builder's trimmed destination identity. */
         input.toPlacementNodeId.trim(),
       ],
@@ -7379,7 +7399,7 @@ class InventoryOnceReplacementPlansImplementation
     input: Omit<InventoryOnceDetachInput, "operationId">
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "detach", InventoryEventKind.Reclassification, inventoryReplacementSourceIntent(input),
+      "detach", InventoryEventKind.Reclassification, inventoryReplacementSourceIntent(input, this.itemRevisionIntent(input.amount, input.itemRevisionId)),
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryDetachEvent({
         ...input,
@@ -7398,7 +7418,7 @@ class InventoryOnceReplacementPlansImplementation
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
       "place", InventoryEventKind.Reclassification, [
-        inventoryReplacementSourceIntent(input),
+        inventoryReplacementSourceIntent(input, this.itemRevisionIntent(input.amount, input.itemRevisionId)),
         /** Match the existing place builder's trimmed destination identity. */
         input.into.trim(),
       ],
@@ -7416,7 +7436,7 @@ class InventoryOnceReplacementPlansImplementation
     input: Omit<InventoryOnceMarkMissingInput, "operationId">
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "markMissing", InventoryEventKind.Reclassification, inventoryReplacementSourceIntent(input),
+      "markMissing", InventoryEventKind.Reclassification, inventoryReplacementSourceIntent(input, this.itemRevisionIntent(input.amount, input.itemRevisionId)),
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryMarkMissingEvent({
         ...input,
@@ -7547,7 +7567,7 @@ class InventoryOnceReplacementPlansImplementation
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
       "individualize", InventoryEventKind.Reclassification, [
-        inventoryReplacementSourceIntent(input), input.serialId, inventoryReplacementIndividualizedNodeIntent(input.asPlacementNode),
+        inventoryReplacementSourceIntent(input, this.itemRevisionIntent(input.amount, input.itemRevisionId)), input.serialId, inventoryReplacementIndividualizedNodeIntent(input.asPlacementNode),
       ],
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryIndividualizeEvent({
@@ -7563,7 +7583,7 @@ class InventoryOnceReplacementPlansImplementation
     input: Omit<InventoryOnceDeindividualizeInput, "operationId">
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "deindividualize", InventoryEventKind.Reclassification, inventoryReplacementSourceIntent(input),
+      "deindividualize", InventoryEventKind.Reclassification, inventoryReplacementSourceIntent(input, this.itemRevisionIntent(input.amount, input.itemRevisionId)),
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryDeindividualizeEvent({
         ...input,
@@ -7583,12 +7603,12 @@ class InventoryOnceReplacementPlansImplementation
         input.consume.map(
           /** Preserve each authored source line, its optional revision and its own metadata in order. */
           (line) => [inventoryAmountPositionFingerprint(line.from, line.amount), inventoryParsedAmountIntent(line.amount),
-            line.itemRevisionId ?? null, inventoryMetadataFingerprint(line.metadata)],
+            this.itemRevisionIntent(line.amount, line.itemRevisionId), inventoryMetadataFingerprint(line.metadata)],
         ),
         input.produce.map(
           /** Preserve each ordered destination declaration and its optional lot, node and line metadata. */
           (line) => [inventoryAmountPositionFingerprint(line.to, line.amount), inventoryParsedAmountIntent(line.amount),
-            line.itemRevisionId ?? null, inventoryLotMetadataIntent(line.lot),
+            this.itemRevisionIntent(line.amount, line.itemRevisionId), inventoryLotMetadataIntent(line.lot),
             inventoryPlacementNodeMetadataIntent(line.placementNode), inventoryMetadataFingerprint(line.metadata)],
         ),
       ],
@@ -7672,8 +7692,14 @@ class InventoryOnceReplacementPlansImplementation
     return this.createPlan(
       "transform", InventoryEventKind.Transformation, [
         inventoryReplacementHeaderIntent(input),
-        input.consume.map(inventoryReplacementTransformationLineIntent),
-        input.produce.map(inventoryReplacementTransformationLineIntent),
+        input.consume.map(
+          /** Keep each exact package owner equivalent while preserving measured revision selection. */
+          (line) => inventoryReplacementTransformationLineIntent(line, this.itemRevisionIntent(line.amount, line.itemRevisionId)),
+        ),
+        input.produce.map(
+          /** The output package fixes its owner under the same retained-event authority. */
+          (line) => inventoryReplacementTransformationLineIntent(line, this.itemRevisionIntent(line.amount, line.itemRevisionId)),
+        ),
       ],
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryTransformationEvent({
@@ -7689,7 +7715,7 @@ class InventoryOnceReplacementPlansImplementation
     input: Omit<InventoryOnceScrapInput, "operationId">
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
-      "scrap", InventoryEventKind.Scrap, inventoryReplacementSourceIntent(input),
+      "scrap", InventoryEventKind.Scrap, inventoryReplacementSourceIntent(input, this.itemRevisionIntent(input.amount, input.itemRevisionId)),
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryScrapEvent({
         ...input,
@@ -7841,7 +7867,7 @@ class InventoryOnceReplacementPlansImplementation
   ): InventoryOnceReplacementPlan {
     return this.createPlan(
       "reclassification", InventoryEventKind.Reclassification, [
-        inventoryReplacementSourceIntent(input), inventoryAmountPositionFingerprint(to, input.amount),
+        inventoryReplacementSourceIntent(input, this.itemRevisionIntent(input.amount, input.itemRevisionId)), inventoryAmountPositionFingerprint(to, input.amount),
       ],
       /** New work retains the existing semantic event constructor and catalogue validation. */
       (catalog) => createInventoryReclassificationEvent({

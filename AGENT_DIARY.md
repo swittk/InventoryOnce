@@ -3652,3 +3652,12 @@ The ordinary solver now classifies positive usable claim edges through the same 
 All-active native reporting keeps its signed pools, definitions, paths and expiry while omitting redundant competitor discovery. A calibrated public control changes from four extra selector calls to zero. Posting-group counting stops once it reaches the current smallest bound. Count-race assertions now distinguish the unused losing quote, and index observations name their actual selected-key membership checks.
 
 Strict source and test checks passed, followed by 911 tests in eight complete affected suites, including documentation, with no failures, skips or todo cases and unchanged source/test inputs. The before-fix transfer and two-claim failures, original commands and results remain retained separately. Full integrated build, formal, package and application qualification follow on the combined source.
+
+
+## 2026-12-03 — Catalogue retry identity and publication capture
+
+Completed revision transitions validate their immutable request/evidence relationship with the existing catalogue-root reader before retained replay. Fresh publication still acquires the complete stock fence and rechecks the reviewed plan and protected claim component. A concurrent unrelated physical receipt must not make an already completed transition unavailable.
+
+Scalar selection freezes the complete exact package family, including valid primary-unit aliases. Prepared publication now checks that family membership alongside the existing physical-declaration selection. Admitted immutable identities preserve package meaning, so this check does not repeatedly hash complete definitions. A newly added alias remains valid; a stale selection must be made again before it can publish.
+
+Historical correction and repair declarations now give an exact package's omitted owner and matching explicit owner the same intent. Retained package positions supply the owner without current catalogue or world reads. A conflicting owner remains distinct in the selected candidate fingerprint and fails before replay or repair; unused valid alternative candidates do not own the returned plan. Measured amounts still distinguish an omitted active revision from an explicit revision. The same normalizer covers source movements, receipts/openings, transformations and multi-line reclassifications, while ordinary physical retries reuse the extracted retained-package index.
