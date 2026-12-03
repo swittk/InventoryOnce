@@ -96,6 +96,7 @@ import {
   setInventorySparseRecordValue,
   inventoryObjectIsKnownDeeplyImmutable,
   inventorySparseRecordValue,
+  inventorySparseRecordHas,
   markInventoryObjectDeeplyImmutable,
 } from "./sparse-record.js";
 
@@ -791,12 +792,15 @@ interface PublishInventoryRevisionDependencyInput<Row> {
 class InventoryRevisionDependencyPostings<Row> {
   /** Exact revision buckets contain only current nonterminal rows. */
   private readonly rowsByRevision = new Map<string, Record<string, Row>>();
+  /** Local cardinality removes an empty revision bucket without scanning retained siblings. */
+  private readonly rowCountsByRevision = new Map<string, number>();
   /** Previous memberships allow terminal publication to remove only the touched row. */
   private readonly revisionIdsByRowId = new Map<string, readonly string[]>();
 
   /** Reinitialize postings only while importing a complete authoritative world. */
   clear(): void {
     this.rowsByRevision.clear();
+    this.rowCountsByRevision.clear();
     this.revisionIdsByRowId.clear();
   }
 
@@ -813,7 +817,16 @@ class InventoryRevisionDependencyPostings<Row> {
     for (const previousRevision of this.revisionIdsByRowId.get(rowId) ?? []) {
       if (nextRevisions.has(previousRevision)) continue;
       const rows = this.rowsByRevision.get(previousRevision);
-      if (rows !== undefined) deleteInventorySparseRecordValue(rows, rowId);
+      if (rows !== undefined && deleteInventorySparseRecordValue(rows, rowId)) {
+        /** The first row initializes this owned count, and replacements never increase it. */
+        const previousCount = this.rowCountsByRevision.get(previousRevision)!;
+        if (previousCount === 1) {
+          this.rowsByRevision.delete(previousRevision);
+          this.rowCountsByRevision.delete(previousRevision);
+        } else {
+          this.rowCountsByRevision.set(previousRevision, previousCount - 1);
+        }
+      }
     }
     if (itemRevisionIds.length === 0) {
       this.revisionIdsByRowId.delete(rowId);
@@ -825,6 +838,9 @@ class InventoryRevisionDependencyPostings<Row> {
       if (rows === undefined) {
         rows = createInventorySparseRecord<Row>();
         this.rowsByRevision.set(itemRevisionId, rows);
+      }
+      if (!inventorySparseRecordHas(rows, rowId)) {
+        this.rowCountsByRevision.set(itemRevisionId, (this.rowCountsByRevision.get(itemRevisionId) ?? 0) + 1);
       }
       setInventorySparseRecordValue(rows, rowId, row);
     }

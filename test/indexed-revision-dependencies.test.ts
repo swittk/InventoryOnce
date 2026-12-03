@@ -21,6 +21,80 @@ function orderedDependencies(dependencies: InventoryRevisionDependencies): Inven
 }
 
 describe("indexed current revision dependencies", () => {
+
+  it.each([false, true])("drops only empty revision dependency buckets after count closure (canonical=%s)", async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+    /** Observe exact private bucket lifetime without replacing any collection behavior. */
+    const buckets: {
+      /** Item revision used as the actual map key. */
+      revision: string;
+      /** Test whether the same map still retains this bucket. */
+      retained: () => boolean;
+      /** Observe the actual sparse row keys in the bucket. */
+      rowIds: () => string[];
+    }[] = [];
+    const originalSet = Map.prototype.set;
+    /** Forward the intrinsic set unchanged while recognizing the two null-prototype dependency buckets. */
+    Map.prototype.set = function <Key, Value>(this: Map<Key, Value>, key: Key, value: Value): Map<Key, Value> {
+      originalSet.call(this, key, value);
+      if (typeof key === "string" && (key === "item-a-v1" || key === "item-a-v2") &&
+          typeof value === "object" && value !== null && Object.getPrototypeOf(value) === null) {
+        buckets.push({
+          revision: key, retained: () => this.get(key) === value, rowIds: () => Object.keys(value),
+        });
+      }
+      return this;
+    };
+    try {
+      for (const [countId, itemRevisionId] of [
+        ["bucket-first", "item-a-v1"], ["bucket-sibling", "item-a-v1"], ["bucket-other", "item-a-v2"],
+      ] as const) {
+        await inventory.counts.start({
+          operationId: "start-" + countId, countId, itemRevisionId, startedAtEpochMs: time0,
+          selector: { itemId: "item-a", itemRevisionIds: [itemRevisionId], placementNodeIds: ["empty-bucket-count"] },
+        });
+      }
+      expect(buckets.map((bucket) => bucket.revision).sort()).toEqual(["item-a-v1", "item-a-v2"]);
+      const oldBucket = buckets.find((bucket) => bucket.revision === "item-a-v1");
+      const otherBucket = buckets.find((bucket) => bucket.revision === "item-a-v2");
+      if (oldBucket === undefined || otherBucket === undefined) throw new Error("Both real revision buckets must be observed.");
+      const captured = backing.readSegmentedRevisionDependencies("item-a-v1").counts;
+      expect(oldBucket.rowIds().sort()).toEqual(["bucket-first", "bucket-sibling"]);
+      /** Replacing a still-open row must not add a second membership to its retained bucket. */
+      const observed = await inventory.counts.observe({
+        operationId: "observe-bucket-first", countId: "bucket-first", observedAtEpochMs: time1, observations: [],
+      });
+      expect(oldBucket.rowIds().sort()).toEqual(["bucket-first", "bucket-sibling"]);
+      expect(backing.readSegmentedRevisionDependencies("item-a-v1").counts.find(
+        /** Compare the exact updated public count while its sibling remains open. */
+        (count) => count.countId === "bucket-first",
+      )).toEqual(observed.count);
+      await inventory.counts.abandon({
+        operationId: "abandon-bucket-first", countId: "bucket-first", occurredAtEpochMs: time1, reason: "Close one sibling.",
+      });
+      expect(oldBucket.retained()).toBe(true);
+      expect(oldBucket.rowIds()).toEqual(["bucket-sibling"]);
+      expect(backing.readSegmentedRevisionDependencies("item-a-v1").counts).toMatchObject([{ countId: "bucket-sibling" }]);
+      await inventory.counts.abandon({
+        operationId: "abandon-bucket-other", countId: "bucket-other", occurredAtEpochMs: time1, reason: "Close the other revision.",
+      });
+      expect(otherBucket.retained()).toBe(false);
+      expect(oldBucket.retained()).toBe(true);
+      await inventory.counts.abandon({
+        operationId: "abandon-bucket-sibling", countId: "bucket-sibling", occurredAtEpochMs: time2, reason: "Close the final sibling.",
+      });
+      expect(oldBucket.retained()).toBe(false);
+      expect(backing.readSegmentedRevisionDependencies("item-a-v1").counts).toEqual([]);
+      expect(backing.readSegmentedRevisionDependencies("item-a-v2").counts).toEqual([]);
+      expect(captured.map((row) => ({ countId: row.countId, status: row.status })).sort((a, b) => a.countId.localeCompare(b.countId))).toEqual([
+        { countId: "bucket-first", status: InventoryCountStatus.Started },
+        { countId: "bucket-sibling", status: InventoryCountStatus.Started },
+      ]);
+    } finally { Map.prototype.set = originalSet; }
+  });
+
+
   it.each([false, true])("keeps exact current lifecycle rows and bootstraps their retained state (canonical=%s)", async (canonical) => {
     const backing = createInMemoryInventoryDurableStorage();
     /** Advance recording time past expiry without changing earlier occurrence times or explicitly expiring the Active row. */
@@ -210,7 +284,10 @@ describe("indexed current revision dependencies", () => {
       const retainedOperation = await storage.readOperation(command.operationId);
       /** Native publication retains the complete Release event in its Applying plan. */
       const retainedEvent = retainedOperation?.segmentedPlan?.event;
-      if (retainedOperation === undefined || retainedEvent === undefined) throw new Error("Missing retained Release event before repair.");
+      /** The frozen Release plan owns the complete lifecycle payload independently of its live index. */
+      const retainedTransfer = retainedOperation?.segmentedPlan?.transfer;
+      if (retainedOperation === undefined || retainedEvent === undefined || retainedTransfer === undefined) throw new Error("Missing retained Release event or transfer before repair.");
+      expect(retainedTransfer.status).toBe(InventoryTransferStatus.Released);
       expect(retainedOperation.state).toBe(InventoryDurableOperationState.Applying);
       expect(storage.readSegmentedRevisionDependencies("item-a-v2").transfers)
         .toEqual(timing === "before" ? [prepared.transfer] : []);
@@ -221,6 +298,8 @@ describe("indexed current revision dependencies", () => {
       });
       expect(storage.readSegmentedTransfer("T-repair")?.status)
         .toBe(timing === "before" ? InventoryTransferStatus.Prepared : InventoryTransferStatus.Released);
+      expect(storage.readSegmentedTransfer("T-repair"))
+        .toEqual(timing === "before" ? prepared.transfer : retainedTransfer);
       /** Every partition retains the same complete source identity except for shipment ownership. */
       const sourcePosition = {
         ...loosePosition("source"),
@@ -263,6 +342,7 @@ describe("indexed current revision dependencies", () => {
       )).toEqual([[sourcePosition, parseQuantity("4", "piece")]]);
       expect(storage.readSegmentedRevisionDependencies("item-a-v2").transfers).toEqual([]);
       expect(storage.readSegmentedTransfer("T-repair")?.status).toBe(InventoryTransferStatus.Released);
+      expect(storage.readSegmentedTransfer("T-repair")).toEqual(retainedTransfer);
       expect(storage.readSegmentedStockHead()).toEqual({
         ...before, worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1,
       });

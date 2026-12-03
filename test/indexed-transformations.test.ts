@@ -45,6 +45,17 @@ describe("indexed ordinary transformations", () => {
       inventoryOutgoingGenealogyEventKey({ kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: "B" }),
     ]);
     expect(result.receipt.worldRevision).toBe(2);
+    /** Observe the whole item before replay so an unexpected third lot cannot hide behind exact-lot selectors. */
+    expect(await inventory.read.positions({ itemId: "item-a" })).toEqual([
+      {
+        key: { ...loosePosition("store", { lotId: "A" }), itemRevisionId: "item-a-v2" },
+        measurements: scalarInventoryMeasurements("pieces", parseQuantity("2", "piece")),
+      },
+      {
+        key: { ...loosePosition("store", { lotId: "B" }), itemRevisionId: "item-a-v2" },
+        measurements: scalarInventoryMeasurements("pieces", parseQuantity("3", "piece")),
+      },
+    ]);
     for (const [lotId, quantity] of [["A", "2"], ["B", "3"]] as const) {
       expect(await inventory.read.positions({
         /** Keep each complete lot partition within its owning item. */

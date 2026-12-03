@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import * as selectors from "../src/selectors.js";
-import { defineInventoryCatalog, defineScalarInventoryItem, InventoryCountStatus, InventoryTrackingRequirement, parseQuantity, stockAmount } from "../src/index.js";
+import { defineInventoryCatalog, defineScalarInventoryItem, InventoryCountStatus, InventoryTrackingRequirement, parseQuantity, scalarInventoryMeasurements, stockAmount } from "../src/index.js";
 import { inventorySerialIdentity, inventoryStockPositionIdentity } from "../src/kernel.js";
 import { createInMemoryInventoryDurableStorage, InMemoryInventoryDurableStorage, InventoryDurableOperationState, InventoryStorageWriteStage, repairInventoryDurableOperations, type PrepareInventorySegmentedCountStartInput, type CommitInventorySegmentedCountOperationInput, type CommitInventoryCountOperationResult, type InventorySegmentedCountStorageCapability } from "../src/storage-api.js";
 import { canonicalForwardingStorage, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
@@ -782,10 +782,23 @@ describe("indexed physical count lifecycle", () => {
     expect(result.count.status).toBe(InventoryCountStatus.Completed);
     expect(result.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("-2", "piece"));
     expect(result.receipt.worldRevision).toBe(4);
+    /** The original completion must publish the live count, complete stock row and head before any retry. */
+    const completedCount = await inventory.read.count("count");
+    expect(completedCount).toEqual(result.count);
+    const completedRows = await inventory.read.positions({ itemId: "item-a" });
+    expect(completedRows).toEqual([{
+      key: { ...loosePosition("store"), itemRevisionId: "item-a-v2" },
+      measurements: scalarInventoryMeasurements("pieces", parseQuantity("8", "piece")),
+    }]);
+    const completedHead = storage.readSegmentedStockHead();
+    expect(completedHead.worldRevision).toBe(4);
     const reopened = createTestInventory(storage);
     expect((await reopened.counts.replaceAbsolute(command)).replayed).toBe(true);
     expect((await reopened.read.count("count"))?.status).toBe(InventoryCountStatus.Completed);
     expect((await reopened.read.positions({ itemId: "item-a" }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("8", "piece"));
+    expect(await reopened.read.count("count")).toEqual(completedCount);
+    expect(await reopened.read.positions({ itemId: "item-a" })).toEqual(completedRows);
+    expect(storage.readSegmentedStockHead()).toEqual(completedHead);
     expect(world).not.toHaveBeenCalled();
   });
 
