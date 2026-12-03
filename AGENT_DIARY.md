@@ -4010,3 +4010,8 @@ Both strict TypeScript configurations passed. The complete 15-file run passed 94
 - Reservation competition reuses accepted placement ancestry and the existing clause builder within each stock capture, then reuses prepared groups before serialization. Before/result captures remain separate; exact residual matching, ordered alternatives, posting identity and feasibility limits are unchanged. A public 129-lot report on one 12-node path preserves complete parity and no whole-world reads while full subtree-group serializations fall from 129 to one and subtree-key serializations from 1,806 to 142. These are operation counts, not latency claims.
 - Empty whereabouts item maps skip retention bookkeeping while retaining their cohort histories. Event catalogue dependency collection no longer builds a position-sized intermediate array; evidence dependency order and historical traversal remain unchanged. Added local comments for cohort discovery and selected-item catalogue inputs.
 - Six complete affected suites passed 844 tests, including source documentation, historical metadata controls and reservation feasibility opposition. Original failures and fixture-calibration attempts remain separate from passing evidence. Full integrated qualification remains pending.
+
+## 2026-12-04 — Refresh the generated conformance summary
+
+- Full qualification exposed an outdated surface digest in the generated Markdown report after the assurance JSON had been refreshed.
+- Preserved the incomplete attempt and committed the generated report correction before restarting qualification on a clean frozen commit. Runtime source and tests are unchanged by this correction.
