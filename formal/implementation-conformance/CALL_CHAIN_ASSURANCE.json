@@ -1,7 +1,7 @@
 {
   "counts": {
-    "callables": 7981,
-    "edges": 24687,
+    "callables": 7986,
+    "edges": 24720,
     "publicEntries": 732,
     "publicEntriesWithTargets": 732,
     "publicEntriesWithWitnesses": 732,
@@ -1448,10 +1448,10 @@
                 "column": 98,
                 "file": "test/keyed-catalog-admission.test.ts",
                 "hasBody": true,
-                "id": "test/keyed-catalog-admission.test.ts:70396:<anonymous@1351>",
+                "id": "test/keyed-catalog-admission.test.ts:70663:<anonymous@1354>",
                 "kind": "ArrowFunction",
-                "line": 1351,
-                "name": "<anonymous@1351>",
+                "line": 1354,
+                "name": "<anonymous@1354>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -2240,10 +2240,10 @@
                 "column": 83,
                 "file": "test/keyed-catalog-admission.test.ts",
                 "hasBody": true,
-                "id": "test/keyed-catalog-admission.test.ts:81897:<anonymous@1549>",
+                "id": "test/keyed-catalog-admission.test.ts:83655:<anonymous@1573>",
                 "kind": "ArrowFunction",
-                "line": 1549,
-                "name": "<anonymous@1549>",
+                "line": 1573,
+                "name": "<anonymous@1573>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -3823,10 +3823,10 @@
                 "column": 98,
                 "file": "test/keyed-catalog-admission.test.ts",
                 "hasBody": true,
-                "id": "test/keyed-catalog-admission.test.ts:70396:<anonymous@1351>",
+                "id": "test/keyed-catalog-admission.test.ts:70663:<anonymous@1354>",
                 "kind": "ArrowFunction",
-                "line": 1351,
-                "name": "<anonymous@1351>",
+                "line": 1354,
+                "name": "<anonymous@1354>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -4615,10 +4615,10 @@
                 "column": 83,
                 "file": "test/keyed-catalog-admission.test.ts",
                 "hasBody": true,
-                "id": "test/keyed-catalog-admission.test.ts:81897:<anonymous@1549>",
+                "id": "test/keyed-catalog-admission.test.ts:83655:<anonymous@1573>",
                 "kind": "ArrowFunction",
-                "line": 1549,
-                "name": "<anonymous@1549>",
+                "line": 1573,
+                "name": "<anonymous@1573>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -5193,7 +5193,7 @@
                 "column": 46,
                 "file": "test/indexed-counts.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-counts.test.ts:1461:<anonymous@23>",
+                "id": "test/indexed-counts.test.ts:1546:<anonymous@23>",
                 "kind": "ArrowFunction",
                 "line": 23,
                 "name": "<anonymous@23>",
@@ -5203,10 +5203,10 @@
                 "column": 78,
                 "file": "test/indexed-counts.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-counts.test.ts:143511:<anonymous@2310>",
+                "id": "test/indexed-counts.test.ts:145872:<anonymous@2350>",
                 "kind": "ArrowFunction",
-                "line": 2310,
-                "name": "<anonymous@2310>",
+                "line": 2350,
+                "name": "<anonymous@2350>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -6014,10 +6014,10 @@
                 "column": 91,
                 "file": "test/event-query.test.ts",
                 "hasBody": true,
-                "id": "test/event-query.test.ts:9994:<anonymous@178>",
+                "id": "test/event-query.test.ts:9720:<anonymous@169>",
                 "kind": "ArrowFunction",
-                "line": 178,
-                "name": "<anonymous@178>",
+                "line": 169,
+                "name": "<anonymous@169>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -6115,10 +6115,10 @@
                 "column": 116,
                 "file": "test/event-query.test.ts",
                 "hasBody": true,
-                "id": "test/event-query.test.ts:22499:<anonymous@536>",
+                "id": "test/event-query.test.ts:22225:<anonymous@527>",
                 "kind": "ArrowFunction",
-                "line": 536,
-                "name": "<anonymous@536>",
+                "line": 527,
+                "name": "<anonymous@527>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -6552,7 +6552,7 @@
                 "column": 46,
                 "file": "test/indexed-counts.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-counts.test.ts:1461:<anonymous@23>",
+                "id": "test/indexed-counts.test.ts:1546:<anonymous@23>",
                 "kind": "ArrowFunction",
                 "line": 23,
                 "name": "<anonymous@23>",
@@ -6562,10 +6562,10 @@
                 "column": 78,
                 "file": "test/indexed-counts.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-counts.test.ts:143511:<anonymous@2310>",
+                "id": "test/indexed-counts.test.ts:145872:<anonymous@2350>",
                 "kind": "ArrowFunction",
-                "line": 2310,
-                "name": "<anonymous@2310>",
+                "line": 2350,
+                "name": "<anonymous@2350>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -7931,10 +7931,10 @@
                 "column": 99,
                 "file": "test/segmented-journal.test.ts",
                 "hasBody": true,
-                "id": "test/segmented-journal.test.ts:17648:<anonymous@377>",
+                "id": "test/segmented-journal.test.ts:20907:<anonymous@426>",
                 "kind": "ArrowFunction",
-                "line": 377,
-                "name": "<anonymous@377>",
+                "line": 426,
+                "name": "<anonymous@426>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -8002,10 +8002,10 @@
                 "column": 99,
                 "file": "test/segmented-journal.test.ts",
                 "hasBody": true,
-                "id": "test/segmented-journal.test.ts:17648:<anonymous@377>",
+                "id": "test/segmented-journal.test.ts:20907:<anonymous@426>",
                 "kind": "ArrowFunction",
-                "line": 377,
-                "name": "<anonymous@377>",
+                "line": 426,
+                "name": "<anonymous@426>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -8073,10 +8073,10 @@
                 "column": 99,
                 "file": "test/segmented-journal.test.ts",
                 "hasBody": true,
-                "id": "test/segmented-journal.test.ts:17648:<anonymous@377>",
+                "id": "test/segmented-journal.test.ts:20907:<anonymous@426>",
                 "kind": "ArrowFunction",
-                "line": 377,
-                "name": "<anonymous@377>",
+                "line": 426,
+                "name": "<anonymous@426>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -8215,10 +8215,10 @@
                 "column": 99,
                 "file": "test/segmented-journal.test.ts",
                 "hasBody": true,
-                "id": "test/segmented-journal.test.ts:17648:<anonymous@377>",
+                "id": "test/segmented-journal.test.ts:20907:<anonymous@426>",
                 "kind": "ArrowFunction",
-                "line": 377,
-                "name": "<anonymous@377>",
+                "line": 426,
+                "name": "<anonymous@426>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -8357,10 +8357,10 @@
                 "column": 99,
                 "file": "test/segmented-journal.test.ts",
                 "hasBody": true,
-                "id": "test/segmented-journal.test.ts:17648:<anonymous@377>",
+                "id": "test/segmented-journal.test.ts:20907:<anonymous@426>",
                 "kind": "ArrowFunction",
-                "line": 377,
-                "name": "<anonymous@377>",
+                "line": 426,
+                "name": "<anonymous@426>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -8499,10 +8499,10 @@
                 "column": 79,
                 "file": "test/segmented-journal.test.ts",
                 "hasBody": true,
-                "id": "test/segmented-journal.test.ts:27494:<anonymous@654>",
+                "id": "test/segmented-journal.test.ts:30753:<anonymous@703>",
                 "kind": "ArrowFunction",
-                "line": 654,
-                "name": "<anonymous@654>",
+                "line": 703,
+                "name": "<anonymous@703>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -8570,10 +8570,10 @@
                 "column": 99,
                 "file": "test/segmented-journal.test.ts",
                 "hasBody": true,
-                "id": "test/segmented-journal.test.ts:17648:<anonymous@377>",
+                "id": "test/segmented-journal.test.ts:20907:<anonymous@426>",
                 "kind": "ArrowFunction",
-                "line": 377,
-                "name": "<anonymous@377>",
+                "line": 426,
+                "name": "<anonymous@426>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -17998,10 +17998,10 @@
                 "column": 84,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:15412:<anonymous@370>",
+                "id": "test/transformations.test.ts:21076:<anonymous@479>",
                 "kind": "ArrowFunction",
-                "line": 370,
-                "name": "<anonymous@370>",
+                "line": 479,
+                "name": "<anonymous@479>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -18059,10 +18059,10 @@
                 "column": 84,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:15412:<anonymous@370>",
+                "id": "test/transformations.test.ts:21076:<anonymous@479>",
                 "kind": "ArrowFunction",
-                "line": 370,
-                "name": "<anonymous@370>",
+                "line": 479,
+                "name": "<anonymous@479>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -18585,10 +18585,10 @@
                 "column": 116,
                 "file": "test/event-query.test.ts",
                 "hasBody": true,
-                "id": "test/event-query.test.ts:22499:<anonymous@536>",
+                "id": "test/event-query.test.ts:22225:<anonymous@527>",
                 "kind": "ArrowFunction",
-                "line": 536,
-                "name": "<anonymous@536>",
+                "line": 527,
+                "name": "<anonymous@527>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -18656,10 +18656,10 @@
                 "column": 116,
                 "file": "test/event-query.test.ts",
                 "hasBody": true,
-                "id": "test/event-query.test.ts:22499:<anonymous@536>",
+                "id": "test/event-query.test.ts:22225:<anonymous@527>",
                 "kind": "ArrowFunction",
-                "line": 536,
-                "name": "<anonymous@536>",
+                "line": 527,
+                "name": "<anonymous@527>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -18727,10 +18727,10 @@
                 "column": 91,
                 "file": "test/event-query.test.ts",
                 "hasBody": true,
-                "id": "test/event-query.test.ts:3431:<anonymous@76>",
+                "id": "test/event-query.test.ts:3157:<anonymous@67>",
                 "kind": "ArrowFunction",
-                "line": 76,
-                "name": "<anonymous@76>",
+                "line": 67,
+                "name": "<anonymous@67>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -18950,10 +18950,10 @@
                 "column": 91,
                 "file": "test/event-query.test.ts",
                 "hasBody": true,
-                "id": "test/event-query.test.ts:3431:<anonymous@76>",
+                "id": "test/event-query.test.ts:3157:<anonymous@67>",
                 "kind": "ArrowFunction",
-                "line": 76,
-                "name": "<anonymous@76>",
+                "line": 67,
+                "name": "<anonymous@67>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -19750,7 +19750,7 @@
                 "column": 1,
                 "file": "src/catalog-lifecycle.ts",
                 "hasBody": true,
-                "id": "src/catalog-lifecycle.ts:5535:ensureInventoryScalarCatalogRevision",
+                "id": "src/catalog-lifecycle.ts:5577:ensureInventoryScalarCatalogRevision",
                 "kind": "FunctionDeclaration",
                 "line": 115,
                 "name": "ensureInventoryScalarCatalogRevision",
@@ -19760,9 +19760,9 @@
                 "column": 1,
                 "file": "src/catalog-lifecycle.ts",
                 "hasBody": true,
-                "id": "src/catalog-lifecycle.ts:14555:publishScalarCatalog",
+                "id": "src/catalog-lifecycle.ts:14659:publishScalarCatalog",
                 "kind": "FunctionDeclaration",
-                "line": 336,
+                "line": 337,
                 "name": "publishScalarCatalog",
                 "reason": "resolved-call"
               },
@@ -20013,10 +20013,10 @@
                 "column": 116,
                 "file": "test/event-query.test.ts",
                 "hasBody": true,
-                "id": "test/event-query.test.ts:22499:<anonymous@536>",
+                "id": "test/event-query.test.ts:22225:<anonymous@527>",
                 "kind": "ArrowFunction",
-                "line": 536,
-                "name": "<anonymous@536>",
+                "line": 527,
+                "name": "<anonymous@527>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -20915,7 +20915,7 @@
                 "column": 1,
                 "file": "src/catalog-lifecycle.ts",
                 "hasBody": true,
-                "id": "src/catalog-lifecycle.ts:5535:ensureInventoryScalarCatalogRevision",
+                "id": "src/catalog-lifecycle.ts:5577:ensureInventoryScalarCatalogRevision",
                 "kind": "FunctionDeclaration",
                 "line": 115,
                 "name": "ensureInventoryScalarCatalogRevision",
@@ -20925,9 +20925,9 @@
                 "column": 1,
                 "file": "src/catalog-lifecycle.ts",
                 "hasBody": true,
-                "id": "src/catalog-lifecycle.ts:14555:publishScalarCatalog",
+                "id": "src/catalog-lifecycle.ts:14659:publishScalarCatalog",
                 "kind": "FunctionDeclaration",
-                "line": 336,
+                "line": 337,
                 "name": "publishScalarCatalog",
                 "reason": "resolved-call"
               },
@@ -21999,10 +21999,10 @@
                 "column": 91,
                 "file": "test/event-query.test.ts",
                 "hasBody": true,
-                "id": "test/event-query.test.ts:3431:<anonymous@76>",
+                "id": "test/event-query.test.ts:3157:<anonymous@67>",
                 "kind": "ArrowFunction",
-                "line": 76,
-                "name": "<anonymous@76>",
+                "line": 67,
+                "name": "<anonymous@67>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -22333,10 +22333,10 @@
                 "column": 116,
                 "file": "test/event-query.test.ts",
                 "hasBody": true,
-                "id": "test/event-query.test.ts:22499:<anonymous@536>",
+                "id": "test/event-query.test.ts:22225:<anonymous@527>",
                 "kind": "ArrowFunction",
-                "line": 536,
-                "name": "<anonymous@536>",
+                "line": 527,
+                "name": "<anonymous@527>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -23843,10 +23843,10 @@
                 "column": 213,
                 "file": "test/indexed-clinical-parity.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-clinical-parity.test.ts:44305:<anonymous@762>",
+                "id": "test/indexed-clinical-parity.test.ts:44890:<anonymous@771>",
                 "kind": "ArrowFunction",
-                "line": 762,
-                "name": "<anonymous@762>",
+                "line": 771,
+                "name": "<anonymous@771>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -24066,10 +24066,10 @@
                 "column": 84,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:15412:<anonymous@370>",
+                "id": "test/transformations.test.ts:21076:<anonymous@479>",
                 "kind": "ArrowFunction",
-                "line": 370,
-                "name": "<anonymous@370>",
+                "line": 479,
+                "name": "<anonymous@479>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -24228,10 +24228,10 @@
                 "column": 91,
                 "file": "test/event-query.test.ts",
                 "hasBody": true,
-                "id": "test/event-query.test.ts:3431:<anonymous@76>",
+                "id": "test/event-query.test.ts:3157:<anonymous@67>",
                 "kind": "ArrowFunction",
-                "line": 76,
-                "name": "<anonymous@76>",
+                "line": 67,
+                "name": "<anonymous@67>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -25688,10 +25688,10 @@
                 "column": 91,
                 "file": "test/event-query.test.ts",
                 "hasBody": true,
-                "id": "test/event-query.test.ts:9994:<anonymous@178>",
+                "id": "test/event-query.test.ts:9720:<anonymous@169>",
                 "kind": "ArrowFunction",
-                "line": 178,
-                "name": "<anonymous@178>",
+                "line": 169,
+                "name": "<anonymous@169>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -30584,7 +30584,7 @@
           "column": 1,
           "file": "src/catalog-lifecycle.ts",
           "hasBody": true,
-          "id": "src/catalog-lifecycle.ts:5535:ensureInventoryScalarCatalogRevision",
+          "id": "src/catalog-lifecycle.ts:5577:ensureInventoryScalarCatalogRevision",
           "kind": "FunctionDeclaration",
           "line": 115,
           "name": "ensureInventoryScalarCatalogRevision"
@@ -30597,7 +30597,7 @@
             "column": 1,
             "file": "src/catalog-lifecycle.ts",
             "hasBody": true,
-            "id": "src/catalog-lifecycle.ts:5535:ensureInventoryScalarCatalogRevision",
+            "id": "src/catalog-lifecycle.ts:5577:ensureInventoryScalarCatalogRevision",
             "kind": "FunctionDeclaration",
             "line": 115,
             "name": "ensureInventoryScalarCatalogRevision"
@@ -30627,7 +30627,7 @@
                 "column": 1,
                 "file": "src/catalog-lifecycle.ts",
                 "hasBody": true,
-                "id": "src/catalog-lifecycle.ts:5535:ensureInventoryScalarCatalogRevision",
+                "id": "src/catalog-lifecycle.ts:5577:ensureInventoryScalarCatalogRevision",
                 "kind": "FunctionDeclaration",
                 "line": 115,
                 "name": "ensureInventoryScalarCatalogRevision",
@@ -31570,10 +31570,10 @@
                 "column": 84,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:15412:<anonymous@370>",
+                "id": "test/transformations.test.ts:21076:<anonymous@479>",
                 "kind": "ArrowFunction",
-                "line": 370,
-                "name": "<anonymous@370>",
+                "line": 479,
+                "name": "<anonymous@479>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -31631,10 +31631,10 @@
                 "column": 84,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:15412:<anonymous@370>",
+                "id": "test/transformations.test.ts:21076:<anonymous@479>",
                 "kind": "ArrowFunction",
-                "line": 370,
-                "name": "<anonymous@370>",
+                "line": 479,
+                "name": "<anonymous@479>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -32157,7 +32157,7 @@
                 "column": 1,
                 "file": "src/catalog-lifecycle.ts",
                 "hasBody": true,
-                "id": "src/catalog-lifecycle.ts:5535:ensureInventoryScalarCatalogRevision",
+                "id": "src/catalog-lifecycle.ts:5577:ensureInventoryScalarCatalogRevision",
                 "kind": "FunctionDeclaration",
                 "line": 115,
                 "name": "ensureInventoryScalarCatalogRevision",
@@ -32167,9 +32167,9 @@
                 "column": 1,
                 "file": "src/catalog-lifecycle.ts",
                 "hasBody": true,
-                "id": "src/catalog-lifecycle.ts:14555:publishScalarCatalog",
+                "id": "src/catalog-lifecycle.ts:14659:publishScalarCatalog",
                 "kind": "FunctionDeclaration",
-                "line": 336,
+                "line": 337,
                 "name": "publishScalarCatalog",
                 "reason": "resolved-call"
               },
@@ -32329,10 +32329,10 @@
                 "column": 116,
                 "file": "test/event-query.test.ts",
                 "hasBody": true,
-                "id": "test/event-query.test.ts:22499:<anonymous@536>",
+                "id": "test/event-query.test.ts:22225:<anonymous@527>",
                 "kind": "ArrowFunction",
-                "line": 536,
-                "name": "<anonymous@536>",
+                "line": 527,
+                "name": "<anonymous@527>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -33008,7 +33008,7 @@
                 "column": 1,
                 "file": "src/catalog-lifecycle.ts",
                 "hasBody": true,
-                "id": "src/catalog-lifecycle.ts:5535:ensureInventoryScalarCatalogRevision",
+                "id": "src/catalog-lifecycle.ts:5577:ensureInventoryScalarCatalogRevision",
                 "kind": "FunctionDeclaration",
                 "line": 115,
                 "name": "ensureInventoryScalarCatalogRevision",
@@ -33018,9 +33018,9 @@
                 "column": 1,
                 "file": "src/catalog-lifecycle.ts",
                 "hasBody": true,
-                "id": "src/catalog-lifecycle.ts:14555:publishScalarCatalog",
+                "id": "src/catalog-lifecycle.ts:14659:publishScalarCatalog",
                 "kind": "FunctionDeclaration",
-                "line": 336,
+                "line": 337,
                 "name": "publishScalarCatalog",
                 "reason": "resolved-call"
               },
@@ -34022,10 +34022,10 @@
                 "column": 213,
                 "file": "test/indexed-clinical-parity.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-clinical-parity.test.ts:44305:<anonymous@762>",
+                "id": "test/indexed-clinical-parity.test.ts:44890:<anonymous@771>",
                 "kind": "ArrowFunction",
-                "line": 762,
-                "name": "<anonymous@762>",
+                "line": 771,
+                "name": "<anonymous@771>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -34245,10 +34245,10 @@
                 "column": 84,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:15412:<anonymous@370>",
+                "id": "test/transformations.test.ts:21076:<anonymous@479>",
                 "kind": "ArrowFunction",
-                "line": 370,
-                "name": "<anonymous@370>",
+                "line": 479,
+                "name": "<anonymous@479>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -37202,9 +37202,9 @@
           "column": 1,
           "file": "src/keyed-catalog-admission.ts",
           "hasBody": true,
-          "id": "src/keyed-catalog-admission.ts:4052:advanceInventoryCatalogRoot",
+          "id": "src/keyed-catalog-admission.ts:4087:advanceInventoryCatalogRoot",
           "kind": "FunctionDeclaration",
-          "line": 92,
+          "line": 93,
           "name": "advanceInventoryCatalogRoot"
         }
       ],
@@ -37215,9 +37215,9 @@
             "column": 1,
             "file": "src/keyed-catalog-admission.ts",
             "hasBody": true,
-            "id": "src/keyed-catalog-admission.ts:4052:advanceInventoryCatalogRoot",
+            "id": "src/keyed-catalog-admission.ts:4087:advanceInventoryCatalogRoot",
             "kind": "FunctionDeclaration",
-            "line": 92,
+            "line": 93,
             "name": "advanceInventoryCatalogRoot"
           },
           "witness": {
@@ -37255,9 +37255,9 @@
                 "column": 1,
                 "file": "src/keyed-catalog-admission.ts",
                 "hasBody": true,
-                "id": "src/keyed-catalog-admission.ts:4052:advanceInventoryCatalogRoot",
+                "id": "src/keyed-catalog-admission.ts:4087:advanceInventoryCatalogRoot",
                 "kind": "FunctionDeclaration",
-                "line": 92,
+                "line": 93,
                 "name": "advanceInventoryCatalogRoot",
                 "reason": "resolved-call"
               }
@@ -38387,9 +38387,9 @@
           "column": 1,
           "file": "src/keyed-catalog-admission.ts",
           "hasBody": true,
-          "id": "src/keyed-catalog-admission.ts:2053:inventoryCatalogKeyIdentity",
+          "id": "src/keyed-catalog-admission.ts:2088:inventoryCatalogKeyIdentity",
           "kind": "FunctionDeclaration",
-          "line": 48,
+          "line": 49,
           "name": "inventoryCatalogKeyIdentity"
         }
       ],
@@ -38400,9 +38400,9 @@
             "column": 1,
             "file": "src/keyed-catalog-admission.ts",
             "hasBody": true,
-            "id": "src/keyed-catalog-admission.ts:2053:inventoryCatalogKeyIdentity",
+            "id": "src/keyed-catalog-admission.ts:2088:inventoryCatalogKeyIdentity",
             "kind": "FunctionDeclaration",
-            "line": 48,
+            "line": 49,
             "name": "inventoryCatalogKeyIdentity"
           },
           "witness": {
@@ -38430,9 +38430,9 @@
                 "column": 1,
                 "file": "src/keyed-catalog-admission.ts",
                 "hasBody": true,
-                "id": "src/keyed-catalog-admission.ts:2053:inventoryCatalogKeyIdentity",
+                "id": "src/keyed-catalog-admission.ts:2088:inventoryCatalogKeyIdentity",
                 "kind": "FunctionDeclaration",
-                "line": 48,
+                "line": 49,
                 "name": "inventoryCatalogKeyIdentity",
                 "reason": "external-callback-dispatch"
               }
@@ -38681,9 +38681,9 @@
           "column": 1,
           "file": "src/keyed-catalog-admission.ts",
           "hasBody": true,
-          "id": "src/keyed-catalog-admission.ts:2279:inventoryCatalogRecordDigest",
+          "id": "src/keyed-catalog-admission.ts:2314:inventoryCatalogRecordDigest",
           "kind": "FunctionDeclaration",
-          "line": 53,
+          "line": 54,
           "name": "inventoryCatalogRecordDigest"
         }
       ],
@@ -38694,9 +38694,9 @@
             "column": 1,
             "file": "src/keyed-catalog-admission.ts",
             "hasBody": true,
-            "id": "src/keyed-catalog-admission.ts:2279:inventoryCatalogRecordDigest",
+            "id": "src/keyed-catalog-admission.ts:2314:inventoryCatalogRecordDigest",
             "kind": "FunctionDeclaration",
-            "line": 53,
+            "line": 54,
             "name": "inventoryCatalogRecordDigest"
           },
           "witness": {
@@ -38734,9 +38734,9 @@
                 "column": 1,
                 "file": "src/keyed-catalog-admission.ts",
                 "hasBody": true,
-                "id": "src/keyed-catalog-admission.ts:2279:inventoryCatalogRecordDigest",
+                "id": "src/keyed-catalog-admission.ts:2314:inventoryCatalogRecordDigest",
                 "kind": "FunctionDeclaration",
-                "line": 53,
+                "line": 54,
                 "name": "inventoryCatalogRecordDigest",
                 "reason": "resolved-call"
               }
@@ -40285,10 +40285,10 @@
                 "column": 116,
                 "file": "test/event-query.test.ts",
                 "hasBody": true,
-                "id": "test/event-query.test.ts:22499:<anonymous@536>",
+                "id": "test/event-query.test.ts:22225:<anonymous@527>",
                 "kind": "ArrowFunction",
-                "line": 536,
-                "name": "<anonymous@536>",
+                "line": 527,
+                "name": "<anonymous@527>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -40366,7 +40366,7 @@
                 "column": 1,
                 "file": "src/catalog-lifecycle.ts",
                 "hasBody": true,
-                "id": "src/catalog-lifecycle.ts:5535:ensureInventoryScalarCatalogRevision",
+                "id": "src/catalog-lifecycle.ts:5577:ensureInventoryScalarCatalogRevision",
                 "kind": "FunctionDeclaration",
                 "line": 115,
                 "name": "ensureInventoryScalarCatalogRevision",
@@ -41679,9 +41679,9 @@
           "column": 1,
           "file": "src/keyed-catalog-admission.ts",
           "hasBody": true,
-          "id": "src/keyed-catalog-admission.ts:24106:prepareInventoryCatalogDelta",
+          "id": "src/keyed-catalog-admission.ts:24983:prepareInventoryCatalogDelta",
           "kind": "FunctionDeclaration",
-          "line": 474,
+          "line": 485,
           "name": "prepareInventoryCatalogDelta"
         }
       ],
@@ -41692,9 +41692,9 @@
             "column": 1,
             "file": "src/keyed-catalog-admission.ts",
             "hasBody": true,
-            "id": "src/keyed-catalog-admission.ts:24106:prepareInventoryCatalogDelta",
+            "id": "src/keyed-catalog-admission.ts:24983:prepareInventoryCatalogDelta",
             "kind": "FunctionDeclaration",
-            "line": 474,
+            "line": 485,
             "name": "prepareInventoryCatalogDelta"
           },
           "witness": {
@@ -41722,9 +41722,9 @@
                 "column": 1,
                 "file": "src/keyed-catalog-admission.ts",
                 "hasBody": true,
-                "id": "src/keyed-catalog-admission.ts:24106:prepareInventoryCatalogDelta",
+                "id": "src/keyed-catalog-admission.ts:24983:prepareInventoryCatalogDelta",
                 "kind": "FunctionDeclaration",
-                "line": 474,
+                "line": 485,
                 "name": "prepareInventoryCatalogDelta",
                 "reason": "resolved-call"
               }
@@ -43172,10 +43172,10 @@
                 "column": 95,
                 "file": "test/keyed-catalog-admission.test.ts",
                 "hasBody": true,
-                "id": "test/keyed-catalog-admission.test.ts:78659:<anonymous@1492>",
+                "id": "test/keyed-catalog-admission.test.ts:78926:<anonymous@1495>",
                 "kind": "ArrowFunction",
-                "line": 1492,
-                "name": "<anonymous@1492>",
+                "line": 1495,
+                "name": "<anonymous@1495>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -43466,7 +43466,7 @@
                 "column": 46,
                 "file": "test/indexed-counts.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-counts.test.ts:1461:<anonymous@23>",
+                "id": "test/indexed-counts.test.ts:1546:<anonymous@23>",
                 "kind": "ArrowFunction",
                 "line": 23,
                 "name": "<anonymous@23>",
@@ -43476,7 +43476,7 @@
                 "column": 83,
                 "file": "test/indexed-counts.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-counts.test.ts:25140:<anonymous@384>",
+                "id": "test/indexed-counts.test.ts:25225:<anonymous@384>",
                 "kind": "ArrowFunction",
                 "line": 384,
                 "name": "<anonymous@384>",
@@ -45320,7 +45320,7 @@
                 "column": 46,
                 "file": "test/indexed-counts.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-counts.test.ts:1461:<anonymous@23>",
+                "id": "test/indexed-counts.test.ts:1546:<anonymous@23>",
                 "kind": "ArrowFunction",
                 "line": 23,
                 "name": "<anonymous@23>",
@@ -45330,7 +45330,7 @@
                 "column": 112,
                 "file": "test/indexed-counts.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-counts.test.ts:2811:<anonymous@41>",
+                "id": "test/indexed-counts.test.ts:2896:<anonymous@41>",
                 "kind": "ArrowFunction",
                 "line": 41,
                 "name": "<anonymous@41>",
@@ -45492,10 +45492,10 @@
                 "column": 91,
                 "file": "test/event-query.test.ts",
                 "hasBody": true,
-                "id": "test/event-query.test.ts:9994:<anonymous@178>",
+                "id": "test/event-query.test.ts:9720:<anonymous@169>",
                 "kind": "ArrowFunction",
-                "line": 178,
-                "name": "<anonymous@178>",
+                "line": 169,
+                "name": "<anonymous@169>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -47944,10 +47944,10 @@
                 "column": 91,
                 "file": "test/event-query.test.ts",
                 "hasBody": true,
-                "id": "test/event-query.test.ts:9994:<anonymous@178>",
+                "id": "test/event-query.test.ts:9720:<anonymous@169>",
                 "kind": "ArrowFunction",
-                "line": 178,
-                "name": "<anonymous@178>",
+                "line": 169,
+                "name": "<anonymous@169>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -52401,7 +52401,7 @@
                 "column": 46,
                 "file": "test/indexed-counts.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-counts.test.ts:1461:<anonymous@23>",
+                "id": "test/indexed-counts.test.ts:1546:<anonymous@23>",
                 "kind": "ArrowFunction",
                 "line": 23,
                 "name": "<anonymous@23>",
@@ -52411,7 +52411,7 @@
                 "column": 112,
                 "file": "test/indexed-counts.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-counts.test.ts:2811:<anonymous@41>",
+                "id": "test/indexed-counts.test.ts:2896:<anonymous@41>",
                 "kind": "ArrowFunction",
                 "line": 41,
                 "name": "<anonymous@41>",
@@ -52796,20 +52796,20 @@
                 "column": 58,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:2567:<anonymous@82>",
+                "id": "test/transformations.test.ts:2722:<anonymous@88>",
                 "kind": "ArrowFunction",
-                "line": 82,
-                "name": "<anonymous@82>",
+                "line": 88,
+                "name": "<anonymous@88>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 88,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:2662:<anonymous@83>",
+                "id": "test/transformations.test.ts:2817:<anonymous@89>",
                 "kind": "ArrowFunction",
-                "line": 83,
-                "name": "<anonymous@83>",
+                "line": 89,
+                "name": "<anonymous@89>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -52877,20 +52877,20 @@
                 "column": 58,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:2567:<anonymous@82>",
+                "id": "test/transformations.test.ts:2722:<anonymous@88>",
                 "kind": "ArrowFunction",
-                "line": 82,
-                "name": "<anonymous@82>",
+                "line": 88,
+                "name": "<anonymous@88>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 88,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:2662:<anonymous@83>",
+                "id": "test/transformations.test.ts:2817:<anonymous@89>",
                 "kind": "ArrowFunction",
-                "line": 83,
-                "name": "<anonymous@83>",
+                "line": 89,
+                "name": "<anonymous@89>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -52958,20 +52958,20 @@
                 "column": 58,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:2567:<anonymous@82>",
+                "id": "test/transformations.test.ts:2722:<anonymous@88>",
                 "kind": "ArrowFunction",
-                "line": 82,
-                "name": "<anonymous@82>",
+                "line": 88,
+                "name": "<anonymous@88>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 88,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:2662:<anonymous@83>",
+                "id": "test/transformations.test.ts:2817:<anonymous@89>",
                 "kind": "ArrowFunction",
-                "line": 83,
-                "name": "<anonymous@83>",
+                "line": 89,
+                "name": "<anonymous@89>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -53039,20 +53039,20 @@
                 "column": 58,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:2567:<anonymous@82>",
+                "id": "test/transformations.test.ts:2722:<anonymous@88>",
                 "kind": "ArrowFunction",
-                "line": 82,
-                "name": "<anonymous@82>",
+                "line": 88,
+                "name": "<anonymous@88>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 88,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:2662:<anonymous@83>",
+                "id": "test/transformations.test.ts:2817:<anonymous@89>",
                 "kind": "ArrowFunction",
-                "line": 83,
-                "name": "<anonymous@83>",
+                "line": 89,
+                "name": "<anonymous@89>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -53120,20 +53120,20 @@
                 "column": 58,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:2567:<anonymous@82>",
+                "id": "test/transformations.test.ts:2722:<anonymous@88>",
                 "kind": "ArrowFunction",
-                "line": 82,
-                "name": "<anonymous@82>",
+                "line": 88,
+                "name": "<anonymous@88>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 88,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:2662:<anonymous@83>",
+                "id": "test/transformations.test.ts:2817:<anonymous@89>",
                 "kind": "ArrowFunction",
-                "line": 83,
-                "name": "<anonymous@83>",
+                "line": 89,
+                "name": "<anonymous@89>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -53282,20 +53282,20 @@
                 "column": 58,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:2567:<anonymous@82>",
+                "id": "test/transformations.test.ts:2722:<anonymous@88>",
                 "kind": "ArrowFunction",
-                "line": 82,
-                "name": "<anonymous@82>",
+                "line": 88,
+                "name": "<anonymous@88>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 88,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:2662:<anonymous@83>",
+                "id": "test/transformations.test.ts:2817:<anonymous@89>",
                 "kind": "ArrowFunction",
-                "line": 83,
-                "name": "<anonymous@83>",
+                "line": 89,
+                "name": "<anonymous@89>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -54653,5 +54653,5 @@
     }
   },
   "schemaVersion": 1,
-  "surfaceSha256": "62da54b7ca34e9c9162eec38dc423c5c7ba3e9b73e5a74f924c96d7cf2541b63"
+  "surfaceSha256": "20055baa179bca464494c4457757097a641c99cc86a35d7d70d5f7b1ca93ab1f"
 }
