@@ -2506,3 +2506,106 @@ it.each([12, 24])("reuses mixed rejected filters across %i distinct lot clauses"
   expect(candidateVisits).toBeLessThanOrEqual(size * 2);
   expect(graphRejectionProbes).toBeLessThanOrEqual(size * 2);
 }, 30_000);
+
+/** Distinct rejecting lots must keep singleton-proof lookup independent of earlier unrelated proofs. */
+it.each([12, 24])("indexes singleton rejection proofs across %i distinct backed lot queries", async (size) => {
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({ catalog: createTabletCatalog(), storage, clock: { nowEpochMs: () => time1 } });
+  const lotIds = Array.from({ length: size }, (_, index) => `singleton-lot-${String(index).padStart(2, "0")}`);
+  const pClaimId = "singleton-P-claim";
+  await inventory.stock.receiveMany({
+    operationId: "singleton-proof-stock", occurredAtEpochMs: time0,
+    lines: [
+      { to: loosePosition("singleton-P", { lotId: "Z" }), amount: stockAmount("1", "piece") },
+      ...lotIds.flatMap((lotId) => [
+        { to: loosePosition("singleton-P", { lotId }), amount: stockAmount("1", "piece") },
+        { to: loosePosition("singleton-Q", { lotId }), amount: stockAmount("2", "piece") },
+      ]),
+    ],
+  });
+  await inventory.reservations.reserve({
+    operationId: "reserve-singleton-P", reservationId: pClaimId, itemRevisionId: "item-a-v2",
+    selector: { itemId: "item-a", placementNodeIds: ["singleton-P"], lotIds: ["Z"] },
+    requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+  });
+  await inventory.reservations.reserve({
+    operationId: "reserve-singleton-Q-wide", reservationId: "singleton-Q-wide", itemRevisionId: "item-a-v2",
+    selector: { itemId: "item-a", placementNodeIds: ["singleton-Q"] },
+    requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+  });
+  for (const lotId of lotIds) await inventory.reservations.reserve({
+    operationId: "reserve-" + lotId, reservationId: "claim-" + lotId, itemRevisionId: "item-a-v2",
+    selector: { itemId: "item-a", placementNodeIds: ["singleton-Q"], lotIds: [lotId] },
+    requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+  });
+  const selected = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["singleton-P"], lotIds });
+  const positive = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["singleton-P"], lotIds: ["Z"] });
+  expect(selected).toHaveLength(size);
+  expect(positive).toHaveLength(1);
+  const positions = selected.map(({ key }) => ({ position: key, ancestry: [] }));
+  const positivePositions = positive.map(({ key }) => ({ position: key, ancestry: [] }));
+  /** Each prepared lot group contains the real Q-wide wildcard posting and one distinct lot posting. */
+  const encodedLotWildcard = JSON.stringify(JSON.stringify(["broad", "item-a-v2", "lot", "any"])).slice(1, -1);
+  /** Count both linear and indexed membership probes against actual prepared lot-group identities. */
+  function observeLookup<Result>(read: () => Result): { result: Result; proofLookups: number; candidateVisits: number } {
+    const numericGroups = new Set<number>();
+    const objectGroups = new WeakSet<object>();
+    let proofLookups = 0;
+    let candidateVisits = 0;
+    const nativeHas = Set.prototype.has;
+    const nativeIncludes = Array.prototype.includes;
+    const nativeSet = Map.prototype.set;
+    /** Unknown is confined to observing heterogeneous native collection arguments. */
+    function isLotGroup(value: unknown): boolean {
+      return typeof value === "number" ? nativeHas.call(numericGroups, value)
+        : typeof value === "object" && value !== null && objectGroups.has(value);
+    }
+    /** Observe original group construction without changing the immutable prepared values. */
+    const retain = vi.spyOn(Map.prototype, "set").mockImplementation(function <Key, Value>(this: Map<Key, Value>, key: Key, value: Value) {
+      if (typeof key === "string" && key.includes(encodedLotWildcard)) {
+        if (typeof value === "number") numericGroups.add(value);
+        else if (typeof value === "object" && value !== null && "membership" in value && "postingCount" in value) objectGroups.add(value);
+      }
+      return nativeSet.call(this, key, value);
+    });
+    /** Include array scans so reducing candidate visits cannot hide growing cached-proof lookup work. */
+    const includes = vi.spyOn(Array.prototype, "includes").mockImplementation(function <Value>(this: Value[], value: Value, fromIndex?: number): boolean {
+      if (isLotGroup(value)) proofLookups += 1;
+      return nativeIncludes.call(this, value, fromIndex);
+    });
+    /** Count indexed proof probes on the same footing while observing the one real P candidate separately. */
+    const has = vi.spyOn(Set.prototype, "has").mockImplementation(function <Value>(this: Set<Value>, value: Value): boolean {
+      if (isLotGroup(value)) proofLookups += 1;
+      if (value === pClaimId) candidateVisits += 1;
+      return nativeHas.call(this, value);
+    });
+    try { return { result: read(), proofLookups, candidateVisits }; }
+    finally { has.mockRestore(); includes.mockRestore(); retain.mockRestore(); }
+  }
+  const indexed = observeLookup(() => storage.querySegmentedReservations({ positions, atEpochMs: time1 }));
+  expect(indexed.result.operations).toEqual([]);
+  expect(indexed.candidateVisits).toBe(size);
+  /** An appended positive clause must still reach the retained P/Z claim after every rejected lot. */
+  expect(storage.querySegmentedReservations({ positions: [...positions, ...positivePositions], atEpochMs: time1 })
+    .operations.map(({ operationId }) => operationId)).toEqual(["reserve-singleton-P"]);
+  const world = await storage.readWorld();
+  const head = storage.readSegmentedStockHead();
+  const graph = observeLookup(() => inventoryReservationCompetitionBookForPositions({
+    catalog: createTabletCatalog(), projection: world.projection, book: world.reservations,
+    positions: selected.map(({ key }) => key), atEpochMs: time1,
+  }));
+  expect(inventoryReservationsAt(graph.result, time1)).toEqual([]);
+  const connected = inventoryReservationCompetitionBookForPositions({
+    catalog: createTabletCatalog(), projection: world.projection, book: world.reservations,
+    positions: [...selected, ...positive].map(({ key }) => key), atEpochMs: time1,
+  });
+  expect(inventoryReservationsAt(connected, time1).map(({ reservationId }) => reservationId)).toEqual([pClaimId]);
+  expect(storage.readSegmentedStockHead()).toEqual(head);
+  console.info("singleton rejection lookup work", {
+    size, intervalCandidateVisits: indexed.candidateVisits, intervalProofLookups: indexed.proofLookups, graphProofLookups: graph.proofLookups,
+  });
+  expect(indexed.proofLookups).toBeGreaterThan(0);
+  expect(graph.proofLookups).toBeGreaterThan(0);
+  expect.soft(indexed.proofLookups).toBeLessThanOrEqual(size * 2);
+  expect.soft(graph.proofLookups).toBeLessThanOrEqual(size * 3);
+}, 30_000);

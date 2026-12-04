@@ -601,8 +601,10 @@ function reservationCompetitionComponents(
   const preparedGroups = new Map<string, PreparedCompetitionKeyGroup>();
   /** Reused source groups skip serialization without retaining ephemeral row-specific groups. */
   const preparedGroupSources = new WeakMap<InventoryReservationIndexKeyGroup, PreparedCompetitionKeyGroup>();
-  /** Each complete posting proof retains only the groups that collectively excluded its scope fragments. */
-  const excludedPostingGroups = new Map<string, ReadonlySet<PreparedCompetitionKeyGroup>[]>();
+  /** Singleton exclusions retain indexed lookup across distinct physical row groups. */
+  const excludedPostingGroups = new Map<string, Set<PreparedCompetitionKeyGroup>>();
+  /** Mixed rejections retain their separate complete-posting conjunctions. */
+  const excludedPostingConjunctions = new Map<string, ReadonlySet<PreparedCompetitionKeyGroup>[]>();
   /** Prepare one immutable group without changing its ordered posting alternatives. */
   function prepareGroup(source: InventoryReservationIndexKeyGroup): PreparedCompetitionKeyGroup {
     const prepared = preparedGroupSources.get(source);
@@ -698,7 +700,13 @@ function reservationCompetitionComponents(
       for (const key of smallest.keys) {
         const excludedGroups = excludedPostingGroups.get(key);
         let excluded = false;
-        if (excludedGroups !== undefined) for (const proof of excludedGroups) {
+        if (excludedGroups !== undefined) for (const group of groups) {
+          if (excludedGroups.has(group)) { excluded = true; break; }
+        }
+        if (excluded) continue;
+        /** Every group of a retained conjunction must remain in this physical clause. */
+        const excludedConjunctions = excludedPostingConjunctions.get(key);
+        if (excludedConjunctions !== undefined) for (const proof of excludedConjunctions) {
           let applies = true;
           for (const group of proof) if (!groups.includes(group)) { applies = false; break; }
           if (applies) { excluded = true; break; }
@@ -738,9 +746,15 @@ function reservationCompetitionComponents(
         }
         // Keep every base scope: a later owner, lot, ancestry or residual may still need its positive edge.
         if (allCandidatesRejected && rejectedGroups.size > 0) {
-          let excluded = excludedPostingGroups.get(key);
-          if (excluded === undefined) { excluded = []; excludedPostingGroups.set(key, excluded); }
-          excluded.push(rejectedGroups);
+          if (rejectedGroups.size === 1) {
+            let excluded = excludedPostingGroups.get(key);
+            if (excluded === undefined) { excluded = new Set(); excludedPostingGroups.set(key, excluded); }
+            for (const group of rejectedGroups) excluded.add(group);
+          } else {
+            let excluded = excludedPostingConjunctions.get(key);
+            if (excluded === undefined) { excluded = []; excludedPostingConjunctions.set(key, excluded); }
+            excluded.push(rejectedGroups);
+          }
         }
       }
     }

@@ -538,8 +538,10 @@ export class InMemoryInventoryReservationIndex {
     };
     /** Reuse intersections with no remaining unmatched candidates within this fixed-cut query. */
     const exhaustedIntersections = new Set<string>();
-    /** Each complete posting proof records the groups collectively excluding every still-unreturned candidate. */
-    const exhaustedPostingGroups = new Map<string, ReadonlySet<number>[]>();
+    /** Singleton exclusions retain indexed lookup by the current clause's group identities. */
+    const exhaustedPostingGroups = new Map<string, Set<number>>();
+    /** Mixed rejections require every group of a separate complete-posting conjunction. */
+    const exhaustedPostingConjunctions = new Map<string, ReadonlySet<number>[]>();
     /** Shared subtree groups resolve their active alternatives only once at this occurrence cut. */
     const activeGroups = new Map<InventoryReservationIndexKeyGroup, InventoryReservationPreparedKeyGroup>();
     /** Equal active key arrays share a compact identity even when their small clause groups are distinct objects. */
@@ -639,9 +641,15 @@ export class InMemoryInventoryReservationIndex {
       for (const key of smallest.keys) {
         /** Reuse a shared rejection even when another clause group, such as its lot, changes. */
         const exhaustedGroups = exhaustedPostingGroups.get(key);
-        /** A prior proof applies only when every one of its rejecting groups is present in this clause. */
+        /** Test current groups against indexed singleton proofs without visiting unrelated earlier exclusions. */
         let excluded = false;
-        if (exhaustedGroups !== undefined) for (const proof of exhaustedGroups) {
+        if (exhaustedGroups !== undefined) for (const group of groups) {
+          if (exhaustedGroups.has(group.identity)) { excluded = true; break; }
+        }
+        if (excluded) continue;
+        /** A conjunction applies only when all of its rejecting groups remain present. */
+        const exhaustedConjunctions = exhaustedPostingConjunctions.get(key);
+        if (exhaustedConjunctions !== undefined) for (const proof of exhaustedConjunctions) {
           let applies = true;
           for (const identity of proof) if (!identities.includes(identity)) { applies = false; break; }
           if (applies) { excluded = true; break; }
@@ -672,9 +680,15 @@ export class InMemoryInventoryReservationIndex {
         }
         // Retain only the exclusion proof; the base candidates can still satisfy another owner or lot.
         if (allCandidatesRejected && rejectedGroupIdentities.size > 0) {
-          let exhausted = exhaustedPostingGroups.get(key);
-          if (exhausted === undefined) { exhausted = []; exhaustedPostingGroups.set(key, exhausted); }
-          exhausted.push(rejectedGroupIdentities);
+          if (rejectedGroupIdentities.size === 1) {
+            let exhausted = exhaustedPostingGroups.get(key);
+            if (exhausted === undefined) { exhausted = new Set(); exhaustedPostingGroups.set(key, exhausted); }
+            for (const identity of rejectedGroupIdentities) exhausted.add(identity);
+          } else {
+            let exhausted = exhaustedPostingConjunctions.get(key);
+            if (exhausted === undefined) { exhausted = []; exhaustedPostingConjunctions.set(key, exhausted); }
+            exhausted.push(rejectedGroupIdentities);
+          }
         }
       }
       if (intersectionIsExhausted) exhaustedIntersections.add(intersectionIdentity);
