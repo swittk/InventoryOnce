@@ -4212,3 +4212,12 @@ The catalogue delta event constructor and placement candidate helper now have sy
 Clinical parity now uses the existing canonical durable-storage forwarder instead of an adapter that advertises native publication and always declines it. Backing stores retain the same publication spies, and all native-route, receipt, count, journal and complete-world comparisons remain in place.
 
 A source preview changed exactly three relation fields for each helper. The existing assurance audit passed on the generator-only state before the fixture adjustment. Both strict TypeScript checks and all 31 existing clinical parity cases then passed with the corrected fixture. Generated assurance and full integrated qualification remain separate follow-up work.
+
+
+## 2026-12-04 — Check pure helper contracts through dedicated assurance families
+
+The catalogue delta draft and placement candidate helper now use dedicated checked families derived from their existing publication and current-read families. The six corrected result, retry and rejection descriptions are unchanged; shared models, invariants, evidence and declared gaps are retained. Uniform entry-to-family equality remains enforced by the unchanged auditor.
+
+The generator preserves the helpers' seven existing trace memberships by adding the narrowed family to those same trace declarations. No trace gains an API, witness or direct-execution claim. The alternative auditor change remains unintegrated.
+
+The first integrated assurance generation completed, but its audit rejected a corrected placement result that no longer equalled the broad read family. That actual failure remains retained. This correction received source-only inspection; generation, the assurance audit and runtime qualification remain to be performed on the integrated candidate.

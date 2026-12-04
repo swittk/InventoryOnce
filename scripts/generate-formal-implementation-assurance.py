@@ -86,6 +86,22 @@ families['migration-definition']=create_assurance_family(['CatalogPublication','
 families['migration-publication']=create_assurance_family(['CatalogPublication','InventoryOperation','PublishedHeadCAS','RepairLiveness','PlacementGraph','TraceabilityGraph','SnapshotSupersededWorkflow'],['PublishedSnapshotsRemainRetained','PartialWritesStayInvisible','PublishedWorldMatchesFrozenPlan','ApplyingEventuallyTerminates','PlacementIsAcyclic'],'Migration ID, source/plan/catalog digests, ordered operations, dry-run roots, and complete target world map to one atomic migration manifest.',['abstractMigrationState','abstractInventoryState','abstractTraceabilityState'],'Result maps to dry-run comparison, one published target revision/root, compact manifest, replay, repair, or safe abort.','Exact manifest retry resumes/publishes the same batch; changed plan/catalog/source under one migration ID rejects.','Blocked diagnostics, dry-run mismatch, source drift, stale/nonempty target, corrupt staged world, or aborted identity rejects.',[M,D,'test/migrations.test.ts'],['memory','generic-all-migration-failpoints'],gaps=['GAP-LEGACY-SOURCE-INTERPRETATION','GAP-DB-IMPLEMENTATION-UNBOUNDED'])
 families['external-plugin-boundary']=create_assurance_family(['CatalogPublication'],['ActiveIsRetained'],'Application callback identity/provenance is retained, while callback execution itself is outside the model.',['abstractMigrationState'],'Only validated deterministic callback output enters the migration abstraction.','Repeated callback execution must be deterministic under bounded source snapshots.','Unbounded/nondeterministic/external effects are unsupported and must be caught by application plugin tests.',['test/migrations.test.ts'],['memory'],'explicit-gap',['GAP-EXTERNAL-MIGRATION-CALLBACKS','GAP-LEGACY-SOURCE-INTERPRETATION'])
 
+# Narrow helper contracts remain ordinary checked families; their parent contracts stay unchanged.
+# Keep the admitted delta and commitment evidence while describing a pure event draft.
+families['catalog-publication-draft']={
+ **families['catalog-publication'],
+ 'resultMapping':'Returns an InventoryEventDraft containing the admitted catalogue delta and its commitment, with no stock effects. It does not publish a world or return a durable receipt or replay flag.',
+ 'retryRelation':'Repeated calls construct drafts from the supplied immutable inputs. No operation is acquired, no receipt is retained and no retained-intent replay check occurs here; durable publication belongs to the caller.',
+ 'rejectionRelation':'Invalid event identities or occurrence time and an empty publication delta reject through shared event validation. Declaration admission and durable stale-head or changed-intent checks belong to callers.',
+}
+# Keep current-read evidence while describing candidate IDs before complete selector filtering.
+families['placement-candidates']={
+ **families['read-current'],
+ 'resultMapping':'Returns direct-placement or bounded-subtree candidate position IDs, which can include positions outside other selector constraints, or undefined to retain the caller item/revision-index fallback. The caller applies the full selector before returning selected positions.',
+ 'retryRelation':'Pure read over the supplied postings: the same normalized selector, candidate count and unchanged postings produce the same candidate choice. No durable retry identity or publication fence is acquired.',
+ 'rejectionRelation':'Consumes an already normalized selector and conforming complete postings; errors from supplied posting readers propagate. Undefined is the normal item-index fallback, not a rejection. This helper does not validate retained catalogue definitions or apply the full selector.',
+}
+
 # Map one facade API key to its formal assurance family.
 def facade_family(key):
  group,method=key.split('.',1)
@@ -241,7 +257,7 @@ def migration_family(name):
 def kernel_family(name,decl):
  low=name.lower()
  # Direct/subtree candidate selection is a read, even though its owner is the projection module.
- if name == 'candidatePlacementPositionIds': return 'read-current'
+ if name == 'candidatePlacementPositionIds': return 'placement-candidates'
  if name in {'findInventoryEventByOperationId','listInventoryPackagingRevisions','summarizeInventoryStock','summarizeInventoryAvailability'}: return 'read-current'
  if name in {'allocateInventory','compareInventoryAllocationCandidates','inventoryAmountForPrimaryAllocation','planInventoryAllocation'}: return 'allocation-helper'
  if name.startswith('createInventoryTransfer') and name.endswith('Event'): return 'transfer-lifecycle'
@@ -291,37 +307,15 @@ def kernel_family(name,decl):
   if 'placement' in low: return 'placement-command'
   if 'lot' in low: return 'lot-command'
   if 'traceability' in low: return 'traceability'
-  if name == 'createInventoryCatalogDeltaPublicationEvent': return 'catalog-publication'
+  if name == 'createInventoryCatalogDeltaPublicationEvent': return 'catalog-publication-draft'
   if name in {'assertInventoryEpochMilliseconds','commitInventoryEvent','createInventoryCatalogPublicationEvent','defineInventoryEvent','inventoryEventIdForOperation','inventoryEventIntentFingerprint'}: return 'operation-result-helper'
   raise KeyError(f'unmapped event/command public API {name} from {decl}')
  raise KeyError(f'unmapped kernel public API {name} from {decl}')
 
-# Expand one discovered public signature while keeping pure helper behavior distinct from its callers.
+# Expand one discovered public signature using its complete checked family contract.
 def expanded_entry(family_id,signature):
  if family_id not in families: raise KeyError(family_id)
- # Shared family models, commitments and evidence still apply to these narrower helper results.
- entry = {'family':family_id,'signature':signature,**families[family_id]}
- # Only these public helpers need relations narrower than their reusable family's operations.
- symbol = public_symbol(signature)
- if symbol == 'createInventoryCatalogDeltaPublicationEvent':
-  entry.update({
-   # The admitted records and deterministic catalogue commitment are carried by an uncommitted draft.
-   'resultMapping':'Returns an InventoryEventDraft containing the admitted catalogue delta and its commitment, with no stock effects. It does not publish a world or return a durable receipt or replay flag.',
-   # An authored operation identity in a draft does not acquire or replay a durable operation.
-   'retryRelation':'Repeated calls construct drafts from the supplied immutable inputs. No operation is acquired, no receipt is retained and no retained-intent replay check occurs here; durable publication belongs to the caller.',
-   # Shared event-envelope validation remains separate from declaration admission and publication fences.
-   'rejectionRelation':'Invalid event identities or occurrence time and an empty publication delta reject through shared event validation. Declaration admission and durable stale-head or changed-intent checks belong to callers.',
-  })
- elif symbol == 'candidatePlacementPositionIds':
-  entry.update({
-   # Complete placement postings narrow candidates before the caller applies every selector constraint.
-   'resultMapping':'Returns direct-placement or bounded-subtree candidate position IDs, which can include positions outside other selector constraints, or undefined to retain the caller item/revision-index fallback. The caller applies the full selector before returning selected positions.',
-   # This helper observes supplied postings without acquiring a durable operation or publication fence.
-   'retryRelation':'Pure read over the supplied postings: the same normalized selector, candidate count and unchanged postings produce the same candidate choice. No durable retry identity or publication fence is acquired.',
-   # Missing optimization is a normal fallback; full selector and catalogue validation are caller responsibilities.
-   'rejectionRelation':'Consumes an already normalized selector and conforming complete postings; errors from supplied posting readers propagate. Undefined is the normal item-index fallback, not a rejection. This helper does not validate retained catalogue definitions or apply the full selector.',
-  })
- return entry
+ return {'family':family_id,'signature':signature,**families[family_id]}
 
 
 # Return the callable/public symbol name encoded by one discovered signature row.
@@ -455,7 +449,21 @@ if surface_diagnostics.get('truncatedTypes', []) != []:
 # family it exercises. This is generated from the live surface, not hand-copied.
 trace_path = pkg / 'formal/implementation-conformance/TRACE_REPLAY_ASSURANCE.json'
 trace_manifest = json.loads(trace_path.read_text())
+# Preserve these helpers' existing trace memberships when narrowing their checked families.
+# The discovered call-chain evidence is unchanged; this does not add executable witnesses.
+helper_trace_families = {
+ 'TRACE-CATALOG-PUBLICATION-REPLAY':'catalog-publication-draft',
+ 'TRACE-BOUNDED-FACADE-METAMORPHIC-CORPUS':'placement-candidates',
+ 'TRACE-COUNT-ABSOLUTE-OBSERVATION-MOVEMENT':'placement-candidates',
+ 'TRACE-PROJECTION-INDEX-SCALE-LOCALITY':'placement-candidates',
+ 'TRACE-PUBLIC-SURFACE-CALLGRAPH-COMPLETION':'placement-candidates',
+ 'TRACE-READ-SNAPSHOT-COHERENCE':'placement-candidates',
+ 'TRACE-SCOPED-STOCK-PLANNING':'placement-candidates',
+}
 for trace_id, trace in trace_manifest['entries'].items():
+ helper_family = helper_trace_families.get(trace_id)
+ if helper_family is not None and helper_family not in trace['operationFamilies']:
+  trace['operationFamilies'].append(helper_family)
  trace_families = set(trace['operationFamilies'])
  trace['apiEntries'] = sorted(
   key
