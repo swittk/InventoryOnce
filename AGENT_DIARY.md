@@ -4203,3 +4203,12 @@ Five focused regression cases first failed on the prior source. The corrected so
 Reservation posting queries and the competition graph now retain one lazy exclusion-only key union per selected posting when a mixed rejection reuses one filter. A changed lot can reuse the owner-filtered keys without scanning the same rejected claims again. Base claims remain available for other owners and later matching lots; a positive union still runs the existing exact matcher. The union is confined to one immutable calculation and does not assert a general linear bound for arbitrary conjunctive queries.
 
 Two public lifecycle cases reduced candidate visits from 144 and 576 to 12 and 24. Selected posting and graph membership probes also stay within their declared linear bounds, and later owner/lot positive controls retain every claim. All 67 tests in the reservation file and both strict TypeScript checks pass. Existing placed-query fixtures now capture the actual direct-to-root ancestry before work observation, including the root itself.
+
+
+## 2026-12-04 — Clarify pure helper assurance and canonical parity
+
+The catalogue delta event constructor and placement candidate helper now have symbol-specific result, retry and rejection descriptions. The first returns a validated draft carrying admitted records and their catalogue commitment. The second returns placement candidates or the item-index fallback signal before the caller applies the complete selector. Their shared formal models, evidence links and declared gaps remain intact.
+
+Clinical parity now uses the existing canonical durable-storage forwarder instead of an adapter that advertises native publication and always declines it. Backing stores retain the same publication spies, and all native-route, receipt, count, journal and complete-world comparisons remain in place.
+
+A source preview changed exactly three relation fields for each helper. The existing assurance audit passed on the generator-only state before the fixture adjustment. Both strict TypeScript checks and all 31 existing clinical parity cases then passed with the corrected fixture. Generated assurance and full integrated qualification remain separate follow-up work.

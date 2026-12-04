@@ -5,16 +5,8 @@ import {
   measuredStockAmount, negateInventoryMeasurements, packageAmount, parseQuantity, publishInventoryCatalogExtension, stockAmount, unitCode,
   type InventoryOnceCorrectInput,
 } from "../src/index.js";
-import { InMemoryInventoryDurableStorage, InventoryDurableOperationState, InventoryWorldRevisionConflictError } from "../src/storage-api.js";
+import { InMemoryInventoryDurableStorage, InventoryDurableOperationState, InventoryWorldRevisionConflictError, type InventoryDurableStorage } from "../src/storage-api.js";
 import { canonicalForwardingStorage, clockAt, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
-
-/** A conforming adapter that deliberately requests the canonical publication owner. */
-class CanonicalPublicationStorage extends InMemoryInventoryDurableStorage {
-  /** Decline indexed stock publication without writing any state. */
-  override async commitSegmentedStockEvent(): Promise<undefined> { return undefined; }
-  /** Decline indexed count publication without writing any state. */
-  override async commitSegmentedCountOperation(): Promise<undefined> { return undefined; }
-}
 
 /** Observe the accepted publisher, not merely an optional native method invocation. */
 function observeStockPublicationRoute(storage: InMemoryInventoryDurableStorage, canonical: boolean) {
@@ -58,7 +50,7 @@ function observed(quantity: string) {
 }
 
 /** Exercise one real receipt/return/count history through the unchanged facade. */
-async function clinicalWorkflow(storage: InMemoryInventoryDurableStorage) {
+async function clinicalWorkflow(storage: InventoryDurableStorage) {
   const inventory = createTestInventory(storage);
   const firstPosition = loosePosition("store", { lotId: "lot-a" });
   const secondPosition = loosePosition("store", { lotId: "lot-b" });
@@ -111,8 +103,8 @@ async function clinicalWorkflow(storage: InMemoryInventoryDurableStorage) {
 
 describe("indexed clinical publication parity", () => {
   it.each([false, true])("replays equivalent parsed receipt quantities (canonical=%s)", async (canonical) => {
-    const storage = canonical ? new CanonicalPublicationStorage() : new InMemoryInventoryDurableStorage();
-    const inventory = createTestInventory(storage);
+    const storage = new InMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage);
     const command = { operationId: "normalized-receive", occurredAtEpochMs: time0,
       to: loosePosition("store"), amount: stockAmount("2", "piece") };
     const assertPublication = observeStockPublicationRoute(storage, canonical);
@@ -125,8 +117,8 @@ describe("indexed clinical publication parity", () => {
   });
 
   it.each([false, true])("replays the normalized placement destination (canonical=%s)", async (canonical) => {
-    const storage = canonical ? new CanonicalPublicationStorage() : new InMemoryInventoryDurableStorage();
-    const inventory = createTestInventory(storage);
+    const storage = new InMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage);
     const amount = stockAmount("1", "piece");
     await inventory.stock.receive({ operationId: "place-seed", occurredAtEpochMs: time0, to: loosePosition("store"), amount });
     await inventory.stock.detach({ operationId: "place-detach", occurredAtEpochMs: time1, from: loosePosition("store"), amount });
@@ -144,8 +136,8 @@ describe("indexed clinical publication parity", () => {
   });
 
   it.each([false, true])("replays the default embodiment identity and retains its presence (canonical=%s)", async (canonical) => {
-    const storage = canonical ? new CanonicalPublicationStorage() : new InMemoryInventoryDurableStorage();
-    const inventory = createTestInventory(storage);
+    const storage = new InMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage);
     const amount = stockAmount("1", "piece");
     await inventory.stock.receive({ operationId: "individualize-seed", occurredAtEpochMs: time0, to: loosePosition("store"), amount });
     const command = { operationId: "normalized-individualize", occurredAtEpochMs: time1, from: loosePosition("store"), amount,
@@ -164,7 +156,7 @@ describe("indexed clinical publication parity", () => {
     expect(storage.readSegmentedStockHead()).toEqual(head);
   });
   it("matches canonical quantities, lot ownership, count rows, journal and receipts exactly", async () => {
-    const canonical = new CanonicalPublicationStorage();
+    const canonical = new InMemoryInventoryDurableStorage();
     const indexed = new InMemoryInventoryDurableStorage();
     /** Completed base-protocol writes identify the canonical publication owner. */
     const canonicalCompletions = vi.spyOn(canonical, "complete");
@@ -174,7 +166,7 @@ describe("indexed clinical publication parity", () => {
     const indexedStock = vi.spyOn(indexed, "commitSegmentedStockEvent");
     /** Returned count receipts establish native acceptance for eventless lifecycle writes. */
     const indexedCounts = vi.spyOn(indexed, "commitSegmentedCountOperation");
-    const expected = await clinicalWorkflow(canonical);
+    const expected = await clinicalWorkflow(canonicalForwardingStorage(canonical));
     const world = vi.spyOn(indexed, "readWorld").mockRejectedValue(new Error("Indexed clinical workflow requested the world."));
     const actual = await clinicalWorkflow(indexed);
     expect(actual).toEqual(expected);

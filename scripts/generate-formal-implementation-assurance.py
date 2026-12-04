@@ -296,10 +296,32 @@ def kernel_family(name,decl):
   raise KeyError(f'unmapped event/command public API {name} from {decl}')
  raise KeyError(f'unmapped kernel public API {name} from {decl}')
 
-# Expand one discovered public signature with its complete family assurance declaration.
+# Expand one discovered public signature while keeping pure helper behavior distinct from its callers.
 def expanded_entry(family_id,signature):
  if family_id not in families: raise KeyError(family_id)
- return {'family':family_id,'signature':signature,**families[family_id]}
+ # Shared family models, commitments and evidence still apply to these narrower helper results.
+ entry = {'family':family_id,'signature':signature,**families[family_id]}
+ # Only these public helpers need relations narrower than their reusable family's operations.
+ symbol = public_symbol(signature)
+ if symbol == 'createInventoryCatalogDeltaPublicationEvent':
+  entry.update({
+   # The admitted records and deterministic catalogue commitment are carried by an uncommitted draft.
+   'resultMapping':'Returns an InventoryEventDraft containing the admitted catalogue delta and its commitment, with no stock effects. It does not publish a world or return a durable receipt or replay flag.',
+   # An authored operation identity in a draft does not acquire or replay a durable operation.
+   'retryRelation':'Repeated calls construct drafts from the supplied immutable inputs. No operation is acquired, no receipt is retained and no retained-intent replay check occurs here; durable publication belongs to the caller.',
+   # Shared event-envelope validation remains separate from declaration admission and publication fences.
+   'rejectionRelation':'Invalid event identities or occurrence time and an empty publication delta reject through shared event validation. Declaration admission and durable stale-head or changed-intent checks belong to callers.',
+  })
+ elif symbol == 'candidatePlacementPositionIds':
+  entry.update({
+   # Complete placement postings narrow candidates before the caller applies every selector constraint.
+   'resultMapping':'Returns direct-placement or bounded-subtree candidate position IDs, which can include positions outside other selector constraints, or undefined to retain the caller item/revision-index fallback. The caller applies the full selector before returning selected positions.',
+   # This helper observes supplied postings without acquiring a durable operation or publication fence.
+   'retryRelation':'Pure read over the supplied postings: the same normalized selector, candidate count and unchanged postings produce the same candidate choice. No durable retry identity or publication fence is acquired.',
+   # Missing optimization is a normal fallback; full selector and catalogue validation are caller responsibilities.
+   'rejectionRelation':'Consumes an already normalized selector and conforming complete postings; errors from supplied posting readers propagate. Undefined is the normal item-index fallback, not a rejection. This helper does not validate retained catalogue definitions or apply the full selector.',
+  })
+ return entry
 
 
 # Return the callable/public symbol name encoded by one discovered signature row.
