@@ -4125,3 +4125,10 @@ The earlier Review28 M02 acceptance and authored-axis-order wording above are su
 Restored the original linear sorted cursor and removed the new unsorted-input regression, including its unused imports. No substitute sorting, repeated validation, compatibility branch, or per-call Map remains. The supported retained activation, composition admission and journal seek changes and all ten finite test improvements are preserved. The earlier donor commit, original baseline and successful validation remain retained as historical evidence, with M02 now declined.
 
 The original 8b038 full qualification completed successfully before this bounded removal. It is evidence for 8b038 only. The corrected successor will regenerate the established assurance outputs and receive its own full qualification, exact archive and fresh install, app pipeline and one full scoped review before the authorized merge. No 8b038 package, public push or review request was made.
+
+
+## 2026-12-04 — Freeze the supported Review28 successor
+
+The M02 boundary correction in 5092bda5e03946518a19c580977f51c39147ee54 is retained. Review28 now closes with three supported production fixes, ten finite test improvements, nine contract declines and thirteen optional deferrals across its thirty-five original findings. The superseded 8b038 candidate and all earlier evidence remain available; no successor qualification is inferred from them.
+
+Both existing assurance generation commands passed with Node 24.14.1, pnpm 10.20.0 and CI unset. Only the established three assurance JSON files and Markdown report changed during generation. This commit freezes the corrected source and reports for exact full qualification, packaging and fresh install, application validation and one full Review29 request. Version remains 0.1.2; merge and master containment remain required, with no release or deployment.

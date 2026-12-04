@@ -1,7 +1,7 @@
 {
   "counts": {
-    "callables": 7986,
-    "edges": 24720,
+    "callables": 7985,
+    "edges": 24706,
     "publicEntries": 732,
     "publicEntriesWithTargets": 732,
     "publicEntriesWithWitnesses": 732,
@@ -17998,10 +17998,10 @@
                 "column": 84,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:21076:<anonymous@479>",
+                "id": "test/transformations.test.ts:15412:<anonymous@370>",
                 "kind": "ArrowFunction",
-                "line": 479,
-                "name": "<anonymous@479>",
+                "line": 370,
+                "name": "<anonymous@370>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -18059,10 +18059,10 @@
                 "column": 84,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:21076:<anonymous@479>",
+                "id": "test/transformations.test.ts:15412:<anonymous@370>",
                 "kind": "ArrowFunction",
-                "line": 479,
-                "name": "<anonymous@479>",
+                "line": 370,
+                "name": "<anonymous@370>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -24066,10 +24066,10 @@
                 "column": 84,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:21076:<anonymous@479>",
+                "id": "test/transformations.test.ts:15412:<anonymous@370>",
                 "kind": "ArrowFunction",
-                "line": 479,
-                "name": "<anonymous@479>",
+                "line": 370,
+                "name": "<anonymous@370>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -31570,10 +31570,10 @@
                 "column": 84,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:21076:<anonymous@479>",
+                "id": "test/transformations.test.ts:15412:<anonymous@370>",
                 "kind": "ArrowFunction",
-                "line": 479,
-                "name": "<anonymous@479>",
+                "line": 370,
+                "name": "<anonymous@370>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -31631,10 +31631,10 @@
                 "column": 84,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:21076:<anonymous@479>",
+                "id": "test/transformations.test.ts:15412:<anonymous@370>",
                 "kind": "ArrowFunction",
-                "line": 479,
-                "name": "<anonymous@479>",
+                "line": 370,
+                "name": "<anonymous@370>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -34245,10 +34245,10 @@
                 "column": 84,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:21076:<anonymous@479>",
+                "id": "test/transformations.test.ts:15412:<anonymous@370>",
                 "kind": "ArrowFunction",
-                "line": 479,
-                "name": "<anonymous@479>",
+                "line": 370,
+                "name": "<anonymous@370>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -52796,20 +52796,20 @@
                 "column": 58,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:2722:<anonymous@88>",
+                "id": "test/transformations.test.ts:2567:<anonymous@82>",
                 "kind": "ArrowFunction",
-                "line": 88,
-                "name": "<anonymous@88>",
+                "line": 82,
+                "name": "<anonymous@82>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 88,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:2817:<anonymous@89>",
+                "id": "test/transformations.test.ts:2662:<anonymous@83>",
                 "kind": "ArrowFunction",
-                "line": 89,
-                "name": "<anonymous@89>",
+                "line": 83,
+                "name": "<anonymous@83>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -52877,20 +52877,20 @@
                 "column": 58,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:2722:<anonymous@88>",
+                "id": "test/transformations.test.ts:2567:<anonymous@82>",
                 "kind": "ArrowFunction",
-                "line": 88,
-                "name": "<anonymous@88>",
+                "line": 82,
+                "name": "<anonymous@82>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 88,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:2817:<anonymous@89>",
+                "id": "test/transformations.test.ts:2662:<anonymous@83>",
                 "kind": "ArrowFunction",
-                "line": 89,
-                "name": "<anonymous@89>",
+                "line": 83,
+                "name": "<anonymous@83>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -52958,20 +52958,20 @@
                 "column": 58,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:2722:<anonymous@88>",
+                "id": "test/transformations.test.ts:2567:<anonymous@82>",
                 "kind": "ArrowFunction",
-                "line": 88,
-                "name": "<anonymous@88>",
+                "line": 82,
+                "name": "<anonymous@82>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 88,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:2817:<anonymous@89>",
+                "id": "test/transformations.test.ts:2662:<anonymous@83>",
                 "kind": "ArrowFunction",
-                "line": 89,
-                "name": "<anonymous@89>",
+                "line": 83,
+                "name": "<anonymous@83>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -53039,20 +53039,20 @@
                 "column": 58,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:2722:<anonymous@88>",
+                "id": "test/transformations.test.ts:2567:<anonymous@82>",
                 "kind": "ArrowFunction",
-                "line": 88,
-                "name": "<anonymous@88>",
+                "line": 82,
+                "name": "<anonymous@82>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 88,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:2817:<anonymous@89>",
+                "id": "test/transformations.test.ts:2662:<anonymous@83>",
                 "kind": "ArrowFunction",
-                "line": 89,
-                "name": "<anonymous@89>",
+                "line": 83,
+                "name": "<anonymous@83>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -53120,20 +53120,20 @@
                 "column": 58,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:2722:<anonymous@88>",
+                "id": "test/transformations.test.ts:2567:<anonymous@82>",
                 "kind": "ArrowFunction",
-                "line": 88,
-                "name": "<anonymous@88>",
+                "line": 82,
+                "name": "<anonymous@82>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 88,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:2817:<anonymous@89>",
+                "id": "test/transformations.test.ts:2662:<anonymous@83>",
                 "kind": "ArrowFunction",
-                "line": 89,
-                "name": "<anonymous@89>",
+                "line": 83,
+                "name": "<anonymous@83>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -53282,20 +53282,20 @@
                 "column": 58,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:2722:<anonymous@88>",
+                "id": "test/transformations.test.ts:2567:<anonymous@82>",
                 "kind": "ArrowFunction",
-                "line": 88,
-                "name": "<anonymous@88>",
+                "line": 82,
+                "name": "<anonymous@82>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 88,
                 "file": "test/transformations.test.ts",
                 "hasBody": true,
-                "id": "test/transformations.test.ts:2817:<anonymous@89>",
+                "id": "test/transformations.test.ts:2662:<anonymous@83>",
                 "kind": "ArrowFunction",
-                "line": 89,
-                "name": "<anonymous@89>",
+                "line": 83,
+                "name": "<anonymous@83>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -54653,5 +54653,5 @@
     }
   },
   "schemaVersion": 1,
-  "surfaceSha256": "20055baa179bca464494c4457757097a641c99cc86a35d7d70d5f7b1ca93ab1f"
+  "surfaceSha256": "05ee23f9447d2968b0a84ef93c0ef2577d72fa47e67669a62c232e04038f566a"
 }
