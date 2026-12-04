@@ -812,6 +812,7 @@
         "entrypoint.kernel.normalizeInventoryEventQuery",
         "entrypoint.kernel.queryInventoryProjectionEvents",
         "entrypoint.kernel.replayInventoryHistoricalScenario",
+        "entrypoint.storage.inventoryEventDependencyIndexKeys",
         "entrypoint.storage.inventoryEventResourceKeys",
         "entrypoint.storage.inventoryOutgoingGenealogyEventKey",
         "entrypoint.storage.inventoryWhereaboutsItemEventKey",
