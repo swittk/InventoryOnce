@@ -78,7 +78,7 @@ export interface InventorySegmentedEventJournalReader {
 
 /** Internal/resource-index query used by scoped historical replay planners. */
 export interface InventorySegmentedEventResourceQuery {
-  /** Non-empty domain-separated resource keys; the union includes exact public inventoryEventResourceKeys postings. */
+  /** Non-empty domain-separated keys from inventoryEventResourceKeys and inventoryEventDependencyIndexKeys. */
   readonly resourceKeys: readonly string[];
   /** Stable pagination cursor. */
   readonly afterRecordSequence?: number;
@@ -100,8 +100,9 @@ export interface InventorySegmentedEventQueryReader {
   ): InventorySegmentedJournalResult<InventoryEventPage>;
   /**
    * Query the union of exact resource-index rows in durable order.
-   * Adapters index inventoryEventResourceKeys for each retained event, including exact whereabouts cohorts.
-   * Corrections also retain their original root's resource keys; historical omissions retain the omitted assertions' keys.
+   * Adapters index both inventoryEventResourceKeys and inventoryEventDependencyIndexKeys for each retained event.
+   * Public postings include exact whereabouts cohorts; dependency postings locate assertion envelopes for historical omission.
+   * Corrections also retain both key families of their original root; historical omissions retain both families of the omitted assertions.
    */
   queryEventsByResourceKeys(
     input: InventorySegmentedEventResourceQuery

@@ -10,9 +10,10 @@ import {
   type InventoryCommittedEvent,
 } from "../src/events.js";
 import {
+  createInMemoryInventoryDurableStorage,
   inventoryEventDependencyIndexKeys,
   inventoryEventResourceKeys,
-} from "../src/event-query.js";
+} from "../src/storage-api.js";
 import {
   InventoryStockWhereaboutsState,
 } from "../src/model.js";
@@ -551,6 +552,53 @@ describe("segmented inventory event journal", () => {
       throw new Error("Detached source did not establish a cohort.");
     }
     expect(journal.sequencesForWhereabouts(whereaboutsId)).toEqual([2, 3]);
+  });
+
+  it("retrieves historical assertion envelopes through both public storage posting families before omission", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    const assertionId = "journal-posting-scrap";
+    await inventory.stock.receive({
+      operationId: "journal-posting-receive",
+      occurredAtEpochMs: time0,
+      to: loosePosition("store"),
+      amount: stockAmount("3", "piece"),
+    });
+    const asserted = await inventory.stock.recordHistorical({
+      operationId: "journal-posting-assert",
+      occurredAtEpochMs: time2,
+      reason: "One piece was initially reported as scrapped.",
+      assertions: [{
+        assertionId,
+        assert: (plans) => plans.scrap({
+          occurredAtEpochMs: time1,
+          reason: "The original report said one piece was damaged.",
+          from: loosePosition("store"),
+          amount: stockAmount("1", "piece"),
+        }),
+      }],
+    });
+    expect(inventoryEventResourceKeys(asserted.event)).toContain("assertion:" + assertionId);
+    expect(inventoryEventDependencyIndexKeys(asserted.event)).toContain("dep:assertion:" + assertionId);
+    expect((await inventory.read.positions({ itemId: "item-a" }))[0]?.measurements.primary.quantity.amountMinor).toBe(2);
+    for (const resourceKey of ["assertion:" + assertionId, "dep:assertion:" + assertionId]) {
+      const page = await storage.queryInventoryEventsByResourceKeys({ resourceKeys: [resourceKey] });
+      expect(page.events).toEqual([asserted.event]);
+      expect(page.throughRecordSequence).toBe(asserted.event.recordSequence);
+    }
+
+    const omitted = await inventory.stock.recordHistorical({
+      operationId: "journal-posting-omit",
+      occurredAtEpochMs: time2,
+      reason: "The scrap report belonged to another item.",
+      assertions: [],
+      omittedAssertionIds: [assertionId],
+    });
+    expect(omitted.event.historicalRepair?.omittedAssertionIds).toEqual([assertionId]);
+    expect((await inventory.read.positions({ itemId: "item-a" }))[0]?.measurements.primary.quantity.amountMinor).toBe(3);
+    const page = await storage.queryInventoryEventsByResourceKeys({ resourceKeys: ["dep:assertion:" + assertionId] });
+    expect(page.events).toEqual([asserted.event, omitted.event]);
+    expect(page.throughRecordSequence).toBe(omitted.event.recordSequence);
   });
 
   it("indexes historical-impact-only cohorts exactly like the canonical projection", async () => {

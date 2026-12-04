@@ -1,5 +1,5 @@
-/** Generic retained-event resource keys shared by native journal publishers and scoped cohort readers. */
-export { inventoryEventResourceKeys, inventoryWhereaboutsItemEventKey, inventoryOutgoingGenealogyEventKey } from "./event-query.js";
+/** Retained-event resource and dependency postings shared by native journals and scoped readers. */
+export { inventoryEventResourceKeys, inventoryEventDependencyIndexKeys, inventoryWhereaboutsItemEventKey, inventoryOutgoingGenealogyEventKey } from "./event-query.js";
 export * from "./keyed-catalog-contract.js";
 export {
   prepareInventoryCatalogDelta, inventoryCatalogRecordDigest, inventoryCatalogKeyIdentity,

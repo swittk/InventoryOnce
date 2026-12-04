@@ -4167,3 +4167,12 @@ Catalogue, reservation, transfer and count recovery now separate a possibly unav
 Fungibility previews resolve omitted physical time after capturing each native attempt's opening head, and after reading the canonical world. A retried native attempt samples again. Explicit physical and reservation cuts retain their authored values, and the existing bounded contention policy is unchanged.
 
 Six lookup-failure cases and three real peer-hold timing cases failed on the unchanged production source. The timing cases cover native capture, canonical capture and a contended native retry, with explicit historical-time controls. After the corrections, both strict TypeScript checks and all 246 tests across the five affected files passed. An earlier test-fixture method-name compile error is preserved separately and supplied no runtime evidence. Required full qualification, regenerated assurance and exact package/application evidence remain integration work. Version remains 0.1.2.
+
+
+## 2026-12-04 — Clarify historical postings and preserve carrier append order
+
+The storage adapter contract now names both public resource and historical dependency postings, and the storage entrypoint exports the existing dependency-index key builder. A focused conformance case retrieves the original assertion envelope through both key families, then publishes a valid omission and verifies restored stock. The reference journal already maintained both posting families.
+
+Carrier reconciliation appends derived changes with ordered loops after the existing final-forest validation. Live parent batches retain their order and child-first retirements retain their existing bound and ordering. The complete indexed-planning capability contract is unchanged.
+
+Both strict TypeScript checks passed. The posting/omission conformance case and four existing carrier publication, occupied-depletion and retirement controls passed. Integrated generated assurance and full qualification remain separate from these focused checks.

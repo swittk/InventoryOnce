@@ -455,7 +455,7 @@ export function reconcileInventoryPlacementEmbodiments(
         return parent?.retiredByEventId === undefined && parent?.definition.acceptsPlacement !== false;
       },
     });
-    placementChanges.push(...liveParentChanges);
+    for (const change of liveParentChanges) placementChanges.push(change);
   }
   for (const [nodeId, projected] of retiringNodes) {
     const previous = input.previousNode(nodeId);
@@ -488,7 +488,7 @@ export function reconcileInventoryPlacementEmbodiments(
           /** Retiring a node only removes its parent edge. */
           acceptsPlacement: () => true,
         });
-        placementChanges.push(...scopedRetire);
+        for (const change of scopedRetire) placementChanges.push(change);
       }
     }
     nodeChanges.push({ nodeId, projectedNode: { ...projected, retiredByEventId: input.eventId } });
