@@ -601,22 +601,36 @@ describe("keyed catalogue admission", () => {
   });
 
   it("rejects a new composition that closes a cycle through a retained package output", async () => {
-    const { catalog, packageA, packageB, inactive, fixture } = compositionFixture();
+    const { catalog, packageA, packageB, inactive } = compositionFixture();
+    /** Activation loads this retained head before the new edge reaches its two-edge suffix. */
+    const headPackage = defineScalarInventoryPackaging({
+      revisionId: "cycle-head-package", item: catalog.itemRevision("kit-c-v1"), packageUnit: "head-pack", contains: "1",
+    });
+    const head = packageComposition({
+      compositionId: "kit-open", revisionId: "kit-open-v3",
+      source: headPackage, output: packageA, itemRevisions: catalog.itemRevisions,
+    });
+    const fixture = keyedCatalogFixture(extendInventoryCatalog({
+      catalog, packagingRevisions: [headPackage], compositionRevisions: [head],
+    }));
     const backEdge = packageComposition({
       compositionId: "back-edge", revisionId: "back-edge-v1",
-      source: packageB, output: packageA, itemRevisions: catalog.itemRevisions,
+      source: packageB, output: headPackage, itemRevisions: catalog.itemRevisions,
     });
     await expect(prepareInventoryCatalogDelta({
       reader: fixture.reader,
       catalogRoot: fixture.catalogRoot,
       extension: {
         compositionRevisions: [backEdge],
-        activeCompositionRevisionIds: { "back-edge": backEdge.revisionId },
+        /** This retained revision is also loaded by activation before its graph path is promoted. */
+        activeCompositionRevisionIds: { "back-edge": backEdge.revisionId, "kit-open": head.revisionId },
       },
     })).rejects.toThrow("composition graph contains a cycle");
     expect(fixture.readKeys).toContainEqual({
       kind: InventoryCatalogRecordKind.CompositionRevision, id: inactive.revisionId,
     });
+    expect(fixture.readKeys.filter((key) => key.kind === InventoryCatalogRecordKind.CompositionRevision &&
+      key.id === head.revisionId)).toHaveLength(1);
   });
 
   it("normalizes a valid declaration across all six families to the same canonical definitions", async () => {
@@ -962,6 +976,67 @@ it("does not expand inactive transformation dependencies for active From and To 
   expect(fixture.readKeys.every((key) => key.kind === InventoryCatalogRecordKind.ActiveTransformation)).toBe(true);
 });
 
+
+
+it("retains only requested collection memberships for a shared graph with distinct items", async () => {
+  /** Each ordinary item contributes one distinct result identity. */
+  const items = Array.from({ length: 33 }, (_, index) => pieceItem("membership-item-" + index, "membership-item-v" + index));
+  /** Every chain level also reaches the same leaf, so duplicate paths must stay distinct from duplicate items. */
+  const collections: InventoryCollectionDefinitionRevision[] = [{
+    collectionId: "membership-shared", revisionId: "membership-shared",
+    members: [{ kind: InventoryCollectionMemberKind.ItemRevision, revisionId: items[32]!.revisionId }],
+  }];
+  for (let index = 31; index >= 0; index -= 1) {
+    const revisionId = "membership-collection-" + index;
+    collections.push({
+      collectionId: revisionId, revisionId,
+      members: [
+        { kind: InventoryCollectionMemberKind.ItemRevision, revisionId: items[index]!.revisionId },
+        { kind: InventoryCollectionMemberKind.CollectionRevision, revisionId: "membership-shared" },
+        ...(index === 31 ? [] : [{
+          kind: InventoryCollectionMemberKind.CollectionRevision, revisionId: "membership-collection-" + (index + 1),
+        }]),
+      ],
+    });
+  }
+  const catalog = defineInventoryCatalog({
+    itemRevisions: items,
+    activeItemRevisionIds: Object.fromEntries(items.map((item) => [item.itemId, item.revisionId])),
+    collectionRevisions: collections,
+    activeCollectionRevisionIds: Object.fromEntries(collections.map((collection) => [collection.collectionId, collection.revisionId])),
+  });
+  const fixture = lookupCatalogFixture(catalog);
+  const lookup = await prepareInventoryCatalogLookup({
+    reader: fixture.reader, catalogRoot: fixture.catalogRoot,
+    keys: [{ kind: InventoryCatalogRecordKind.CollectionRevision, id: "membership-collection-0" }],
+  });
+  const expected = items.map((item) => item.revisionId).sort();
+  const collectionIds = new Set(collections.map((collection) => collection.revisionId));
+  let retainedSlots = 0;
+  const nativeSet = Map.prototype.set;
+  /** Count the actual member-array slots retained for these public collection identities. */
+  const retain = vi.spyOn(Map.prototype, "set").mockImplementation(function <Key, Value>(this: Map<Key, Value>, key: Key, value: Value) {
+    if (typeof key === "string" && collectionIds.has(key) && Array.isArray(value)) retainedSlots += value.length;
+    return nativeSet.call(this, key, value);
+  });
+  try {
+    const root = lookup.collectionItemRevisionIds("membership-collection-0");
+    const firstSlots = retainedSlots;
+    const replay = lookup.collectionItemRevisionIds("membership-collection-0");
+    const replaySlots = retainedSlots;
+    const child = lookup.collectionItemRevisionIds("membership-collection-31");
+    const totalSlots = retainedSlots;
+    expect(root).toEqual(expected);
+    expect(replay).toBe(root);
+    expect(child).toEqual([items[31]!.revisionId, items[32]!.revisionId].sort());
+    expect(firstSlots).toBeGreaterThan(0);
+    expect(firstSlots).toBeLessThanOrEqual(root.length);
+    expect(replaySlots).toBe(firstSlots);
+    expect(totalSlots).toBeLessThanOrEqual(root.length + child.length);
+  } finally {
+    retain.mockRestore();
+  }
+});
 
 it("normalizes and captures a deep parent-first collection without depending on the JavaScript call stack", async () => {
   const item = pieceItem("deep-item", "deep-item-v1");

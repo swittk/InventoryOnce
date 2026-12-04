@@ -147,6 +147,8 @@ Complete catalogue materialization belongs to explicit bootstrap, complete catal
 
 `test/indexed-catalog.test.ts` and `test/keyed-catalog-admission.test.ts` cover selected keys, immutable ownership, activation, original-intent replay, no-op receipts, rebasing, publication repair and canonical equivalence. Routine tests forbid `readWorld()`. Definition bytes scale with the touched closure or explicitly selected relationship bucket, not unrelated definitions. Database cold/warm query counts, returned rows, bytes and query plans remain an adapter qualification obligation; absence of `readWorld()` alone is not a catalogue-size bound.
 
+Indexed collection membership keeps one distinct item set for the requested reachable graph and caches only the requested sorted result. Admission follows packaged-output composition paths only from proposed composition definitions. An unrelated active-pointer update loads its direct dependencies; a retained row already loaded for activation is promoted to graph traversal if a proposed edge reaches it.
+
 ## Indexed composition opening and ordinary transformations
 
 `compositions.previewOpen` runs the existing composition builder against the published catalogue and the exact current source lot. It returns a draft event plus the accepted world revision and event sequence. Opening and closing head reads fence the metadata read; a changed head retries within the bounded planning loop. The preview is side-effect-free and does not reserve stock. An application can authorize the exact source/output identities and pass the draft to its indexed cost planner at that revision. Money remains application-owned, and final publication must validate its cost facts at the accepted commit fence.

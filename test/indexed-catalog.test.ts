@@ -1471,7 +1471,7 @@ it.each([8, 16])("activates a retained composition without traversing its %i-edg
     const output = packagingRevisions[index === chainLength + 1 ? 0 : index - 1];
     if (source === undefined || output === undefined) throw new Error("Missing pointer activation fixture package.");
     /** The last independent source provides the current revision of the head's stable composition. */
-    const compositionId = index >= chainLength ? "pointer-root" : "pointer-composition-" + index;
+    const compositionId = index >= chainLength - 1 ? "pointer-root" : "pointer-composition-" + index;
     const revisionId = "pointer-composition-v" + index;
     compositionRevisions.push(defineInventoryComposition({
       definition: {
@@ -1512,6 +1512,60 @@ it.each([8, 16])("activates a retained composition without traversing its %i-edg
   })).toMatchObject([{ kind: InventoryCatalogRecordKind.ActiveComposition, id: "pointer-root", revisionId: "pointer-composition-v" + chainLength }]);
   expect(sourceReads).toEqual([{ kind: InventoryCatalogRecordKind.SourceComposition, id: "pointer-package-" + chainLength }]);
   expect(world).not.toHaveBeenCalled();
+  /** A measured-only new composition adds no path into the separately activated retained graph. */
+  const independentPackage = defineScalarInventoryPackaging({
+    revisionId: "pointer-independent-package", item: even, packageUnit: "independent-pack", contains: "1",
+  });
+  const independent = defineInventoryComposition({
+    definition: {
+      compositionId: "pointer-independent", revisionId: "pointer-independent-v1",
+      sourcePackagingRevisionId: independentPackage.revisionId,
+      outputs: [{
+        outputId: "output", itemRevisionId: odd.revisionId, lotPolicy: InventoryCompositionOutputLotPolicy.None,
+        amount: { kind: InventoryCompositionOutputAmountKind.Measured,
+          measurements: scalarInventoryMeasurements("pieces", parseQuantity("1", "piece")) },
+      }],
+    },
+    itemRevisions, packagingRevisions: [independentPackage],
+  });
+  const mixed = {
+    operationId: "pointer-mixed-activate", occurredAtEpochMs: time2,
+    extension: {
+      packagingRevisions: [independentPackage], compositionRevisions: [independent],
+      activeCompositionRevisionIds: {
+        "pointer-root": "pointer-composition-v" + (chainLength - 1),
+        [independent.compositionId]: independent.revisionId,
+      },
+    },
+  };
+  reads.mockClear();
+  const mixedResult = await inventory.catalog.extend(mixed);
+  const mixedSourceReads = reads.mock.calls.flatMap(([input]) => input.keys)
+    .filter((key) => key.kind === InventoryCatalogRecordKind.SourceComposition);
+  expect(mixedResult).toMatchObject({ published: true, replayed: false });
+  expect(mixedSourceReads).toEqual(expect.arrayContaining([
+    { kind: InventoryCatalogRecordKind.SourceComposition, id: independentPackage.revisionId },
+    { kind: InventoryCatalogRecordKind.SourceComposition, id: "pointer-package-" + (chainLength - 1) },
+  ]));
+  expect(mixedSourceReads).toHaveLength(2);
+  expect(await inventory.catalog.activeItem(even.itemId)).toEqual(even);
+  expect(await storage.readInventoryCatalogRecords({
+    catalogRoot: storage.readSegmentedStockHead().catalogRoot,
+    keys: [
+      { kind: InventoryCatalogRecordKind.ActiveComposition, id: "pointer-root" },
+      { kind: InventoryCatalogRecordKind.CompositionRevision, id: independent.revisionId },
+    ],
+  })).toMatchObject([
+    { kind: InventoryCatalogRecordKind.ActiveComposition, id: "pointer-root", revisionId: "pointer-composition-v" + (chainLength - 1) },
+    { kind: InventoryCatalogRecordKind.CompositionRevision, id: independent.revisionId, definition: independent },
+  ]);
+  const publishedHead = storage.readSegmentedStockHead();
+  reads.mockClear();
+  expect(await inventory.catalog.extend(mixed)).toEqual({ ...mixedResult, replayed: true });
+  expect(storage.readSegmentedStockHead()).toEqual(publishedHead);
+  expect(reads).not.toHaveBeenCalled();
+  expect(world).not.toHaveBeenCalled();
+
 });
 
 it.each([false, true])("reads a complete package family once when compositions are omitted (canonical=%s)", async (canonical) => {

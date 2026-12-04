@@ -2707,6 +2707,10 @@ export class InMemoryInventoryDurableStorage
       ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
     });
     const baseRevision = this.positionSegment.revision();
+    // Admit the stock generation before changing the independently versioned placement edge.
+    if (!Number.isSafeInteger(baseRevision + 1)) {
+      throw new Error("Inventory segmented nextRevision must be a safe integer.");
+    }
     const receipt: InventoryOperationReceipt = {
       operationId: input.operationId,
       recordedAtEpochMs: input.recordedAtEpochMs,

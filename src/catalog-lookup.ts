@@ -2,7 +2,6 @@ import {
   InventoryCollectionMemberKind,
   compareTransformationRevision,
   findItemMeasurementAxis,
-  inventoryCollectionMemberItemRevisionIds,
   type InventoryCatalog,
   type InventoryCollectionDefinitionRevision,
   type InventoryCollectionRevisionId,
@@ -224,41 +223,30 @@ export async function prepareInventoryExtensibleCatalogLookup({
     return definitions;
   };
 
-  /** Resolve captured, canonically validated members in postorder through the shared flattening owner. */
+  /** Flatten only the requested membership; captured collection definitions already carry canonical validation. */
   const collectionItemRevisionIds = (revisionId: InventoryCollectionRevisionId): readonly ItemRevisionId[] => {
     const existing = collectionItemsByRevisionId.get(revisionId);
     if (existing !== undefined) return existing;
-    /** One selected parent waiting for its uncached children to complete. */
-    interface CollectionLookupFrame {
-      /** Exact captured definition whose membership is being derived. */
-      readonly collection: InventoryCollectionDefinitionRevision;
-      /** Next direct member to visit before flattening this parent. */
-      nextMember: number;
-    }
-    /** Parent frames retain their place while selected nested collections are completed. */
-    const pending: CollectionLookupFrame[] = [{ collection: lookup.collectionRevision(revisionId), nextMember: 0 }];
-    /** The requested root is the last membership produced by this postorder traversal. */
-    let members: readonly ItemRevisionId[] = [];
+    /** A shared descendant contributes its direct members once to this requested result. */
+    const visited = new Set<InventoryCollectionRevisionId>();
+    /** Exact collection identities still needed by this membership traversal. */
+    const pending = [revisionId];
+    /** One distinct item set avoids retaining every intermediate flattened membership. */
+    const itemRevisionIds = new Set<ItemRevisionId>();
     for (;;) {
-      const frame = pending.at(-1);
-      if (frame === undefined) return members;
-      const member = frame.collection.members[frame.nextMember];
-      if (member !== undefined) {
-        frame.nextMember += 1;
-        if (member.kind === InventoryCollectionMemberKind.CollectionRevision && !collectionItemsByRevisionId.has(member.revisionId)) {
-          pending.push({ collection: lookup.collectionRevision(member.revisionId), nextMember: 0 });
-        }
-        continue;
+      const currentRevisionId = pending.pop();
+      if (currentRevisionId === undefined) break;
+      if (visited.has(currentRevisionId)) continue;
+      visited.add(currentRevisionId);
+      for (const member of lookup.collectionRevision(currentRevisionId).members) {
+        if (member.kind === InventoryCollectionMemberKind.ItemRevision) itemRevisionIds.add(member.revisionId);
+        else pending.push(member.revisionId);
       }
-      members = inventoryCollectionMemberItemRevisionIds({
-        /** Every direct member retains the canonical definition's identity and ordering. */
-        members: frame.collection.members,
-        /** Postorder ensures nested calls return already memoized membership without further traversal. */
-        nestedItemRevisionIds: collectionItemRevisionIds,
-      });
-      collectionItemsByRevisionId.set(frame.collection.revisionId, members);
-      pending.pop();
     }
+    /** Preserve the catalogue's exact ordered membership at the requested cache key. */
+    const members = [...itemRevisionIds].sort(compareInventoryIdentityText);
+    collectionItemsByRevisionId.set(revisionId, members);
+    return members;
   };
 
   /** Expose only prepared catalogue capabilities, without pretending the closure is a complete catalogue. */

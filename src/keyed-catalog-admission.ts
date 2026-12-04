@@ -171,7 +171,7 @@ function inventoryCatalogActiveKey(content: InventoryCatalogDeclaredContent): In
 function enqueueInventoryCatalogDependencies(
   content: InventoryCatalogDeclaredContent,
   enqueue: (key: InventoryCatalogKey) => void,
-  includeCompositionGraph: boolean,
+  enqueueCompositionGraph?: (key: InventoryCatalogKey) => void,
 ): void {
   switch (content.kind) {
     case InventoryCatalogRecordKind.ItemRevision:
@@ -190,7 +190,7 @@ function enqueueInventoryCatalogDependencies(
         if (output.amount.kind === InventoryCompositionOutputAmountKind.Package) {
           enqueue({ kind: InventoryCatalogRecordKind.PackagingRevision, id: output.amount.packagingRevisionId });
           // Admission must inspect retained output edges for cycles; selected reads need only their package definitions.
-          if (includeCompositionGraph) enqueue({ kind: InventoryCatalogRecordKind.SourceComposition, id: output.amount.packagingRevisionId });
+          enqueueCompositionGraph?.({ kind: InventoryCatalogRecordKind.SourceComposition, id: output.amount.packagingRevisionId });
         }
       }
       return;
@@ -226,8 +226,11 @@ function enqueueInventoryCatalogDependencies(
       enqueue({ kind: InventoryCatalogRecordKind.ItemRevision, id: content.revisionId });
       return;
     case InventoryCatalogRecordKind.ActiveComposition:
-    case InventoryCatalogRecordKind.SourceComposition:
       enqueue({ kind: InventoryCatalogRecordKind.CompositionRevision, id: content.revisionId });
+      return;
+    case InventoryCatalogRecordKind.SourceComposition:
+      // Only a binding reached from a proposed edge expands its retained output graph.
+      (enqueueCompositionGraph ?? enqueue)({ kind: InventoryCatalogRecordKind.CompositionRevision, id: content.revisionId });
       return;
     case InventoryCatalogRecordKind.ActiveTransformation:
       enqueue({ kind: InventoryCatalogRecordKind.TransformationRevision, id: content.revisionId });
@@ -384,11 +387,6 @@ async function loadInventoryCatalogClosure({
 }: ReadInventoryCatalogClosureInput, state: InventoryCatalogClosureState): Promise<void> {
   /** Proposed definitions resolve forward references; retained rows still prove immutable identity. */
   const proposedByKey = new Map<string, InventoryCatalogDeclaredContent>();
-  /** Only proposed composition definitions can add graph edges; changing an active pointer cannot. */
-  const includeCompositionGraph = proposed.some(
-    /** Retained active targets still load their direct dependencies without reopening their output graph. */
-    (record) => record.kind === InventoryCatalogRecordKind.CompositionRevision,
-  );
   /** Page results and exact reads share one cache, including accepted absence. */
   const retained = state.retained;
   /** Publish these newly visited identities only after every dependency in this extension succeeds. */
@@ -397,12 +395,25 @@ async function loadInventoryCatalogClosure({
   const pending = new Map<string, InventoryCatalogKey>();
   /** Presence-only requests are promoted if an actual dependency needs the same row. */
   const presenceOnly = new Set<string>();
+  /** Graph reachability is separate from ordinary active-target and collision reads. */
+  const pendingGraph = new Set<string>();
+  /** Each proposed-edge path expands a retained composition or source binding once. */
+  const visitedGraph = new Set<string>();
 
   /** Send only the key fields across the reader protocol, never complete declaration payloads. */
   const enqueue = (key: InventoryCatalogKey): void => {
     const identity = inventoryCatalogKeyIdentity(key);
     presenceOnly.delete(identity);
     if (!state.visited.has(identity) && !visited.has(identity)) pending.set(identity, { kind: key.kind, id: key.id });
+  };
+
+  /** Promote an already loaded active target when a proposed edge actually reaches it. */
+  const enqueueCompositionGraph = (key: InventoryCatalogKey): void => {
+    const identity = inventoryCatalogKeyIdentity(key);
+    if (visitedGraph.has(identity) || pendingGraph.has(identity)) return;
+    pendingGraph.add(identity);
+    presenceOnly.delete(identity);
+    pending.set(identity, { kind: key.kind, id: key.id });
   };
 
   for (const key of presenceKeys) {
@@ -417,7 +428,9 @@ async function loadInventoryCatalogClosure({
   }
   for (const content of proposed) {
     proposedByKey.set(inventoryCatalogKeyIdentity(content), content);
-    enqueue(content);
+    // Active-pointer updates do not add edges; only proposed compositions start graph validation.
+    if (content.kind === InventoryCatalogRecordKind.CompositionRevision) enqueueCompositionGraph(content);
+    else enqueue(content);
   }
   for (const key of keys) enqueue(key);
 
@@ -437,14 +450,21 @@ async function loadInventoryCatalogClosure({
     }
     /** Presence-only rows remain unvisited so a later true reference can expand them from the same cache. */
     const dependencies = frontier.filter(
-      /** Only selected roots and actual references need their target definitions. */
-      (key) => !presenceOnly.has(inventoryCatalogKeyIdentity(key))
+      /** A graph promotion can revisit a row whose ordinary dependencies were already expanded. */
+      (key) => {
+        const identity = inventoryCatalogKeyIdentity(key);
+        return !presenceOnly.has(identity) &&
+          ((!state.visited.has(identity) && !visited.has(identity)) || pendingGraph.has(identity));
+      }
     );
     for (const key of dependencies) visited.add(inventoryCatalogKeyIdentity(key));
     for (const key of dependencies) {
       const identity = inventoryCatalogKeyIdentity(key);
       const effective = proposedByKey.get(identity) ?? retained.get(identity);
-      if (effective !== undefined) enqueueInventoryCatalogDependencies(effective, enqueue, includeCompositionGraph);
+      /** Promote graph reachability without repeating completed ordinary dependency reads. */
+      const expandGraph = pendingGraph.delete(identity);
+      if (expandGraph) visitedGraph.add(identity);
+      if (effective !== undefined) enqueueInventoryCatalogDependencies(effective, enqueue, expandGraph ? enqueueCompositionGraph : undefined);
     }
   }
   for (const identity of visited) state.visited.add(identity);

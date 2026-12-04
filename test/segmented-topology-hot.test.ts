@@ -30,6 +30,63 @@ async function defineStandaloneNode(
 
 describe("adapter-native standalone topology events", () => {
 
+  it.each([false, true])("admits standalone placement before the stock revision limit and preserves failed edges (count=%s)", async (startCount) => {
+    const seeded = createInMemoryInventoryDurableStorage();
+    const seedInventory = createTestInventory(seeded);
+    for (const nodeId of ["boundary-A", "boundary-B", "boundary-CART"]) await defineStandaloneNode(seedInventory, nodeId);
+    await seedInventory.placement.move({
+      operationId: "boundary-initial-parent", occurredAtEpochMs: time0, nodeId: "boundary-CART", into: "boundary-A",
+    });
+    await seedInventory.stock.receive({
+      operationId: "boundary-stock", occurredAtEpochMs: time0,
+      to: loosePosition("boundary-CART"), amount: stockAmount("1", "piece"),
+    });
+    /** Import an otherwise ordinary published world at the final representable predecessor. */
+    const storage = createInMemoryInventoryDurableStorage({
+      initialWorld: { ...(await seeded.readWorld()), revision: Number.MAX_SAFE_INTEGER - 1 },
+    });
+    const inventory = createTestInventory(storage);
+    if (startCount) {
+      const counted = await inventory.counts.start({
+        operationId: "boundary-count", countId: "boundary-count",
+        selector: { itemId: "item-a" }, startedAtEpochMs: time1,
+      });
+      expect(counted.receipt.worldRevision).toBe(Number.MAX_SAFE_INTEGER);
+      expect((await storage.readOperation("boundary-count"))?.event).toBeUndefined();
+    }
+    const placementRevision = storage.readPlacementSegment().revision();
+    expect(placementRevision).toBe(Number.MAX_SAFE_INTEGER - 1);
+    const before = storage.readSegmentedStockHead();
+    const move = {
+      operationId: "boundary-move", occurredAtEpochMs: time2,
+      nodeId: "boundary-CART", into: "boundary-B", expectedParent: "boundary-A",
+    };
+    const native = vi.spyOn(storage, "commitSegmentedPlacementChange");
+    try {
+      if (startCount) {
+        await expect(inventory.placement.move(move)).rejects.toThrow("nextRevision");
+        expect(native).toHaveBeenCalled();
+        expect(await inventory.read.placementParent("boundary-CART")).toBe("boundary-A");
+        expect(storage.readPlacementSegment().revision()).toBe(placementRevision);
+        expect(storage.readSegmentedStockHead()).toEqual(before);
+        expect(await storage.readOperation(move.operationId)).toBeUndefined();
+        expect(await storage.listApplyingOperations({ limit: 10 })).toEqual([]);
+      } else {
+        const completed = await inventory.placement.move(move);
+        expect(native).toHaveBeenCalled();
+        expect(completed.receipt.worldRevision).toBe(Number.MAX_SAFE_INTEGER);
+        expect(await inventory.read.placementParent("boundary-CART")).toBe("boundary-B");
+        const published = storage.readSegmentedStockHead();
+        expect(await inventory.placement.move(move)).toEqual({ ...completed, replayed: true });
+        await expect(inventory.placement.move({ ...move, reason: "changed" })).rejects.toThrow("changed intent");
+        expect(await storage.readOperation(move.operationId)).toMatchObject({ receipt: completed.receipt, event: completed.event });
+        expect(storage.readSegmentedStockHead()).toEqual(published);
+      }
+    } finally {
+      native.mockRestore();
+    }
+  });
+
   it.each([false, true].flatMap((canonical) =>
     [undefined, null, "<unspecified>", "<unplaced>"].map((expectedParent) => ({ canonical, expectedParent }))))(
     "keeps tagged placement expectations distinct across exact and changed retries (canonical=$canonical, parent=$expectedParent)",
