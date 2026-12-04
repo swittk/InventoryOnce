@@ -2418,3 +2418,91 @@ it("reuses complete ancestry posting groups across public feasibility stock rows
   // Each claim contributes its one root key; the shared physical path is expanded only once.
   expect(subtreeKeySerializations).toBeLessThanOrEqual(lotCount + depth + 1);
 });
+
+/** Mixed owner and custodian rejections share one complete posting proof without consuming its candidates. */
+it.each([12, 24])("reuses mixed rejected filters across %i distinct lot clauses", async (size) => {
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({ catalog: createTabletCatalog(), storage, clock: { nowEpochMs: () => time1 } });
+  const lotIds = Array.from({ length: size }, (_, index) => `mixed-query-lot-${String(index).padStart(2, "0")}`);
+  const peerIds = Array.from({ length: size }, (_, index) => `mixed-rejected-${String(index).padStart(2, "0")}`);
+  await inventory.stock.receiveMany({ operationId: "mixed-filter-stock", occurredAtEpochMs: time0, lines: [
+    { to: loosePosition("mixed-P", { ownerId: "X", custodianId: "Y", lotId: "owner-backing" }), amount: stockAmount(String(size), "piece") },
+    { to: loosePosition("mixed-P", { ownerId: "Y", custodianId: "X", lotId: "custodian-backing" }), amount: stockAmount(String(size), "piece") },
+    ...lotIds.flatMap((lotId) => [
+      { to: loosePosition("mixed-P", { ownerId: "Y", custodianId: "Y", lotId }), amount: stockAmount("1", "piece") },
+      { to: loosePosition("mixed-Q", { ownerId: "Y", custodianId: "Y", lotId }), amount: stockAmount(String(size + 2), "piece") },
+    ]),
+  ] });
+  for (const [index, reservationId] of peerIds.entries()) await inventory.reservations.reserve({
+    operationId: "reserve-" + reservationId, reservationId, itemRevisionId: "item-a-v2",
+    selector: { itemId: "item-a", placementNodeIds: ["mixed-P"],
+      ...(index < size / 2 ? { ownerIds: ["X"] } : { ownerIds: ["Y"], custodianIds: ["X"] }) },
+    requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+  });
+  for (let index = 0; index <= size; index += 1) await inventory.reservations.reserve({
+    operationId: "reserve-mixed-wide-" + index, reservationId: "mixed-wide-" + index, itemRevisionId: "item-a-v2",
+    selector: { itemId: "item-a", placementNodeIds: ["mixed-Q"], ownerIds: ["Y"], custodianIds: ["Y"] },
+    requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+  });
+  for (const lotId of lotIds) await inventory.reservations.reserve({
+    operationId: "reserve-mixed-lot-" + lotId, reservationId: "mixed-lot-" + lotId, itemRevisionId: "item-a-v2",
+    selector: { itemId: "item-a", placementNodeIds: ["mixed-Q"], ownerIds: ["Y"], custodianIds: ["Y"], lotIds: [lotId] },
+    requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+  });
+  const selected = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["mixed-P"], ownerIds: ["Y"], custodianIds: ["Y"] });
+  const ownerPositive = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["mixed-P"], ownerIds: ["X"] });
+  const custodianPositive = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["mixed-P"], custodianIds: ["X"] });
+  expect(selected).toHaveLength(size);
+  expect(ownerPositive).toHaveLength(1);
+  expect(custodianPositive).toHaveLength(1);
+  const positions = selected.map(({ key }) => ({ position: key, ancestry: [] }));
+  const positives = [...ownerPositive, ...custodianPositive].map(({ key }) => ({ position: key, ancestry: [] }));
+  const ownerY = JSON.stringify(["broad", "item-a-v2", "owner", "value", "Y"]);
+  const ownerX = JSON.stringify(["broad", "item-a-v2", "owner", "value", "X"]);
+  const custodianY = JSON.stringify(["broad", "item-a-v2", "custodian", "value", "Y"]);
+  const custodianX = JSON.stringify(["broad", "item-a-v2", "custodian", "value", "X"]);
+  let candidateVisits = 0;
+  let countingAdvances = 0;
+  const nativeHas = Set.prototype.has;
+  /** Observe native membership work without changing stored intervals or public query inputs. */
+  const visits = vi.spyOn(Set.prototype, "has").mockImplementation(function <Value>(this: Set<Value>, value: Value): boolean {
+    if (typeof value === "string" && value.startsWith("mixed-rejected-")) candidateVisits += 1;
+    return nativeHas.call(this, value);
+  });
+  try {
+    const counted = observeReservationPostingCounts({ query: () => storage.querySegmentedReservations({ positions, atEpochMs: time1 }) });
+    expect(counted.result.operations).toEqual([]);
+    countingAdvances = counted.advances;
+  } finally { visits.mockRestore(); }
+  /** Both later alternatives must retain their complete immutable claims in this same multi-position query. */
+  expect(storage.querySegmentedReservations({ positions: [...positions, ...positives], atEpochMs: time1 })
+    .operations.map(({ operationId }) => operationId)).toEqual(peerIds.map((id) => "reserve-" + id));
+
+  const world = await storage.readWorld();
+  const head = storage.readSegmentedStockHead();
+  let graphRejectionProbes = 0;
+  /** The component graph must reuse the same mixed proof before any reservation-ID deduplication. */
+  const graphVisits = vi.spyOn(Set.prototype, "has").mockImplementation(function <Value>(this: Set<Value>, value: Value): boolean {
+    if ((value === ownerY && nativeHas.call(this, ownerX)) ||
+        (value === custodianY && nativeHas.call(this, custodianX))) graphRejectionProbes += 1;
+    return nativeHas.call(this, value);
+  });
+  try {
+    const unrelated = inventoryReservationCompetitionBookForPositions({
+      catalog: createTabletCatalog(), projection: world.projection, book: world.reservations,
+      positions: selected.map(({ key }) => key), atEpochMs: time1,
+    });
+    expect(inventoryReservationsAt(unrelated, time1)).toEqual([]);
+  } finally { graphVisits.mockRestore(); }
+  const connected = inventoryReservationCompetitionBookForPositions({
+    catalog: createTabletCatalog(), projection: world.projection, book: world.reservations,
+    positions: [...selected, ...ownerPositive, ...custodianPositive].map(({ key }) => key), atEpochMs: time1,
+  });
+  expect(inventoryReservationsAt(connected, time1).map(({ reservationId }) => reservationId)).toEqual(peerIds);
+  expect(storage.readSegmentedStockHead()).toEqual(head);
+  console.info("mixed rejection work", JSON.stringify({ size, candidateVisits, countingAdvances, graphRejectionProbes }));
+  expect(candidateVisits).toBeGreaterThan(0);
+  expect(graphRejectionProbes).toBeGreaterThan(0);
+  expect(candidateVisits).toBeLessThanOrEqual(size * 2);
+  expect(graphRejectionProbes).toBeLessThanOrEqual(size * 2);
+}, 30_000);

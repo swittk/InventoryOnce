@@ -426,12 +426,8 @@ interface ReservationCompetitionComponent {
   readonly positionIds: Set<string>;
   /** Whether a changed claim or pre-event physical resource reaches this component. */
   seeded: boolean;
-  /** Diagnostic-only eligible claim edges, captured by the same indexed physical discovery. */
+  /** Diagnostic-only potential eligibility; solver edge limits apply after shared deficit attribution. */
   readonly claimsByPosition?: Map<string, ReadonlySet<InventoryReservation>>;
-  /** Number of real positive edges already retained for this diagnostic component. */
-  edgeCount: number;
-  /** Only components containing a broad claim use the bounded assignment graph. */
-  hasBroadClaim: boolean;
 }
 
 /** A current or prior scope fragment sharing one logical claim component. */
@@ -498,10 +494,6 @@ function reservationCompetitionComponents(
           /** Reuse indexed eligibility instead of rebuilding a claim-by-stock matrix. */
           claimsByPosition: new Map<string, ReadonlySet<InventoryReservation>>(),
         } : {}),
-        /** No capacity row has connected this claim yet. */
-        edgeCount: 0,
-        /** Exact bindings retain their linear solver until a real broad competitor joins them. */
-        hasBroadClaim: claims.get(id)?.allocations.length === 0,
       };
       components.set(id, component);
     }
@@ -537,12 +529,9 @@ function reservationCompetitionComponents(
     second.parent = first;
     first.size += second.size;
     first.seeded ||= second.seeded;
-    first.hasBroadClaim ||= second.hasBroadClaim;
     for (const identity of second.positionIds) first.positionIds.add(identity);
     if (first.claimsByPosition !== undefined && second.claimsByPosition !== undefined) {
       for (const [identity, claims] of second.claimsByPosition) first.claimsByPosition.set(identity, claims);
-      first.edgeCount += second.edgeCount;
-      if (first.hasBroadClaim) assertReservationFeasibilityEdgeCount(first.edgeCount);
     }
     for (const [group, count] of second.groups) first.groups.set(group, (first.groups.get(group) ?? 0) + count);
     checkReachedLimit(first);
@@ -612,8 +601,8 @@ function reservationCompetitionComponents(
   const preparedGroups = new Map<string, PreparedCompetitionKeyGroup>();
   /** Reused source groups skip serialization without retaining ephemeral row-specific groups. */
   const preparedGroupSources = new WeakMap<InventoryReservationIndexKeyGroup, PreparedCompetitionKeyGroup>();
-  /** Only a complete posting pass can establish one group's universal exclusion. */
-  const excludedPostingGroups = new Map<string, Set<PreparedCompetitionKeyGroup>>();
+  /** Each complete posting proof retains only the groups that collectively excluded its scope fragments. */
+  const excludedPostingGroups = new Map<string, ReadonlySet<PreparedCompetitionKeyGroup>[]>();
   /** Prepare one immutable group without changing its ordered posting alternatives. */
   function prepareGroup(source: InventoryReservationIndexKeyGroup): PreparedCompetitionKeyGroup {
     const prepared = preparedGroupSources.get(source);
@@ -709,24 +698,25 @@ function reservationCompetitionComponents(
       for (const key of smallest.keys) {
         const excludedGroups = excludedPostingGroups.get(key);
         let excluded = false;
-        if (excludedGroups !== undefined) for (const group of groups) {
-          if (excludedGroups.has(group)) { excluded = true; break; }
+        if (excludedGroups !== undefined) for (const proof of excludedGroups) {
+          let applies = true;
+          for (const group of proof) if (!groups.includes(group)) { applies = false; break; }
+          if (applies) { excluded = true; break; }
         }
         if (excluded) continue;
-        /** A positive intersection or different rejection cannot authorize a reusable exclusion. */
-        let rejectedGroup: PreparedCompetitionKeyGroup | undefined;
-        /** A previously inspected fragment also prevents a new complete-posting proof. */
-        let inspectedCandidate = false;
+        /** Retain each first-failed group only after the full posting proves their combined exclusion. */
+        const rejectedGroups = new Set<PreparedCompetitionKeyGroup>();
+        /** A group-passing or already inspected fragment prevents a complete posting proof. */
+        let allCandidatesRejected = true;
         for (const scope of postings.get(key) ?? []) {
-          if (seen.has(scope)) { rejectedGroup = undefined; inspectedCandidate = true; continue; }
+          if (seen.has(scope)) { allCandidatesRejected = false; continue; }
           seen.add(scope);
           let failedGroup: PreparedCompetitionKeyGroup | undefined;
           for (const group of groups) {
             if (!inventoryPostingKeysIntersect(group.membership, scope.keys)) { failedGroup = group; break; }
           }
-          if (!inspectedCandidate) { rejectedGroup = failedGroup; inspectedCandidate = true; }
-          else if (rejectedGroup !== failedGroup) rejectedGroup = undefined;
-          if (failedGroup !== undefined) continue;
+          if (failedGroup !== undefined) { rejectedGroups.add(failedGroup); continue; }
+          allCandidatesRejected = false;
           const claim = scope.claim;
           const eligible = query.deficitPool
             ? claim.allocations.length > 0
@@ -745,22 +735,17 @@ function reservationCompetitionComponents(
           const component = rootOf(scope.component);
           if (seed) { component.seeded = true; checkReachedLimit(component); }
           connected = connected === undefined ? component : join(connected, component);
-          if (eligibleClaims !== undefined && connected.hasBroadClaim) {
-            assertReservationFeasibilityEdgeCount(connected.edgeCount + eligibleClaims.size);
-          }
         }
         // Keep every base scope: a later owner, lot, ancestry or residual may still need its positive edge.
-        if (rejectedGroup !== undefined) {
+        if (allCandidatesRejected && rejectedGroups.size > 0) {
           let excluded = excludedPostingGroups.get(key);
-          if (excluded === undefined) { excluded = new Set(); excludedPostingGroups.set(key, excluded); }
-          excluded.add(rejectedGroup);
+          if (excluded === undefined) { excluded = []; excludedPostingGroups.set(key, excluded); }
+          excluded.push(rejectedGroups);
         }
       }
     }
     if (connected?.claimsByPosition !== undefined && eligibleClaims !== undefined) {
       connected.claimsByPosition.set(identity, eligibleClaims);
-      connected.edgeCount += eligibleClaims.size;
-      if (connected.hasBroadClaim) assertReservationFeasibilityEdgeCount(connected.edgeCount);
     }
     return connected;
   }
@@ -1786,12 +1771,12 @@ interface ReservationGroupFeasibility {
 export const MAXIMUM_RESERVATION_FEASIBILITY_RESERVATIONS = 128;
 /** Maximum positive stock rows evaluated by one whole-stock assignment search. */
 export const MAXIMUM_RESERVATION_FEASIBILITY_POSITIONS = 512;
-/** Maximum claim-to-position eligibility edges accepted before failing closed. */
+/** Maximum post-deficit claim-to-position edges accepted by one flow or assignment search. */
 export const MAXIMUM_RESERVATION_FEASIBILITY_EDGES = 8_192;
 /** Maximum real integer-assignment states explored before asking the caller to narrow scope. */
 export const MAXIMUM_RESERVATION_FEASIBILITY_STATES = 100_000;
 
-/** Bound actual eligibility edges before retaining a larger flow or assignment graph. */
+/** Bound actual post-deficit eligibility edges before retaining a larger flow or assignment graph. */
 function assertReservationFeasibilityEdgeCount(edgeCount: number): void {
   if (edgeCount > MAXIMUM_RESERVATION_FEASIBILITY_EDGES) {
     throw new InventoryReservationFeasibilityLimitError(

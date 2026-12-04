@@ -2400,3 +2400,71 @@ it.each([false, true])("reports disconnected exact bindings beyond the broad edg
     selector: { itemId: item.itemId, placementNodeIds: ["A"] }, requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
   })).rejects.toThrow("too many eligible claim/stock pairs");
 }, 30_000);
+
+/** Component discovery retains signed backing; only post-deficit positive rows consume solver edges. */
+it.each([false, true])("reports separately admitted broad claims after debt removes excess discovery edges (canonical=%s)", async (canonical) => {
+  const item = defineScalarInventoryItem({ itemId: "post-debt-edge", revisionId: "post-debt-edge-v1", axisId: "pieces", unit: "piece" });
+  const catalog = defineInventoryCatalog({ itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId } });
+  const storage = createInMemoryInventoryDurableStorage();
+  let now = time1;
+  const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage, catalog,
+    { nowEpochMs: () => now }, InventoryDeficitPolicy.Record);
+  const rowCount = 8_193;
+  const debtPosition = { itemId: item.itemId, placementNodeId: "debt-X", lotId: "recorded-debt" };
+  await inventory.stock.receiveMany({
+    operationId: "post-debt-edge-stock", occurredAtEpochMs: time0,
+    lines: [
+      ...Array.from({ length: rowCount }, (_, index) => ({
+        to: { itemId: item.itemId, placementNodeId: "debt-X", lotId: `stock-${String(index).padStart(5, "0")}` },
+        amount: stockAmount("1", "piece"),
+      })),
+      { to: { itemId: item.itemId, placementNodeId: "debt-Y" }, amount: stockAmount("1", "piece") },
+    ],
+  });
+  await inventory.stock.issue({
+    operationId: "post-debt-edge-loss", occurredAtEpochMs: time0,
+    from: debtPosition, amount: stockAmount("8192", "piece"),
+  });
+  const admitted = [];
+  for (const placementNodeId of ["debt-X", "debt-Y"]) admitted.push((await inventory.reservations.reserve({
+    operationId: "reserve-" + placementNodeId, reservationId: placementNodeId, itemRevisionId: item.revisionId,
+    selector: { itemId: item.itemId, placementNodeIds: [placementNodeId] },
+    requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+  })).reservation);
+  expect(admitted.map(({ status }) => status)).toEqual([InventoryReservationStatus.Active, InventoryReservationStatus.Active]);
+  const signedRows = await inventory.read.positions({ itemId: item.itemId, placementNodeIds: ["debt-X"] });
+  expect(signedRows).toHaveLength(rowCount + 1);
+  expect(signedRows.find(({ key }) => key.lotId === "recorded-debt")?.measurements.primary.quantity).toEqual(parseQuantity("-8192", "piece"));
+  const head = storage.readSegmentedStockHead();
+  const world = canonical ? undefined : vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Post-deficit reporting requested the complete world."));
+  console.info("post-deficit admitted report", { canonical, positiveRows: rowCount, recordedDebt: 8192, admittedClaims: admitted.length });
+  try {
+    expect(await inventory.read.reservationFeasibility(time1)).toEqual({
+      atEpochMs: time1, status: InventoryReservationFeasibilityStatus.Feasible,
+      groups: [{ itemId: item.itemId, axisId: "pieces", reservationIds: ["debt-X", "debt-Y"],
+        requested: parseQuantity("2", "piece"), fulfillable: parseQuantity("2", "piece"), shortage: parseQuantity("0", "piece") }],
+    });
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+    expect(world?.mock.calls ?? []).toEqual([]);
+  } finally { world?.mockRestore(); }
+  for (const reservation of admitted) expect(await inventory.read.reservation(reservation.reservationId)).toEqual(reservation);
+
+  /** A further accepted physical loss leaves the same claims short by exactly one piece. */
+  now = time2;
+  await inventory.stock.issue({
+    operationId: "post-debt-edge-later-loss", occurredAtEpochMs: time2,
+    from: debtPosition, amount: stockAmount("1", "piece"),
+  });
+  expect(await inventory.read.reservationFeasibility(time2)).toEqual({
+    atEpochMs: time2, status: InventoryReservationFeasibilityStatus.Shortage,
+    groups: [{ itemId: item.itemId, axisId: "pieces", reservationIds: ["debt-X", "debt-Y"],
+      requested: parseQuantity("2", "piece"), fulfillable: parseQuantity("1", "piece"), shortage: parseQuantity("1", "piece") }],
+  });
+  /** Repaid debt restores all 8,193 usable edges, which still exceed the existing solver limit. */
+  now = time3;
+  await inventory.stock.receive({
+    operationId: "post-debt-edge-repayment", occurredAtEpochMs: time3,
+    to: debtPosition, amount: stockAmount("8193", "piece"),
+  });
+  await expect(inventory.read.reservationFeasibility(time3)).rejects.toThrow("too many eligible claim/stock pairs");
+}, 30_000);

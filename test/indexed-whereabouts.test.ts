@@ -1198,3 +1198,95 @@ it("collects wide journal cohort membership without discarded item sets", async 
     expect(cohortOnly).toEqual({ cohortItemSetEntries: 0, itemSetAdds: 0 });
   } finally { add.mockRestore(); retain.mockRestore(); }
 });
+
+/** Retention counts only distinct future selected histories, even when a repair names many omitted cohorts. */
+it.each([false, true])("counts future selected repair consumers before retaining membership (shared=%s)", async (shared) => {
+  const item = defineScalarInventoryItem({ itemId: "future-consumer", revisionId: "future-consumer-v1", axisId: "pieces", unit: "piece" });
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({ storage, clock: clockAt(time3), catalog: defineInventoryCatalog({
+    itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId },
+  }) });
+  const size = 64;
+  const source = { itemId: item.itemId, placementNodeId: "future-consumer-source" };
+  await inventory.stock.receive({
+    operationId: "future-consumer-stock", occurredAtEpochMs: time0, to: source, amount: stockAmount(String(size + 4), "piece"),
+  });
+  const selected = [];
+  for (const operationId of ["future-selected-a", "future-selected-b"]) selected.push(whereaboutsCohort((await inventory.stock.detach({
+    operationId, occurredAtEpochMs: time1, from: source, amount: stockAmount("2", "piece"),
+  })).event));
+  selected.sort((left, right) => left.whereaboutsId < right.whereaboutsId ? -1 : left.whereaboutsId > right.whereaboutsId ? 1 : 0);
+  const first = selected[0];
+  const last = selected[1];
+  if (first === undefined || last === undefined) throw new Error("Expected two public selected cohorts.");
+  const assertionPrefixes = Array.from({ length: size }, (_, index) => "future-omitted-" + index);
+  const added = await inventory.stock.recordHistorical({
+    operationId: "future-noise-add", occurredAtEpochMs: time3, reason: "Retain independently recovered historical intervals.",
+    assertions: assertionPrefixes.flatMap<NonNullable<Parameters<typeof inventory.stock.recordHistorical>[0]["assertions"]>[number]>(
+      /** Real missing and recovery recipes create history-only identities without inventing event fields. */
+      (prefix) => [{
+        assertionId: prefix + "-missing",
+        assert: (plans) => plans.markMissing({ occurredAtEpochMs: time0 + 1, from: source, amount: stockAmount("1", "piece") }),
+      }, {
+        assertionId: prefix + "-place",
+        assert: (plans) => plans.place({ occurredAtEpochMs: time0 + 2, from: plans.outputOf(prefix + "-missing"),
+          into: source.placementNodeId, amount: stockAmount("1", "piece") }),
+      }],
+    ),
+  });
+  const unselectedIds = new Set<string>();
+  for (const assertion of added.event.historicalRepair?.assertions ?? []) {
+    if (assertion.assertionId.endsWith("-missing")) unselectedIds.add(whereaboutsCohort(assertion.event).whereaboutsId);
+  }
+  expect(unselectedIds.size).toBe(size);
+  const repair = await inventory.stock.recordHistorical({
+    operationId: "future-selected-repair", occurredAtEpochMs: time3, reason: "Replace superseded intervals with observed selected recoveries.",
+    omittedAssertionIds: assertionPrefixes.flatMap((prefix) => [prefix + "-missing", prefix + "-place"]),
+    assertions: (shared ? selected : [first]).map((cohort, index) => ({
+      assertionId: "future-selected-place-" + index,
+      assert: (plans) => plans.place({ occurredAtEpochMs: time2, from: cohort.position,
+        into: source.placementNodeId, amount: stockAmount("1", "piece") }),
+    })),
+  });
+  expect(repair.event.historicalImpact?.whereaboutsIds).toEqual(expect.arrayContaining([...unselectedIds]));
+  const selectedIds = new Set(selected.map(({ whereaboutsId }) => whereaboutsId));
+  const membership = whereaboutsMembership.inventoryEventWhereaboutsItemMembership(repair.event, undefined, selectedIds);
+  expect([...membership.keys()].sort()).toEqual((shared ? selected : [first]).map(({ whereaboutsId }) => whereaboutsId).sort());
+  if (shared) {
+    /** The future cohort occurs in both evidence sources and must spend exactly one consumer count. */
+    expect(membership.has(last.whereaboutsId)).toBe(true);
+    expect(repair.event.historicalImpact?.whereaboutsIds).toContain(last.whereaboutsId);
+  }
+  const projection = (await storage.readWorld()).projection;
+  /** Independent exact-cohort reductions provide complete history, item and current-position controls. */
+  const expected = selected.flatMap(({ whereaboutsId }) => inventoryWhereaboutsLifecycles(projection, new Set([whereaboutsId])));
+  let unselectedAdds = 0;
+  let sharedEntries = 0;
+  let sharedConsumers: number | undefined;
+  const nativeAdd = Set.prototype.add;
+  /** Count actual retained identities while leaving every immutable event and native Set result unchanged. */
+  const add = vi.spyOn(Set.prototype, "add").mockImplementation(function <Value>(this: Set<Value>, value: Value) {
+    if (typeof value === "string" && unselectedIds.has(value)) unselectedAdds += 1;
+    return nativeAdd.call(this, value);
+  });
+  const nativeSet = Map.prototype.set;
+  /** Observe only the target event's real shared-cache entry and its exact future-consumer count. */
+  const retain = vi.spyOn(Map.prototype, "set").mockImplementation(function <Key, Value>(this: Map<Key, Value>, key: Key, value: Value) {
+    if (key === repair.event.eventId && typeof value === "object" && value !== null &&
+        "remainingConsumers" in value && typeof value.remainingConsumers === "number") {
+      sharedEntries += 1;
+      sharedConsumers = value.remainingConsumers;
+    }
+    return nativeSet.call(this, key, value);
+  });
+  let result;
+  try { result = inventoryWhereaboutsLifecycles(projection, selectedIds); }
+  finally { retain.mockRestore(); add.mockRestore(); }
+  expect(result).toEqual(expected);
+  expect(result?.find(({ whereaboutsId }) => whereaboutsId === first.whereaboutsId)?.history.map(({ event }) => event.operationId))
+    .toEqual(["future-selected-a", "future-selected-repair"]);
+  expect(sharedEntries).toBe(shared ? 1 : 0);
+  expect(sharedConsumers).toBe(shared ? 1 : undefined);
+  console.info("future selected repair retention", { shared, unselectedCohorts: size, unselectedAdds, sharedEntries, sharedConsumers });
+  expect(unselectedAdds).toBe(0);
+});

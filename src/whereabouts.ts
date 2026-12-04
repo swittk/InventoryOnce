@@ -1,4 +1,4 @@
-import { inventoryEventWhereaboutsItemMembership, inventoryEventWhereaboutsMembershipFromItems } from "./whereabouts-membership.js";
+import { inventoryEventWhereaboutsItemMembership } from "./whereabouts-membership.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import {
   InventoryEventKind,
@@ -179,11 +179,16 @@ export function inventoryWhereaboutsLifecycles(
         itemMembership = inventoryEventWhereaboutsItemMembership(event, root, canShare ? selectedCohorts : currentCohort);
         if (canShare && itemMembershipByEventId !== undefined && itemMembership.size > 0 &&
             itemMembership.size + (event.historicalImpact?.whereaboutsIds.length ?? 0) > 1) {
-          /** A nonempty shared item map may also serve later history-only cohort consumers. */
-          let remainingConsumers = 0;
-          for (const cohortId of inventoryEventWhereaboutsMembershipFromItems(event, itemMembership)) {
-            if (remainingCohorts?.has(cohortId)) remainingConsumers += 1;
+          /** Filter before retention so unrelated impact cohorts never enter the cache bookkeeping set. */
+          const futureConsumers = new Set<string>();
+          for (const cohortId of itemMembership.keys()) {
+            if (remainingCohorts?.has(cohortId)) futureConsumers.add(cohortId);
           }
+          for (const cohortId of event.historicalImpact?.whereaboutsIds ?? []) {
+            if (remainingCohorts?.has(cohortId)) futureConsumers.add(cohortId);
+          }
+          /** A future cohort named by both physical items and repair impact consumes one cache visit. */
+          const remainingConsumers = futureConsumers.size;
           if (remainingConsumers > 0) {
             /** Set sizes measure retention without walking the individual item identities again. */
             let itemMembershipCount = 0;
