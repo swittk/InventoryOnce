@@ -4176,3 +4176,8 @@ The storage adapter contract now names both public resource and historical depen
 Carrier reconciliation appends derived changes with ordered loops after the existing final-forest validation. Live parent batches retain their order and child-first retirements retain their existing bound and ordering. The complete indexed-planning capability contract is unchanged.
 
 Both strict TypeScript checks passed. The posting/omission conformance case and four existing carrier publication, occupied-depletion and retirement controls passed. Integrated generated assurance and full qualification remain separate from these focused checks.
+
+
+## 2026-12-04 — Classify the public dependency-index helper
+
+The storage entrypoint dependency-index helper now uses the existing retained-history assurance family, alongside the public resource and cohort key builders. This keeps the newly exposed helper within the established exhaustive API classification.

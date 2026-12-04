@@ -164,7 +164,7 @@ def storage_export_family(name):
  # Native publication applies the same retained transfer lifecycle reducer.
  if name == 'applyInventoryTransferLifecycleEvent': return 'transfer-lifecycle'
  # Generic postings and scoped cohort discovery share retained-history semantics.
- if name in {'inventoryEventResourceKeys','inventoryWhereaboutsItemEventKey','inventoryOutgoingGenealogyEventKey'}: return 'read-history'
+ if name in {'inventoryEventResourceKeys','inventoryEventDependencyIndexKeys','inventoryWhereaboutsItemEventKey','inventoryOutgoingGenealogyEventKey'}: return 'read-history'
  # Exact query matching and evidence selection are observations at one lifecycle cut.
  if name in {'inventoryReservationMatchesQuery','inventoryReservationExactEvidenceForPool'}: return 'read-current'
  # Consumption admission still owns its exact issue and non-worsening shortage rules.
