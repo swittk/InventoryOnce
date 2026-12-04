@@ -4196,3 +4196,10 @@ Catalogue extension intent now treats identical normalized revision repeats as a
 Keyed collection admission reuses proven membership from completed new roll-ups only for the exact item revisions requested by their conversions. Unrequested membership still uses the existing traversal, and a single new roll-up over a retained chain keeps its bounded walk.
 
 Five focused regression cases first failed on the prior source. The corrected source passed those cases and 27 existing controls, plus both strict TypeScript checks. These focused checks preserve fresh-family race rejection, immutable intent conflicts, retained roll-up membership validation, and current-selection behavior.
+
+
+## 2026-12-04 — Reuse shared filters in mixed reservation exclusions
+
+Reservation posting queries and the competition graph now retain one lazy exclusion-only key union per selected posting when a mixed rejection reuses one filter. A changed lot can reuse the owner-filtered keys without scanning the same rejected claims again. Base claims remain available for other owners and later matching lots; a positive union still runs the existing exact matcher. The union is confined to one immutable calculation and does not assert a general linear bound for arbitrary conjunctive queries.
+
+Two public lifecycle cases reduced candidate visits from 144 and 576 to 12 and 24. Selected posting and graph membership probes also stay within their declared linear bounds, and later owner/lot positive controls retain every claim. All 67 tests in the reservation file and both strict TypeScript checks pass. Existing placed-query fixtures now capture the actual direct-to-root ancestry before work observation, including the root itself.

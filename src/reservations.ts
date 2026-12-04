@@ -605,6 +605,13 @@ function reservationCompetitionComponents(
   const excludedPostingGroups = new Map<string, Set<PreparedCompetitionKeyGroup>>();
   /** Mixed rejections retain their separate complete-posting conjunctions. */
   const excludedPostingConjunctions = new Map<string, ReadonlySet<PreparedCompetitionKeyGroup>[]>();
+  /** One lazy group projection per selected posting reuses a shared part of mixed rejections. */
+  const projectedPostingKeys = new Map<string, {
+    /** The immutable prepared group must still be required by the current physical clause. */
+    readonly group: PreparedCompetitionKeyGroup;
+    /** Union of keys on every base scope passing that group; only absent keys prove exclusion. */
+    readonly keys: ReadonlySet<string>;
+  }>();
   /** Prepare one immutable group without changing its ordered posting alternatives. */
   function prepareGroup(source: InventoryReservationIndexKeyGroup): PreparedCompetitionKeyGroup {
     const prepared = preparedGroupSources.get(source);
@@ -706,10 +713,38 @@ function reservationCompetitionComponents(
         if (excluded) continue;
         /** Every group of a retained conjunction must remain in this physical clause. */
         const excludedConjunctions = excludedPostingConjunctions.get(key);
+        /** Changing one filter can still reuse another necessary group from a prior mixed proof. */
+        let sharedGroup: PreparedCompetitionKeyGroup | undefined;
         if (excludedConjunctions !== undefined) for (const proof of excludedConjunctions) {
           let applies = true;
           for (const group of proof) if (!groups.includes(group)) { applies = false; break; }
           if (applies) { excluded = true; break; }
+          if (sharedGroup === undefined) for (const group of groups) {
+            if (proof.has(group)) { sharedGroup = group; break; }
+          }
+        }
+        if (excluded) continue;
+        /** All scope postings were completed before resource traversal, so this projection stays valid. */
+        let projected = projectedPostingKeys.get(key);
+        if (projected === undefined && sharedGroup !== undefined) {
+          /** Retain only physical keys from this posting's filter-passing scope fragments. */
+          const keys = new Set<string>();
+          for (const scope of postings.get(key) ?? []) {
+            if (!inventoryPostingKeysIntersect(sharedGroup.membership, scope.keys)) continue;
+            for (const candidateKey of scope.keys) keys.add(candidateKey);
+          }
+          projected = {
+            /** Keep the exact canonical prepared group identity. */
+            group: sharedGroup,
+            /** Preserve all base scopes; a positive union still needs the existing exact eligibility check. */
+            keys,
+          };
+          projectedPostingKeys.set(key, projected);
+        }
+        if (projected !== undefined && groups.includes(projected.group)) {
+          for (const group of groups) {
+            if (!inventoryPostingKeysIntersect(group.membership, projected.keys)) { excluded = true; break; }
+          }
         }
         if (excluded) continue;
         /** Retain each first-failed group only after the full posting proves their combined exclusion. */

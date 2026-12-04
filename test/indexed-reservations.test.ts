@@ -1615,6 +1615,8 @@ it.each([12, 24])("chooses active posting counts across %i distinct retained lot
       /** Distinct lot alternatives prevent reuse of an identical intersection identity. */
       lotIds,
     });
+    /** Capture the complete direct-to-root path before installing work observers. */
+    const ancestry = await storage.readPlacementSegment().ancestry("posting-P");
     expect(selected).toHaveLength(size);
     /** Only actual candidate identity checks for P peers count toward this witness. */
     let peerVisits = 0;
@@ -1633,12 +1635,12 @@ it.each([12, 24])("chooses active posting counts across %i distinct retained lot
       const counted = observeReservationPostingCounts({ query: () => storage.querySegmentedReservations({
         /** Every query row is copied from actual publicly received stock. */
         positions: selected.map(
-          /** No explicit parent placement exists in this direct-shelf fixture. */
+          /** Reuse the accepted direct-to-root path for this shelf. */
           ({ key }) => ({
             /** Retain the complete public stock key. */
             position: key,
-            /** Direct shelf selectors need no invented ancestry. */
-            ancestry: [],
+            /** Retain the captured root itself in this placement path. */
+            ancestry,
           }),
         ),
         /** All ended Q intervals are excluded at this current cut. */
@@ -1661,12 +1663,12 @@ it.each([12, 24])("chooses active posting counts across %i distinct retained lot
     const positiveCounted = observeReservationPostingCounts({ query: () => storage.querySegmentedReservations({
       /** Query genuine matching physical rows. */
       positions: positive.map(
-        /** Preserve the direct position and empty explicit ancestry. */
+        /** Preserve the direct position and accepted ancestry. */
         ({ key }) => ({
           /** Preserve the complete publicly produced stock key. */
           position: key,
-          /** No explicit parent placement exists in this direct-shelf fixture. */
-          ancestry: [],
+          /** Reuse the accepted direct-to-root path for this shelf. */
+          ancestry,
         }),
       ),
       /** Current active peers are eligible at this cut. */
@@ -1686,8 +1688,8 @@ it.each([12, 24])("chooses active posting counts across %i distinct retained lot
         ({ key }) => ({
           /** Preserve the complete publicly produced stock key. */
           position: key,
-          /** No explicit parent placement exists in this direct-shelf fixture. */
-          ancestry: [],
+          /** Reuse the accepted direct-to-root path for this shelf. */
+          ancestry,
         }),
       ),
       /** A residual mismatch must not poison a subsequent query at this cut. */
@@ -1958,6 +1960,8 @@ it("does not revisit returned claims across distinct live lot intersections", as
     selector: { itemId: "item-a", placementNodeIds: ["Q"], lotIds: [lotId] }, requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
   });
   const rows = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["P"] });
+  /** Capture the complete direct-to-root path before installing work observers. */
+  const ancestry = await storage.readPlacementSegment().ancestry("P");
   let peerVisits = 0;
   const nativeHas = Set.prototype.has;
   /** Observe distinct claim candidate checks while delegating the native membership operation unchanged. */
@@ -1966,7 +1970,7 @@ it("does not revisit returned claims across distinct live lot intersections", as
     return nativeHas.call(this, value);
   });
   try {
-    expect(storage.querySegmentedReservations({ positions: rows.map(({ key }) => ({ position: key, ancestry: [] })), atEpochMs: time1 })
+    expect(storage.querySegmentedReservations({ positions: rows.map(({ key }) => ({ position: key, ancestry })), atEpochMs: time1 })
       .operations.map(({ reservationId }) => reservationId)).toEqual(peerIds);
   } finally { visits.mockRestore(); }
   console.info("shared posting candidate checks", peerVisits);
@@ -2034,10 +2038,12 @@ it.each([12, 24])("reuses rejected owner intersections across %i distinct lot cl
   });
   const selected = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["owner-P"], ownerIds: ["Y"] });
   const positive = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["owner-P"], ownerIds: ["X"] });
+  /** Capture the complete direct-to-root path before installing work observers. */
+  const ancestry = await storage.readPlacementSegment().ancestry("owner-P");
   expect(selected).toHaveLength(size);
   expect(positive).toHaveLength(1);
   /** Real returned position keys make each adapter query a supported physical selection. */
-  const positions = selected.map(({ key }) => ({ position: key, ancestry: [] }));
+  const positions = selected.map(({ key }) => ({ position: key, ancestry }));
   /** Observe owner membership separately, including filtering done before reservation-ID deduplication. */
   const selectedOwnerPosting = JSON.stringify(["broad", "item-a-v2", "owner", "value", "Y"]);
   let candidateVisits = 0;
@@ -2057,11 +2063,11 @@ it.each([12, 24])("reuses rejected owner intersections across %i distinct lot cl
   } finally { visits.mockRestore(); }
   /** A later owner-X clause in this same query still needs all rejected placement candidates. */
   expect(storage.querySegmentedReservations({
-    positions: [...positions, ...positive.map(({ key }) => ({ position: key, ancestry: [] }))], atEpochMs: time1,
+    positions: [...positions, ...positive.map(({ key }) => ({ position: key, ancestry }))], atEpochMs: time1,
   }).operations.map(({ reservationId }) => reservationId)).toEqual(peerIds);
   /** A separate positive query also preserves the exact immutable reserve operation identities. */
   expect(storage.querySegmentedReservations({
-    positions: positive.map(({ key }) => ({ position: key, ancestry: [] })), atEpochMs: time1,
+    positions: positive.map(({ key }) => ({ position: key, ancestry })), atEpochMs: time1,
   }).operations.map(({ operationId }) => operationId)).toEqual(peerIds.map((id) => "reserve-" + id));
   console.info("rejected owner intersection work", JSON.stringify({ size, candidateVisits, ownerMembershipProbes, countingAdvances }));
   expect(ownerMembershipProbes).toBeGreaterThan(0);
@@ -2623,11 +2629,13 @@ it.each([12, 24])("reuses mixed rejected filters across %i distinct lot clauses"
   const selected = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["mixed-P"], ownerIds: ["Y"], custodianIds: ["Y"] });
   const ownerPositive = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["mixed-P"], ownerIds: ["X"] });
   const custodianPositive = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["mixed-P"], custodianIds: ["X"] });
+  /** Capture the complete direct-to-root path before installing work observers. */
+  const ancestry = await storage.readPlacementSegment().ancestry("mixed-P");
   expect(selected).toHaveLength(size);
   expect(ownerPositive).toHaveLength(1);
   expect(custodianPositive).toHaveLength(1);
-  const positions = selected.map(({ key }) => ({ position: key, ancestry: [] }));
-  const positives = [...ownerPositive, ...custodianPositive].map(({ key }) => ({ position: key, ancestry: [] }));
+  const positions = selected.map(({ key }) => ({ position: key, ancestry }));
+  const positives = [...ownerPositive, ...custodianPositive].map(({ key }) => ({ position: key, ancestry }));
   const ownerY = JSON.stringify(["broad", "item-a-v2", "owner", "value", "Y"]);
   const ownerX = JSON.stringify(["broad", "item-a-v2", "owner", "value", "X"]);
   const custodianY = JSON.stringify(["broad", "item-a-v2", "custodian", "value", "Y"]);
@@ -2711,10 +2719,12 @@ it.each([12, 24])("indexes singleton rejection proofs across %i distinct backed 
   });
   const selected = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["singleton-P"], lotIds });
   const positive = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["singleton-P"], lotIds: ["Z"] });
+  /** Capture the complete direct-to-root path before installing work observers. */
+  const ancestry = await storage.readPlacementSegment().ancestry("singleton-P");
   expect(selected).toHaveLength(size);
   expect(positive).toHaveLength(1);
-  const positions = selected.map(({ key }) => ({ position: key, ancestry: [] }));
-  const positivePositions = positive.map(({ key }) => ({ position: key, ancestry: [] }));
+  const positions = selected.map(({ key }) => ({ position: key, ancestry }));
+  const positivePositions = positive.map(({ key }) => ({ position: key, ancestry }));
   /** Each prepared lot group contains the real Q-wide wildcard posting and one distinct lot posting. */
   const encodedLotWildcard = JSON.stringify(JSON.stringify(["broad", "item-a-v2", "lot", "any"])).slice(1, -1);
   /** Count both linear and indexed membership probes against actual prepared lot-group identities. */
@@ -2993,4 +3003,109 @@ it.each([8, 16])("reuses bounded ancestry key counts across %i distinct active l
   expect(subtreeKeyLookups).toBeGreaterThan(0);
   /** One preparation and one bounded group walk may scale with ancestry and lots, never their product. */
   expect(subtreeKeyLookups).toBeLessThanOrEqual(depth * 4 + lotCount * 2 + 8);
+}, 30_000);
+
+
+/** Shared owner rejections remain reusable when each selected position names a different lot. */
+it.each([12, 24])("reuses shared owner filtering across %i changing lot rejections", async (size) => {
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({
+    /** Use the same public item and reservation axis as ordinary clinical calls. */
+    catalog: createTabletCatalog(),
+    /** All claims and physical rows are published through the native reference adapter. */
+    storage,
+    /** Keep the complete query at the accepted claim cut. */
+    clock: { nowEpochMs: () => time1 },
+  });
+  /** Distinct lots keep the full intersection identity different in every negative clause. */
+  const lotIds = Array.from({ length: size }, (_, index) => `owner-lot-${String(index).padStart(2, "0")}`);
+  /** Exact identities measure real candidate work without changing stored records. */
+  const peerIds = Array.from({ length: size }, (_, index) => `owner-lot-peer-${String(index).padStart(2, "0")}`);
+  await inventory.stock.receiveMany({
+    /** Publish all backing before the ordinary reservation admissions. */
+    operationId: "owner-lot-stock",
+    /** Physical stock precedes the claim cut. */
+    occurredAtEpochMs: time0,
+    /** Both P partitions and the Q claims have independent sufficient backing. */
+    lines: [
+      { to: loosePosition("owner-lot-P", { ownerId: "Y", lotId: "Z" }), amount: stockAmount(String(size), "piece") },
+      { to: loosePosition("owner-lot-P", { ownerId: "X", lotId: "X-backing" }), amount: stockAmount(String(size), "piece") },
+      ...lotIds.flatMap((lotId) => [
+        { to: loosePosition("owner-lot-P", { ownerId: "Y", lotId }), amount: stockAmount("1", "piece") },
+        { to: loosePosition("owner-lot-Q", { ownerId: "Y", lotId }), amount: stockAmount(String(size + 2), "piece") },
+      ]),
+    ],
+  });
+  for (const [index, reservationId] of peerIds.entries()) await inventory.reservations.reserve({
+    operationId: "reserve-" + reservationId, reservationId, itemRevisionId: "item-a-v2",
+    selector: { itemId: "item-a", placementNodeIds: ["owner-lot-P"],
+      ...(index < size / 2 ? { ownerIds: ["Y"], lotIds: ["Z"] } : { ownerIds: ["X"] }) },
+    requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+  });
+  for (let index = 0; index <= size; index += 1) await inventory.reservations.reserve({
+    operationId: "reserve-owner-lot-wide-" + index, reservationId: "owner-lot-wide-" + index, itemRevisionId: "item-a-v2",
+    selector: { itemId: "item-a", placementNodeIds: ["owner-lot-Q"], ownerIds: ["Y"] },
+    requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+  });
+  for (const lotId of lotIds) await inventory.reservations.reserve({
+    operationId: "reserve-owner-lot-" + lotId, reservationId: "owner-lot-claim-" + lotId, itemRevisionId: "item-a-v2",
+    selector: { itemId: "item-a", placementNodeIds: ["owner-lot-Q"], ownerIds: ["Y"], lotIds: [lotId] },
+    requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+  });
+  const selected = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["owner-lot-P"], ownerIds: ["Y"], lotIds });
+  const positive = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["owner-lot-P"], lotIds: ["Z", "X-backing"] });
+  expect(selected).toHaveLength(size);
+  expect(positive).toHaveLength(2);
+  /** Capture the complete direct-root path before installing either work observer. */
+  const ancestry = await storage.readPlacementSegment().ancestry("owner-lot-P");
+  const positions = selected.map(({ key }) => ({ position: key, ancestry }));
+  const positivePositions = positive.map(({ key }) => ({ position: key, ancestry }));
+  const world = await storage.readWorld();
+  const head = storage.readSegmentedStockHead();
+  /** Include actual group membership probes so moving the repeated filtering cannot hide its work. */
+  const lotKeyPrefix = JSON.stringify(["broad", "item-a-v2", "lot"]).slice(0, -1) + ",";
+  const ownerKeyPrefix = JSON.stringify(["broad", "item-a-v2", "owner"]).slice(0, -1) + ",";
+  /** Restrict work observations to P; Q has real broad positive edges for every lot. */
+  const placementKey = JSON.stringify(["broad", "item-a-v2", "placement", "value", "owner-lot-P"]);
+  let candidateVisits = 0;
+  let postingGroupProbes = 0;
+  let graphGroupProbes = 0;
+  let countingAdvances = 0;
+  const nativeHas = Set.prototype.has;
+  const visits = vi.spyOn(Set.prototype, "has").mockImplementation(function <Value>(this: Set<Value>, value: Value): boolean {
+    if (typeof value === "string" && value.startsWith("owner-lot-peer-")) candidateVisits += 1;
+    if (typeof value === "string" && (value.startsWith(lotKeyPrefix) || value.startsWith(ownerKeyPrefix)) && nativeHas.call(this, placementKey)) postingGroupProbes += 1;
+    return nativeHas.call(this, value);
+  });
+  try {
+    const counted = observeReservationPostingCounts({ query: () => storage.querySegmentedReservations({ positions, atEpochMs: time1 }) });
+    expect(counted.result.operations).toEqual([]);
+    countingAdvances = counted.advances;
+  } finally { visits.mockRestore(); }
+  /** The same mixed rejection must stay bounded in the existing competition-graph owner. */
+  const graphVisits = vi.spyOn(Set.prototype, "has").mockImplementation(function <Value>(this: Set<Value>, value: Value): boolean {
+    if (typeof value === "string" && (value.startsWith(lotKeyPrefix) || value.startsWith(ownerKeyPrefix)) && nativeHas.call(this, placementKey)) graphGroupProbes += 1;
+    return nativeHas.call(this, value);
+  });
+  try {
+    const unrelated = inventoryReservationCompetitionBookForPositions({
+      catalog: createTabletCatalog(), projection: world.projection, book: world.reservations,
+      positions: selected.map(({ key }) => key), atEpochMs: time1,
+    });
+    expect(inventoryReservationsAt(unrelated, time1)).toEqual([]);
+  } finally { graphVisits.mockRestore(); }
+  /** Later other-owner and Z-lot queries must retain the complete P claims within the same calculation. */
+  expect(storage.querySegmentedReservations({ positions: [...positions, ...positivePositions], atEpochMs: time1 })
+    .operations.map(({ operationId }) => operationId)).toEqual(peerIds.map((id) => "reserve-" + id));
+  const connected = inventoryReservationCompetitionBookForPositions({
+    catalog: createTabletCatalog(), projection: world.projection, book: world.reservations,
+    positions: [...selected, ...positive].map(({ key }) => key), atEpochMs: time1,
+  });
+  expect(inventoryReservationsAt(connected, time1).map(({ reservationId }) => reservationId)).toEqual(peerIds);
+  expect(storage.readSegmentedStockHead()).toEqual(head);
+  console.info("shared owner changing lot work", JSON.stringify({ size, candidateVisits, postingGroupProbes, graphGroupProbes, countingAdvances }));
+  expect(candidateVisits).toBeGreaterThan(0);
+  expect(candidateVisits).toBeLessThanOrEqual(size * 2);
+  expect(postingGroupProbes).toBeLessThanOrEqual(size * 24);
+  expect(graphGroupProbes).toBeLessThanOrEqual(size * 24);
 }, 30_000);

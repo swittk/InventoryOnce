@@ -548,6 +548,13 @@ export class InMemoryInventoryReservationIndex {
     const exhaustedPostingGroups = new Map<string, Set<number>>();
     /** Mixed rejections require every group of a separate complete-posting conjunction. */
     const exhaustedPostingConjunctions = new Map<string, ReadonlySet<number>[]>();
+    /** Retain at most one reusable group projection per selected posting at this immutable cut. */
+    const projectedPostingKeys = new Map<string, {
+      /** This necessary filter must still occur in a later clause before its projection applies. */
+      readonly groupIdentity: number;
+      /** Union of keys on all candidates passing that filter; absence proves exclusion only. */
+      readonly keys: ReadonlySet<string>;
+    }>();
     /** Shared subtree groups resolve their active alternatives only once at this occurrence cut. */
     const activeGroups = new Map<InventoryReservationIndexKeyGroup, InventoryReservationPreparedKeyGroup>();
     /** Equal active key arrays share a compact identity even when their small clause groups are distinct objects. */
@@ -668,10 +675,39 @@ export class InMemoryInventoryReservationIndex {
         if (excluded) continue;
         /** A conjunction applies only when all of its rejecting groups remain present. */
         const exhaustedConjunctions = exhaustedPostingConjunctions.get(key);
+        /** A repeated part of a mixed proof can narrow later clauses whose other filter changed. */
+        let sharedGroup: InventoryReservationPreparedKeyGroup | undefined;
         if (exhaustedConjunctions !== undefined) for (const proof of exhaustedConjunctions) {
           let applies = true;
           for (const identity of proof) if (!identities.includes(identity)) { applies = false; break; }
           if (applies) { excluded = true; break; }
+          if (sharedGroup === undefined) for (const group of groups) {
+            if (proof.has(group.identity)) { sharedGroup = group; break; }
+          }
+        }
+        if (excluded) continue;
+        /** Build this small exclusion index only after a complete posting has a reused mixed filter. */
+        let projected = projectedPostingKeys.get(key);
+        if (projected === undefined && sharedGroup !== undefined) {
+          /** Index only keys on the selected posting's filter-passing candidates. */
+          const keys = new Set<string>();
+          // The earlier complete-posting proof consumed the iterator; retain every unreturned base candidate.
+          for (const interval of candidatesAtCut.get(key)?.remaining ?? []) {
+            if (!inventoryPostingKeysIntersect(sharedGroup.membership, interval.keys)) continue;
+            for (const candidateKey of interval.keys) keys.add(candidateKey);
+          }
+          projected = {
+            /** Equal active group identities have equal immutable alternative keys. */
+            groupIdentity: sharedGroup.identity,
+            /** A union may overestimate matches, so positive queries still use the exact matcher below. */
+            keys,
+          };
+          projectedPostingKeys.set(key, projected);
+        }
+        if (projected !== undefined && identities.includes(projected.groupIdentity)) {
+          for (const group of groups) {
+            if (!inventoryPostingKeysIntersect(group.membership, projected.keys)) { excluded = true; break; }
+          }
         }
         if (excluded) continue;
         /** Different first-failed groups can together exclude the complete posting. */
