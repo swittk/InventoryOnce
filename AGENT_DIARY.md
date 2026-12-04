@@ -4181,3 +4181,9 @@ Both strict TypeScript checks passed. The posting/omission conformance case and 
 ## 2026-12-04 — Classify the public dependency-index helper
 
 The storage entrypoint dependency-index helper now uses the existing retained-history assurance family, alongside the public resource and cohort key builders. This keeps the newly exposed helper within the established exhaustive API classification.
+
+## 2026-12-04 — Select remaining reservation dependencies by lot
+
+Review32 exposed repeated filtering of the unsubmitted rows in one captured reservation pool when reached claims each allowed the shared lot and a distinct alternative. The private dependency planner now builds exact lot postings lazily for finite allowlists and removes covered candidates from both private indexes. It still applies the full selector, retains failed candidates for later scopes, captures the complete signed pool once, and submits each discovered frontier at both authority cuts. Unrestricted selectors keep their existing traversal.
+
+Two real public reservation regressions preserved their original unchanged-source failures: 12 and 24 reached claims made 78 and 300 predicate visits against predeclared bounds of 24 and 48. With the correction, those visits are 12 and 24; the complete existing reservation file passes all 65 cases, both strict TypeScript checks pass, the one pool read and complete peer closures remain observed, and native world fallback remains trapped. The diary is the only change appended after these focused checks. No claim is made about a globally linear bound for unrestricted selectors.

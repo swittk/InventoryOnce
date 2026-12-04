@@ -330,8 +330,15 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
   const scopes: PendingReservationScope[] = [];
   /** Repeated declarations need no second competition traversal. */
   const scopeIdentities = new Set<string>();
-  /** Equivalent pools retain only original row queries not yet covered by the shared frontier. */
-  const capturedPools = new Map<string, Set<InventoryScopedStockPosition>>();
+  /** Private unsubmitted row queries and optional exact-lot postings for one captured backing pool. */
+  interface CapturedReservationPool {
+    /** Rows not yet covered by the shared query frontier. */
+    readonly rows: Set<InventoryScopedStockPosition>;
+    /** Built once when a finite lot selector needs it, then pruned with the same private row set. */
+    rowsByLotId?: Map<string, Set<InventoryScopedStockPosition>>;
+  }
+  /** Equivalent physical pools share their remaining query candidates. */
+  const capturedPools = new Map<string, CapturedReservationPool>();
   /** Selected signed stock and policy metadata deduplicated by exact position identity. */
   const rows = new Map<string, InventoryScopedStockPosition>();
   /** Accepted direct-to-root paths, including paths of empty allocated positions. */
@@ -473,6 +480,52 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
     await addClaimScope(operation.reservationAfter);
   }
 
+  /** Select only remaining lot candidates when the normalized competition scope has a finite allowlist. */
+  function* candidatePoolRows({ pool, selector }: {
+    /** One captured pool's private unsubmitted candidates. */
+    readonly pool: CapturedReservationPool;
+    /** Full normalized predicate still applied to every returned candidate. */
+    readonly selector: InventoryStockSelector;
+  }): IterableIterator<InventoryScopedStockPosition> {
+    /** Shorthand and explicit Allowed selectors denote the same finite lot set. */
+    const lotIds = selector.lotIds ??
+      (selector.lot?.kind === InventoryOptionalIdentityConstraintKind.Allowed ? selector.lot.valueIds : undefined);
+    if (lotIds === undefined) {
+      yield* pool.rows;
+      return;
+    }
+    if (pool.rowsByLotId === undefined) {
+      /** Only finite lot scopes pay for these exact postings. */
+      const rowsByLotId = new Map<string, Set<InventoryScopedStockPosition>>();
+      for (const row of pool.rows) {
+        const lotId = row.position.key.lotId;
+        if (lotId === undefined) continue;
+        let lotRows = rowsByLotId.get(lotId);
+        if (lotRows === undefined) {
+          lotRows = new Set();
+          rowsByLotId.set(lotId, lotRows);
+        }
+        lotRows.add(row);
+      }
+      pool.rowsByLotId = rowsByLotId;
+    }
+    for (const lotId of lotIds) {
+      const lotRows = pool.rowsByLotId.get(lotId);
+      if (lotRows !== undefined) yield* lotRows;
+    }
+  }
+  /** Consume a query candidate in both private indexes without changing its captured stock row. */
+  function discardPoolRow({ pool, row }: {
+    /** Complete remaining rows and any already-created lot postings. */
+    readonly pool: CapturedReservationPool;
+    /** Covered or ineligible row that cannot add another original query. */
+    readonly row: InventoryScopedStockPosition;
+  }): void {
+    pool.rows.delete(row);
+    const lotId = row.position.key.lotId;
+    if (lotId !== undefined) pool.rowsByLotId?.get(lotId)?.delete(row);
+  }
+
   retainState(input.state);
   if (input.needsStock && input.selector !== undefined) await captureSelectorAncestry(input.selector);
   if (input.needsStock) for (const position of input.initialPositions ?? []) await addPositionScope(position);
@@ -493,13 +546,16 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
       const catalog = await input.context.catalogForKeys([{ kind: InventoryCatalogRecordKind.ItemRevision, id: scope.itemRevisionId }]);
       const item = catalog.itemRevision(scope.itemRevisionId);
       const axis = catalog.measurementAxis(item, item.reservationAxisId);
-      let poolRows = capturedPools.get(scope.poolIdentity);
-      if (poolRows === undefined) {
-        const pool = await storage.readSegmentedStockPool({ selector: scope.selector, itemRevisionId: scope.itemRevisionId,
+      let pool = capturedPools.get(scope.poolIdentity);
+      if (pool === undefined) {
+        const captured = await storage.readSegmentedStockPool({ selector: scope.selector, itemRevisionId: scope.itemRevisionId,
           reservationAtEpochMs: input.recordedAtEpochMs, physicalOnly: true });
-        poolRows = new Set(pool.positions);
-        capturedPools.set(scope.poolIdentity, poolRows);
-        for (const row of poolRows) {
+        pool = {
+          /** Candidate ownership is private; the physical rows retain their captured values. */
+          rows: new Set(captured.positions),
+        };
+        capturedPools.set(scope.poolIdentity, pool);
+        for (const row of pool.rows) {
           const position = row.position;
           const identity = inventoryStockPositionIdentity(position.key);
           if (rows.has(identity)) continue;
@@ -516,23 +572,23 @@ export async function readInventoryReservationDependencies(input: ReadInventoryR
       }
       if (scope.competitionSelector === undefined) continue;
       // Only an unsubmitted original query can add work; a failed residual remains for later scopes.
-      for (const row of poolRows) {
+      for (const row of candidatePoolRows({ pool, selector: scope.competitionSelector })) {
         const position = row.position;
         if (inventoryMeasurementAt(position.measurements, axis.axisId, axis.unit).amountMinor <= 0 ||
             position.key.placementNodeId === undefined || position.key.transferId !== undefined) {
-          poolRows.delete(row);
+          discardPoolRow({ pool, row });
           continue;
         }
         const query = { position: position.key, ancestry: row.ancestry };
         const identity = queryIdentity(query);
         if (frontier.has(identity) || queried.has(identity)) {
-          poolRows.delete(row);
+          discardPoolRow({ pool, row });
           continue;
         }
         if (inventoryScopedStockMatches(position.key, scope.competitionSelector, row.ancestry)) {
           addQuery(query);
           // The shared frontier must still submit this exact position and ancestry at every captured cut.
-          poolRows.delete(row);
+          discardPoolRow({ pool, row });
         }
       }
     }

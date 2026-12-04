@@ -2388,6 +2388,94 @@ it.each([12, 24])("does not refilter covered pool rows across %i reached lot sco
   expect(narrowFilteringVisits).toBe(0);
 }, 30_000);
 
+/** Reached finite lot clauses select only their remaining lot postings inside one captured backing pool. */
+it.each([12, 24])("indexes uncovered lot candidates across %i reached claim scopes", async (size) => {
+  /** Real stock and peer claims precede the one observed public command. */
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({
+    /** Established exact item and packaging definitions. */
+    catalog: createTabletCatalog(),
+    /** Ordinary native publication and reads. */
+    storage,
+    /** Keep occurrence and record authority cuts distinct. */
+    clock: { nowEpochMs: () => time2 },
+  });
+  /** Each peer accepts the shared lot and one distinct alternative. */
+  const lotIds = Array.from({ length: size }, (_, index) => "uncovered-lot-" + String(index).padStart(2, "0"));
+  const peerIds = lotIds.map(/** One exact claim per alternative. */ (lotId) => "claim-" + lotId);
+  await inventory.stock.receiveMany({
+    /** One genuine seed receipt. */
+    operationId: "uncovered-pool-stock",
+    /** Stock exists before the claims. */
+    occurredAtEpochMs: time0,
+    /** One common piece and one alternative piece per peer. */
+    lines: ["uncovered-shared", ...lotIds].map(/** Retain one common physical pool. */ (lotId) => ({
+      /** Exact physical destination and lot. */
+      to: loosePosition("uncovered-pool", { lotId }),
+      /** Exact one-piece stock. */
+      amount: stockAmount("1", "piece"),
+    })),
+  });
+  for (const lotId of lotIds) await inventory.reservations.reserve({
+    /** Stable command identity. */
+    operationId: "reserve-" + lotId,
+    /** Exact peer claim identity. */
+    reservationId: "claim-" + lotId,
+    /** Shared retained active revision. */
+    itemRevisionId: "item-a-v2",
+    /** The common lot discovers each peer's distinct alternative. */
+    selector: { itemId: "item-a", placementNodeIds: ["uncovered-pool"], lotIds: ["uncovered-shared", lotId] },
+    /** Each peer needs one of its two eligible pieces. */
+    requested: parseQuantity("1", "piece"),
+    /** Every peer is active at both checked cuts. */
+    createdAtEpochMs: time1,
+  });
+  /** Observe real predicate work without changing its input or return value. */
+  const matches = vi.spyOn(stockScopeRules, "inventoryScopedStockMatches");
+  const queries = vi.spyOn(storage, "querySegmentedReservations");
+  const pools = vi.spyOn(storage, "readSegmentedStockPool");
+  const worlds = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Finite-lot reserve requested the complete world."));
+  /** Count only reached two-lot clauses, excluding the initial one-lot request. */
+  let reachedLotVisits = 0;
+  try {
+    const result = await inventory.reservations.reserve({
+      /** This is the one measured command. */
+      operationId: "reserve-uncovered-shared",
+      /** Reserve the common piece while all peers retain their alternatives. */
+      reservationId: "uncovered-shared",
+      /** Preserve the same retained item revision. */
+      itemRevisionId: "item-a-v2",
+      /** Reach the entire component through its common lot. */
+      selector: { itemId: "item-a", placementNodeIds: ["uncovered-pool"], lotIds: ["uncovered-shared"] },
+      /** Exact one-piece demand. */
+      requested: parseQuantity("1", "piece"),
+      /** Retain both authority cuts. */
+      createdAtEpochMs: time1,
+    });
+    expect(result.reservation.status).toBe(InventoryReservationStatus.Active);
+    expect(worlds).not.toHaveBeenCalled();
+    expect(pools).toHaveBeenCalledTimes(1);
+    expect(queries.mock.calls.map(/** Submit each frontier at both cuts. */ ([query]) => query.atEpochMs))
+      .toEqual([time1, time2, time1, time2]);
+    for (const selected of queries.mock.results) {
+      if (selected.type !== "return") throw new Error("The native query did not return its actual selection.");
+      expect((await selected.value).operations.map(/** Compare every captured peer. */ ({ reservationId }) => reservationId).sort())
+        .toEqual([...peerIds].sort());
+    }
+    for (const [, selector] of matches.mock.calls) {
+      if (selector.placementNodeIds?.includes("uncovered-pool") !== true) continue;
+      const selectedLots = selector.lotIds ?? selector.lot?.valueIds;
+      if (selectedLots?.length === 2 && selectedLots.includes("uncovered-shared")) reachedLotVisits += 1;
+    }
+  } finally {
+    worlds.mockRestore(); pools.mockRestore(); queries.mockRestore(); matches.mockRestore();
+  }
+  console.info("uncovered finite-lot filtering", JSON.stringify({ size, reachedLotVisits }));
+  expect(reachedLotVisits).toBeGreaterThan(0);
+  /** At most two lot postings per clause; covered rows cannot be searched again. */
+  expect(reachedLotVisits).toBeLessThanOrEqual(size * 2);
+}, 30_000);
+
 /** Rejection by an earlier narrow scope cannot consume the later broad peer's real row dependency. */
 it("retains uncovered pool rows for later matching claim scopes", async () => {
   const storage = createInMemoryInventoryDurableStorage();
