@@ -1820,12 +1820,12 @@ interface ReservationGroupFeasibility {
 export const MAXIMUM_RESERVATION_FEASIBILITY_RESERVATIONS = 128;
 /** Maximum positive stock rows evaluated by one whole-stock assignment search. */
 export const MAXIMUM_RESERVATION_FEASIBILITY_POSITIONS = 512;
-/** Maximum post-deficit claim-to-position edges accepted by one flow or assignment search. */
+/** Maximum usable post-deficit claim-to-position edges accepted by one flow or assignment search. */
 export const MAXIMUM_RESERVATION_FEASIBILITY_EDGES = 8_192;
 /** Maximum real integer-assignment states explored before asking the caller to narrow scope. */
 export const MAXIMUM_RESERVATION_FEASIBILITY_STATES = 100_000;
 
-/** Bound actual post-deficit eligibility edges before retaining a larger flow or assignment graph. */
+/** Bound usable post-deficit edges after any exact split restrictions. */
 function assertReservationFeasibilityEdgeCount(edgeCount: number): void {
   if (edgeCount > MAXIMUM_RESERVATION_FEASIBILITY_EDGES) {
     throw new InventoryReservationFeasibilityLimitError(
@@ -2174,8 +2174,12 @@ function reservationGroupFeasibility({
         ? candidate.frozenWeightOnly === true ? 0n : requested
         : allocated.get(candidate.identity) ?? 0n;
       if (edgeCapacity <= 0n) continue;
-      edgeCount += 1;
-      assertReservationFeasibilityEdgeCount(edgeCount);
+      // Precision-restricted whole edges are counted only after their exact post-deficit ceiling below.
+      // Loose capacity and retained measured bindings keep their existing edge accounting.
+      if (candidate.indivisibleIncrement === undefined || candidate.stockSplit === undefined) {
+        edgeCount += 1;
+        assertReservationFeasibilityEdgeCount(edgeCount);
+      }
       edgeCapacityByReservation[reservationIndex]![positionIndex] = edgeCapacity;
       positivePositionsByReservation?.[reservationIndex]!.push(positionIndex);
       if (hasWholeStock && !requiresLooseProof && candidate.indivisibleIncrement === undefined) {
@@ -2263,6 +2267,9 @@ function reservationGroupFeasibility({
         const edges = edgeCapacityByReservation[reservationIndex];
         if (edges !== undefined) edges[positionIndex] = eligibleCount * incrementMinor;
         if (eligibleCount === 0n) continue;
+        // Only a positive legal split spends the graph's unchanged edge budget.
+        edgeCount += 1;
+        assertReservationFeasibilityEdgeCount(edgeCount);
       }
       eligibleReservationCount += 1;
       rowEligibleDemand += eligibleCount * incrementMinor;

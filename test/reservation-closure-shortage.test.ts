@@ -2473,3 +2473,98 @@ it.each([false, true])("reports separately admitted broad claims after debt remo
   });
   await expect(inventory.read.reservationFeasibility(time3)).rejects.toThrow("too many eligible claim/stock pairs");
 }, 30_000);
+
+/** Post-debt package edges consume the graph budget only when an exact issue remains possible. */
+it.each([false, true])("excludes post-debt package edges with no storable split (canonical=%s)", async (canonical) => {
+  /** Loose pieces may omit volume; fixed packages retain the exact independent split constraint. */
+  const item = defineInventoryItem({
+    ...defineScalarInventoryItem({ itemId: "legal-edge", revisionId: "legal-edge-v1", axisId: "pieces", unit: "piece" }),
+    /** Keep the optional independent axis separate from the reservation's piece count. */
+    independentAxes: [{
+      axisId: "volume", role: InventoryMeasurementAxisRole.Independent,
+      unit: unitCode("L"), requirement: InventoryMeasurementRequirement.Optional,
+    }],
+  });
+  /** Twenty packages store exactly, but every positive take below ten leaves an unstorable remainder. */
+  const packaging = defineInventoryPackaging({
+    itemId: item.itemId, itemRevisionId: item.revisionId, revisionId: "legal-edge-box",
+    packageUnit: unitCode("box"),
+    fixedContents: inventoryMeasurementVector({ axisId: "pieces", quantity: parseQuantity("1", "piece") }, [
+      { axisId: "volume", quantity: parseQuantity("1.000000000000001", "L") },
+    ]),
+  }, item);
+  /** Use the same immutable definitions for both supported publication routes. */
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId }, packagingRevisions: [packaging],
+  });
+  const storage = createInMemoryInventoryDurableStorage();
+  /** Advance the public observation cut with each physical publication. */
+  let now = time1;
+  const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage, catalog,
+    { nowEpochMs: () => now }, InventoryDeficitPolicy.Record);
+  /** 91 private edges and 8,190 package edges exceed the existing 8,192-edge limit before debt. */
+  const claimIds = Array.from({ length: 91 }, (_, index) => "claim-" + String(index).padStart(3, "0"));
+  const packageShelves = Array.from({ length: 90 }, (_, index) => "package-shelf-" + index);
+  await inventory.stock.receiveMany({
+    operationId: "legal-edge-private-stock", occurredAtEpochMs: time0,
+    lines: claimIds.map((lotId) => ({
+      to: { itemId: item.itemId, placementNodeId: "private-store", lotId }, amount: stockAmount("10", "piece"),
+    })),
+  });
+  for (const reservationId of claimIds) await inventory.reservations.reserve({
+    operationId: "legal-edge-reserve-" + reservationId, reservationId, itemRevisionId: item.revisionId,
+    /** The absent shared lot is a genuine later receipt, not a forged reservation binding. */
+    selector: { itemId: item.itemId, lotIds: [reservationId, "shared-packages"] },
+    requested: parseQuantity("10", "piece"), createdAtEpochMs: time1,
+  });
+  /** Every claim is initially and finally backed by its own ten loose pieces. */
+  const expectedGroup = {
+    itemId: item.itemId, axisId: "pieces", reservationIds: claimIds,
+    requested: parseQuantity("910", "piece"), fulfillable: parseQuantity("910", "piece"), shortage: parseQuantity("0", "piece"),
+  };
+  expect((await inventory.read.reservationFeasibility(time1)).groups).toEqual([expectedGroup]);
+
+  now = time2;
+  await inventory.stock.receiveMany({
+    operationId: "legal-edge-packages", occurredAtEpochMs: time2,
+    lines: packageShelves.map((placementNodeId) => ({
+      to: { itemId: item.itemId, placementNodeId, lotId: "shared-packages" }, amount: packageAmount(20, packaging.revisionId),
+    })),
+  });
+  /** Ten-package takes are legal before debt, so the real edge limit must still refuse this graph. */
+  await expect(inventory.read.reservationFeasibility(time2)).rejects.toThrow("too many eligible claim/stock pairs");
+  await inventory.stock.issueMany({
+    operationId: "legal-edge-debt", occurredAtEpochMs: time2,
+    lines: packageShelves.map((placementNodeId) => ({
+      from: { itemId: item.itemId, placementNodeId, lotId: "recorded-debt" }, amount: stockAmount("11", "piece"),
+    })),
+  });
+  /** Physical history retains twenty packages and separate debt; only read-side capacity becomes nine. */
+  const signedRows = await inventory.read.positions({ itemId: item.itemId });
+  expect(signedRows).toHaveLength(271);
+  expect(signedRows.filter(({ key }) => key.lotId === "shared-packages")).toHaveLength(90);
+  expect(signedRows.filter(({ key }) => key.lotId === "recorded-debt")).toHaveLength(90);
+  for (const row of signedRows) {
+    expect(row.measurements.primary.quantity).toEqual(parseQuantity(
+      row.key.lotId === "recorded-debt" ? "-11" : row.key.lotId === "shared-packages" ? "20" : "10", "piece"));
+  }
+  const head = storage.readSegmentedStockHead();
+  const world = canonical ? undefined : vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Native legal-edge report requested the complete world."));
+  try {
+    expect(await inventory.read.reservationFeasibility(time2)).toEqual({
+      atEpochMs: time2, status: InventoryReservationFeasibilityStatus.Feasible, groups: [expectedGroup],
+    });
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+    expect(world?.mock.calls ?? []).toEqual([]);
+  } finally { world?.mockRestore(); }
+
+  /** Repaying one piece per shelf restores ten-package draws and the unchanged real-edge refusal. */
+  now = time3;
+  await inventory.stock.receiveMany({
+    operationId: "legal-edge-repayment", occurredAtEpochMs: time3,
+    lines: packageShelves.map((placementNodeId) => ({
+      to: { itemId: item.itemId, placementNodeId, lotId: "recorded-debt" }, amount: stockAmount("1", "piece"),
+    })),
+  });
+  await expect(inventory.read.reservationFeasibility(time3)).rejects.toThrow("too many eligible claim/stock pairs");
+}, 30_000);

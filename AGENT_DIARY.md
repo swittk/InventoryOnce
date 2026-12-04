@@ -4221,3 +4221,10 @@ The catalogue delta draft and placement candidate helper now use dedicated check
 The generator preserves the helpers' seven existing trace memberships by adding the narrowed family to those same trace declarations. No trace gains an API, witness or direct-execution claim. The alternative auditor change remains unintegrated.
 
 The first integrated assurance generation completed, but its audit rejected a corrected placement result that no longer equalled the broad read family. That actual failure remains retained. This correction received source-only inspection; generation, the assurance audit and runtime qualification remain to be performed on the integrated candidate.
+
+
+## 2026-12-04 — Count only usable reservation split edges
+
+Reservation feasibility now charges precision-restricted package edges only after their post-deficit split ceiling is positive. Original physical split measurements and retained measured allocations keep their existing rules, and genuinely usable graphs remain subject to the same edge limit.
+
+A public native/canonical regression first reproduced the premature limit with private loose backing and recorded package-shelf debt. Both strict TypeScript checks and all 72 cases across the complete reservation-closure and documentation files pass. Controls retain real edge-limit rejection before debt and after repayment.
