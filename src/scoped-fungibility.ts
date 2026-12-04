@@ -299,7 +299,13 @@ export async function readInventoryScopedFungibilityPlan(input: ReadInventorySco
       if (!inventoryPublicationHeadsMatch(catalogContext.head, await storage.readSegmentedStockHead())) continue;
       return result;
     } catch (error) {
-      if (error instanceof InventoryCatalogRevisionConflictError || !inventoryPublicationHeadsMatch(catalogContext.head, await storage.readSegmentedStockHead())) continue;
+      if (error instanceof InventoryCatalogRevisionConflictError) continue;
+      try {
+        if (!inventoryPublicationHeadsMatch(catalogContext.head, await storage.readSegmentedStockHead())) continue;
+      } catch {
+        // A failed diagnostic read cannot establish a conflict or replace the planning failure.
+        throw error;
+      }
       throw error;
     }
   }

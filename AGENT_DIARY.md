@@ -4143,3 +4143,10 @@ Historical restoration indexes only the omitted assertions and retiring envelope
 Composition and historical recovery preserve the original planning failure when a diagnostic operation lookup also fails. Computed count discrepancies compare exact values across redundant decimal scales while authored intent fingerprints retain their existing semantics.
 
 The reservation capability type now reflects its actual readers and publisher. Read-only composition previews can use exact catalogue and lot readers independently of stock publication capability; commit eligibility is unchanged. Focused regression checks cover both supported storage routes, retained solver guards, publication and replay, exact identity, and bounded selected work. Version remains 0.1.2.
+
+
+## 2026-12-04 — Preserve scoped planning failures during diagnostic reads
+
+Revision and fungibility previews, reservation mutation and reads, transfer planning, and count planning now retain their original failure when the subsequent publication-head probe also fails. Typed retry signals still retry directly, and a successful probe can still establish contention. Counts use canonical acquisition for a stable unsupported scope only after a successful head read.
+
+Seven supported dependency-failure cases reproduced the lost error before the change. Both strict TypeScript checks and all 193 tests in the five affected files passed with the correction, including publication and replay controls. The existing solver budgets and indexed retry exhaustion policies are unchanged.

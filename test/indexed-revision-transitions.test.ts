@@ -62,6 +62,43 @@ const request = {
 };
 
 describe("indexed revision transition", () => {
+  it("preserves revision preview failure when the diagnostic head read fails", async () => {
+    const { inventory, storage } = await revisionFixture();
+    await inventory.catalog.publish({
+      /** Publish the actual target before its read-only preview. */
+      operationId: "diagnostic-transition-target",
+      /** Admission precedes the preview cut. */
+      occurredAtEpochMs: time2,
+    });
+
+    /** Retain the accepted publication before a dependency read fails. */
+    const before = storage.readSegmentedStockHead();
+    const planningError = new Error("Selected dependency read failed.");
+    const probeError = new Error("Diagnostic publication head failed.");
+    /** Only the head probe after dependency failure rejects. */
+    let dependencyFailed = false;
+    let diagnosticReads = 0;
+    const readHead = storage.readSegmentedStockHead.bind(storage);
+    const head = vi.spyOn(storage, "readSegmentedStockHead").mockImplementation(() => {
+      if (dependencyFailed) { diagnosticReads += 1; throw probeError; }
+      return readHead();
+    });
+    const dependency = vi.spyOn(storage, "readSegmentedRevisionDependencies").mockImplementation(() => {
+      dependencyFailed = true;
+      throw planningError;
+    });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Diagnostic recovery requested a world."));
+    try {
+      await expect(inventory.stock.planRevisionTransition(request)).rejects.toBe(planningError);
+      expect(dependency).toHaveBeenCalledTimes(1);
+      expect(diagnosticReads).toBe(1);
+      expect(world).not.toHaveBeenCalled();
+    } finally {
+      world.mockRestore(); dependency.mockRestore(); head.mockRestore();
+    }
+    expect(storage.readSegmentedStockHead()).toEqual(before);
+  });
+
 
   it("retains public kernel transition admission and exact paired quantities", async () => {
     const { oldInventory, inventory, storage, firstCatalog, secondCatalog } = await revisionFixture();

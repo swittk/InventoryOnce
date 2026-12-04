@@ -20,6 +20,69 @@ function definitions() {
 }
 
 describe("scoped fungibility dependency capture", () => {
+  it("preserves fungibility preview failure when the diagnostic head read fails", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({
+      /** Real two-member substitution catalogue. */
+      catalog: definitions(),
+      /** Native readers may fail independently. */
+      storage,
+      /** All fixture facts precede this current preview. */
+      clock: clockAt(time3),
+    });
+    await inventory.stock.receive({
+      /** Establish actual eligible member stock. */
+      operationId: "diagnostic-fungibility-stock",
+      /** Receipt precedes the preview. */
+      occurredAtEpochMs: time0,
+      /** Exact supplied member and physical placement. */
+      to: {
+        /** First retained pool member. */
+        itemId: "first",
+        /** Ordinary direct placement. */
+        placementNodeId: "store",
+      },
+      /** Real supply covers the supported request. */
+      amount: stockAmount("1", "piece"),
+    });
+
+    /** Retain the accepted publication before a dependency read fails. */
+    const before = storage.readSegmentedStockHead();
+    const planningError = new Error("Selected dependency read failed.");
+    const probeError = new Error("Diagnostic publication head failed.");
+    /** Only the head probe after dependency failure rejects. */
+    let dependencyFailed = false;
+    let diagnosticReads = 0;
+    const readHead = storage.readSegmentedStockHead.bind(storage);
+    const head = vi.spyOn(storage, "readSegmentedStockHead").mockImplementation(() => {
+      if (dependencyFailed) { diagnosticReads += 1; throw probeError; }
+      return readHead();
+    });
+    const dependency = vi.spyOn(storage, "querySegmentedReservations").mockImplementation(() => {
+      dependencyFailed = true;
+      throw planningError;
+    });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Diagnostic recovery requested a world."));
+    try {
+      await expect(inventory.fungibility.plan({
+        /** Published substitution definition. */
+        fungibilityRevisionId: "pool-v1",
+        /** One complete equivalent from actual supply. */
+        requested: parseQuantity("1", "equivalent"),
+        /** Normal deterministic allocation policy. */
+        method: InventoryAllocationMethod.Fifo,
+        /** Read after the receipt. */
+        atEpochMs: time2,
+      })).rejects.toBe(planningError);
+      expect(dependency).toHaveBeenCalledTimes(1);
+      expect(diagnosticReads).toBe(1);
+      expect(world).not.toHaveBeenCalled();
+    } finally {
+      world.mockRestore(); dependency.mockRestore(); head.mockRestore();
+    }
+    expect(storage.readSegmentedStockHead()).toEqual(before);
+  });
+
   /** Both preview routes exclude publicly detached carriers before ordinary depletion selection. */
   it.each([false, true])("excludes publicly detached serial carriers from ordinary preview (hasChild=%s)", async (hasChild) => {
     const catalog = definitions();

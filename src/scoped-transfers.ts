@@ -222,7 +222,12 @@ export async function commitInventoryScopedTransferOperation(
       const concurrent = await replay();
       if (concurrent === null) return undefined;
       if (concurrent !== undefined) return concurrent;
-      if (!inventoryPublicationHeadsMatch(head, await storage.readSegmentedStockHead())) continue;
+      try {
+        if (!inventoryPublicationHeadsMatch(head, await storage.readSegmentedStockHead())) continue;
+      } catch {
+        // A failed diagnostic read cannot establish a conflict or replace the transfer planning failure.
+        throw error;
+      }
       throw error;
     }
   }

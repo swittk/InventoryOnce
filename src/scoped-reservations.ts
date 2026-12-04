@@ -209,7 +209,13 @@ export async function commitInventoryReservationOperation(input: CommitInventory
         const retained = await replay();
         if (retained !== undefined) return retained;
         if (error instanceof InventoryApplyingOperationConflictError) { await resumeInventoryDurableOperation(storage, error.applyingOperationId); continue; }
-        if (error instanceof InventoryCatalogRevisionConflictError || !inventoryPublicationHeadsMatch(head, await storage.readSegmentedStockHead())) continue;
+        if (error instanceof InventoryCatalogRevisionConflictError) continue;
+        try {
+          if (!inventoryPublicationHeadsMatch(head, await storage.readSegmentedStockHead())) continue;
+        } catch {
+          // A failed diagnostic read cannot establish a conflict or replace the planning failure.
+          throw error;
+        }
         throw error;
       }
     }
@@ -580,7 +586,13 @@ export async function readInventoryScopedReservationFeasibility(input: ReadInven
         if (!inventoryPublicationHeadsMatch(context.head, await storage.readSegmentedStockHead())) continue;
         return inspectInventoryReservationFeasibility({ catalog: context.catalog, projection: dependencies.stock, book: dependencies.book, atEpochMs });
       } catch (error) {
-        if (error instanceof InventoryCatalogRevisionConflictError || !inventoryPublicationHeadsMatch(context.head, await storage.readSegmentedStockHead())) continue;
+        if (error instanceof InventoryCatalogRevisionConflictError) continue;
+        try {
+          if (!inventoryPublicationHeadsMatch(context.head, await storage.readSegmentedStockHead())) continue;
+        } catch {
+          // A failed diagnostic read cannot establish a conflict or replace the planning failure.
+          throw error;
+        }
         throw error;
       }
     }
@@ -648,7 +660,13 @@ export async function readInventoryScopedGlobalAvailability(input: ReadInventory
           reservationFeasibility: inspectInventoryReservationFeasibility({ catalog: context.catalog, projection: dependencies.stock, book: dependencies.book, atEpochMs }),
         };
       } catch (error) {
-        if (error instanceof InventoryCatalogRevisionConflictError || !inventoryPublicationHeadsMatch(context.head, await storage.readSegmentedStockHead())) continue;
+        if (error instanceof InventoryCatalogRevisionConflictError) continue;
+        try {
+          if (!inventoryPublicationHeadsMatch(context.head, await storage.readSegmentedStockHead())) continue;
+        } catch {
+          // A failed diagnostic read cannot establish a conflict or replace the planning failure.
+          throw error;
+        }
         throw error;
       }
     }

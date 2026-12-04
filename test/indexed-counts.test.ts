@@ -21,6 +21,65 @@ function observed(quantity: string) {
 }
 
 describe("indexed physical count lifecycle", () => {
+  it("preserves count planning failure when the diagnostic head read fails", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    await inventory.stock.receive({
+      /** Establish actual supply before observation. */
+      operationId: "diagnostic-count-stock",
+      /** Receipt precedes physical observation. */
+      occurredAtEpochMs: time0,
+      /** Standard item at its direct placement. */
+      to: loosePosition("store"),
+      /** The count will observe a one-piece discrepancy. */
+      amount: stockAmount("2", "piece"),
+    });
+
+    /** Retain the accepted publication before a dependency read fails. */
+    const before = storage.readSegmentedStockHead();
+    const planningError = new Error("Selected dependency read failed.");
+    const probeError = new Error("Diagnostic publication head failed.");
+    /** Only the head probe after dependency failure rejects. */
+    let dependencyFailed = false;
+    let diagnosticReads = 0;
+    const readHead = storage.readSegmentedStockHead.bind(storage);
+    const head = vi.spyOn(storage, "readSegmentedStockHead").mockImplementation(() => {
+      if (dependencyFailed) { diagnosticReads += 1; throw probeError; }
+      return readHead();
+    });
+    const dependency = vi.spyOn(storage, "readPositionSegment").mockImplementation(() => {
+      dependencyFailed = true;
+      throw planningError;
+    });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Diagnostic recovery requested a world."));
+    try {
+      await expect(inventory.counts.replaceAbsolute({
+        /** Failed planning must not retain an operation. */
+        operationId: "diagnostic-count",
+        /** One logical count identity. */
+        countId: "diagnostic-count",
+        /** Exact received item and placement. */
+        selector: {
+          /** Standard scalar item. */
+          itemId: "item-a",
+          /** Direct physical count scope. */
+          placementNodeIds: ["store"],
+        },
+        /** One piece differs from the two-piece projection. */
+        observedMeasurements: observed("1"),
+        /** Observation follows receipt. */
+        occurredAtEpochMs: time1,
+      })).rejects.toBe(planningError);
+      expect(dependency).toHaveBeenCalledTimes(1);
+      expect(diagnosticReads).toBe(1);
+      expect(world).not.toHaveBeenCalled();
+    } finally {
+      world.mockRestore(); dependency.mockRestore(); head.mockRestore();
+    }
+    expect(storage.readSegmentedStockHead()).toEqual(before);
+    expect(await storage.readOperation("diagnostic-count")).toBeUndefined();
+  });
+
   it.each(["readPlacementSegment", "readPositionSegment"])("uses canonical counts when %s is unavailable", async (missingReader) => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);

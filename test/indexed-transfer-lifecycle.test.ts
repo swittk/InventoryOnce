@@ -58,6 +58,40 @@ async function receivePackageOwnerStock(inventory: ReturnType<typeof createTestI
 }
 
 describe("indexed first-class transfer lifecycle", () => {
+  it("preserves transfer planning failure when the diagnostic head read fails", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    await receivePackageOwnerStock(inventory);
+
+    /** Retain the accepted publication before a dependency read fails. */
+    const before = storage.readSegmentedStockHead();
+    const planningError = new Error("Selected dependency read failed.");
+    const probeError = new Error("Diagnostic publication head failed.");
+    /** Only the head probe after dependency failure rejects. */
+    let dependencyFailed = false;
+    let diagnosticReads = 0;
+    const readHead = storage.readSegmentedStockHead.bind(storage);
+    const head = vi.spyOn(storage, "readSegmentedStockHead").mockImplementation(() => {
+      if (dependencyFailed) { diagnosticReads += 1; throw probeError; }
+      return readHead();
+    });
+    const dependency = vi.spyOn(storage, "readSegmentedTransfer").mockImplementation(() => {
+      dependencyFailed = true;
+      throw planningError;
+    });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Diagnostic recovery requested a world."));
+    try {
+      await expect(inventory.transfers.prepare(packageOwnerPrepare())).rejects.toBe(planningError);
+      expect(dependency).toHaveBeenCalledTimes(1);
+      expect(diagnosticReads).toBe(1);
+      expect(world).not.toHaveBeenCalled();
+    } finally {
+      world.mockRestore(); dependency.mockRestore(); head.mockRestore();
+    }
+    expect(storage.readSegmentedStockHead()).toEqual(before);
+    expect(await storage.readOperation("package-owner-prepare")).toBeUndefined();
+  });
+
   /** Both storage routes retain the first authored measured-revision choice across every retry. */
   it.each([
     [false, false], [false, true], [true, false], [true, true],

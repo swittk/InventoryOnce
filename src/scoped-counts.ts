@@ -328,8 +328,14 @@ export async function commitInventoryCountOperation(input: CommitInventoryCountO
           await resumeInventoryDurableOperation(storage, error.applyingOperationId);
           continue;
         }
-        const currentHead = await storage.readSegmentedStockHead();
-        if (error instanceof InventoryCountScopeChangedError || error instanceof InventoryCatalogRevisionConflictError || currentHead.worldRevision !== head.worldRevision) continue;
+        if (error instanceof InventoryCountScopeChangedError || error instanceof InventoryCatalogRevisionConflictError) continue;
+        try {
+          const currentHead = await storage.readSegmentedStockHead();
+          if (currentHead.worldRevision !== head.worldRevision) continue;
+        } catch {
+          // A failed probe cannot prove a stable unsupported scope or replace the original planning failure.
+          throw error;
+        }
         if (error instanceof InventoryCountScopeUnavailableError) break;
         throw error;
       }

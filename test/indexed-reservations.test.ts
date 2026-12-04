@@ -43,6 +43,83 @@ function observeReservationPostingCounts<Result>({ query }: {
 }
 
 describe("indexed ordinary reservation lifecycle", () => {
+  it.each(["reserve", "feasibility", "availability"] as const)("preserves %s failure when the diagnostic head read fails", async (operation) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createInventoryOnce({
+      /** Established receipt and claim schema. */
+      catalog: createTabletCatalog(),
+      /** Native dependency reads are independently fallible. */
+      storage,
+      /** Claim and current reads share one cut. */
+      clock: {
+        /** Deterministic durable observation time. */
+        nowEpochMs: () => time3,
+      },
+    });
+    await inventory.stock.receive({
+      /** Establish genuine backing for the selected claim. */
+      operationId: "diagnostic-reservation-stock",
+      /** Supply precedes admission. */
+      occurredAtEpochMs: time0,
+      /** Ordinary physical row in the fixture item namespace. */
+      to: loosePosition("store"),
+      /** The one-piece claim is otherwise feasible. */
+      amount: stockAmount("2", "piece"),
+    });
+
+    /** Retain the accepted publication before a dependency read fails. */
+    const before = storage.readSegmentedStockHead();
+    const planningError = new Error("Selected dependency read failed.");
+    const probeError = new Error("Diagnostic publication head failed.");
+    /** Only the head probe after dependency failure rejects. */
+    let dependencyFailed = false;
+    let diagnosticReads = 0;
+    const readHead = storage.readSegmentedStockHead.bind(storage);
+    const head = vi.spyOn(storage, "readSegmentedStockHead").mockImplementation(() => {
+      if (dependencyFailed) { diagnosticReads += 1; throw probeError; }
+      return readHead();
+    });
+    const dependency = vi.spyOn(storage, "querySegmentedReservations").mockImplementation(() => {
+      dependencyFailed = true;
+      throw planningError;
+    });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Diagnostic recovery requested a world."));
+    try {
+      await expect(operation === "reserve" ? inventory.reservations.reserve({
+        /** Failed planning must not retain this operation. */
+        operationId: "diagnostic-reservation",
+        /** Stable identity of the otherwise valid claim. */
+        reservationId: "diagnostic-claim",
+        /** Exact schema of the received supply. */
+        itemRevisionId: "item-a-v2",
+        /** Keep admission within the supplied placement. */
+        selector: {
+          /** Actual received item. */
+          itemId: "item-a",
+          /** Ordinary direct stock scope. */
+          placementNodeIds: ["store"],
+        },
+        /** Exact demand covered by the real stock. */
+        requested: parseQuantity("1", "piece"),
+        /** Admit at the current reader cut. */
+        createdAtEpochMs: time3,
+      }) : operation === "feasibility" ? inventory.read.reservationFeasibility()
+        : inventory.read.availability({
+          /** Current selected item. */
+          itemId: "item-a",
+          /** Same placement as the mutation control. */
+          placementNodeIds: ["store"],
+        })).rejects.toBe(planningError);
+      expect(dependency).toHaveBeenCalledTimes(1);
+      expect(diagnosticReads).toBe(1);
+      expect(world).not.toHaveBeenCalled();
+    } finally {
+      world.mockRestore(); dependency.mockRestore(); head.mockRestore();
+    }
+    expect(storage.readSegmentedStockHead()).toEqual(before);
+    expect(await storage.readOperation("diagnostic-reservation")).toBeUndefined();
+  });
+
 
   it("reads exact holds across rebind, equal-time, expiry and release cuts", async () => {
     const storage = createInMemoryInventoryDurableStorage();

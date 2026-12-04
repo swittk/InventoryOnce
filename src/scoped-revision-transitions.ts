@@ -158,8 +158,13 @@ export async function readInventoryScopedRevisionTransitionPlan(
       if (!inventoryPublicationHeadsMatch(catalogContext.head, await storage.readSegmentedStockHead())) continue;
       return plan;
     } catch (error) {
-      if (error instanceof InventoryCatalogRevisionConflictError ||
-        !inventoryPublicationHeadsMatch(catalogContext.head, await storage.readSegmentedStockHead())) continue;
+      if (error instanceof InventoryCatalogRevisionConflictError) continue;
+      try {
+        if (!inventoryPublicationHeadsMatch(catalogContext.head, await storage.readSegmentedStockHead())) continue;
+      } catch {
+        // A failed diagnostic read cannot establish a conflict or replace the dependency failure.
+        throw error;
+      }
       throw error;
     }
   }
