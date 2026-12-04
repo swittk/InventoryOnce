@@ -19,6 +19,25 @@ CandidateTokens(c, avail, st, sc, al) ==
   ELSE IF al[c] # NoToken THEN {al[c]} \cap sc[c] \cap avail
   ELSE sc[c] \cap avail
 
+\* Positive eligible capacity creates adjacency only for active claims.
+\* CandidateTokens' inactive fallback belongs to matching, not competition.
+EligibleTokens(c, avail, st, sc, al) ==
+  IF st[c] = "active" THEN CandidateTokens(c, avail, st, sc, al) ELSE {}
+
+\* Use one captured physical capacity for the changed claim's old and new scope/allocation.
+\* Claims has exactly two members, so the seed and its shared-token neighbor are the full transitive component.
+\* This positive-token abstraction has no production signed debt-pool adjacency.
+AffectedClaims(changed, avail, st, sc, al) ==
+  LET \* Post-command footprints retain the changed claim's old eligible dependencies.
+      footprints ==
+        [c \in Claims |->
+          EligibleTokens(c, avail, st, sc, al) \cup
+            (IF c = changed
+             THEN EligibleTokens(c, avail, claimState, scope, allocated)
+             ELSE {})]
+  IN {changed} \cup
+       {c \in Claims : footprints[changed] \cap footprints[c] # {}}
+
 \* This finite model intentionally fixes Claims to c1/c2; the second conjunct checks the exact two-claim matching case.
 FeasibleFor(avail, st, sc, al) ==
   /\ \A c \in Claims:
@@ -27,6 +46,14 @@ FeasibleFor(avail, st, sc, al) ==
       \/ \E t1 \in CandidateTokens("c1", avail, st, sc, al),
              t2 \in CandidateTokens("c2", avail, st, sc, al):
              t1 # t2
+
+\* Require full post-command feasibility of every affected claim; outside claims keep their global report.
+AffectedFeasibleFor(changed, avail, st, sc, al) ==
+  LET \* Mask only the matching input; the actual claim book is unchanged.
+      componentState ==
+        [c \in Claims |->
+          IF c \in AffectedClaims(changed, avail, st, sc, al) THEN st[c] ELSE "none"]
+  IN FeasibleFor(avail, componentState, sc, al)
 
 StatusFor(avail, st, sc, al) ==
   IF FeasibleFor(avail, st, sc, al) THEN "feasible" ELSE "shortage"
@@ -40,6 +67,7 @@ Init ==
   /\ reportStatus = "feasible"
   /\ capacityReduced = FALSE
 
+\* Admit a new claim only when its complete competition component is feasible.
 Reserve(c, requestedScope) ==
   /\ c \in Claims
   /\ claimState[c] = "none"
@@ -47,23 +75,25 @@ Reserve(c, requestedScope) ==
   /\ requestedScope # {}
   /\ LET nextState == [claimState EXCEPT ![c] = "active"]
          nextScope == [scope EXCEPT ![c] = requestedScope]
-       IN FeasibleFor(available, nextState, nextScope, allocated)
+       IN AffectedFeasibleFor(c, available, nextState, nextScope, allocated)
   /\ claimState' = [claimState EXCEPT ![c] = "active"]
   /\ scope' = [scope EXCEPT ![c] = requestedScope]
   /\ reportStatus' = StatusFor(available, claimState', scope', allocated)
   /\ UNCHANGED <<onHand, available, allocated, capacityReduced>>
 
+\* Narrow the selector while retaining old dependencies for the component check.
 Refine(c, narrowerScope) ==
   /\ c \in Claims
   /\ claimState[c] = "active"
   /\ narrowerScope \subseteq scope[c]
   /\ narrowerScope # {}
   /\ LET nextScope == [scope EXCEPT ![c] = narrowerScope]
-       IN FeasibleFor(available, claimState, nextScope, allocated)
+       IN AffectedFeasibleFor(c, available, claimState, nextScope, allocated)
   /\ scope' = [scope EXCEPT ![c] = narrowerScope]
   /\ reportStatus' = StatusFor(available, claimState, scope', allocated)
   /\ UNCHANGED <<onHand, available, claimState, allocated, capacityReduced>>
 
+\* Select one token while checking competitors from both prior and proposed eligibility.
 Allocate(c, t) ==
   /\ c \in Claims
   /\ t \in Tokens
@@ -71,7 +101,7 @@ Allocate(c, t) ==
   /\ allocated[c] = NoToken
   /\ t \in scope[c] \cap available
   /\ LET nextAllocated == [allocated EXCEPT ![c] = t]
-       IN FeasibleFor(available, claimState, scope, nextAllocated)
+       IN AffectedFeasibleFor(c, available, claimState, scope, nextAllocated)
   /\ allocated' = [allocated EXCEPT ![c] = t]
   /\ reportStatus' = StatusFor(available, claimState, scope, allocated')
   /\ UNCHANGED <<onHand, available, claimState, scope, capacityReduced>>
@@ -130,6 +160,30 @@ Next ==
   \/ \E t \in Tokens: PhysicalLoss(t)
 
 Spec == Init /\ [][Next]_vars
+
+\* Restrict this witness to reserve c1, lose u1, then reserve c2.
+\* The guards prevent the final shortage state from being reached by reserving both claims before loss.
+DisjointShortageAdmissionNext ==
+  \/ Reserve("c1", {"u1"})
+  \/ /\ claimState["c1"] = "active"
+     /\ claimState["c2"] = "none"
+     /\ Detach("u1")
+  \/ /\ available = {"u2"}
+     /\ Reserve("c2", {"u2"})
+
+\* Reuse ordinary actions and state; stuttering is the only extra behavior.
+DisjointShortageAdmissionSpec ==
+  Init /\ [][DisjointShortageAdmissionNext]_vars
+
+\* Negated by the ordered witness: healthy c2 is admitted after c1 became short, and the whole-book report stays short.
+DisjointShortageAdmissionIsUnreachable ==
+  ~(/\ claimState["c1"] = "active"
+    /\ scope["c1"] = {"u1"}
+    /\ claimState["c2"] = "active"
+    /\ scope["c2"] = {"u2"}
+    /\ available = {"u2"}
+    /\ reportStatus = "shortage")
+
 
 TypeOK ==
   /\ onHand \subseteq Tokens

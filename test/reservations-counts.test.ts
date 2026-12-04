@@ -3512,7 +3512,7 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
   it.each([false, true])("preserves counted path caches across disjoint subtree moves (canonical=%s)", async (canonical) => {
     const root = "cache-counted-root";
     const chainPrefix = "cache-counted-chain-";
-    // A small public count must exercise both probes before they bound the larger cached walk.
+    // The control exercises counted paths; native selected history must omit disconnected branches.
     const controlBacking = createInMemoryInventoryDurableStorage();
     const control = createTestInventory(canonical ? canonicalForwardingStorage(controlBacking) : controlBacking);
     const controlChild = chainPrefix + "control";
@@ -3590,7 +3590,8 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
           });
           expect(positiveControl.event).toBeUndefined();
           expect(rootPathChecks).toBeGreaterThan(0);
-          expect(outsideBranchChecks).toBeGreaterThan(0);
+          if (canonical) expect(outsideBranchChecks).toBeGreaterThan(0);
+          else expect(outsideBranchChecks).toBe(0);
           rootPathChecks = 0;
           outsideBranchChecks = 0;
         }
@@ -3603,7 +3604,8 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
       }
       if (!movingInside) {
         expect(rootPathChecks).toBeLessThan((depth + moveCount) * 12);
-        expect(outsideBranchChecks).toBeLessThan((depth + moveCount) * 12);
+        if (canonical) expect(outsideBranchChecks).toBeLessThan((depth + moveCount) * 12);
+        else expect(outsideBranchChecks).toBe(0);
       }
     }
   });

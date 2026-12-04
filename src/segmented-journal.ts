@@ -20,9 +20,9 @@ import {
   inventoryEventQuerySequenceWindow,
   inventoryEventResourceKeys,
   normalizeInventoryEventQuery,
-  InventoryEventQueryDirection,
   type InventoryEventPage,
   type InventoryEventQuery,
+  type InventoryEventQuerySequenceWindow,
 } from "./event-query.js";
 
 /** Adapter-local journal reads may be synchronous or asynchronous. */
@@ -78,7 +78,7 @@ export interface InventorySegmentedEventJournalReader {
 
 /** Internal/resource-index query used by scoped historical replay planners. */
 export interface InventorySegmentedEventResourceQuery {
-  /** Non-empty domain-separated resource keys; events touching any are returned. */
+  /** Non-empty domain-separated keys from inventoryEventResourceKeys and inventoryEventDependencyIndexKeys. */
   readonly resourceKeys: readonly string[];
   /** Stable pagination cursor. */
   readonly afterRecordSequence?: number;
@@ -98,7 +98,12 @@ export interface InventorySegmentedEventQueryReader {
   queryEvents(
     input: InventoryEventQuery
   ): InventorySegmentedJournalResult<InventoryEventPage>;
-  /** Query the union of exact internal resource-index rows. */
+  /**
+   * Query the union of exact resource-index rows in durable order.
+   * Adapters index both inventoryEventResourceKeys and inventoryEventDependencyIndexKeys for each retained event.
+   * Public postings include exact whereabouts cohorts; dependency postings locate assertion envelopes for historical omission.
+   * Corrections also retain both key families of their original root; historical omissions retain both families of the omitted assertions.
+   */
   queryEventsByResourceKeys(
     input: InventorySegmentedEventResourceQuery
   ): InventorySegmentedJournalResult<InventorySegmentedResourceEventPage>;
@@ -145,7 +150,7 @@ interface InventoryPreparedJournalAppend {
   readonly leaf: InventoryJournalRootLeaf;
 }
 
-/** One forward-only pointer into sorted resource-sequence postings. */
+/** One direction-aware pointer into sorted resource-sequence postings. */
 interface InventoryResourcePostingCursor {
   /** Immutable ascending record sequences for one indexed resource key. */
   readonly rows: readonly number[];
@@ -248,58 +253,62 @@ export class InMemoryInventorySegmentedEventJournal
   queryEvents(input: InventoryEventQuery): InventoryEventPage {
     const query = normalizeInventoryEventQuery(input);
     const window = inventoryEventQuerySequenceWindow(query, this.lastSequence);
-    const candidateGroups: Set<number>[] = [];
+    // An empty sequence window must not admit a posting outside the captured cursor cut.
+    if ((window.lastRecordSequence - window.firstRecordSequence) * window.step < 0) {
+      return createInventoryEventPage(query, this.lastSequence, [], false);
+    }
+    /** Each conjunctive filter owns an ordered union of already retained posting lists. */
+    const candidateGroups: (readonly number[])[][] = [];
     for (const resourceKeys of inventoryEventQueryResourceKeyGroups(query)) {
-      const union = new Set<number>();
+      /** Alternative keys in one public dimension share this candidate group. */
+      const postings: (readonly number[])[] = [];
       for (const key of resourceKeys) {
-        for (const sequence of this.sequencesByResourceKey.get(key) ?? []) {
-          union.add(sequence);
-        }
+        /** The append-only list is already in durable order. */
+        const rows = this.sequencesByResourceKey.get(key);
+        if (rows !== undefined) postings.push(rows);
       }
-      candidateGroups.push(union);
+      candidateGroups.push(postings);
     }
     if (query.kinds !== undefined) {
-      const union = new Set<number>();
+      /** Top-level and embedded kinds retain their existing OR semantics. */
+      const postings: (readonly number[])[] = [];
       for (const kind of query.kinds) {
-        for (const sequence of this.sequencesByKind.get(kind) ?? []) {
-          union.add(sequence);
-        }
+        /** Only kinds present in this journal contribute candidates. */
+        const rows = this.sequencesByKind.get(kind);
+        if (rows !== undefined) postings.push(rows);
       }
-      candidateGroups.push(union);
+      candidateGroups.push(postings);
     }
     if (query.correctsEventIds !== undefined) {
-      const union = new Set<number>();
+      /** Correction roots form one alternative group without broad journal enumeration. */
+      const postings: (readonly number[])[] = [];
       for (const correctedEventId of query.correctsEventIds) {
-        for (const sequence of
-          this.sequencesByCorrectionRoot.get(correctedEventId) ?? []) {
-          union.add(sequence);
-        }
+        /** Every retained correction sequence remains available at historical cuts. */
+        const rows = this.sequencesByCorrectionRoot.get(correctedEventId);
+        if (rows !== undefined) postings.push(rows);
       }
-      candidateGroups.push(union);
+      candidateGroups.push(postings);
     }
-
-    let candidates: readonly number[] | undefined;
-    if (candidateGroups.length !== 0) {
-      candidateGroups.sort(
-        /** Probe the smallest candidate set before intersecting wider groups. */
-        (left, right) => left.size - right.size
-      );
-      const [smallest, ...rest] = candidateGroups;
-      const selected: number[] = [];
-      for (const sequence of smallest ?? []) {
-        if (
-          rest.every(
-            /** Require this sequence in every independently filtered group. */
-            (group) => group.has(sequence)
-          )
-        ) selected.push(sequence);
+    /** Undefined means the query has no indexable filter and uses the sequence window directly. */
+    let selectedPostings: readonly (readonly number[])[] | undefined;
+    /** Posting counts within the cursor window choose the smallest available candidate union. */
+    let selectedCount = Infinity;
+    /** Ascending bounds permit the same binary seeks for either traversal direction. */
+    const lowerSequence = Math.min(window.firstRecordSequence, window.lastRecordSequence);
+    /** The upper endpoint stays inside the first page's captured journal cut. */
+    const upperSequence = Math.max(window.firstRecordSequence, window.lastRecordSequence);
+    for (const postings of candidateGroups) {
+      /** Duplicate hits across alternatives may overestimate work but never omit a match. */
+      let count = 0;
+      for (const rows of postings) {
+        count += inventoryJournalPostingLowerBound(rows, upperSequence + 1) -
+          inventoryJournalPostingLowerBound(rows, lowerSequence);
       }
-      selected.sort(
-        query.direction === InventoryEventQueryDirection.Ascending
-          ? compareAscendingEventSequence
-          : compareDescendingEventSequence
-      );
-      candidates = selected;
+      if (count < selectedCount) {
+        selectedPostings = postings;
+        selectedCount = count;
+      }
+      if (count === 0) break;
     }
 
     const events: InventoryCommittedEvent[] = [];
@@ -322,7 +331,7 @@ export class InMemoryInventorySegmentedEventJournal
       return false;
     };
 
-    if (candidates === undefined) {
+    if (selectedPostings === undefined) {
       for (
         let sequence = window.firstRecordSequence;
         window.step === 1
@@ -333,15 +342,48 @@ export class InMemoryInventorySegmentedEventJournal
         if (visit(sequence)) break;
       }
     } else {
-      for (const sequence of candidates) {
-        if (window.step === 1) {
-          if (sequence < window.firstRecordSequence) continue;
-          if (sequence > window.lastRecordSequence) break;
-        } else {
-          if (sequence > window.firstRecordSequence) continue;
-          if (sequence < window.lastRecordSequence) break;
+      /** The smallest in-window union leads the ordered intersection. */
+      const sequences = inventoryJournalPostingSequences({
+        /** Retain the selected group without materializing its union. */
+        postings: selectedPostings,
+        /** Preserve direction, explicit bounds and the captured continuation head. */
+        window,
+      });
+      /** Each other dimension retains one current union value and advances only toward the next possible match. */
+      const otherGroups: InventoryJournalPostingIntersectionCursor[] = [];
+      for (const postings of candidateGroups) {
+        if (postings === selectedPostings) continue;
+        otherGroups.push({
+          /** Alternative postings merge lazily in the same durable direction. */
+          sequences: inventoryJournalPostingSequences({
+            /** Preserve the dimension's OR semantics without scanning each list for every candidate. */
+            postings,
+            /** All conjunctive groups share the first page's captured sequence window. */
+            window,
+          }),
+          /** Delay heap initialization until the selected group has an actual candidate. */
+          current: undefined,
+        });
+      }
+      /** A nonterminal result identifies the next candidate in the selected union. */
+      let candidate = sequences.next();
+      intersection: while (!candidate.done) {
+        /** Only a sequence present in every dimension may acquire an event body. */
+        const sequence = candidate.value;
+        for (const group of otherGroups) {
+          if (group.current === undefined) group.current = group.sequences.next();
+          if (!group.current.done && (group.current.value - sequence) * window.step < 0) {
+            group.current = group.sequences.next(sequence);
+          }
+          if (group.current.done) break intersection;
+          if (group.current.value !== sequence) {
+            // This group's next value is ahead: skip the selected union directly to that possible match.
+            candidate = sequences.next(group.current.value);
+            continue intersection;
+          }
         }
         if (visit(sequence)) break;
+        candidate = sequences.next();
       }
     }
     return createInventoryEventPage(
@@ -371,73 +413,35 @@ export class InMemoryInventorySegmentedEventJournal
         "Resource event query afterRecordSequence must be a non-negative safe integer."
       );
     }
-    // Each posting list is already ascending; advance directly to the requested
-    // cursor before merging, rather than collecting/sorting all retained history.
-    const heap: InventoryResourcePostingCursor[] = [];
+    /** Share the same bounded sorted merge used by public event-query cursors. */
+    const postings: (readonly number[])[] = [];
     for (const key of new Set(input.resourceKeys)) {
       if (key.length === 0) {
         throw new Error("Resource event query key must not be empty.");
       }
-      const rows = this.sequencesByResourceKey.get(key) ?? [];
-      let low = 0;
-      let high = rows.length;
-      while (low < high) {
-        const middle = Math.floor((low + high) / 2);
-        if (rows[middle]! <= after) low = middle + 1;
-        else high = middle;
-      }
-      if (low === rows.length) continue;
-      const cursor: InventoryResourcePostingCursor = { rows, index: low };
-      const sequence = rows[low]!;
-      let position = heap.length;
-      while (position > 0) {
-        const parent = Math.floor((position - 1) / 2);
-        const parentCursor = heap[parent]!;
-        if (parentCursor.rows[parentCursor.index]! <= sequence) break;
-        heap[position] = parentCursor;
-        position = parent;
-      }
-      heap[position] = cursor;
+      /** Retained resource postings are already in durable order. */
+      const rows = this.sequencesByResourceKey.get(key);
+      if (rows !== undefined) postings.push(rows);
     }
-
+    /** One extra distinct result determines whether a resource continuation exists. */
     const ordered: number[] = [];
-    // One extra distinct candidate determines whether another page exists.
-    while (heap.length > 0 && ordered.length <= limit) {
-      const first = heap[0]!;
-      const sequence = first.rows[first.index]!;
-      if (ordered[ordered.length - 1] !== sequence) ordered.push(sequence);
-
-      const nextIndex = first.index + 1;
-      let nextCursor: InventoryResourcePostingCursor;
-      if (nextIndex < first.rows.length) {
-        first.index = nextIndex;
-        nextCursor = first;
-      } else {
-        // Replace the exhausted heap root with its last cursor.
-        nextCursor = heap.pop()!;
-        if (heap.length === 0) break;
-      }
-
-      let position = 0;
-      while (2 * position + 1 < heap.length) {
-        const left = 2 * position + 1;
-        const right = left + 1;
-        let smallest = left;
-        if (
-          right < heap.length &&
-          heap[right]!.rows[heap[right]!.index]! <
-            heap[left]!.rows[heap[left]!.index]!
-        ) {
-          smallest = right;
-        }
-        if (
-          nextCursor.rows[nextCursor.index]! <=
-          heap[smallest]!.rows[heap[smallest]!.index]!
-        ) break;
-        heap[position] = heap[smallest]!;
-        position = smallest;
-      }
-      heap[position] = nextCursor;
+    for (const sequence of inventoryJournalPostingSequences({
+      /** Resource queries select the union of their exact keys. */
+      postings,
+      /** Keep the existing forward-only resource cursor and current journal cut. */
+      window: {
+        /** Resource pages expose the same head used by their scoped reader. */
+        throughRecordSequence: this.lastSequence,
+        /** Exclude every previously returned durable sequence. */
+        firstRecordSequence: after + 1,
+        /** Never read beyond the journal's published head. */
+        lastRecordSequence: this.lastSequence,
+        /** Internal resource queries retain ascending durable order. */
+        step: 1,
+      },
+    })) {
+      ordered.push(sequence);
+      if (ordered.length > limit) break;
     }
     const events: InventoryCommittedEvent[] = [];
     for (const sequence of ordered.slice(0, limit)) {
@@ -760,14 +764,128 @@ function appendJournalSequence<Key>(
   index.set(key, sequences);
 }
 
-/** Compare durable event sequences oldest first. */
-function compareAscendingEventSequence(left: number, right: number): number {
-  return left - right;
+/** Seek the first retained sequence at or above one page boundary. */
+function inventoryJournalPostingLowerBound(rows: readonly number[], sequence: number): number {
+  /** The candidate interval is half-open over one dense append-only posting list. */
+  let low = 0;
+  /** Every midpoint below this bound addresses an existing retained sequence. */
+  let high = rows.length;
+  while (low < high) {
+    /** Halve the remaining sorted interval without reading its skipped prefix. */
+    const middle = Math.floor((low + high) / 2);
+    // Journal append creates dense arrays, and this midpoint is strictly below rows.length.
+    if (rows[middle]! < sequence) low = middle + 1;
+    else high = middle;
+  }
+  return low;
 }
 
-/** Compare durable event sequences newest first. */
-function compareDescendingEventSequence(left: number, right: number): number {
-  return right - left;
+/** Existing sorted postings and one captured durable-order page window. */
+interface InventoryJournalPostingTraversalInput {
+  /** Alternative lists whose distinct union supplies candidate events. */
+  readonly postings: readonly (readonly number[])[];
+  /** Stable cursor bounds and traversal direction for this page. */
+  readonly window: InventoryEventQuerySequenceWindow;
+}
+
+/** One conjunctive dimension's lazy union and last yielded durable sequence. */
+interface InventoryJournalPostingIntersectionCursor {
+  /** Resuming with a sequence skips the union toward that value in the captured direction. */
+  readonly sequences: Generator<number, void, number | undefined>;
+  /** Undefined means unstarted; done means this dimension cannot supply another intersection. */
+  current: IteratorResult<number, void> | undefined;
+}
+
+/** Merge a bounded posting window; a resumed sequence seeks directly toward the next possible intersection. */
+function* inventoryJournalPostingSequences({
+  postings, window,
+}: InventoryJournalPostingTraversalInput): Generator<number, void, number | undefined> {
+  if ((window.lastRecordSequence - window.firstRecordSequence) * window.step < 0) return;
+  /** At most one bounded cursor per posting; the root is next in the requested direction. */
+  const heap: InventoryResourcePostingCursor[] = [];
+  for (const rows of postings) {
+    /** Descending traversal starts immediately below the first value greater than its boundary. */
+    const index = window.step === 1
+      ? inventoryJournalPostingLowerBound(rows, window.firstRecordSequence)
+      : inventoryJournalPostingLowerBound(rows, window.firstRecordSequence + 1) - 1;
+    if (index < 0 || index >= rows.length) continue;
+    // All cursor indices are checked against dense retained lists before entering the dense heap.
+    /** First candidate in this posting at the requested page boundary. */
+    const sequence = rows[index]!;
+    if ((sequence - window.lastRecordSequence) * window.step > 0) continue;
+    /** Mutable pointer advances without changing the immutable posting itself. */
+    const cursor: InventoryResourcePostingCursor = {
+      /** Retain the original sorted sequence list. */
+      rows,
+      /** Begin at the binary-seek result rather than its retained prefix. */
+      index,
+    };
+    /** Insert this cursor by the next sequence in the selected direction. */
+    let position = heap.length;
+    while (position > 0) {
+      /** Every parent slot precedes the new dense heap slot. */
+      const parent = Math.floor((position - 1) / 2);
+      /** An admitted parent always addresses an existing posting element. */
+      const parentCursor = heap[parent]!;
+      if ((parentCursor.rows[parentCursor.index]! - sequence) * window.step <= 0) break;
+      heap[position] = parentCursor;
+      position = parent;
+    }
+    heap[position] = cursor;
+  }
+  /** Overlapping alternative postings must return each durable event only once. */
+  let previous: number | undefined;
+  /** An intersecting union can skip earlier entries without enumerating its gaps. */
+  let seekSequence: number | undefined;
+  while (heap.length > 0) {
+    /** The dense nonempty heap exposes its next bounded posting cursor. */
+    const first = heap[0]!;
+    /** This cursor was admitted only after its index and window bounds were checked. */
+    const sequence = first.rows[first.index]!;
+    if ((seekSequence === undefined || (sequence - seekSequence) * window.step >= 0) &&
+        sequence !== previous) {
+      previous = sequence;
+      seekSequence = yield sequence;
+    }
+    /** Advance beside the current posting before seeking across a genuinely skipped retained range. */
+    let nextIndex = first.index + window.step;
+    if (seekSequence !== undefined && (seekSequence - sequence) * window.step > 1 &&
+        nextIndex >= 0 && nextIndex < first.rows.length &&
+        (first.rows[nextIndex]! - seekSequence) * window.step < 0) {
+      nextIndex = window.step === 1
+        ? inventoryJournalPostingLowerBound(first.rows, seekSequence)
+        : inventoryJournalPostingLowerBound(first.rows, seekSequence + 1) - 1;
+    }
+    /** Replace the consumed root with its successor or the last remaining cursor. */
+    let nextCursor: InventoryResourcePostingCursor;
+    if (nextIndex >= 0 && nextIndex < first.rows.length &&
+        (first.rows[nextIndex]! - window.lastRecordSequence) * window.step <= 0) {
+      first.index = nextIndex;
+      nextCursor = first;
+    } else {
+      // The loop's nonempty heap guarantees that pop returns its last admitted cursor.
+      nextCursor = heap.pop()!;
+      if (heap.length === 0) break;
+    }
+    /** Restore heap order without sorting or copying the retained sequence union. */
+    let position = 0;
+    while (2 * position + 1 < heap.length) {
+      /** The loop condition establishes a real left child. */
+      const left = 2 * position + 1;
+      /** A right child exists only below the current dense heap length. */
+      const right = left + 1;
+      /** Choose the earlier child in the requested traversal direction. */
+      let selected = left;
+      if (right < heap.length &&
+          (heap[right]!.rows[heap[right]!.index]! - heap[left]!.rows[heap[left]!.index]!) * window.step < 0) {
+        selected = right;
+      }
+      if ((nextCursor.rows[nextCursor.index]! - heap[selected]!.rows[heap[selected]!.index]!) * window.step <= 0) break;
+      heap[position] = heap[selected]!;
+      position = selected;
+    }
+    heap[position] = nextCursor;
+  }
 }
 
 /** 256-bit modular field used by the order-independent event segment root. */

@@ -11,6 +11,7 @@ import {
   InventoryTraceabilityRelationKind,
   inventoryStockSelector,
   parseQuantity,
+  scalarInventoryMeasurements,
   stockAmount,
 } from "../src/index.js";
 import {
@@ -19,7 +20,8 @@ import {
   dryRunInventoryMigration,
 } from "../src/migrations-api.js";
 import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
-import { createInventoryCorrectionEvent } from "../src/corrections.js";
+import { createInventoryCorrectionEvent, createInventoryProjectionDelta } from "../src/corrections.js";
+import { replayInventoryHistoricalScenario } from "../src/historical-replay.js";
 import {
   commitInventoryEvent,
   defineInventoryEvent,
@@ -1733,4 +1735,220 @@ describe("runtime discriminator and ownership hardening", () => {
       correction.stockEffects[0]?.measurementsDelta.primary.quantity.amountMinor
     ).toBe(1);
   });
+});
+
+/** Effective projection creators must resolve within that projection while durable invalidations name the envelope. */
+it.each([false, true])("keeps effective genealogy creators in the effective event index (scoped=%s)", async (scoped) => {
+  /** Both replay modes use the same current immutable item revisions. */
+  const catalog = createTabletCatalog();
+  /** The journal and projection are produced by ordinary public commands. */
+  const storage = createInMemoryInventoryDurableStorage();
+  /** Retain a configured writer for the conversion and its later omission. */
+  const inventory = createTestInventory(storage, catalog);
+  /** One exact unit keeps the genealogy component independent of unrelated stock. */
+  const one = stockAmount("1", "piece");
+  /** Real lot conversion supplies both the stock producer and the genealogy owner. */
+  const line = (lotId: string, placementNodeId = "effective-genealogy") => ({
+    /** Each lot occupies its own exact physical stock key. */
+    position: loosePosition(placementNodeId, {
+      /** Preserve this conversion line's exact lot identity in the physical position. */
+      lotId,
+    }),
+    /** Consume or produce the same exact unit in the conversion. */
+    amount: one,
+    /** Bind genealogy to the physical lot used by this line. */
+    traceabilityNode: {
+      /** These conversion resources are item lots. */
+      kind: InventoryTraceabilityNodeKind.Lot,
+      /** Both lots belong to the fixture's retained scalar item. */
+      itemId: "item-a",
+      /** Distinguish the input and output lot identities. */
+      id: lotId,
+    },
+  });
+  await inventory.stock.receive({
+    /** Establish the selected component's positive input. */
+    operationId: "effective-input",
+    /** Supply stock before the effective conversion. */
+    occurredAtEpochMs: time0,
+    /** The retained conversion consumes lot A at this exact position. */
+    to: line("A").position,
+    /** Supply the one unit consumed by the conversion. */
+    amount: one,
+  });
+  /** Retain the durable envelope separately from its embedded effective creator. */
+  const creator = await inventory.stock.recordHistorical({
+    /** Publish the real late conversion assertion. */
+    operationId: "effective-creator",
+    /** The envelope is published after the asserted conversion occurred. */
+    occurredAtEpochMs: time2,
+    /** Explain the historical assertion through the public authoring contract. */
+    reason: "Retain the earlier conversion.",
+    /** The selected component contains one real stock transformation. */
+    assertions: [{
+      /** Later omission must address this assertion identity. */
+      assertionId: "effective-conversion",
+      /** Build the conversion with the same public stock planner as normal authoring. */
+      assert: (plans) => plans.transform({
+        /** Retain the conversion's earlier physical occurrence. */
+        occurredAtEpochMs: time1,
+        /** Consume the lot whose receipt is included in the selected component. */
+        consume: [line("A")],
+        /** Create the lot whose genealogy creator is inspected below. */
+        produce: [line("B")],
+      }),
+    }],
+  });
+  /** A real disjoint receipt makes the scoped component a strict subset of the journal. */
+  const unrelatedReceipt = await inventory.stock.receive({
+    /** Identify the excluded publication independently of the conversion envelope. */
+    operationId: "unrelated-effective-receipt",
+    /** Publish unrelated stock after the conversion without changing its physical history. */
+    occurredAtEpochMs: time2 + 1,
+    /** Neither this placement nor its lot participates in the selected conversion. */
+    to: line("UNRELATED-A", "unrelated-effective-genealogy").position,
+    /** The independent positive receipt needs no selected stock input. */
+    amount: one,
+  });
+  /** A disjoint real conversion gives the excluded component its own durable genealogy relation. */
+  const unrelated = await inventory.stock.transform({
+    operationId: "unrelated-effective-conversion", occurredAtEpochMs: time2 + 2,
+    consume: [line("UNRELATED-A", "unrelated-effective-genealogy")],
+    produce: [line("UNRELATED-B", "unrelated-effective-genealogy")],
+  });
+  /** Capture the actual immutable journal before evaluating either replay mode. */
+  const world = await storage.readWorld();
+  /** Preserve both selected producers while excluding the independent receipt. */
+  const sourceEvents = Object.values(world.projection.events).filter(
+    /** Exclude the complete disjoint component, including its genuine genealogy creator. */
+    (event) => event.eventId !== unrelatedReceipt.event.eventId && event.eventId !== unrelated.event.eventId,
+  ).sort(
+    /** Supply the conforming selected component in its retained publication order. */
+    (left, right) => left.recordSequence - right.recordSequence,
+  );
+  expect(sourceEvents).toHaveLength(Object.keys(world.projection.events).length - 2);
+  /** Scoped and complete replay must agree on the selected conversion's creator identity. */
+  const replay = replayInventoryHistoricalScenario({
+    /** Reuse the current immutable catalogue for both modes. */
+    catalog,
+    /** Retain the original durable envelope and unrelated publication as authority. */
+    projection: world.projection,
+    /** Historical omission may restore the consumed input. */
+    deficitPolicy: InventoryDeficitPolicy.Record,
+    ...(scoped ? {
+      /** Only the scoped mode receives the strict selected journal subset. */
+      sourceEvents,
+    } : {}),
+  });
+  /** The actual embedded event owns effective replay's conversion relation. */
+  const embeddedEventId = creator.event.historicalRepair?.assertions[0]?.event.eventId;
+  if (embeddedEventId === undefined) throw new Error("Expected the real embedded transformation.");
+  /** The selected conversion's effective creator is independent of the unrelated retained relation. */
+  const relations = Object.values(replay.actualProjection.traceability.relations);
+  expect(relations).toHaveLength(scoped ? 1 : 2);
+  expect(relations.filter((relation) => relation.createdByEventId === embeddedEventId)).toHaveLength(1);
+  /** Sequence lookup must resolve the same embedded creator as the effective event map. */
+  const effectiveCreator = replay.actualProjection.events[embeddedEventId];
+  if (effectiveCreator === undefined) throw new Error("Expected the embedded transformation in the effective event map.");
+  expect(effectiveCreator.kind).toBe(InventoryEventKind.Transformation);
+  expect(replay.actualProjection.eventIdsBySequence[String(effectiveCreator.recordSequence)]).toBe(embeddedEventId);
+  expect(replay.actualProjection.events[creator.event.eventId]).toBeUndefined();
+  /** Keep the exact unrelated durable relation as an independent omission-survival oracle. */
+  const unrelatedRelation = Object.values(world.projection.traceability.relations).find(
+    /** This direct conversion's durable owner is its own committed event. */
+    (relation) => relation.createdByEventId === unrelated.event.eventId,
+  );
+  if (unrelatedRelation === undefined) throw new Error("Expected the disjoint conversion's durable relation.");
+  expect(Object.values(world.projection.traceability.relations).map(
+    /** Durable graph creators address the selected envelope and the unrelated direct conversion. */
+    (relation) => relation.createdByEventId,
+  ).sort()).toEqual([creator.event.eventId, unrelated.event.eventId].sort());
+  expect(createInventoryProjectionDelta(replay.actualProjection, replay.projection).traceabilityChanges).toEqual([]);
+  // The unchanged conversion is also a no-op against its durable envelope-owned relation.
+  expect(createInventoryProjectionDelta(
+    replay.actualProjection, replay.projection, replay.actualTraceability,
+  ).traceabilityChanges).toEqual([]);
+  /** Both replay modes must retain the durable envelope owner when this exact assertion is omitted. */
+  const omittedReplay = replayInventoryHistoricalScenario({
+    /** Use the same current immutable catalogue as the original retained history. */
+    catalog,
+    /** Start from the committed envelope and its complete projection. */
+    projection: world.projection,
+    /** Omission may restore the consumed input without rejecting the replay. */
+    deficitPolicy: InventoryDeficitPolicy.Record,
+    /** Name the actual assertion authored above, independently of either event identity. */
+    omittedAssertionIds: ["effective-conversion"],
+    ...(scoped ? {
+      /** The selected replay receives its complete retained component, including its envelope. */
+      sourceEvents,
+    } : {}),
+  });
+  for (const result of [replay, omittedReplay]) {
+    /** Actual durable traceability must use exactly the selected event component. */
+    const durableRelations = Object.values(result.actualTraceability.relations);
+    expect(durableRelations).toHaveLength(scoped ? 1 : 2);
+    if (scoped) {
+      expect(result.actualProjection.events[unrelated.event.eventId]).toBeUndefined();
+      expect(result.projection.events[unrelated.event.eventId]).toBeUndefined();
+      expect(durableRelations).not.toContainEqual(unrelatedRelation);
+    } else {
+      expect(result.actualProjection.events[unrelated.event.eventId]?.operationId).toBe("unrelated-effective-conversion");
+      expect(result.projection.events[unrelated.event.eventId]?.operationId).toBe("unrelated-effective-conversion");
+      expect(durableRelations).toContainEqual(unrelatedRelation);
+    }
+  }
+  /** Correction construction consumes durable traceability, not the effective projection's embedded creators. */
+  const invalidations = createInventoryProjectionDelta(
+    omittedReplay.actualProjection, omittedReplay.projection, omittedReplay.actualTraceability,
+  ).traceabilityChanges;
+  expect(invalidations).toHaveLength(1);
+  expect(invalidations[0]).toMatchObject({
+    /** Omission removes exactly the authored A-to-B genealogy relation. */
+    action: InventoryTraceabilityRelationAction.Invalidate,
+    kind: InventoryTraceabilityRelationKind.Genealogy,
+    from: line("A").traceabilityNode,
+    to: line("B").traceabilityNode,
+    /** Durable application must address the envelope that published the original relation. */
+    invalidatesCreatedByEventId: creator.event.eventId,
+  });
+  expect(invalidations[0]).not.toMatchObject({
+    /** Effective replay event IDs must never replace the durable envelope owner. */
+    invalidatesCreatedByEventId: embeddedEventId,
+  });
+  /** Public omission applies the same durable invalidation after both replay checks. */
+  const removal = await inventory.stock.recordHistorical({
+    /** Publish the selected conversion's omission. */
+    operationId: "effective-remove",
+    /** Omit after the original envelope and unrelated receipt were committed. */
+    occurredAtEpochMs: time3,
+    /** Explain the changed historical assertion through the public contract. */
+    reason: "The conversion did not occur.",
+    /** Introduce no replacement transformations. */
+    assertions: [],
+    /** Omit the real assertion used by both replay variants above. */
+    omittedAssertionIds: ["effective-conversion"],
+  });
+  expect(removal.event.traceabilityChanges).toHaveLength(1);
+  expect(removal.event.traceabilityChanges[0]).toMatchObject({
+    /** The public omission removes the same exact A-to-B genealogy relation. */
+    action: InventoryTraceabilityRelationAction.Invalidate,
+    kind: InventoryTraceabilityRelationKind.Genealogy,
+    from: line("A").traceabilityNode,
+    to: line("B").traceabilityNode,
+    /** Durable application names the original publication envelope. */
+    invalidatesCreatedByEventId: creator.event.eventId,
+  });
+  expect(Object.values((await storage.readWorld()).projection.traceability.relations)).toEqual([unrelatedRelation]);
+  const remaining = await inventory.read.positions({ itemId: "item-a" });
+  expect(remaining).toHaveLength(2);
+  expect(remaining).toEqual(expect.arrayContaining([
+    {
+      key: { ...line("A").position, itemRevisionId: "item-a-v2" },
+      measurements: scalarInventoryMeasurements("pieces", parseQuantity("1", "piece")),
+    },
+    {
+      key: { ...line("UNRELATED-B", "unrelated-effective-genealogy").position, itemRevisionId: "item-a-v2" },
+      measurements: scalarInventoryMeasurements("pieces", parseQuantity("1", "piece")),
+    },
+  ]));
 });

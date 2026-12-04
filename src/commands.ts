@@ -1,4 +1,7 @@
-import { findCommandItem } from "./stock-amount-rules.js";
+import type { InventoryCatalogDelta } from "./keyed-catalog-contract.js";
+import type { InventoryCatalog } from "./catalog.js";
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
+import { inventoryPositionWithAmountPackaging, findCommandItem } from "./stock-amount-rules.js";
 import {
   packageAmount,
   resolveInventoryAmount,
@@ -7,7 +10,6 @@ import {
 } from "./amounts.js";
 import {
   inventoryCatalogSnapshot,
-  type InventoryCatalog,
   type InventoryCatalogSnapshot,
   type InventoryItemDefinitionRevision,
   type InventoryPackagingDefinitionRevision,
@@ -110,8 +112,12 @@ export interface InventoryPlacementNodeMetadataInput {
 
 /** Inputs for adopting stock that existed before InventoryOnce became authoritative. */
 export interface CreateInventoryOpeningInput extends InventoryCommandHeader {
-  /** Frozen catalogue used to resolve exact item/package definitions. */
-  readonly catalog: InventoryCatalog;
+  /**
+   * Prepared lookup retaining the selected exact item/package definitions.
+   * Lot metadata additionally requires the destination item's active pointer and its referenced revision,
+   * even when this opening explicitly selects a retained item revision.
+   */
+  readonly catalog: InventoryCatalogLookup;
   /** Exact opening position; package identity is added from package amount. */
   readonly to: InventoryStockIntakePositionInput;
   /** Exact direct measurements or whole package count already present. */
@@ -126,8 +132,12 @@ export interface CreateInventoryOpeningInput extends InventoryCommandHeader {
 
 /** Inputs for receiving stock from outside this inventory world. */
 export interface CreateInventoryReceiptInput extends InventoryCommandHeader {
-  /** Frozen catalogue used to resolve active item/package definitions. */
-  readonly catalog: InventoryCatalog;
+  /**
+   * Prepared lookup retaining the selected exact item/package definitions.
+   * Lot metadata additionally requires the destination item's active pointer and its referenced revision,
+   * even when this receipt explicitly selects a retained item revision.
+   */
+  readonly catalog: InventoryCatalogLookup;
   /** Exact destination position; package identity is added from package amount. */
   readonly to: InventoryStockIntakePositionInput;
   /** Direct measurements or exact whole package count received. */
@@ -143,7 +153,7 @@ export interface CreateInventoryReceiptInput extends InventoryCommandHeader {
 /** Inputs for issuing/dispensing stock out of this inventory world. */
 export interface CreateInventoryIssueInput extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve active item/package definitions. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Exact source position. */
   readonly from: InventoryStockPositionInput;
   /** Direct measurements or exact whole package count leaving inventory. */
@@ -155,7 +165,7 @@ export interface CreateInventoryIssueInput extends InventoryCommandHeader {
 /** Inputs for moving unchanged stock between direct placement nodes. */
 export interface CreateInventoryTransferInput extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve active item/package definitions. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Exact source position; every non-placement dimension is preserved automatically. */
   readonly from: InventoryStockPositionInput;
   /** Destination direct placement node only—other dimensions cannot be silently changed. */
@@ -170,7 +180,7 @@ export interface CreateInventoryTransferInput extends InventoryCommandHeader {
 export interface CreateInventoryReclassificationInput
   extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve active item/package definitions. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Exact source position. */
   readonly from: InventoryStockPositionInput;
   /** Exact destination position after explicitly named dimensions change. */
@@ -186,7 +196,7 @@ export interface CreateInventoryReclassificationInput
 /** Inputs for explicitly detaching known-placed stock without issuing it. */
 export interface CreateInventoryDetachInput extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve the source item/package definition. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Exact currently placed source position. */
   readonly from: InventoryStockPositionInput;
   /** Exact amount becoming intentionally unplaced. */
@@ -200,7 +210,7 @@ export interface CreateInventoryDetachInput extends InventoryCommandHeader {
 /** Inputs for explicitly placing currently detached/missing stock. */
 export interface CreateInventoryPlaceInput extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve the source item/package definition. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Exact detached/missing source position. */
   readonly from: InventoryStockPositionInput;
   /** Known direct placement becoming current. */
@@ -214,7 +224,7 @@ export interface CreateInventoryPlaceInput extends InventoryCommandHeader {
 /** Inputs for explicitly escalating placed/detached stock to genuinely missing. */
 export interface CreateInventoryMarkMissingInput extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve the source item/package definition. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Exact placed or detached source position. */
   readonly from: InventoryStockPositionInput;
   /** Exact amount becoming genuinely missing. */
@@ -235,7 +245,7 @@ export interface InventoryIndividualizedPlacementNodeInput
 /** Inputs for splitting one exact physical unit into a new current serial identity. */
 export interface CreateInventoryIndividualizeInput extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve the source item/package definition. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Exact non-serialized source position. */
   readonly from: InventoryStockPositionInput;
   /** Exact measurements representing one physical resource. */
@@ -251,7 +261,7 @@ export interface CreateInventoryIndividualizeInput extends InventoryCommandHeade
 /** Inputs for merging one exact serialized resource back into fungible stock. */
 export interface CreateInventoryDeindividualizeInput extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve the source item/package definition. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Exact serialized source position. */
   readonly from: InventoryStockPositionInput;
   /** Exact measurements of the one serialized resource. */
@@ -291,8 +301,12 @@ export interface InventoryReclassificationDestinationLine {
 /** Inputs for atomic conserved split/merge/reclassification across exact stock positions. */
 export interface CreateInventoryReclassificationManyInput
   extends InventoryCommandHeader {
-  /** Frozen catalogue used to resolve every item/package definition. */
-  readonly catalog: InventoryCatalog;
+  /**
+   * Prepared lookup retaining every selected exact item/package definition.
+   * Each destination asserting lot metadata also requires its item's active pointer and referenced revision,
+   * even when that line explicitly selects a retained item revision.
+   */
+  readonly catalog: InventoryCatalogLookup;
   /** Non-empty exact source lines. */
   readonly consume: readonly InventoryReclassificationSourceLine[];
   /** Non-empty exact destination lines; total measurements must equal sources per item/package revision. */
@@ -311,8 +325,8 @@ export interface InventoryRevisionTransitionLine {
 
 /** Commit one stock-definition change without calling a clerical correction a physical transformation. */
 export interface CreateInventoryRevisionTransitionInput extends InventoryCommandHeader {
-  /** Current full item catalogue retaining both old and target definitions. */
-  readonly catalog: InventoryCatalog;
+  /** Prepared catalogue lookup retaining both exact source and target item revisions. */
+  readonly catalog: InventoryCatalogLookup;
   /** Frozen exact conversion/revision meaning published before this operation. */
   readonly transition: InventoryRevisionTransitionEvidence;
   /** Complete one-to-one positions validated by the user's exact-world preview. */
@@ -338,8 +352,12 @@ export interface InventoryReceiptLine {
 /** Inputs for one atomic multi-line receipt. */
 export interface CreateInventoryReceiptManyInput
   extends InventoryCommandHeader {
-  /** Frozen catalogue used to resolve every item/package definition. */
-  readonly catalog: InventoryCatalog;
+  /**
+   * Prepared lookup retaining every selected exact item/package definition.
+   * Each line asserting lot metadata also requires its item's active pointer and referenced revision,
+   * including lines that explicitly select a retained item revision.
+   */
+  readonly catalog: InventoryCatalogLookup;
   /** Non-empty physical receipt lines committed as one fact. */
   readonly lines: readonly InventoryReceiptLine[];
 }
@@ -359,7 +377,7 @@ export interface InventoryIssueLine {
 /** Inputs for one atomic multi-position issue/dispense. */
 export interface CreateInventoryIssueManyInput extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve every item/package definition. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Non-empty exact source lines committed as one issue fact. */
   readonly lines: readonly InventoryIssueLine[];
 }
@@ -382,7 +400,7 @@ export interface InventoryTransferLine {
 export interface CreateInventoryTransferManyInput
   extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve every item/package definition. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Non-empty transfer lines committed as one conserved fact. */
   readonly lines: readonly InventoryTransferLine[];
 }
@@ -402,7 +420,7 @@ export interface InventoryScrapLine {
 /** Inputs for one atomic multi-position scrap/destruction. */
 export interface CreateInventoryScrapManyInput extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve every item/package definition. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Non-empty exact source lines destroyed by the same reason. */
   readonly lines: readonly InventoryScrapLine[];
 }
@@ -410,7 +428,7 @@ export interface CreateInventoryScrapManyInput extends InventoryCommandHeader {
 /** Inputs for explicitly converting loose/inner stock into an intact package bucket. */
 export interface CreateInventoryPackInput extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve package/item definitions. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Exact loose/inner source position; must not already claim intact packaging. */
   readonly from: InventoryStockPositionInput;
   /** Exact package revision being created. */
@@ -431,7 +449,7 @@ export interface CreateInventoryPackInput extends InventoryCommandHeader {
 /** Inputs for explicitly converting intact package stock into loose/inner stock. */
 export interface CreateInventoryUnpackInput extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve package/item definitions. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Exact intact package source position. */
   readonly from: InventoryStockPositionInput;
   /** Positive whole packages opened/unpacked. */
@@ -472,8 +490,12 @@ export interface InventoryTransformationLine {
 /** Inputs for consuming arbitrary resources and producing explicit outputs atomically. */
 export interface CreateInventoryTransformationInput
   extends InventoryCommandHeader {
-  /** Frozen catalogue used to resolve every item/package definition. */
-  readonly catalog: InventoryCatalog;
+  /**
+   * Prepared lookup retaining every selected exact item/package definition.
+   * Each consumed or produced line asserting lot metadata also requires its item's active pointer and referenced revision,
+   * even when that line explicitly selects a retained item revision.
+   */
+  readonly catalog: InventoryCatalogLookup;
   /** Positive inputs that disappear. */
   readonly consume: readonly InventoryTransformationLine[];
   /** Positive outputs that appear. */
@@ -483,7 +505,7 @@ export interface CreateInventoryTransformationInput
 /** Inputs for explicitly destroying/discarding stock. */
 export interface CreateInventoryScrapInput extends InventoryCommandHeader {
   /** Frozen catalogue used to resolve active item/package definitions. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Exact source position. */
   readonly from: InventoryStockPositionInput;
   /** Exact amount destroyed. */
@@ -496,7 +518,7 @@ export interface CreateInventoryScrapInput extends InventoryCommandHeader {
 export interface CreateInventoryLotMetadataInput
   extends InventoryCommandHeader {
   /** Frozen catalogue validating the stable item identity. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Stable item owning this item-scoped lot. */
   readonly itemId: string;
   /** Stable lot/batch identity. */
@@ -509,7 +531,7 @@ export interface CreateInventoryLotMetadataInput
 export interface CreateInventoryPlacementNodeMetadataInput
   extends InventoryCommandHeader {
   /** Frozen catalogue retained for the common event-validation boundary. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Stable generic placement-node identity. */
   readonly nodeId: string;
   /** Current metadata/policy assertion for this node. */
@@ -519,7 +541,7 @@ export interface CreateInventoryPlacementNodeMetadataInput
 /** Inputs for one direct-parent topology change. */
 export interface CreateInventoryPlacementInput extends InventoryCommandHeader {
   /** Frozen catalogue retained for the common event-validation boundary. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Node whose direct placement changes. */
   readonly nodeId: string;
   /** Exact current direct parent, omitted when currently unplaced. */
@@ -543,7 +565,7 @@ export interface CreateInventoryCatalogPublicationInput
 export interface CreateInventoryTraceabilityInput
   extends InventoryCommandHeader {
   /** Frozen catalogue retained for one uniform event-validation boundary. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Explicit graph changes. */
   readonly changes: readonly InventoryTraceabilityRelationChange[];
 }
@@ -583,15 +605,14 @@ export function createInventoryOpeningEvent(
   );
   const resolved = resolveInventoryAmount(input.catalog, item, input.amount);
   const to = positionWithAmountPackaging(input.to, resolved, item.revisionId);
-  return createMovementEvent(
-    input.catalog,
-    InventoryEventKind.Opening,
-    input,
-    [positiveEffect(item, to, resolved)],
-    [],
-    lotDefinitionsForPosition(to, input.lot),
-    placementNodeDefinitionsForPosition(to, input.placementNode)
-  );
+  return createMovementEvent({
+    catalog: input.catalog,
+    kind: InventoryEventKind.Opening,
+    header: input,
+    stockEffects: [positiveEffect(item, to, resolved)],
+    lotDefinitions: lotDefinitionsForPosition(to, input.lot),
+    placementNodeDefinitions: placementNodeDefinitionsForPosition(to, input.placementNode),
+  });
 }
 
 /** Create a validated receipt event from one declarative command. */
@@ -607,15 +628,14 @@ export function createInventoryReceiptEvent(
   );
   const resolved = resolveInventoryAmount(input.catalog, item, input.amount);
   const to = positionWithAmountPackaging(input.to, resolved, item.revisionId);
-  return createMovementEvent(
-    input.catalog,
-    InventoryEventKind.Receipt,
-    input,
-    [positiveEffect(item, to, resolved)],
-    [],
-    lotDefinitionsForPosition(to, input.lot),
-    placementNodeDefinitionsForPosition(to, input.placementNode)
-  );
+  return createMovementEvent({
+    catalog: input.catalog,
+    kind: InventoryEventKind.Receipt,
+    header: input,
+    stockEffects: [positiveEffect(item, to, resolved)],
+    lotDefinitions: lotDefinitionsForPosition(to, input.lot),
+    placementNodeDefinitions: placementNodeDefinitionsForPosition(to, input.placementNode),
+  });
 }
 
 /** Create a validated issue event from one declarative command. */
@@ -634,9 +654,14 @@ export function createInventoryIssueEvent(
     resolved,
     item.revisionId
   );
-  return createMovementEvent(input.catalog, InventoryEventKind.Issue, input, [
-    negativeEffect(item, from, resolved),
-  ]);
+  return createMovementEvent({
+    catalog: input.catalog,
+    kind: InventoryEventKind.Issue,
+    header: input,
+    stockEffects: [
+      negativeEffect(item, from, resolved),
+    ],
+  });
 }
 
 /** Create a direct-placement-only transfer event that copies every other stock dimension automatically. */
@@ -674,10 +699,15 @@ export function createInventoryTransferEvent(
   });
   return withPositiveLayerProvenanceTransfers(
     input.catalog,
-    createMovementEvent(input.catalog, InventoryEventKind.Transfer, input, [
-      negativeEffect(item, from, resolved),
-      positiveEffect(item, to, resolved),
-    ]),
+    createMovementEvent({
+      catalog: input.catalog,
+      kind: InventoryEventKind.Transfer,
+      header: input,
+      stockEffects: [
+        negativeEffect(item, from, resolved),
+        positiveEffect(item, to, resolved),
+      ],
+    }),
     [{ from, to }]
   );
 }
@@ -731,15 +761,14 @@ export function createInventoryReceiptManyEvent(
       )
     );
   }
-  return createMovementEvent(
-    input.catalog,
-    InventoryEventKind.Receipt,
-    input,
+  return createMovementEvent({
+    catalog: input.catalog,
+    kind: InventoryEventKind.Receipt,
+    header: input,
     stockEffects,
-    [],
-    sortedLotDefinitions(lotDefinitions),
-    sortedPlacementNodeDefinitions(placementNodeDefinitions)
-  );
+    lotDefinitions: sortedLotDefinitions(lotDefinitions),
+    placementNodeDefinitions: sortedPlacementNodeDefinitions(placementNodeDefinitions),
+  });
 }
 
 /** One exact position accumulated from duplicate movement command lines. */
@@ -940,12 +969,12 @@ export function createInventoryIssueManyEvent(
       )
     );
   }
-  return createMovementEvent(
-    input.catalog,
-    InventoryEventKind.Issue,
-    input,
-    stockEffects
-  );
+  return createMovementEvent({
+    catalog: input.catalog,
+    kind: InventoryEventKind.Issue,
+    header: input,
+    stockEffects,
+  });
 }
 
 /** Create one atomic conserved transfer event from multiple exact source lines. */
@@ -1038,11 +1067,11 @@ export function createInventoryTransferManyEvent(
   return defineInventoryEvent({
     catalog: input.catalog,
     event: {
-      ...movementEventDraft(
-        InventoryEventKind.Transfer,
-        input,
-        stockEffects
-      ),
+      ...movementEventDraft({
+        kind: InventoryEventKind.Transfer,
+        header: input,
+        stockEffects,
+      }),
       positiveLayerProvenanceTransfers: provenanceTransfers,
     },
   });
@@ -1122,18 +1151,16 @@ function createInventoryReclassificationEventInternal(
   }
   return withPositiveLayerProvenanceTransfers(
     input.catalog,
-    createMovementEvent(
-      input.catalog,
-      InventoryEventKind.Reclassification,
-      input,
-      [
+    createMovementEvent({
+      catalog: input.catalog,
+      kind: InventoryEventKind.Reclassification,
+      header: input,
+      stockEffects: [
         negativeEffect(item, from, resolved),
         positiveEffect(item, to, resolved),
       ],
-      [],
-      [],
-      placementNodeDefinitionsForPosition(to, input.placementNode)
-    ),
+      placementNodeDefinitions: placementNodeDefinitionsForPosition(to, input.placementNode),
+    }),
     [{ from, to }]
   );
 }
@@ -1180,15 +1207,13 @@ export function createInventoryIndividualizeEvent(
   }
   return withPositiveLayerProvenanceTransfers(
     input.catalog,
-    createMovementEvent(
-      input.catalog,
-      InventoryEventKind.Reclassification,
-      input,
-      [negativeEffect(item, from, resolved), positiveEffect(item, to, resolved)],
-      [],
-      [],
-      placementNodeDefinitions
-    ),
+    createMovementEvent({
+      catalog: input.catalog,
+      kind: InventoryEventKind.Reclassification,
+      header: input,
+      stockEffects: [negativeEffect(item, from, resolved), positiveEffect(item, to, resolved)],
+      placementNodeDefinitions,
+    }),
     [{ from, to }]
   );
 }
@@ -1225,12 +1250,12 @@ export function createInventoryDeindividualizeEvent(
   const to = normalizeInventoryStockPositionKey(withoutSerial);
   return withPositiveLayerProvenanceTransfers(
     input.catalog,
-    createMovementEvent(
-      input.catalog,
-      InventoryEventKind.Reclassification,
-      input,
-      [negativeEffect(item, from, resolved), positiveEffect(item, to, resolved)]
-    ),
+    createMovementEvent({
+      catalog: input.catalog,
+      kind: InventoryEventKind.Reclassification,
+      header: input,
+      stockEffects: [negativeEffect(item, from, resolved), positiveEffect(item, to, resolved)],
+    }),
     [{ from, to }]
   );
 }
@@ -1340,15 +1365,14 @@ export function createInventoryReclassificationManyEvent(
   assertInventoryReclassificationManyPreservesWhereabouts(provenanceSources, provenanceDestinations);
   return withPositiveLayerProvenanceTransfers(
     input.catalog,
-    createMovementEvent(
-      input.catalog,
-      InventoryEventKind.Reclassification,
-      input,
+    createMovementEvent({
+      catalog: input.catalog,
+      kind: InventoryEventKind.Reclassification,
+      header: input,
       stockEffects,
-      [],
-      sortedLotDefinitions(lotDefinitions),
-      sortedPlacementNodeDefinitions(placementNodeDefinitions)
-    ),
+      lotDefinitions: sortedLotDefinitions(lotDefinitions),
+      placementNodeDefinitions: sortedPlacementNodeDefinitions(placementNodeDefinitions),
+    }),
     pairwiseReclassificationProvenanceTransfers(
       provenanceSources,
       provenanceDestinations
@@ -1359,6 +1383,13 @@ export function createInventoryReclassificationManyEvent(
 /** Construct one atomic, separately typed revision transition from exact paired positions. */
 export function createInventoryRevisionTransitionEvent(
   input: CreateInventoryRevisionTransitionInput
+): InventoryEventDraft {
+  return defineInventoryEvent({ catalog: input.catalog, event: createInventoryRevisionTransitionDraft(input) });
+}
+
+/** Build the reviewed transition's exact fields before current-catalogue admission or retained-operation replay. */
+export function createInventoryRevisionTransitionDraft(
+  input: Omit<CreateInventoryRevisionTransitionInput, "catalog">
 ): InventoryEventDraft {
   assertNonEmptyMovementLines(input.lines, "revision-transition");
   const stockEffects: InventoryStockEffect[] = [];
@@ -1390,18 +1421,15 @@ export function createInventoryRevisionTransitionEvent(
     });
     transfers.push({ from, to });
   }
-  return defineInventoryEvent({
-    catalog: input.catalog,
-    event: {
-      ...movementEventDraft(
-        InventoryEventKind.RevisionTransition,
-        input,
-        stockEffects,
-      ),
-      revisionTransition: input.transition,
-      positiveLayerProvenanceTransfers: transfers,
-    },
-  });
+  return {
+    ...movementEventDraft({
+      kind: InventoryEventKind.RevisionTransition,
+      header: input,
+      stockEffects,
+    }),
+    revisionTransition: input.transition,
+    positiveLayerProvenanceTransfers: transfers,
+  };
 }
 
 /** Create an explicit loose/inner -> intact-package event. */
@@ -1433,10 +1461,15 @@ export function createInventoryPackEvent(
   });
   return withPositiveLayerProvenanceTransfers(
     input.catalog,
-    createMovementEvent(input.catalog, InventoryEventKind.Pack, input, [
-      negativeEffect(item, from, resolved),
-      positiveEffect(item, to, resolved),
-    ]),
+    createMovementEvent({
+      catalog: input.catalog,
+      kind: InventoryEventKind.Pack,
+      header: input,
+      stockEffects: [
+        negativeEffect(item, from, resolved),
+        positiveEffect(item, to, resolved),
+      ],
+    }),
     [{ from, to }]
   );
 }
@@ -1475,18 +1508,16 @@ export function createInventoryUnpackEvent(
         });
   return withPositiveLayerProvenanceTransfers(
     input.catalog,
-    createMovementEvent(
-      input.catalog,
-      InventoryEventKind.Unpack,
-      input,
-      [
+    createMovementEvent({
+      catalog: input.catalog,
+      kind: InventoryEventKind.Unpack,
+      header: input,
+      stockEffects: [
         negativeEffect(item, from, resolved),
         positiveEffect(item, to, resolved),
       ],
-      [],
-      [],
-      placementNodeDefinitionsForPosition(to, input.placementNode)
-    ),
+      placementNodeDefinitions: placementNodeDefinitionsForPosition(to, input.placementNode),
+    }),
     [{ from, to }]
   );
 }
@@ -1655,15 +1686,15 @@ export function createInventoryTransformationEvent(
     consumedGenealogyLines,
     producedGenealogyLines
   );
-  return createMovementEvent(
-    input.catalog,
-    InventoryEventKind.Transformation,
-    input,
+  return createMovementEvent({
+    catalog: input.catalog,
+    kind: InventoryEventKind.Transformation,
+    header: input,
     stockEffects,
     traceabilityChanges,
-    sortedLotDefinitions(lotDefinitions),
-    sortedPlacementNodeDefinitions(placementNodeDefinitions)
-  );
+    lotDefinitions: sortedLotDefinitions(lotDefinitions),
+    placementNodeDefinitions: sortedPlacementNodeDefinitions(placementNodeDefinitions),
+  });
 }
 
 /** Create one explicit destruction/scrap event. */
@@ -1685,9 +1716,14 @@ export function createInventoryScrapEvent(
     resolved,
     item.revisionId
   );
-  return createMovementEvent(input.catalog, InventoryEventKind.Scrap, input, [
-    negativeEffect(item, from, resolved),
-  ]);
+  return createMovementEvent({
+    catalog: input.catalog,
+    kind: InventoryEventKind.Scrap,
+    header: input,
+    stockEffects: [
+      negativeEffect(item, from, resolved),
+    ],
+  });
 }
 
 /** Create one atomic explicit destruction event from multiple exact source lines. */
@@ -1740,29 +1776,46 @@ export function createInventoryScrapManyEvent(
       )
     );
   }
-  return createMovementEvent(
-    input.catalog,
-    InventoryEventKind.Scrap,
-    input,
-    stockEffects
-  );
+  return createMovementEvent({
+    catalog: input.catalog,
+    kind: InventoryEventKind.Scrap,
+    header: input,
+    stockEffects,
+  });
 }
 
 /** Create one retained catalogue-publication event without changing physical stock. */
 export function createInventoryCatalogPublicationEvent(
   input: CreateInventoryCatalogPublicationInput
 ): InventoryEventDraft {
-  return createMovementEvent(
-    input.catalog,
-    InventoryEventKind.CatalogPublication,
-    input,
-    [],
-    [],
-    [],
-    [],
-    input.catalog.digest,
-    inventoryCatalogSnapshot(input.catalog)
-  );
+  return createMovementEvent({
+    catalog: input.catalog,
+    kind: InventoryEventKind.CatalogPublication,
+    header: input,
+    stockEffects: [],
+    catalogDigest: input.catalog.digest,
+    catalogSnapshot: inventoryCatalogSnapshot(input.catalog),
+  });
+}
+
+/** Inputs for a compact catalogue publication after scoped declaration admission. */
+export interface CreateInventoryCatalogDeltaPublicationInput extends InventoryCommandHeader {
+  /** Explicit lookup context used by the shared event validator; no stock definitions are required. */
+  readonly catalog: InventoryCatalogLookup;
+  /** Frozen touched rows and their predecessor/result commitments. */
+  readonly catalogDelta: InventoryCatalogDelta;
+}
+
+/** Create one compact catalogue fact without retaining unrelated definitions. */
+export function createInventoryCatalogDeltaPublicationEvent(input: CreateInventoryCatalogDeltaPublicationInput): InventoryEventDraft {
+  return createMovementEvent({
+    catalog: input.catalog,
+    kind: InventoryEventKind.CatalogPublication,
+    header: input,
+    stockEffects: [],
+    catalogDigest: input.catalogDelta.catalogRoot,
+    catalogDelta: input.catalogDelta,
+  });
 }
 
 /** Create one lot-metadata assertion event without changing physical stock. */
@@ -1770,29 +1823,28 @@ export function createInventoryLotMetadataEvent(
   input: CreateInventoryLotMetadataInput
 ): InventoryEventDraft {
   input.catalog.activeItem(input.itemId);
-  return createMovementEvent(
-    input.catalog,
-    InventoryEventKind.LotMetadata,
-    input,
-    [],
-    [],
-    [{ itemId: input.itemId, lotId: input.lotId, ...input.lot }]
-  );
+  return createMovementEvent({
+    catalog: input.catalog,
+    kind: InventoryEventKind.LotMetadata,
+    header: input,
+    stockEffects: [],
+    /** Stable command identities remain authoritative when application metadata has incidental fields. */
+    lotDefinitions: [{ ...input.lot, itemId: input.itemId, lotId: input.lotId }],
+  });
 }
 
 /** Create one placement-node metadata assertion without changing stock or topology. */
 export function createInventoryPlacementNodeMetadataEvent(
   input: CreateInventoryPlacementNodeMetadataInput
 ): InventoryEventDraft {
-  return createMovementEvent(
-    input.catalog,
-    InventoryEventKind.PlacementNodeMetadata,
-    input,
-    [],
-    [],
-    [],
-    [{ nodeId: input.nodeId, ...input.placementNode }]
-  );
+  return createMovementEvent({
+    catalog: input.catalog,
+    kind: InventoryEventKind.PlacementNodeMetadata,
+    header: input,
+    stockEffects: [],
+    /** The separately commanded node owns this metadata assertion. */
+    placementNodeDefinitions: [{ ...input.placementNode, nodeId: input.nodeId }],
+  });
 }
 
 /** Create one direct-parent topology transition without rewriting descendant stock. */
@@ -1801,7 +1853,8 @@ export function createInventoryPlacementEvent(
 ): InventoryEventDraft {
   const definitions: InventoryPlacementNodeDefinition[] = [];
   if (input.node !== undefined) {
-    definitions.push({ nodeId: input.nodeId, ...input.node });
+    // Metadata belongs to the explicit moved node, regardless of incidental application fields.
+    definitions.push({ ...input.node, nodeId: input.nodeId });
   }
   if (input.parent !== undefined) {
     if (input.toParentNodeId === undefined) {
@@ -1809,19 +1862,16 @@ export function createInventoryPlacementEvent(
         "Placement parent metadata requires a destination parent node."
       );
     }
-    definitions.push({ nodeId: input.toParentNodeId, ...input.parent });
+    // Destination metadata uses the same explicit parent as the authored edge.
+    definitions.push({ ...input.parent, nodeId: input.toParentNodeId });
   }
-  return createMovementEvent(
-    input.catalog,
-    InventoryEventKind.Placement,
-    input,
-    [],
-    [],
-    [],
-    definitions,
-    undefined,
-    undefined,
-    [
+  return createMovementEvent({
+    catalog: input.catalog,
+    kind: InventoryEventKind.Placement,
+    header: input,
+    stockEffects: [],
+    placementNodeDefinitions: definitions,
+    placementChanges: [
       {
         nodeId: input.nodeId,
         ...(input.fromParentNodeId === undefined
@@ -1831,21 +1881,21 @@ export function createInventoryPlacementEvent(
           ? {}
           : { toParentNodeId: input.toParentNodeId }),
       },
-    ]
-  );
+    ],
+  });
 }
 
 /** Create one relation-only traceability event. */
 export function createInventoryTraceabilityEvent(
   input: CreateInventoryTraceabilityInput
 ): InventoryEventDraft {
-  return createMovementEvent(
-    input.catalog,
-    InventoryEventKind.Traceability,
-    input,
-    [],
-    input.changes
-  );
+  return createMovementEvent({
+    catalog: input.catalog,
+    kind: InventoryEventKind.Traceability,
+    header: input,
+    stockEffects: [],
+    traceabilityChanges: input.changes,
+  });
 }
 
 /** Stable unresolved-whereabouts tuple; placed stock has no lifecycle tuple. */
@@ -2090,7 +2140,7 @@ interface InventoryProvenanceLine {
 
 /** Attach conserved FIFO provenance evidence and revalidate the complete immutable event. */
 function withPositiveLayerProvenanceTransfers(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   event: InventoryEventDraft,
   transfers: readonly InventoryPositiveLayerProvenanceTransfer[]
 ): InventoryEventDraft {
@@ -2127,47 +2177,57 @@ function pairwiseReclassificationProvenanceTransfers(
   return [{ from: source.position, to: destination.position }];
 }
 
+/** Named fields shared by movement draft construction and final event validation. */
+interface InventoryMovementEventDraftInput {
+  /** Physical or lifecycle event kind supplied by its command constructor. */
+  readonly kind: InventoryEventKind;
+  /** Original command identity, occurrence time and attribution. */
+  readonly header: InventoryCommandHeader;
+  /** Exact signed stock effects produced by the command. */
+  readonly stockEffects: readonly InventoryStockEffect[];
+  /** Optional genealogy and other retained relationship changes. */
+  readonly traceabilityChanges?: readonly InventoryTraceabilityRelationChange[];
+  /** Optional exact item-qualified lot assertions. */
+  readonly lotDefinitions?: readonly InventoryLotDefinition[];
+  /** Optional physical placement-node metadata assertions. */
+  readonly placementNodeDefinitions?: readonly InventoryPlacementNodeDefinition[];
+  /** Optional digest or chained catalogue root published by this event. */
+  readonly catalogDigest?: string;
+  /** Optional complete catalogue snapshot for explicit publication. */
+  readonly catalogSnapshot?: InventoryCatalogSnapshot;
+  /** Optional direct parent-edge changes applied with the physical event. */
+  readonly placementChanges?: readonly InventoryPlacementChange[];
+  /** Optional already-admitted keyed catalogue publication delta. */
+  readonly catalogDelta?: InventoryCatalogDelta;
+}
+
+/** Named movement fields together with the catalogue used for final validation. */
+interface CreateInventoryMovementEventInput extends InventoryMovementEventDraftInput {
+  /** Frozen catalogue resolving the event's exact item, package and relationship definitions. */
+  readonly catalog: InventoryCatalogLookup;
+}
+
 /** Create and validate one event draft with deterministic event identity. */
-function createMovementEvent(
-  catalog: InventoryCatalog,
-  kind: InventoryEventKind,
-  header: InventoryCommandHeader,
-  stockEffects: readonly InventoryStockEffect[],
-  traceabilityChanges: readonly InventoryTraceabilityRelationChange[] = [],
-  lotDefinitions: readonly InventoryLotDefinition[] = [],
-  placementNodeDefinitions: readonly InventoryPlacementNodeDefinition[] = [],
-  catalogDigest?: string,
-  catalogSnapshot?: InventoryCatalogSnapshot,
-  placementChanges: readonly InventoryPlacementChange[] = []
-): InventoryEventDraft {
+function createMovementEvent(input: CreateInventoryMovementEventInput): InventoryEventDraft {
   return defineInventoryEvent({
-    catalog,
-    event: movementEventDraft(
-      kind,
-      header,
-      stockEffects,
-      traceabilityChanges,
-      lotDefinitions,
-      placementNodeDefinitions,
-      catalogDigest,
-      catalogSnapshot,
-      placementChanges
-    ),
+    catalog: input.catalog,
+    event: movementEventDraft(input),
   });
 }
 
 /** Build the event's exact unvalidated fields for one final normalized validation. */
-function movementEventDraft(
-  kind: InventoryEventKind,
-  header: InventoryCommandHeader,
-  stockEffects: readonly InventoryStockEffect[],
-  traceabilityChanges: readonly InventoryTraceabilityRelationChange[] = [],
-  lotDefinitions: readonly InventoryLotDefinition[] = [],
-  placementNodeDefinitions: readonly InventoryPlacementNodeDefinition[] = [],
-  catalogDigest?: string,
-  catalogSnapshot?: InventoryCatalogSnapshot,
-  placementChanges: readonly InventoryPlacementChange[] = []
-): InventoryEventDraft {
+function movementEventDraft({
+  kind,
+  header,
+  stockEffects,
+  traceabilityChanges = [],
+  lotDefinitions = [],
+  placementNodeDefinitions = [],
+  catalogDigest,
+  catalogSnapshot,
+  placementChanges = [],
+  catalogDelta,
+}: InventoryMovementEventDraftInput): InventoryEventDraft {
   return {
     eventId: inventoryEventIdForOperation(header.operationId),
     operationId: header.operationId,
@@ -2180,6 +2240,7 @@ function movementEventDraft(
     traceabilityChanges,
     ...(catalogDigest === undefined ? {} : { catalogDigest }),
     ...(catalogSnapshot === undefined ? {} : { catalogSnapshot }),
+    ...(catalogDelta === undefined ? {} : { catalogDelta }),
     ...(header.actorId === undefined ? {} : { actorId: header.actorId }),
     ...(header.sourcePartyId === undefined
       ? {}
@@ -2370,29 +2431,9 @@ function positionWithAmountPackaging(
   itemRevisionId: string
 ): InventoryStockPositionKey {
   assertCommandPositionIsNotTransferBound(rawPosition);
-  if (amount.packaging === undefined) {
-    if (rawPosition.packagingRevisionId !== undefined) {
-      throw new Error(
-        "Movement from intact packaged stock must use packageAmount with that exact revision."
-      );
-    }
-    return normalizeInventoryStockPositionKey({
-      ...rawPosition,
-      itemRevisionId,
-    });
-  }
-  if (
-    rawPosition.packagingRevisionId !== undefined &&
-    rawPosition.packagingRevisionId !== amount.packaging.revisionId
-  ) {
-    throw new Error(
-      "Stock position packaging revision differs from package amount."
-    );
-  }
   return normalizeInventoryStockPositionKey({
-    ...rawPosition,
+    ...inventoryPositionWithAmountPackaging(rawPosition, amount.packaging?.revisionId),
     itemRevisionId,
-    packagingRevisionId: amount.packaging.revisionId,
   });
 }
 

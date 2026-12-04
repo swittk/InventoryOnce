@@ -5,6 +5,7 @@ import {
   InventoryEventKind,
   InventoryReservationFeasibilityStatus,
   InventoryReservationStatus,
+  createInventoryOnce,
   defineScalarInventoryItem,
   extendInventoryCatalog,
   packageAmount,
@@ -22,8 +23,9 @@ import {
   inventoryCatalogSnapshot,
   inventoryEventIntentFingerprint,
 } from "../src/kernel.js";
-import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
+import { createInMemoryInventoryDurableStorage, InventoryDurableOperationState, type InventoryDurableStorage, type InventorySegmentedStockPlanningCapability, type InventorySegmentedPositionReader } from "../src/storage-api.js";
 import {
+  canonicalForwardingStorage,
   clockAt,
   createTabletCatalog,
   createTestInventory,
@@ -39,7 +41,7 @@ export const FORMAL_IMPLEMENTATION_TRACE_IDS = [
   "TRACE-PLACEMENT-COMMAND-ATOMIC",
 ] as const;
 
-it("declines standalone unplacement and independent routes through the stock commit hook", async () => {
+it.each(["unplacement", "independent routes"])("publishes %s through the native stock commit hook", /** The first commit must complete its durable operation before replay. */ async (route) => {
   const storage = createInMemoryInventoryDurableStorage();
   const catalog = createTabletCatalog();
   const inventory = createTestInventory(storage, catalog);
@@ -52,66 +54,141 @@ it("declines standalone unplacement and independent routes through the stock com
     nodeId: "other-child", into: "other-parent",
   });
   const before = storage.readSegmentedStockHead();
-  const event = createInventoryPlacementEvent({
+  const beforePositions = storage.readPositionSegment().materialize();
+  const unplacement = createInventoryPlacementEvent({
     catalog, operationId: "unplace-child", occurredAtEpochMs: time1,
     nodeId: "child", fromParentNodeId: "parent",
   });
-  const independent = defineInventoryEvent({
+  const event = route === "unplacement" ? unplacement : defineInventoryEvent({
     catalog,
     event: {
-      ...event, eventId: "independent-moves", operationId: "independent-moves",
+      ...unplacement, eventId: "independent-moves", operationId: "independent-moves",
       placementChanges: [
         { nodeId: "child", fromParentNodeId: "parent", toParentNodeId: "next-parent" },
         { nodeId: "other-child", fromParentNodeId: "other-parent", toParentNodeId: "next-other-parent" },
       ],
     },
   });
-  for (const draft of [event, independent]) {
-    expect(await storage.commitSegmentedStockEvent({
-      catalog: inventoryCatalogSnapshot(catalog), operationId: draft.operationId,
-      intentFingerprint: inventoryEventIntentFingerprint(draft), recordedAtEpochMs: time2,
-      expectedWorldRevision: before.worldRevision, expectedRecordSequence: before.recordSequence,
-      deficitPolicy: InventoryDeficitPolicy.Reject, event: draft,
-    })).toBeUndefined();
-  }
-  expect(storage.readSegmentedStockHead()).toEqual(before);
-  await inventory.placement.unplace({
-    operationId: event.operationId, occurredAtEpochMs: time1,
-    nodeId: "child", expectedParent: "parent",
+  const command = {
+    /** Definitions captured with the placement facts; all three fences must still agree at publication. */
+    catalogRoot: before.catalogRoot,
+    /** Durable identity and semantic fingerprint distinguish replay from changed intent. */
+    operationId: event.operationId,
+    intentFingerprint: inventoryEventIntentFingerprint(event),
+    /** Durable record time is independent of the event's physical occurrence time. */
+    recordedAtEpochMs: time2,
+    /** Publication and journal fences reject a plan made from an older placement cut. */
+    expectedWorldRevision: before.worldRevision,
+    expectedRecordSequence: before.recordSequence,
+    /** Preserve normal stock admission even though this event only changes placement. */
+    deficitPolicy: InventoryDeficitPolicy.Reject,
+    /** Complete semantic placement change retained for staged publication and repair. */
+    event,
+  };
+  const readWorld = vi.spyOn(storage, "readWorld").mockImplementation(async () => {
+    throw new Error("Native placement publication requested the whole world.");
   });
-  expect(storage.readPlacementSegment().parentNodeId("child")).toBeUndefined();
+  try {
+    const committed = await storage.commitSegmentedStockEvent(command);
+    expect(committed).toMatchObject({
+      replayed: false, worldRevision: before.worldRevision + 1,
+      event: { placementChanges: event.placementChanges, recordSequence: before.recordSequence + 1 },
+    });
+    expect(storage.readSegmentedStockHead()).toEqual({
+      ...before, worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1,
+    });
+    expect(storage.readPositionSegment().materialize()).toEqual(beforePositions);
+    expect(storage.readPlacementSegment().parentNodeId("child")).toBe(
+      route === "unplacement" ? undefined : "next-parent",
+    );
+    expect(storage.readPlacementSegment().parentNodeId("other-child")).toBe(
+      route === "unplacement" ? "other-parent" : "next-other-parent",
+    );
+    expect(await storage.readOperation(event.operationId)).toMatchObject({
+      state: InventoryDurableOperationState.Completed,
+      event: committed?.event, receipt: { worldRevision: before.worldRevision + 1 },
+    });
+    const published = storage.readSegmentedStockHead();
+    expect(await storage.commitSegmentedStockEvent(command)).toEqual({ ...committed, replayed: true });
+    const changed = defineInventoryEvent({ catalog, event: { ...event, reason: "Changed retained placement." } });
+    await expect(storage.commitSegmentedStockEvent({
+      ...command, event: changed, intentFingerprint: inventoryEventIntentFingerprint(changed),
+    })).rejects.toThrow("changed intent");
+    expect(storage.readSegmentedStockHead()).toEqual(published);
+    expect(readWorld).not.toHaveBeenCalled();
+  } finally {
+    readWorld.mockRestore();
+  }
+  expect((await storage.readWorld()).projection.placement).toEqual(storage.readPlacementSegment().materialize());
 });
 
-it("declines a single-node move into its sibling through the contents commit hook", async () => {
+it("nests one sibling through native publication without moving the other edge", /** Require the first sibling commit to finish topology and its durable operation. */ async () => {
   const storage = createInMemoryInventoryDurableStorage();
   const catalog = createTabletCatalog();
   const inventory = createTestInventory(storage, catalog);
   for (const nodeId of ["child", "sibling"]) {
     await inventory.placement.move({
-      operationId: `place-${nodeId}`, occurredAtEpochMs: time0, nodeId, into: "parent",
+      operationId: "place-" + nodeId, occurredAtEpochMs: time0, nodeId, into: "parent",
     });
   }
+  /** Direct stock remains owned by the child while only its parent edge changes. */
+  await inventory.stock.receive({
+    operationId: "seed-nested-child", occurredAtEpochMs: time0,
+    to: loosePosition("child"), amount: stockAmount("3", "piece"),
+  });
   const before = storage.readSegmentedStockHead();
+  const beforePositions = storage.readPositionSegment().materialize();
   const event = createInventoryPlacementEvent({
     catalog, operationId: "nest-child", occurredAtEpochMs: time1,
     nodeId: "child", fromParentNodeId: "parent", toParentNodeId: "sibling",
   });
-  await expect(storage.commitSegmentedStockEvent({
-    catalog: inventoryCatalogSnapshot(catalog), operationId: event.operationId,
-    intentFingerprint: inventoryEventIntentFingerprint(event), recordedAtEpochMs: time2,
-    expectedWorldRevision: before.worldRevision, expectedRecordSequence: before.recordSequence,
-    deficitPolicy: InventoryDeficitPolicy.Reject, event,
-  })).resolves.toBeUndefined();
-  expect(storage.readSegmentedStockHead()).toEqual(before);
-  expect(await storage.readOperation(event.operationId)).toBeUndefined();
-  expect(await inventory.read.placementAncestry("child")).toEqual(["child", "parent"]);
-
-  const moved = await inventory.placement.move({
-    operationId: event.operationId, occurredAtEpochMs: time1, nodeId: "child", into: "sibling",
+  const command = {
+    /** Definitions captured with the placement facts; all three fences must still agree at publication. */
+    catalogRoot: before.catalogRoot,
+    /** Durable identity and semantic fingerprint distinguish replay from changed intent. */
+    operationId: event.operationId,
+    intentFingerprint: inventoryEventIntentFingerprint(event),
+    /** Durable record time is independent of the event's physical occurrence time. */
+    recordedAtEpochMs: time2,
+    /** Publication and journal fences reject a plan made from an older placement cut. */
+    expectedWorldRevision: before.worldRevision,
+    expectedRecordSequence: before.recordSequence,
+    /** Preserve normal stock admission even though this event only changes placement. */
+    deficitPolicy: InventoryDeficitPolicy.Reject,
+    /** Complete semantic placement change retained for staged publication and repair. */
+    event,
+  };
+  const readWorld = vi.spyOn(storage, "readWorld").mockImplementation(async () => {
+    throw new Error("Native sibling publication requested the whole world.");
   });
-  expect(moved.event.placementChanges).toEqual(event.placementChanges);
-  expect(await inventory.read.placementAncestry("child")).toEqual(["child", "sibling", "parent"]);
-  expect(storage.readSegmentedStockHead().worldRevision).toBe(before.worldRevision + 1);
+  try {
+    const committed = await storage.commitSegmentedStockEvent(command);
+    expect(committed).toMatchObject({
+      replayed: false, worldRevision: before.worldRevision + 1,
+      event: { placementChanges: event.placementChanges, recordSequence: before.recordSequence + 1 },
+    });
+    expect(await inventory.read.placementAncestry("child")).toEqual(["child", "sibling", "parent"]);
+    expect(storage.readPlacementSegment().parentNodeId("sibling")).toBe("parent");
+    expect(storage.readSegmentedStockHead()).toEqual({
+      ...before, worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1,
+    });
+    expect(storage.readPositionSegment().materialize()).toEqual(beforePositions);
+    expect((await inventory.read.positions({ itemId: "item-a" }))
+      .map((row) => [row.key, row.measurements.primary.quantity])).toEqual([
+      [{ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "child" }, parseQuantity("3", "piece")],
+    ]);
+    expect(await storage.readOperation(event.operationId)).toMatchObject({
+      state: InventoryDurableOperationState.Completed,
+      event: committed?.event, receipt: { worldRevision: before.worldRevision + 1 },
+    });
+    const published = storage.readSegmentedStockHead();
+    expect(await storage.commitSegmentedStockEvent(command)).toEqual({ ...committed, replayed: true });
+    expect(storage.readSegmentedStockHead()).toEqual(published);
+    expect(readWorld).not.toHaveBeenCalled();
+  } finally {
+    readWorld.mockRestore();
+  }
+  expect((await storage.readWorld()).projection.placement).toEqual(storage.readPlacementSegment().materialize());
 });
 
 it("replays a contents move published between the operation lookup and head read", async () => {
@@ -451,6 +528,337 @@ describe("generic placement topology", () => {
     expect(retry.replayed).toBe(true);
     expect(retry.event).toEqual(moved.event);
     expect(await inventory.read.world()).toEqual(after);
+  });
+
+  it.each([false, true])("restores the original embodiment after a corrected replacement retired (canonical=%s)", /** The same metadata root may supersede its own retirement without reviving the depleted replacement. */ async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+    await inventory.stock.receiveMany({
+      operationId: "rebind-receive", occurredAtEpochMs: time0,
+      lines: [
+        { to: loosePosition("original-store", { serialId: "ORIGINAL" }), amount: stockAmount("1", "piece") },
+        { to: loosePosition("replacement-store", { serialId: "REPLACEMENT" }), amount: stockAmount("1", "piece") },
+      ],
+    });
+    const root = await inventory.placement.define({
+      operationId: "rebind-root", occurredAtEpochMs: time0 + 1, nodeId: "REBIND-NODE",
+      placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "ORIGINAL" } },
+    });
+    await inventory.stock.issue({
+      operationId: "rebind-deplete", occurredAtEpochMs: time1,
+      from: loosePosition("replacement-store", { serialId: "REPLACEMENT" }), amount: stockAmount("1", "piece"),
+    });
+    const retired = await inventory.placement.correct({
+      operationId: "rebind-retire", occurredAtEpochMs: time2, nodeId: "REBIND-NODE",
+      placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "REPLACEMENT" } },
+      reason: "Correct the recorded serial to the resource depleted later.",
+    });
+    expect(retired.event.placementChanges).toEqual([]);
+    expect((await inventory.read.placementNode("REBIND-NODE"))?.retiredByEventId).toBe(retired.event.eventId);
+    expect(await inventory.read.placementAncestry("REBIND-NODE")).toEqual(["REBIND-NODE"]);
+    const input = {
+      operationId: "rebind-restore", occurredAtEpochMs: time3, nodeId: "REBIND-NODE",
+      placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "ORIGINAL" } },
+      reason: "Restore the verified original serial on the same retained root.",
+    };
+    const restored = await inventory.placement.correct(input);
+    expect(restored.event.correction).toMatchObject({
+      correctsEventId: root.event.eventId, supersedesCorrectionEventId: retired.event.eventId,
+    });
+    expect(await inventory.read.placementNode("REBIND-NODE")).toEqual({
+      rootEventId: root.event.eventId, assertedByEventId: restored.event.eventId,
+      definition: { nodeId: "REBIND-NODE", ...input.placementNode },
+    });
+    expect(await inventory.read.placementAncestry("REBIND-NODE")).toEqual(["REBIND-NODE", "original-store"]);
+    expect(await backing.readSegmentedEmbodimentNodeId({ itemId: "item-a", serialId: "ORIGINAL" })).toBe("REBIND-NODE");
+    expect(await backing.readSegmentedEmbodimentNodeId({ itemId: "item-a", serialId: "REPLACEMENT" })).toBeUndefined();
+    const rows = await inventory.read.positions({ itemId: "item-a" });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.key).toEqual({ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "original-store", serialId: "ORIGINAL" });
+    expect(rows[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
+    const completed = backing.readSegmentedStockHead();
+    expect(await inventory.placement.correct(input)).toEqual({ ...restored, replayed: true });
+    expect(backing.readSegmentedStockHead()).toEqual(completed);
+  });
+
+  it.each([false, true])("replaces an earlier correction-owned retired incarnation through the same metadata root (canonical=%s)", /** Later same-root replacements release obsolete bindings and independently determine their next lifetime. */ async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, undefined, clockAt(time3 + 3));
+    await inventory.stock.receiveMany({
+      operationId: "retired-chain-receive", occurredAtEpochMs: time0,
+      lines: [
+        { to: loosePosition("chain-live", { serialId: "CHAIN-LIVE" }), amount: stockAmount("1", "piece") },
+        { to: loosePosition("chain-first", { serialId: "CHAIN-FIRST" }), amount: stockAmount("1", "piece") },
+        { to: loosePosition("chain-next", { serialId: "CHAIN-NEXT" }), amount: stockAmount("1", "piece") },
+      ],
+    });
+    const root = await inventory.placement.define({
+      operationId: "retired-chain-root", occurredAtEpochMs: time0 + 1, nodeId: "CHAIN-NODE",
+      placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "CHAIN-LIVE" } },
+    });
+    for (const [serialId, placementNodeId] of [["CHAIN-FIRST", "chain-first"], ["CHAIN-NEXT", "chain-next"]]) {
+      if (serialId === undefined || placementNodeId === undefined) throw new Error("The retired-incarnation fixture needs both serial and placement.");
+      await inventory.stock.issue({ operationId: `retired-chain-issue-${serialId}`, occurredAtEpochMs: time1,
+        from: loosePosition(placementNodeId, { serialId }), amount: stockAmount("1", "piece") });
+    }
+    const first = await inventory.placement.correct({
+      operationId: "retired-chain-first", occurredAtEpochMs: time2, nodeId: "CHAIN-NODE",
+      placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "CHAIN-FIRST" } },
+      reason: "The first recorded replacement was depleted later.",
+    });
+    const intermediate = await inventory.placement.correct({
+      operationId: "retired-chain-intermediate", occurredAtEpochMs: time3, nodeId: "CHAIN-NODE",
+      placementNode: { acceptsPlacement: false, embodiedBy: { itemId: "item-a", serialId: "CHAIN-FIRST" } },
+      reason: "Correct admission metadata while preserving the retired serial.",
+    });
+    expect((await inventory.read.placementNode("CHAIN-NODE"))?.retiredByEventId).toBe(first.event.eventId);
+    const replacement = await inventory.placement.correct({
+      operationId: "retired-chain-next", occurredAtEpochMs: time3 + 1, nodeId: "CHAIN-NODE",
+      placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "CHAIN-NEXT" } },
+      reason: "Replace the earlier retired assertion with another historically live resource.",
+    });
+    expect(replacement.event.correction).toMatchObject({ correctsEventId: root.event.eventId, supersedesCorrectionEventId: intermediate.event.eventId });
+    expect((await inventory.read.placementNode("CHAIN-NODE"))?.retiredByEventId).toBe(replacement.event.eventId);
+    expect(await inventory.read.placementAncestry("CHAIN-NODE")).toEqual(["CHAIN-NODE"]);
+    expect(await backing.readSegmentedEmbodimentNodeId({ itemId: "item-a", serialId: "CHAIN-FIRST" })).toBeUndefined();
+    expect(await backing.readSegmentedEmbodimentNodeId({ itemId: "item-a", serialId: "CHAIN-NEXT" })).toBe("CHAIN-NODE");
+    const generic = await inventory.placement.correct({
+      operationId: "retired-chain-generic", occurredAtEpochMs: time3 + 2, nodeId: "CHAIN-NODE",
+      placementNode: { acceptsPlacement: true }, reason: "Correct the root to an ordinary generic node.",
+    });
+    expect(await inventory.read.placementNode("CHAIN-NODE")).toEqual({
+      rootEventId: root.event.eventId, assertedByEventId: generic.event.eventId,
+      definition: { nodeId: "CHAIN-NODE", acceptsPlacement: true },
+    });
+    expect(await backing.readSegmentedEmbodimentNodeId({ itemId: "item-a", serialId: "CHAIN-NEXT" })).toBeUndefined();
+    const rows = await inventory.read.positions({ itemId: "item-a" });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.key).toEqual({ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "chain-live", serialId: "CHAIN-LIVE" });
+    expect(rows[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
+  });
+
+  it.each([false, true].flatMap(
+    /** Cover both publication routes with both supported prior metadata states. */
+    (canonical) => ["new", "generic"].map(
+      /** A corrected node may be absent or previously lack an embodiment. */
+      (priorNode) => ({ canonical, priorNode }),
+    ),
+  ))("retires an embodiment first introduced by its historical correction (canonical=$canonical, prior=$priorNode)",
+    /** Replay proves that the physical serial was live at the corrected cut and depleted later. */
+    async ({ canonical, priorNode }) => {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+      const nodeId = "CORRECTION-INTRODUCED";
+      const originalNodeId = priorNode === "new" ? "ORIGINAL-GENERIC" : nodeId;
+      await inventory.stock.receive({
+        /** Establish a real serialized resource before the original metadata assertion. */
+        operationId: "introduced-serial", occurredAtEpochMs: time0,
+        to: loosePosition("introduced-origin", { serialId: "INTRODUCED-SERIAL" }), amount: stockAmount("1", "piece"),
+      });
+      const root = await inventory.placement.define({
+        /** The retained root initially defines only ordinary generic metadata. */
+        operationId: "introduced-root", occurredAtEpochMs: time0 + 1, nodeId: originalNodeId,
+        placementNode: { acceptsPlacement: true },
+      });
+      await inventory.stock.issue({
+        /** Real later depletion remains effective after correcting the earlier metadata. */
+        operationId: "introduced-depletion", occurredAtEpochMs: time1,
+        from: loosePosition("introduced-origin", { serialId: "INTRODUCED-SERIAL" }), amount: stockAmount("1", "piece"),
+      });
+      const before = backing.readSegmentedStockHead();
+      await expect(inventory.placement.define({
+        /** An ordinary current-time declaration still cannot embody the depleted resource. */
+        operationId: "introduced-invalid-ordinary", occurredAtEpochMs: time2, nodeId: "INVALID-CURRENT-NODE",
+        placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "INTRODUCED-SERIAL" } },
+      })).rejects.toThrow("cannot be embodied");
+      expect(backing.readSegmentedStockHead()).toEqual(before);
+      expect(await backing.readOperation("introduced-invalid-ordinary")).toBeUndefined();
+      expect(await inventory.read.placementNode("INVALID-CURRENT-NODE")).toBeUndefined();
+      /** Planning reads alone cannot identify which publisher accepts the correction. */
+      const world = vi.spyOn(backing, "readWorld");
+      /** Observe the actual canonical admission after all setup and rejected declarations. */
+      const canonicalBegin = vi.spyOn(backing, "begin");
+      /** A native attempt may decline, but must not accept this historical correction. */
+      const nativePublication = vi.spyOn(backing, "commitSegmentedStockEvent");
+      try {
+        const command: Parameters<typeof inventory.stock.correct>[0] = {
+          /** Keep exact correction identity for the later retained replay. */
+          operationId: "introduced-correction", occurredAtEpochMs: time2,
+          correctsEventId: root.event.eventId, reason: "The earlier metadata described the physical serial.",
+          /** Introduce the embodiment at its live historical cut with the existing public planner. */
+          replaceWith: (plans) => plans.placementNodeMetadata({
+            occurredAtEpochMs: time0 + 1, nodeId,
+            placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "INTRODUCED-SERIAL" } },
+          }),
+        };
+        const corrected = await inventory.stock.correct(command);
+        /** Match the accepted canonical plan before any public follow-up reads can obscure attribution. */
+        const acceptedIndex = canonicalBegin.mock.calls.findIndex(
+          /** Ignore no other identity when selecting the correction's Begin result. */
+          ([input]) => input.operationId === command.operationId,
+        );
+        const accepted = canonicalBegin.mock.results[acceptedIndex];
+        expect(accepted?.type).toBe("return");
+        if (accepted?.type !== "return") throw new Error("Expected canonical correction admission.");
+        expect(await accepted.value).toMatchObject({
+          /** This original correction creates its own retained plan. */
+          created: true,
+          /** The accepted plan belongs to this exact public correction. */
+          operation: {
+            /** Match the same durable identity returned by the public command. */
+            operationId: command.operationId,
+          },
+        });
+        for (const [index, [input]] of nativePublication.mock.calls.entries()) {
+          if (input.operationId !== command.operationId) continue;
+          const attempted = nativePublication.mock.results[index];
+          expect(attempted?.type).toBe("return");
+          if (attempted?.type === "return") expect(await attempted.value).toBeUndefined();
+        }
+        expect(world).toHaveBeenCalled();
+        expect(corrected.event.correction?.correctsEventId).toBe(root.event.eventId);
+        expect(await inventory.read.placementNode(nodeId)).toEqual({
+          /** The original metadata root owns the assertion and the exact correction owns its retirement. */
+          rootEventId: root.event.eventId, assertedByEventId: corrected.event.eventId, retiredByEventId: corrected.event.eventId,
+          definition: { nodeId, acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "INTRODUCED-SERIAL" } },
+        });
+        expect(await backing.readSegmentedEmbodimentNodeId({ itemId: "item-a", serialId: "INTRODUCED-SERIAL" })).toBe(nodeId);
+        expect(await inventory.read.placementAncestry(nodeId)).toEqual([nodeId]);
+        expect(await inventory.read.positions({ itemId: "item-a" })).toEqual([]);
+        if (priorNode === "new") expect(await inventory.read.placementNode(originalNodeId)).toBeUndefined();
+        expect(await backing.readOperation(command.operationId)).toMatchObject({
+          state: InventoryDurableOperationState.Completed, event: corrected.event,
+          receipt: { worldRevision: before.worldRevision + 1 },
+        });
+        const completed = backing.readSegmentedStockHead();
+        expect(completed).toEqual({ ...before, worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1 });
+        expect(await inventory.stock.correct(command)).toEqual({ ...corrected, replayed: true });
+        expect(backing.readSegmentedStockHead()).toEqual(completed);
+      } finally {
+        nativePublication.mockRestore();
+        canonicalBegin.mockRestore();
+        world.mockRestore();
+      }
+    });
+
+  it.each([false, true])("omits an empty embodied metadata assertion through its retained root (canonical=%s)", /** Metadata removal precedes explicit parent removal while the physical serial remains live. */ async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+    await inventory.stock.receive({
+      operationId: "omit-node-serial", occurredAtEpochMs: time0,
+      to: loosePosition("omit-node-parent", { serialId: "OMIT-NODE" }), amount: stockAmount("1", "piece"),
+    });
+    const root = await inventory.placement.define({
+      operationId: "omit-node-root", occurredAtEpochMs: time1, nodeId: "OMIT-NODE",
+      placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "OMIT-NODE" } },
+    });
+    const corrected = await inventory.stock.correct({
+      operationId: "omit-node-correction", occurredAtEpochMs: time2,
+      correctsEventId: root.event.eventId, reason: "The physical resource was never an asserted storage node.",
+      replaceWith: (plans) => plans.omit(),
+    });
+    expect(corrected.event.placementChanges).toEqual([{ nodeId: "OMIT-NODE", fromParentNodeId: "omit-node-parent" }]);
+    expect(await inventory.read.placementNode("OMIT-NODE")).toBeUndefined();
+    expect(await inventory.read.placementAncestry("OMIT-NODE")).toEqual(["OMIT-NODE"]);
+    expect(await backing.readSegmentedEmbodimentNodeId({ itemId: "item-a", serialId: "OMIT-NODE" })).toBeUndefined();
+    const rows = await inventory.read.positions({ itemId: "item-a" });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.key.serialId).toBe("OMIT-NODE");
+    expect(rows[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
+  });
+
+  it.each([false, true])("records a signed shortage at a closed node consistently (canonical=%s)", /** Record-policy debits share signed admission while a positive receipt still fails. */ async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, undefined, undefined, InventoryDeficitPolicy.Record);
+    await inventory.placement.define({
+      operationId: "closed-shortage-node", occurredAtEpochMs: time0, nodeId: "CLOSED-SHORTAGE",
+      placementNode: { acceptsPlacement: false },
+    });
+    const nativeCommit = vi.spyOn(backing, "commitSegmentedStockEvent");
+    const input = {
+      operationId: "closed-shortage-debit", occurredAtEpochMs: time1,
+      from: loosePosition("CLOSED-SHORTAGE"), amount: stockAmount("1", "piece"),
+    };
+    const issued = await inventory.stock.issue(input);
+    expect(issued.event.kind).toBe(InventoryEventKind.Issue);
+    expect(issued.event.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("-1", "piece"));
+    if (canonical) expect(nativeCommit).not.toHaveBeenCalled();
+    else {
+      expect(nativeCommit).toHaveBeenCalledTimes(1);
+      expect(await nativeCommit.mock.results[0]?.value).toBeDefined();
+    }
+    const rows = await inventory.read.positions({ itemId: "item-a" });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.measurements.primary.quantity).toEqual(parseQuantity("-1", "piece"));
+    const beforePositive = backing.readSegmentedStockHead();
+    await expect(inventory.stock.receive({
+      operationId: "closed-shortage-positive", occurredAtEpochMs: time2,
+      to: loosePosition("CLOSED-SHORTAGE"), amount: stockAmount("1", "piece"),
+    })).rejects.toThrow("does not accept stock");
+    expect(backing.readSegmentedStockHead()).toEqual(beforePositive);
+    expect(await backing.readOperation("closed-shortage-positive")).toBeUndefined();
+    expect(await inventory.stock.issue(input)).toEqual({ ...issued, replayed: true });
+    expect(backing.readSegmentedStockHead()).toEqual(beforePositive);
+    nativeCommit.mockRestore();
+  });
+
+  it.each([false, true])("removes the parent when a corrected embodied node becomes generic (canonical=%s)", /** The replacement must remove the derived edge while preserving later contents. */ async (canonical) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage, createHeterogeneousPlacementCatalog());
+    await inventory.stock.receive({
+      operationId: "generic-serial", occurredAtEpochMs: time0,
+      to: loosePosition("origin", { serialId: "generic-serial" }), amount: stockAmount("1", "piece"),
+    });
+    await inventory.placement.define({
+      operationId: "generic-node", occurredAtEpochMs: time1, nodeId: "generic-node",
+      placementNode: { acceptsPlacement: true, embodiedBy: { itemId: "item-a", serialId: "generic-serial" } },
+    });
+    expect(await inventory.read.placementAncestry("generic-node")).toEqual(["generic-node", "origin"]);
+    await inventory.stock.receive({
+      operationId: "generic-content", occurredAtEpochMs: time2,
+      to: { itemId: "item-b", placementNodeId: "generic-node" }, amount: stockAmount("1", "piece"),
+    });
+    const corrected = await inventory.placement.correct({
+      operationId: "generic-replace", occurredAtEpochMs: time3, nodeId: "generic-node",
+      placementNode: { acceptsPlacement: true }, reason: "The node was generic.",
+    });
+    expect(corrected.event.placementChanges).toEqual([{ nodeId: "generic-node", fromParentNodeId: "origin" }]);
+    expect(await inventory.read.placementAncestry("generic-node")).toEqual(["generic-node"]);
+    expect(await inventory.read.positions({ itemId: "item-b", withinPlacementNodeIds: ["origin"] })).toEqual([]);
+    const payload = await inventory.read.positions({ itemId: "item-b", placementNodeIds: ["generic-node"] });
+    expect(payload).toHaveLength(1);
+    expect(payload[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
+    expect((await inventory.read.placementNode("generic-node"))?.definition.embodiedBy).toBeUndefined();
+  });
+
+  it.each([false, true])("allows a correction to empty and close its stock node (canonical=%s)", /** Negative correction effects may empty a closed node; later positive intake must still fail atomically. */ async (canonical) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage);
+    const original = await inventory.stock.receive({
+      operationId: "close-original", occurredAtEpochMs: time0,
+      to: loosePosition("closed-node"), amount: stockAmount("1", "piece"),
+      placementNode: { acceptsPlacement: true },
+    });
+    const corrected = await inventory.stock.correct({
+      operationId: "close-replace", occurredAtEpochMs: time1,
+      correctsEventId: original.event.eventId, reason: "The node was empty and closed.",
+      /** Use the existing public replacement planner and original occurrence cut. */
+      replaceWith: (plans) => plans.placementNodeMetadata({
+        occurredAtEpochMs: time0, nodeId: "closed-node",
+        placementNode: { acceptsPlacement: false },
+      }),
+    });
+    expect(corrected.event.kind).toBe(InventoryEventKind.Correction);
+    expect(await inventory.read.positions({ itemId: "item-a" })).toEqual([]);
+    expect((await inventory.read.placementNode("closed-node"))?.definition.acceptsPlacement).toBe(false);
+    const beforeRejectedIntake = await storage.readSegmentedStockHead();
+    await expect(inventory.stock.receive({
+      operationId: "close-rejected-intake", occurredAtEpochMs: time2,
+      to: loosePosition("closed-node"), amount: stockAmount("1", "piece"),
+    })).rejects.toThrow("accept");
+    expect(await storage.readSegmentedStockHead()).toEqual(beforeRejectedIntake);
+    expect(await storage.readOperation("close-rejected-intake")).toBeUndefined();
+    expect(await inventory.read.positions({ itemId: "item-a" })).toEqual([]);
   });
 
   it("corrects an embodied serial transfer using its stock-derived placement parent", async () => {
@@ -827,9 +1235,16 @@ describe("generic placement topology", () => {
     ]);
   });
 
-  /** A later stock correction can supersede one that retired an existing embodied node. */
-  it("restores an embodied node when the stock correction that retired it is superseded", async () => {
-    const inventory = createTestInventory();
+  /** Direct and later corrections use the same retained retirement authority in both storage modes. */
+  it.each([
+    { canonical: false, intermediateCorrections: 0 },
+    { canonical: false, intermediateCorrections: 2 },
+    { canonical: true, intermediateCorrections: 0 },
+    { canonical: true, intermediateCorrections: 2 },
+  ])("restores an embodied node after its retiring correction is superseded (canonical=$canonical, intermediateCorrections=$intermediateCorrections)", async ({ canonical, intermediateCorrections }) => {
+    /** Preserve native receipts and exact publication observations for both public routes. */
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
     await inventory.stock.receive({
       operationId: "superseded-retirement-receive",
       occurredAtEpochMs: time0,
@@ -865,6 +1280,34 @@ describe("generic placement topology", () => {
     });
     expect((await inventory.read.placementNode("SUPERSEDED-CAB-NODE"))?.retiredByEventId)
       .toBe(first.event.eventId);
+    /** Repeated supported corrections can retain absence without moving its original retirement marker. */
+    let previousCorrection = first;
+    for (let index = 0; index < intermediateCorrections; index += 1) {
+      const absent = await inventory.stock.correct({
+        operationId: "superseded-retirement-still-absent-" + index,
+        occurredAtEpochMs: time3,
+        correctsEventId: root.event.eventId,
+        reason: "The next audit still reports the cabinet as issued.",
+        replaceWith: (plans) => plans.issue({
+          occurredAtEpochMs: time2,
+          from: loosePosition("store", { serialId: "SUPERSEDED-CAB" }),
+          amount: stockAmount("1", "piece"),
+        }),
+      });
+      expect(absent.event.correction?.supersedesCorrectionEventId).toBe(previousCorrection.event.eventId);
+      expect(absent.event.stockEffects).toEqual([]);
+      expect((await inventory.read.placementNode("SUPERSEDED-CAB-NODE"))?.retiredByEventId)
+        .toBe(first.event.eventId);
+      previousCorrection = absent;
+    }
+    /** A normal receipt cannot revive a retired embodied serial without correcting its history. */
+    const beforeUnauthorized = backing.readSegmentedStockHead();
+    await expect(inventory.stock.receive({
+      operationId: "superseded-retirement-unauthorized-receipt", occurredAtEpochMs: time3,
+      to: loosePosition("store", { serialId: "SUPERSEDED-CAB" }), amount: stockAmount("1", "piece"),
+    })).rejects.toThrow("cannot become current stock again without correcting its retirement event");
+    expect(backing.readSegmentedStockHead()).toEqual(beforeUnauthorized);
+    expect(await backing.readOperation("superseded-retirement-unauthorized-receipt")).toBeUndefined();
     const correctionInput = {
       operationId: "superseded-retirement-confirmed-transfer",
       occurredAtEpochMs: time3,
@@ -879,7 +1322,7 @@ describe("generic placement topology", () => {
         }),
     };
     const second = await inventory.stock.correct(correctionInput);
-    expect(second.event.correction?.supersedesCorrectionEventId).toBe(first.event.eventId);
+    expect(second.event.correction?.supersedesCorrectionEventId).toBe(previousCorrection.event.eventId);
     expect((await inventory.read.placementNode("SUPERSEDED-CAB-NODE"))?.retiredByEventId)
       .toBeUndefined();
     expect((await inventory.read.positions({
@@ -887,7 +1330,10 @@ describe("generic placement topology", () => {
     }))).toHaveLength(1);
     expect(await inventory.read.placementAncestry("SUPERSEDED-CAB-NODE"))
       .toEqual(["SUPERSEDED-CAB-NODE", "original-room"]);
-    expect((await inventory.stock.correct(correctionInput)).replayed).toBe(true);
+    /** Exact retry preserves the full event, receipt and publication identity. */
+    const completed = backing.readSegmentedStockHead();
+    expect(await inventory.stock.correct(correctionInput)).toEqual({ ...second, replayed: true });
+    expect(backing.readSegmentedStockHead()).toEqual(completed);
   });
 
   it("can embody an already-unique resource but rejects missing or duplicate embodiments", async () => {
@@ -1450,4 +1896,172 @@ describe("generic placement topology", () => {
     });
     expect(await quantityAtNode(inventory, "LEGACY-VIAL")).toBe(4);
   });
+});
+
+
+it("moves an embodied node with move metadata and no configured catalogue", async () => {
+  const storage = createInMemoryInventoryDurableStorage();
+  const setup = createTestInventory(storage);
+  await setup.stock.receive({ operationId: "metadata-node-receive", occurredAtEpochMs: time0,
+    to: loosePosition("store"), amount: stockAmount("1", "piece") });
+  await setup.stock.individualize({ operationId: "metadata-node-individualize", occurredAtEpochMs: time0,
+    from: loosePosition("store"), amount: stockAmount("1", "piece"), serialId: "metadata-node", asPlacementNode: { acceptsPlacement: true } });
+  const inventory = createInventoryOnce({ storage, clock: clockAt(time3) });
+  const command = { operationId: "metadata-node-move", occurredAtEpochMs: time1,
+    nodeId: "metadata-node", into: "room",
+    /** Audit metadata belongs to this move; it does not redefine the retained node. */
+    metadata: { reason: "relocation" } };
+  const moved = await inventory.placement.move(command);
+  const published = storage.readSegmentedStockHead();
+  expect((await storage.readOperation(command.operationId))?.event?.metadata).toEqual(command.metadata);
+  /** The original move must publish both physical projections before a retained retry can repair anything. */
+  expect(storage.readPlacementSegment().parentNodeId("metadata-node")).toBe("room");
+  expect((await inventory.read.positions({ itemId: "item-a", serialIds: ["metadata-node"] }))[0]?.key.placementNodeId).toBe("room");
+  const replay = await inventory.placement.move(command);
+  expect(replay.replayed).toBe(true);
+  expect(replay.receipt).toEqual(moved.receipt);
+  expect(storage.readSegmentedStockHead()).toEqual(published);
+  expect(storage.readPlacementSegment().parentNodeId("metadata-node")).toBe("room");
+  expect((await inventory.read.positions({ itemId: "item-a", serialIds: ["metadata-node"] }))[0]?.key.placementNodeId).toBe("room");
+});
+
+
+it.each(["stable", "peer", "failure"] as const)("reads subtree postings concurrently within a bounded publication fence (%s)", /** Compare the same bounded capture on stable, peer-publication and rejected-read paths. */ async (mode) => {
+  const storage = createInMemoryInventoryDurableStorage();
+  const setup = createTestInventory(storage);
+  /** More direct postings than one read batch prove the operation does not fan out without a bound. */
+  const nodes = ["subtree-root"];
+  for (let index = 0; index < 17; index += 1) {
+    const nodeId = "subtree-bin-" + String(index).padStart(2, "0");
+    nodes.push(nodeId);
+    await setup.placement.move({
+      operationId: "async-subtree-place-" + index, occurredAtEpochMs: time0,
+      nodeId, into: "subtree-root",
+    });
+  }
+  await setup.stock.receiveMany({
+    operationId: "async-subtree-receive", occurredAtEpochMs: time0,
+    lines: [...nodes.map(
+      /** Every selected direct posting contains one real physical row. */
+      (nodeId) => ({ to: loosePosition(nodeId), amount: stockAmount("1", "piece") }),
+    ), { to: loosePosition("unrelated"), amount: stockAmount("3", "piece") }],
+  });
+  /** Forward all actual direct indexes while making their round-trip boundary asynchronous. */
+  const positions = storage.readPositionSegment();
+  /** Count pending reads, independently of total subtree size and completion order. */
+  let active = 0;
+  /** Peak simultaneous direct reads proves the existing bounded fan-out. */
+  let maximumActive = 0;
+  /** A single peer changes the publication fence while the first posting batch is in flight. */
+  let peerPublished = false;
+  /** Retain the first failed-read condition until an explicit retry is started. */
+  let failRead = mode === "failure";
+  /** Exact direct-posting captures, including the published revision of each legitimate retry read. */
+  const captures: {
+    /** Selected subtree node whose direct rows were read. */
+    readonly nodeId: string;
+    /** Native stock revision at the synchronous posting capture before any asynchronous delay. */
+    readonly revision: number;
+  }[] = [];
+  const reader: InventorySegmentedPositionReader = {
+    ...positions,
+    /** Delay the existing reader without manufacturing any rows or changing its ownership. */
+    positionsByPlacement: async (nodeId) => {
+      active += 1;
+      maximumActive = Math.max(maximumActive, active);
+      const captured = positions.positionsByPlacement(nodeId);
+      captures.push({ nodeId, revision: positions.revision() });
+      try {
+        if (mode === "peer" && !peerPublished) {
+          peerPublished = true;
+          await setup.stock.receiveMany({
+            operationId: "async-subtree-peer", occurredAtEpochMs: time1,
+            lines: [
+              { to: loosePosition("subtree-root"), amount: stockAmount("1", "piece") },
+              /** A changed child distinguishes refreshed child rows from a refreshed root alone. */
+              { to: loosePosition("subtree-bin-00"), amount: stockAmount("2", "piece") },
+            ],
+          });
+        }
+        await new Promise<void>(
+          /** Let other legitimate posting reads start before completing this round trip. */
+          (resolve) => setImmediate(resolve),
+        );
+        if (failRead && nodeId === "subtree-bin-00") throw new Error("Direct posting unavailable.");
+        return captured;
+      } finally {
+        active -= 1;
+      }
+    },
+  };
+  const adapter: InventoryDurableStorage & InventorySegmentedStockPlanningCapability = {
+    ...canonicalForwardingStorage(storage),
+    /** Preserve exact catalogue ownership and its normal publication fence. */
+    readSegmentedStockHead: storage.readSegmentedStockHead.bind(storage),
+    /** Read only the captured catalogue's exact records. */
+    readInventoryCatalogRecords: storage.readInventoryCatalogRecords.bind(storage),
+    /** Preserve the existing relationship posting query. */
+    queryInventoryCatalogRecords: storage.queryInventoryCatalogRecords.bind(storage),
+    /** Forward the existing native physical planner. */
+    readSegmentedStockPool: storage.readSegmentedStockPool.bind(storage),
+    /** Forward current direct contents without a separate domain owner. */
+    readSegmentedDirectContents: storage.readSegmentedDirectContents.bind(storage),
+    /** Retain the actual atomic native publisher. */
+    commitSegmentedStockEvent: (input) => storage.commitSegmentedStockEvent(input),
+    /** The same real placement reader owns the descendant selection. */
+    readPlacementSegment: storage.readPlacementSegment.bind(storage),
+    /** Only direct-position round trips are asynchronous in this adapter. */
+    readPositionSegment: () => reader,
+  };
+  const inventory = createTestInventory(adapter);
+  /** The same authored subtree issue is retried after a failed direct-posting read. */
+  const command = {
+    /** Reuse this operation identity when the read becomes available. */
+    operationId: "async-subtree-issue",
+    /** Record when the physical subtree issue occurred. */
+    occurredAtEpochMs: time2,
+    /** Scope direct contents and descendants to this exact placement root. */
+    nodeId: "subtree-root",
+  };
+  const initial = storage.readSegmentedStockHead();
+  const native = vi.spyOn(storage, "commitSegmentedStockEvent");
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Subtree planning requested the world."));
+  try {
+    if (mode === "failure") {
+      await expect(inventory.placement.issueContents(command)).rejects.toThrow("Direct posting unavailable.");
+      // Observe the rejection boundary before another await can drain unfinished siblings.
+      expect(active).toBe(0);
+      expect(storage.readSegmentedStockHead()).toEqual(initial);
+      expect(await storage.readOperation(command.operationId)).toBeUndefined();
+      expect(positions.positionsByPlacement("subtree-root")[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
+      expect(native).not.toHaveBeenCalled();
+      // Retry immediately so unfinished reads from the failed attempt cannot hide outside the bound.
+      failRead = false;
+    }
+    const issued = await inventory.placement.issueContents(command);
+    expect(maximumActive).toBeGreaterThan(1);
+    expect(maximumActive).toBeLessThanOrEqual(8);
+    expect(active).toBe(0);
+    expect(new Set(captures.map((capture) => capture.nodeId))).toEqual(new Set(nodes));
+    /** Every selected posting must belong to the final planning cut after any peer publication. */
+    const plannedRevision = issued.receipt.worldRevision - 1;
+    expect(new Set(captures.filter(
+      /** Earlier captured rows cannot stand in for a re-read after a conflicting publication. */
+      (capture) => capture.revision === plannedRevision,
+    ).map((capture) => capture.nodeId))).toEqual(new Set(nodes));
+    expect(issued.event.stockEffects.map(
+      /** Compare complete authored physical effects in the planner's deterministic order. */
+      (effect) => [effect.position.placementNodeId, effect.measurementsDelta.primary.quantity],
+    )).toEqual([...nodes].sort().map(
+      /** The peer changes the root and one child; all other children remain one-piece controls. */
+      (nodeId) => [nodeId, parseQuantity(mode !== "peer" ? "-1" : nodeId === "subtree-root" ? "-2" : nodeId === "subtree-bin-00" ? "-3" : "-1", "piece")],
+    ));
+    expect(storage.readSegmentedStockHead().worldRevision).toBe(initial.worldRevision + (mode === "peer" ? 2 : 1));
+    expect(positions.positionsByItem("item-a").map((row) => [row.key.placementNodeId, row.measurements.primary.quantity]))
+      .toEqual([["unrelated", parseQuantity("3", "piece")]]);
+    expect(world).not.toHaveBeenCalled();
+  } finally {
+    native.mockRestore();
+    world.mockRestore();
+  }
 });

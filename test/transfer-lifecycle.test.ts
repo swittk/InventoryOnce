@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { emptyInventoryWorldState } from "../src/world.js";
+import { InventoryCatalog } from "../src/catalog.js";
 import {
+  commitInventoryEvent,
+  createInventoryReceiptEvent,
+  projectInventoryEvents,
   createInventoryTransferDispatchEvent,
   createInventoryTransferPrepareEvent,
   createInventoryTransferReceiveEvent,
@@ -14,6 +19,7 @@ import {
   InventoryDeficitPolicy,
   InventoryTransferStatus,
   InventoryEventKind,
+  inventoryCatalogSnapshot,
   inventoryStockSelector,
   negateInventoryMeasurements,
   packageAmount,
@@ -21,7 +27,7 @@ import {
   scalarInventoryMeasurements,
   stockAmount,
 } from "../src/index.js";
-import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
+import { createInMemoryInventoryDurableStorage, InventoryWorldRevisionConflictError, inventoryCatalogRootFromSnapshot } from "../src/storage-api.js";
 import {
   abstractInventoryState,
   abstractOperationResult,
@@ -29,6 +35,7 @@ import {
 } from "./formal-implementation-abstraction.js";
 import {
   clockAt,
+  canonicalForwardingStorage,
   createTabletCatalog,
   createTestInventory,
   loosePosition,
@@ -44,6 +51,62 @@ export const FORMAL_IMPLEMENTATION_TRACE_IDS = [
 ] as const;
 
 describe("first-class physical transfer lifecycle", () => {
+
+  it.each([false, true])("binds a present receipt to a retained kernel Prepare without posting again (canonical=%s)", async (canonical) => {
+    const catalog = createTabletCatalog();
+    const command = {
+      /** This exact immutable Prepare is first published through the public kernel. */
+      operationId: "kernel-prepare", transferId: "kernel-transfer", occurredAtEpochMs: time1,
+      transitPlacementNodeId: "kernel-transit", destinationPlacementNodeId: "kernel-destination",
+      lines: [{
+        /** Leave one unrelated loose piece after the original preparation. */
+        lineId: "kernel-line", from: loosePosition("kernel-source"),
+        itemRevisionId: "item-a-v2", amount: stockAmount("1", "piece"),
+      }],
+    };
+    const events = [
+      createInventoryReceiptEvent({
+        catalog, operationId: "kernel-prepare-seed", occurredAtEpochMs: time0,
+        to: loosePosition("kernel-source"), amount: stockAmount("2", "piece"),
+      }),
+      createInventoryTransferPrepareEvent({ catalog, ...command }),
+    ].map((event, index) => commitInventoryEvent(event, time2, index + 1));
+    const snapshot = inventoryCatalogSnapshot(catalog);
+    const initialWorld = {
+      /** Ordinary kernel facts have no originating durable receipt to reconstruct. */
+      ...emptyInventoryWorldState(), revision: 2, catalog: snapshot,
+      catalogCommitment: inventoryCatalogRootFromSnapshot(snapshot),
+      projection: projectInventoryEvents({ catalog, events, deficitPolicy: InventoryDeficitPolicy.Reject }),
+    };
+    const backing = createInMemoryInventoryDurableStorage({ initialWorld });
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, catalog, clockAt(time3));
+    expect(await backing.readOperation(command.operationId)).toBeUndefined();
+    const before = backing.readSegmentedStockHead();
+    const first = await inventory.transfers.prepare(command);
+    expect(first.replayed).toBe(false);
+    expect(first.event).toEqual(events[1]);
+    expect(first.event.operationReplay).toBeUndefined();
+    expect(first.transfer).toEqual(initialWorld.projection.transfers[command.transferId]);
+    expect(first.receipt).toEqual({
+      operationId: command.operationId, eventId: first.event.eventId,
+      recordedAtEpochMs: time2, worldRevision: before.worldRevision + 1,
+    });
+    expect(backing.readSegmentedStockHead()).toEqual({ ...before, worldRevision: before.worldRevision + 1 });
+    expect((await backing.readWorld()).projection).toEqual(initialWorld.projection);
+    const published = backing.readSegmentedStockHead();
+    /** Once the present receipt is bound, exact replay must not materialize the world. */
+    const wholeWorld = canonical ? undefined : vi.spyOn(backing, "readWorld").mockRejectedValue(new Error("Retained Prepare replay read the world."));
+    try {
+      expect(await inventory.transfers.prepare(command)).toEqual({ ...first, replayed: true });
+      await expect(inventory.transfers.prepare({
+        ...command, destinationPlacementNodeId: "changed-kernel-destination",
+      })).rejects.toThrow("changed intent");
+      if (wholeWorld !== undefined) expect(wholeWorld).not.toHaveBeenCalled();
+      expect(backing.readSegmentedStockHead()).toEqual(published);
+    } finally { wholeWorld?.mockRestore(); }
+  });
+
+
   it.each(["separate", "mixed", "disjoint", "connected", "missing-source"] as const)("replays only lifecycle stock the count depends on (%s)", async (scenario) => {
     const counted = defineScalarInventoryItem({ itemId: "counted", revisionId: "counted-v1", axisId: "pieces", unit: "piece" });
     const other = defineScalarInventoryItem({ itemId: "other", revisionId: "other-v1", axisId: "pieces", unit: "piece" });
@@ -174,6 +237,353 @@ describe("first-class physical transfer lifecycle", () => {
     }
     expect(await inventory.read.reservationFeasibility()).toEqual(before);
   });
+
+  it.each([false, true])("prepares only when its pre-event claim component remains feasible (canonical=%s)", async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, createTabletCatalog(), clockAt(time3));
+    for (const node of ["short", "claimed", "free"]) {
+      await inventory.stock.receive({ operationId: "seed-" + node, occurredAtEpochMs: time0, to: loosePosition(node), amount: stockAmount("1", "piece") });
+    }
+    for (const node of ["short", "claimed"]) {
+      await inventory.reservations.reserve({
+        operationId: "reserve-" + node, reservationId: "hold-" + node, itemRevisionId: "item-a-v2",
+        selector: inventoryStockSelector("item-a", { placementNodeIds: [node] }),
+        requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+      });
+    }
+    await inventory.stock.issue({ operationId: "physical-shortage", occurredAtEpochMs: time2, from: loosePosition("short"), amount: stockAmount("1", "piece") });
+    const shortage = await inventory.read.reservationFeasibility();
+    expect(shortage.groups.find(
+      /** Locate the already-short claim before preparing unrelated free stock. */
+      (group) => group.reservationIds.includes("hold-short"),
+    )?.shortage).toEqual(parseQuantity("1", "piece"));
+    const prepared = await inventory.transfers.prepare({
+      operationId: "prepare-free", occurredAtEpochMs: time2, transferId: "free-transfer",
+      transitPlacementNodeId: "transit", destinationPlacementNodeId: "destination",
+      lines: [{ lineId: "free-line", from: loosePosition("free"), amount: stockAmount("1", "piece") }],
+    });
+    expect(prepared.transfer.status).toBe(InventoryTransferStatus.Prepared);
+    expect(await inventory.read.reservationFeasibility()).toEqual(shortage);
+    const beforeRejected = await inventory.read.world();
+    await expect(inventory.transfers.prepare({
+      operationId: "prepare-claimed", occurredAtEpochMs: time2, transferId: "claimed-transfer",
+      transitPlacementNodeId: "transit", destinationPlacementNodeId: "destination",
+      lines: [{ lineId: "claimed-line", from: loosePosition("claimed"), amount: stockAmount("1", "piece") }],
+    })).rejects.toThrow(/cannot all be fulfilled/);
+    expect(await inventory.read.world()).toEqual(beforeRejected);
+    expect(await backing.readOperation("prepare-claimed")).toBeUndefined();
+  });
+
+  /** An isolated inside claim distinguishes its own eligibility from the shared group's total shortage. */
+  it.each([
+    [false, true],
+    [true, true],
+    [false, false],
+    [true, false],
+  ] as const)(
+    "keeps embodied contents in their original claim scope while preparing a carrier (canonical=%s, unrelated claim=%s)",
+    /** Keep both current adapters and the original shared-shortage opposition at the same physical cuts. */
+    async (canonical, withUnrelatedClaim) => {
+      /** The serialized carrier moves physically only when its prepared transfer is dispatched. */
+      const carrier = defineScalarInventoryItem({
+        /** The physical carrier is distinct from its embodied contents. */
+        itemId: "carrier",
+        /** Freeze the carrier's scalar item definition for its receipt. */
+        revisionId: "carrier-v1",
+        /** Each serialized carrier represents one exact piece. */
+        unit: "piece",
+      });
+      /** The nested stock owns the reservation whose ancestry must survive Prepare. */
+      const contents = defineScalarInventoryItem({
+        /** Claims and both content receipts belong to this one item. */
+        itemId: "contents",
+        /** Freeze the contents definition for both claim controls. */
+        revisionId: "contents-v1",
+        /** One piece funds the inside claim independently of unrelated stock. */
+        unit: "piece",
+      });
+      /** Both controls share the same current catalogue and physical item definitions. */
+      const catalog = defineInventoryCatalog({
+        /** Admit the carrier and its contents as separate physical identities. */
+        itemRevisions: [carrier, contents],
+        /** Explicitly activate each item's only declared revision. */
+        activeItemRevisionIds: {
+          /** Keep the serialized carrier's receipt definition active. */
+          carrier: carrier.revisionId,
+          /** Keep the reservation's measurement definition active. */
+          contents: contents.revisionId,
+        },
+      });
+      /** Keep each matrix case's retained operations and physical stock independent. */
+      const storage = createInMemoryInventoryDurableStorage();
+      /** Exercise the public lifecycle through either supported current storage route. */
+      const inventory = createInventoryOnce({
+        /** Use the same two-item catalogue in both routes. */
+        catalog,
+        /** Canonical forwarding hides only the optional native capabilities. */
+        storage: canonical ? canonicalForwardingStorage(storage) : storage,
+        /** Feasibility reads use the same cut before and after the physical move. */
+        clock: clockAt(time3),
+        /** Dispatch records physical truth even when it leaves a claim short. */
+        deficitPolicy: InventoryDeficitPolicy.Record,
+      });
+      /** The carrier's serial identity owns the cart node's effective placement ancestry. */
+      const carrierPosition = {
+        /** This exact physical item embodies the cart. */
+        itemId: "carrier",
+        /** Both contents and carrier initially belong beneath the origin. */
+        placementNodeId: "origin",
+        /** A unique serialized carrier identifies the embodiment. */
+        serialId: "CART",
+      };
+      await inventory.stock.receive({
+        /** Fund the carrier through a genuine committed public receipt. */
+        operationId: "carrier-stock",
+        /** Establish physical stock before the nested placement topology. */
+        occurredAtEpochMs: time0,
+        /** Preserve the exact serialized origin used by Prepare. */
+        to: carrierPosition,
+        /** Receive the one carrier that will physically move. */
+        amount: stockAmount("1", "piece"),
+      });
+      await inventory.placement.define({
+        /** Retain the cart node under its own public operation identity. */
+        operationId: "carrier-node",
+        /** The carrier exists before its embodied node is declared. */
+        occurredAtEpochMs: time0 + 1,
+        /** Descendant stock follows this cart's physical carrier. */
+        nodeId: "cart",
+        /** Define actual embodiment rather than synthesizing indexed ancestry. */
+        placementNode: {
+          /** The cart can contain the nested placement node. */
+          acceptsPlacement: true,
+          /** Bind ancestry to the serialized physical stock. */
+          embodiedBy: {
+            /** Use the same item as the funded carrier receipt. */
+            itemId: "carrier",
+            /** Select the one serialized carrier at the origin. */
+            serialId: "CART",
+          },
+        },
+      });
+      await inventory.placement.define({
+        /** Give the inner node an independent durable identity. */
+        operationId: "inner-node",
+        /** Define the descendant after the cart exists. */
+        occurredAtEpochMs: time0 + 2,
+        /** This node directly holds the reserved contents. */
+        nodeId: "inner",
+        /** The contents need a real placement-capable destination. */
+        placementNode: {
+          /** Permit public receipts into this nested node. */
+          acceptsPlacement: true,
+        },
+      });
+      await inventory.placement.move({
+        /** Retain the real parent-edge publication. */
+        operationId: "nest-inner",
+        /** Establish ancestry before the content receipts and claims. */
+        occurredAtEpochMs: time0 + 3,
+        /** Move only the inner node's parent edge. */
+        nodeId: "inner",
+        /** Place it beneath the physically embodied cart. */
+        into: "cart",
+      });
+      await inventory.stock.receiveMany({
+        /** Fund both content scopes with one public batch receipt. */
+        operationId: "contents-stock",
+        /** Both physical positions predate either reservation. */
+        occurredAtEpochMs: time0 + 4,
+        /** Keep identical physical stock in the isolated and shared-claim controls. */
+        lines: [
+          {
+            /** This piece backs the inside claim through placement ancestry. */
+            to: {
+              /** Use the reserved contents item. */
+              itemId: "contents",
+              /** Stock physically sits in the cart's descendant. */
+              placementNodeId: "inner",
+            },
+            /** Fund the complete inside claim. */
+            amount: stockAmount("1", "piece"),
+          },
+          {
+            /** This separate piece initially funds only the optional unrelated claim. */
+            to: {
+              /** Both claims share the item and measurement group. */
+              itemId: "contents",
+              /** Keep this stock outside the cart's ancestry. */
+              placementNodeId: "unrelated",
+            },
+            /** The later issue removes this exact one-piece backing. */
+            amount: stockAmount("1", "piece"),
+          },
+        ],
+      });
+      await inventory.reservations.reserve({
+        /** Preserve the same public inside-claim identity in every matrix case. */
+        operationId: "contents-claim",
+        /** This is the only claim in the independently discriminating control. */
+        reservationId: "inside",
+        /** Resolve the exact piece axis from the contents definition. */
+        itemRevisionId: contents.revisionId,
+        /** Eligibility follows the real cart ancestry beneath the origin. */
+        selector: {
+          /** Restrict the claim to the contents item. */
+          itemId: "contents",
+          /** The nested inner position qualifies through the carrier's origin. */
+          withinPlacementNodeIds: ["origin"],
+        },
+        /** Require the complete one-piece nested receipt. */
+        requested: parseQuantity("1", "piece"),
+        /** Admit the funded claim before either physical shortage or Prepare. */
+        createdAtEpochMs: time1,
+      });
+      if (withUnrelatedClaim) {
+        await inventory.reservations.reserve({
+          /** Retain the original shared-shortage opposition case. */
+          operationId: "unrelated-claim",
+          /** This second claim must not hide a loss of inside eligibility. */
+          reservationId: "unrelated",
+          /** Both claims intentionally share one feasibility group. */
+          itemRevisionId: contents.revisionId,
+          /** Only the separately funded physical position backs this claim. */
+          selector: {
+            /** Keep the original same-item group overlap. */
+            itemId: "contents",
+            /** Exclude the nested carrier contents from unrelated eligibility. */
+            placementNodeIds: ["unrelated"],
+          },
+          /** Removing its complete backing leaves one shared unit short. */
+          requested: parseQuantity("1", "piece"),
+          /** Admit the unrelated claim while its receipt is still present. */
+          createdAtEpochMs: time1,
+        });
+      }
+      await inventory.stock.issue({
+        /** Both controls remove the same unrelated physical stock. */
+        operationId: "unrelated-shortage",
+        /** The physical issue precedes the transfer's Prepare cut. */
+        occurredAtEpochMs: time2,
+        /** This issue cannot consume the cart's nested contents. */
+        from: {
+          /** Remove only the separately placed contents item. */
+          itemId: "contents",
+          /** Preserve the inside claim's actual backing. */
+          placementNodeId: "unrelated",
+        },
+        /** Remove the full unrelated receipt, with no invented deficit stock. */
+        amount: stockAmount("1", "piece"),
+      });
+      /** The single-claim control makes the group shortage exactly the inside claim's shortage. */
+      const reservationIds = withUnrelatedClaim ? ["inside", "unrelated"] : ["inside"];
+      /** Freeze the expected exact total demand across every lifecycle cut. */
+      const requested = parseQuantity(withUnrelatedClaim ? "2" : "1", "piece");
+      /** The inside-only control is fully backed; the original shared group is one piece short. */
+      const before = await inventory.read.reservationFeasibility();
+      expect(before.groups.find(
+        /** Select the group whose isolated form identifies the inside claim alone. */
+        (group) => group.reservationIds.includes("inside"),
+      )).toMatchObject({
+        /** Retain the original shared group and its independent one-claim counterpart. */
+        reservationIds,
+        /** Demand differs only by the optional unrelated claim. */
+        requested,
+        /** The nested physical piece remains available to the inside claim. */
+        fulfillable: parseQuantity("1", "piece"),
+        /** No shortage can be attributed to another claim in the isolated case. */
+        shortage: parseQuantity(withUnrelatedClaim ? "1" : "0", "piece"),
+      });
+      /** Prepare must preserve all content rows, not merely their aggregate quantity. */
+      const contentsBefore = await inventory.read.positions({ itemId: "contents" });
+      /** This exact path establishes the inside selector's pre-Prepare eligibility. */
+      const ancestryBefore = await inventory.read.placementAncestry("inner");
+      expect(ancestryBefore).toEqual(["inner", "cart", "origin"]);
+      /** The authored one-piece carrier fixes both exact publication partitions. */
+      const carrierKey = { ...carrierPosition, itemRevisionId: carrier.revisionId };
+      const carrierMeasurements = scalarInventoryMeasurements(carrier.primaryAxis.axisId, parseQuantity("1", "piece"));
+      /** Native Prepare must retain its bounded route in both reservation controls. */
+      const world = canonical ? undefined : vi.spyOn(storage, "readWorld")
+        .mockRejectedValue(new Error("Native carrier Prepare requested the whole world."));
+      try {
+        /** Preparing the carrier reserves transfer stock without moving its physical ancestry. */
+        const prepared = await inventory.transfers.prepare({
+          /** Keep Prepare's retry identity distinct from the real physical move. */
+          operationId: "prepare-carrier",
+          /** Read the same claim cut used by the original shared-shortage case. */
+          occurredAtEpochMs: time2,
+          /** Dispatch later names this exact prepared carrier transfer. */
+          transferId: "carrier-transfer",
+          /** Dispatch, not Prepare, moves the carrier to transit. */
+          transitPlacementNodeId: "transit",
+          /** Retain the normal public lifecycle's final destination. */
+          destinationPlacementNodeId: "destination",
+          /** Transfer the carrier itself without hand-built descendant effects. */
+          lines: [{
+            /** Bind the only transfer line to the physical carrier. */
+            lineId: "carrier",
+            /** Use the same exact serialized origin that defines embodiment. */
+            from: carrierPosition,
+            /** Prepare the complete physical carrier. */
+            amount: stockAmount("1", "piece"),
+          }],
+        });
+        expect(prepared.transfer.status).toBe(InventoryTransferStatus.Prepared);
+        expect(prepared.transfer.lines[0]?.sourcePosition).toMatchObject(carrierPosition);
+        const preparedEffects = prepared.event.stockEffects.map(
+          /** Compare complete physical identities and signed vectors independently of event metadata. */
+          ({ position, measurementsDelta }) => ({ position, measurementsDelta }),
+        );
+        expect(preparedEffects).toHaveLength(2);
+        expect(preparedEffects).toEqual(expect.arrayContaining([
+          { position: carrierKey, measurementsDelta: negateInventoryMeasurements(carrierMeasurements) },
+          { position: { ...carrierKey, transferId: "carrier-transfer" }, measurementsDelta: carrierMeasurements },
+        ]));
+        expect((await inventory.read.positions({ itemId: "carrier" })).map(
+          /** A full item partition exposes any free stock left beside the prepared carrier. */
+          ({ key, measurements }) => ({ key, measurements }),
+        )).toEqual([{ key: { ...carrierKey, transferId: "carrier-transfer" }, measurements: carrierMeasurements }]);
+        if (world !== undefined) expect(world).not.toHaveBeenCalled();
+      } finally { world?.mockRestore(); }
+      expect(await inventory.read.placementAncestry("inner")).toEqual(ancestryBefore);
+      expect(await inventory.read.positions({ itemId: "contents" })).toEqual(contentsBefore);
+      expect(await inventory.read.reservationFeasibility()).toEqual(before);
+      /** Dispatch is the actual physical move; ordinary recording retains the newly short claim. */
+      await inventory.transfers.dispatch({
+        /** Publish the supported physical move under its own retained identity. */
+        operationId: "dispatch-carrier",
+        /** The fixed read clock includes this dispatch publication. */
+        occurredAtEpochMs: time3,
+        /** Move the same carrier whose Prepare left ancestry unchanged. */
+        transferId: "carrier-transfer",
+      });
+      expect(await inventory.read.placementAncestry("inner")).toEqual(["inner", "cart", "transit"]);
+      expect((await inventory.read.positions({ itemId: "carrier" })).map(
+        /** Dispatch leaves exactly the one carrier in transit and no prepared-origin remainder. */
+        ({ key, measurements }) => ({ key, measurements }),
+      )).toEqual([{
+        key: { ...carrierKey, placementNodeId: "transit", transferId: "carrier-transfer" },
+        measurements: carrierMeasurements,
+      }]);
+      /** Dispatch changes ancestry while preserving every nested stock row and quantity. */
+      expect(await inventory.read.positions({ itemId: "contents" })).toEqual(contentsBefore);
+      /** The isolated claim now proves its own loss of origin eligibility after the real move. */
+      const after = await inventory.read.reservationFeasibility();
+      expect(after.groups.find(
+        /** Keep the same exact group identity at the post-Dispatch cut. */
+        (group) => group.reservationIds.includes("inside"),
+      )).toMatchObject({
+        /** Both original claims survive in the shared opposition case. */
+        reservationIds,
+        /** Dispatch records physical truth without silently canceling demand. */
+        requested,
+        /** Transit stock no longer backs either origin-scoped claim. */
+        fulfillable: parseQuantity("0", "piece"),
+        /** The isolated inside claim is exactly one piece short; the shared group remains two short. */
+        shortage: requested,
+      });
+    },
+  );
 
   it("never manufactures prepared stock through Record-mode deficits", async () => {
     const inventory = createInventoryOnce({
@@ -916,5 +1326,316 @@ describe("custody collapse is atomically rejected at the publishing boundary", (
       await expect(inventory.transfers.dispatch({ operationId: "dispatch-collapsed", occurredAtEpochMs: time1, transferId: "collapse-transfer", carrierCustodianId: "carrier" })).rejects.toThrow("Inventory event repeats stock position");
       expect(await inventory.read.world()).toEqual(before);
     }
+  });
+
+  it("uses published catalogue definitions for canonical transfer attempts and every lifecycle action", async () => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const storage = canonicalForwardingStorage(backing);
+    const inventory = createInventoryOnce({ storage, catalog: createTabletCatalog(), clock: clockAt(time3) });
+    expect("commitSegmentedStockEvent" in storage).toBe(false);
+    await inventory.stock.receive({
+      operationId: "transfer-catalog-base", occurredAtEpochMs: time0,
+      to: loosePosition("unrelated"), amount: stockAmount("1", "piece"),
+    });
+    const item = defineScalarInventoryItem({
+      itemId: "published-transfer", revisionId: "published-transfer-v1", axisId: "pieces", unit: "piece",
+    });
+    const peer = defineScalarInventoryItem({
+      itemId: item.itemId, revisionId: "published-transfer-v2", axisId: "pieces", unit: "piece",
+    });
+    await inventory.catalog.extend({
+      operationId: "transfer-catalog-append", occurredAtEpochMs: time0,
+      extension: { itemRevisions: [item, peer], activeItemRevisionIds: { "published-transfer": item.revisionId } },
+    });
+    const from = { itemId: item.itemId, placementNodeId: "A" };
+    await inventory.stock.receive({
+      operationId: "transfer-catalog-stock", occurredAtEpochMs: time0, itemRevisionId: item.revisionId,
+      to: from, amount: stockAmount("10", "piece"),
+    });
+    await inventory.stock.receive({
+      operationId: "transfer-catalog-stock-v2", occurredAtEpochMs: time0, itemRevisionId: peer.revisionId,
+      to: from, amount: stockAmount("10", "piece"),
+    });
+    /** Capture the publication fence used by the first prepare attempt. */
+    const beforePrepare = backing.readSegmentedStockHead();
+    /** Retain the genuine peer publication's new fence before the prepare can retry. */
+    let peerHead: ReturnType<typeof backing.readSegmentedStockHead> | undefined;
+    /** Count prepare attempts independently of the peer's own canonical begin call. */
+    const prepareFences: {
+      /** World revision captured by this prepare plan. */
+      readonly baseRevision: number;
+      /** Definition commitment captured by the same plan. */
+      readonly catalogCommitment: string;
+    }[] = [];
+    /** Retain actual stale-publication errors instead of inferring a conflict from final stock. */
+    const prepareConflicts: InventoryWorldRevisionConflictError[] = [];
+    /** Exactly one later prepare attempt should create its durable operation. */
+    const prepareCreates: boolean[] = [];
+    /** Preserve the real adapter's atomic admission and conflict behavior. */
+    const begin = storage.begin.bind(storage);
+    /** Interleave one public catalogue extension before the first prepare admission. */
+    const interleaving = vi.spyOn(storage, "begin").mockImplementation(async input => {
+      if (input.operationId !== "transfer-catalog-prepare") return begin(input);
+      prepareFences.push({
+        /** Record the authored prepare's captured physical publication. */
+        baseRevision: input.baseRevision,
+        /** Record the exact catalogue used to interpret that attempt. */
+        catalogCommitment: input.plan.catalogCommitment,
+      });
+      if (prepareFences.length === 1) {
+        await inventory.catalog.extend({
+          /** The peer has a separate operation identity and is excluded from prepare accounting. */
+          operationId: "transfer-catalog-peer",
+          /** A valid earlier occurrence still creates a later durable publication. */
+          occurredAtEpochMs: time0,
+          /** Change the default revision selected by the held transfer line. */
+          extension: {
+            /** Both revisions already have physical backing; the peer now selects the second. */
+            activeItemRevisionIds: {
+              /** The retried Prepare must resolve this changed pointer. */
+              [item.itemId]: peer.revisionId,
+            },
+          },
+        });
+        peerHead = backing.readSegmentedStockHead();
+      }
+      try {
+        /** A successful second attempt must retain the original transfer operation exactly once. */
+        const result = await begin(input);
+        prepareCreates.push(result.created);
+        return result;
+      } catch (error) {
+        if (error instanceof InventoryWorldRevisionConflictError) prepareConflicts.push(error);
+        throw error;
+      }
+    });
+    try {
+      const prepared = await inventory.transfers.prepare({
+        operationId: "transfer-catalog-prepare", occurredAtEpochMs: time1, transferId: "CATALOG-T",
+        transitPlacementNodeId: "TRANSIT", destinationPlacementNodeId: "B",
+        lines: [{ lineId: "stock", from, amount: stockAmount("6", "piece") }],
+      });
+      expect(prepared.transfer.status).toBe(InventoryTransferStatus.Prepared);
+      expect(prepared.transfer.lines[0]?.sourcePosition.itemRevisionId).toBe(peer.revisionId);
+      if (peerHead === undefined) throw new Error("The catalogue peer did not publish.");
+      expect(peerHead.worldRevision).toBe(beforePrepare.worldRevision + 1);
+      expect(prepareFences).toEqual([{
+        /** The first prepare used the actual pre-peer publication. */
+        baseRevision: beforePrepare.worldRevision,
+        /** Its catalogue commitment was captured before the peer's extension. */
+        catalogCommitment: beforePrepare.catalogRoot,
+      }, {
+        /** The admitted attempt replanned against the peer's published revision. */
+        baseRevision: peerHead.worldRevision,
+        /** The successful attempt uses the post-extension catalogue commitment. */
+        catalogCommitment: peerHead.catalogRoot,
+      }]);
+      expect(prepareConflicts.map(
+        /** The real adapter must reject the stale attempt at its original publication fence. */
+        (error) => [error.expectedRevision, error.actualRevision],
+      )).toEqual([[beforePrepare.worldRevision, peerHead.worldRevision]]);
+      expect(prepareCreates).toEqual([true]);
+    } finally {
+      interleaving.mockRestore();
+    }
+    expect((await inventory.catalog.activeItem(peer.itemId)).revisionId).toBe(peer.revisionId);
+    const dispatched = await inventory.transfers.dispatch({
+      operationId: "transfer-catalog-dispatch", occurredAtEpochMs: time2, transferId: "CATALOG-T",
+    });
+    expect(dispatched.transfer.status).toBe(InventoryTransferStatus.InTransit);
+    const received = await inventory.transfers.receive({
+      operationId: "transfer-catalog-receive", occurredAtEpochMs: time3, transferId: "CATALOG-T",
+      lines: [{ lineId: "stock", amount: stockAmount("6", "piece") }],
+    });
+    expect(received.transfer.status).toBe(InventoryTransferStatus.Received);
+    /** Receive must leave one destination row with the complete six-piece quantity. */
+    const destinationRows = await inventory.read.positions({
+      /** Select the newly published item used by every lifecycle action. */
+      itemId: item.itemId,
+      /** Receiving places the completed movement at this exact destination. */
+      placementNodeIds: ["B"],
+    });
+    expect(destinationRows).toHaveLength(1);
+    expect(destinationRows[0]?.key.itemRevisionId).toBe(peer.revisionId);
+    expect(destinationRows[0]?.measurements.primary.quantity).toEqual(parseQuantity("6", "piece"));
+    /** Published definitions also authorize a facade reopened without a configured catalogue. */
+    const reopened = createInventoryOnce({ storage, clock: clockAt(time3) });
+    await reopened.transfers.prepare({
+      operationId: "transfer-catalog-release-prepare", occurredAtEpochMs: time3, transferId: "CATALOG-REL",
+      transitPlacementNodeId: "TRANSIT", destinationPlacementNodeId: "B",
+      lines: [{ lineId: "stock", from, amount: stockAmount("4", "piece") }],
+    });
+    const released = await reopened.transfers.release({
+      operationId: "transfer-catalog-release", occurredAtEpochMs: time3, transferId: "CATALOG-REL",
+    });
+    expect(released.transfer.status).toBe(InventoryTransferStatus.Released);
+    const sourceRows = await reopened.read.positions({ itemId: item.itemId, placementNodeIds: ["A"] });
+    expect(sourceRows).toHaveLength(2);
+    expect(sourceRows.map((row) => [row.key, row.measurements.primary.quantity])).toEqual(expect.arrayContaining([
+      [{ ...from, itemRevisionId: item.revisionId }, parseQuantity("10", "piece")],
+      [{ ...from, itemRevisionId: peer.revisionId }, parseQuantity("4", "piece")],
+    ]));
+    expect(sourceRows.every((row) => row.key.transferId === undefined)).toBe(true);
+  });
+
+  it("replays authored prepare intent without active-item resolution or clock reads after a revision changes", async () => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const storage = canonicalForwardingStorage(backing);
+    const dimensions = [
+      { dimensionId: "grade", description: "Physical grade." },
+      { dimensionId: "color", description: "Physical color." },
+    ];
+    const firstItem = defineScalarInventoryItem({
+      itemId: "prepare-intent", revisionId: "prepare-intent-v1",
+      axisId: "pieces", unit: "piece", qualifiedDimensions: dimensions,
+    });
+    const firstCatalog = defineInventoryCatalog({
+      itemRevisions: [firstItem], activeItemRevisionIds: { "prepare-intent": firstItem.revisionId },
+    });
+    const inventory = createInventoryOnce({ storage, catalog: firstCatalog, clock: clockAt(time3) });
+    /** Independently owned source rows share a placement and reverse the authored dimension order. */
+    const sources = [
+      {
+        /** Both sources retain the same physical item. */
+        itemId: firstItem.itemId,
+        /** Shared placement cannot distinguish the retry lines by itself. */
+        placementNodeId: "A",
+        /** This owner keeps an exact source key distinct from the other row. */
+        ownerId: "one",
+        /** Opposite authored orders preserve the same semantic dimension set. */
+        qualifiedDimensions: [
+          {
+            /** Physical dimension in this source's deliberately authored order. */
+            dimensionId: "grade",
+            /** The physical value remains fixed across retries and source rows. */
+            valueId: "a",
+          },
+          {
+            /** Physical dimension in this source's deliberately authored order. */
+            dimensionId: "color",
+            /** The physical value remains fixed across retries and source rows. */
+            valueId: "blue",
+          },
+        ],
+      },
+      {
+        /** Both sources retain the same physical item. */
+        itemId: firstItem.itemId,
+        /** Shared placement cannot distinguish the retry lines by itself. */
+        placementNodeId: "A",
+        /** This owner keeps an exact source key distinct from the other row. */
+        ownerId: "two",
+        /** Opposite authored orders preserve the same semantic dimension set. */
+        qualifiedDimensions: [
+          {
+            /** Physical dimension in this source's deliberately authored order. */
+            dimensionId: "color",
+            /** The physical value remains fixed across retries and source rows. */
+            valueId: "blue",
+          },
+          {
+            /** Physical dimension in this source's deliberately authored order. */
+            dimensionId: "grade",
+            /** The physical value remains fixed across retries and source rows. */
+            valueId: "a",
+          },
+        ],
+      },
+    ];
+    for (const [index, source] of sources.entries()) {
+      await inventory.stock.receive({
+        operationId: "prepare-intent-seed-" + index, occurredAtEpochMs: time0,
+        to: source, amount: stockAmount("2", "piece"),
+      });
+    }
+    /** These authored fields stay fixed while active definitions, lifecycle state and semantic set order change. */
+    const command = {
+      /** Retained prepare identity reused by exact and changed-intent retries. */
+      operationId: "prepare-authored",
+      /** Original physical preparation time remains independent of the later record clock. */
+      occurredAtEpochMs: time1,
+      /** The same transfer lifecycle owns every retry. */
+      transferId: "AUTHORED-T",
+      /** Dispatch moves the prepared stock through this exact transit placement. */
+      transitPlacementNodeId: "TRANSIT",
+      /** The receiving destination remains part of frozen intent. */
+      destinationPlacementNodeId: "B",
+      /** The rejection control deliberately changes this destination custody identity. */
+      destinationCustodianId: "destination",
+      /** Actor attribution belongs to the retained command. */
+      actorId: "operator",
+      /** Preserve authored source-party attribution. */
+      sourcePartyId: "source-party",
+      /** Preserve authored receiving-party attribution. */
+      destinationPartyId: "destination-party",
+      /** Preserve the original shipping reference. */
+      sourceReference: "shipping-note",
+      /** Preserve the stated reason for preparation. */
+      reason: "dispatch stock",
+      /** Keep the caller's metadata fixed across replay. */
+      metadata: {
+        /** Distinguish this authored-intent witness from other transfer fixtures. */
+        purpose: "authored-prepare",
+      },
+      /** Reordering these records preserves each authored line identity. */
+      lines: sources.map(
+        /** Attach stable line identity to independently owned source rows. */
+        (from, index) => ({
+          /** Line identity survives array and qualified-dimension set reordering. */
+          lineId: index === 0 ? "line-b" : "line-a",
+          /** Preserve source ownership and exact qualified dimensions. */
+          from,
+          /** Prepare one exact piece from each selected source. */
+          amount: stockAmount("1", "piece"),
+        }),
+      ),
+    };
+    const prepared = await inventory.transfers.prepare(command);
+    const nextItem = defineScalarInventoryItem({
+      itemId: firstItem.itemId, revisionId: "prepare-intent-v2",
+      axisId: "pieces", unit: "piece", qualifiedDimensions: dimensions,
+    });
+    await inventory.catalog.extend({
+      operationId: "prepare-intent-advance", occurredAtEpochMs: time2,
+      extension: { itemRevisions: [nextItem], activeItemRevisionIds: { "prepare-intent": nextItem.revisionId } },
+    });
+    const currentCatalog = defineInventoryCatalog({
+      itemRevisions: [firstItem, nextItem], activeItemRevisionIds: { "prepare-intent": nextItem.revisionId },
+    });
+    const clock = clockAt(time3);
+    const reopened = createInventoryOnce({ storage, catalog: currentCatalog, clock });
+    const dispatched = await reopened.transfers.dispatch({
+      operationId: "prepare-intent-dispatch", occurredAtEpochMs: time2, transferId: "AUTHORED-T",
+    });
+    const before = await storage.readWorld();
+    /** Reordering semantic sets must not alter authored intent. */
+    const reordered = {
+      ...command,
+      lines: [...command.lines].reverse().map(line => ({
+        ...line, from: { ...line.from, qualifiedDimensions: [...line.from.qualifiedDimensions].reverse() },
+      })),
+    };
+    // Canonical replay reads its current world for transfer state; it does not resolve the active item again.
+    const activeReads = vi.spyOn(InventoryCatalog.prototype, "activeItem");
+    const clockReads = vi.spyOn(clock, "nowEpochMs").mockImplementation(() => {
+      throw new Error("Prepare retry consulted the clock.");
+    });
+    try {
+      const replayed = await reopened.transfers.prepare(reordered);
+      expect(replayed.replayed).toBe(true);
+      expect(replayed.receipt).toEqual(prepared.receipt);
+      expect(replayed.event).toEqual(prepared.event);
+      expect(replayed.transfer).toEqual(dispatched.transfer);
+      expect(replayed.event.stockEffects.every(effect => effect.itemRevisionId === firstItem.revisionId)).toBe(true);
+      await expect(reopened.transfers.prepare({
+        ...reordered, destinationCustodianId: "changed-destination",
+      })).rejects.toThrow("changed intent");
+      expect(activeReads).not.toHaveBeenCalled();
+      expect(clockReads).not.toHaveBeenCalled();
+    } finally {
+      activeReads.mockRestore();
+      clockReads.mockRestore();
+    }
+    expect(await storage.readWorld()).toEqual(before);
   });
 });

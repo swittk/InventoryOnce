@@ -2,6 +2,7 @@ import { performance } from "node:perf_hooks";
 import { describe, expect, it, vi } from "vitest";
 import { InventoryDeficitPolicy, InventoryEventKind, InventoryReservationFeasibilityStatus, parseQuantity, stockAmount } from "../src/index.js";
 import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
+import { inventoryStockPositionMatchesSelector, inventoryStockSelectorIsSubset } from "../src/kernel.js";
 import {
   canonicalForwardingStorage,
   clockAt,
@@ -29,6 +30,126 @@ async function defineStandaloneNode(
 }
 
 describe("adapter-native standalone topology events", () => {
+
+  it("scans each captured ancestry once across disjoint requested roots", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    /** A real public topology produces the conformant inclusive captured path. */
+    for (let depth = 1; depth < 32; depth += 1) {
+      await inventory.placement.move({
+        /** Every edge has its own ordinary durable identity. */
+        operationId: "selector-path-" + depth, occurredAtEpochMs: time0,
+        /** The selected leaf descends from all preceding chain nodes. */
+        nodeId: "SELECTOR-PATH-" + depth, into: "SELECTOR-PATH-" + (depth - 1),
+      });
+    }
+    /** Many valid root identities are disjoint from the one selected path. */
+    const roots = Array.from({ length: 32 }, (_, index) => "SELECTOR-OTHER-" + index);
+    const leaf = "SELECTOR-PATH-31";
+    const ancestry = await storage.readPlacementSegment().ancestry(leaf);
+    expect(ancestry).toHaveLength(32);
+    /** Use the current exact public stock-key contract at the captured leaf. */
+    const position = { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: leaf };
+    let elementReads = 0;
+    let pathReads = 0;
+    /** Observe numeric reads from this one immutable path without patching Array behavior. */
+    const observedAncestry = new Proxy(ancestry, {
+      /** Each numeric access represents a real examined ancestor entry. */
+      get: (target, property, receiver) => {
+        if (typeof property === "string" && /^(0|[1-9]\d*)$/.test(property)) elementReads += 1;
+        return Reflect.get(target, property, receiver);
+      },
+    });
+    /** The captured reader has the same exact node-first ancestry contract as native read scopes. */
+    const placement = (nodeId: string): readonly string[] => {
+      expect(nodeId).toBe(leaf);
+      pathReads += 1;
+      return observedAncestry;
+    };
+    const broader = { itemId: "item-a", withinPlacementNodeIds: roots };
+    expect(inventoryStockPositionMatchesSelector(position, broader, placement)).toBe(false);
+    const filterElementReads = elementReads;
+    expect(pathReads).toBe(1);
+    elementReads = 0;
+    pathReads = 0;
+    const narrower = { itemId: "item-a", placementNodeIds: [leaf] };
+    expect(inventoryStockSelectorIsSubset(narrower, broader, placement)).toBe(false);
+    const containmentElementReads = elementReads;
+    expect(pathReads).toBe(1);
+    /** A real ancestor remains a positive match for both reader-backed selector authorities. */
+    const matching = { itemId: "item-a", withinPlacementNodeIds: ["SELECTOR-PATH-0"] };
+    expect(inventoryStockPositionMatchesSelector(position, matching, placement)).toBe(true);
+    expect(inventoryStockSelectorIsSubset(narrower, matching, placement)).toBe(true);
+    /** Containment can prove exact-root equality even when topology is not available. */
+    const exact = { itemId: "item-a", withinPlacementNodeIds: [leaf] };
+    expect(inventoryStockSelectorIsSubset(narrower, exact)).toBe(true);
+    expect(inventoryStockSelectorIsSubset(narrower, broader)).toBe(false);
+    /** Filtering still requires topology, including when the direct node text equals a root. */
+    expect(() => inventoryStockPositionMatchesSelector(position, exact)).toThrow("requires current placement topology");
+    const { placementNodeId: _placementNodeId, ...unplaced } = position;
+    expect(inventoryStockPositionMatchesSelector(unplaced, exact)).toBe(false);
+    console.log("captured ancestry probes", { filterElementReads, containmentElementReads, pathLength: ancestry.length, roots: roots.length });
+    expect(Math.max(filterElementReads, containmentElementReads)).toBeLessThanOrEqual(ancestry.length);
+  });
+
+
+
+  it.each([false, true])("admits standalone placement before the stock revision limit and preserves failed edges (count=%s)", async (startCount) => {
+    const seeded = createInMemoryInventoryDurableStorage();
+    const seedInventory = createTestInventory(seeded);
+    for (const nodeId of ["boundary-A", "boundary-B", "boundary-CART"]) await defineStandaloneNode(seedInventory, nodeId);
+    await seedInventory.placement.move({
+      operationId: "boundary-initial-parent", occurredAtEpochMs: time0, nodeId: "boundary-CART", into: "boundary-A",
+    });
+    await seedInventory.stock.receive({
+      operationId: "boundary-stock", occurredAtEpochMs: time0,
+      to: loosePosition("boundary-CART"), amount: stockAmount("1", "piece"),
+    });
+    /** Import an otherwise ordinary published world at the final representable predecessor. */
+    const storage = createInMemoryInventoryDurableStorage({
+      initialWorld: { ...(await seeded.readWorld()), revision: Number.MAX_SAFE_INTEGER - 1 },
+    });
+    const inventory = createTestInventory(storage);
+    if (startCount) {
+      const counted = await inventory.counts.start({
+        operationId: "boundary-count", countId: "boundary-count",
+        selector: { itemId: "item-a" }, startedAtEpochMs: time1,
+      });
+      expect(counted.receipt.worldRevision).toBe(Number.MAX_SAFE_INTEGER);
+      expect((await storage.readOperation("boundary-count"))?.event).toBeUndefined();
+    }
+    const placementRevision = storage.readPlacementSegment().revision();
+    expect(placementRevision).toBe(Number.MAX_SAFE_INTEGER - 1);
+    const before = storage.readSegmentedStockHead();
+    const move = {
+      operationId: "boundary-move", occurredAtEpochMs: time2,
+      nodeId: "boundary-CART", into: "boundary-B", expectedParent: "boundary-A",
+    };
+    const native = vi.spyOn(storage, "commitSegmentedPlacementChange");
+    try {
+      if (startCount) {
+        await expect(inventory.placement.move(move)).rejects.toThrow("nextRevision");
+        expect(native).toHaveBeenCalled();
+        expect(await inventory.read.placementParent("boundary-CART")).toBe("boundary-A");
+        expect(storage.readPlacementSegment().revision()).toBe(placementRevision);
+        expect(storage.readSegmentedStockHead()).toEqual(before);
+        expect(await storage.readOperation(move.operationId)).toBeUndefined();
+        expect(await storage.listApplyingOperations({ limit: 10 })).toEqual([]);
+      } else {
+        const completed = await inventory.placement.move(move);
+        expect(native).toHaveBeenCalled();
+        expect(completed.receipt.worldRevision).toBe(Number.MAX_SAFE_INTEGER);
+        expect(await inventory.read.placementParent("boundary-CART")).toBe("boundary-B");
+        const published = storage.readSegmentedStockHead();
+        expect(await inventory.placement.move(move)).toEqual({ ...completed, replayed: true });
+        await expect(inventory.placement.move({ ...move, reason: "changed" })).rejects.toThrow("changed intent");
+        expect(await storage.readOperation(move.operationId)).toMatchObject({ receipt: completed.receipt, event: completed.event });
+        expect(storage.readSegmentedStockHead()).toEqual(published);
+      }
+    } finally {
+      native.mockRestore();
+    }
+  });
 
   it.each([false, true].flatMap((canonical) =>
     [undefined, null, "<unspecified>", "<unplaced>"].map((expectedParent) => ({ canonical, expectedParent }))))(
@@ -372,7 +493,7 @@ describe("adapter-native standalone topology events", () => {
     );
   });
 
-  it("uses the canonical coordinator when an embodied node owns the movement", async () => {
+  it("moves an embodied node and its serial through native publication", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
     await inventory.stock.receive({
@@ -392,34 +513,46 @@ describe("adapter-native standalone topology events", () => {
         acceptsPlacement: true,
       },
     });
-    const readWorld = vi.spyOn(storage, "readWorld").mockImplementation(async () => {
-      throw new Error("Embodied topology must use coupled canonical planning.");
-    });
-    try {
-      await expect(
-        inventory.placement.move({
-          operationId: "topology-hot-embodied-move",
-          occurredAtEpochMs: time2,
-          nodeId: "TOP-CAB",
-          into: "ROOM",
-        })
-      ).rejects.toThrow("Embodied topology must use coupled canonical planning.");
-    } finally {
-      readWorld.mockRestore();
-    }
-    await inventory.placement.move({
+    const before = storage.readSegmentedStockHead();
+    const command = {
       operationId: "topology-hot-embodied-move",
       occurredAtEpochMs: time2,
       nodeId: "TOP-CAB",
       into: "ROOM",
+    };
+    const readWorld = vi.spyOn(storage, "readWorld").mockImplementation(async () => {
+      throw new Error("Embodied topology requested the whole world.");
     });
-    expect(await inventory.read.placementParent("TOP-CAB")).toBe("ROOM");
-    expect(storage.readPlacementSegment().parentNodeId("TOP-CAB")).toBe("ROOM");
+    try {
+      const moved = await inventory.placement.move(command);
+      expect(moved.event.kind).toBe(InventoryEventKind.Transfer);
+      expect(moved.event.stockEffects).toHaveLength(2);
+      expect(moved.event.stockEffects.every((effect) => effect.position.serialId === "TOP-CAB")).toBe(true);
+      expect(await inventory.read.placementParent("TOP-CAB")).toBe("ROOM");
+      expect(storage.readPlacementSegment().parentNodeId("TOP-CAB")).toBe("ROOM");
+      expect(storage.readPositionSegment().positivePositionBySerial("item-a", "TOP-CAB")).toMatchObject({
+        key: { serialId: "TOP-CAB", placementNodeId: "ROOM" },
+        measurements: { primary: { quantity: parseQuantity("1", "piece") } },
+      });
+      expect(storage.readSegmentedStockHead()).toEqual({
+        ...before, worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1,
+      });
+      const published = storage.readSegmentedStockHead();
+      expect(await inventory.placement.move(command)).toEqual({ ...moved, replayed: true });
+      await expect(inventory.placement.move({ ...command, into: "OTHER-ROOM" })).rejects.toThrow("changed intent");
+      expect(storage.readSegmentedStockHead()).toEqual(published);
+      expect(readWorld).not.toHaveBeenCalled();
+    } finally {
+      readWorld.mockRestore();
+    }
+    expect((await storage.readWorld()).projection.placement).toEqual(storage.readPlacementSegment().materialize());
   });
 
-  it("retries an async ancestry read when canonical publication replaces the segment reader", async () => {
+  it.each([false, true])("retries an async ancestry read across an interleaved publication (canonical=%s)", async (canonical) => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
+    /** Canonical replacement is an explicit adapter contract, independent of command metadata. */
+    const publisher = canonical ? createTestInventory(canonicalForwardingStorage(storage)) : inventory;
     await defineStandaloneNode(inventory, "A");
     await defineStandaloneNode(inventory, "B");
     await defineStandaloneNode(inventory, "TRAY");
@@ -430,31 +563,26 @@ describe("adapter-native standalone topology events", () => {
       into: "A",
     });
 
-    const retiredReader = storage.readPlacementSegment();
+    const capturedReader = storage.readPlacementSegment();
+    const beforeHead = storage.readSegmentedStockHead();
     let injected = false;
-    const fakeReader: typeof retiredReader = {
-      revision: () => retiredReader.revision(),
-      contentRoot: () => retiredReader.contentRoot(),
-      parentNodeId: (nodeId) => retiredReader.parentNodeId(nodeId),
-      childNodeIds: (nodeId) => retiredReader.childNodeIds(nodeId),
-      subtreeNodeIds: (nodeId) => retiredReader.subtreeNodeIds(nodeId),
-      materialize: () => retiredReader.materialize(),
+    const fakeReader: typeof capturedReader = {
+      revision: () => capturedReader.revision(),
+      contentRoot: () => capturedReader.contentRoot(),
+      parentNodeId: (nodeId) => capturedReader.parentNodeId(nodeId),
+      childNodeIds: (nodeId) => capturedReader.childNodeIds(nodeId),
+      subtreeNodeIds: (nodeId) => capturedReader.subtreeNodeIds(nodeId),
+      materialize: () => capturedReader.materialize(),
       ancestry: async (nodeId) => {
-        const before = await retiredReader.ancestry(nodeId);
+        const before = await capturedReader.ancestry(nodeId);
         if (!injected) {
           injected = true;
-          await inventory.placement.move({
+          await publisher.placement.move({
             operationId: "topology-hot-reader-interleaved",
             occurredAtEpochMs: time2,
             nodeId: "TRAY",
             into: "B",
             expectedParent: "A",
-            // Metadata forces the canonical publication path, replacing the
-            // reference adapter's placement-segment generation.
-            node: {
-              category: "warehouse-location",
-              acceptsPlacement: true,
-            },
           });
         }
         return before;
@@ -464,15 +592,23 @@ describe("adapter-native standalone topology events", () => {
     const intercepted = vi
       .spyOn(storage, "readPlacementSegment")
       .mockImplementation(() => (injected ? realRead() : fakeReader));
+    const readWorld = canonical ? undefined : vi.spyOn(storage, "readWorld").mockImplementation(async () => {
+      throw new Error("Native ancestry retry requested the whole world.");
+    });
     try {
       expect(await inventory.read.placementAncestry("TRAY")).toEqual([
         "TRAY",
         "B",
       ]);
       expect(injected).toBe(true);
-      expect(storage.readPlacementSegment()).not.toBe(retiredReader);
+      expect(storage.readSegmentedStockHead()).toEqual({
+        ...beforeHead, worldRevision: beforeHead.worldRevision + 1, recordSequence: beforeHead.recordSequence + 1,
+      });
+      if (canonical) expect(storage.readPlacementSegment()).not.toBe(capturedReader);
+      else expect(readWorld).not.toHaveBeenCalled();
     } finally {
       intercepted.mockRestore();
+      readWorld?.mockRestore();
     }
     expect((await inventory.read.world()).projection.placement).toEqual(
       storage.readPlacementSegment().materialize()

@@ -1,6 +1,6 @@
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import type {
-  InventoryCatalog,
   InventoryCollectionDefinitionRevision,
   InventoryCollectionRevisionId,
   InventoryCollectionRollupDefinition,
@@ -8,7 +8,8 @@ import type {
   InventoryItemDefinitionRevision,
 } from "./catalog.js";
 import { inventoryMeasurementAt } from "./measurements.js";
-import type { InventoryProjectionState } from "./projection.js";
+import type { InventoryStockPosition } from "./model.js";
+import { findInventoryPositions, type InventoryProjectionState } from "./projection.js";
 import {
   addQuantity,
   convertQuantityByReferenceExact,
@@ -16,7 +17,7 @@ import {
   type Quantity,
 } from "./quantity.js";
 import {
-  summarizeInventoryStock,
+  summarizeInventoryStockPositions,
   type InventoryStockRevisionSummary,
 } from "./read-model.js";
 import {
@@ -91,7 +92,7 @@ export interface InventoryCollectionSummary {
 /** Inputs for summarizing one retained read-only collection revision. */
 export interface SummarizeInventoryCollectionInput {
   /** Frozen catalogue containing the exact collection and item revisions. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Current exact physical projection. */
   readonly projection: InventoryProjectionState;
   /** Exact retained collection revision; active pointers are not inferred here. */
@@ -100,13 +101,41 @@ export interface SummarizeInventoryCollectionInput {
   readonly scope?: InventoryCollectionStockScope;
 }
 
-/** Summarize exact collection members and only the scalar roll-ups explicitly declared compatible. */
+/** Collection summary inputs with exact physical rows captured outside the aggregation owner. */
+export interface SummarizeInventoryCollectionFromPositionsInput
+  extends Omit<SummarizeInventoryCollectionInput, "projection"> {
+  /** Read all signed rows matching the normalized selector, including hierarchy, in
+   * position-identity order from the same captured publication as the catalogue. */
+  readonly positionsForSelector:
+    (selector: InventoryStockSelector) => readonly InventoryStockPosition[];
+}
+
+/** Summarize a real physical projection through the shared exact collection aggregation. */
 export function summarizeInventoryCollection({
   catalog,
   projection,
   collectionRevisionId,
   scope: rawScope = {},
 }: SummarizeInventoryCollectionInput): InventoryCollectionSummary {
+  return summarizeInventoryCollectionFromPositions({
+    /** Retain the catalogue published with the physical projection. */
+    catalog,
+    /** Resolve the same exact collection revision in the shared owner. */
+    collectionRevisionId,
+    /** Normalize the caller's common scope inside the shared owner. */
+    scope: rawScope,
+    /** Read exact matching rows from the real projection in identity order. */
+    positionsForSelector: (selector) => findInventoryPositions(projection, selector),
+  });
+}
+
+/** Aggregate selected exact members and only the scalar roll-ups explicitly declared compatible. */
+export function summarizeInventoryCollectionFromPositions({
+  catalog,
+  positionsForSelector,
+  collectionRevisionId,
+  scope: rawScope = {},
+}: SummarizeInventoryCollectionFromPositionsInput): InventoryCollectionSummary {
   const scope = normalizeInventoryCollectionScope(rawScope);
   const definition = catalog.collectionRevision(collectionRevisionId);
   // Retain the exact member summaries returned after the collection pass.
@@ -122,7 +151,7 @@ export function summarizeInventoryCollection({
     const item = catalog.itemRevision(itemRevisionId);
     const summary = summarizeExactCollectionMember(
       catalog,
-      projection,
+      positionsForSelector,
       item,
       scope
     );
@@ -145,7 +174,7 @@ export function summarizeInventoryCollection({
 }
 
 /** Normalize/copy one shared selector scope without retaining caller-owned arrays or shorthands. */
-function normalizeInventoryCollectionScope(
+export function normalizeInventoryCollectionScope(
   rawScope: InventoryCollectionStockScope
 ): InventoryCollectionStockScope {
   const normalized = normalizeInventoryStockSelector({
@@ -158,21 +187,35 @@ function normalizeInventoryCollectionScope(
   return scope;
 }
 
-/** Build the normal physical summary for one exact collection member revision. */
+/** Select one exact retained collection member using the shared normalized physical dimensions. */
+export function inventoryCollectionMemberSelector(
+  item: InventoryItemDefinitionRevision,
+  scope: InventoryCollectionStockScope
+): InventoryStockSelector {
+  return normalizeInventoryStockSelector({
+    ...scope,
+    /** Keep the member's stable item identity in the selected scope. */
+    itemId: item.itemId,
+    /** Preserve an explicit zero summary for this exact retained revision. */
+    itemRevisionIds: [item.revisionId],
+  });
+}
+
+/** Build the normal physical summary from selected rows of one exact collection member revision. */
 function summarizeExactCollectionMember(
-  catalog: InventoryCatalog,
-  projection: InventoryProjectionState,
+  catalog: InventoryCatalogLookup,
+  positionsForSelector: SummarizeInventoryCollectionFromPositionsInput["positionsForSelector"],
   item: InventoryItemDefinitionRevision,
   scope: InventoryCollectionStockScope
 ): InventoryCollectionMemberSummary {
-  const summary = summarizeInventoryStock({
+  const selector = inventoryCollectionMemberSelector(item, scope);
+  const summary = summarizeInventoryStockPositions({
+    /** Resolve the member's measurement schema from the same catalogue. */
     catalog,
-    projection,
-    selector: {
-      ...scope,
-      itemId: item.itemId,
-      itemRevisionIds: [item.revisionId],
-    },
+    /** Keep the exact normalized selector alongside the selected rows. */
+    selector,
+    /** Include every matching signed row and its recorded deficit. */
+    positions: positionsForSelector(selector),
   });
   const physical = summary.revisions[0];
   if (physical === undefined) {

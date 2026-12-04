@@ -26,7 +26,8 @@ import {
   projectInventoryEvents,
   type InventoryProjectionState,
 } from "./projection.js";
-import { inventoryTraceabilityRelationIdentity } from "./traceability.js";
+import { inventoryTraceabilityRelationIdentity, type InventoryTraceabilityState } from "./traceability.js";
+import { projectInventoryTraceabilityEvents } from "./traceability-replay.js";
 import { addExactQuantityDigits } from "./quantity-storage.js";
 import type { InventoryCatalog } from "./catalog.js";
 import { inventoryEventDependencyKeys } from "./event-query.js";
@@ -112,6 +113,8 @@ export interface ReplayInventoryHistoricalScenarioInput {
 export interface InventoryHistoricalReplayResult {
   /** Effective current projection for this complete/resource-scoped history component. */
   readonly actualProjection: InventoryProjectionState;
+  /** Published relation membership and creators used as the durable baseline for correction and historical-repair graph deltas. */
+  readonly actualTraceability: InventoryTraceabilityState;
   /** Rebuilt desired projection after the proposed historical truth. */
   readonly projection: InventoryProjectionState;
   /** Contiguous effective event sequence used by the replay. */
@@ -200,6 +203,8 @@ export function replayInventoryHistoricalScenario({
   /** Public shortage evidence is narrowed only after identity and deficit policy accept it. */
   const publicDeficits: InventoryHistoricalDeficitInterval[] = [];
   let actualProjection: InventoryProjectionState;
+  /** Durable envelope creators remain separate from the effective replay event index. */
+  let actualTraceability: InventoryTraceabilityState;
   let desired: InventoryProjectionState;
   try {
     for (const { primaryAxisId, maximumDeficit, ...evidence } of deficits) {
@@ -209,6 +214,8 @@ export function replayInventoryHistoricalScenario({
       });
     }
     actualProjection = projectEffectiveInventoryEvents(catalog, actualEvents);
+    // Reuse complete published authority; selected components reconstruct only their durable graph.
+    actualTraceability = sourceEvents === undefined ? projection.traceability : projectInventoryTraceabilityEvents(ordered);
     desired = projectEffectiveInventoryEvents(catalog, effectiveEvents);
   } catch (error) {
     if (error instanceof InventoryHistoricalReplayConflictError) throw error;
@@ -225,6 +232,7 @@ export function replayInventoryHistoricalScenario({
       (proposedOccurrenceByEventId.get(after.eventId) ?? after.occurredAtEpochMs);
   return {
     actualProjection,
+    actualTraceability,
     projection: desired,
     effectiveEvents,
     impact: {

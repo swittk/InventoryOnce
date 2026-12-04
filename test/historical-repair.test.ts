@@ -12,14 +12,17 @@ import {
   defineScalarInventoryItem,
   InventoryDeficitPolicy,
   InventoryEventKind,
+  InventoryTraceabilityNodeKind,
+  InventoryTraceabilityRelationAction,
   InventoryWhereaboutsAction,
   InventoryStockWhereaboutsState,
   inventoryCatalogSnapshot,
   parseQuantity,
+  scalarInventoryMeasurements,
   stockAmount,
   type InventoryOnceHistoricalRepairInput,
 } from "../src/index.js";
-import { createInMemoryInventoryDurableStorage, createInMemoryInventorySegmentedPositionStore } from "../src/storage-api.js";
+import { createInMemoryInventoryDurableStorage, createInMemoryInventorySegmentedPositionStore, InventoryDurableOperationState, InventoryStorageWriteStage } from "../src/storage-api.js";
 import { applyInventoryCommittedEvent, projectInventoryEvents } from "../src/projection.js";
 import {
   createInventoryIssueEvent,
@@ -27,10 +30,12 @@ import {
   createInventoryReceiptEvent,
 } from "../src/commands.js";
 import { createInventoryHistoricalRepairEvent } from "../src/historical-repair.js";
+import * as historicalRepairBuilder from "../src/historical-repair.js";
 import { commitInventoryEvent } from "../src/events.js";
 import { createInventoryCorrectionEvent } from "../src/corrections.js";
 import { expandInventoryCountHistory, replayInventoryHistoricalScenario } from "../src/historical-replay.js";
 import * as eventQuery from "../src/event-query.js";
+import { inventoryTraceabilityRelationIdentity } from "../src/traceability.js";
 import {
   canonicalForwardingStorage,
   createTabletCatalog,
@@ -55,6 +60,320 @@ function requiredReplaySequence(sequences: ReadonlyMap<string, number>, identity
 }
 
 describe("late historical repair", () => {
+
+  it.each(["historical", "correction"])("preserves the historical planning error when replay lookup fails (%s)", async (kind) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    const original = await inventory.stock.receive({
+      operationId: "diagnostic-receipt", occurredAtEpochMs: time0,
+      to: loosePosition("diagnostic-store"), amount: stockAmount("5", "piece"),
+    });
+    const before = await storage.readWorld();
+    const planningError = new Error("Published planning world unavailable.");
+    const probeError = new Error("Concurrent operation lookup unavailable.");
+    /** The first lookup is absent; only the recovery lookup fails. */
+    const operation = vi.spyOn(storage, "readOperation").mockResolvedValueOnce(undefined).mockRejectedValue(probeError);
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(planningError);
+    /** A failed definition capture cannot invoke either application callback. */
+    let callbacks = 0;
+    try {
+      const result = kind === "historical"
+        ? inventory.stock.recordHistorical({
+          operationId: "diagnostic-repair", occurredAtEpochMs: time2, reason: "Record the earlier delivery.",
+          assertions: [{
+            assertionId: "diagnostic-delivery",
+            assert: (plans) => {
+              callbacks += 1;
+              return plans.receive({ occurredAtEpochMs: time1, to: loosePosition("diagnostic-store"), amount: stockAmount("1", "piece") });
+            },
+          }],
+        })
+        : inventory.stock.correct({
+          operationId: "diagnostic-correction", occurredAtEpochMs: time2,
+          correctsEventId: original.event.eventId, reason: "Correct the delivered quantity.",
+          replaceWith: (plans) => {
+            callbacks += 1;
+            return plans.receive({ occurredAtEpochMs: time0, to: loosePosition("diagnostic-store"), amount: stockAmount("4", "piece") });
+          },
+        });
+      await expect(result).rejects.toBe(planningError);
+      expect(operation).toHaveBeenCalledTimes(2);
+      expect(world).toHaveBeenCalledTimes(1);
+      expect(callbacks).toBe(0);
+    } finally {
+      operation.mockRestore(); world.mockRestore();
+    }
+    expect(await storage.readWorld()).toEqual(before);
+  });
+
+
+
+
+  it.each([false, true])("resumes plan-only historical and correction retries (canonical=%s)", async (canonical) => {
+    /** Interrupt each real operation once after its plan has been stored. */
+    const interrupted = new Set<string>();
+    const backing = createInMemoryInventoryDurableStorage({
+      /** Freeze genuine producer plans before any publication. */
+      failpoint: ({ operationId, stage, timing }) => {
+        if ((operationId === "plan-only-repair" || operationId === "plan-only-correction") &&
+            stage === InventoryStorageWriteStage.Begin && timing === "after" && !interrupted.has(operationId)) {
+          interrupted.add(operationId);
+          throw new Error("Interrupted retained historical plan.");
+        }
+      },
+    });
+    /** Exercise canonical-only and native-capable adapters through their actual chosen plan. */
+    const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+    /** Retain producer state while exposing the Applying event only through its plan. */
+    const readOperation = storage.readOperation.bind(storage);
+    vi.spyOn(storage, "readOperation").mockImplementation(async (operationId) => {
+      const operation = await readOperation(operationId);
+      if (operation?.state !== InventoryDurableOperationState.Applying) return operation;
+      // A conforming adapter need not duplicate the event already retained in its Applying plan.
+      const { event: _duplicatedEvent, ...planOnly } = operation;
+      return planOnly;
+    });
+    const inventory = createTestInventory(storage);
+    const original = await inventory.stock.receive({
+      /** Ordinary receipt precedes the discovered movement. */
+      operationId: "plan-only-receipt",
+      /** Original physical receipt time. */
+      occurredAtEpochMs: time0,
+      /** Exact original partition. */
+      to: loosePosition("plan-only-store"),
+      /** Leave sufficient stock for the movement and later correction. */
+      amount: stockAmount("5", "piece"),
+    });
+    const command: InventoryOnceHistoricalRepairInput = {
+      /** One identity survives interrupted and completed retries. */
+      operationId: "plan-only-repair",
+      /** Declare both earlier assertions at this record cut. */
+      occurredAtEpochMs: time3,
+      /** Preserve the authored explanation in changed-intent checks. */
+      reason: "Record a missing piece and its return.",
+      /** The return requires the exact cohort created by the earlier assertion. */
+      assertions: [{
+        /** Own the generated missing-stock cohort. */
+        assertionId: "plan-only-missing",
+        /** Freeze one ordinary missing-stock command. */
+        assert: (plans) => plans.markMissing({
+          /** Loss follows receipt. */
+          occurredAtEpochMs: time1,
+          /** Exact source of the missing piece. */
+          from: loosePosition("plan-only-store"),
+          /** One physical piece becomes missing. */
+          amount: stockAmount("1", "piece"),
+        }),
+      }, {
+        /** Consume the first assertion's output. */
+        assertionId: "plan-only-return",
+        /** Resolve the retained cohort without reacquiring catalogue definitions. */
+        assert: (plans) => plans.place({
+          /** Return follows the loss. */
+          occurredAtEpochMs: time2,
+          /** Preserve the kernel-generated cohort identity across retries. */
+          from: plans.outputOf("plan-only-missing"),
+          /** Restore the original location. */
+          into: "plan-only-store",
+          /** Return the entire cohort. */
+          amount: stockAmount("1", "piece"),
+        }),
+      }],
+    };
+    await expect(inventory.stock.recordHistorical(command)).rejects.toThrow("Interrupted retained historical plan.");
+    const applying = await storage.readOperation(command.operationId);
+    expect(applying?.state).toBe(InventoryDurableOperationState.Applying);
+    expect(applying?.event).toBeUndefined();
+    const frozen = applying?.plan?.event ?? applying?.segmentedPlan?.event;
+    expect(frozen?.historicalRepair?.assertions).toHaveLength(2);
+    /** The interrupted plan has not yet published its event or world revision. */
+    const interruptedRepairHead = backing.readSegmentedStockHead();
+    /** Both retry and repair must use the retained event without a current world read. */
+    const worldRead = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Retained retry loaded the world."));
+    try {
+      const repaired = await inventory.stock.recordHistorical(command);
+      expect(repaired).toEqual({ receipt: applying?.receipt, event: frozen, replayed: true });
+      const head = backing.readSegmentedStockHead();
+      const completed = await storage.readOperation(command.operationId);
+      expect(completed?.state).toBe(InventoryDurableOperationState.Completed);
+      expect(completed?.event).toEqual(frozen);
+      expect(head).toEqual({
+        ...interruptedRepairHead,
+        worldRevision: interruptedRepairHead.worldRevision + 1,
+        recordSequence: interruptedRepairHead.recordSequence + 1,
+      });
+      expect(await inventory.stock.recordHistorical(command)).toEqual(repaired);
+      await expect(inventory.stock.recordHistorical({ ...command, reason: "Different repair." })).rejects.toThrow("changed intent");
+      expect(backing.readSegmentedStockHead()).toEqual(head);
+      expect(await storage.readOperation(command.operationId)).toEqual(completed);
+      expect(worldRead).not.toHaveBeenCalled();
+    } finally {
+      worldRead.mockRestore();
+    }
+    const correction: Parameters<typeof inventory.stock.correct>[0] = {
+      /** Correct the original receipt with a distinct retained identity. */
+      operationId: "plan-only-correction",
+      /** Record the correction after the repaired history. */
+      occurredAtEpochMs: time3,
+      /** Preserve the actual original receipt as the correction root. */
+      correctsEventId: original.event.eventId,
+      /** The original delivery contained four rather than five pieces. */
+      reason: "Correct the delivered quantity.",
+      /** Reuse this replacement from the plan while Applying. */
+      replaceWith: (plans) => plans.receive({
+        /** Preserve the original receipt time. */
+        occurredAtEpochMs: time0,
+        /** Preserve its exact physical partition. */
+        to: loosePosition("plan-only-store"),
+        /** Correct only its received amount. */
+        amount: stockAmount("4", "piece"),
+      }),
+    };
+    await expect(inventory.stock.correct(correction)).rejects.toThrow("Interrupted retained historical plan.");
+    const correcting = await storage.readOperation(correction.operationId);
+    expect(correcting?.state).toBe(InventoryDurableOperationState.Applying);
+    expect(correcting?.event).toBeUndefined();
+    const correctionEvent = correcting?.plan?.event ?? correcting?.segmentedPlan?.event;
+    expect(correctionEvent?.correctionReplacement).toBeDefined();
+    /** The correction's first retry must publish one new record before reporting replay. */
+    const interruptedCorrectionHead = backing.readSegmentedStockHead();
+    const correctionWorldRead = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Correction retry loaded the world."));
+    try {
+      const corrected = await inventory.stock.correct(correction);
+      expect(corrected).toEqual({ receipt: correcting?.receipt, event: correctionEvent, replayed: true });
+      const head = backing.readSegmentedStockHead();
+      /** Completed state independently proves that the first retry finished its frozen plan. */
+      const completed = await storage.readOperation(correction.operationId);
+      expect(completed?.state).toBe(InventoryDurableOperationState.Completed);
+      expect(completed?.event).toEqual(correctionEvent);
+      expect(head).toEqual({
+        ...interruptedCorrectionHead,
+        worldRevision: interruptedCorrectionHead.worldRevision + 1,
+        recordSequence: interruptedCorrectionHead.recordSequence + 1,
+      });
+      expect(await inventory.stock.correct(correction)).toEqual(corrected);
+      expect(backing.readSegmentedStockHead()).toEqual(head);
+      expect(await storage.readOperation(correction.operationId)).toEqual(completed);
+      expect(correctionWorldRead).not.toHaveBeenCalled();
+    } finally {
+      correctionWorldRead.mockRestore();
+    }
+    expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["plan-only-store"] }))
+      .map((position) => position.measurements.primary.quantity)).toEqual([parseQuantity("4", "piece")]);
+  });
+
+  it.each([false, true])("keeps unrelated published associations unchanged during a stock-only repair (canonical=%s)", /** Only effective changes introduced by this repair may reconcile the durable graph. */ async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+    const from = { kind: InventoryTraceabilityNodeKind.PlacementNode, id: "unrelated-parent" };
+    const to = { kind: InventoryTraceabilityNodeKind.PlacementNode, id: "unrelated-child" };
+    await inventory.stock.recordHistorical({
+      operationId: "unrelated-association", occurredAtEpochMs: time2, reason: "Retain the witnessed relation.",
+      assertions: [{ assertionId: "unrelated-association-assertion", assert: (plans) => plans.associate({
+        occurredAtEpochMs: time1, from, to,
+      }) }],
+    });
+    await inventory.traceability.disassociate({
+      operationId: "earlier-association-removal", occurredAtEpochMs: time0, from, to,
+    });
+    expect(Object.values((await inventory.read.world()).projection.traceability.relations)).toEqual([]);
+    const repair = await inventory.stock.recordHistorical({
+      operationId: "disjoint-stock-repair", occurredAtEpochMs: time3, reason: "Add only the unrelated missing stock receipt.",
+      assertions: [{ assertionId: "disjoint-stock-receipt", assert: (plans) => plans.receive({
+        occurredAtEpochMs: time2, to: loosePosition("disjoint-stock"), amount: stockAmount("1", "piece"),
+      }) }],
+    });
+    expect(repair.event.traceabilityChanges).toEqual([]);
+    expect(Object.values((await inventory.read.world()).projection.traceability.relations)).toEqual([]);
+    const rows = await inventory.read.positions({ itemId: "item-a" });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.key).toEqual({ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "disjoint-stock" });
+    expect(rows[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
+  });
+
+  it("loads the retained genealogy creator for an indexed repair envelope invalidation", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    const one = stockAmount("1", "piece");
+    /** Each real transformation line names the same lot as its physical stock. */
+    const line = (lotId: string) => ({
+      position: loosePosition("repair-genealogy", { lotId }), amount: one,
+      traceabilityNode: { kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: lotId },
+    });
+    await inventory.stock.receive({ operationId: "genealogy-input", occurredAtEpochMs: time0,
+      to: line("A").position, amount: one });
+    const unrelated = await inventory.stock.receive({ operationId: "genealogy-unrelated", occurredAtEpochMs: time0,
+      to: loosePosition("genealogy-unrelated"), amount: one });
+    const creator = await inventory.stock.recordHistorical({
+      operationId: "genealogy-creator", occurredAtEpochMs: time2, reason: "Retain the earlier lot conversion.",
+      assertions: [{ assertionId: "genealogy-conversion", assert: (plans) => plans.transform({
+        occurredAtEpochMs: time1, consume: [line("A")], produce: [line("B")],
+      }) }],
+    });
+    const removal = await inventory.stock.recordHistorical({
+      operationId: "genealogy-removal", occurredAtEpochMs: time3, reason: "The retained conversion did not occur.",
+      assertions: [], omittedAssertionIds: ["genealogy-conversion"],
+    });
+    expect(removal.event.traceabilityChanges).toHaveLength(1);
+    const invalidation = removal.event.traceabilityChanges[0];
+    if (invalidation === undefined) throw new Error("Expected one retained genealogy invalidation.");
+    expect(invalidation).toMatchObject({
+      action: InventoryTraceabilityRelationAction.Invalidate,
+      invalidatesCreatedByEventId: creator.event.eventId,
+    });
+    const relationKey = "dep:relation:" + inventoryTraceabilityRelationIdentity(
+      invalidation.kind, invalidation.from, invalidation.to,
+    );
+    expect(eventQuery.inventoryEventDependencyKeys(removal.event)).toContain(relationKey);
+    expect(eventQuery.inventoryEventDependencyIndexKeys(creator.event)).toContain(relationKey);
+    const exactRelation = await storage.queryInventoryEventsByResourceKeys({ resourceKeys: [relationKey], limit: 10 });
+    expect(exactRelation.events.map((event) => event.eventId)).toEqual([creator.event.eventId, removal.event.eventId]);
+
+    /** Observe the accepted indexed closure, independently of the complete-world snapshot used for planning. */
+    const returnedEventIds = new Set<string>();
+    const originalQuery = storage.queryInventoryEventsByResourceKeys.bind(storage);
+    const query = vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(async (input) => {
+      const page = await originalQuery(input);
+      for (const event of page.events) returnedEventIds.add(event.eventId);
+      return page;
+    });
+    const broad = vi.spyOn(storage, "queryInventoryEvents").mockRejectedValue(new Error("Repair queried complete history."));
+    /** Observe the component actually consumed by planning, not only pages fetched and then discarded. */
+    const planner = vi.spyOn(historicalRepairBuilder, "createInventoryHistoricalRepairEvent");
+    try {
+      const before = storage.readSegmentedStockHead();
+      const input: InventoryOnceHistoricalRepairInput = {
+        operationId: "genealogy-followup", occurredAtEpochMs: time3, reason: "Retain an issue after the omitted conversion.",
+        assertions: [{ assertionId: "genealogy-followup-issue", assert: (plans) => plans.issue({
+          occurredAtEpochMs: time2, from: line("A").position, amount: one,
+        }) }],
+      };
+      expect((await inventory.stock.planHistorical(input)).valid).toBe(true);
+      /** The public plan must pass its accepted indexed component to the replay owner. */
+      const plannedInput = planner.mock.lastCall?.[0];
+      expect(plannedInput?.operationId).toBe(input.operationId);
+      const historyEvents = plannedInput?.historyEvents;
+      if (historyEvents === undefined) throw new Error("Repair planner discarded the indexed history component.");
+      const plannedEventIds = historyEvents.map((event) => event.eventId);
+      expect(plannedEventIds).toContain(creator.event.eventId);
+      expect(plannedEventIds).toContain(removal.event.eventId);
+      expect(plannedEventIds).not.toContain(unrelated.event.eventId);
+      expect(storage.readSegmentedStockHead()).toEqual(before);
+      expect(await storage.readOperation(input.operationId)).toBeUndefined();
+      expect(returnedEventIds).toContain(creator.event.eventId);
+      expect(returnedEventIds).toContain(removal.event.eventId);
+      expect(returnedEventIds).not.toContain(unrelated.event.eventId);
+      expect(query.mock.calls.some(([input]) => input.resourceKeys.includes(relationKey))).toBe(true);
+      await inventory.stock.recordHistorical(input);
+      expect(await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["repair-genealogy"] })).toEqual([]);
+      expect(broad).not.toHaveBeenCalled();
+    } finally {
+      query.mockRestore();
+      broad.mockRestore();
+      planner.mockRestore();
+    }
+  });
+
 
   it.each([false, true].flatMap((canonical) => [false, true].map((delayOpening) => ({ canonical, delayOpening }))))(
     "compares optional-axis shortage coverage while the primary stays funded (canonical=$canonical, delay=$delayOpening)",
@@ -825,23 +1144,159 @@ describe("late historical repair", () => {
       };
       const readOperation = storage.readOperation.bind(storage);
       let committed: Awaited<ReturnType<typeof inventory.stock.recordHistorical>> | undefined;
+      /** Capture the last peer publication before the racing outer retry can return. */
+      let peerHead: ReturnType<typeof backing.readSegmentedStockHead> | undefined;
+      /** Preserve the exact completed repair row independently of the returned retry result. */
+      let peerOperation: Awaited<ReturnType<typeof readOperation>>;
       vi.spyOn(storage, "readOperation").mockImplementationOnce(async (operationId) => {
         const prior = await readOperation(operationId);
         if (published) committed = await inventory.stock.recordHistorical(command);
         await updated.catalog.publish({ operationId: "new-catalog", occurredAtEpochMs: time3 });
+        peerHead = backing.readSegmentedStockHead();
+        peerOperation = await readOperation(command.operationId);
         return prior;
       });
       if (published) {
         expect(await inventory.stock.recordHistorical(command)).toEqual({ ...committed, replayed: true });
         expect(committed).toBeDefined();
+        expect(peerHead).toBeDefined();
+        expect(peerOperation?.state).toBe(InventoryDurableOperationState.Completed);
+        expect(backing.readSegmentedStockHead()).toEqual(peerHead);
+        expect(await readOperation(command.operationId)).toEqual(peerOperation);
         await expect(inventory.stock.recordHistorical({ ...command, reason: "Changed intent." })).rejects.toThrow("changed intent");
+        expect(backing.readSegmentedStockHead()).toEqual(peerHead);
+        expect(await readOperation(command.operationId)).toEqual(peerOperation);
       } else {
-        await expect(inventory.stock.recordHistorical(command)).rejects.toThrow("later-v1");
-        expect(await readOperation(command.operationId)).toBeUndefined();
+        const recorded = await inventory.stock.recordHistorical(command);
+        expect(recorded.replayed).toBe(false);
+        expect(recorded.event.historicalRepair?.assertions).toHaveLength(1);
+        expect(recorded.event.historicalRepair?.assertions[0]).toMatchObject({
+          assertionId: "earlier-delivery",
+          event: {
+            kind: InventoryEventKind.Receipt,
+            stockEffects: [{ itemRevisionId: catalog.activeItem("item-a").revisionId, position: { itemId: "item-a", placementNodeId: "repair" } }],
+          },
+        });
+        expect((await backing.readWorld()).catalog?.itemRevisions).toContainEqual(extra);
+        const repairedRows = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["repair"] });
+        expect(repairedRows.map(/** Check every published key and its exact quantity independently of the returned event. */ ({ key, measurements }) => ({ key, quantity: measurements.primary.quantity })))
+          .toEqual([{ key: { itemId: "item-a", itemRevisionId: catalog.activeItem("item-a").revisionId, placementNodeId: "repair" }, quantity: parseQuantity("1", "piece") }]);
+        expect(await readOperation(command.operationId)).toMatchObject({
+          state: InventoryDurableOperationState.Completed,
+          receipt: recorded.receipt, event: recorded.event,
+        });
+        /** Snapshot actual durable publication before either exact or changed-intent retry. */
+        const retryHead = backing.readSegmentedStockHead();
+        const completed = await readOperation(command.operationId);
+        expect(await inventory.stock.recordHistorical(command)).toEqual({ ...recorded, replayed: true });
+        expect(backing.readSegmentedStockHead()).toEqual(retryHead);
+        expect(await readOperation(command.operationId)).toEqual(completed);
+        await expect(inventory.stock.recordHistorical({ ...command, reason: "Changed intent." })).rejects.toThrow("changed intent");
+        expect(backing.readSegmentedStockHead()).toEqual(retryHead);
+        expect(await readOperation(command.operationId)).toEqual(completed);
       }
     }
   );
 
+
+  /** Fresh omitted revision choices are fenced at publication, while explicit revision authority remains stable. */
+  it.each([[false, false], [false, true], [true, false], [true, true]] as const)(
+    "enforces fresh historical revision authority across activation (canonical=%s, explicit revision=%s)",
+    async (canonical, explicitRevision) => {
+      const backing = createInMemoryInventoryDurableStorage();
+      const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+      const catalog = createTabletCatalog();
+      const inventory = createTestInventory(storage, catalog);
+      await inventory.catalog.publish({ operationId: "captured-base-catalog", occurredAtEpochMs: time0 });
+      /** Keep the unit compatible while changing the active identity that an uncaptured callback would resolve. */
+      const nextItem = defineScalarInventoryItem({ itemId: "item-a", revisionId: "item-a-v3", axisId: "pieces", unit: "piece" });
+      const updated = createTestInventory(storage, extendInventoryCatalog({
+        catalog, itemRevisions: [nextItem], activeItemRevisionIds: { "item-a": nextItem.revisionId },
+      }));
+      /** The read hook may publish only after the public callback has built its first assertion. */
+      let callbackCalls = 0;
+      /** Publish the competing catalogue once, before any repair operation is retained. */
+      let activatedAfterCapture = false;
+      /** Capture the exact peer publication so a rejected fresh command cannot hide any write. */
+      let activatedHead: ReturnType<typeof backing.readSegmentedStockHead> | undefined;
+      const command: InventoryOnceHistoricalRepairInput = {
+        /** One durable repair identity reused after the active revision changes. */
+        operationId: "captured-revision-repair",
+        /** Time this late receipt assertion is declared. */
+        occurredAtEpochMs: time2,
+        /** Explain why the earlier physical receipt enters history now. */
+        reason: "Record the earlier receipt under its declared revision authority.",
+        /** Only an omitted revision depends on the active item selected during callback capture. */
+        assertions: [{
+          /** Stable assertion identity within the repair envelope. */
+          assertionId: "captured-revision-receipt",
+          /** Build the receipt before the subsequent operation lookup publishes another revision. */
+          assert: (plans) => {
+            callbackCalls += 1;
+            return plans.receive({ occurredAtEpochMs: time1, to: loosePosition("captured-repair"), amount: stockAmount("1", "piece"),
+              ...(explicitRevision ? { itemRevisionId: "item-a-v2" } : {}) });
+          },
+        }],
+      };
+      const readOperation = storage.readOperation.bind(storage);
+      const race = vi.spyOn(storage, "readOperation").mockImplementation(
+        /** Advance the real catalogue after callback capture and before the repair publication starts. */
+        async (operationId) => {
+          const prior = await readOperation(operationId);
+          if (operationId === command.operationId && callbackCalls > 0 && !activatedAfterCapture) {
+            expect(prior).toBeUndefined();
+            expect(callbackCalls).toBe(1);
+            activatedAfterCapture = true;
+            await updated.catalog.publish({ operationId: "captured-next-catalog", occurredAtEpochMs: time3 });
+            activatedHead = backing.readSegmentedStockHead();
+          }
+          return prior;
+        });
+      try {
+        if (!explicitRevision) {
+          await expect(inventory.stock.recordHistorical(command)).rejects.toThrow(
+            "Historical command active item revision changed after its callback was captured.");
+          expect(activatedAfterCapture).toBe(true);
+          expect(callbackCalls).toBe(1);
+          expect(activatedHead).toBeDefined();
+          expect(await readOperation(command.operationId)).toBeUndefined();
+          expect(backing.readSegmentedStockHead()).toEqual(activatedHead);
+          expect(await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["captured-repair"] })).toEqual([]);
+          expect((await backing.readWorld()).catalog?.activeItemRevisionIds["item-a"]).toBe(nextItem.revisionId);
+          return;
+        }
+        const recorded = await inventory.stock.recordHistorical(command);
+        expect(activatedAfterCapture).toBe(true);
+        expect(callbackCalls).toBe(1);
+        expect(recorded.replayed).toBe(false);
+        expect(recorded.event.historicalRepair?.assertions).toHaveLength(1);
+        expect(recorded.event.historicalRepair?.assertions[0]).toMatchObject({
+          assertionId: "captured-revision-receipt",
+          event: {
+            kind: InventoryEventKind.Receipt,
+            stockEffects: [{
+              itemRevisionId: "item-a-v2",
+              position: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "captured-repair" },
+              measurementsDelta: { primary: { quantity: parseQuantity("1", "piece") } },
+            }],
+          },
+        });
+        expect((await backing.readWorld()).catalog?.activeItemRevisionIds["item-a"]).toBe(nextItem.revisionId);
+        const rows = await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["captured-repair"] });
+        expect(rows).toHaveLength(1);
+        expect(rows[0]?.key.itemRevisionId).toBe("item-a-v2");
+        expect(rows[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
+        expect(await readOperation(command.operationId)).toMatchObject({
+          state: InventoryDurableOperationState.Completed, receipt: recorded.receipt, event: recorded.event,
+        });
+        const head = backing.readSegmentedStockHead();
+        expect(await inventory.stock.recordHistorical(command)).toEqual({ ...recorded, replayed: true });
+        expect(backing.readSegmentedStockHead()).toEqual(head);
+      } finally {
+        race.mockRestore();
+      }
+    },
+  );
 
   it.each([false, true].flatMap((canonical) =>
     [InventoryDeficitPolicy.Reject, InventoryDeficitPolicy.Record].flatMap((policy) =>
@@ -1791,7 +2246,7 @@ describe("late historical repair", () => {
       amount: stockAmount("1", "piece"),
     });
     const committed = await storage.commitSegmentedStockEvent({
-      catalog: inventoryCatalogSnapshot(catalog),
+      catalogRoot: storage.readSegmentedStockHead().catalogRoot,
       operationId: plan.event.operationId,
       intentFingerprint: "historical-stale-intent",
       recordedAtEpochMs: time3,
@@ -1862,7 +2317,7 @@ describe("late historical repair", () => {
 
     await expect(
       storage.commitSegmentedStockEvent({
-        catalog: inventoryCatalogSnapshot(catalog),
+        catalogRoot: storage.readSegmentedStockHead().catalogRoot,
         operationId: invalidEvent.operationId,
         intentFingerprint: "segmented-journal-reject-stock-intent",
         recordedAtEpochMs: time3,
@@ -1919,7 +2374,7 @@ describe("late historical repair", () => {
         storage.commitSegmentedPlacementChange({
           operationId: "segmented-placement-rejected",
           intentFingerprint: "segmented-placement-rejected-intent",
-          catalog: inventoryCatalogSnapshot(catalog),
+          catalogRoot: storage.readSegmentedStockHead().catalogRoot,
           recordedAtEpochMs: time2,
           occurredAtEpochMs: time1,
           nodeId: "SEGMENTED-SOURCE",
@@ -2671,6 +3126,282 @@ describe("late historical repair", () => {
       deficitPolicy: InventoryDeficitPolicy.Reject,
     })).toEqual(restoredWorld.projection);
   });
+
+  it.each([false, true])("restores an embodied serial after a zero-net historical scrap replacement (canonical=%s)",
+    /** Omitting an active replacement must follow the effective historical retirement without changing metadata masters. */
+    async (canonical) => {
+      let interrupted = false;
+      const backing = createInMemoryInventoryDurableStorage({
+        /** Freeze the eligible zero-net replacement after its native plan has actually been retained. */
+        failpoint: ({ operationId, stage, timing }) => {
+          if (!canonical && operationId === "replacement-cab-second" && stage === InventoryStorageWriteStage.Begin &&
+              timing === "after" && !interrupted) {
+            interrupted = true;
+            throw new Error("Interrupted staged historical replacement.");
+          }
+        },
+      });
+      const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+      const inventory = createTestInventory(storage);
+      await inventory.stock.receive({
+        /** Fund the ordinary serialized-container workflow before any historical changes. */
+        operationId: "replacement-cab-receive", occurredAtEpochMs: time0,
+        to: loosePosition("store"), amount: stockAmount("1", "piece"),
+      });
+      await inventory.stock.individualize({
+        /** Public individualization establishes both the real serial and immutable container metadata. */
+        operationId: "replacement-cab-individualize", occurredAtEpochMs: time1,
+        from: loosePosition("store"), amount: stockAmount("1", "piece"),
+        serialId: "REPLACEMENT-CAB", asPlacementNode: { category: "cabinet" },
+      });
+      const selector = { itemId: "item-a", serialIds: ["REPLACEMENT-CAB"] };
+      const originalRows = await inventory.read.positions(selector);
+      const originalNode = await inventory.read.placementNode("REPLACEMENT-CAB");
+      const originalAncestry = await inventory.read.placementAncestry("REPLACEMENT-CAB");
+      const first = await inventory.stock.recordHistorical({
+        /** The first retained assertion establishes a genuine retirement at its historical cut. */
+        operationId: "replacement-cab-first", occurredAtEpochMs: time3,
+        reason: "The cabinet was believed to have been scrapped.",
+        assertions: [{
+          /** This exact source assertion can later be replaced through supported omission. */
+          assertionId: "replacement-cab-scrap-a",
+          assert: (plans) => plans.scrap({
+            occurredAtEpochMs: time2, from: loosePosition("store", { serialId: "REPLACEMENT-CAB" }),
+            amount: stockAmount("1", "piece"), reason: "First recorded retirement time.",
+          }),
+        }],
+      });
+      expect((await inventory.read.placementNode("REPLACEMENT-CAB"))?.retiredByEventId).toBe(first.event.eventId);
+      /** Retain the published pre-replacement world to check the metadata owner's copy-on-write boundary. */
+      const beforeReplacement = await backing.readWorld();
+      const replacementInput: InventoryOnceHistoricalRepairInput = {
+        /** Replace the original historical fact without changing today's absent serial stock. */
+        operationId: "replacement-cab-second", occurredAtEpochMs: time3,
+        reason: "Correct the historical retirement time.",
+        omittedAssertionIds: ["replacement-cab-scrap-a"],
+        assertions: [{
+          /** The active replacement has its own identity and genuine later historical cut. */
+          assertionId: "replacement-cab-scrap-b",
+          assert: (plans) => plans.scrap({
+            occurredAtEpochMs: time2 + 1, from: loosePosition("store", { serialId: "REPLACEMENT-CAB" }),
+            amount: stockAmount("1", "piece"), reason: "Corrected retirement time.",
+          }),
+        }],
+      };
+      /** Both adapters retain the same supported replacement; only the native case interrupts its staged publication. */
+      let replacement: Awaited<ReturnType<typeof inventory.stock.recordHistorical>>;
+      if (canonical) {
+        replacement = await inventory.stock.recordHistorical(replacementInput);
+      } else {
+        await expect(inventory.stock.recordHistorical(replacementInput)).rejects.toThrow("Interrupted staged historical replacement.");
+        expect(interrupted).toBe(true);
+        const readOperation = storage.readOperation.bind(storage);
+        const applying = await readOperation(replacementInput.operationId);
+        expect(applying?.state).toBe(InventoryDurableOperationState.Applying);
+        expect(applying?.segmentedPlan).toBeDefined();
+        expect(applying?.plan).toBeUndefined();
+        const frozen = applying?.segmentedPlan?.event;
+        expect(frozen?.historicalRepair?.omittedAssertionIds).toEqual(["replacement-cab-scrap-a"]);
+        expect(frozen?.stockEffects).toEqual([]);
+        const interruptedHead = backing.readSegmentedStockHead();
+        let planOnlyReads = 0;
+        /** A conforming adapter retains the native plan without duplicating its event on the Applying row. */
+        const planOnly = vi.spyOn(storage, "readOperation").mockImplementation(async (operationId) => {
+          const operation = await readOperation(operationId);
+          if (operationId !== replacementInput.operationId || operation?.state !== InventoryDurableOperationState.Applying) return operation;
+          planOnlyReads += 1;
+          const { event: _duplicatedEvent, ...retainedPlan } = operation;
+          return retainedPlan;
+        });
+        const worldRead = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Retained native history retry loaded the world."));
+        try {
+          replacement = await inventory.stock.recordHistorical(replacementInput);
+          expect(planOnlyReads).toBeGreaterThan(0);
+          expect(replacement).toEqual({ receipt: applying?.receipt, event: frozen, replayed: true });
+          const completed = await readOperation(replacementInput.operationId);
+          expect(completed).toMatchObject({
+            state: InventoryDurableOperationState.Completed, receipt: applying?.receipt, event: frozen,
+          });
+          const publishedHead = backing.readSegmentedStockHead();
+          expect(publishedHead).toEqual({
+            ...interruptedHead, worldRevision: interruptedHead.worldRevision + 1,
+            recordSequence: interruptedHead.recordSequence + 1,
+          });
+          expect(await inventory.stock.recordHistorical(replacementInput)).toEqual(replacement);
+          expect(backing.readSegmentedStockHead()).toEqual(publishedHead);
+          expect(await readOperation(replacementInput.operationId)).toEqual(completed);
+          expect(worldRead).not.toHaveBeenCalled();
+        } finally {
+          planOnly.mockRestore();
+          worldRead.mockRestore();
+        }
+      }
+      /** Observe native metadata before a later world read could replay and conceal a stale publication. */
+      expect(backing.readSegmentedPlacementNode("REPLACEMENT-CAB")).toEqual({
+        /** Only the effective retiring envelope changes; the original metadata assertion is retained. */
+        ...originalNode, retiredByEventId: replacement.event.eventId,
+      });
+      expect(beforeReplacement.projection.placementNodes["REPLACEMENT-CAB"]?.retiredByEventId).toBe(first.event.eventId);
+      expect(replacement.event.historicalRepair?.embodimentRetirements).toEqual([{
+        assertionId: "replacement-cab-scrap-b", itemId: "item-a", serialId: "REPLACEMENT-CAB",
+      }]);
+      expect(replacement.event.stockEffects).toEqual([]);
+      expect(await inventory.read.positions(selector)).toEqual([]);
+      expect((await inventory.read.placementNode("REPLACEMENT-CAB"))?.definition).toEqual(originalNode?.definition);
+      const beforeRestore = backing.readSegmentedStockHead();
+      await expect(inventory.stock.receive({
+        /** A fresh ordinary receipt remains unable to revive this retired container. */
+        operationId: "replacement-cab-invalid-revival", occurredAtEpochMs: time3,
+        to: loosePosition("store", { serialId: "REPLACEMENT-CAB" }), amount: stockAmount("1", "piece"),
+      })).rejects.toThrow("cannot become current stock again");
+      expect(backing.readSegmentedStockHead()).toEqual(beforeRestore);
+      expect(await backing.readOperation("replacement-cab-invalid-revival")).toBeUndefined();
+      const restore: InventoryOnceHistoricalRepairInput = {
+        /** Omit only the currently active replacement, preserving the original immutable metadata. */
+        operationId: "replacement-cab-restore", occurredAtEpochMs: time3,
+        reason: "Inspection confirmed that the cabinet was not scrapped.",
+        assertions: [], omittedAssertionIds: ["replacement-cab-scrap-b"],
+      };
+      const planned = await inventory.stock.planHistorical(restore);
+      if (!planned.valid) throw new Error(planned.conflict.message);
+      expect(planned.event.placementNodeDefinitions).toEqual([]);
+      expect(backing.readSegmentedStockHead()).toEqual(beforeRestore);
+      const restored = await inventory.stock.recordHistorical(restore);
+      expect(await inventory.read.positions(selector)).toEqual(originalRows);
+      expect(await inventory.read.placementNode("REPLACEMENT-CAB")).toEqual({
+        /** Effective omission revives the same root and definition; only the current assertion changes. */
+        ...originalNode, assertedByEventId: restored.event.eventId,
+      });
+      expect(await inventory.read.placementAncestry("REPLACEMENT-CAB")).toEqual(originalAncestry);
+      const completed = backing.readSegmentedStockHead();
+      expect(completed).toEqual({
+        ...beforeRestore, worldRevision: beforeRestore.worldRevision + 1, recordSequence: beforeRestore.recordSequence + 1,
+      });
+      expect(await backing.readOperation(restore.operationId)).toMatchObject({
+        /** Successful restoration retains one completed operation for exact retries. */
+        state: InventoryDurableOperationState.Completed, event: restored.event,
+      });
+      expect(await inventory.stock.recordHistorical(restore)).toEqual({ ...restored, replayed: true });
+      expect(backing.readSegmentedStockHead()).toEqual(completed);
+      const world = await inventory.read.world();
+      expect(projectInventoryEvents({
+        /** Independent full replay must retain the same effective lifetime and immutable metadata. */
+        catalog: createTabletCatalog(), events: Object.values(world.projection.events), deficitPolicy: InventoryDeficitPolicy.Reject,
+      })).toEqual(world.projection);
+    });
+
+
+  it.each([false, true])("keeps retirement ownership when replacing only historical serial moves (canonical=%s)",
+    /** Movement replacement must not appropriate the separate assertion that depleted the serial. */
+    async (canonical) => {
+      const backing = createInMemoryInventoryDurableStorage();
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+      await inventory.stock.receive({
+        /** Fund a genuine embodied serial through the ordinary public workflow. */
+        operationId: "move-retirement-receive", occurredAtEpochMs: time0,
+        to: loosePosition("store"), amount: stockAmount("1", "piece"),
+      });
+      await inventory.stock.individualize({
+        /** Keep the original serial and immutable placement metadata through every repair. */
+        operationId: "move-retirement-individualize", occurredAtEpochMs: time1,
+        from: loosePosition("store"), amount: stockAmount("1", "piece"),
+        serialId: "MOVE-RETIRED-CAB", asPlacementNode: { category: "cabinet" },
+      });
+      const selector = { itemId: "item-a", serialIds: ["MOVE-RETIRED-CAB"] };
+      const originalRows = await inventory.read.positions(selector);
+      const originalNode = await inventory.read.placementNode("MOVE-RETIRED-CAB");
+      const originalAncestry = await inventory.read.placementAncestry("MOVE-RETIRED-CAB");
+      const first = await inventory.stock.recordHistorical({
+        /** Conserved movements precede the genuinely depleting assertion in one envelope. */
+        operationId: "move-retirement-first", occurredAtEpochMs: time3,
+        reason: "Record the cabinet movements and later retirement.",
+        assertions: [{
+          /** The outward movement preserves the same physical resource. */
+          assertionId: "move-retirement-out-a",
+          assert: (plans) => plans.transfer({
+            occurredAtEpochMs: time2,
+            from: loosePosition("store", { serialId: "MOVE-RETIRED-CAB" }),
+            toPlacementNodeId: "other-store", amount: stockAmount("1", "piece"),
+          }),
+        }, {
+          /** The return restores the original position before retirement. */
+          assertionId: "move-retirement-back-a",
+          assert: (plans) => plans.transfer({
+            occurredAtEpochMs: time2 + 1,
+            from: loosePosition("other-store", { serialId: "MOVE-RETIRED-CAB" }),
+            toPlacementNodeId: "store", amount: stockAmount("1", "piece"),
+          }),
+        }, {
+          /** Only this assertion owns the disappearance of the serial. */
+          assertionId: "move-retirement-scrap",
+          assert: (plans) => plans.scrap({
+            occurredAtEpochMs: time2 + 2,
+            from: loosePosition("store", { serialId: "MOVE-RETIRED-CAB" }),
+            amount: stockAmount("1", "piece"), reason: "Retire the cabinet.",
+          }),
+        }],
+      });
+      expect(backing.readSegmentedPlacementNode("MOVE-RETIRED-CAB")).toEqual({
+        ...originalNode, retiredByEventId: first.event.eventId,
+      });
+      const replacement = await inventory.stock.recordHistorical({
+        /** Replace only conserved movements, keeping the genuine retirement unchanged. */
+        operationId: "move-retirement-replacement", occurredAtEpochMs: time3,
+        reason: "Correct movement evidence without changing retirement.",
+        omittedAssertionIds: ["move-retirement-out-a", "move-retirement-back-a"],
+        assertions: [{
+          /** Fresh assertion identity still preserves the serial through a debit and credit. */
+          assertionId: "move-retirement-out-b",
+          assert: (plans) => plans.transfer({
+            occurredAtEpochMs: time2,
+            from: loosePosition("store", { serialId: "MOVE-RETIRED-CAB" }),
+            toPlacementNodeId: "other-store", amount: stockAmount("1", "piece"),
+          }),
+        }, {
+          /** The replacement return preserves the same final position. */
+          assertionId: "move-retirement-back-b",
+          assert: (plans) => plans.transfer({
+            occurredAtEpochMs: time2 + 1,
+            from: loosePosition("other-store", { serialId: "MOVE-RETIRED-CAB" }),
+            toPlacementNodeId: "store", amount: stockAmount("1", "piece"),
+          }),
+        }],
+      });
+      expect(first.event.historicalRepair?.embodimentRetirements).toEqual([{
+        assertionId: "move-retirement-scrap", itemId: "item-a", serialId: "MOVE-RETIRED-CAB",
+      }]);
+      expect(replacement.event.historicalRepair?.embodimentRetirements).toBeUndefined();
+      expect(replacement.event.stockEffects).toEqual([]);
+      /** Read the actual index before a world materialization can reconstruct metadata. */
+      expect(backing.readSegmentedPlacementNode("MOVE-RETIRED-CAB")).toEqual({
+        ...originalNode, retiredByEventId: first.event.eventId,
+      });
+      expect(await inventory.read.positions(selector)).toEqual([]);
+      const beforeRestore = backing.readSegmentedStockHead();
+      const restore: InventoryOnceHistoricalRepairInput = {
+        /** Omit the unchanged genuine retirement and restore the original serial. */
+        operationId: "move-retirement-restore", occurredAtEpochMs: time3,
+        reason: "Correct the retirement report.",
+        assertions: [], omittedAssertionIds: ["move-retirement-scrap"],
+      };
+      const restored = await inventory.stock.recordHistorical(restore);
+      expect(backing.readSegmentedPlacementNode("MOVE-RETIRED-CAB")).toEqual({
+        ...originalNode, assertedByEventId: restored.event.eventId,
+      });
+      expect(await inventory.read.positions(selector)).toEqual(originalRows);
+      expect(await inventory.read.placementAncestry("MOVE-RETIRED-CAB")).toEqual(originalAncestry);
+      const completed = backing.readSegmentedStockHead();
+      expect(completed).toEqual({
+        ...beforeRestore, worldRevision: beforeRestore.worldRevision + 1, recordSequence: beforeRestore.recordSequence + 1,
+      });
+      expect(await inventory.stock.recordHistorical(restore)).toEqual({ ...restored, replayed: true });
+      expect(backing.readSegmentedStockHead()).toEqual(completed);
+      const world = await inventory.read.world();
+      expect(projectInventoryEvents({
+        /** Independent replay must retain the same lifetime and complete physical partition. */
+        catalog: createTabletCatalog(), events: Object.values(world.projection.events), deficitPolicy: InventoryDeficitPolicy.Reject,
+      })).toEqual(world.projection);
+    });
 
   it("fails closed when v1 historical repair would introduce metadata masters", async () => {
     const inventory = createTestInventory();
@@ -5723,3 +6454,90 @@ describe("late historical repair", () => {
     }
   );
 });
+
+/** A net-zero lot transformation can retire a serial by settling pre-existing debt. */
+it.each([false, true])("advances retirement ownership for a debt-settling transform and rejects reopening its serial debt (canonical=%s)",
+  /** Preserve the same genuine H1 retirement, H2 replacement ownership and H3 omission contract. */
+  async (canonical) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing,
+      undefined, undefined, InventoryDeficitPolicy.Record);
+    const serialId = "DEBT-TRANSFORM-CAB";
+    const positive = loosePosition("debt-transform-P", { serialId, lotId: "debt-transform-A" });
+    const debt = loosePosition("debt-transform-Q", { serialId, lotId: "debt-transform-B" });
+    await inventory.stock.receive({
+      operationId: "debt-transform-receive", occurredAtEpochMs: time0,
+      to: loosePosition("debt-transform-P", { lotId: "debt-transform-A" }), amount: stockAmount("1", "piece"),
+    });
+    await inventory.stock.individualize({
+      operationId: "debt-transform-individualize", occurredAtEpochMs: time1,
+      from: loosePosition("debt-transform-P", { lotId: "debt-transform-A" }), amount: stockAmount("1", "piece"),
+      serialId, asPlacementNode: { category: "cabinet" },
+    });
+    /** Ordinary Record issue preserves the real positive serial and records a separate exact debt. */
+    await inventory.stock.issue({
+      operationId: "debt-transform-record-debt", occurredAtEpochMs: time2,
+      from: debt, amount: stockAmount("1", "piece"),
+    });
+    const selector = { itemId: "item-a", serialIds: [serialId] };
+    const originalRows = await inventory.read.positions(selector);
+    expect(originalRows).toHaveLength(2);
+    expect(originalRows).toEqual(expect.arrayContaining([
+      { key: { ...positive, itemRevisionId: "item-a-v2" }, measurements: scalarInventoryMeasurements("pieces", parseQuantity("1", "piece")) },
+      { key: { ...debt, itemRevisionId: "item-a-v2" }, measurements: scalarInventoryMeasurements("pieces", parseQuantity("-1", "piece")) },
+    ]));
+    const originalNode = await inventory.read.placementNode(serialId);
+    expect(originalNode?.retiredByEventId).toBeUndefined();
+    expect(originalNode?.definition.embodiedBy).toEqual({ itemId: "item-a", serialId });
+    /** Explicit real lot endpoints avoid a serial self-genealogy edge. */
+    const consume = [{
+      position: positive, itemRevisionId: "item-a-v2", amount: stockAmount("1", "piece"),
+      traceabilityNode: { kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: "debt-transform-A" },
+    }];
+    const produce = [{
+      position: debt, itemRevisionId: "item-a-v2", amount: stockAmount("1", "piece"),
+      traceabilityNode: { kind: InventoryTraceabilityNodeKind.Lot, itemId: "item-a", id: "debt-transform-B" },
+    }];
+    const first = await inventory.stock.recordHistorical({
+      operationId: "debt-transform-H1", occurredAtEpochMs: time3, reason: "Retain the earlier debt-settling transformation.",
+      assertions: [{
+        assertionId: "debt-transform-assertion-a",
+        assert: (plans) => plans.transform({ occurredAtEpochMs: time2 + 1, consume, produce }),
+      }],
+    });
+    /** H1 removes the final positive serial while its credit settles the already-present debt. */
+    expect(backing.readSegmentedPlacementNode(serialId)).toEqual({ ...originalNode, retiredByEventId: first.event.eventId });
+    expect(await inventory.read.positions(selector)).toEqual([]);
+    const beforeReplacement = await backing.readWorld();
+    const replacement = await inventory.stock.recordHistorical({
+      operationId: "debt-transform-H2", occurredAtEpochMs: time3, reason: "Replace the transformation assertion at the same physical cut.",
+      omittedAssertionIds: ["debt-transform-assertion-a"],
+      assertions: [{
+        assertionId: "debt-transform-assertion-b",
+        assert: (plans) => plans.transform({ occurredAtEpochMs: time2 + 1, consume, produce }),
+      }],
+    });
+    /** Inspect the indexed owner before a world read could reconstruct missing metadata. */
+    expect(backing.readSegmentedPlacementNode(serialId)).toEqual({ ...originalNode, retiredByEventId: replacement.event.eventId });
+    expect(beforeReplacement.projection.placementNodes[serialId]?.retiredByEventId).toBe(first.event.eventId);
+    expect(replacement.event.stockEffects).toEqual([]);
+    expect(await inventory.read.positions(selector)).toEqual([]);
+    const restore: InventoryOnceHistoricalRepairInput = {
+      operationId: "debt-transform-H3", occurredAtEpochMs: time3, reason: "The historical transformation did not occur.",
+      assertions: [], omittedAssertionIds: ["debt-transform-assertion-b"],
+    };
+    const beforeRestore = backing.readSegmentedStockHead();
+    const planned = await inventory.stock.planHistorical(restore);
+    /** Omitting the settlement would reopen serial debt beyond its actual historical closure. */
+    expect(planned).toMatchObject({
+      valid: false,
+      conflict: { code: "serialized-deficit", eventId: "inventory:event:debt-transform-record-debt" },
+    });
+    await expect(inventory.stock.recordHistorical(restore)).rejects.toThrow(
+      "Historical replay cannot represent a negative serialized resource",
+    );
+    expect(backing.readSegmentedStockHead()).toEqual(beforeRestore);
+    expect(backing.readSegmentedPlacementNode(serialId)).toEqual({ ...originalNode, retiredByEventId: replacement.event.eventId });
+    expect(await inventory.read.positions(selector)).toEqual([]);
+    expect(await backing.readOperation(restore.operationId)).toBeUndefined();
+  });

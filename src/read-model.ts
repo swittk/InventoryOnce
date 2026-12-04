@@ -1,6 +1,6 @@
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import type {
-  InventoryCatalog,
   InventoryItemDefinitionRevision,
   InventoryPackagingDefinitionRevision,
 } from "./catalog.js";
@@ -89,8 +89,12 @@ export interface InventoryStockSummary {
 
 /** Inputs for building one generic physical stock summary. */
 export interface SummarizeInventoryStockInput {
-  /** Frozen catalogue retaining active and historical item/package revisions. */
-  readonly catalog: InventoryCatalog;
+  /**
+   * Complete catalogue or prepared lookup with ItemRevision keys for every requested or returned row revision.
+   * Omitting selector.itemRevisionIds also requires the selector item's ActiveItem pointer and its target revision.
+   * A complete InventoryCatalog already supplies these lookups.
+   */
+  readonly catalog: InventoryCatalogLookup;
   /** Current committed physical stock projection. */
   readonly projection: InventoryProjectionState;
   /** Broad or exact eligible-stock selector. */
@@ -126,8 +130,12 @@ export function findInventoryEventByOperationId(
 
 /** Inputs for listing exact package revisions available to application unit pickers. */
 export interface ListInventoryPackagingRevisionsInput {
-  /** Frozen catalogue containing current and historical package definitions. */
-  readonly catalog: InventoryCatalog;
+  /**
+   * Complete catalogue or prepared lookup with PackagingByItemRevision for an exact itemRevisionId.
+   * A broad request also needs ItemRevisionsByItem and a complete package bucket for each retained revision.
+   * Exact package rows alone do not establish complete bucket membership; InventoryCatalog supplies both.
+   */
+  readonly catalog: InventoryCatalogLookup;
   /** Stable item whose package revisions should be returned. */
   readonly itemId: ItemId;
   /** Optional exact item revision; omission lists retained package revisions across history. */
@@ -148,8 +156,12 @@ export function summarizeInventoryStock({
 
 /** Physical summary inputs already resolved at one published revision. */
 interface SummarizeInventoryStockPositionsInput {
-  /** Catalogue published at the same revision as the stock rows. */
-  readonly catalog: InventoryCatalog;
+  /**
+   * Same-cut catalogue with ItemRevision keys for every selected or returned row revision.
+   * Without selector.itemRevisionIds, prepare ActiveItem for selector.itemId and its target ItemRevision too.
+   * A complete InventoryCatalog already supplies these lookups.
+   */
+  readonly catalog: InventoryCatalogLookup;
   /** Normalized selector used to obtain the rows. */
   readonly selector: InventoryStockSelector;
   /** Rows prefiltered by the selector, including placement ancestry if requested. */
@@ -237,21 +249,22 @@ export function summarizeInventoryStockPositions({
   return { selector, revisions };
 }
 
-/** List retained exact package revisions without collapsing equal human package-unit labels. */
+/** List retained package revisions for one item, optionally restricted to one exact item revision. */
 export function listInventoryPackagingRevisions({
   catalog,
   itemId,
   itemRevisionId,
 }: ListInventoryPackagingRevisionsInput): readonly InventoryPackagingDefinitionRevision[] {
   const result: InventoryPackagingDefinitionRevision[] = [];
-  for (const packaging of catalog.packagingRevisions) {
-    if (packaging.itemId !== itemId) continue;
-    if (
-      itemRevisionId !== undefined &&
-      packaging.itemRevisionId !== itemRevisionId
-    )
-      continue;
-    result.push(packaging);
+  const revisionIds = itemRevisionId === undefined
+    ? catalog.itemRevisionsForItem(itemId).map(
+        /** Keep the exact retained revisions of this selected item. */
+        (revision) => revision.revisionId)
+    : [itemRevisionId];
+  for (const revisionId of revisionIds) {
+    for (const packaging of catalog.packagingRevisionsForItemRevision(revisionId)) {
+      if (packaging.itemId === itemId) result.push(packaging);
+    }
   }
   result.sort(comparePackagingDefinition);
   return result;

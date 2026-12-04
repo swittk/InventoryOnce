@@ -6,6 +6,7 @@ import {
 } from "../src/storage-api.js";
 import {
   applyInventoryPlacementChanges,
+  planInventoryPlacementChanges,
   type InventoryPlacementRelation,
   type InventoryPlacementState,
 } from "../src/placement.js";
@@ -46,6 +47,88 @@ function smallForest(): InventoryPlacementState {
 }
 
 describe("adapter-native segmented placement forest", () => {
+  it("visits a shared final ancestor chain once for a valid sibling batch", () => {
+    const depth = 64;
+    const siblings = 64;
+    const store = createInMemoryInventorySegmentedPlacementStore({ placement: placementChain(depth), revision: 0 });
+    /** Count real parent reads from a conforming store, including each changed node's predecessor. */
+    const parentReads = new Map<string, number>();
+    const parentNodeId = (nodeId: string) => {
+      parentReads.set(nodeId, (parentReads.get(nodeId) ?? 0) + 1);
+      return store.parentNodeId(nodeId);
+    };
+    const changes = Array.from({ length: siblings }, (_, index) => ({
+      nodeId: "SIBLING-" + index, toParentNodeId: "CHAIN-" + (depth - 1),
+    }));
+    expect(planInventoryPlacementChanges({ eventId: "attach-siblings", changes, parentNodeId,
+      acceptsPlacement: () => true })).toEqual(changes);
+    expect([...parentReads.values()].reduce((sum, count) => sum + count, 0)).toBe(depth + siblings);
+    for (let index = 0; index < depth; index += 1) expect(parentReads.get("CHAIN-" + index)).toBe(1);
+    expect(() => planInventoryPlacementChanges({
+      eventId: "reject-final-cycle", parentNodeId, acceptsPlacement: () => true,
+      changes: [
+        { nodeId: "ordinary", toParentNodeId: "CHAIN-63" },
+        { nodeId: "cycle-a", toParentNodeId: "cycle-b" },
+        { nodeId: "cycle-b", toParentNodeId: "cycle-a" },
+      ],
+    })).toThrow("cycle");
+    expect(store.revision()).toBe(0);
+  });
+
+  it("rejects overflowing prepared batches before publication and permits an empty final revision", /** Exercise accepted public revision inputs and legal edge batches. */ () => {
+    /** The maximum safe revision is accepted canonical input to the exported storage helper. */
+    const exhausted = createInMemoryInventorySegmentedPlacementStore({ placement: smallForest(), revision: Number.MAX_SAFE_INTEGER });
+    const before = exhausted.materialize();
+    const root = exhausted.contentRoot();
+    expect(/** Reject the general batch before obtaining a publisher. */ () => exhausted.prepareChanges("overflow", [
+      { nodeId: "b", fromParentNodeId: "a", toParentNodeId: "room" },
+    ])).toThrow("nextRevision must be a safe integer");
+    expect(/** Reject the sibling batch before obtaining a publisher. */ () => exhausted.prepareDirectContentsEdges("contents-overflow", [
+      { nodeId: "b", fromParentNodeId: "a", toParentNodeId: "room" },
+    ])).toThrow("nextRevision must be a safe integer");
+    expect(exhausted.materialize()).toEqual(before);
+    expect(exhausted.contentRoot()).toBe(root);
+    expect(exhausted.revision()).toBe(Number.MAX_SAFE_INTEGER);
+    const publishEmpty = exhausted.prepareChanges("empty", []);
+    publishEmpty();
+    expect(exhausted.materialize()).toEqual(before);
+    expect(exhausted.contentRoot()).toBe(root);
+    expect(exhausted.revision()).toBe(Number.MAX_SAFE_INTEGER);
+
+    /** Two valid edge changes consume one revision, with no publication during preparation. */
+    const lastBatch = createInMemoryInventorySegmentedPlacementStore({ placement: smallForest(), revision: Number.MAX_SAFE_INTEGER - 1 });
+    const beforeBatchRoot = lastBatch.contentRoot();
+    const publish = lastBatch.prepareChanges("last-safe-batch", [
+      { nodeId: "b", fromParentNodeId: "a", toParentNodeId: "room" },
+      { nodeId: "c", fromParentNodeId: "b", toParentNodeId: "room" },
+    ]);
+    expect(lastBatch.materialize()).toEqual(before);
+    expect(lastBatch.contentRoot()).toBe(beforeBatchRoot);
+    expect(lastBatch.revision()).toBe(Number.MAX_SAFE_INTEGER - 1);
+    publish();
+    expect(lastBatch.revision()).toBe(Number.MAX_SAFE_INTEGER);
+    expect(lastBatch.childNodeIds("room")).toEqual(["a", "b", "c"]);
+    expect(lastBatch.childNodeIds("a")).toEqual([]);
+    expect(lastBatch.childNodeIds("b")).toEqual([]);
+    expect(lastBatch.parentNodeId("b")).toBe("room");
+    expect(lastBatch.parentNodeId("c")).toBe("room");
+    /** Independently declare the final forest, including the unchanged edge and both new event owners. */
+    const expectedForest: InventoryPlacementState = {
+      /** Both moved children now share the room directly with the unchanged a edge. */
+      relationByNodeId: {
+        a: { nodeId: "a", parentNodeId: "room", createdByEventId: "old" },
+        b: { nodeId: "b", parentNodeId: "room", createdByEventId: "last-safe-batch" },
+        c: { nodeId: "c", parentNodeId: "room", createdByEventId: "last-safe-batch" },
+      },
+      /** No intermediate a or b child relation remains in the final topology. */
+      childNodeIdsByParentNodeId: { room: ["a", "b", "c"] },
+    };
+    expect(lastBatch.materialize()).toEqual(expectedForest);
+    expect(lastBatch.contentRoot()).toBe(createInMemoryInventorySegmentedPlacementStore({
+      placement: expectedForest, revision: Number.MAX_SAFE_INTEGER,
+    }).contentRoot());
+  });
+
   it("admits 1k/5k/10k deep chains with linear-traversal constructor scale", () => {
     const elapsed: number[] = [];
     for (const depth of [1_000, 5_000, 10_000]) {

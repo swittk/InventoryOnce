@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   InventoryEventKind,
   InventoryReservationFeasibilityStatus,
@@ -38,6 +38,66 @@ async function storePositions(
 }
 
 describe("atomic conserved split/merge/reclassification", () => {
+  it("clears optional ownership dimensions while preserving exact physical stock", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    const from = loosePosition("store", {
+      /** Physical lot identity that survives every dimension-clearing command. */
+      lotId: "retained-lot",
+      /** Initial owner removed by clearOwner. */
+      ownerId: "owner",
+      /** Initial custodian removed by clearCustodian. */
+      custodianId: "custodian",
+      /** Initial disposition authority removed by clearDispositionAuthority. */
+      dispositionAuthorityId: "authority",
+      /** Initial qualified grade removed only by the final command. */
+      qualifiedDimensions: [{
+        /** Catalogue-declared dimension selected for clearing. */
+        dimensionId: "grade",
+        /** Retained grade value until the final clearing operation. */
+        valueId: "A",
+      }],
+    });
+    const amount = stockAmount("5", "piece");
+    await inventory.stock.receive({ operationId: "clear-seed", occurredAtEpochMs: time0, to: from, amount });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Reclassification read the whole world."));
+    await inventory.stock.clearOwner({ operationId: "clear-owner", occurredAtEpochMs: time1, from, amount });
+    const { ownerId, ...withoutOwner } = from;
+    await inventory.stock.clearCustodian({ operationId: "clear-custodian", occurredAtEpochMs: time1, from: withoutOwner, amount });
+    const { custodianId, ...withoutCustodian } = withoutOwner;
+    await inventory.stock.clearDispositionAuthority({ operationId: "clear-authority", occurredAtEpochMs: time1, from: withoutCustodian, amount });
+    const { dispositionAuthorityId, ...withoutAuthority } = withoutCustodian;
+    /** Exact final clearing intent reused after publication to prove receipt replay. */
+    const command = { operationId: "clear-grade", occurredAtEpochMs: time1, from: withoutAuthority, amount, dimensionId: "grade" };
+    const cleared = await inventory.stock.clearQualifiedDimension(command);
+    /** Replaying the clear must preserve every component of the accepted stock head. */
+    const clearedHead = storage.readSegmentedStockHead();
+    /** Inspect the first successful publication before replay can hide an incomplete grade removal. */
+    const rows = await inventory.read.positions({
+      /** Include all partitions of the item so no uncleared remainder can hide. */
+      itemId: "item-a",
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.key).toEqual({
+      /** Clearing optional dimensions preserves the stable item. */
+      itemId: "item-a",
+      /** The final row retains the original immutable definition. */
+      itemRevisionId: "item-a-v2",
+      /** The command changes no physical placement. */
+      placementNodeId: "store",
+      /** Lot identity survives every ownership and grade clearing operation. */
+      lotId: "retained-lot",
+    });
+    expect(rows[0]?.measurements.primary.quantity).toEqual(parseQuantity("5", "piece"));
+    expect(await inventory.stock.clearQualifiedDimension(command)).toEqual({ ...cleared, replayed: true });
+    expect(storage.readSegmentedStockHead()).toEqual(clearedHead);
+    expect(await inventory.read.positions({
+      /** The replay must preserve the complete already-accepted grade-free row set. */
+      itemId: "item-a",
+    })).toEqual(rows);
+    expect(world).not.toHaveBeenCalled();
+  });
+
   it("conserves multiple individually storable postings above the running storage range", async () => {
     const inventory = createTestInventory();
     const amount = stockAmount(String(Number.MAX_SAFE_INTEGER), "piece");

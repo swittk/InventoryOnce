@@ -12,6 +12,17 @@ import {
   type InventoryPlacementState,
 } from "./placement.js";
 
+/** Test immutable posting-key membership by probing the smaller prepared set. */
+export function inventoryPostingKeysIntersect(
+  left: ReadonlySet<string>,
+  right: ReadonlySet<string>,
+): boolean {
+  const probes = left.size <= right.size ? left : right;
+  const membership = probes === left ? right : left;
+  for (const key of probes) if (membership.has(key)) return true;
+  return false;
+}
+
 /** How one optional stock identity is matched when omission would otherwise mean broad. */
 export enum InventoryOptionalIdentityConstraintKind {
   /** Match any position where this identity exists. */
@@ -198,11 +209,14 @@ export function normalizeInventoryStockSelector(
   };
 }
 
+/** Canonical topology or a captured reader returning the requested node first, followed by its ancestors through the root. */
+export type InventoryPlacementScope = InventoryPlacementState | ((nodeId: string) => readonly string[]);
+
 /** Return whether one exact stock position is eligible under a broad selector. */
 export function inventoryStockPositionMatchesSelector(
   position: InventoryStockPositionKey,
   rawSelector: InventoryStockSelector,
-  placement?: InventoryPlacementState
+  placement?: InventoryPlacementScope
 ): boolean {
   return inventoryStockPositionMatchesNormalizedSelector(
     position,
@@ -211,11 +225,11 @@ export function inventoryStockPositionMatchesSelector(
   );
 }
 
-/** Match one position against a selector already normalized once by a bounded caller loop. */
+/** Match a pre-normalized selector using inclusive ancestry for subtree roots. */
 export function inventoryStockPositionMatchesNormalizedSelector(
   position: InventoryStockPositionKey,
   selector: InventoryStockSelector,
-  placement?: InventoryPlacementState
+  placement?: InventoryPlacementScope
 ): boolean {
   if (position.itemId !== selector.itemId) return false;
   if (!optionalSetMatches(selector.itemRevisionIds, position.itemRevisionId))
@@ -280,11 +294,11 @@ export function inventoryStockSelectorIdentity(
   return JSON.stringify(normalizeInventoryStockSelector(selector));
 }
 
-/** Require an exact position to be inside one declared selector. */
+/** Require an exact position inside one selector, including each selected subtree root itself. */
 export function assertPositionInsideSelector(
   position: InventoryStockPositionKey,
   selector: InventoryStockSelector,
-  placement?: InventoryPlacementState
+  placement?: InventoryPlacementScope
 ): void {
   if (!inventoryStockPositionMatchesSelector(position, selector, placement)) {
     throw new Error(
@@ -455,11 +469,11 @@ function normalizeQualifiedDimensionSelectors(
   return normalized;
 }
 
-/** Match one direct placement node against one or more ancestor roots. */
+/** Match a placed row against ancestor roots, requiring current topology; an unplaced row never matches. */
 function placementSubtreeMatches(
   placementNodeId: string | undefined,
   ancestorNodeIds: readonly string[],
-  placement: InventoryPlacementState | undefined
+  placement: InventoryPlacementScope | undefined
 ): boolean {
   if (placementNodeId === undefined) return false;
   if (placement === undefined) {
@@ -467,16 +481,16 @@ function placementSubtreeMatches(
       "Selector withinPlacementNodeIds requires current placement topology."
     );
   }
-  for (const ancestorNodeId of ancestorNodeIds) {
-    if (
-      inventoryPlacementNodeIsWithin(
-        placement,
-        placementNodeId,
-        ancestorNodeId
-      )
-    ) {
-      return true;
+  if (typeof placement === "function") {
+    /** Prepare requested roots once so each entry of the captured inclusive path is examined at most once. */
+    const roots = new Set(ancestorNodeIds);
+    for (const ancestorNodeId of placement(placementNodeId)) {
+      if (roots.has(ancestorNodeId)) return true;
     }
+    return false;
+  }
+  for (const ancestorNodeId of ancestorNodeIds) {
+    if (inventoryPlacementNodeIsWithin(placement, placementNodeId, ancestorNodeId)) return true;
   }
   return false;
 }
@@ -535,11 +549,11 @@ function compareQualifiedDimensionSelector(
   return compareInventoryIdentityText(left.dimensionId, right.dimensionId);
 }
 
-/** Return whether `narrower` can only match positions already matched by `broader`. */
+/** Prove selector containment, treating placement roots as members of their own inclusive subtrees. */
 export function inventoryStockSelectorIsSubset(
   narrower: InventoryStockSelector,
   broader: InventoryStockSelector,
-  placement?: InventoryPlacementState
+  placement?: InventoryPlacementScope
 ): boolean {
   const normalizedNarrower = normalizeInventoryStockSelector(narrower);
   const normalizedBroader = normalizeInventoryStockSelector(broader);
@@ -635,11 +649,11 @@ export function inventoryStockSelectorIsSubset(
   );
 }
 
-/** Prove that one exact/subtree placement scope cannot escape another. */
+/** Prove an exact or inclusive subtree placement scope cannot escape another. */
 function placementSelectorIsSubset(
   narrower: InventoryStockSelector,
   broader: InventoryStockSelector,
-  placement: InventoryPlacementState | undefined
+  placement: InventoryPlacementScope | undefined
 ): boolean {
   if (
     !optionalSetIsSubset(
@@ -651,35 +665,40 @@ function placementSelectorIsSubset(
   }
   const broaderRoots = broader.withinPlacementNodeIds;
   if (broaderRoots === undefined) return true;
+  /** Share broader-root membership across every direct node or subtree root in this containment evaluation. */
+  const rootMembership = new Set(broaderRoots);
   const narrowerDirect = narrower.placementNodeIds;
   if (narrowerDirect !== undefined) {
     for (const nodeId of narrowerDirect) {
-      if (!nodeIsWithinAnyRoot(nodeId, broaderRoots, placement)) return false;
+      if (!nodeIsWithinAnyRoot(nodeId, rootMembership, placement)) return false;
     }
     return true;
   }
   const narrowerRoots = narrower.withinPlacementNodeIds;
   if (narrowerRoots === undefined) return false;
   for (const nodeId of narrowerRoots) {
-    if (!nodeIsWithinAnyRoot(nodeId, broaderRoots, placement)) return false;
+    if (!nodeIsWithinAnyRoot(nodeId, rootMembership, placement)) return false;
   }
   return true;
 }
 
-/** Conservatively test ancestry, allowing exact-root equality without a topology snapshot. */
+/** Prove selector containment by exact-root equality or captured ancestry; without topology only equality is provable. */
 function nodeIsWithinAnyRoot(
   nodeId: string,
-  roots: readonly string[],
-  placement: InventoryPlacementState | undefined
+  roots: ReadonlySet<string>,
+  placement: InventoryPlacementScope | undefined
 ): boolean {
-  for (const root of roots) {
-    if (nodeId === root) return true;
-    if (
-      placement !== undefined &&
-      inventoryPlacementNodeIsWithin(placement, nodeId, root)
-    ) {
-      return true;
+  if (roots.has(nodeId)) return true;
+  if (placement === undefined) return false;
+  if (typeof placement === "function") {
+    /** Each captured ancestry is scanned once against the already-prepared broader root membership. */
+    for (const ancestorNodeId of placement(nodeId)) {
+      if (roots.has(ancestorNodeId)) return true;
     }
+    return false;
+  }
+  for (const root of roots) {
+    if (inventoryPlacementNodeIsWithin(placement, nodeId, root)) return true;
   }
   return false;
 }

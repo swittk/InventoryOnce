@@ -1,7 +1,7 @@
 import { assertInventoryEpochMilliseconds } from "./events.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import { inventoryLotIdentity, inventorySerialIdentity, type InventoryStockPosition, type InventoryStockPositionKey } from "./model.js";
-import type { InventoryProjectionState } from "./projection.js";
+import type { InventoryProjectedLotDefinition, InventoryProjectionState } from "./projection.js";
 import type { InventoryReservation, InventoryReservationAllocation } from "./reservations.js";
 import { inventorySparseRecordValue } from "./sparse-record.js";
 import { inventoryLotAndPlacementUseBy } from "./usability.js";
@@ -31,18 +31,46 @@ export interface InventoryScopedStockPosition {
  * Full retained reservations also satisfy this read contract.
  */
 export interface InventoryScopedReservationEvidence extends Pick<InventoryReservation,
-  "reservationId" | "itemRevisionId" | "status" | "createdAtEpochMs" |
-  "expiresAtEpochMs" | "statusAtEpochMs" | "lastChangedAtEpochMs"> {
+  "reservationId" | "itemRevisionId" | "status" | "createdAtEpochMs" | "lastChangedAtEpochMs"> {
+  /** Configured expiry deadline, at or after which an active claim no longer holds stock. */
+  readonly expiresAtEpochMs?: number;
+  /** Occurrence time when the retained terminal lifecycle status was set, when present. */
+  readonly statusAtEpochMs?: number;
   /** Retained exact holds relevant to this pool, or an empty list for a broad claim. */
   readonly allocations: readonly InventoryReservationAllocation[];
+}
+
+/** Retain lifecycle evidence and selected exact holds; an empty exact trim is never a broad claim. */
+export function inventoryScopedReservationEvidence(
+  reservation: InventoryReservation,
+  allocations: readonly InventoryReservationAllocation[],
+): InventoryScopedReservationEvidence | undefined {
+  if (reservation.allocations.length === 0) return reservation;
+  if (allocations.length === 0) return undefined;
+  return {
+    /** Stable claim identity whose lifecycle owns these selected holds. */
+    reservationId: reservation.reservationId,
+    /** Frozen item revision shared by the retained allocations. */
+    itemRevisionId: reservation.itemRevisionId,
+    /** Retained lifecycle status at the requested cut. */
+    status: reservation.status,
+    /** Original claim occurrence time. */
+    createdAtEpochMs: reservation.createdAtEpochMs,
+    /** Latest lifecycle occurrence included in this evidence. */
+    lastChangedAtEpochMs: reservation.lastChangedAtEpochMs,
+    ...(reservation.expiresAtEpochMs === undefined ? {} : { expiresAtEpochMs: reservation.expiresAtEpochMs }),
+    ...(reservation.statusAtEpochMs === undefined ? {} : { statusAtEpochMs: reservation.statusAtEpochMs }),
+    /** Only selected nonempty exact holds, preserving their immutable retained values. */
+    allocations,
+  };
 }
 
 /** Signed stock and claim evidence for one selected revision's physical pools. */
 export interface InventoryScopedStockPool {
   /** Exact rows in deterministic position-identity order. */
   readonly positions: readonly InventoryScopedStockPosition[];
-  /** Exact holds and broad claim evidence. Current indexed reads keep up to two broad representatives
-   * per revision to detect another claim. Check each claim's activity at the requested time. */
+  /** Exact holds and up to two distinct active broad representatives per revision at the requested time.
+   * Physical-only reads return no claim evidence. */
   readonly reservations: readonly InventoryScopedReservationEvidence[];
 }
 
@@ -62,6 +90,10 @@ interface StockPoolPlacementPath {
 export function inventoryStockPoolRowReader(
   metadata: Pick<InventoryProjectionState, "lots" | "placementNodes" | "placementNodeIdByEmbodiedSerialIdentity">,
   parentNodeId: (nodeId: string) => string | undefined,
+  /** Optional indexed lot reader captured under the same published head as these positions. */
+  lotByIdentity: (identity: string) => InventoryProjectedLotDefinition | undefined =
+    /** Canonical readers resolve the lot directly from their captured metadata. */
+    (identity) => inventorySparseRecordValue(metadata.lots, identity),
 ): (position: InventoryStockPosition, layerStartedAtEpochMs: number | undefined) => InventoryScopedStockPosition {
   /** Capture each related direct edge and its inherited cutoff once per read. */
   const byNode = new Map<string, StockPoolPlacementPath>();
@@ -102,7 +134,7 @@ export function inventoryStockPoolRowReader(
     }
     const lotExpires = lotId === undefined
       ? undefined
-      : inventorySparseRecordValue(metadata.lots, inventoryLotIdentity(itemId, lotId))?.definition.expiresAtEpochMs;
+      : lotByIdentity(inventoryLotIdentity(itemId, lotId))?.definition.expiresAtEpochMs;
     const effectiveUseByEpochMs = inventoryLotAndPlacementUseBy(lotExpires, placement?.useByEpochMs);
     const serialId = position.key.serialId;
     const embodiedNodeId = serialId === undefined ? undefined : inventorySparseRecordValue(

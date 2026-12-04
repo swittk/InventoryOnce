@@ -84,7 +84,7 @@ async function quantityAt(
 }
 
 describe("detached and missing stock whereabouts", () => {
-  it("checks the published catalogue before returning exact whereabouts reads", async () => {
+  it("uses published definitions for exact whereabouts reads across facade instances", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const catalog = createTabletCatalog();
     const earlier = createTestInventory(storage, catalog);
@@ -102,8 +102,8 @@ describe("detached and missing stock whereabouts", () => {
     if (cohort === undefined) throw new Error("Expected the new catalogue's missing cohort.");
     const query = { whereaboutsIds: [cohort.whereaboutsId] };
     const readWorld = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("unexpected full world read"));
-    await expect(earlier.read.whereabouts(query)).rejects.toThrow("Unknown inventory item revision 'extra-v1'");
-    await expect(earlier.read.whereaboutsHistory(query)).rejects.toThrow("Unknown inventory item revision 'extra-v1'");
+    expect(await earlier.read.whereabouts(query)).toEqual([cohort]);
+    expect(await earlier.read.whereaboutsHistory(query)).toEqual([cohort]);
     expect(await updated.read.whereabouts(query)).toEqual([cohort]);
     expect(await updated.read.whereaboutsHistory(query)).toEqual([cohort]);
     expect(readWorld).not.toHaveBeenCalled();

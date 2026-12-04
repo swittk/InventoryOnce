@@ -12,7 +12,7 @@ import {
 import { inventorySha256 } from "./digest.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import type { InventoryCommittedEvent } from "./events.js";
-import type { InventoryPlacementState } from "./placement.js";
+import type { InventoryPlacementScope } from "./selectors.js";
 import type {
   InventoryDeficitPolicy,
   InventoryProjectionState,
@@ -134,9 +134,10 @@ export function inventoryWorldContentRoots(
     counts,
     world: inventorySha256(
       canonicalNormalizedJson([
-        "inventory-world-components-v2",
+        "inventory-world-components-v3",
         world.revision,
         catalog,
+        world.catalogCommitment,
         projection,
         reservations,
         counts,
@@ -532,7 +533,7 @@ export function createInventoryReservationBookDelta(
   next: InventoryReservationBook,
   operationId: string,
   reservationId: string | undefined,
-  placement?: InventoryPlacementState
+  placement?: InventoryPlacementScope
 ): InventoryReservationBookDelta | undefined {
   retainEveryReservationOperation(base, next);
   const addedOperationIds = addedRecordKeys(base.operations, next.operations);
@@ -575,7 +576,7 @@ export function createInventoryReservationBookDelta(
 export function applyInventoryReservationBookDelta(
   base: InventoryReservationBook,
   delta: InventoryReservationBookDelta | undefined,
-  placement?: InventoryPlacementState
+  placement?: InventoryPlacementScope
 ): InventoryReservationBook {
   if (delta === undefined) return base;
   const reservations = cloneInventorySparseRecord(base.reservations);
@@ -788,7 +789,7 @@ function assertAllowedReservationTransition(
   base: InventoryReservation | undefined,
   next: InventoryReservation,
   operation: InventoryReservationOperation,
-  placement?: InventoryPlacementState
+  placement?: InventoryPlacementScope
 ): void {
   if (
     operation.kind !== InventoryReservationOperationKind.Consume &&
@@ -1028,20 +1029,24 @@ function sameCountStartFacts(
       left.operationId,
       left.itemRevisionId,
       left.selector,
+      left.absolutePosition ?? null,
       left.startedAtEpochMs,
       left.snapshotRecordSequence,
       left.actorId ?? null,
       left.sourceReference ?? null,
+      left.preparedDiscrepancyFingerprint ?? null,
     ],
     [
       right.countId,
       right.operationId,
       right.itemRevisionId,
       right.selector,
+      right.absolutePosition ?? null,
       right.startedAtEpochMs,
       right.snapshotRecordSequence,
       right.actorId ?? null,
       right.sourceReference ?? null,
+      right.preparedDiscrepancyFingerprint ?? null,
     ]
   );
 }

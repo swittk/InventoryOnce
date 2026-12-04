@@ -1,3 +1,4 @@
+import { inventoryCatalogRootFromSnapshot } from "./keyed-catalog-store.js";
 import type { InventoryAmount } from "./amounts.js";
 import {
   assertInventoryCatalogRetainsSnapshot,
@@ -56,6 +57,7 @@ import {
 import {
   InventoryDeficitPolicy,
   applyInventoryCommittedEvent,
+  emptyInventoryProjectionState,
 } from "./projection.js";
 import {
   InventoryMigrationManifestState,
@@ -63,7 +65,7 @@ import {
   type InventoryDurableStorage,
   type InventoryMigrationManifest,
 } from "./storage.js";
-import { emptyInventoryWorldState, type InventoryWorldState } from "./world.js";
+import type { InventoryWorldState } from "./world.js";
 
 /** Whether one migration diagnostic is informational, suspicious, or blocking. */
 export enum InventoryMigrationDiagnosticSeverity {
@@ -527,11 +529,15 @@ export function dryRunInventoryMigration({
   }
   assertInventoryCatalogRetainsSnapshot(catalog, targetWorld.catalog);
   const catalogSnapshot = inventoryCatalogSnapshot(catalog);
+  /** Stock-only migration keeps the already published catalogue commitment chain. */
+  const catalogCommitment = catalogSnapshot.digest === targetWorld.catalog.digest
+    ? targetWorld.catalogCommitment : inventoryCatalogRootFromSnapshot(catalogSnapshot);
   /** Reviewed result starts at the same single publication cut used by durable apply. */
   let world: InventoryWorldState = {
     ...targetWorld,
     revision: targetWorld.revision + 1,
     catalog: catalogSnapshot,
+    catalogCommitment,
   };
   for (const draft of plan.events) {
     const committed = commitInventoryEvent(
@@ -548,6 +554,7 @@ export function dryRunInventoryMigration({
     world = {
       revision: targetWorld.revision + 1,
       catalog: catalogSnapshot,
+    catalogCommitment,
       projection,
       reservations: world.reservations,
       counts: world.counts,
@@ -628,6 +635,10 @@ export async function applyInventoryMigrationPlan({
       "Inventory migration dry-run belongs to a different compiled plan."
     );
   }
+  // Catalogue selection remains authored intent on retries, including after the repair plan is compacted.
+  if (inventoryCatalogSnapshot(catalog).digest !== dryRun.resultWorld.catalog.digest) {
+    throw new Error("Inventory migration catalogue differs from the reviewed dry-run.");
+  }
   const operationIds = plan.events.map(
     /** Keep the frozen batch in the same deterministic order as the compiled plan. */
     (event) => event.operationId
@@ -637,6 +648,10 @@ export async function applyInventoryMigrationPlan({
   );
   if (existingManifest !== undefined) {
     assertMigrationManifestMatchesPlan(existingManifest, plan, operationIds);
+    if (existingManifest.catalogRoot !== dryRun.resultWorld.catalog.digest ||
+        existingManifest.catalogCommitment !== dryRun.resultWorld.catalogCommitment) {
+      throw new Error("Inventory migrationId was retried with a changed reviewed catalogue.");
+    }
     if (
       existingManifest.baseRevision !== dryRun.baseRevision ||
       existingManifest.baseWorldRoot !== dryRun.baseWorldRoot
@@ -675,6 +690,11 @@ export async function applyInventoryMigrationPlan({
     plan,
     recordedAtEpochMs
   );
+  // The reviewed result owns catalogue selection as well as the target predecessor; record time may differ.
+  if (durablePlan.catalog.digest !== dryRun.resultWorld.catalog.digest ||
+      durablePlan.catalogCommitment !== dryRun.resultWorld.catalogCommitment) {
+    throw new Error("Inventory migration catalogue differs from the reviewed dry-run.");
+  }
   await storage.beginMigrationManifest({
     migrationId: plan.migrationId,
     planDigest: plan.planDigest,
@@ -746,30 +766,21 @@ function addJointMigrationReplayDiagnostic(
   sourceByOperationId: ReadonlyMap<string, InventoryMigrationSourceReference>,
   diagnostics: InventoryMigrationDiagnostic[]
 ): void {
-  let world: InventoryWorldState = {
-    ...emptyInventoryWorldState(),
-    catalog: inventoryCatalogSnapshot(catalog),
-  };
+  /** Joint diagnostics need only the stock, metadata and history retained by the projection. */
+  let projection = emptyInventoryProjectionState();
   for (const event of events) {
     try {
       const committed = commitInventoryEvent(
         event,
         cutoverAtEpochMs,
-        world.projection.lastRecordSequence + 1
+        projection.lastRecordSequence + 1
       );
-      const projection = applyInventoryCommittedEvent({
+      projection = applyInventoryCommittedEvent({
         catalog,
-        state: world.projection,
+        state: projection,
         event: committed,
         deficitPolicy: InventoryDeficitPolicy.Record,
       }).state;
-      world = {
-        revision: world.revision + 1,
-        catalog: world.catalog,
-        projection,
-        reservations: world.reservations,
-        counts: world.counts,
-      };
     } catch (error) {
       const source = sourceByOperationId.get(event.operationId);
       diagnostics.push({
@@ -950,6 +961,9 @@ function createDurableInventoryMigrationPlan(
   let world = baseWorld;
   assertInventoryCatalogRetainsSnapshot(catalog, world.catalog);
   const catalogSnapshot = inventoryCatalogSnapshot(catalog);
+  /** Stock-only migration keeps the already published catalogue commitment chain. */
+  const catalogCommitment = catalogSnapshot.digest === baseWorld.catalog.digest
+    ? baseWorld.catalogCommitment : inventoryCatalogRootFromSnapshot(catalogSnapshot);
   /** Complete committed event batch retained for restart repair. */
   const committedEvents: InventoryCommittedEvent[] = [];
   for (const event of plan.events) {
@@ -970,6 +984,7 @@ function createDurableInventoryMigrationPlan(
         // The event stream advances inside one unpublished batch; the world revision advances once.
         revision: baseWorld.revision + 1,
         catalog: catalogSnapshot,
+        catalogCommitment,
         projection,
         reservations: world.reservations,
         counts: world.counts,
@@ -986,6 +1001,7 @@ function createDurableInventoryMigrationPlan(
     ...world,
     revision: baseWorld.revision + 1,
     catalog: catalogSnapshot,
+    catalogCommitment,
   };
   const nextRoots = inventoryWorldContentRoots(nextWorld);
   const durablePlanWithoutDigest: Omit<
@@ -995,6 +1011,7 @@ function createDurableInventoryMigrationPlan(
     format: "inventoryonce-migration-plan-v1",
     baseWorldRoot,
     catalog: catalogSnapshot,
+    catalogCommitment,
     catalogRoot: catalogSnapshot.digest,
     deficitPolicy: InventoryDeficitPolicy.Record,
     events: committedEvents,

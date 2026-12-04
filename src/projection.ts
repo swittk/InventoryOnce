@@ -1,5 +1,15 @@
+import {
+  assertInventoryExplicitPlacementChanges,
+  assertInventoryPlacementDefinitionsAcceptContents,
+  inventoryHistoricalReplacementRetirementSerials,
+  planInventoryPlacementNodeDefinitions,
+  reconcileInventoryPlacementEmbodiments,
+  restoreAuthorizedInventoryPlacementEmbodiments,
+  type InventoryEmbodimentPlacementBatch,
+} from "./scoped-embodiment.js";
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { inventoryEventWhereaboutsMembership } from "./whereabouts-membership.js";
-import { candidateSubtreePositionIds } from "./stock-scope.js";
+import { candidateSubtreePositionIds, type InventorySubtreeStockPostings } from "./stock-scope.js";
 import {
   assertInventoryStockAgeOverride,
   captureConservedPositiveLayerStarts,
@@ -19,7 +29,7 @@ import {
   updateInventorySortedIdentitySet,
 } from "./sparse-record.js";
 import { inventoryMetadataFingerprint } from "./canonical.js";
-import type { InventoryCatalog } from "./catalog.js";
+
 import {
   InventoryEventKind,
   commitInventoryEvent,
@@ -175,7 +185,7 @@ export interface InventoryProjectionState {
 /** Inputs for applying/replaying one committed event. */
 export interface ApplyInventoryCommittedEventInput {
   /** Frozen catalogue needed to validate every event reference. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Current projection before this event. */
   readonly state: InventoryProjectionState;
   /** Event with durable record time/order already assigned. */
@@ -197,7 +207,7 @@ export interface ApplyInventoryCommittedEventResult {
 /** Inputs for replaying a whole event stream. */
 export interface ProjectInventoryEventsInput {
   /** Frozen catalogue used by every event. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Events in any order; projection sorts by durable sequence. */
   readonly events: readonly InventoryCommittedEvent[];
   /** Explicit negative-stock rule. */
@@ -244,7 +254,7 @@ export function applyInventoryCommittedEvent(
 /** Inputs for appending a committed event batch to one already published projection. */
 export interface ApplyInventoryCommittedEventsInput {
   /** Frozen catalogue validating every appended event. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Existing immutable projection; never modified by this operation. */
   readonly state: InventoryProjectionState;
   /** Ordered or unordered committed events, including exact idempotent replays. */
@@ -503,10 +513,24 @@ function applyInventoryCommittedEventInternal(
         inventorySerialIdentity(effect.position.itemId, effect.position.serialId)
       ) !== undefined
   );
+  /** Net-zero historical replacements still name exact serialized retirement owners. */
+  const replacementRetirementSerials = inventoryHistoricalReplacementRetirementSerials(
+    normalizedEvent,
+    countScope === undefined ? undefined :
+      /** Embedded assertions use the same selected stock and carrier dependencies as this private count cut. */
+      (position) => countScope.includesPosition(position, normalizedEvent.recordSequence),
+  );
+  /** Select only actual retained bindings before deciding whether metadata needs a private copy. */
+  const replacementRetirementNodeIds = new Set<string>();
+  for (const identity of replacementRetirementSerials.keys()) {
+    const nodeId = inventorySparseRecordValue(state.placementNodeIdByEmbodiedSerialIdentity, identity);
+    if (nodeId !== undefined) replacementRetirementNodeIds.add(nodeId);
+  }
   /** Whether node metadata, embodiment lifetime, or root ownership needs a private copy. */
   const placementNodeProjectionChanges =
     correctionProjectionChanges ||
     embodiedSerialStockChanges ||
+    replacementRetirementNodeIds.size > 0 ||
     placementNodeDefinitions.length > 0;
   /** Whether lot metadata/root ownership needs a private copy for this event. */
   const lotProjectionChanges = countScope?.topologyOnly !== true && (
@@ -607,7 +631,7 @@ function applyInventoryCommittedEventInternal(
             string
           >);
   /** Embodied nodes whose serial or definition may need topology/lifetime reconciliation. */
-  const touchedEmbodiedNodeIds = new Set<string>();
+  const touchedEmbodiedNodeIds = new Set(replacementRetirementNodeIds);
   /** Retained root ownership survives when one correction temporarily omits node metadata. */
   const placementNodeRootEventIdByNodeId: Record<string, string> =
     mutateProjection
@@ -615,176 +639,45 @@ function applyInventoryCommittedEventInternal(
       : placementNodeProjectionChanges
         ? cloneInventorySparseRecord(state.placementNodeRootEventIdByNodeId)
         : (state.placementNodeRootEventIdByNodeId as Record<string, string>);
-  const correctedPlacementNodeRootEventId =
-    normalizedEvent.correction?.correctsEventId;
   // Only the retained root and its latest superseded correction can own
   // currently effective metadata for this root. Do not scan the warehouse.
   const correctedMetadataSources = inventoryCorrectionMetadataSources(
     state,
     normalizedEvent
   );
-  const replacementPlacementNodeIds = new Set<string>();
-  for (const definition of placementNodeDefinitions) {
-    replacementPlacementNodeIds.add(definition.nodeId);
-  }
-  /** Only nodes redefined or removed by this event can change serial binding identities. */
-  const changedPlacementNodeIds = new Set(replacementPlacementNodeIds);
-  if (correctedPlacementNodeRootEventId !== undefined) {
-    const previouslyOwnedNodeIds = new Set<string>();
-    for (const sourceEvent of correctedMetadataSources) {
-      for (const definition of sourceEvent.placementNodeDefinitions ?? []) {
-        previouslyOwnedNodeIds.add(definition.nodeId);
-      }
-    }
-    for (const nodeId of previouslyOwnedNodeIds) {
-      const projected = inventorySparseRecordValue(placementNodes, nodeId);
-      if (
-        projected?.rootEventId === correctedPlacementNodeRootEventId &&
-        !replacementPlacementNodeIds.has(nodeId)
-      ) {
-        if (projected.retiredByEventId !== undefined) {
-          throw new Error(
-            `Retired embodied placement node '${nodeId}' cannot be erased by correction.`
-          );
-        }
-        if (projected.definition.embodiedBy !== undefined) {
-          touchedEmbodiedNodeIds.add(nodeId);
-        }
-        rememberPreviousPlacementNode(nodeId);
-        changedPlacementNodeIds.add(nodeId);
-        deleteInventorySparseRecordValue(placementNodes, nodeId);
-      }
+  /** Resolve only changed node metadata through the same owner used by indexed publication. */
+  const nodeDefinitionPlan = planInventoryPlacementNodeDefinitions({
+    event: normalizedEvent,
+    definitions: placementNodeDefinitions,
+    correctedMetadataSources,
+    /** Resolve only definitions declared or removed by this event. */
+    node: (nodeId: string) => inventorySparseRecordValue(placementNodes, nodeId),
+    /** Preserve original metadata ownership across omitted assertions. */
+    rootEventId: (nodeId: string) => inventorySparseRecordValue(placementNodeRootEventIdByNodeId, nodeId),
+    /** Include reserved bindings of retired embodied resources. */
+    boundNodeId: (serialIdentity: string) => inventorySparseRecordValue(placementNodeIdByEmbodiedSerialIdentity, serialIdentity),
+    /** Reuse exact retirement ownership when this root changes an embodied assertion. */
+    retainedEvent: (eventId: string) => inventorySparseRecordValue(state.events, eventId),
+  });
+  for (const change of nodeDefinitionPlan.nodeChanges) {
+    rememberPreviousPlacementNode(change.nodeId);
+    if (change.projectedNode === undefined) {
+      deleteInventorySparseRecordValue(placementNodes, change.nodeId);
+    } else {
+      setInventorySparseRecordValue(placementNodes, change.nodeId, change.projectedNode);
     }
   }
-  for (const definition of placementNodeDefinitions) {
-    const nodeId = definition.nodeId;
-    rememberPreviousPlacementNode(nodeId);
-    const rootEventId =
-      correctedPlacementNodeRootEventId ?? normalizedEvent.eventId;
-    const existingRootEventId = inventorySparseRecordValue(
-      placementNodeRootEventIdByNodeId,
-      nodeId
-    );
-    const current = inventorySparseRecordValue(placementNodes, nodeId);
-    if (
-      current?.retiredByEventId !== undefined &&
-      (current.definition.embodiedBy?.itemId !== definition.embodiedBy?.itemId ||
-        current.definition.embodiedBy?.serialId !== definition.embodiedBy?.serialId)
-    ) {
-      throw new Error(
-        `Retired embodied placement node '${nodeId}' cannot change its physical embodiment.`
-      );
-    }
-    if (
-      current?.definition.embodiedBy !== undefined ||
-      definition.embodiedBy !== undefined
-    ) {
-      touchedEmbodiedNodeIds.add(nodeId);
-    }
-    if (existingRootEventId === undefined) {
-      setInventorySparseRecordValue(
-        placementNodeRootEventIdByNodeId,
-        nodeId,
-        rootEventId
-      );
-      setInventorySparseRecordValue(placementNodes, nodeId, {
-        definition,
-        rootEventId,
-        assertedByEventId: normalizedEvent.eventId,
-      });
-      continue;
-    }
-    const sameDefinition =
-      current !== undefined &&
-      inventoryPlacementNodeDefinitionFingerprint(current.definition) ===
-        inventoryPlacementNodeDefinitionFingerprint(definition);
-    if (correctedPlacementNodeRootEventId === undefined) {
-      if (current === undefined) {
-        throw new Error(
-          `Inventory placement node '${nodeId}' was removed by correction; correct its retained root to restore it.`
-        );
-      }
-      if (!sameDefinition) {
-        throw new Error(
-          `Inventory placement node '${nodeId}' already has different metadata; correct retained root '${existingRootEventId}'.`
-        );
-      }
-      continue;
-    }
-    if (existingRootEventId !== correctedPlacementNodeRootEventId) {
-      if (!sameDefinition) {
-        throw new Error(
-          `Inventory placement node '${nodeId}' belongs to retained root '${existingRootEventId}', not '${correctedPlacementNodeRootEventId}'.`
-        );
-      }
-      continue;
-    }
-    setInventorySparseRecordValue(placementNodes, nodeId, {
-      definition,
-      rootEventId: existingRootEventId,
-      assertedByEventId: normalizedEvent.eventId,
-      ...(current?.retiredByEventId === undefined
-        ? {}
-        : { retiredByEventId: current.retiredByEventId }),
-    });
+  for (const change of nodeDefinitionPlan.rootChanges) {
+    setInventorySparseRecordValue(placementNodeRootEventIdByNodeId, change.nodeId, change.rootEventId);
   }
-  if (changedPlacementNodeIds.size !== 0) {
-    /** Next serial bindings wait until every affected previous binding is removed. */
-    const nextSerialByChangedNodeId = new Map<string, string>();
-    for (const nodeId of changedPlacementNodeIds) {
-      const previous =
-        previousPlacementNodeById?.has(nodeId) === true
-          ? previousPlacementNodeById.get(nodeId)
-          : inventorySparseRecordValue(state.placementNodes, nodeId);
-      const before = previous?.definition.embodiedBy;
-      const after = inventorySparseRecordValue(placementNodes, nodeId)
-        ?.definition.embodiedBy;
-      const previousSerialIdentity =
-        before === undefined
-          ? undefined
-          : inventorySerialIdentity(before.itemId, before.serialId);
-      const nextSerialIdentity =
-        after === undefined
-          ? undefined
-          : inventorySerialIdentity(after.itemId, after.serialId);
-      // A stable serial keeps its exact binding, including retired embodiments.
-      if (previousSerialIdentity === nextSerialIdentity) continue;
-      if (
-        previousSerialIdentity !== undefined &&
-        inventorySparseRecordValue(
-          placementNodeIdByEmbodiedSerialIdentity,
-          previousSerialIdentity
-        ) === nodeId
-      ) {
-        deleteInventorySparseRecordValue(
-          placementNodeIdByEmbodiedSerialIdentity,
-          previousSerialIdentity
-        );
-      }
-      if (nextSerialIdentity !== undefined) {
-        nextSerialByChangedNodeId.set(nodeId, nextSerialIdentity);
-      }
-    }
-    // Release all old bindings before adding new ones so corrected nodes can
-    // exchange serial identities without transient duplicate conflicts.
-    for (const [nodeId, serialIdentity] of nextSerialByChangedNodeId) {
-      const existingNodeId = inventorySparseRecordValue(
-        placementNodeIdByEmbodiedSerialIdentity,
-        serialIdentity
-      );
-      if (existingNodeId !== undefined && existingNodeId !== nodeId) {
-        throw new Error(
-          "Embodied serial " + serialIdentity +
-            " is already bound to placement node '" + existingNodeId + "'."
-        );
-      }
-      setInventorySparseRecordValue(
-        placementNodeIdByEmbodiedSerialIdentity,
-        serialIdentity,
-        nodeId
-      );
+  for (const change of nodeDefinitionPlan.bindingChanges) {
+    if (change.nodeId === undefined) {
+      deleteInventorySparseRecordValue(placementNodeIdByEmbodiedSerialIdentity, change.serialIdentity);
+    } else {
+      setInventorySparseRecordValue(placementNodeIdByEmbodiedSerialIdentity, change.serialIdentity, change.nodeId);
     }
   }
+  for (const nodeId of nodeDefinitionPlan.touchedEmbodiedNodeIds) touchedEmbodiedNodeIds.add(nodeId);
 
   /** Copy used while deriving the next all-or-nothing lot-metadata projection. */
   const lots: Record<string, InventoryProjectedLotDefinition> = mutateProjection
@@ -843,64 +736,17 @@ function applyInventoryCommittedEventInternal(
     }
     for (const definition of normalizedEvent.lotDefinitions ?? []) {
       const identity = inventoryLotIdentity(definition.itemId, definition.lotId);
-      const rootEventId = correctedRootEventId ?? normalizedEvent.eventId;
-      const existingRootEventId = lotRootEventIdByIdentity[identity];
-      const current = lots[identity];
-      if (existingRootEventId === undefined) {
-        setInventorySparseRecordValue(
-          lotRootEventIdByIdentity,
-          identity,
-          rootEventId
-        );
-        setInventorySparseRecordValue(lots, identity, {
-          definition,
-          rootEventId,
-          assertedByEventId: normalizedEvent.eventId,
-        });
-        recordIndexedIdentityMutation(
-          lotIndexMutations,
-          definition.itemId,
-          identity,
-          true
-        );
-        continue;
-      }
-      const sameDefinition =
-        current !== undefined &&
-        inventoryLotDefinitionFingerprint(current.definition) ===
-          inventoryLotDefinitionFingerprint(definition);
-      if (correctedRootEventId === undefined) {
-        if (current === undefined) {
-          throw new Error(
-            `Inventory lot ${identity} was removed by correction; correct its retained root to restore it.`
-          );
-        }
-        if (!sameDefinition) {
-          throw new Error(
-            `Inventory lot ${identity} already has different metadata; correct retained root '${existingRootEventId}'.`
-          );
-        }
-        continue;
-      }
-      if (existingRootEventId !== correctedRootEventId) {
-        if (!sameDefinition) {
-          throw new Error(
-            `Inventory lot ${identity} belongs to retained root '${existingRootEventId}', not '${correctedRootEventId}'.`
-          );
-        }
-        continue;
-      }
-      setInventorySparseRecordValue(lots, identity, {
-        definition,
-        rootEventId: existingRootEventId,
-        assertedByEventId: normalizedEvent.eventId,
+      const current = inventorySparseRecordValue(lots, identity);
+      const projected = applyInventoryLotDefinitionAssertion({
+        definition, eventId: normalizedEvent.eventId,
+        ...(current === undefined ? {} : { current }),
+        ...(lotRootEventIdByIdentity[identity] === undefined ? {} : { retainedRootEventId: lotRootEventIdByIdentity[identity] }),
+        ...(correctedRootEventId === undefined ? {} : { correctedRootEventId }),
       });
-      recordIndexedIdentityMutation(
-        lotIndexMutations,
-        definition.itemId,
-        identity,
-        true
-      );
+      if (projected === current) continue;
+      setInventorySparseRecordValue(lotRootEventIdByIdentity, identity, projected.rootEventId);
+      setInventorySparseRecordValue(lots, identity, projected);
+      recordIndexedIdentityMutation(lotIndexMutations, definition.itemId, identity, true);
     }
     applyIndexedIdentityMutations(lotIdentitiesByItemId, lotIndexMutations);
   }
@@ -1182,38 +1028,37 @@ function applyInventoryCommittedEventInternal(
     touchedPositionIdsBySerialIdentity,
     positivePositionIdBySerialIdentity,
   });
-  restoreAuthorizedInventoryPlacementEmbodiments({
-    placementNodes,
-    positivePositionIdBySerialIdentity,
+  const restoredNodes = restoreAuthorizedInventoryPlacementEmbodiments({
+    /** Read event-final assertions after the shared metadata owner. */
+    node: (nodeId: string) => inventorySparseRecordValue(placementNodes, nodeId),
+    /** Stock and serial uniqueness have already reached their event-final state. */
+    positivePositionId: (serialIdentity: string) => inventorySparseRecordValue(positivePositionIdBySerialIdentity, serialIdentity),
     touchedEmbodiedNodeIds,
+    replacementRetirementSerials,
     event: normalizedEvent,
-    retainedEvents: state.events,
+    /** Exact retirement envelopes establish correction-chain and historical omission authority. */
+    retainedEvent: (eventId: string) => inventorySparseRecordValue(state.events, eventId),
   });
+  for (const change of restoredNodes) {
+    rememberPreviousPlacementNode(change.nodeId);
+    setInventorySparseRecordValue(placementNodes, change.nodeId, change.projectedNode);
+  }
   // Restored parents are active here; carriers depleted by this event have not
   // retired yet, so their selected child debits still use the original admission.
   for (const effect of stockEvent.stockEffects) {
     if (effect.position.placementNodeId !== undefined) {
-      assertInventoryStockPlacementAcceptsStock(placementNodes, effect.position.placementNodeId);
+      assertInventoryStockPlacementAcceptsStock(placementNodes, effect.position.placementNodeId, effect.measurementsDelta);
     }
   }
   const eventPlacementChanges = normalizedEvent.placementChanges ?? [];
   const placementChanges = countScope === undefined
     ? eventPlacementChanges
     : filterScopedPlacementChanges(normalizedEvent.eventId, eventPlacementChanges, countScope);
-  for (const change of placementChanges) {
-    const projected = inventorySparseRecordValue(placementNodes, change.nodeId);
-    if (
-      projected?.retiredByEventId === undefined &&
-      projected?.definition.embodiedBy !== undefined
-    ) {
-      throw new Error(
-        `Embodied placement node '${change.nodeId}' must move through its unique stock instance.`
-      );
-    }
-    if (projected?.retiredByEventId !== undefined) {
-      throw new Error(`Retired placement node '${change.nodeId}' cannot move.`);
-    }
-  }
+  assertInventoryExplicitPlacementChanges({
+    changes: placementChanges,
+    /** Read the event-final metadata already resolved by the shared node owner. */
+    node: (nodeId) => inventorySparseRecordValue(placementNodes, nodeId),
+  });
   /** Resolve destination policy from the event-final projected node metadata. */
   const acceptsPlacement = (nodeId: string): boolean => {
     const projected = inventorySparseRecordValue(placementNodes, nodeId);
@@ -1228,22 +1073,51 @@ function applyInventoryCommittedEventInternal(
     mutatePrivateBatch: ownsPlacement,
     acceptsPlacement,
   });
-  placement = reconcileInventoryPlacementEmbodiments({
-    previousPlacementNodes: state.placementNodes,
-    ...(previousPlacementNodeById === undefined
-      ? {}
-      : { previousPlacementNodeById }),
-    placementNodes,
-    placementNodeIdByEmbodiedSerialIdentity,
-    positions,
-    positionIdsByPlacementNodeId,
-    positivePositionIdBySerialIdentity,
+  /** Share derived-parent and retirement semantics with selected native publication. */
+  const embodimentResult = reconcileInventoryPlacementEmbodiments({
+    /** Batch replay may already have mutated the node map; prefer its captured pre-event row. */
+    previousNode: (nodeId: string) => previousPlacementNodeById?.has(nodeId) === true
+      ? previousPlacementNodeById.get(nodeId)
+      : inventorySparseRecordValue(state.placementNodes, nodeId),
+    /** Authorized restorations are active before this event's derived edges. */
+    node: (nodeId: string) => inventorySparseRecordValue(placementNodes, nodeId),
+    /** Bindings include retired reservations and this event's metadata corrections. */
+    boundNodeId: (serialIdentity: string) => inventorySparseRecordValue(placementNodeIdByEmbodiedSerialIdentity, serialIdentity),
+    /** Read the final unique positive owner after all effects in this event. */
+    positivePositionId: (serialIdentity: string) => inventorySparseRecordValue(positivePositionIdBySerialIdentity, serialIdentity),
+    /** The shared stock reducer has already validated these selected rows. */
+    position: (positionId: string) => inventorySparseRecordValue(positions, positionId),
     touchedEmbodiedNodeIds,
-    placement,
-    mutatePrivateBatch: ownsPlacement || placement !== state.placement,
+    placement: {
+      /** Read the forest after any preceding explicit or derived batch. */
+      parentNodeId: (nodeId: string) => inventoryPlacementParentNodeId(placement, nodeId),
+      /** Reuse the existing selected deterministic retirement order. */
+      childrenFirst: (nodeIds: readonly string[]) => inventoryPlacementNodesChildrenFirst({ state: placement, nodeIds }),
+      /** Signed stock and child nodes both prevent retirement. */
+      hasDirectContents: (nodeId: string) => inventoryPlacementHasContents(placement, positionIdsByPlacementNodeId, nodeId),
+      /** Preserve one final-forest batch and the canonical copy-on-write ownership rules. */
+      applyChanges: (input: InventoryEmbodimentPlacementBatch) => {
+        placement = applyInventoryPlacementChanges({
+          state: placement,
+          eventId: input.eventId,
+          changes: input.changes,
+          acceptsPlacement: input.acceptsPlacement,
+          mutatePrivateBatch: ownsPlacement || placement !== state.placement,
+        });
+      },
+    },
     eventId: normalizedEvent.eventId,
-    ...(countScope === undefined ? {} : { countScope }),
+    ...(normalizedEvent.correction === undefined ? {} : {
+      /** Preserve the exact metadata owner authenticated by corrected-history planning. */
+      correctedRootEventId: normalizedEvent.correction.correctsEventId,
+    }),
+    ...(countScope === undefined ? {} : {
+      /** Keep the existing occurrence-cut edge filter in its semantic replay owner. */
+      selectPlacementChanges: (changes: readonly InventoryPlacementChange[]) =>
+        filterScopedPlacementChanges(normalizedEvent.eventId, changes, countScope),
+    }),
   });
+  for (const change of embodimentResult.nodeChanges) setInventorySparseRecordValue(placementNodes, change.nodeId, change.projectedNode);
   const returning = countScope?.returningPlacementChanges?.get(normalizedEvent.eventId);
   if (returning !== undefined && returning.size > 0) {
     // Restore the active links as one batch so discarded outside transitions cannot create a transient cycle.
@@ -1253,24 +1127,11 @@ function applyInventoryCommittedEventInternal(
       mutatePrivateBatch: ownsPlacement || placement !== state.placement, acceptsPlacement,
     });
   }
-  for (const definition of placementNodeDefinitions) {
-    if (definition.acceptsPlacement !== false) continue;
-    const directPositions =
-      inventorySparseRecordValue(
-        positionIdsByPlacementNodeId,
-        definition.nodeId
-      ) ?? [];
-    const childNodes =
-      inventorySparseRecordValue(
-        placement.childNodeIdsByParentNodeId,
-        definition.nodeId
-      ) ?? [];
-    if (directPositions.length > 0 || childNodes.length > 0) {
-      throw new Error(
-        `Placement node '${definition.nodeId}' cannot reject placement while it still has direct contents.`
-      );
-    }
-  }
+  assertInventoryPlacementDefinitionsAcceptContents({
+    definitions: placementNodeDefinitions,
+    /** Final stock and topology include scoped returning edges before this metadata admission. */
+    hasDirectContents: (nodeId: string) => inventoryPlacementHasContents(placement, positionIdsByPlacementNodeId, nodeId),
+  });
   const traceability = projectTraceability
     ? applyInventoryTraceabilityChanges({
         state: state.traceability,
@@ -1358,317 +1219,6 @@ function applyInventoryCommittedEventInternal(
   };
 }
 
-/** Inputs for synchronizing active placement topology with unique embodied stock truth. */
-interface ReconcileInventoryPlacementEmbodimentsInput {
-  /** Node projection before this event, used to distinguish creation from retirement. */
-  readonly previousPlacementNodes: Readonly<
-    Record<string, InventoryProjectedPlacementNodeDefinition>
-  >;
-  /** Pre-event changed rows captured before in-place mutation of the batch workspace. */
-  readonly previousPlacementNodeById?: ReadonlyMap<
-    string,
-    InventoryProjectedPlacementNodeDefinition | undefined
-  >;
-  /** Private event-final node projection with authorized restorations already active. */
-  readonly placementNodes: Record<
-    string,
-    InventoryProjectedPlacementNodeDefinition
-  >;
-  /** Historical/current item-scoped serial -> node binding. */
-  readonly placementNodeIdByEmbodiedSerialIdentity: Readonly<
-    Record<string, string>
-  >;
-  /** Complete next stock projection. */
-  readonly positions: Readonly<Record<string, InventoryStockPosition>>;
-  /** Complete next direct-stock index. */
-  readonly positionIdsByPlacementNodeId: Readonly<
-    Record<string, readonly string[]>
-  >;
-  /** Complete next positive serial index. */
-  readonly positivePositionIdBySerialIdentity: Readonly<Record<string, string>>;
-  /** Nodes whose embodiment definition or serial stock changed in this event. */
-  readonly touchedEmbodiedNodeIds: ReadonlySet<string>;
-  /** Placement topology after explicit standalone-node changes. */
-  readonly placement: InventoryPlacementState;
-  /** True only when this reducer owns the detached batch/cold-replay placement maps. */
-  readonly mutatePrivateBatch: boolean;
-  /** Event responsible for any derived parent synchronization or retirement. */
-  readonly eventId: string;
-  /** Count topology scope when replaying embodied carrier edges inside a scoped count cut. */
-  readonly countScope?: InventoryCountProjectionScope;
-}
-
-/** Allow revival only when the exact retained repair's serialized retirement is omitted. */
-function historicalRepairOmitsEmbodiedRetirement({
-  omittedAssertionIds,
-  retainedEvents,
-  retirementEventId,
-  itemId,
-  serialId,
-}: {
-  /** Explicit source assertion identities removed from effective history, if any. */
-  readonly omittedAssertionIds: readonly string[] | undefined;
-  /** Previously committed envelopes, including the retirement owner. */
-  readonly retainedEvents: Readonly<Record<string, InventoryCommittedEvent>>;
-  /** Envelope that retired the embodied node. */
-  readonly retirementEventId: string;
-  /** Item identity of the embodied physical instance. */
-  readonly itemId: string;
-  /** Serial identity of the embodied physical instance. */
-  readonly serialId: string;
-}): boolean {
-  if (omittedAssertionIds === undefined || omittedAssertionIds.length === 0) {
-    return false;
-  }
-  const retiredBy = inventorySparseRecordValue(retainedEvents, retirementEventId);
-  if (retiredBy?.historicalRepair === undefined) return false;
-  const omitted = new Set(omittedAssertionIds);
-  for (const assertion of retiredBy.historicalRepair.assertions) {
-    if (!omitted.has(assertion.assertionId)) continue;
-    for (const effect of assertion.event.stockEffects) {
-      if (
-        effect.position.itemId === itemId &&
-        effect.position.serialId === serialId &&
-        effect.measurementsDelta.primary.quantity.amountMinor < 0
-      ) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-/** Inputs for activating event-final embodiments through their exact retirement authority. */
-interface RestoreAuthorizedInventoryPlacementEmbodimentsInput {
-  /** Private next node projection, including this event's metadata assertions. */
-  readonly placementNodes: Record<string, InventoryProjectedPlacementNodeDefinition>;
-  /** Validated positive serial positions after every stock effect in this event. */
-  readonly positivePositionIdBySerialIdentity: Readonly<Record<string, string>>;
-  /** Only definitions and embodied serials changed by this event. */
-  readonly touchedEmbodiedNodeIds: ReadonlySet<string>;
-  /** Current committed event carrying exact correction or historical omission authority. */
-  readonly event: InventoryCommittedEvent;
-  /** Retained events used to authenticate an omitted historical retirement. */
-  readonly retainedEvents: Readonly<Record<string, InventoryCommittedEvent>>;
-}
-
-/** Activate authorized live embodiments before stock or child placement checks use their parents. */
-function restoreAuthorizedInventoryPlacementEmbodiments({
-  placementNodes,
-  positivePositionIdBySerialIdentity,
-  touchedEmbodiedNodeIds,
-  event,
-  retainedEvents,
-}: RestoreAuthorizedInventoryPlacementEmbodimentsInput): void {
-  for (const nodeId of touchedEmbodiedNodeIds) {
-    let projected = inventorySparseRecordValue(placementNodes, nodeId);
-    const embodiment = projected?.definition.embodiedBy;
-    if (projected === undefined || projected.retiredByEventId === undefined ||
-        embodiment === undefined) continue;
-    const serialIdentity = inventorySerialIdentity(
-      embodiment.itemId,
-      embodiment.serialId
-    );
-    const positivePositionId = inventorySparseRecordValue(
-      positivePositionIdBySerialIdentity,
-      serialIdentity
-    );
-    if (positivePositionId === undefined) continue;
-    if (
-      event.correction?.correctsEventId !== projected.retiredByEventId &&
-      event.correction?.supersedesCorrectionEventId !== projected.retiredByEventId &&
-      !historicalRepairOmitsEmbodiedRetirement({
-        omittedAssertionIds: event.historicalRepair?.omittedAssertionIds,
-        retainedEvents,
-        retirementEventId: projected.retiredByEventId,
-        itemId: embodiment.itemId,
-        serialId: embodiment.serialId,
-      })
-    ) {
-      throw new Error(
-        `Retired embodied serial ${serialIdentity} cannot become current stock again without correcting its retirement event.`
-      );
-    }
-    const {
-      retiredByEventId: _retiredByEventId,
-      ...restoredProjection
-    } = projected;
-    projected = {
-      ...restoredProjection,
-      assertedByEventId: event.eventId,
-    };
-    setInventorySparseRecordValue(placementNodes, nodeId, projected);
-  }
-}
-
-/** Apply live embodied parent edges together, then retire depleted carriers in child-first order. */
-function reconcileInventoryPlacementEmbodiments({
-  previousPlacementNodes,
-  previousPlacementNodeById,
-  placementNodes,
-  placementNodeIdByEmbodiedSerialIdentity,
-  positions,
-  positionIdsByPlacementNodeId,
-  positivePositionIdBySerialIdentity,
-  touchedEmbodiedNodeIds,
-  placement,
-  mutatePrivateBatch,
-  eventId,
-  countScope,
-}: ReconcileInventoryPlacementEmbodimentsInput): InventoryPlacementState {
-  let nextPlacement = placement;
-  // The live-parent batch or first retirement creates the private forest;
-  // subsequent retirements within this event reuse that owned state.
-  let ownsPlacement = mutatePrivateBatch;
-  /** Selected depleted children must leave before their parents are checked for remaining contents. */
-  const nodeIds = inventoryPlacementNodesChildrenFirst({
-    state: placement,
-    nodeIds: [...touchedEmbodiedNodeIds],
-  });
-  /** All live derived edges share one final-forest validation. */
-  const liveParentChanges: InventoryPlacementChange[] = [];
-  /** Depleted carriers retain the selected child-before-parent order. */
-  const retiringNodes = new Map<string, InventoryProjectedPlacementNodeDefinition>();
-  for (const nodeId of nodeIds) {
-    const projected = inventorySparseRecordValue(placementNodes, nodeId);
-    const embodiment = projected?.definition.embodiedBy;
-    if (projected === undefined || embodiment === undefined) continue;
-    const serialIdentity = inventorySerialIdentity(
-      embodiment.itemId,
-      embodiment.serialId
-    );
-    const boundNodeId = inventorySparseRecordValue(
-      placementNodeIdByEmbodiedSerialIdentity,
-      serialIdentity
-    );
-    if (boundNodeId !== nodeId) {
-      throw new Error(
-        `Embodied serial ${serialIdentity} is not bound to placement node '${nodeId}'.`
-      );
-    }
-    const positivePositionId = inventorySparseRecordValue(
-      positivePositionIdBySerialIdentity,
-      serialIdentity
-    );
-    // Authorized restorations were activated before stock and placement admission.
-    if (projected.retiredByEventId !== undefined) continue;
-    if (positivePositionId === undefined) {
-      retiringNodes.set(nodeId, projected);
-      continue;
-    }
-    const position = inventorySparseRecordValue(positions, positivePositionId);
-    if (position === undefined) {
-      throw new Error(
-        `Embodied serial index ${serialIdentity} references missing stock.`
-      );
-    }
-    const currentParentNodeId = inventoryPlacementParentNodeId(
-      nextPlacement,
-      nodeId
-    );
-    const rawChange: InventoryPlacementChange = {
-      nodeId,
-      ...(currentParentNodeId === undefined
-        ? {}
-        : { fromParentNodeId: currentParentNodeId }),
-      ...(position.key.placementNodeId === undefined
-        ? {}
-        : { toParentNodeId: position.key.placementNodeId }),
-    };
-    const scopedChanges = countScope === undefined
-      ? [rawChange]
-      : filterScopedPlacementChanges(eventId, [rawChange], countScope);
-    const scopedChange = scopedChanges[0];
-    if (scopedChange === undefined || scopedChange.fromParentNodeId === scopedChange.toParentNodeId) {
-      continue;
-    }
-    const desiredParentNodeId = scopedChange.toParentNodeId;
-    if (desiredParentNodeId !== undefined) {
-      const desiredParent = inventorySparseRecordValue(
-        placementNodes,
-        desiredParentNodeId
-      );
-      if (desiredParent?.retiredByEventId !== undefined) {
-        throw new Error(
-          `Embodied placement node '${nodeId}' cannot move into retired node '${desiredParentNodeId}'.`
-        );
-      }
-    }
-    liveParentChanges.push(scopedChange);
-  }
-  if (liveParentChanges.length > 0) {
-    nextPlacement = applyInventoryPlacementChanges({
-      state: nextPlacement,
-      eventId,
-      changes: liveParentChanges,
-      mutatePrivateBatch: ownsPlacement,
-      acceptsPlacement:
-        /** Resolve one derived embodied parent against current active node policy. */
-        (parentNodeId) => {
-        const parent = inventorySparseRecordValue(
-          placementNodes,
-          parentNodeId
-        );
-        return (
-          parent?.retiredByEventId === undefined &&
-          parent?.definition.acceptsPlacement !== false
-        );
-      },
-    });
-    ownsPlacement = true;
-  }
-  for (const [nodeId, projected] of retiringNodes) {
-    const previous =
-      previousPlacementNodeById?.has(nodeId) === true
-        ? previousPlacementNodeById.get(nodeId)
-        : inventorySparseRecordValue(previousPlacementNodes, nodeId);
-    if (
-      previous === undefined ||
-      previous.definition.embodiedBy === undefined ||
-      previous.retiredByEventId !== undefined
-    ) {
-      throw new Error(
-        `Placement node '${nodeId}' cannot be embodied without one live serialized resource.`
-      );
-    }
-    if (inventoryPlacementHasContents(nextPlacement, positionIdsByPlacementNodeId, nodeId)) {
-      throw new Error(
-        `Embodied placement node '${nodeId}' must be empty before its unique resource can leave or become generic.`
-      );
-    }
-    const currentParentNodeId = inventoryPlacementParentNodeId(
-      nextPlacement,
-      nodeId
-    );
-    if (currentParentNodeId !== undefined) {
-      const retireChange: InventoryPlacementChange = {
-        nodeId,
-        fromParentNodeId: currentParentNodeId,
-      };
-      const scopedRetire = countScope === undefined
-        ? [retireChange]
-        : filterScopedPlacementChanges(eventId, [retireChange], countScope);
-      if (scopedRetire.length > 0) {
-        nextPlacement = applyInventoryPlacementChanges({
-          state: nextPlacement,
-          eventId,
-          changes: scopedRetire,
-          mutatePrivateBatch: ownsPlacement,
-          acceptsPlacement:
-            /** Removing an edge while retiring a node never adds a new parent. */
-            () => true,
-        });
-        ownsPlacement = true;
-      }
-    }
-    setInventorySparseRecordValue(placementNodes, nodeId, {
-      ...projected,
-      retiredByEventId: eventId,
-    });
-  }
-  return nextPlacement;
-}
-
 /** Identify only metadata-owner events whose definitions can survive into a root correction. */
 function inventoryCorrectionMetadataSources(
   state: InventoryProjectionState,
@@ -1704,21 +1254,46 @@ function inventoryWhereaboutsIdsTouchedByProjectionEvent(
   return inventoryEventWhereaboutsMembership(event, root);
 }
 
-/** Stable current placement-node comparison including policy, identifiers, and metadata. */
-function inventoryPlacementNodeDefinitionFingerprint(
-  definition: InventoryPlacementNodeDefinition
-): string {
-  return JSON.stringify([
-    definition.nodeId,
-    definition.category ?? null,
-    definition.acceptsPlacement ?? null,
-    definition.embodiedBy?.itemId ?? null,
-    definition.embodiedBy?.serialId ?? null,
-    inventoryMetadataFingerprint(definition.identifiers),
-    definition.openedAtEpochMs ?? null,
-    definition.useByEpochMs ?? null,
-    inventoryMetadataFingerprint(definition.metadata),
-  ]);
+/** Inputs for the shared immutable lot-assertion owner. */
+export interface ApplyInventoryLotDefinitionAssertionInput {
+  /** Validated maker/batch definition carried by the event. */
+  readonly definition: InventoryLotDefinition;
+  /** Immutable event making this assertion. */
+  readonly eventId: string;
+  /** Current retained definition, absent after an authorized removal. */
+  readonly current?: InventoryProjectedLotDefinition;
+  /** Original metadata owner, retained even when the current definition is removed. */
+  readonly retainedRootEventId?: string;
+  /** Retained root explicitly being corrected; ordinary receipts omit it. */
+  readonly correctedRootEventId?: string;
+}
+
+/** Apply the same lot ownership and equality rules for canonical and indexed publication. */
+export function applyInventoryLotDefinitionAssertion({
+  definition, eventId, current, retainedRootEventId, correctedRootEventId,
+}: ApplyInventoryLotDefinitionAssertionInput): InventoryProjectedLotDefinition {
+  const identity = inventoryLotIdentity(definition.itemId, definition.lotId);
+  if (retainedRootEventId === undefined) {
+    return { definition, rootEventId: correctedRootEventId ?? eventId, assertedByEventId: eventId };
+  }
+  const sameDefinition = current !== undefined &&
+    inventoryLotDefinitionFingerprint(current.definition) === inventoryLotDefinitionFingerprint(definition);
+  if (correctedRootEventId === undefined) {
+    if (current === undefined) {
+      throw new Error(`Inventory lot ${identity} was removed by correction; correct its retained root to restore it.`);
+    }
+    if (!sameDefinition) {
+      throw new Error(`Inventory lot ${identity} already has different metadata; correct retained root '${retainedRootEventId}'.`);
+    }
+    return current;
+  }
+  if (retainedRootEventId !== correctedRootEventId) {
+    if (current === undefined || !sameDefinition) {
+      throw new Error(`Inventory lot ${identity} belongs to retained root '${retainedRootEventId}', not '${correctedRootEventId}'.`);
+    }
+    return current;
+  }
+  return { definition, rootEventId: retainedRootEventId, assertedByEventId: eventId };
 }
 
 /** Stable current-lot comparison including JSON-safe metadata. */
@@ -2550,6 +2125,74 @@ export function findInventoryPositions(
   return result;
 }
 
+/** Exact direct and child postings used by the existing placement-versus-item candidate choice. */
+export interface InventoryPlacementPositionCandidatesInput {
+  /** Normalized selector whose direct and subtree predicates may narrow the item candidates. */
+  readonly selector: InventoryStockSelector;
+  /** Count of the exact item/revision fallback, available without materializing a union. */
+  readonly itemCandidateCount: number;
+  /** Read complete exact stock postings for one direct placement. */
+  readonly positionIds: (nodeId: string) => readonly string[];
+  /** Read complete immediate child postings and their count without copying the children. */
+  readonly childNodeIds: (nodeId: string) => InventorySubtreeStockPostings;
+}
+
+/** Reuse the direct-placement and bounded-subtree choice, or retain the caller's exact item fallback. */
+export function candidatePlacementPositionIds({
+  selector,
+  itemCandidateCount,
+  positionIds,
+  childNodeIds,
+}: InventoryPlacementPositionCandidatesInput): readonly string[] | undefined {
+  // Exact direct placement can be narrower even when a subtree predicate must also hold.
+  const directPlacementIds =
+    selector.placement?.kind === InventoryOptionalIdentityConstraintKind.Allowed
+      ? selector.placement.valueIds
+      : undefined;
+  if (directPlacementIds !== undefined) {
+    let placementCandidateCount = 0;
+    for (const nodeId of directPlacementIds) {
+      placementCandidateCount += positionIds(nodeId).length;
+    }
+    if (placementCandidateCount < itemCandidateCount) {
+      if (directPlacementIds.length === 1) {
+        return positionIds(directPlacementIds[0] ?? "");
+      }
+      const placements: string[] = [];
+      for (const nodeId of directPlacementIds) {
+        for (const positionId of positionIds(nodeId)) placements.push(positionId);
+      }
+      // One exact position has one direct placement; preserve identity order without deduplication.
+      placements.sort(compareInventoryIdentityText);
+      return placements;
+    }
+  }
+
+  // Keep the existing bounded traversal before falling back to item/revision postings.
+  if (selector.withinPlacementNodeIds !== undefined) {
+    const subtreeCandidates = candidateSubtreePositionIds(
+      {
+        /** Expose the same exact direct postings and count to the bounded subtree owner. */
+        positionIds: (nodeId) => {
+          const ids = positionIds(nodeId);
+          return {
+            /** Inspect the count before traversing the actual postings. */
+            size: ids.length,
+            /** Retain the selected exact identities without copying them. */
+            ids,
+          };
+        },
+        /** Preserve the supplied complete child count and iterable. */
+        childNodeIds,
+      },
+      selector.withinPlacementNodeIds,
+      itemCandidateCount
+    );
+    if (subtreeCandidates !== undefined) return subtreeCandidates;
+  }
+  return undefined;
+}
+
 /** Select the smallest indexed candidate set without scanning unrelated stock. */
 function candidatePositionIds(
   state: InventoryProjectionState,
@@ -2582,66 +2225,26 @@ function candidatePositionIds(
     }
   }
 
-  // Exact direct placement is independent of item, but may be much narrower
-  // than an item spanning thousands of bins. Subtree predicates are applied
-  // later by the full selector matcher; the direct-placement index remains exact.
-  const directPlacementIds =
-    selector.placement?.kind === InventoryOptionalIdentityConstraintKind.Allowed
-      ? selector.placement.valueIds
-      : undefined;
-  if (directPlacementIds !== undefined) {
-    let placementCandidateCount = 0;
-    for (const nodeId of directPlacementIds) {
-      placementCandidateCount +=
-        inventorySparseRecordValue(
-          state.positionIdsByPlacementNodeId,
-          nodeId
-        )?.length ?? 0;
-    }
-    if (placementCandidateCount < itemCandidateCount) {
-      if (directPlacementIds.length === 1) {
-        return inventorySparseRecordValue(
-          state.positionIdsByPlacementNodeId,
-          directPlacementIds[0] ?? ""
-        ) ?? [];
-      }
-      const placements: string[] = [];
-      for (const nodeId of directPlacementIds) {
-        const positionIds = inventorySparseRecordValue(
-          state.positionIdsByPlacementNodeId,
-          nodeId
-        ) ?? [];
-        for (const positionId of positionIds) placements.push(positionId);
-      }
-      // A position can have only one direct placement, so these lists are
-      // disjoint; preserve canonical ordering across the selected nodes.
-      placements.sort(compareInventoryIdentityText);
-      return placements;
-    }
-  }
-
-  // For a large item inventory, a small room/cabinet subtree may provide
-  // a much narrower candidate list. Its direct-node rows are disjoint; the
-  // full selector matcher still verifies each position's current ancestry.
-  if (selector.withinPlacementNodeIds !== undefined) {
-    const subtreeCandidates = candidateSubtreePositionIds(
-      {
-        /** Read exact position postings for one anchored node. */
-        positionIds: (nodeId) => {
-          const ids = inventorySparseRecordValue(state.positionIdsByPlacementNodeId, nodeId) ?? [];
-          return { size: ids.length, ids };
-        },
-        /** Read immediate child postings without copying the published array. */
-        childNodeIds: (nodeId) => {
-          const ids = inventorySparseRecordValue(state.placement.childNodeIdsByParentNodeId, nodeId) ?? [];
-          return { size: ids.length, ids };
-        },
-      },
-      selector.withinPlacementNodeIds,
-      itemCandidateCount
-    );
-    if (subtreeCandidates !== undefined) return subtreeCandidates;
-  }
+  /** Preserve the same direct-placement/subtree choice over the real canonical indexes. */
+  const placementCandidates = candidatePlacementPositionIds({
+    /** The caller has already normalized all selector dimensions. */
+    selector,
+    /** Keep multi-revision union materialization deferred until fallback is necessary. */
+    itemCandidateCount,
+    /** Read one complete canonical direct-position posting row. */
+    positionIds: (nodeId) => inventorySparseRecordValue(state.positionIdsByPlacementNodeId, nodeId) ?? [],
+    /** Read one complete canonical child row without copying it. */
+    childNodeIds: (nodeId) => {
+      const ids = inventorySparseRecordValue(state.placement.childNodeIdsByParentNodeId, nodeId) ?? [];
+      return {
+        /** Bound traversal before enumerating the child row. */
+        size: ids.length,
+        /** Preserve the canonical immutable child identities. */
+        ids,
+      };
+    },
+  });
+  if (placementCandidates !== undefined) return placementCandidates;
 
   if (itemCandidates !== undefined) return itemCandidates;
   const candidates: string[] = [];

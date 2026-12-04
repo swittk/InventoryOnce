@@ -1,3 +1,5 @@
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
+import type { InventoryCatalogDelta } from "./keyed-catalog-contract.js";
 import { cloneInventoryRetainedData } from "./sparse-record.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import {
@@ -14,7 +16,6 @@ import {
   type InventoryIntentFingerprintValue,
 } from "./canonical.js";
 import {
-  InventoryCatalog,
   assertInventoryCatalogRetainsSnapshot,
   assertMeasurementsMatchItem,
   assertPositionMatchesItem,
@@ -278,12 +279,24 @@ export interface InventoryHistoricalAssertion {
   readonly event: InventoryEventDraft;
 }
 
+/** One final embodied retirement proved by replaying a newly added historical assertion. */
+export interface InventoryHistoricalEmbodimentRetirement {
+  /** New assertion that actually removed the serial's final positive instance. */
+  readonly assertionId: string;
+  /** Item owning the stable serial namespace. */
+  readonly itemId: string;
+  /** Serialized physical resource whose embodiment became retired. */
+  readonly serialId: string;
+}
+
 /** Append-only historical-repair evidence retained by one derived current-state delta. */
 export interface InventoryHistoricalRepairEvidence {
   /** New late-discovered assertions introduced by this repair. */
   readonly assertions: readonly InventoryHistoricalAssertion[];
   /** Earlier embedded assertion identities removed from latest effective history. */
   readonly omittedAssertionIds: readonly string[];
+  /** Planner-proven final retirements owned by new assertions; absent when none occurred. */
+  readonly embodimentRetirements?: readonly InventoryHistoricalEmbodimentRetirement[];
 }
 
 /** One correction-only replacement for the current positive-layer FIFO provenance. */
@@ -418,10 +431,12 @@ export interface InventoryEventDraft {
   readonly traceabilityChanges: readonly InventoryTraceabilityRelationChange[];
   /** Optional first-class physical transfer lifecycle transition represented by this event. */
   readonly transferLifecycle?: InventoryTransferLifecycleChange;
-  /** Required exact retained catalogue digest for a catalogue-publication event. */
+  /** Complete snapshot digest for a full publication, or catalogDelta.catalogRoot for an incremental publication. */
   readonly catalogDigest?: string;
   /** Exact catalogue snapshot published by a catalogue-publication event. */
   readonly catalogSnapshot?: InventoryCatalogSnapshot;
+  /** Admitted touched definitions and pointers for an incremental catalogue publication. */
+  readonly catalogDelta?: InventoryCatalogDelta;
   /** Actor who asserted/performed this event when known. */
   readonly actorId?: PartyId;
   /** Owning/possessing/business source party when meaningful. */
@@ -457,14 +472,14 @@ export interface InventoryCommittedEvent extends InventoryEventDraft {
 /** Inputs for validating/normalizing one event draft. */
 export interface DefineInventoryEventInput {
   /** Frozen catalogue used to validate every item/package axis/dimension reference. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Raw event intent. */
   readonly event: InventoryEventDraft;
 }
 
 /** Normalize one append-only historical-repair envelope and its ordinary assertions. */
 function normalizeInventoryHistoricalRepairEvidence(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   kind: InventoryEventKind,
   repairOccurredAtEpochMs: number,
   evidence: InventoryHistoricalRepairEvidence | undefined
@@ -547,12 +562,17 @@ function normalizeInventoryHistoricalRepairEvidence(
   }
   const omittedAssertionIds = [...omitted];
   omittedAssertionIds.sort(compareInventoryIdentityText);
-  return cloneInventoryRetainedData({ assertions, omittedAssertionIds });
+  return cloneInventoryRetainedData({
+    assertions, omittedAssertionIds,
+    // Lifetime authority is derived by the historical planner from its accepted replay.
+    ...(evidence.embodimentRetirements === undefined || evidence.embodimentRetirements.length === 0
+      ? {} : { embodimentRetirements: evidence.embodimentRetirements }),
+  });
 }
 
-/** Normalize typed replay consequences retained on correction/repair events. */
+/** Validate deficit intervals against exact retained item revisions and order historical-impact evidence deterministically. */
 function normalizeInventoryHistoricalImpact(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   kind: InventoryEventKind,
   impact: InventoryHistoricalImpact | undefined
 ): InventoryHistoricalImpact | undefined {
@@ -669,7 +689,12 @@ export function defineInventoryEvent({
   assertInventoryIdentity(event.operationId, "operationId");
   assertInventoryEpochMilliseconds(event.occurredAtEpochMs, "occurredAtEpochMs");
   assertSupportedInventoryEventKind(event.kind);
-  if (event.kind === InventoryEventKind.CatalogPublication) {
+  if (event.kind === InventoryEventKind.CatalogPublication && event.catalogDelta !== undefined) {
+    // Check the event envelope; catalogue admission already validated the records and derived their publication root.
+    if (event.catalogSnapshot !== undefined) throw new Error("Catalogue publication must declare either touched records or a complete snapshot.");
+    if (event.catalogDigest !== event.catalogDelta.catalogRoot) throw new Error("Catalogue-publication commitment does not match its frozen delta.");
+    if (event.catalogDelta.records.length === 0) throw new Error("An unchanged catalogue declaration retains a receipt without a catalogue event.");
+  } else if (event.kind === InventoryEventKind.CatalogPublication) {
     if (event.catalogSnapshot === undefined) {
       throw new Error(
         "Catalogue-publication event must retain its exact catalogue snapshot."
@@ -686,10 +711,11 @@ export function defineInventoryEvent({
     assertInventoryCatalogRetainsSnapshot(catalog, event.catalogSnapshot);
   } else if (
     event.catalogDigest !== undefined ||
-    event.catalogSnapshot !== undefined
+    event.catalogSnapshot !== undefined ||
+    event.catalogDelta !== undefined
   ) {
     throw new Error(
-      "Only a CataloguePublication event may name catalogDigest/catalogSnapshot."
+      "Only a CataloguePublication event may name catalogDigest/catalogSnapshot/catalogDelta."
     );
   }
   if (
@@ -975,6 +1001,7 @@ export function inventoryEventIntentFingerprint(
     event.reason ?? null,
     event.catalogDigest ?? null,
     event.catalogSnapshot?.digest ?? null,
+    event.catalogDelta === undefined ? null : [event.catalogDelta.baseCatalogRoot, event.catalogDelta.catalogRoot],
     event.correction === undefined
       ? null
       : [
@@ -1091,6 +1118,41 @@ export function inventoryEventIntentFingerprint(
     ),
     event.traceabilityChanges.map(traceabilityChangeIdentity),
   ]);
+}
+
+/** Fingerprint the transition constructor's draft in publication order; new work still requires defineInventoryEvent. */
+export function inventoryRevisionTransitionDraftIntentFingerprint(event: InventoryEventDraft): string {
+  /** The constructor already normalizes positions; reuse the event owner's existing effect ordering. */
+  const effects = event.stockEffects.map(
+    /** Cache each selected position identity once, exactly as published-effect normalization does. */
+    (effect) => ({
+      /** Preserve the constructor's exact selected leg. */
+      effect,
+      /** Share publication's canonical position-order key. */
+      positionIdentity: inventoryStockPositionIdentity(effect.position),
+    }),
+  );
+  effects.sort(compareNormalizedStockEffect);
+  /** Revision transitions retain paired FIFO continuity in the same order as their admitted event. */
+  const transfers = (event.positiveLayerProvenanceTransfers ?? []).map(
+    /** Cache both endpoints for the existing destination/source comparator. */
+    (transfer) => ({
+      /** Preserve this exact FIFO continuity pair. */
+      transfer,
+      /** Resolve equal destination ordering by the retained source identity. */
+      fromIdentity: inventoryStockPositionIdentity(transfer.from),
+      /** Publication orders continuity pairs by their destination first. */
+      toIdentity: inventoryStockPositionIdentity(transfer.to),
+    }),
+  );
+  transfers.sort(compareNormalizedPositiveLayerProvenanceTransfer);
+  return inventoryEventIntentFingerprint({
+    ...event,
+    /** Compare exact stock legs in their admitted event order. */
+    stockEffects: effects.map(unwrapNormalizedStockEffect),
+    /** Compare the same paired continuity assertions in their admitted event order. */
+    positiveLayerProvenanceTransfers: transfers.map(unwrapNormalizedPositiveLayerProvenanceTransfer),
+  });
 }
 
 /** Validate and normalize one structured physical transfer lifecycle transition. */
@@ -1290,8 +1352,8 @@ interface UnwitnessedPostingTotal {
 
 /** Reported portions and the normalized postings that bound them. */
 interface NormalizeUnwitnessedStockMovementsInput {
-  /** Exact catalogue used by the event. */
-  readonly catalog: InventoryCatalog;
+  /** Exact item and package revisions named by the unwitnessed movement positions. */
+  readonly catalog: InventoryCatalogLookup;
   /** Event kind determining whether each portion must have a destination. */
   readonly kind: InventoryEventKind;
   /** Reported portions before validation and normalization. */
@@ -1383,9 +1445,9 @@ function addUnwitnessedEffect(
   addInventoryMeasurementTotals(current.remainder, measurements, -1n);
 }
 
-/** Validate conserved FIFO provenance transfers and return stable destination ordering. */
+/** Validate conserved FIFO provenance transfers using both endpoint item revisions, then return stable destination ordering. */
 function normalizePositiveLayerProvenanceTransfers(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   kind: InventoryEventKind,
   transfers: readonly InventoryPositiveLayerProvenanceTransfer[],
   effects: readonly InventoryStockEffect[],
@@ -1521,9 +1583,9 @@ function unwrapNormalizedPositiveLayerProvenanceTransfer(
   return entry.transfer;
 }
 
-/** Prove every cross-revision stock effect belongs to one complete, exact pair. */
+/** Use the two exact item revisions named by the transition evidence to prove complete paired stock effects. */
 function assertInventoryRevisionTransitionEvidence(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   kind: InventoryEventKind,
   evidence: InventoryRevisionTransitionEvidence | undefined,
   effects: readonly InventoryStockEffect[],
@@ -1607,9 +1669,9 @@ function assertInventoryRevisionTransitionEvidence(
   }
 }
 
-/** Validate correction-only FIFO provenance replacements and return stable position ordering. */
+/** Validate correction/repair FIFO replacements using each position’s exact item and optional package revisions. */
 function normalizePositiveLayerProvenanceOverrides(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   kind: InventoryEventKind,
   overrides: readonly InventoryPositiveLayerProvenanceOverride[]
 ): readonly InventoryPositiveLayerProvenanceOverride[] {
@@ -1671,9 +1733,9 @@ function comparePositiveLayerProvenanceOverride(
   return compareInventoryIdentityText(inventoryStockPositionIdentity(left.position), inventoryStockPositionIdentity(right.position));
 }
 
-/** Validate each effect against catalogue truth and return stable position ordering. */
+/** Validate effects using their exact item revisions and optional position package revisions, then order by position. */
 function normalizeStockEffects(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   effects: readonly InventoryStockEffect[],
   kind: InventoryEventKind
 ): readonly InventoryStockEffect[] {
@@ -1752,9 +1814,9 @@ function normalizeStockEffects(
   return normalized.map(unwrapNormalizedStockEffect);
 }
 
-/** Validate item-scoped lot facts and return deterministic identity ordering. */
+/** Validate lot facts using an active-item row for every named stable item, then return deterministic identity ordering. */
 function normalizeLotDefinitions(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   definitions: readonly InventoryLotDefinition[]
 ): readonly InventoryLotDefinition[] {
   const normalized: InventoryLotDefinition[] = [];

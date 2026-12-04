@@ -15,7 +15,7 @@ if [[ -f .nvmrc ]]; then nvm use; else nvm use 22; fi
 pnpm formal
 ```
 
-The runner pins `tla2tools.jar`, uses collision-safe metadata directories, retains failed-state metadata, and content-addresses successful proofs. It currently checks **29 positive models**, **25 deliberately invalid mutation configurations**, and **three positive reachability witnesses**. A mutation check passes only when TLC finds the exact named invariant violation.
+The runner pins `tla2tools.jar`, uses collision-safe metadata directories, retains failed-state metadata, and content-addresses successful proofs. The registry declares **29 positive models**, **27 deliberately invalid mutation configurations**, and **nine positive reachability witnesses**. A mutation check passes only when TLC finds the exact named invariant violation.
 
 ## Registered TLC checks
 
@@ -28,8 +28,8 @@ The runner pins `tla2tools.jar`, uses collision-safe metadata directories, retai
 | RevisionTransition | finite old/new definition switch with exact primary-unit accounting, world-fenced preview, retained original receipt, active claim and transfer blockers | test/revision-transition.test.ts |
 | `UseByReservation` | normal allocation/consumption excludes expired resources; explicit allow-expired policy stays distinct; time or physical loss may create visible shortage | availability, policy, and reservation tests |
 | `ResourceDimensions` | direct placement, owner, custody, status, transit, and detached/missing whereabouts remain orthogonal; detach/place/missing conserve quantity and stable lifecycle identity | whereabouts, transfer, availability, correction, and count tests |
-| `ReservationScope` | explicit reserve/refine/allocate require simultaneous feasibility; ordinary detach preserves accounted stock and claim evidence while reducing available capacity | reservation/whereabouts feasibility tests, double-allocation mutation and detached-hold witness |
-| `ReservationScopeAllocationReplacement` | replacing exact allocation preserves the globally feasible claim book rather than transiently double-allocating | reservation allocation replacement tests |
+| `ReservationScope` | explicit reserve/refine/allocate require full simultaneous feasibility of the affected competition component; ordinary detach preserves accounted stock and claim evidence while reducing available capacity; whole-book shortage remains visible | reservation/whereabouts feasibility tests, test/reservation-closure-shortage.test.ts, double-allocation mutation, detached-hold and ordered disjoint-admission witnesses |
+| `ReservationScopeAllocationReplacement` | exact allocation replacement requires full feasibility of the component reached through the changed claim's old and new eligible allocations; whole-book shortage remains visible | reservation allocation replacement tests, test/reservation-closure-shortage.test.ts and ordered disjoint-admission witness |
 | `PlacementGraph` | standalone and serial-embodied nodes; one-parent/acceptance/acyclicity; generic↔unique conservation; one-to-one embodiment; resource-parent agreement; empty-before-retirement; retired-identity non-revival; and ancestor moves that preserve descendant direct stock anchors | cabinet lifecycle/correction/contents tests, embodied move scale regression, and desynchronization/nonempty-retirement mutations |
 | `TraceabilityAssociation` | reversible association remains independent from physical placement and transformation genealogy | association/correction tests |
 | `TraceabilityGraph` | irreversible production genealogy is acyclic and one physical identity cannot be produced twice | transformation/traceability tests plus duplicate-production mutation |
@@ -47,6 +47,8 @@ The runner pins `tla2tools.jar`, uses collision-safe metadata directories, retai
 | `SnapshotSupersededWorkflow` | snapshot-superseded source rows remain audit evidence, create no physical event or guessed outcome, and cannot resume after the fence | migration/storage refinement plus four mutations |
 | `RecordedDeficit` | Record mode keeps genuine shortfall as signed non-allocatable liability while Reject mode stutters; replay preserves the frozen shortfall | policy, migration, projection, and replay tests |
 | `ImplementationConformance` | bounded state/result correspondence for representative public calls and generated API/field/trace/gap evidence | generated assurance plus executable refinement tests |
+
+`ReservationScope` and `ReservationScopeAllocationReplacement` fix two claims and two positive-capacity tokens. Their component graph unions the changed claim's old and new eligible token footprints at one captured physical state; inactive claims contribute no adjacency. For this two-claim domain, the seed and its shared-token neighbor are the complete transitive component. The models do not represent production signed debt-pool adjacency, authority-cut differences, package/increment constraints, or indexed closure acquisition. `StatusFor` and `reportStatus` still describe all active claims. The disjoint-admission witnesses order the loss before the healthy reserve, so reserving both claims before loss cannot satisfy the witness. The companion `test/reservation-closure-shortage.test.ts` supplies executable admission evidence; the generic reservation lifecycle abstraction does not independently verify component feasibility.
 
 ### Mature-system constraints retained by the core
 
@@ -97,7 +99,7 @@ The exact seed and fingerprint values vary by run. The latest complete run explo
 
 All reachable states in those finite configurations were checked by TLC.
 
-The negative controls cover four snapshot-supersession violations, cross-transfer receipt, correction-history erasure, partial historical-repair publication, split durable publication, four use-by/reservation failures, explicit double allocation of one token, a stale claim report after detach, detach incorrectly becoming issue, unstable whereabouts identity, placement cycle, rejecting placement target, descendant rewrite during ancestor movement, embodied-resource/node parent desynchronization, nonempty embodiment termination, duplicate genealogy production, and implementation-conformance result-delta mismatch. Positive reachability checks witness a nonzero frozen snapshot, a short exact hold after ordinary detach, and a stranded exact pool claim after physical transfer. Negative controls are not folded into the positive state counts.
+The negative controls cover four snapshot-supersession violations, cross-transfer receipt, correction-history erasure, partial historical-repair publication, split durable publication, four use-by/reservation failures, explicit double allocation of one token, a stale claim report after detach, detach incorrectly becoming issue, unstable whereabouts identity, placement cycle, rejecting placement target, descendant rewrite during ancestor movement, embodied-resource/node parent desynchronization, nonempty embodiment termination, duplicate genealogy production, and implementation-conformance result-delta mismatch. Positive reachability checks include a nonzero frozen snapshot, a short exact hold after ordinary detach, a stranded exact pool claim after physical transfer, and healthy disjoint reservation admission after detach or physical loss. Negative controls are not folded into the positive state counts.
 
 ## What the claims mean
 

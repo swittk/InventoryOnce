@@ -7,7 +7,7 @@ import {
   type InventoryTransferLine,
 } from "./commands.js";
 import { inventoryMetadataFingerprint } from "./canonical.js";
-import type { InventoryCatalog } from "./catalog.js";
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import {
   defineInventoryEvent,
   InventoryEventKind,
@@ -44,8 +44,11 @@ export interface InventoryUnwitnessedMovementLine extends InventoryScrapLine {
 
 /** One physical event with optional witnessed effects and explicitly measured unknown portions. */
 interface CreateInventoryRecordedMovementInput {
-  /** Retained catalogue used by the normal physical event builders. */
-  readonly catalog: InventoryCatalog;
+  /**
+   * Partial lookup covering exact item and package revisions in witnessed effects and each movement line.
+   * A measured line without an explicit item revision also needs its active item pointer and target revision.
+   */
+  readonly catalog: InventoryCatalogLookup;
   /** Original operation and audit facts, frozen for replay. */
   readonly header: InventoryCommandHeader;
   /** Ordinary physical command whose actual effects are recorded. */

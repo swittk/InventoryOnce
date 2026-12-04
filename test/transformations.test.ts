@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createInventoryOnce,
   defineInventoryCatalog,
@@ -8,9 +8,11 @@ import {
   scalarInventoryMeasurements,
   stockAmount,
   type InventoryTransformationDefinitionRevision,
+  type InventoryItemDefinitionRevision,
 } from "../src/index.js";
+import { inventoryCatalogSnapshot, normalizeInventoryCatalogAdmission } from "../src/catalog.js";
 import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
-import { time0 } from "./test-fixtures.js";
+import { canonicalForwardingStorage, clockAt, time0 } from "./test-fixtures.js";
 
 /** Machine-audited trace for retained transformation reads and one-world planning. */
 export const FORMAL_IMPLEMENTATION_TRACE_IDS = [
@@ -187,6 +189,89 @@ describe("reusable physical transformation definitions", () => {
     ).toEqual(["fill-syringe"]);
   });
 
+  it("uses canonical transformation facts after a coherent unsupported selector decline", /** Prove a declined hierarchy read falls back while a supported empty direct selection stays native. */ async () => {
+    const bottle = form("decline:bottle", "bottle");
+    const openedMl = form("decline:opened-ml", "mL");
+    const definition = transformation({
+      transformationId: "decline-open",
+      revisionId: "decline-open:v1",
+      input: line({ lineId: "bottle-in", itemRevisionId: bottle.revisionId, amount: "2", unit: "bottle" }),
+      output: line({ lineId: "ml-out", itemRevisionId: openedMl.revisionId, amount: "200", unit: "mL" }),
+    });
+    const catalog = defineInventoryCatalog({
+      itemRevisions: [bottle, openedMl],
+      activeItemRevisionIds: { "med-a": bottle.revisionId },
+      transformationRevisions: [definition],
+      activeTransformationRevisionIds: { "decline-open": definition.revisionId },
+    });
+    const backing = createInMemoryInventoryDurableStorage();
+    const writer = createInventoryOnce({
+      catalog, storage: backing,
+      /** Both fixture facts occur at time0 regardless of the host's current date. */
+      clock: clockAt(time0),
+    });
+    await writer.placement.move({ operationId: "decline-place", occurredAtEpochMs: time0,
+      nodeId: "decline-bin", into: "decline-room" });
+    await writer.stock.receive({ operationId: "decline-receive", occurredAtEpochMs: time0,
+      to: { itemId: "med-a", placementNodeId: "decline-bin" }, itemRevisionId: bottle.revisionId,
+      amount: stockAmount("3", "bottle") });
+    const input = {
+      /** Keep the same immutable conversion in both selector-capability cases. */
+      transformationRevisionId: definition.revisionId,
+      /** This hierarchy selector requires ancestry support, which the direct index explicitly declines. */
+      selectorsByInputLine: { "bottle-in": { itemId: "med-a", withinPlacementNodeIds: ["decline-room"] } },
+    };
+    const canonical = createInventoryOnce({ storage: canonicalForwardingStorage(backing) });
+    const expected = await canonical.transformations.plan(input);
+    expect(expected.applicable).toBe(true);
+    /** Capture the fixed stock segment used by both supported and unsupported selector checks. */
+    const segment = backing.readPositionSegment();
+    /** A real direct index explicitly declines the hierarchy dimension it cannot resolve. */
+    const query = vi.fn((selector: Parameters<typeof segment.queryPositions>[0]) =>
+      selector.withinPlacementNodeIds === undefined ? segment.queryPositions(selector) : undefined);
+    /** Observe the canonical fallback only when the direct stock index declines a hierarchy query. */
+    const world = vi.fn(backing.readWorld.bind(backing));
+    const storage = {
+      ...canonicalForwardingStorage(backing),
+      /** Forward real fallback reads while distinguishing them from supported empty selections. */
+      readWorld: world,
+      /** Keep catalogue and stock reads bound to the real published head. */
+      readSegmentedStockHead: backing.readSegmentedStockHead.bind(backing),
+      /** Resolve exact catalogue records from that same backing adapter. */
+      readInventoryCatalogRecords: backing.readInventoryCatalogRecords.bind(backing),
+      /** Forward selected catalogue relationship queries without materializing a world. */
+      queryInventoryCatalogRecords: backing.queryInventoryCatalogRecords.bind(backing),
+      /** Reuse the captured stock segment and replace only its selector capability. */
+      readPositionSegment: () => ({
+        ...segment,
+        /** Preserve the explicit unsupported-versus-empty result of the direct index. */
+        queryPositions: query,
+      }),
+    };
+    const reader = createInventoryOnce({ storage });
+    expect(await reader.transformations.plan(input)).toEqual(expected);
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledWith(expect.objectContaining({
+      itemId: "med-a", withinPlacementNodeIds: ["decline-room"],
+    }));
+    expect(world).toHaveBeenCalledTimes(1);
+
+    query.mockClear();
+    world.mockClear();
+    world.mockRejectedValue(new Error("An empty supported transformation selection requested the whole world."));
+    const emptyInput = { ...input,
+      /** Direct placement is supported; its empty result must not trigger canonical fallback. */
+      selectorsByInputLine: { "bottle-in": { itemId: "med-a", placementNodeIds: ["empty-room"] } } };
+    const empty = await reader.transformations.plan(emptyInput);
+    expect(empty).toEqual(await canonical.transformations.plan(emptyInput));
+    expect(empty.applicable).toBe(false);
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledWith(expect.objectContaining({
+      itemId: "med-a", placementNodeIds: ["empty-room"],
+    }));
+    expect(world).not.toHaveBeenCalled();
+  });
+
   it("previews exact source quantity from one coherent world without writing", async () => {
     const bottle = form("med-a:bottle", "bottle");
     const openedMl = form("med-a:opened-ml", "mL");
@@ -279,4 +364,64 @@ describe("reusable physical transformation definitions", () => {
       })
     ).toThrow("cannot be redefined");
   });
+});
+
+
+it("normalizes disjoint transformation admissions with exact recipe dependencies", () => {
+  /** Each recipe owns two item definitions, making unrelated retained definitions unnecessary. */
+  const itemRevisions: InventoryItemDefinitionRevision[] = [];
+  /** All recipe values must survive admission through the shared transformation validator. */
+  const definitions: InventoryTransformationDefinitionRevision[] = [];
+  /** Retained items are already authoritative before recipe admission begins. */
+  const activeItemRevisionIds: Record<string, string> = {};
+  /** Every new recipe is explicitly activated without changing another recipe's definition. */
+  const activeTransformationRevisionIds: Record<string, string> = {};
+  for (let index = 0; index < 8; index += 1) {
+    const input = defineScalarInventoryItem({
+      itemId: "recipe-" + index + "-input", revisionId: "recipe-" + index + "-input-v1", axisId: "stock", unit: "piece",
+    });
+    const output = defineScalarInventoryItem({
+      itemId: "recipe-" + index + "-output", revisionId: "recipe-" + index + "-output-v1", axisId: "stock", unit: "piece",
+    });
+    itemRevisions.push(input, output);
+    activeItemRevisionIds[input.itemId] = input.revisionId;
+    activeItemRevisionIds[output.itemId] = output.revisionId;
+    const definition = transformation({
+      transformationId: "recipe-" + index, revisionId: "recipe-" + index + "-v1",
+      input: line({ lineId: "input", itemRevisionId: input.revisionId, amount: "2", unit: "piece" }),
+      output: line({ lineId: "output", itemRevisionId: output.revisionId, amount: "1", unit: "piece" }),
+    });
+    definitions.push(definition);
+    activeTransformationRevisionIds[definition.transformationId] = definition.revisionId;
+  }
+  const catalog = defineInventoryCatalog({ itemRevisions, activeItemRevisionIds });
+  const admitted = normalizeInventoryCatalogAdmission({
+    context: { ...inventoryCatalogSnapshot(catalog), sourceCompositionRevisionIds: {} },
+    extension: { transformationRevisions: definitions, activeTransformationRevisionIds },
+  });
+  expect(admitted.transformationRevisions).toEqual(definitions);
+  expect(admitted.activeTransformationRevisionIds).toEqual(activeTransformationRevisionIds);
+  expect(admitted.itemRevisions).toEqual([]);
+});
+
+it.each(["input", "output"] as const)("keeps shared transformation admission rejection for a missing %s revision", (missing) => {
+  const input = form("missing-recipe-input", "piece");
+  const output = form("missing-recipe-output", "piece");
+  const retained = missing === "input" ? output : input;
+  const absent = missing === "input" ? input : output;
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [retained], activeItemRevisionIds: { [retained.itemId]: retained.revisionId },
+  });
+  const definition = transformation({
+    transformationId: "missing-recipe", revisionId: "missing-recipe-v1",
+    input: line({ lineId: "input", itemRevisionId: input.revisionId, amount: "2", unit: "piece" }),
+    output: line({ lineId: "output", itemRevisionId: output.revisionId, amount: "1", unit: "piece" }),
+  });
+  expect(() => normalizeInventoryCatalogAdmission({
+    context: { ...inventoryCatalogSnapshot(catalog), sourceCompositionRevisionIds: {} },
+    extension: {
+      transformationRevisions: [definition],
+      activeTransformationRevisionIds: { [definition.transformationId]: definition.revisionId },
+    },
+  })).toThrow("Inventory transformation 'missing-recipe-v1' " + missing + " '" + missing + "' references unknown item revision '" + absent.revisionId + "'.");
 });

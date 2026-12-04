@@ -1,4 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
+import { planInventoryFungibilityAllocationInContext, type InventoryFungibilityContext } from "../src/fungibility.js";
+import { inventorySerialIdentity } from "../src/model.js";
+import * as inventoryModel from "../src/model.js";
+import { inventoryStockPoolRowsFromProjection } from "../src/picking.js";
+import { inventoryPlacementAncestry } from "../src/placement.js";
+import { createInventoryReservationStockContext } from "../src/reservation-stock.js";
+import { inventoryScopedStockMatches } from "../src/stock-scope.js";
 import {
   InventoryAllocationMethod,
   InventoryCatalog,
@@ -21,12 +28,14 @@ import {
   inventoryMeasurementVector,
   inventoryStockSelector,
   measuredStockAmount,
+  normalizeInventoryCatalogAdmission,
   packageAmount,
   parseQuantity,
   planInventoryFungibilityAllocation,
   stockAmount,
   unitCode,
   type InventoryItemDefinitionRevision,
+  type InventoryFungibilityPoolDefinitionRevision,
 } from "../src/index.js";
 import {
   createInMemoryInventoryDurableStorage,
@@ -274,6 +283,101 @@ describe("revision-frozen mutual-fungibility catalogue", () => {
     const issue = await inventory.fungibility.issue({ ...scope, operationId: "issue-from-mixed-scale-pool",
       occurredAtEpochMs: time1, requested: parseQuantity("1", "dose-equivalent"), method: InventoryAllocationMethod.Fifo });
     expect(issue.event.stockEffects).toMatchObject([{ position: { lotId: "a" }, measurementsDelta: { primary: { quantity: parseQuantity("-1", "piece") } } }]);
+  });
+
+  it("normalizes disjoint pool admissions with linear member validation work", () => {
+    /** Distinct pool members make repeated validation across pools visible. */
+    const itemRevisions: InventoryItemDefinitionRevision[] = [];
+    /** Each pool refers to two of the retained items and no other pool's members. */
+    const pools: InventoryFungibilityPoolDefinitionRevision[] = [];
+    /** Establish the retained catalogue before measuring admission work. */
+    const activeItemRevisionIds: Record<string, string> = {};
+    /** Explicitly activate each newly appended pool and verify its retained pointer. */
+    const expectedPoolPointers: Record<string, string> = {};
+    for (let index = 0; index < 8; index += 1) {
+      const left = defineScalarInventoryItem({
+        itemId: `pool-${index}-left`, revisionId: `pool-${index}-left-v1`, unit: "piece",
+      });
+      const right = defineScalarInventoryItem({
+        itemId: `pool-${index}-right`, revisionId: `pool-${index}-right-v1`, unit: "piece",
+      });
+      itemRevisions.push(left, right);
+      activeItemRevisionIds[left.itemId] = left.revisionId;
+      activeItemRevisionIds[right.itemId] = right.revisionId;
+      const pool = defineScalarInventoryFungibilityPool({
+        poolId: `pool-${index}`, revisionId: `pool-${index}-v1`, basisUnit: "equivalent",
+        members: [{ item: left }, { item: right, poolQuantity: "2" }],
+      });
+      pools.push(pool);
+      expectedPoolPointers[pool.poolId] = pool.revisionId;
+    }
+    const retained = defineInventoryCatalog({ itemRevisions, activeItemRevisionIds });
+    const context = { ...inventoryCatalogSnapshot(retained), sourceCompositionRevisionIds: {} };
+    // This spy delegates to the real validator and counts supplied item revisions, without changing caller data.
+    const identityChecks = vi.spyOn(inventoryModel, "assertInventoryIdentity");
+    try {
+      const admitted = normalizeInventoryCatalogAdmission({
+        context,
+        extension: { fungibilityRevisions: pools, activeFungibilityRevisionIds: expectedPoolPointers },
+      });
+      expect(admitted.fungibilityRevisions).toEqual(pools);
+      expect(admitted.activeFungibilityRevisionIds).toEqual(expectedPoolPointers);
+      expect(admitted.itemRevisions).toEqual([]);
+
+      /** Count only actual item-definition checks performed during pool admission. */
+      const validatedRevisionIds: string[] = [];
+      for (const [identity, label] of identityChecks.mock.calls) {
+        if (label === "item revisionId") validatedRevisionIds.push(identity);
+      }
+      /** Every declared member must still pass the shared domain validator. */
+      const expectedRevisionIds = new Set<string>();
+      for (const item of itemRevisions) expectedRevisionIds.add(item.revisionId);
+      expect(new Set(validatedRevisionIds)).toEqual(expectedRevisionIds);
+      // Permit another linear pass while rejecting every pool revalidating all sixteen dependencies.
+      expect(validatedRevisionIds.length).toBeGreaterThanOrEqual(itemRevisions.length);
+      expect(validatedRevisionIds.length).toBeLessThanOrEqual(itemRevisions.length * 2);
+    } finally {
+      identityChecks.mockRestore();
+    }
+  });
+
+  it("preserves missing-member, axis, and positive-quantity admission checks for pool subsets", () => {
+    const old = oldBrand();
+    const newer = newBrand();
+    const retained = defineInventoryCatalog({
+      itemRevisions: [old, newer],
+      activeItemRevisionIds: { [old.itemId]: old.revisionId, [newer.itemId]: newer.revisionId },
+    });
+    const pool = defineScalarInventoryFungibilityPool({
+      poolId: "admission-controls", revisionId: "admission-controls-v1", basisUnit: "equivalent",
+      members: [{ item: old }, { item: newer }],
+    });
+    const [first, second] = pool.members;
+    if (first === undefined || second === undefined) throw new Error("Expected two exact pool members.");
+    const context = { ...inventoryCatalogSnapshot(retained), sourceCompositionRevisionIds: {} };
+    const invalidMembers = [
+      {
+        member: { ...first, itemRevisionId: "absent-member-v1" },
+        diagnostic: "references unknown item revision 'absent-member-v1'",
+      },
+      {
+        member: { ...first, measurementAxisId: "absent-axis" },
+        diagnostic: "has no measurement axis 'absent-axis'",
+      },
+      {
+        member: { ...first, memberQuantity: parseQuantity("0", "piece") },
+        diagnostic: "Fungibility member reference quantity must be greater than zero.",
+      },
+    ];
+    for (const { member, diagnostic } of invalidMembers) {
+      expect(() => normalizeInventoryCatalogAdmission({
+        context,
+        extension: {
+          fungibilityRevisions: [{ ...pool, members: [member, second] }],
+          activeFungibilityRevisionIds: { [pool.poolId]: pool.revisionId },
+        },
+      })).toThrow(diagnostic);
+    }
   });
 
   it("retains old pool revisions while active publication advances independently", () => {
@@ -3325,5 +3429,124 @@ describe("derived pool summaries and exact member movements", () => {
       expect((await inventory.read.reservationFeasibility()).groups[0]?.shortage)
         .toEqual(parseQuantity("0", "piece"));
     }
+  });
+});
+
+it("keeps negative direct contents in selected fungibility carrier-depletion trials", async () => {
+  const catalog = fungibilityCatalog("brand-pool-v1");
+  const backing = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({
+    catalog, storage: backing, clock: clockAt(time3), deficitPolicy: InventoryDeficitPolicy.Record,
+  });
+  const carrier = { itemId: "old-brand", placementNodeId: "store" };
+  const cargo = { itemId: "double-strength", placementNodeId: "CART" };
+  const one = stockAmount("1", "piece");
+  await inventory.stock.receive({
+    operationId: "selected-carrier-receive", occurredAtEpochMs: time0, to: carrier, amount: one,
+  });
+  await inventory.stock.individualize({
+    operationId: "selected-carrier-embody", occurredAtEpochMs: time0 + 1, from: carrier, amount: one,
+    serialId: "CART", asPlacementNode: { acceptsPlacement: true },
+  });
+  await inventory.stock.issue({
+    operationId: "selected-cargo-overissue", occurredAtEpochMs: time1, from: cargo, amount: one,
+  });
+
+  /** Capture the complete small physical component as typed facts, without passing a world to the planner. */
+  async function captureContext(): Promise<InventoryFungibilityContext> {
+    const world = await backing.readWorld();
+    const rows = [
+      ...inventoryStockPoolRowsFromProjection(world.projection, inventoryStockSelector("old-brand")),
+      ...inventoryStockPoolRowsFromProjection(world.projection, inventoryStockSelector("new-brand")),
+      ...inventoryStockPoolRowsFromProjection(world.projection, inventoryStockSelector("double-strength")),
+    ];
+    const node = world.projection.placementNodes.CART;
+    if (node === undefined) throw new Error("Expected the ordinary carrier definition.");
+    const serialIdentity = inventorySerialIdentity("old-brand", "CART");
+    const boundNodeId = world.projection.placementNodeIdByEmbodiedSerialIdentity[serialIdentity];
+    /** Complete ancestry paths from this world for source/cargo scope and claim matching. */
+    const paths = new Map<string, readonly string[]>();
+    /** Direct parent facts from the same world for prospective carrier moves. */
+    const parents = new Map<string, string | undefined>();
+    /** Immediate children from that world for loaded-carrier and retirement checks. */
+    const children = new Map<string, readonly string[]>();
+    for (const nodeId of ["store", "CART"]) {
+      paths.set(nodeId, inventoryPlacementAncestry(world.projection.placement, nodeId));
+      parents.set(nodeId, world.projection.placement.relationByNodeId[nodeId]?.parentNodeId);
+      children.set(nodeId, world.projection.placement.childNodeIdsByParentNodeId[nodeId] ?? []);
+    }
+    const stock = createInventoryReservationStockContext({
+      rows,
+      /** Read the exact captured path for both source and cargo positions. */
+      ancestry: (nodeId) => paths.get(nodeId) ?? [],
+      /** This ordinary fixture has no lot or placement use-by metadata. */
+      effectiveUseByEpochMs: () => undefined,
+    });
+    return {
+      /** Preserve every signed member row and its captured physical context, including cargo debt. */
+      stock,
+      /** Keep all signed rows in each normalized member pool, including the recorded cargo deficit. */
+      memberRows: (selector) => rows.filter(
+        /** Match the captured row using the existing physical selector owner. */
+        (row) => inventoryScopedStockMatches(row.position.key, selector, row.ancestry),
+      ),
+      /** This fixture has no retained reservation operations or claim rows. */
+      reservationsAt: () => [],
+      /** Retain the actual carrier definition captured with its stock and topology. */
+      placementNodes: { CART: node },
+      /** Retain only the component's actual captured parent facts. */
+      parentNodeId: (nodeId) => parents.get(nodeId),
+      /** Retain complete immediate children for this component. */
+      childNodeIds: (nodeId) => children.get(nodeId) ?? [],
+      /** Preserve the actual serial binding from the embodied receipt. */
+      boundNodeId: (identity) => identity === serialIdentity ? boundNodeId : undefined,
+      /** No captured position has a lot in this fixture. */
+      lotExpiresAtEpochMs: () => undefined,
+    };
+  }
+
+  const request = {
+    fungibilityRevisionId: "brand-pool-v1", requested: parseQuantity("1", "dose-equivalent"),
+    method: InventoryAllocationMethod.Fifo, atEpochMs: time3, scope: { placementNodeIds: ["store"] },
+    reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Deplete },
+  };
+  /** Exercise the native context collector while forbidding canonical materialization. */
+  async function indexedPlan() {
+    const world = vi.spyOn(backing, "readWorld").mockRejectedValue(new Error("Indexed cargo planning materialized the world."));
+    try {
+      const planned = await inventory.fungibility.plan(request);
+      expect(world).not.toHaveBeenCalled();
+      return planned;
+    } finally {
+      world.mockRestore();
+    }
+  }
+  const blockedContext = await captureContext();
+  const cargoRows = Object.values(blockedContext.stock.positions).filter(
+    /** Confirm the supported overissue produced actual negative direct contents. */
+    (position) => position.key.placementNodeId === "CART",
+  );
+  expect(cargoRows).toHaveLength(1);
+  expect(cargoRows[0]?.measurements.primary.quantity).toEqual(parseQuantity("-1", "piece"));
+  const before = await backing.readWorld();
+  const blocked = planInventoryFungibilityAllocationInContext({ catalog, ...request, context: blockedContext });
+  expect(blocked.lines).toEqual([]);
+  expect(blocked.shortfall).toEqual(request.requested);
+  expect(await backing.readWorld()).toEqual(before);
+  expect(await indexedPlan()).toMatchObject({ lines: [], shortfall: request.requested });
+
+  await inventory.stock.receive({
+    operationId: "selected-cargo-settle", occurredAtEpochMs: time2, to: cargo, amount: one,
+  });
+  const clearedContext = await captureContext();
+  expect(clearedContext.stock.positionIdsByPlacementNodeId.CART).toBeUndefined();
+  const allowed = planInventoryFungibilityAllocationInContext({ catalog, ...request, context: clearedContext });
+  expect(allowed.shortfall).toEqual(parseQuantity("0", "dose-equivalent"));
+  expect(allowed.lines).toHaveLength(1);
+  const indexedAllowed = await indexedPlan();
+  expect(indexedAllowed.shortfall).toEqual(allowed.shortfall);
+  expect(indexedAllowed.lines).toEqual(allowed.lines);
+  expect(allowed.lines[0]?.position).toMatchObject({
+    itemId: "old-brand", itemRevisionId: "old-brand-v1", placementNodeId: "store", serialId: "CART",
   });
 });

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   InventoryMigrationPlanStatus,
   InventoryMigrationDiagnosticCode,
@@ -28,6 +28,7 @@ import {
   InventoryTraceabilityRelationKind,
   defineInventoryCatalog,
   defineScalarInventoryItem,
+  inventoryCatalogFromSnapshot,
   type InventoryCatalog,
   parseQuantity,
   scalarInventoryMeasurements,
@@ -37,6 +38,7 @@ import {
   InventoryMigrationManifestState,
   InventoryStorageWriteStage,
   createInMemoryInventoryDurableStorage,
+  inventoryCatalogRootFromSnapshot,
   type InventoryDurableStorage,
 } from "../src/storage-api.js";
 import {
@@ -44,6 +46,8 @@ import {
   createTabletCatalog,
   createTestInventory,
   time0,
+  time1,
+  time2,
   time3,
 } from "./test-fixtures.js";
 import {
@@ -283,6 +287,36 @@ describe("typed migration query/plugin, dry-run, apply, and compatibility reuse"
         primary: { quantity: { amountMinor: 4, unit: "piece" } },
       },
     });
+  });
+
+  it("compiles disposition-only migrations without reading all item revisions", () => {
+    const catalog = createTabletCatalog();
+    /** Retain the real immutable definitions while counting item-revision array reads. */
+    const itemRevisions = catalog.itemRevisions;
+    /** Compilation with no physical facts has no reason to enumerate these definitions. */
+    let fullItemRevisionReads = 0;
+    Object.defineProperty(catalog, "itemRevisions", {
+      /** Observe bulk access without changing the definitions supplied to the compiler. */
+      get: () => { fullItemRevisionReads += 1; return itemRevisions; },
+    });
+    const disposition = inventoryMigrationSnapshotSupersededDisposition({
+      dispositionId: "already-in-snapshot",
+      source: { sourceType: "pending-workflow", sourceId: "pending-one" },
+      snapshotAtEpochMs: time0,
+      reason: "The accepted opening snapshot already accounts for this row.",
+    });
+    const plan = defineInventoryMigration({
+      catalog,
+      declaration: {
+        migrationId: "disposition-only", sourceSystem: "accepted-snapshot",
+        cutoverAtEpochMs: time0, openingStock: [], sourceDispositions: [disposition],
+      },
+    });
+    expect(plan.status).toBe(InventoryMigrationPlanStatus.Ready);
+    expect(plan.events).toEqual([]);
+    expect(plan.sourceDispositions).toEqual([disposition]);
+    expect(plan.diagnostics).toEqual([]);
+    expect(fullItemRevisionReads).toBe(0);
   });
 
   it("retains snapshot-superseded rows without translating or resuming them", async () => {
@@ -1156,5 +1190,434 @@ describe("typed migration query/plugin, dry-run, apply, and compatibility reuse"
     expect(
       await storage.readOperation(graphPlan.events[0]?.operationId ?? "missing")
     ).toBeUndefined();
+  });
+});
+
+describe("migration catalogue commitments", () => {
+  it("preserves an incremental catalogue chain through stock-only dry run and durable migration", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    await inventory.catalog.publish({
+      /** Establish the base retained catalogue through its ordinary public publisher. */
+      operationId: "migration-base-catalogue",
+      /** Initial catalogue exists before incremental publication and migration. */
+      occurredAtEpochMs: time0,
+    });
+    const addedItem = defineScalarInventoryItem({
+      /** A real new definition makes the first extension nonempty. */
+      itemId: "before-migration",
+      /** Immutable revision appended before migrating physical stock. */
+      revisionId: "before-migration-v1",
+      /** The added definition uses ordinary counted stock. */
+      axisId: "pieces",
+      /** Physical unit of the new definition. */
+      unit: "piece",
+    });
+    const extended = await inventory.catalog.extend({
+      /** Retain a genuine chained catalogue publication before the migration. */
+      operationId: "migration-first-delta",
+      /** Extension precedes the external stock cutover. */
+      occurredAtEpochMs: time1,
+      /** Append and activate one actual item definition. */
+      extension: {
+        /** New retained definition must produce an incremental delta event. */
+        itemRevisions: [addedItem],
+        /** Explicit first active selection for the new item. */
+        activeItemRevisionIds: {
+          /** Stable identity points to the newly published revision. */
+          "before-migration": addedItem.revisionId,
+        },
+      },
+    });
+    expect(extended.published).toBe(true);
+    /** Migration may deliberately materialize its complete reviewed target and catalogue. */
+    const targetWorld = await storage.readWorld();
+    const catalog = inventoryCatalogFromSnapshot(targetWorld.catalog);
+    const commitment = targetWorld.catalogCommitment;
+    expect(commitment).toBe(extended.event?.catalogDelta?.catalogRoot);
+    // A flattened snapshot root would hide the regression unless the original root is truly chained.
+    expect(commitment).not.toBe(inventoryCatalogRootFromSnapshot(targetWorld.catalog));
+    const plan = defineInventoryMigration({
+      /** Use exactly the already published definitions; this migration adds only physical stock. */
+      catalog,
+      /** One supported external opening with complete source provenance. */
+      declaration: {
+        /** Stable identity of this stock-only cutover. */
+        migrationId: "stock-only-after-catalogue-delta",
+        /** Synthetic external owner of the opening facts. */
+        sourceSystem: "external-stock",
+        /** Physical cut represented by the imported opening. */
+        cutoverAtEpochMs: time2,
+        /** No catalogue declaration accompanies this one opening row. */
+        openingStock: [{
+          /** Stable external opening identity. */
+          openingId: "opening",
+          /** Existing item and ordinary placement receive the external stock. */
+          position: {
+            /** Item already retained in the original fixture catalogue. */
+            itemId: "item-a",
+            /** Dedicated placement makes the imported quantity unambiguous. */
+            placementNodeId: "migration-store",
+          },
+          /** Exact physical stock imported from the source row. */
+          amount: stockAmount("2", "piece"),
+          /** Freeze the already published item revision without introducing definitions. */
+          itemRevisionId: "item-a-v2",
+          /** Preserve the actual external-source identity used by migration replay. */
+          source: {
+            /** Logical source collection owning this opening. */
+            sourceType: "stock",
+            /** Stable source row identity. */
+            sourceId: "opening",
+          },
+        }],
+      },
+    });
+    expect(plan.status).toBe(InventoryMigrationPlanStatus.Ready);
+    expect(plan.events).toHaveLength(1);
+    const dryRun = dryRunInventoryMigration({
+      /** Same immutable definitions as the durable target. */
+      catalog,
+      /** Review the exact translated opening that will be applied. */
+      plan,
+      /** Existing chained commitment is part of this reviewed target. */
+      targetWorld,
+    });
+    expect(dryRun.resultWorld.catalog).toEqual(targetWorld.catalog);
+    expect(dryRun.resultWorld.catalogCommitment).toBe(commitment);
+    expect(dryRun.resultWorld.projection.lastRecordSequence).toBe(targetWorld.projection.lastRecordSequence + 1);
+    /** Complete imported facts remain exact through preview, apply and later catalogue publication. */
+    const importedPositions = [{
+      /** The exact opening key must not move to the equal-unit predecessor revision. */
+      key: {
+        /** Stable item retained by the target catalogue. */
+        itemId: "item-a",
+        /** Exact revision authored by the opening. */
+        itemRevisionId: "item-a-v2",
+        /** Dedicated destination of this imported row. */
+        placementNodeId: "migration-store",
+      },
+      /** Preserve every measurement, including unit and decimal scale. */
+      measurements: {
+        /** Primary physical quantity of the reviewed scalar item. */
+        primary: {
+          /** Axis retained by item-a-v2 in the fixture catalogue. */
+          axisId: "pieces",
+          /** Exact imported count. */
+          quantity: parseQuantity("2", "piece"),
+        },
+        /** The scalar opening has no independent measurements. */
+        independent: [],
+      },
+    }];
+    expect(Object.values(dryRun.resultWorld.projection.positions)).toEqual(importedPositions);
+    expect(await storage.readWorld()).toEqual(targetWorld);
+    /** This complete valid catalogue changes only an active pointer that the operator did not review. */
+    const unreviewedCatalog = defineInventoryCatalog({
+      ...targetWorld.catalog,
+      activeItemRevisionIds: { ...targetWorld.catalog.activeItemRevisionIds, "item-a": "item-a-v1" },
+    });
+    const beforeRejectedApply = storage.readSegmentedStockHead();
+    const begin = vi.spyOn(storage, "beginMigrationManifest");
+    await expect(applyInventoryMigrationPlan({
+      catalog: unreviewedCatalog, storage, plan, dryRun, clock: clockAt(time3),
+    })).rejects.toThrow("catalogue differs from the reviewed dry-run");
+    expect(begin).not.toHaveBeenCalled();
+    expect(await storage.readMigrationManifest(plan.migrationId)).toBeUndefined();
+    for (const event of plan.events) expect(await storage.readOperation(event.operationId)).toBeUndefined();
+    expect(storage.readSegmentedStockHead()).toEqual(beforeRejectedApply);
+    expect(await storage.readWorld()).toEqual(targetWorld);
+    begin.mockRestore();
+    const applied = await applyInventoryMigrationPlan({
+      /** Stock-only application must retain the same immutable definition set. */
+      catalog,
+      /** Durable publisher whose migration root must match the dry run. */
+      storage,
+      /** Apply the exact ready plan already reviewed. */
+      plan,
+      /** Preserve the reviewed predecessor root and result commitment. */
+      dryRun,
+      /** Durable application occurs after the external cutover. */
+      clock: clockAt(time3),
+    });
+    expect(applied.catalog).toEqual(targetWorld.catalog);
+    expect(applied.catalogCommitment).toBe(commitment);
+    expect(applied.catalogCommitment).toBe(dryRun.resultWorld.catalogCommitment);
+    expect(storage.readSegmentedStockHead().catalogRoot).toBe(commitment);
+    expect(applied.projection.lastRecordSequence).toBe(targetWorld.projection.lastRecordSequence + 1);
+    expect(storage.readPositionSegment().positionsByPlacement("migration-store")).toEqual(importedPositions);
+    const nextItem = defineScalarInventoryItem({
+      /** Next real catalogue change tests the predecessor used after migration. */
+      itemId: "after-migration",
+      /** New immutable revision appended only after stock cutover finishes. */
+      revisionId: "after-migration-v1",
+      /** Keep the follow-up definition's measurements ordinary and valid. */
+      axisId: "pieces",
+      /** Physical unit of the newly added item. */
+      unit: "piece",
+    });
+    const next = await inventory.catalog.extend({
+      /** The next incremental publisher must continue the original chain. */
+      operationId: "migration-next-delta",
+      /** Catalogue change follows the stock-only migration. */
+      occurredAtEpochMs: time3,
+      /** Append and activate one supported new definition. */
+      extension: {
+        /** This nonempty declaration guarantees a new delta event. */
+        itemRevisions: [nextItem],
+        /** Select the first active definition for the new stable identity. */
+        activeItemRevisionIds: {
+          /** Link the new item to its published revision. */
+          "after-migration": nextItem.revisionId,
+        },
+      },
+    });
+    expect(next.published).toBe(true);
+    expect(next.event?.catalogDelta?.baseCatalogRoot).toBe(commitment);
+    const completed = await storage.readWorld();
+    expect(completed.catalogCommitment).toBe(next.event?.catalogDelta?.catalogRoot);
+    expect(storage.readSegmentedStockHead().catalogRoot).toBe(completed.catalogCommitment);
+    expect(completed.projection.lastRecordSequence).toBe(applied.projection.lastRecordSequence + 1);
+    expect(storage.readPositionSegment().positionsByPlacement("migration-store")).toEqual(importedPositions);
+  });
+});
+
+describe("migration operation namespace", () => {
+  it("rejects a migration opening owned by a completed eventless catalogue extension", async () => {
+    const catalog = createTabletCatalog();
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage, catalog);
+    await inventory.catalog.publish({ operationId: "namespace-base", occurredAtEpochMs: time0 });
+    /** Compile both rejected and valid plans through the real external-source migration producer. */
+    const compile = (migrationId: string) => defineInventoryMigration({
+      catalog,
+      declaration: {
+        migrationId, sourceSystem: "external-stock", cutoverAtEpochMs: time2,
+        openingStock: [{
+          openingId: "opening", position: { itemId: "item-a", placementNodeId: "migration-store" },
+          amount: stockAmount("2", "piece"), itemRevisionId: "item-a-v2",
+          source: { sourceType: "stock", sourceId: "opening" },
+        }],
+      },
+    });
+    const plan = compile("colliding-catalogue-extension");
+    expect(plan.status).toBe(InventoryMigrationPlanStatus.Ready);
+    const opening = plan.events[0];
+    if (opening === undefined) throw new Error("Expected one genuine migration opening.");
+    const noOp = await inventory.catalog.extend({
+      operationId: opening.operationId, occurredAtEpochMs: time1, extension: {},
+    });
+    expect(noOp.published).toBe(false);
+    expect(noOp.event).toBeUndefined();
+    const retained = await storage.readOperation(opening.operationId);
+    expect(retained?.receipt).toEqual(noOp.receipt);
+    expect(retained?.event).toBeUndefined();
+    const beforeWorld = await storage.readWorld();
+    const beforeHead = storage.readSegmentedStockHead();
+    const dryRun = dryRunInventoryMigration({ catalog, plan, targetWorld: beforeWorld });
+    await expect(applyInventoryMigrationPlan({ catalog, storage, plan, dryRun, clock: clockAt(time3) }))
+      .rejects.toThrow("already retained");
+    expect(await storage.readMigrationManifest(plan.migrationId)).toBeUndefined();
+    expect(storage.readSegmentedStockHead()).toEqual(beforeHead);
+    expect(await storage.readWorld()).toEqual(beforeWorld);
+    expect(await storage.readOperation(opening.operationId)).toEqual(retained);
+    /** A distinct migration still publishes; its completed manifest retains ordinary exact replay. */
+    const valid = compile("available-catalogue-extension");
+    const validDryRun = dryRunInventoryMigration({ catalog, plan: valid, targetWorld: beforeWorld });
+    const begin = vi.spyOn(storage, "beginMigrationManifest");
+    const published = await applyInventoryMigrationPlan({
+      catalog, storage, plan: valid, dryRun: validDryRun, clock: clockAt(time3),
+    });
+    const manifest = await storage.readMigrationManifest(valid.migrationId);
+    const admittedInput = begin.mock.calls[0]?.[0];
+    if (admittedInput === undefined || manifest === undefined) throw new Error("Expected an actual published migration manifest.");
+    expect(manifest.state).toBe(InventoryMigrationManifestState.Completed);
+    expect(await storage.beginMigrationManifest(admittedInput)).toEqual({ manifest, created: false });
+    expect(await resumeInventoryMigrationManifest(storage, valid.migrationId)).toEqual(manifest);
+    expect(await storage.readWorld()).toEqual(published);
+    expect(await storage.readOperation(opening.operationId)).toEqual(retained);
+    expect(Object.values(published.projection.positions)).toEqual([{
+      /** The valid opening publishes at its authored item revision and placement. */
+      key: {
+        /** Preserve the imported stable item identity. */
+        itemId: "item-a",
+        /** Equal units on another revision must not hide a changed opening. */
+        itemRevisionId: "item-a-v2",
+        /** Preserve the migration's exact destination. */
+        placementNodeId: "migration-store",
+      },
+      /** Compare the entire measurement vector without losing unit or scale. */
+      measurements: {
+        /** The authored revision measures these two pieces on its primary axis. */
+        primary: {
+          /** Exact primary axis retained by item-a-v2. */
+          axisId: "pieces",
+          /** Exact quantity authored by the opening. */
+          quantity: parseQuantity("2", "piece"),
+        },
+        /** This scalar opening has no independent dimensions. */
+        independent: [],
+      },
+    }]);
+    begin.mockRestore();
+  });
+});
+
+
+/** Retry identity remains complete after the large durable plan is compacted. */
+describe("reviewed catalogue identity across migration retries", () => {
+  it.each([false, true])("rejects changed catalogue and reviewed result before resuming (applying=%s)", async (applying) => {
+    const catalog = createTabletCatalog();
+    const alternate = defineInventoryCatalog({
+      itemRevisions: catalog.itemRevisions, packagingRevisions: catalog.packagingRevisions,
+      activeItemRevisionIds: { "item-a": "item-a-v1" },
+    });
+    /** A supported failpoint leaves the real first batch ready for planner-free repair. */
+    let stop = applying;
+    const storage = createInMemoryInventoryDurableStorage({
+      failpoint: ({ stage, timing }) => {
+        if (stop && stage === InventoryStorageWriteStage.MigrationPublishWorld && timing === "before") {
+          stop = false;
+          throw new Error("Pause reviewed catalogue migration.");
+        }
+      },
+    });
+    const plan = defineInventoryMigration({ catalog, declaration: {
+      migrationId: "reviewed-catalogue-retry", sourceSystem: "reviewed-source", cutoverAtEpochMs: time0,
+      openingStock: [{ openingId: "opening", position: { itemId: "item-a", placementNodeId: "store" },
+        itemRevisionId: "item-a-v2", amount: stockAmount("2", "piece"),
+        source: { sourceType: "stock", sourceId: "opening" } }],
+    } });
+    const targetWorld = await storage.readWorld();
+    const dryRun = dryRunInventoryMigration({ catalog, plan, targetWorld });
+    const alternateDryRun = dryRunInventoryMigration({ catalog: alternate, plan, targetWorld });
+    const first = applyInventoryMigrationPlan({ catalog, storage, plan, dryRun, clock: clockAt(time1) });
+    if (applying) await expect(first).rejects.toThrow("Pause reviewed catalogue migration");
+    else await first;
+    /** Establish the actual retained lifecycle before either changed-catalogue retry. */
+    const manifest = await storage.readMigrationManifest(plan.migrationId);
+    /** The paused manifest must still expose precisely the original target world. */
+    const world = await storage.readWorld();
+    expect(manifest?.state).toBe(applying
+      ? InventoryMigrationManifestState.Applying : InventoryMigrationManifestState.Completed);
+    if (applying) expect(world).toEqual(targetWorld);
+    await expect(applyInventoryMigrationPlan({ catalog: alternate, storage, plan, dryRun, clock: clockAt(time2) }))
+      .rejects.toThrow("catalogue differs from the reviewed dry-run");
+    expect(await storage.readMigrationManifest(plan.migrationId)).toEqual(manifest);
+    expect(await storage.readWorld()).toEqual(world);
+    await expect(applyInventoryMigrationPlan({ catalog: alternate, storage, plan, dryRun: alternateDryRun, clock: clockAt(time2) }))
+      .rejects.toThrow("changed reviewed catalogue");
+    expect(await storage.readMigrationManifest(plan.migrationId)).toEqual(manifest);
+    expect(await storage.readWorld()).toEqual(world);
+    const completed = await applyInventoryMigrationPlan({ catalog, storage, plan, dryRun, clock: clockAt(time3) });
+    expect(completed.catalog).toEqual(dryRun.resultWorld.catalog);
+    expect(completed.catalogCommitment).toBe(dryRun.resultWorld.catalogCommitment);
+    expect(await applyInventoryMigrationPlan({ catalog, storage, plan, dryRun, clock: clockAt(time3) })).toEqual(completed);
+    /** Compaction removes the completed plan, while retaining the durable migration identity. */
+    const replayedManifest = await storage.readMigrationManifest(plan.migrationId);
+    expect(replayedManifest?.state).toBe(InventoryMigrationManifestState.Completed);
+    expect(replayedManifest?.plan).toBeUndefined();
+  });
+
+  it("rejects the losing valid catalogue at the shared concurrent begin owner", async () => {
+    const catalog = createTabletCatalog();
+    const alternate = defineInventoryCatalog({
+      itemRevisions: catalog.itemRevisions, packagingRevisions: catalog.packagingRevisions,
+      activeItemRevisionIds: { "item-a": "item-a-v1" },
+    });
+    const storage = createInMemoryInventoryDurableStorage();
+    const targetWorld = await storage.readWorld();
+    const plan = defineInventoryMigration({ catalog, declaration: {
+      migrationId: "concurrent-reviewed-catalogue", sourceSystem: "reviewed-source", cutoverAtEpochMs: time0,
+      openingStock: [{ openingId: "opening", position: { itemId: "item-a", placementNodeId: "store" },
+        itemRevisionId: "item-a-v2", amount: stockAmount("2", "piece"),
+        source: { sourceType: "stock", sourceId: "opening" } }],
+    } });
+    const dryRun = dryRunInventoryMigration({ catalog, plan, targetWorld });
+    const alternateDryRun = dryRunInventoryMigration({ catalog: alternate, plan, targetWorld });
+    /** Both public attempts capture the same base before either freezes the manifest. */
+    let releaseBoth = (): void => {};
+    const bothReached = new Promise<void>((resolve) => { releaseBoth = resolve; });
+    /** The original reviewed catalogue deterministically wins the real adapter begin lock. */
+    let releaseWinner = (): void => {};
+    const winnerFrozen = new Promise<void>((resolve) => { releaseWinner = resolve; });
+    /** Count actual Begin entries before either apply attempt can legitimately settle. */
+    let reached = 0;
+    /** Both actual roots must identify the reviewed winner and loser before either waits. */
+    const reachedCatalogRoots: string[] = [];
+    /** Preserve the real adapter admission and changed-intent checks. */
+    const original = storage.beginMigrationManifest.bind(storage);
+    /** Validate the two reviewed roots before allowing the deterministic winner to freeze. */
+    const begin = vi.spyOn(storage, "beginMigrationManifest").mockImplementation(async (input) => {
+      reachedCatalogRoots.push(input.plan.catalogRoot);
+      reached += 1;
+      if (reached === 2) releaseBoth();
+      await bothReached;
+      if (reachedCatalogRoots.length !== 2 || new Set(reachedCatalogRoots).size !== 2 ||
+          !reachedCatalogRoots.includes(dryRun.resultWorld.catalog.digest) ||
+          !reachedCatalogRoots.includes(alternateDryRun.resultWorld.catalog.digest)) {
+        throw new Error("Concurrent migration Begin did not present the two reviewed catalogue roots.");
+      }
+      if (input.plan.catalogRoot === dryRun.resultWorld.catalog.digest) {
+        try { return await original(input); } finally { releaseWinner(); }
+      }
+      await winnerFrozen;
+      return original(input);
+    });
+    /** Retain both real attempts so cleanup can drain a peer even after early validation failure. */
+    const attempts: [ReturnType<typeof applyInventoryMigrationPlan>, ReturnType<typeof applyInventoryMigrationPlan>] = [
+      applyInventoryMigrationPlan({
+        /** This reviewed catalogue deterministically owns the first real Begin. */
+        catalog,
+        /** Both attempts use the same durable manifest authority. */
+        storage,
+        /** Preserve the single genuine migration identity under contention. */
+        plan,
+        /** The winner uses the dry-run reviewed for its original catalogue. */
+        dryRun,
+        /** Give both attempts the same accepted durable record time. */
+        clock: clockAt(time1),
+      }),
+      applyInventoryMigrationPlan({
+        /** A different but valid reviewed catalogue must lose at the shared Begin owner. */
+        catalog: alternate,
+        /** The loser shares the winner's manifest identity and durable store. */
+        storage,
+        /** Keep physical intent fixed while the reviewed catalogue differs. */
+        plan,
+        /** The alternate dry-run is valid for this second catalogue. */
+        dryRun: alternateDryRun,
+        /** Time does not decide which catalogue wins the Begin gate. */
+        clock: clockAt(time1),
+      }),
+    ];
+    try {
+      await Promise.race([
+        bothReached,
+        ...attempts.map(
+          /** Preserve an early rejection so finally releases and drains the blocked peer. */
+          (attempt) => attempt.then(
+            /** Unexpected early success also cannot leave the other attempt waiting at Begin. */
+            () => {
+              if (reached < 2) throw new Error("Migration settled before both attempts reached Begin.");
+            },
+          ),
+        ),
+      ]);
+      /** Preserve the deterministic original-catalogue winner and alternate-catalogue loser order. */
+      const [winner, loser] = await Promise.allSettled(attempts);
+      expect(winner.status).toBe("fulfilled");
+      expect(loser.status).toBe("rejected");
+      if (loser.status !== "rejected") throw new Error("Changed reviewed catalogue won the same migration identity.");
+      expect(String(loser.reason)).toContain("changed reviewed catalogue");
+      expect((await storage.readWorld()).catalog).toEqual(dryRun.resultWorld.catalog);
+      expect((await storage.readMigrationManifest(plan.migrationId))?.state).toBe(InventoryMigrationManifestState.Completed);
+    } finally {
+      releaseBoth();
+      releaseWinner();
+      // Keep the adapter gate installed until every started attempt has stopped using it.
+      await Promise.allSettled(attempts);
+      begin.mockRestore();
+    }
   });
 });

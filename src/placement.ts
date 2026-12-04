@@ -99,7 +99,62 @@ export function normalizeInventoryPlacementChange(
   };
 }
 
-/** Apply direct-parent transitions together, preserving one-parent and acyclic topology. */
+/** Selected parent facts and destination policy required to validate one placement batch. */
+export interface PlanInventoryPlacementChangesInput {
+  /** Event establishing every resulting direct edge. */
+  readonly eventId: string;
+  /** Requested direct-parent transitions, normalized together before validation. */
+  readonly changes: readonly InventoryPlacementChange[];
+  /** Read the exact captured parent for selected nodes and their ancestors; undefined means truly unplaced. */
+  readonly parentNodeId: (nodeId: PlacementNodeId) => PlacementNodeId | undefined;
+  /** Return whether one destination accepts direct placement under event-final metadata. */
+  readonly acceptsPlacement: (nodeId: PlacementNodeId) => boolean;
+}
+
+/** Validate one complete final forest and return only its normalized direct-edge changes. */
+export function planInventoryPlacementChanges({
+  eventId,
+  changes,
+  parentNodeId,
+  acceptsPlacement,
+}: PlanInventoryPlacementChangesInput): readonly InventoryPlacementChange[] {
+  if (changes.length === 0) return [];
+  assertInventoryIdentity(eventId, "placement eventId");
+  /** Detached transitions retain caller order through validation and publication. */
+  const normalizedChanges = changes.map(normalizeInventoryPlacementChange);
+  /** Only changed edges are overlaid; an explicit undefined value makes that node a root. */
+  const nextParentByNodeId = new Map<PlacementNodeId, PlacementNodeId | undefined>();
+  for (const change of normalizedChanges) {
+    if (nextParentByNodeId.has(change.nodeId)) {
+      throw new Error("Placement event changes node '" + change.nodeId + "' more than once.");
+    }
+    const currentParentNodeId = parentNodeId(change.nodeId);
+    if (currentParentNodeId !== change.fromParentNodeId) {
+      throw new Error(
+        "Placement node '" + change.nodeId + "' expected parent '" +
+        (change.fromParentNodeId ?? "<unplaced>") + "', not '" +
+        (currentParentNodeId ?? "<unplaced>") + "'.",
+      );
+    }
+    nextParentByNodeId.set(change.nodeId, change.toParentNodeId);
+  }
+  /** Cycle checks see every final edge, including explicit removal of a current parent. */
+  const finalParentNodeId = (nodeId: PlacementNodeId): PlacementNodeId | undefined =>
+    nextParentByNodeId.has(nodeId) ? nextParentByNodeId.get(nodeId) : parentNodeId(nodeId);
+  /** Only multi-change batches can reuse acyclic suffixes under this fixed final-edge overlay. */
+  const completedFinalPaths = normalizedChanges.length > 1 ? new Set<PlacementNodeId>() : undefined;
+  for (const change of normalizedChanges) {
+    const destinationNodeId = change.toParentNodeId;
+    if (destinationNodeId === undefined) continue;
+    if (!acceptsPlacement(destinationNodeId)) {
+      throw new Error("Placement node '" + destinationNodeId + "' does not accept direct placement.");
+    }
+    assertPlacementChangeHasNoCycle(finalParentNodeId, change.nodeId, completedFinalPaths);
+  }
+  return normalizedChanges;
+}
+
+/** Apply validated direct-parent changes and update only their touched child-index rows. */
 export function applyInventoryPlacementChanges({
   state,
   eventId,
@@ -108,105 +163,57 @@ export function applyInventoryPlacementChanges({
   mutatePrivateBatch = false,
 }: ApplyInventoryPlacementChangesInput): InventoryPlacementState {
   if (changes.length === 0) return state;
-  assertInventoryIdentity(eventId, "placement eventId");
-  const normalizedChanges = changes.map(normalizeInventoryPlacementChange);
-  const seenNodeIds = new Set<PlacementNodeId>();
+  /** Use the same semantic plan as selected native publication. */
+  const normalizedChanges = planInventoryPlacementChanges({
+    eventId,
+    changes,
+    acceptsPlacement,
+    /** Canonical and selected native plans share the same current-parent semantic boundary. */
+    parentNodeId: (nodeId) => inventorySparseRecordValue(state.relationByNodeId, nodeId)?.parentNodeId,
+  });
   // A batch already owns its detached maps. Clone only for public single-event replay.
-  const relations: Record<PlacementNodeId, InventoryPlacementRelation> =
-    mutatePrivateBatch
-      ? (state.relationByNodeId as Record<PlacementNodeId, InventoryPlacementRelation>)
-      : cloneInventorySparseRecord(state.relationByNodeId);
-  /** Old/new parent pairs used to update only touched child-index rows. */
-  const parentChanges = new Map<
-    PlacementNodeId,
-    {
-      /** Direct parent before this event, when one existed. */
-      readonly oldParentNodeId?: PlacementNodeId;
-      /** Direct parent after this event, when one exists. */
-      readonly newParentNodeId?: PlacementNodeId;
-    }
-  >();
+  const relations: Record<PlacementNodeId, InventoryPlacementRelation> = mutatePrivateBatch
+    ? (state.relationByNodeId as Record<PlacementNodeId, InventoryPlacementRelation>)
+    : cloneInventorySparseRecord(state.relationByNodeId);
   for (const change of normalizedChanges) {
-    if (seenNodeIds.has(change.nodeId)) {
-      throw new Error(
-        `Placement event changes node '${change.nodeId}' more than once.`
-      );
-    }
-    seenNodeIds.add(change.nodeId);
-    const current = inventorySparseRecordValue(relations, change.nodeId);
-    const currentParentNodeId = current?.parentNodeId;
-    if (currentParentNodeId !== change.fromParentNodeId) {
-      throw new Error(
-        `Placement node '${change.nodeId}' expected parent '${
-          change.fromParentNodeId ?? "<unplaced>"
-        }', not '${currentParentNodeId ?? "<unplaced>"}'.`
-      );
-    }
-    parentChanges.set(change.nodeId, {
-      ...(currentParentNodeId === undefined
-        ? {}
-        : { oldParentNodeId: currentParentNodeId }),
-      ...(change.toParentNodeId === undefined
-        ? {}
-        : { newParentNodeId: change.toParentNodeId }),
-    });
     if (change.toParentNodeId === undefined) {
       deleteInventorySparseRecordValue(relations, change.nodeId);
-      continue;
+    } else {
+      setInventorySparseRecordValue(relations, change.nodeId, {
+        nodeId: change.nodeId,
+        parentNodeId: change.toParentNodeId,
+        createdByEventId: eventId,
+      });
     }
-    setInventorySparseRecordValue(relations, change.nodeId, {
-      nodeId: change.nodeId,
-      parentNodeId: change.toParentNodeId,
-      createdByEventId: eventId,
-    });
   }
-  for (const change of normalizedChanges) {
-    const parentNodeId = change.toParentNodeId;
-    if (parentNodeId === undefined) continue;
-    if (!acceptsPlacement(parentNodeId)) {
-      throw new Error(
-        `Placement node '${parentNodeId}' does not accept direct placement.`
-      );
-    }
-    assertPlacementChangeHasNoCycle(relations, change.nodeId);
-  }
-  const childrenByParent: Record<PlacementNodeId, readonly PlacementNodeId[]> =
-    mutatePrivateBatch
-      ? (state.childNodeIdsByParentNodeId as Record<PlacementNodeId, readonly PlacementNodeId[]>)
-      : cloneInventorySparseRecord(state.childNodeIdsByParentNodeId);
+  /** Own or copy retained child postings before updating the touched parent buckets. */
+  const childrenByParent: Record<PlacementNodeId, readonly PlacementNodeId[]> = mutatePrivateBatch
+    ? (state.childNodeIdsByParentNodeId as Record<PlacementNodeId, readonly PlacementNodeId[]>)
+    : cloneInventorySparseRecord(state.childNodeIdsByParentNodeId);
   /** Mutable child sets only for parents touched by this event. */
   const touchedChildren = new Map<PlacementNodeId, Set<PlacementNodeId>>();
   /** Return the mutable child set for one parent touched by this event. */
   const mutableChildren = (parentNodeId: PlacementNodeId): Set<PlacementNodeId> => {
     const existing = touchedChildren.get(parentNodeId);
     if (existing !== undefined) return existing;
-    const created = new Set(
-      inventorySparseRecordValue(childrenByParent, parentNodeId) ?? []
-    );
+    const created = new Set(inventorySparseRecordValue(childrenByParent, parentNodeId) ?? []);
     touchedChildren.set(parentNodeId, created);
     return created;
   };
-  for (const [nodeId, change] of parentChanges) {
-    if (change.oldParentNodeId !== undefined) {
-      mutableChildren(change.oldParentNodeId).delete(nodeId);
-    }
-    if (change.newParentNodeId !== undefined) {
-      mutableChildren(change.newParentNodeId).add(nodeId);
-    }
+  for (const change of normalizedChanges) {
+    if (change.fromParentNodeId !== undefined) mutableChildren(change.fromParentNodeId).delete(change.nodeId);
+    if (change.toParentNodeId !== undefined) mutableChildren(change.toParentNodeId).add(change.nodeId);
   }
   for (const [parentNodeId, childNodeIds] of touchedChildren) {
     if (childNodeIds.size === 0) {
       deleteInventorySparseRecordValue(childrenByParent, parentNodeId);
-      continue;
+    } else {
+      const ordered = [...childNodeIds];
+      ordered.sort(compareInventoryIdentityText);
+      setInventorySparseRecordValue(childrenByParent, parentNodeId, ordered);
     }
-    const ordered = [...childNodeIds];
-    ordered.sort(compareInventoryIdentityText);
-    setInventorySparseRecordValue(childrenByParent, parentNodeId, ordered);
   }
-  return {
-    relationByNodeId: relations,
-    childNodeIdsByParentNodeId: childrenByParent,
-  };
+  return { relationByNodeId: relations, childNodeIdsByParentNodeId: childrenByParent };
 }
 
 /** Return one node's current direct parent, or undefined when it is a root/unplaced node. */
@@ -226,11 +233,31 @@ export interface InventoryPlacementNodesChildrenFirstInput {
   readonly nodeIds: readonly PlacementNodeId[];
 }
 
-/** Order selected children before parents, preserving identity order between selected components. */
+/** Selected direct parents needed to order touched embodied nodes for retirement. */
+export interface InventoryPlacementNodesChildrenFirstFromParentsInput {
+  /** Already selected node identities; the caller's list is never changed. */
+  readonly nodeIds: readonly PlacementNodeId[];
+  /** Read only one selected node's current direct parent. */
+  readonly parentNodeId: (nodeId: PlacementNodeId) => PlacementNodeId | undefined;
+}
+
+/** Read canonical direct parents through the same selected child-before-parent owner. */
 export function inventoryPlacementNodesChildrenFirst({
   state,
   nodeIds,
 }: InventoryPlacementNodesChildrenFirstInput): readonly PlacementNodeId[] {
+  return inventoryPlacementNodesChildrenFirstFromParents({
+    nodeIds,
+    /** Only selected direct edges are needed by the ordering algorithm. */
+    parentNodeId: (nodeId) => inventorySparseRecordValue(state.relationByNodeId, nodeId)?.parentNodeId,
+  });
+}
+
+/** Order selected children before parents, preserving identity order between selected components. */
+export function inventoryPlacementNodesChildrenFirstFromParents({
+  parentNodeId,
+  nodeIds,
+}: InventoryPlacementNodesChildrenFirstFromParentsInput): readonly PlacementNodeId[] {
   if (nodeIds.length < 2) return nodeIds;
   /** Membership limits every ordering edge to the selected component. */
   const selectedNodeIds = new Set(nodeIds);
@@ -241,17 +268,14 @@ export function inventoryPlacementNodesChildrenFirst({
   /** Selected roots become a private LIFO work list for the iterative traversal. */
   const pendingNodeIds: PlacementNodeId[] = [];
   for (const nodeId of sortedNodeIds) {
-    const parentNodeId = inventorySparseRecordValue(
-      state.relationByNodeId,
-      nodeId
-    )?.parentNodeId;
-    if (parentNodeId === undefined || !selectedNodeIds.has(parentNodeId)) {
+    const selectedParentNodeId = parentNodeId(nodeId);
+    if (selectedParentNodeId === undefined || !selectedNodeIds.has(selectedParentNodeId)) {
       pendingNodeIds.push(nodeId);
       continue;
     }
-    const children = childrenBySelectedParent.get(parentNodeId);
+    const children = childrenBySelectedParent.get(selectedParentNodeId);
     if (children === undefined) {
-      childrenBySelectedParent.set(parentNodeId, [nodeId]);
+      childrenBySelectedParent.set(selectedParentNodeId, [nodeId]);
     } else {
       children.push(nodeId);
     }
@@ -350,16 +374,22 @@ export function inventoryPlacementSubtreeNodeIds(
 
 /** Require the final parent chain for one changed node to remain acyclic. */
 function assertPlacementChangeHasNoCycle(
-  relations: Readonly<Record<PlacementNodeId, InventoryPlacementRelation>>,
-  changedNodeId: PlacementNodeId
+  parentNodeId: (nodeId: PlacementNodeId) => PlacementNodeId | undefined,
+  changedNodeId: PlacementNodeId,
+  /** Multi-change batches retain nodes proven acyclic under this same final-edge overlay. */
+  completedFinalPaths: Set<PlacementNodeId> | undefined,
 ): void {
+  /** Only this changed node and its final ancestor path participate in the cycle check. */
   const visited = new Set<PlacementNodeId>();
   let current: PlacementNodeId | undefined = changedNodeId;
-  while (current !== undefined) {
+  while (current !== undefined && !completedFinalPaths?.has(current)) {
     if (visited.has(current)) {
       throw new Error(`Placement graph contains a cycle at '${current}'.`);
     }
     visited.add(current);
-    current = inventorySparseRecordValue(relations, current)?.parentNodeId;
+    current = parentNodeId(current);
+  }
+  if (completedFinalPaths !== undefined) {
+    for (const nodeId of visited) completedFinalPaths.add(nodeId);
   }
 }

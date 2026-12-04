@@ -1,3 +1,7 @@
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
+import { inventoryCatalogBootstrapIsAvailable } from "./scoped-catalog-context.js";
+import type { InventoryReservationStockSource } from "./reservation-stock.js";
+import { inventoryCatalogRootFromSnapshot } from "./keyed-catalog-store.js";
 import { stampInventoryOperationReplay } from "./operation-replay.js";
 import {
   inventoryIntentFingerprint,
@@ -20,6 +24,7 @@ import {
   assertInventoryEpochMilliseconds,
   commitInventoryEvent,
   InventoryEventKind,
+  InventoryTransferLifecycleAction,
   type InventoryCommittedEvent,
   type InventoryEventDraft,
 } from "./events.js";
@@ -29,6 +34,8 @@ import {
 } from "./projection.js";
 import {
   assertInventoryReservationsFeasible,
+  assertInventoryAffectedReservationsFeasible,
+  inventoryReservationCompetitionBookForPositions,
   inspectWorkingInventoryReservationFeasibility,
   InventoryReservationFeasibilityStatus,
   InventoryReservationOperationKind,
@@ -71,7 +78,7 @@ export interface InventoryOperationPlanningContext {
 
 /** How one operation treats active claims after physical stock changes. */
 export enum InventoryReservationProtection {
-  /** Reject unless every active claim remains simultaneously fulfillable. */
+  /** Keep the complete affected claim component fulfillable; operations without a component proof check all active claims. */
   ProtectClaims = "protect-claims",
   /** Record explicit physical truth even when outstanding claims become short. */
   RecordPhysicalTruth = "record-physical-truth",
@@ -110,14 +117,16 @@ export interface CommitInventoryOperationResult {
 
 /** Inputs for planning/freezing/publishing one inventory operation. */
 export interface CommitInventoryOperationInput {
-  /** Frozen catalogue used by event/claim validation. */
-  readonly catalog: InventoryCatalog;
+  /** Catalogue coherent with the produced logical plan, or definitions resolved from each captured planning world. */
+  readonly catalog: InventoryCatalog | ((world: InventoryWorldState) => InventoryCatalog);
   /** Durable adapter. */
   readonly storage: InventoryDurableStorage;
   /** Stable operation/idempotency identity. */
   readonly operationId: string;
   /** Stable command-intent fingerprint. */
   readonly intentFingerprint: string;
+  /** Optional reject-only check of frozen evidence after fingerprint equality, before any retained operation resumes. */
+  readonly assertRetainedIntent?: (operation: InventoryDurableOperation) => void;
   /** Durable record-time clock. */
   readonly clock: InventoryClock;
   /** Whether explicit negative physical stock is permitted. */
@@ -139,6 +148,7 @@ export async function commitInventoryOperation({
   storage,
   operationId,
   intentFingerprint,
+  assertRetainedIntent,
   clock,
   deficitPolicy,
   plan,
@@ -152,6 +162,7 @@ export async function commitInventoryOperation({
     const existing = await storage.readOperation(operationId);
     if (existing === undefined) return undefined;
     assertSameIntent(existing, intentFingerprint);
+    assertRetainedIntent?.(existing);
     const receipt = await resumeInventoryDurableOperation(storage, operationId);
     const completedWorld = await storage.readWorld();
     const event = completedInventoryOperationEvent(receipt, completedWorld);
@@ -171,9 +182,11 @@ export async function commitInventoryOperation({
     assertInventoryEpochMilliseconds(recordedAtEpochMs, "inventory durable record time");
     let durablePlan: InventoryDurableOperationPlan;
     try {
-      assertInventoryCatalogRetainsSnapshot(catalog, world.catalog);
+      /** Ordinary canonical commands follow the current world after each publication conflict. */
+      const planningCatalog = typeof catalog === "function" ? catalog(world) : catalog;
+      assertInventoryCatalogRetainsSnapshot(planningCatalog, world.catalog);
       const logicalPlan = await plan({ world, recordedAtEpochMs });
-      durablePlan = createDurableOperationPlan({ catalog, world, recordedAtEpochMs, operationId, intentFingerprint, deficitPolicy, logicalPlan });
+      durablePlan = createDurableOperationPlan({ catalog: planningCatalog, world, recordedAtEpochMs, operationId, intentFingerprint, deficitPolicy, logicalPlan });
     } catch (error) {
       // A matching caller may have published before this attempt read its planning world.
       const concurrent = await readReplay();
@@ -191,6 +204,7 @@ export async function commitInventoryOperation({
       });
       const begun = beginResult.operation;
       assertSameIntent(begun, intentFingerprint);
+      if (!beginResult.created) assertRetainedIntent?.(begun);
       const receipt = await resumeInventoryDurableOperation(
         storage,
         operationId
@@ -272,7 +286,7 @@ function createDurableOperationPlan({
   // Once a catalogue exists in durable truth, normal commands cannot smuggle newer definitions
   // into the next world. Publish that complete retained catalogue as its own event first.
   if (
-    world.revision > 0 &&
+    !inventoryCatalogBootstrapIsAvailable(world.catalogCommitment, world.projection.lastRecordSequence) &&
     world.catalog.digest !== catalog.digest &&
     logicalPlan.event?.kind !== InventoryEventKind.CatalogPublication
   ) {
@@ -282,6 +296,7 @@ function createDurableOperationPlan({
   }
   if (
     logicalPlan.event?.kind === InventoryEventKind.CatalogPublication &&
+    logicalPlan.event.catalogDelta === undefined &&
     logicalPlan.event.catalogDigest !== catalog.digest
   ) {
     throw new Error(
@@ -373,7 +388,8 @@ function createDurableOperationPlan({
       countDelta === undefined &&
       inventoryReservationConsumptionDoesNotIncreaseShortage({
         catalog,
-        baseWorld: world,
+        baseProjection: world.projection,
+        baseReservations: world.reservations,
         projection,
         reservations,
         recordedAtEpochMs,
@@ -388,17 +404,46 @@ function createDurableOperationPlan({
   ) {
     // Explicit claims use the durable record time, even when their action is backdated.
     // Physical-only recording leaves retained claims and their derived shortages intact.
-    assertInventoryReservationsFeasible({
-      catalog,
-      projection,
-      book: reservations,
-      atEpochMs: recordedAtEpochMs,
-    });
+    // A physical event can remove the very resource that connected surviving claims.
+    // Keep its pre-event competition proof; do not rediscover membership from depleted stock.
+    if (reservationDelta === undefined && committedEvent?.transferLifecycle?.action === InventoryTransferLifecycleAction.Prepare) {
+      // Preparation protects its original source competition component; unrelated existing shortages do not block it.
+      const competition = inventoryReservationCompetitionBookForPositions({
+        catalog, projection: world.projection, book: world.reservations, atEpochMs: recordedAtEpochMs,
+        positions: committedEvent.transferLifecycle.lines.map(
+          /** Retain the physical sources before preparation removes their available capacity. */
+          (line) => line.sourcePosition),
+      });
+      assertInventoryReservationsFeasible({ catalog, projection, book: competition, atEpochMs: recordedAtEpochMs });
+    } else if (reservationDelta === undefined && committedEvent?.kind === InventoryEventKind.RevisionTransition) {
+      // Keep pre-event source edges and real target capacity introduced by the reviewed form rewrite.
+      const competition = inventoryReservationCompetitionBookForPositions({
+        catalog, projection: world.projection, book: world.reservations, atEpochMs: recordedAtEpochMs,
+        positions: committedEvent.stockEffects.map(
+          /** Capture both sides before the rewrite changes their exact form capacity. */
+          (effect) => effect.position),
+        /** Existing or newly funded targets retain their own active claim competition. */
+        resultingProjection: projection,
+      });
+      assertInventoryReservationsFeasible({ catalog, projection, book: competition, atEpochMs: recordedAtEpochMs });
+    } else if (reservationDelta === undefined || committedEvent !== undefined) {
+      assertInventoryReservationsFeasible({ catalog, projection, book: reservations, atEpochMs: recordedAtEpochMs });
+    } else {
+      const previousReservation = inventorySparseRecordValue(world.reservations.reservations, reservationDelta.reservation.reservationId);
+      assertInventoryAffectedReservationsFeasible({
+        catalog, projection, book: reservations, atEpochMs: recordedAtEpochMs,
+        reservationId: reservationDelta.reservation.reservationId,
+        ...(previousReservation === undefined ? {} : { previousReservation }),
+      });
+    }
   }
   const catalogSnapshot = inventoryCatalogSnapshot(catalog);
+  const catalogCommitment = committedEvent?.catalogDelta?.catalogRoot ?? (world.catalog.digest === catalogSnapshot.digest
+    ? world.catalogCommitment : inventoryCatalogRootFromSnapshot(catalogSnapshot));
   const nextWorld: InventoryWorldState = {
     revision: world.revision + 1,
     catalog: catalogSnapshot,
+    catalogCommitment,
     projection,
     reservations,
     counts,
@@ -410,6 +455,7 @@ function createDurableOperationPlan({
     baseWorldRoot,
     catalog: catalogSnapshot,
     catalogRoot: catalog.digest,
+    catalogCommitment,
     deficitPolicy,
     ...(committedEvent === undefined ? {} : { event: committedEvent }),
     ...(reservationDelta === undefined ? {} : { reservationDelta }),
@@ -433,7 +479,7 @@ function createDurableOperationPlan({
 /** Inputs for checking that one Consume delta is exactly the Issue fact it claims. */
 interface AssertReservationConsumptionMatchesIssueInput {
   /** Frozen catalogue used to resolve the reservation measurement axis. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Published reservation book before the Consume transition. */
   readonly baseBook: InventoryReservationBook;
   /** Validated one-row Consume transition produced by the planner. */
@@ -482,8 +528,11 @@ function reservationLifecycleEvidenceFingerprint(
   ]);
 }
 
-/** Reject a Consume transition unless one exact Issue removes every frozen allocation. */
-function assertReservationConsumptionMatchesIssue({
+/**
+ * Check that one paired Issue removes every frozen allocation of an already-validated Consume delta.
+ * Callers must validate the delta's lifecycle transition and the paired Issue event before this cross-check.
+ */
+export function assertReservationConsumptionMatchesIssue({
   catalog,
   baseBook,
   reservationDelta,
@@ -585,11 +634,13 @@ function assertReservationConsumptionMatchesIssue({
 /** Inputs for proving a Consume transition does not worsen any surviving claim group. */
 interface InventoryReservationConsumptionShortageInput {
   /** Frozen catalogue used by both exact feasibility calculations. */
-  readonly catalog: InventoryCatalog;
-  /** Published world before the atomic Issue and Consume transition. */
-  readonly baseWorld: InventoryWorldState;
+  readonly catalog: InventoryCatalogLookup;
+  /** Captured physical dependencies before the atomic Issue and Consume transition. */
+  readonly baseProjection: InventoryReservationStockSource;
+  /** Captured complete competing claim component before consumption. */
+  readonly baseReservations: InventoryReservationBook;
   /** Projection after applying the paired Issue event. */
-  readonly projection: InventoryWorldState["projection"];
+  readonly projection: InventoryReservationStockSource;
   /** Reservation book after closing the consumed reservation. */
   readonly reservations: InventoryReservationBook;
   /** Same durable time used to interpret both reservation books. */
@@ -598,10 +649,15 @@ interface InventoryReservationConsumptionShortageInput {
   readonly consumedReservationId: string;
 }
 
-/** Return true only when every surviving exact claim group keeps or reduces its shortage. */
-function inventoryReservationConsumptionDoesNotIncreaseShortage({
+/**
+ * Return true only when every surviving exact claim group keeps or reduces its shortage.
+ * Callers supply comparable before/after stock and claim views at the same durable record-time cut,
+ * after validating the paired Consume/Issue transition; this does not validate arbitrary deltas.
+ */
+export function inventoryReservationConsumptionDoesNotIncreaseShortage({
   catalog,
-  baseWorld,
+  baseProjection,
+  baseReservations,
   projection,
   reservations,
   recordedAtEpochMs,
@@ -618,8 +674,8 @@ function inventoryReservationConsumptionDoesNotIncreaseShortage({
   if (after.status === InventoryReservationFeasibilityStatus.Feasible) return true;
   const before = inspectWorkingInventoryReservationFeasibility({
     catalog,
-    projection: baseWorld.projection,
-    book: baseWorld.reservations,
+    projection: baseProjection,
+    book: baseReservations,
     atEpochMs: recordedAtEpochMs,
   });
   // Revision-scoped groups may share item/axis/unit. A surviving reservation
@@ -693,10 +749,11 @@ export async function resumeInventoryDurableOperation(
   if (operation.state === InventoryDurableOperationState.Aborted) {
     throw new Error("Aborted inventory operation cannot be resumed.");
   }
-  if (operation.plan === undefined) {
+  const repairPlan = operation.plan ?? operation.segmentedPlan;
+  if (repairPlan === undefined) {
     throw new Error("Applying inventory operation has no frozen repair plan.");
   }
-  if (operation.plan.event !== undefined) {
+  if (repairPlan.event !== undefined) {
     await storage.writeEvent(operationId);
     await storage.writeProjection(operationId);
   }

@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as stockScope from "../src/stock-scope.js";
+import { planInventoryReservationBinding } from "../src/picking.js";
 import {
   InventoryAllocationMethod,
   InventoryAmountKind,
@@ -21,6 +23,7 @@ import { inventoryStockPositionIdentity } from "../src/model.js";
 import {
   canonicalForwardingStorage,
   createTestInventory,
+  createTabletCatalog,
   loosePosition,
   time0,
   time1,
@@ -1349,4 +1352,59 @@ describe("native policy and reservation safety", () => {
     expect(report.status).toBe(InventoryReservationFeasibilityStatus.Shortage);
     expect(report.groups[0]?.shortage).toEqual(parseQuantity("1", "piece"));
   });
+});
+
+it("keeps a canonical subtree binding on its already selected signed pool", async () => {
+  const catalog = createTabletCatalog();
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createTestInventory(canonicalForwardingStorage(storage), catalog);
+  for (let index = 0; index < 8; index += 1) {
+    const nodeId = "binding-chain-" + index;
+    await inventory.placement.move({ operationId: "bind-parent-" + index, occurredAtEpochMs: time0,
+      nodeId, into: index === 0 ? "binding-root" : "binding-chain-" + (index - 1) });
+    await inventory.stock.receive({ operationId: "bind-stock-" + index, occurredAtEpochMs: time0,
+      to: loosePosition(nodeId), amount: stockAmount("1", "piece") });
+  }
+  /** This same-item position must stay outside the subtree-bound pool. */
+  await inventory.stock.receive({ operationId: "bind-stock-outside", occurredAtEpochMs: time0,
+    to: loosePosition("binding-outside"), amount: stockAmount("1", "piece") });
+  const world = await storage.readWorld();
+  /** Observe the real internal lazy rows, without changing the immutable caller world or command. */
+  const originalReader = stockScope.inventoryStockPoolRowReader;
+  let capturedRows = 0;
+  /** Record actual direct stock placements so equal work counts cannot conceal an outside-row substitution. */
+  const capturedPlacementNodeIds: Array<string | undefined> = [];
+  const factory = vi.spyOn(stockScope, "inventoryStockPoolRowReader").mockImplementation((...args) => {
+    const readRow = originalReader(...args);
+    return (...rowArgs) => {
+      const row = readRow(...rowArgs);
+      capturedRows += 1;
+      capturedPlacementNodeIds.push(rowArgs[0].key.placementNodeId);
+      vi.spyOn(row, "ancestry", "get").mockImplementation(() => {
+        throw new Error("Canonical binding expanded an already selected ancestry.");
+      });
+      return row;
+    };
+  });
+  try {
+    const plan = planInventoryReservationBinding({ catalog, world,
+      selector: inventoryStockSelector("item-a", { withinPlacementNodeIds: ["binding-root"] }),
+      amount: stockAmount("1", "piece"), method: InventoryAllocationMethod.Fifo,
+      atEpochMs: time1, reservationAtEpochMs: time2, reservationId: "canonical-binding" });
+    expect(capturedRows).toBe(8);
+    expect(capturedPlacementNodeIds.sort()).toEqual(
+      Array.from({ length: 8 }, (_, index) => "binding-chain-" + index),
+    );
+    expect(plan.lines.map((line) => line.allocatedPrimary)).toEqual([parseQuantity("1", "piece")]);
+    expect(Array.from({
+      /** Preserve the eight placements explicitly populated by this fixture. */
+      length: 8,
+    },
+      /** Every permitted result must be one of the eight authored subtree stock placements. */
+      (_, index) => "binding-chain-" + index,
+    )).toContain(plan.lines[0]?.position.placementNodeId);
+    expect(plan.shortfall).toEqual(parseQuantity("0", "piece"));
+  } finally {
+    factory.mockRestore();
+  }
 });

@@ -10,10 +10,12 @@ import {
   defineScalarInventoryPackaging,
   extendInventoryCatalog,
   inventoryAmountFromUnit,
+  listInventoryPackagingRevisions,
   measuredStockAmount,
   packageAmount,
   stockAmount,
   unitCode,
+  type InventoryItemDefinitionRevision,
 } from "../src/index.js";
 import {
   applyInventoryCommittedEvent,
@@ -179,6 +181,86 @@ describe("catalogue, revisions, measurements, and stock verbs", () => {
         label: "Mixed package/base split",
       })
     ).toThrow("must exactly equal the parent quantity");
+  });
+
+  it("lists one item's retained packages in public order across unrelated revisions and extension", () => {
+    const oldItem = defineScalarInventoryItem({
+      itemId: "selected-item", revisionId: "selected-item-v1", unit: "piece",
+    });
+    const currentItem = defineScalarInventoryItem({
+      itemId: oldItem.itemId, revisionId: "selected-item-v2", unit: "piece",
+    });
+    const unrelated = defineScalarInventoryItem({
+      itemId: "unrelated-item", revisionId: "unrelated-item-v1", unit: "piece",
+    });
+    /** Keep unrelated retained revisions present while selecting only one item's history. */
+    const unrelatedItems: InventoryItemDefinitionRevision[] = [unrelated];
+    /** Every declared stable item has an explicit current revision. */
+    const activeItemRevisionIds: Record<string, string> = {
+      [oldItem.itemId]: currentItem.revisionId,
+      [unrelated.itemId]: unrelated.revisionId,
+    };
+    for (let index = 1; index < 32; index += 1) {
+      const item = defineScalarInventoryItem({
+        itemId: `unrelated-item-${index}`, revisionId: `unrelated-item-${index}-v1`, unit: "piece",
+      });
+      unrelatedItems.push(item);
+      activeItemRevisionIds[item.itemId] = item.revisionId;
+    }
+    const oldBox = defineScalarInventoryPackaging({
+      revisionId: "selected-box-v1", item: oldItem, packageUnit: "box", contains: "12",
+    });
+    const currentBox = defineScalarInventoryPackaging({
+      revisionId: "selected-box-v2", item: currentItem, packageUnit: "box", contains: "24",
+    });
+    const oldCarton = defineScalarInventoryPackaging({
+      revisionId: "selected-carton-v1", item: oldItem, packageUnit: "carton", contains: "120",
+    });
+    const unrelatedBox = defineScalarInventoryPackaging({
+      revisionId: "unrelated-box-v1", item: unrelated, packageUnit: "box", contains: "6",
+    });
+    const catalog = defineInventoryCatalog({
+      itemRevisions: [currentItem, ...unrelatedItems, oldItem],
+      activeItemRevisionIds,
+      packagingRevisions: [oldCarton, unrelatedBox, currentBox, oldBox],
+    });
+
+    expect(catalog.itemRevisions).toHaveLength(34);
+    expect(catalog.itemRevisionsForItem(unrelated.itemId)).toEqual([unrelated]);
+    expect(listInventoryPackagingRevisions({ catalog, itemId: unrelated.itemId })).toEqual([unrelatedBox]);
+    expect(catalog.itemRevisionsForItem(oldItem.itemId)).toEqual([oldItem, currentItem]);
+    expect(catalog.itemRevisionsForItem("absent-item")).toEqual([]);
+    expect(listInventoryPackagingRevisions({ catalog, itemId: oldItem.itemId })).toEqual([
+      oldBox, currentBox, oldCarton,
+    ]);
+    expect(listInventoryPackagingRevisions({
+      catalog, itemId: oldItem.itemId, itemRevisionId: oldItem.revisionId,
+    })).toEqual([oldBox, oldCarton]);
+    expect(listInventoryPackagingRevisions({
+      catalog, itemId: oldItem.itemId, itemRevisionId: unrelated.revisionId,
+    })).toEqual([]);
+    expect(listInventoryPackagingRevisions({ catalog, itemId: "absent-item" })).toEqual([]);
+
+    const nextItem = defineScalarInventoryItem({
+      itemId: oldItem.itemId, revisionId: "selected-item-v3", unit: "piece",
+    });
+    const nextBag = defineScalarInventoryPackaging({
+      revisionId: "selected-bag-v3", item: nextItem, packageUnit: "bag", contains: "4",
+    });
+    const extended = extendInventoryCatalog({
+      catalog, itemRevisions: [nextItem],
+      activeItemRevisionIds: { [oldItem.itemId]: nextItem.revisionId },
+      packagingRevisions: [nextBag],
+    });
+    expect(extended.activeItem(oldItem.itemId)).toEqual(nextItem);
+    expect(extended.itemRevisionsForItem(oldItem.itemId)).toEqual([oldItem, currentItem, nextItem]);
+    expect(listInventoryPackagingRevisions({ catalog: extended, itemId: oldItem.itemId })).toEqual([
+      nextBag, oldBox, currentBox, oldCarton,
+    ]);
+    expect(catalog.itemRevisionsForItem(oldItem.itemId)).toEqual([oldItem, currentItem]);
+    expect(listInventoryPackagingRevisions({ catalog, itemId: oldItem.itemId })).toEqual([
+      oldBox, currentBox, oldCarton,
+    ]);
   });
 
   it("extends retained catalogue facts append-only and rejects revision redefinition", () => {

@@ -2,7 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 import {
   inventoryEventDependencyIndexKeys,
   inventoryEventDependencyKeys,
+  inventoryEventMatchesQuery,
+  inventoryEventResourceKeys,
+  normalizeInventoryEventQuery,
 } from "../src/event-query.js";
+import * as eventWhereaboutsMembership from "../src/whereabouts-membership.js";
+import * as eventPositionIdentity from "../src/model.js";
 import { loadInventoryHistoricalDependencies } from "../src/historical-dependencies.js";
 import { inventoryLotIdentity, inventoryStockPositionIdentity } from "../src/model.js";
 import { projectInventoryEvents } from "../src/projection.js";
@@ -24,6 +29,143 @@ import {
 } from "./test-fixtures.js";
 
 describe("indexed retained event history", () => {
+
+  /** One genuine wide placed receipt exercises writer discovery without manufacturing cohort evidence. */
+  it("collects writer whereabouts dimensions within two effect visits per placed row", async () => {
+    const inventory = createTestInventory();
+    const rowCount = 32;
+    const received = await inventory.stock.receiveMany({
+      operationId: "writer-membership-wide", occurredAtEpochMs: time0,
+      lines: Array.from({ length: rowCount }, /** Keep every receipt row physically distinct. */ (_, index) => ({
+        to: loosePosition("writer-membership-" + index), amount: stockAmount("1", "piece"),
+      })),
+    });
+    expect(received.event.stockEffects).toHaveLength(rowCount);
+    let effectVisits = 0;
+    /** Observe only this fixture's source rows, including indexed reads made by forEach. */
+    const observedEffects = new Proxy(received.event.stockEffects, {
+      /** Count numeric element reads while preserving the array's ordinary behavior. */
+      get(target, property, receiver) {
+        if (typeof property === "string" && /^(0|[1-9][0-9]*)$/.test(property)) effectVisits += 1;
+        return Reflect.get(target, property, receiver);
+      },
+    });
+    const keys = inventoryEventResourceKeys({ ...received.event, stockEffects: observedEffects });
+    /** Every exact physical key must survive whether the writer combines discovery with its ordinary resource pass. */
+    expect(keys).toEqual([
+      "event:" + received.event.eventId, "item:item-a", "revision:item-a-v2",
+      ...received.event.stockEffects.flatMap(/** Name both ordinary postings for each real receipt row. */ (effect) => [
+        "placement:" + effect.position.placementNodeId,
+        "position:" + inventoryStockPositionIdentity(effect.position),
+      ]),
+    ].sort());
+    expect(keys.some(/** Placed receipts cannot discover a detached or missing cohort. */ (key) => key.startsWith("whereabouts"))).toBe(false);
+    expect(effectVisits).toBeGreaterThan(0);
+    expect(effectVisits).toBeLessThanOrEqual(rowCount * 2);
+  });
+
+  it("matches selected event dimensions without constructing journal discovery postings", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    const from = loosePosition("query-work-store", { serialId: "query-work-serial", lotId: "query-work-lot" });
+    await inventory.stock.receive({ operationId: "query-work-receive", occurredAtEpochMs: time0,
+      to: from, amount: stockAmount("1", "piece") });
+    const missing = await inventory.stock.markMissing({ operationId: "query-work-missing", occurredAtEpochMs: time1,
+      from, amount: stockAmount("1", "piece") });
+    const whereaboutsId = missing.event.stockEffects.find((effect) => effect.position.whereaboutsId !== undefined)?.position.whereaboutsId;
+    if (whereaboutsId === undefined) throw new Error("Expected the public missing operation to retain its cohort.");
+    const discoveryMembership = vi.spyOn(eventWhereaboutsMembership, "inventoryEventWhereaboutsDiscoveryMembership");
+    const itemMembership = vi.spyOn(eventWhereaboutsMembership, "inventoryEventWhereaboutsItemMembership");
+    const lastPlacementMembership = vi.spyOn(eventWhereaboutsMembership, "inventoryEventWhereaboutsLastPlacementMembership");
+    const positionIdentity = vi.spyOn(eventPositionIdentity, "inventoryStockPositionIdentity");
+    const serialIdentity = vi.spyOn(eventPositionIdentity, "inventorySerialIdentity");
+    const lotIdentity = vi.spyOn(eventPositionIdentity, "inventoryLotIdentity");
+    try {
+      /** The full journal index still produces and exercises both discovery dimensions. */
+      const indexedKeys = inventoryEventResourceKeys(missing.event);
+      expect(indexedKeys).toContain("whereabouts-item:item-a");
+      expect(indexedKeys).toContain("whereabouts-last-placement:query-work-store");
+      expect(indexedKeys).toContain("whereabouts:" + whereaboutsId);
+      expect(discoveryMembership).toHaveBeenCalledTimes(1);
+      expect(itemMembership).not.toHaveBeenCalled();
+      expect(lastPlacementMembership).not.toHaveBeenCalled();
+      expect(positionIdentity).toHaveBeenCalled();
+      expect(serialIdentity).toHaveBeenCalled();
+      expect(lotIdentity).toHaveBeenCalled();
+      for (const { query, expected } of [
+        { query: { kinds: [missing.event.kind] }, expected: true },
+        { query: { itemIds: ["item-a"] }, expected: true },
+        { query: { whereaboutsIds: [whereaboutsId] }, expected: true },
+        { query: { kinds: [InventoryEventKind.Receipt] }, expected: false },
+        { query: { itemIds: ["item-b"] }, expected: false },
+        { query: { whereaboutsIds: ["unrelated-cohort"] }, expected: false },
+      ]) {
+        discoveryMembership.mockClear();
+        itemMembership.mockClear();
+        lastPlacementMembership.mockClear();
+        positionIdentity.mockClear();
+        serialIdentity.mockClear();
+        lotIdentity.mockClear();
+        expect(inventoryEventMatchesQuery(missing.event, normalizeInventoryEventQuery(query))).toBe(expected);
+        /** Matching and rejecting these dimensions need neither discovery maps nor unrelated position/serial/lot keys. */
+        expect(discoveryMembership).not.toHaveBeenCalled();
+        expect(itemMembership).not.toHaveBeenCalled();
+        expect(lastPlacementMembership).not.toHaveBeenCalled();
+        expect(positionIdentity).not.toHaveBeenCalled();
+        expect(serialIdentity).not.toHaveBeenCalled();
+        expect(lotIdentity).not.toHaveBeenCalled();
+      }
+    } finally {
+      discoveryMembership.mockRestore();
+      itemMembership.mockRestore();
+      lastPlacementMembership.mockRestore();
+      positionIdentity.mockRestore();
+      serialIdentity.mockRestore();
+      lotIdentity.mockRestore();
+    }
+  });
+
+  it("matches omission-only whereabouts impact independently of stock effects", async () => {
+    const inventory = createTestInventory();
+    await inventory.stock.receiveMany({ operationId: "impact-seed", occurredAtEpochMs: time0,
+      lines: [
+        { to: loosePosition("impact-store"), amount: stockAmount("1", "piece") },
+        { to: loosePosition("unaffected-store"), amount: stockAmount("1", "piece") },
+      ] });
+    const unaffected = await inventory.stock.markMissing({ operationId: "unaffected-missing", occurredAtEpochMs: time1,
+      from: loosePosition("unaffected-store"), amount: stockAmount("1", "piece") });
+    const unaffectedId = unaffected.event.stockEffects.find((effect) => effect.position.whereaboutsId !== undefined)?.position.whereaboutsId;
+    const added = await inventory.stock.recordHistorical({
+      operationId: "impact-add", occurredAtEpochMs: time3, reason: "Retain one recovered missing interval.",
+      assertions: [{
+        assertionId: "impact-missing",
+        assert: (plans) => plans.markMissing({ occurredAtEpochMs: time1,
+          from: loosePosition("impact-store"), amount: stockAmount("1", "piece") }),
+      }, {
+        assertionId: "impact-return",
+        assert: (plans) => plans.place({ occurredAtEpochMs: time2, from: plans.outputOf("impact-missing"),
+          into: "impact-store", amount: stockAmount("1", "piece") }),
+      }],
+    });
+    const affectedId = added.event.historicalRepair?.assertions.find(
+      (assertion) => assertion.assertionId === "impact-missing",
+    )?.event.stockEffects.find((effect) => effect.position.whereaboutsId !== undefined)?.position.whereaboutsId;
+    if (affectedId === undefined || unaffectedId === undefined) throw new Error("Expected two real public missing cohorts.");
+    const omitted = await inventory.stock.recordHistorical({
+      operationId: "impact-omit", occurredAtEpochMs: time3, reason: "Omit only the recovered interval.",
+      assertions: [], omittedAssertionIds: ["impact-missing", "impact-return"],
+    });
+    expect(omitted.event.stockEffects).toEqual([]);
+    expect(omitted.event.historicalRepair?.assertions).toEqual([]);
+    expect(eventWhereaboutsMembership.inventoryEventWhereaboutsItemMembership(omitted.event).size).toBe(0);
+    expect(omitted.event.historicalImpact?.whereaboutsIds).toEqual([affectedId]);
+    const keys = inventoryEventResourceKeys(omitted.event);
+    expect(keys).toContain("whereabouts:" + affectedId);
+    expect(keys).not.toContain("whereabouts:" + unaffectedId);
+    expect(inventoryEventMatchesQuery(omitted.event, normalizeInventoryEventQuery({ whereaboutsIds: [affectedId] }))).toBe(true);
+    expect(inventoryEventMatchesQuery(omitted.event, normalizeInventoryEventQuery({ whereaboutsIds: [unaffectedId] }))).toBe(false);
+  });
+
   it("queries serial/resource history, embedded historical assertions, and stable pages", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);

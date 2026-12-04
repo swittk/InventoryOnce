@@ -36,6 +36,7 @@ import type {
 import {
   inventoryTraceabilityRelationIdentity,
   type InventoryTraceabilityRelation,
+  type InventoryTraceabilityState,
 } from "./traceability.js";
 import { inventorySparseRecordValue } from "./sparse-record.js";
 import { replayInventoryHistoricalScenario } from "./historical-replay.js";
@@ -148,7 +149,8 @@ export function createInventoryCorrectionEvent(
   });
   const delta = createInventoryProjectionDelta(
     replay.actualProjection,
-    replay.projection
+    replay.projection,
+    replay.actualTraceability
   );
   const sourcePartyId = input.sourcePartyId ?? replacement?.sourcePartyId;
   const destinationPartyId =
@@ -214,7 +216,9 @@ export interface InventoryProjectionDelta {
 /** Derive one exact current-state delta without mutating either projection. */
 export function createInventoryProjectionDelta(
   actual: InventoryProjectionState,
-  desired: InventoryProjectionState
+  desired: InventoryProjectionState,
+  /** Published presence and durable creators apply only to edges changed between these replay projections. */
+  actualTraceability: InventoryTraceabilityState = actual.traceability
 ): InventoryProjectionDelta {
   return {
     stockEffects: createCorrectionStockEffects(
@@ -226,16 +230,15 @@ export function createInventoryProjectionDelta(
     placementChanges: createCorrectionPlacementChanges(
       actual.placement.relationByNodeId,
       desired.placement.relationByNodeId,
-      /** Embodied parents are always derived from their one serialized stock row. */
+      /** Derive a parent from stock only while the corrected node remains embodied. */
       (nodeId) =>
-        inventorySparseRecordValue(actual.placementNodes, nodeId)?.definition
-          .embodiedBy !== undefined ||
         inventorySparseRecordValue(desired.placementNodes, nodeId)?.definition
           .embodiedBy !== undefined
     ),
     traceabilityChanges: createCorrectionTraceabilityChanges(
       actual.traceability.relations,
-      desired.traceability.relations
+      desired.traceability.relations,
+      actualTraceability.relations
     ),
   };
 }
@@ -355,10 +358,11 @@ function createCorrectionPlacementChanges(
   return changes;
 }
 
-/** Create relation changes that make current graph equal the hypothetical replacement graph. */
+/** Publish only effective relation changes caused by this repair, using the actual durable creator for invalidation. */
 function createCorrectionTraceabilityChanges(
   actual: Readonly<Record<string, InventoryTraceabilityRelation>>,
-  desired: Readonly<Record<string, InventoryTraceabilityRelation>>
+  desired: Readonly<Record<string, InventoryTraceabilityRelation>>,
+  published: Readonly<Record<string, InventoryTraceabilityRelation>>
 ): readonly InventoryTraceabilityRelationChange[] {
   const relationIds = new Set<string>();
   for (const identity of Object.keys(actual)) relationIds.add(identity);
@@ -367,8 +371,11 @@ function createCorrectionTraceabilityChanges(
   orderedRelationIds.sort();
   const changes: InventoryTraceabilityRelationChange[] = [];
   for (const identity of orderedRelationIds) {
-    const actualRelation = actual[identity];
     const desiredRelation = desired[identity];
+    // Occurrence replay may already differ from publication order outside this repair.
+    // Preserve those unrelated published edges instead of globally reconciling both histories.
+    if ((actual[identity] !== undefined) === (desiredRelation !== undefined)) continue;
+    const actualRelation = published[identity];
     if (actualRelation !== undefined && desiredRelation === undefined) {
       changes.push({
         action: InventoryTraceabilityRelationAction.Invalidate,

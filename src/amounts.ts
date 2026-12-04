@@ -1,7 +1,7 @@
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { assertInventoryAmountKind } from "./stock-amount-rules.js";
 import {
   assertMeasurementsMatchItem,
-  type InventoryCatalog,
   type InventoryItemDefinitionRevision,
   type InventoryPackagingDefinitionRevision,
 } from "./catalog.js";
@@ -78,8 +78,8 @@ export interface InventoryRevisionAmountLine {
 
 /** Inputs for resolving one human-facing primary/package unit into native amount identity. */
 export interface InventoryAmountFromUnitInput {
-  /** Retained catalogue containing the exact item/package revisions. */
-  readonly catalog: InventoryCatalog;
+  /** Exact item keys plus PackagingByItemRevision buckets when resolving package unit text. */
+  readonly catalog: InventoryCatalogLookup;
   /** Stable item identity expected to own the selected revision. */
   readonly itemId: ItemId;
   /** Exact immutable item revision used to interpret the unit. */
@@ -95,7 +95,7 @@ export interface InventoryAmountFromUnitInput {
 /** Inputs for proving several exact amount lines equal one parent amount. */
 export interface AssertInventoryAmountSumInput {
   /** Retained catalogue resolving every exact revision and package. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Stable item identity shared by the parent and every child line. */
   readonly itemId: ItemId;
   /** Frozen revision governing the parent amount. */
@@ -189,7 +189,11 @@ export function packageAmount(
   };
 }
 
-/** Resolve one normalized primary/package unit to exact measured or package identity. */
+/**
+ * Resolve one normalized primary/package unit to exact measured or package identity.
+ * Prepared lookups must include the PackagingByItemRevision index for the selected
+ * item revision when resolving a package unit; exact definition keys alone are insufficient.
+ */
 export function inventoryAmountFromUnit({
   catalog,
   itemId,
@@ -213,7 +217,7 @@ export function inventoryAmountFromUnit({
     resolveInventoryAmount(catalog, item, amount);
     return amount;
   }
-  const matches = catalog.packagingRevisions.filter(
+  const matches = catalog.packagingRevisionsForItemRevision(itemRevisionId).filter(
     /** Resolve only one package unit inside this exact item revision. */
     (packaging) =>
       packaging.itemId === itemId &&
@@ -240,7 +244,7 @@ export function inventoryAmountFromUnit({
   return amount;
 }
 
-/** Prove child amount lines exactly conserve one parent amount after package resolution. */
+/** Prove exact amount conservation using retained item keys and exact package revision keys, without package buckets. */
 export function assertInventoryAmountSum({
   catalog,
   itemId,
@@ -283,9 +287,9 @@ export function assertInventoryAmountSum({
   }
 }
 
-/** Resolve one public amount against the exact active/frozen catalogue definitions. */
+/** Resolve one public amount using its retained item and exact package revision key; no package bucket is needed. */
 export function resolveInventoryAmount(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   item: InventoryItemDefinitionRevision,
   amount: InventoryAmount
 ): ResolvedInventoryAmount {

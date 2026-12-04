@@ -1,3 +1,7 @@
+import { createInventoryReservationIndexClauseBuilder, inventoryReservationIndexKeys, type InventoryReservationIndexKeyGroup } from "./reservation-index.js";
+import { inventoryPlacementAncestry } from "./placement.js";
+import type { InventoryReservationPositionQuery } from "./reservation-storage.js";
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import {
   cloneInventoryRetainedData,
@@ -10,10 +14,10 @@ import {
   inventoryIntentFingerprint,
   inventoryMetadataFingerprint,
 } from "./canonical.js";
-import type { InventoryCatalog } from "./catalog.js";
+
 import {
   applyInventoryRecordedDeficitBurden,
-  inventorySelectedDeficitPlacementNodeIds,
+  inventoryRecordedDeficitPoolSelector,
 } from "./deficits.js";
 import { assertInventoryEpochMilliseconds } from "./events.js";
 import { inventoryMeasurementAt, type InventoryMeasurementVector } from "./measurements.js";
@@ -25,7 +29,7 @@ import {
   type ItemId,
   type PartyId,
 } from "./model.js";
-import type { InventoryProjectionState } from "./projection.js";
+import { inventoryReservationStockContext, selectInventoryReservationStockContext, type InventoryReservationStockContext, type InventoryReservationStockSource } from "./reservation-stock.js";
 import { InventoryReservationFeasibilityLimitError } from "./reservation-feasibility-limit.js";
 import {
   MAXIMUM_STORED_QUANTITY_MINOR,
@@ -40,13 +44,13 @@ import {
 } from "./quantity-storage.js";
 import {
   assertPositionInsideSelector,
+  inventoryPostingKeysIntersect,
   inventoryStockPositionMatchesSelector,
   inventoryStockSelectorIdentity,
   inventoryStockSelectorIsSubset,
   normalizeInventoryStockSelector,
   type InventoryStockSelector,
 } from "./selectors.js";
-import { inventoryPositionIsExpiredAt } from "./usability.js";
 import {
   compareQuantity,
   positiveQuantity,
@@ -206,12 +210,18 @@ export interface InventoryReservationBookResult {
   readonly replayed: boolean;
 }
 
-/** Inputs for creating one globally feasible claim. */
-export interface CreateInventoryReservationInput {
+/** Explicit publication order for a coordinated action; standalone reducers derive order from their complete book. */
+export interface InventoryReservationLifecycleOrder {
+  /** Accepted shared world revision of this new lifecycle fact. */
+  readonly lifecycleSequence?: number;
+}
+
+/** Inputs for creating one claim without overcommitting its affected competition component. */
+export interface CreateInventoryReservationInput extends InventoryReservationLifecycleOrder {
   /** Frozen catalogue. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Current on-hand projection. */
-  readonly projection: InventoryProjectionState;
+  readonly projection: InventoryReservationStockSource;
   /** Existing active/terminal claims. */
   readonly book: InventoryReservationBook;
   /** New claim intent. */
@@ -228,14 +238,16 @@ export function emptyInventoryReservationBook(): InventoryReservationBook {
   };
 }
 
-/** Create one broad/exact claim only when every active claim remains globally feasible. */
+/** Create one broad/exact claim only when its complete competition component remains feasible. */
 export function createInventoryReservation({
   catalog,
-  projection,
+  projection: stockSource,
   book,
   reservation,
   nowEpochMs,
+  lifecycleSequence,
 }: CreateInventoryReservationInput): InventoryReservationBookResult {
+  const projection = inventoryReservationStockContext(stockSource);
   assertInventoryEpochMilliseconds(nowEpochMs, "reservation now");
   assertInventoryEpochMilliseconds(reservation.createdAtEpochMs, "reservation createdAtEpochMs");
   if (reservation.createdAtEpochMs > nowEpochMs) {
@@ -309,13 +321,11 @@ export function createInventoryReservation({
       reservationId: value.reservationId,
       kind: InventoryReservationOperationKind.Create,
       intentFingerprint: fingerprint,
-    }
+    },
+    lifecycleSequence,
   );
-  assertInventoryReservationsFeasible({
-    catalog,
-    projection,
-    book: nextBook,
-    atEpochMs: nowEpochMs,
+  assertInventoryAffectedReservationsFeasible({
+    catalog, projection, book: nextBook, atEpochMs: nowEpochMs, reservationId: value.reservationId,
   });
   return { book: nextBook, reservation: value, replayed: false };
 }
@@ -323,9 +333,9 @@ export function createInventoryReservation({
 /** Inputs for checking the global non-overlapping assignment invariant. */
 export interface AssertInventoryReservationsFeasibleInput {
   /** Frozen catalogue. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Current on-hand projection. */
-  readonly projection: InventoryProjectionState;
+  readonly projection: InventoryReservationStockSource;
   /** Reservation book to test. */
   readonly book: InventoryReservationBook;
   /** Time determining which active claims have expired logically. */
@@ -357,6 +367,539 @@ export function assertInventoryReservationsFeasible({
       ", "
     )}.`
   );
+}
+
+/** One changed claim and its prior scope used to select the complete competing component. */
+export interface InventoryAffectedReservationsInput extends AssertInventoryReservationsFeasibleInput {
+  /** Claim whose new scope or allocation must remain feasible. */
+  readonly reservationId: string;
+  /** Prior row keeps former dependencies in scope when a refinement or allocation changes edges. */
+  readonly previousReservation?: InventoryReservation;
+}
+
+/** Reject overcommitment only in the changed claim's complete competition component. */
+export function assertInventoryAffectedReservationsFeasible(input: InventoryAffectedReservationsInput): void {
+  assertInventoryReservationsFeasible({ ...input, book: inventoryReservationCompetitionBook(input) });
+}
+
+/** Exact pre-event resources whose complete claim competition component must remain feasible. */
+export interface InventoryPhysicalReservationCompetitionInput extends AssertInventoryReservationsFeasibleInput {
+  /** Physical source and target identities affected by the protected operation. */
+  readonly positions: readonly InventoryStockPositionKey[];
+  /** A form rewrite also protects real target capacity introduced by its resulting projection. */
+  readonly resultingProjection?: InventoryReservationStockSource;
+}
+
+/** Retain the complete pre-event claim component of a protected physical partition. */
+export function inventoryReservationCompetitionBookForPositions(input: InventoryPhysicalReservationCompetitionInput): InventoryReservationBook {
+  return reservationCompetitionBookFromSeeds(input);
+}
+
+/** Retain all transitively competing claims, including shared recorded-deficit backing dependencies. */
+export function inventoryReservationCompetitionBook(input: InventoryAffectedReservationsInput): InventoryReservationBook {
+  return reservationCompetitionBookFromSeeds(input);
+}
+
+/** Claim changes and physical source resources seed the same capacity graph. */
+interface InventoryReservationCompetitionSeedsInput extends AssertInventoryReservationsFeasibleInput {
+  /** Changed claim identity, when admission changes one logical claim. */
+  readonly reservationId?: string;
+  /** Prior scope keeps dependencies removed by refinement in the admission component. */
+  readonly previousReservation?: InventoryReservation;
+  /** Exact pre-event resources affected by physical preparation. */
+  readonly positions?: readonly InventoryStockPositionKey[];
+  /** Optional real result rows connect newly funded targets without replacing pre-event source edges. */
+  readonly resultingProjection?: InventoryReservationStockSource;
+  /** Global diagnostics retain every active component and its exact signed backing once. */
+  readonly allActiveClaims?: boolean;
+}
+
+/** One disjoint claim component, joined only by actual eligible stock or negative backing pools. */
+interface ReservationCompetitionComponent {
+  /** Parent component after a capacity joins previously separate claims. */
+  parent?: ReservationCompetitionComponent;
+  /** Number of distinct claim identities used for shallow union trees. */
+  size: number;
+  /** Active claim counts under the existing exact competing-axis group identity. */
+  readonly groups: Map<string, number>;
+  /** Eligible positive rows and complete genuine debt pools retained only for global partitioning. */
+  readonly positionIds: Set<string>;
+  /** Whether a changed claim or pre-event physical resource reaches this component. */
+  seeded: boolean;
+  /** Diagnostic-only potential eligibility; solver edge limits apply after shared deficit attribution. */
+  readonly claimsByPosition?: Map<string, ReadonlySet<InventoryReservation>>;
+}
+
+/** A current or prior scope fragment sharing one logical claim component. */
+interface ReservationCompetitionScope {
+  /** Real retained claim whose selector and expiry rules govern this fragment. */
+  readonly claim: InventoryReservation;
+  /** Positive posting keys produced by the shared reservation index owner. */
+  readonly keys: ReadonlySet<string>;
+  /** Exact allocation identities, prepared once rather than scanned for every physical row. */
+  readonly allocationPositions: ReadonlySet<string>;
+  /** Exact direct placement pools retained even when an allocated positive row is absent. */
+  readonly allocationPlacementNodes: ReadonlySet<string>;
+  /** Prior and current scope fragments point to the same distinct claim identity. */
+  readonly component: ReservationCompetitionComponent;
+}
+
+/** One genuine negative pool whose complete signed backing belongs to a diagnostic component. */
+interface ReservationCompetitionDebtPool {
+  /** Claim component reached by this pool before final graph compression. */
+  readonly component: ReservationCompetitionComponent;
+  /** Exact retained item revision that owns this signed pool. */
+  readonly revisionId: string;
+  /** Direct placement whose complete backing must survive component selection. */
+  readonly placementNodeId: string;
+}
+
+/** Follow shared capacity once per physical row for admission seeds or a complete diagnostic. */
+function reservationCompetitionComponents(
+  input: InventoryReservationCompetitionSeedsInput,
+  /** A diagnostic already captured these active historical rows at the requested cut. */
+  capturedClaims?: readonly InventoryReservation[],
+): ReadonlyMap<string, ReservationCompetitionComponent> {
+  const projection = inventoryReservationStockContext(input.projection);
+  const changed = input.reservationId === undefined ? undefined : inventorySparseRecordValue(input.book.reservations, input.reservationId);
+  /** Only retained revisions touched by this admission can connect its claim graph. */
+  const revisionIds = new Set<string>();
+  if (changed !== undefined) revisionIds.add(changed.itemRevisionId);
+  if (input.previousReservation !== undefined) revisionIds.add(input.previousReservation.itemRevisionId);
+  for (const position of input.positions ?? []) revisionIds.add(position.itemRevisionId);
+  /** Current authority rows supply distinct claim identities and the final selected book. */
+  const claims = new Map<string, InventoryReservation>();
+  for (const claim of capturedClaims ?? inventoryReservationsAt(input.book, input.atEpochMs)) {
+    if (!inventoryReservationIsActiveAt(claim, input.atEpochMs)) continue;
+    if (input.allActiveClaims) revisionIds.add(claim.itemRevisionId);
+    if (revisionIds.has(claim.itemRevisionId)) claims.set(claim.reservationId, claim);
+  }
+  if (changed !== undefined) claims.set(changed.reservationId, changed);
+  /** Prior and current fragments share this identity map and are never counted twice. */
+  const components = new Map<string, ReservationCompetitionComponent>();
+  /** Resolve one claim's component before any resource traversal begins. */
+  function componentFor(id: string): ReservationCompetitionComponent {
+    let component = components.get(id);
+    if (component === undefined) {
+      component = {
+        /** One logical claim starts this component. */
+        size: 1,
+        /** Competing-axis counts bound explicit admission before broad expansion. */
+        groups: new Map(),
+        /** Signed backing is retained only for diagnostic partitioning. */
+        positionIds: new Set(),
+        /** Reports select every active component; admissions select their changed claim. */
+        seeded: input.allActiveClaims === true || id === input.reservationId,
+        ...(input.allActiveClaims ? {
+          /** Reuse indexed eligibility instead of rebuilding a claim-by-stock matrix. */
+          claimsByPosition: new Map<string, ReadonlySet<InventoryReservation>>(),
+        } : {}),
+      };
+      components.set(id, component);
+    }
+    return component;
+  }
+  /** Compress joined paths without materializing per-resource claim adjacency. */
+  function rootOf(component: ReservationCompetitionComponent): ReservationCompetitionComponent {
+    let root = component;
+    while (root.parent !== undefined) root = root.parent;
+    let current = component;
+    while (current.parent !== undefined) {
+      const parent = current.parent;
+      current.parent = root;
+      current = parent;
+    }
+    return root;
+  }
+  /** Bound changed-claim admission; physical seeds retain dependencies for the later post-event solver. */
+  function checkReachedLimit(component: ReservationCompetitionComponent): void {
+    if (!component.seeded || input.allActiveClaims || input.reservationId === undefined) return;
+    for (const count of component.groups.values()) {
+      if (count > MAXIMUM_RESERVATION_FEASIBILITY_RESERVATIONS) {
+        throw new InventoryReservationFeasibilityLimitError("Reservation feasibility group has too many claims; narrow or partition the scope.");
+      }
+    }
+  }
+  /** Join a real capacity edge and enforce the existing group bound for changed-claim admission. */
+  function join(left: ReservationCompetitionComponent, right: ReservationCompetitionComponent): ReservationCompetitionComponent {
+    let first = rootOf(left);
+    let second = rootOf(right);
+    if (first === second) return first;
+    if (first.size < second.size) [first, second] = [second, first];
+    second.parent = first;
+    first.size += second.size;
+    first.seeded ||= second.seeded;
+    for (const identity of second.positionIds) first.positionIds.add(identity);
+    if (first.claimsByPosition !== undefined && second.claimsByPosition !== undefined) {
+      for (const [identity, claims] of second.claimsByPosition) first.claimsByPosition.set(identity, claims);
+    }
+    for (const [group, count] of second.groups) first.groups.set(group, (first.groups.get(group) ?? 0) + count);
+    checkReachedLimit(first);
+    return first;
+  }
+  /** Use the same grouping as the downstream solver, including exact eligible revision sets and units. */
+  const active = [...claims.values()].filter(
+    /** Expired or terminal current rows contribute prior edges but no active claim to the bound. */
+    (claim) => inventoryReservationIsActiveAt(claim, input.atEpochMs),
+  );
+  for (const [group, rows] of groupReservationsByCompetingAxis(input.catalog, active)) {
+    for (const claim of rows) componentFor(claim.reservationId).groups.set(group, 1);
+  }
+  /** Read declared dimensions once for each exact immutable revision in this calculation. */
+  const dimensionsByRevision = new Map<string, readonly string[]>();
+  /** Shared posting helpers need the complete declared universe, including absent dimensions. */
+  function qualifiedDimensions(revisionId: string): readonly string[] {
+    let ids = dimensionsByRevision.get(revisionId);
+    if (ids === undefined) {
+      ids = input.catalog.itemRevision(revisionId).qualifiedDimensions.map(
+        /** Preserve the immutable declaration's exact dimension identities. */
+        (dimension) => dimension.dimensionId,
+      );
+      dimensionsByRevision.set(revisionId, ids);
+    }
+    return ids;
+  }
+  /** Narrow physical candidate postings refer to scope fragments, never invented lifecycle rows. */
+  const postings = new Map<string, Set<ReservationCompetitionScope>>();
+  /** A physical seed without a current or prior claim needs no revision-stock walk. */
+  const postedRevisionIds = new Set<string>();
+  /** Ancestry is needed only if an actual broad claim constrains a subtree. */
+  let needsAncestry = false;
+  /** Index a real current or prior fragment under its shared logical claim identity. */
+  function addScope(claim: InventoryReservation): void {
+    const keys = new Set(inventoryReservationIndexKeys(claim, claim.allocations.length > 0 ? [] : qualifiedDimensions(claim.itemRevisionId)));
+    if (keys.size === 0) return;
+    postedRevisionIds.add(claim.itemRevisionId);
+    const scope: ReservationCompetitionScope = {
+      claim, keys, component: componentFor(claim.reservationId),
+      allocationPositions: new Set(claim.allocations.map(
+        /** Exact capacity membership is reused for every streamed physical row. */
+        (allocation) => inventoryStockPositionIdentity(allocation.position))),
+      allocationPlacementNodes: new Set(claim.allocations.flatMap(
+        /** A missing positive row does not erase its negative direct-pool dependency. */
+        ({ position }) => position.placementNodeId === undefined ? [] : [position.placementNodeId])),
+    };
+    needsAncestry ||= claim.allocations.length === 0 && claim.selector.withinPlacementNodeIds !== undefined;
+    for (const key of keys) {
+      let bucket = postings.get(key);
+      if (bucket === undefined) { bucket = new Set(); postings.set(key, bucket); }
+      bucket.add(scope);
+    }
+  }
+  for (const claim of claims.values()) addScope(claim);
+  if (input.previousReservation !== undefined) addScope(input.previousReservation);
+  /** Prepared key alternatives and their immutable physical-posting cardinality. */
+  interface PreparedCompetitionKeyGroup {
+    /** Original ordered alternatives still determine which postings are traversed. */
+    readonly keys: readonly string[];
+    /** Reuse the same pure membership operation as the retained lifecycle index. */
+    readonly membership: ReadonlySet<string>;
+    /** Every scope fragment was indexed before this invocation begins connecting resources. */
+    readonly postingCount: number;
+  }
+  /** Equal key groups share one local identity across different physical rows. */
+  const preparedGroups = new Map<string, PreparedCompetitionKeyGroup>();
+  /** Reused source groups skip serialization without retaining ephemeral row-specific groups. */
+  const preparedGroupSources = new WeakMap<InventoryReservationIndexKeyGroup, PreparedCompetitionKeyGroup>();
+  /** Singleton exclusions retain indexed lookup across distinct physical row groups. */
+  const excludedPostingGroups = new Map<string, Set<PreparedCompetitionKeyGroup>>();
+  /** Mixed rejections retain their separate complete-posting conjunctions. */
+  const excludedPostingConjunctions = new Map<string, ReadonlySet<PreparedCompetitionKeyGroup>[]>();
+  /** One lazy group projection per selected posting reuses a shared part of mixed rejections. */
+  const projectedPostingKeys = new Map<string, {
+    /** The immutable prepared group must still be required by the current physical clause. */
+    readonly group: PreparedCompetitionKeyGroup;
+    /** Union of keys on every base scope passing that group; only absent keys prove exclusion. */
+    readonly keys: ReadonlySet<string>;
+  }>();
+  /** Prepare one immutable group without changing its ordered posting alternatives. */
+  function prepareGroup(source: InventoryReservationIndexKeyGroup): PreparedCompetitionKeyGroup {
+    const prepared = preparedGroupSources.get(source);
+    if (prepared !== undefined) return prepared;
+    const keys = source.keys;
+    const identity = JSON.stringify(keys);
+    let group = preparedGroups.get(identity);
+    if (group === undefined) {
+      let postingCount = 0;
+      for (const key of keys) postingCount += postings.get(key)?.size ?? 0;
+      group = { keys, membership: new Set(keys), postingCount };
+      preparedGroups.set(identity, group);
+    }
+    preparedGroupSources.set(source, group);
+    return group;
+  }
+  /** A before/after stock capture owns its own accepted paths and shared clause groups. */
+  interface CompetitionIndexContext {
+    /** Resolve one direct placement path once for this immutable stock capture. */
+    readonly ancestryByPlacement: Map<string, readonly string[]>;
+    /** The common index helper retains revision/path groups while rows remain separate residual queries. */
+    readonly clauses: ReturnType<typeof createInventoryReservationIndexClauseBuilder>;
+  }
+  /** Resulting physical stock can have different topology at the same placement identity. */
+  const indexContexts = new Map<InventoryReservationStockContext, CompetitionIndexContext>();
+  /** Unconstrained claims never need to resolve or allocate placement paths. */
+  const emptyAncestry: readonly string[] = [];
+  /** Keep immutable group preparation separate for each accepted stock owner. */
+  function indexContext(stock: InventoryReservationStockContext): CompetitionIndexContext {
+    let context = indexContexts.get(stock);
+    if (context === undefined) {
+      context = {
+        /** A direct node has one accepted ancestry within this capture. */
+        ancestryByPlacement: new Map(),
+        /** Retain the existing shared encoding and ordered alternatives. */
+        clauses: createInventoryReservationIndexClauseBuilder(qualifiedDimensions),
+      };
+      indexContexts.set(stock, context);
+    }
+    return context;
+  }
+  /** Capture a needed direct-to-root path once before any row expands its subtree keys. */
+  function ancestryFor(stock: InventoryReservationStockContext, placementNodeId: string): readonly string[] {
+    if (!needsAncestry) return emptyAncestry;
+    const paths = indexContext(stock).ancestryByPlacement;
+    let ancestry = paths.get(placementNodeId);
+    if (ancestry === undefined) {
+      ancestry = typeof stock.placement === "function"
+        ? stock.placement(placementNodeId) : inventoryPlacementAncestry(stock.placement, placementNodeId);
+      paths.set(placementNodeId, ancestry);
+    }
+    return ancestry;
+  }
+  /** Exact pre-event resources remain seeds even if their present stock row has disappeared. */
+  const positionSeeds = new Set((input.positions ?? []).map(inventoryStockPositionIdentity));
+  /** A real negative pool can connect pre-event seeds across nonspatial dimensions. */
+  const poolSeeds = new Set((input.positions ?? []).flatMap(
+    /** Transfer-bound and detached rows do not back ordinary claims. */
+    (position) => position.transferId !== undefined || position.placementNodeId === undefined ? [] : [JSON.stringify([position.itemRevisionId, position.placementNodeId])],
+  ));
+  /** Join the residual-matched owners of one actual capacity or negative backing pool. */
+  function connectResource(
+    query: InventoryReservationPositionQuery,
+    seed: boolean,
+    /** Positive capacity uses the solver's exact issue restrictions; debt bridges have no draw constraint. */
+    issue?: {
+      /** Actual unburdened physical quantity whose debit and remainder must both fit storage. */
+      readonly capacity: Quantity;
+      /** Package or serial restrictions already resolved for this exact physical row. */
+      readonly restrictions: ReservationPositionIssueRestrictions;
+      /** Newly created target rows use metadata from the same accepted result projection. */
+      readonly stock?: InventoryReservationStockContext;
+    },
+  ): ReservationCompetitionComponent | undefined {
+    let connected: ReservationCompetitionComponent | undefined;
+    /** Ordinary edges use pre-event metadata; additional target edges retain their actual result context. */
+    const stock = issue?.stock ?? projection;
+    const identity = inventoryStockPositionIdentity(query.position);
+    /** Only reports retain positive eligibility; admissions keep their original streaming graph. */
+    const eligibleClaims = input.allActiveClaims && !query.deficitPool ? new Set<InventoryReservation>() : undefined;
+    /** A fragment may occur in several alternative postings but contributes one edge here. */
+    const seen = new Set<ReservationCompetitionScope>();
+    for (const clause of indexContext(stock).clauses({ positions: [query], atEpochMs: input.atEpochMs })) {
+      const groups: PreparedCompetitionKeyGroup[] = [];
+      let smallest: PreparedCompetitionKeyGroup | undefined;
+      let smallestCount = Infinity;
+      for (const source of clause.groups) {
+        const group = prepareGroup(source);
+        groups.push(group);
+        if (group.postingCount < smallestCount) { smallest = group; smallestCount = group.postingCount; }
+      }
+      if (smallest === undefined || smallestCount === 0) continue;
+      for (const key of smallest.keys) {
+        const excludedGroups = excludedPostingGroups.get(key);
+        let excluded = false;
+        if (excludedGroups !== undefined) for (const group of groups) {
+          if (excludedGroups.has(group)) { excluded = true; break; }
+        }
+        if (excluded) continue;
+        /** Every group of a retained conjunction must remain in this physical clause. */
+        const excludedConjunctions = excludedPostingConjunctions.get(key);
+        /** Changing one filter can still reuse another necessary group from a prior mixed proof. */
+        let sharedGroup: PreparedCompetitionKeyGroup | undefined;
+        if (excludedConjunctions !== undefined) for (const proof of excludedConjunctions) {
+          let applies = true;
+          for (const group of proof) if (!groups.includes(group)) { applies = false; break; }
+          if (applies) { excluded = true; break; }
+          if (sharedGroup === undefined) for (const group of groups) {
+            if (proof.has(group)) { sharedGroup = group; break; }
+          }
+        }
+        if (excluded) continue;
+        /** All scope postings were completed before resource traversal, so this projection stays valid. */
+        let projected = projectedPostingKeys.get(key);
+        if (projected === undefined && sharedGroup !== undefined) {
+          /** Retain only physical keys from this posting's filter-passing scope fragments. */
+          const keys = new Set<string>();
+          for (const scope of postings.get(key) ?? []) {
+            if (!inventoryPostingKeysIntersect(sharedGroup.membership, scope.keys)) continue;
+            for (const candidateKey of scope.keys) keys.add(candidateKey);
+          }
+          projected = {
+            /** Keep the exact canonical prepared group identity. */
+            group: sharedGroup,
+            /** Preserve all base scopes; a positive union still needs the existing exact eligibility check. */
+            keys,
+          };
+          projectedPostingKeys.set(key, projected);
+        }
+        if (projected !== undefined && groups.includes(projected.group)) {
+          for (const group of groups) {
+            if (!inventoryPostingKeysIntersect(group.membership, projected.keys)) { excluded = true; break; }
+          }
+        }
+        if (excluded) continue;
+        /** Retain each first-failed group only after the full posting proves their combined exclusion. */
+        const rejectedGroups = new Set<PreparedCompetitionKeyGroup>();
+        /** A group-passing or already inspected fragment prevents a complete posting proof. */
+        let allCandidatesRejected = true;
+        for (const scope of postings.get(key) ?? []) {
+          if (seen.has(scope)) { allCandidatesRejected = false; continue; }
+          seen.add(scope);
+          let failedGroup: PreparedCompetitionKeyGroup | undefined;
+          for (const group of groups) {
+            if (!inventoryPostingKeysIntersect(group.membership, scope.keys)) { failedGroup = group; break; }
+          }
+          if (failedGroup !== undefined) { rejectedGroups.add(failedGroup); continue; }
+          allCandidatesRejected = false;
+          const claim = scope.claim;
+          const eligible = query.deficitPool
+            ? claim.allocations.length > 0
+              ? scope.allocationPlacementNodes.has(query.position.placementNodeId ?? "")
+              : inventoryStockPositionMatchesSelector(query.position, inventoryRecordedDeficitPoolSelector(claim.selector, claim.itemRevisionId), stock.placement)
+            : (claim.allocations.length === 0 || scope.allocationPositions.has(identity)) &&
+              reservationPositionEligible(claim, stock, query.position, input.atEpochMs);
+          if (!eligible) continue;
+          // Broad claims compete only when an exact storable draw fits within their request.
+          // Exact measured bindings and direct-pool debt retain their existing capacity edges.
+          if (!query.deficitPool && claim.allocations.length === 0 && issue !== undefined &&
+              !reservationClaimCanUseStockIncrement(claim.requested, issue.capacity, issue.restrictions)) continue;
+          if (eligibleClaims !== undefined) {
+            eligibleClaims.add(claim);
+          }
+          const component = rootOf(scope.component);
+          if (seed) { component.seeded = true; checkReachedLimit(component); }
+          connected = connected === undefined ? component : join(connected, component);
+        }
+        // Keep every base scope: a later owner, lot, ancestry or residual may still need its positive edge.
+        if (allCandidatesRejected && rejectedGroups.size > 0) {
+          if (rejectedGroups.size === 1) {
+            let excluded = excludedPostingGroups.get(key);
+            if (excluded === undefined) { excluded = new Set(); excludedPostingGroups.set(key, excluded); }
+            for (const group of rejectedGroups) excluded.add(group);
+          } else {
+            let excluded = excludedPostingConjunctions.get(key);
+            if (excluded === undefined) { excluded = []; excludedPostingConjunctions.set(key, excluded); }
+            excluded.push(rejectedGroups);
+          }
+        }
+      }
+    }
+    if (connected?.claimsByPosition !== undefined && eligibleClaims !== undefined) {
+      connected.claimsByPosition.set(identity, eligibleClaims);
+    }
+    return connected;
+  }
+  /** Each negative direct-placement pool contributes its bridge once, independent of its number of deficit rows. */
+  const visitedDebtPools = new Set<string>();
+  /** Global components retain every signed backing row when a real negative pool joins their claims. */
+  const debtPools: ReservationCompetitionDebtPool[] = [];
+  for (const revisionId of revisionIds) {
+    // A protected physical row cannot reach a claim when this revision has no posted scope.
+    if (!postedRevisionIds.has(revisionId)) continue;
+    const item = input.catalog.itemRevision(revisionId);
+    const axis = input.catalog.measurementAxis(item, item.reservationAxisId);
+    for (const identity of projection.positionIdsByItemRevisionId[revisionId] ?? []) {
+      const position = projection.positions[identity];
+      if (position === undefined || position.key.transferId !== undefined || position.key.placementNodeId === undefined) continue;
+      // Capacity and debt use the same selected-axis sign as the feasibility solver.
+      // Missing or zero measurements cannot consume the pool's later genuine debt bridge.
+      const capacity = inventoryMeasurementAt(position.measurements, axis.axisId, axis.unit);
+      if (capacity.amountMinor === 0) continue;
+      const ancestry = ancestryFor(projection, position.key.placementNodeId);
+      if (capacity.amountMinor > 0) {
+        /** Reuse one exact split description for every prospective claim on this accepted row. */
+        const issueRestrictions = createIndivisibleReservationIncrement(input.catalog, position, axis.axisId, capacity, true);
+        /** Connect only claims able to make a storable positive draw from this real capacity. */
+        const connected = connectResource({
+          /** Preserve the complete physical identity used by all selector predicates. */
+          position: position.key,
+          /** Preserve the captured placement ancestry. */
+          ancestry,
+        }, positionSeeds.has(identity), {
+          /** Loose-stock precision depends on the full physical balance. */
+          capacity,
+          /** Reuse package and serial restrictions already computed for this row. */
+          restrictions: issueRestrictions,
+        });
+        if (input.allActiveClaims) connected?.positionIds.add(identity);
+      } else {
+        const pool = JSON.stringify([revisionId, position.key.placementNodeId]);
+        if (visitedDebtPools.has(pool)) continue;
+        visitedDebtPools.add(pool);
+        const connected = connectResource({ position: position.key, ancestry, deficitPool: true }, poolSeeds.has(pool));
+        if (input.allActiveClaims && connected !== undefined) debtPools.push({ component: connected, revisionId, placementNodeId: position.key.placementNodeId });
+      }
+    }
+  }
+  for (const pool of debtPools) {
+    const component = rootOf(pool.component);
+    for (const identity of projection.positionIdsByPlacementNodeId[pool.placementNodeId] ?? []) {
+      const position = projection.positions[identity];
+      if (position !== undefined && position.key.itemRevisionId === pool.revisionId && position.key.transferId === undefined) {
+        component.positionIds.add(identity);
+      }
+    }
+  }
+  if (input.resultingProjection !== undefined) {
+    /** Reuse the actual result indexes; only affected identities can add new protected capacity. */
+    const resulting = inventoryReservationStockContext(input.resultingProjection);
+    for (const key of input.positions ?? []) {
+      if (!postedRevisionIds.has(key.itemRevisionId)) continue;
+      const position = resulting.positions[inventoryStockPositionIdentity(key)];
+      if (position === undefined || position.key.transferId !== undefined || position.key.placementNodeId === undefined) continue;
+      const item = input.catalog.itemRevision(position.key.itemRevisionId);
+      const axis = input.catalog.measurementAxis(item, item.reservationAxisId);
+      const capacity = inventoryMeasurementAt(position.measurements, axis.axisId, axis.unit);
+      // A zero or negative result adds no positive target resource; original debt edges remain above.
+      if (capacity.amountMinor <= 0) continue;
+      const ancestry = ancestryFor(resulting, position.key.placementNodeId);
+      connectResource({
+        /** The protected target is an actual row from the projected event. */
+        position: position.key,
+        /** Retain the target's accepted physical path. */
+        ancestry,
+      }, true, {
+        /** Only genuine positive result capacity creates this target edge. */
+        capacity,
+        /** Preserve exact package, serial and loose-stock draw restrictions. */
+        restrictions: createIndivisibleReservationIncrement(input.catalog, position, axis.axisId, capacity, true),
+        /** Eligibility uses the same accepted result metadata. */
+        stock: resulting,
+      });
+    }
+  }
+  /** Resolve every reached identity once after all real capacity and debt edges have joined. */
+  const selected = new Map<string, ReservationCompetitionComponent>();
+  for (const [id, component] of components) {
+    const root = rootOf(component);
+    if (root.seeded) selected.set(id, root);
+  }
+  return selected;
+}
+
+/** Keep the existing admission book shape while sharing its physical component authority with reports. */
+function reservationCompetitionBookFromSeeds(input: InventoryReservationCompetitionSeedsInput): InventoryReservationBook {
+  const current = currentInventoryReservationsAt(input.book, input.atEpochMs);
+  const selected = reservationCompetitionComponents(input, current);
+  const reservations = createInventorySparseRecord<InventoryReservation>();
+  const operations = createInventorySparseRecord<InventoryReservationOperation>();
+  for (const id of selected.keys()) {
+    const row = inventorySparseRecordValue(input.book.reservations, id);
+    if (row !== undefined) setInventorySparseRecordValue(reservations, id, row);
+  }
+  if (current === undefined) for (const operation of Object.values(input.book.operations)) {
+    if (selected.has(operation.reservationId)) setInventorySparseRecordValue(operations, operation.operationId, operation);
+  }
+  return { reservations, operations };
 }
 
 /** Materialize exact group feasibility for reads using the public stored-quantity contract. */
@@ -397,7 +940,7 @@ export interface InventoryWorkingReservationFeasibilityGroup extends Omit<
 /** Evaluate claim feasibility in working digits even when a group total cannot fit a public quantity. */
 export function inspectWorkingInventoryReservationFeasibility({
   catalog,
-  projection,
+  projection: stockSource,
   book,
   atEpochMs,
 }: AssertInventoryReservationsFeasibleInput): {
@@ -406,6 +949,7 @@ export function inspectWorkingInventoryReservationFeasibility({
   /** Exact groups before conversion for read-side callers. */
   readonly groups: readonly InventoryWorkingReservationFeasibilityGroup[];
 } {
+  const projection = inventoryReservationStockContext(stockSource);
   assertInventoryEpochMilliseconds(atEpochMs, "reservation feasibility time");
   const activeReservations: InventoryReservation[] = [];
   for (const reservation of inventoryReservationsAt(book, atEpochMs)) {
@@ -421,12 +965,33 @@ export function inspectWorkingInventoryReservationFeasibility({
     if (first === undefined) continue;
     const item = catalog.itemRevision(first.itemRevisionId);
     const axis = catalog.measurementAxis(item, item.reservationAxisId);
-    const feasibility = reservationGroupFeasibility(
-      catalog,
-      projection,
-      reservations,
-      atEpochMs
+    /** Capture each list once for routing and the existing exact-allocation solver. */
+    const allocationsByReservation = reservations.map(
+      /** Retain the same immutable list that the selected solver will consume. */
+      (reservation) => reservation.allocations
     );
+    /** Exact-only groups return before constructing the bounded broad-claim edge graph. */
+    const allClaimsExactlyAllocated = allocationsByReservation.every(
+      /** A nonempty retained allocation list selects the existing exact-claim path. */
+      (allocations) => allocations.length > 0
+    );
+    // Exact bindings use their existing stock preparation and linear solver without broad graph limits.
+    // Other groups use index lengths to select the bounded single solver or component discovery.
+    const rowCount = projection.positionIdsByItemRevisionId[first.itemRevisionId]?.length ?? 0;
+    const fitsSingleSolver = allClaimsExactlyAllocated ||
+      (reservations.length <= MAXIMUM_RESERVATION_FEASIBILITY_RESERVATIONS &&
+        (reservations.length === 1 || (rowCount <= MAXIMUM_RESERVATION_FEASIBILITY_POSITIONS &&
+          reservations.length * rowCount <= MAXIMUM_RESERVATION_FEASIBILITY_EDGES)));
+    const feasibility = fitsSingleSolver
+      ? reservationGroupFeasibility({
+          /** Preserve the selected immutable catalogue and captured physical authority. */
+          catalog, projection,
+          /** Evaluate the same ordered claims at the accepted occurrence cut. */
+          reservations, atEpochMs,
+          /** Reuse allocation lists already inspected for route selection. */
+          capturedAllocations: allocationsByReservation,
+        })
+      : partitionedReservationGroupFeasibility({ catalog, projection, book, atEpochMs }, reservations);
     const shortage = {
       amountMinor: feasibility.requestedMinor - feasibility.fulfillableMinor,
       decimals: feasibility.decimals,
@@ -458,6 +1023,50 @@ export function inspectWorkingInventoryReservationFeasibility({
   }
   results.sort(compareReservationFeasibilityGroup);
   return { status, groups: results };
+}
+
+/** Sum independently admitted components without replacing the original public axis-group identity. */
+function partitionedReservationGroupFeasibility(
+  input: AssertInventoryReservationsFeasibleInput,
+  reservations: readonly InventoryReservation[],
+): ReservationGroupFeasibility {
+  const projection = inventoryReservationStockContext(input.projection);
+  const components = reservationCompetitionComponents({ ...input, projection, allActiveClaims: true }, reservations);
+  /** One real component has one bounded solver invocation, never one graph traversal per claim. */
+  const partitions = new Map<ReservationCompetitionComponent, InventoryReservation[]>();
+  for (const reservation of reservations) {
+    // Every supplied active claim was entered into the shared all-active graph above.
+    const component = components.get(reservation.reservationId)!;
+    const claims = partitions.get(component);
+    if (claims === undefined) partitions.set(component, [reservation]);
+    else claims.push(reservation);
+  }
+  /** Exact working totals remain unrestricted until the public report materializes quantities. */
+  const requested: ExactQuantityDigits = { minor: 0n, decimals: 0 };
+  const fulfillable: ExactQuantityDigits = { minor: 0n, decimals: 0 };
+  /** Every partition belongs to this one original competing group and spends from its existing state budget. */
+  const visitAssignmentState = reservationAssignmentStateVisitor();
+  for (const [component, claims] of partitions) {
+    const result = reservationGroupFeasibility({
+      /** Preserve the exact catalogue used by indexed component discovery. */
+      catalog: input.catalog,
+      /** Retain complete signed backing and the accepted ancestry/expiry readers. */
+      projection: selectInventoryReservationStockContext(projection, component.positionIds),
+      /** Preserve every admitted claim in this connected component. */
+      reservations: claims,
+      /** Eligibility and fulfillment share the same occurrence cut. */
+      atEpochMs: input.atEpochMs,
+      /** Preserve one original-group counter across otherwise independent component searches. */
+      visitAssignmentState,
+      ...(component.claimsByPosition === undefined ? {} : {
+        /** Reuse indexed positive eligibility instead of repeating all claim/row comparisons. */
+        capturedEligibility: component.claimsByPosition,
+      }),
+    });
+    addExactQuantityDigits(requested, result.requestedMinor, result.decimals);
+    addExactQuantityDigits(fulfillable, result.fulfillableMinor, result.decimals);
+  }
+  return { decimals: requested.decimals, requestedMinor: requested.minor, fulfillableMinor: fulfillable.minor };
 }
 
 /** Rebuild every reservation row as it existed at one lifecycle occurrence time. */
@@ -525,11 +1134,11 @@ export function inventoryReservationIsActiveAt(
 }
 
 /** Inputs for narrowing one active reservation selector. */
-export interface RefineInventoryReservationInput {
+export interface RefineInventoryReservationInput extends InventoryReservationLifecycleOrder {
   /** Frozen catalogue. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Current on-hand projection. */
-  readonly projection: InventoryProjectionState;
+  readonly projection: InventoryReservationStockSource;
   /** Current reservation book. */
   readonly book: InventoryReservationBook;
   /** Stable lifecycle retry identity. */
@@ -542,10 +1151,11 @@ export interface RefineInventoryReservationInput {
   readonly occurredAtEpochMs: number;
 }
 
-/** Narrow one claim without making the global set of claims infeasible. */
+/** Narrow one claim without overcommitting its affected competition component. */
 export function refineInventoryReservation(
   input: RefineInventoryReservationInput
 ): InventoryReservationBookResult {
+  const projection = inventoryReservationStockContext(input.projection);
   assertInventoryEpochMilliseconds(
     input.occurredAtEpochMs,
     "reservation refine occurredAtEpochMs"
@@ -564,7 +1174,7 @@ export function refineInventoryReservation(
     !inventoryStockSelectorIsSubset(
       selector,
       reservation.selector,
-      input.projection.placement
+      projection.placement
     )
   ) {
     throw new Error(
@@ -575,7 +1185,7 @@ export function refineInventoryReservation(
     assertPositionInsideSelector(
       allocation.position,
       selector,
-      input.projection.placement
+      projection.placement
     );
   }
   const fingerprint = inventoryIntentFingerprint([
@@ -601,22 +1211,20 @@ export function refineInventoryReservation(
     reservationId: input.reservationId,
     kind: InventoryReservationOperationKind.Refine,
     intentFingerprint: fingerprint,
-  });
-  assertInventoryReservationsFeasible({
-    catalog: input.catalog,
-    projection: input.projection,
-    book: nextBook,
-    atEpochMs: input.occurredAtEpochMs,
+  }, input.lifecycleSequence);
+  assertInventoryAffectedReservationsFeasible({
+    catalog: input.catalog, projection, book: nextBook, atEpochMs: input.occurredAtEpochMs,
+    reservationId: input.reservationId, previousReservation: reservation,
   });
   return { book: nextBook, reservation: value, replayed: false };
 }
 
 /** Inputs for binding one active claim to exact stock positions. */
-export interface AllocateInventoryReservationInput {
+export interface AllocateInventoryReservationInput extends InventoryReservationLifecycleOrder {
   /** Frozen catalogue. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Current on-hand projection. */
-  readonly projection: InventoryProjectionState;
+  readonly projection: InventoryReservationStockSource;
   /** Current reservation book. */
   readonly book: InventoryReservationBook;
   /** Stable lifecycle retry identity. */
@@ -629,10 +1237,11 @@ export interface AllocateInventoryReservationInput {
   readonly occurredAtEpochMs: number;
 }
 
-/** Bind one broad claim to exact positions while preserving global feasibility. */
+/** Bind one broad claim to exact positions while preserving affected-component feasibility. */
 export function allocateInventoryReservation(
   input: AllocateInventoryReservationInput
 ): InventoryReservationBookResult {
+  const projection = inventoryReservationStockContext(input.projection);
   assertInventoryEpochMilliseconds(
     input.occurredAtEpochMs,
     "reservation allocation occurredAtEpochMs"
@@ -666,9 +1275,9 @@ export function allocateInventoryReservation(
     throw new Error("Reservation allocation total must exactly equal requested quantity.");
   }
   for (const allocation of allocations) {
-    assertPositionInsideSelector(allocation.position, reservation.selector, input.projection.placement);
+    assertPositionInsideSelector(allocation.position, reservation.selector, projection.placement);
     assertReservationAllocationCanBecomeLegalIssue(
-      input.catalog, input.projection, allocation, reservation, axis.axisId, axis.unit, input.occurredAtEpochMs
+      input.catalog, projection, allocation, reservation, axis.axisId, axis.unit, input.occurredAtEpochMs
     );
   }
   const value: InventoryReservation = {
@@ -681,18 +1290,16 @@ export function allocateInventoryReservation(
     reservationId: input.reservationId,
     kind: InventoryReservationOperationKind.Allocate,
     intentFingerprint: fingerprint,
-  });
-  assertInventoryReservationsFeasible({
-    catalog: input.catalog,
-    projection: input.projection,
-    book: nextBook,
-    atEpochMs: input.occurredAtEpochMs,
+  }, input.lifecycleSequence);
+  assertInventoryAffectedReservationsFeasible({
+    catalog: input.catalog, projection, book: nextBook, atEpochMs: input.occurredAtEpochMs,
+    reservationId: input.reservationId, previousReservation: reservation,
   });
   return { book: nextBook, reservation: value, replayed: false };
 }
 
 /** Inputs shared by release/expiry lifecycle commands. */
-export interface CloseInventoryReservationInput {
+export interface CloseInventoryReservationInput extends InventoryReservationLifecycleOrder {
   /** Current reservation book. */
   readonly book: InventoryReservationBook;
   /** Stable lifecycle retry identity. */
@@ -739,7 +1346,7 @@ export function releaseInventoryReservation(
     reservationId: input.reservationId,
     kind: InventoryReservationOperationKind.Release,
     intentFingerprint: fingerprint,
-  });
+  }, input.lifecycleSequence);
   return { book, reservation: value, replayed: false };
 }
 
@@ -787,12 +1394,12 @@ export function expireInventoryReservation(
     reservationId: input.reservationId,
     kind: InventoryReservationOperationKind.Expire,
     intentFingerprint: fingerprint,
-  });
+  }, input.lifecycleSequence);
   return { book, reservation: value, replayed: false };
 }
 
 /** Inputs for marking a claim consumed after its issue event committed atomically. */
-export interface MarkInventoryReservationConsumedInput {
+export interface MarkInventoryReservationConsumedInput extends InventoryReservationLifecycleOrder {
   /** Current reservation book. */
   readonly book: InventoryReservationBook;
   /** Stable lifecycle retry identity (normally the consuming inventory operation id). */
@@ -846,7 +1453,7 @@ export function markInventoryReservationConsumed(
     reservationId: input.reservationId,
     kind: InventoryReservationOperationKind.Consume,
     intentFingerprint: fingerprint,
-  });
+  }, input.lifecycleSequence);
   return { book, reservation: value, replayed: false };
 }
 
@@ -897,8 +1504,8 @@ export function normalizeReservationAllocations(
 
 /** Reject an exact allocation that no legal issue amount can consume from that stock row. */
 function assertReservationAllocationCanBecomeLegalIssue(
-  catalog: InventoryCatalog,
-  projection: InventoryProjectionState,
+  catalog: InventoryCatalogLookup,
+  projection: InventoryReservationStockContext,
   allocation: InventoryReservationAllocation,
   reservation: InventoryReservation,
   axisId: string,
@@ -922,7 +1529,7 @@ function assertReservationAllocationCanBecomeLegalIssue(
   }
   if (
     reservation.allowExpiredStock !== true &&
-    inventoryPositionIsExpiredAt(projection, projected.key, atEpochMs)
+    projection.isExpiredAt(projected.key, atEpochMs)
   ) {
     throw new Error(
       "Reservation allocation cannot use stock past its lot/placement-ancestry use-by unless the claim explicitly permits it."
@@ -999,7 +1606,7 @@ function assertReservationLifecycleTime(
 
 /** Group claims that compete for the same item/axis/unit resource pool. */
 function groupReservationsByCompetingAxis(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   reservations: readonly InventoryReservation[]
 ): ReadonlyMap<string, InventoryReservation[]> {
   const groups = new Map<string, InventoryReservation[]>();
@@ -1209,19 +1816,28 @@ interface ReservationGroupFeasibility {
   readonly fulfillableMinor: bigint;
 }
 
-/** Maximum claims accepted in one competing feasibility group. */
+/** Maximum claims admitted together or evaluated by one whole-stock assignment search. */
 export const MAXIMUM_RESERVATION_FEASIBILITY_RESERVATIONS = 128;
-/** Maximum positive stock rows accepted in one competing feasibility group. */
+/** Maximum positive stock rows evaluated by one whole-stock assignment search. */
 export const MAXIMUM_RESERVATION_FEASIBILITY_POSITIONS = 512;
-/** Maximum claim-to-position eligibility edges accepted before failing closed. */
+/** Maximum usable post-deficit claim-to-position edges accepted by one flow or assignment search. */
 export const MAXIMUM_RESERVATION_FEASIBILITY_EDGES = 8_192;
 /** Maximum real integer-assignment states explored before asking the caller to narrow scope. */
 export const MAXIMUM_RESERVATION_FEASIBILITY_STATES = 100_000;
 
+/** Bound usable post-deficit edges after any exact split restrictions. */
+function assertReservationFeasibilityEdgeCount(edgeCount: number): void {
+  if (edgeCount > MAXIMUM_RESERVATION_FEASIBILITY_EDGES) {
+    throw new InventoryReservationFeasibilityLimitError(
+      "Reservation feasibility graph has too many eligible claim/stock pairs; narrow the selectors."
+    );
+  }
+}
+
 /** Return whether one current position may back this claim at the supplied authority time. */
 function reservationPositionEligible(
   reservation: InventoryReservation,
-  projection: InventoryProjectionState,
+  projection: InventoryReservationStockContext,
   position: InventoryStockPositionKey,
   atEpochMs: number
 ): boolean {
@@ -1240,35 +1856,50 @@ function reservationPositionEligible(
   }
   return (
     reservation.allowExpiredStock === true ||
-    !inventoryPositionIsExpiredAt(projection, position, atEpochMs)
+    !projection.isExpiredAt(position, atEpochMs)
   );
 }
 
+/** Captured physical authority and optional indexed eligibility for one competing group. */
+interface ReservationGroupFeasibilityInput {
+  /** Immutable item, measurement and package definitions. */
+  readonly catalog: InventoryCatalogLookup;
+  /** Complete signed backing of the selected claims. */
+  readonly projection: InventoryReservationStockContext;
+  /** Distinct active claims in deterministic group order. */
+  readonly reservations: readonly InventoryReservation[];
+  /** Shared occurrence cut for eligibility and expiry. */
+  readonly atEpochMs: number;
+  /** Allocation lists already captured for routing in this same claim order. */
+  readonly capturedAllocations?: readonly (readonly InventoryReservationAllocation[])[];
+  /** Real positive edges retained by indexed diagnostic component discovery. */
+  readonly capturedEligibility?: ReadonlyMap<string, ReadonlySet<InventoryReservation>>;
+  /** Reuse the original competing group's budget when this call evaluates only one partition. */
+  readonly visitAssignmentState?: () => void;
+}
+
 /** Return the exact maximum simultaneous assignment for one competing group. */
-function reservationGroupFeasibility(
-  catalog: InventoryCatalog,
-  projection: InventoryProjectionState,
-  reservations: readonly InventoryReservation[],
-  atEpochMs: number
-): ReservationGroupFeasibility {
+function reservationGroupFeasibility({
+  catalog, projection, reservations, atEpochMs, capturedAllocations, capturedEligibility,
+  visitAssignmentState: sharedVisitAssignmentState,
+}: ReservationGroupFeasibilityInput): ReservationGroupFeasibility {
   const first = reservations[0];
   if (first === undefined) {
     return { decimals: 0, requestedMinor: 0n, fulfillableMinor: 0n };
   }
   const item = catalog.itemRevision(first.itemRevisionId);
   const axis = catalog.measurementAxis(item, item.reservationAxisId);
-  if (reservations.length > MAXIMUM_RESERVATION_FEASIBILITY_RESERVATIONS) {
-    throw new InventoryReservationFeasibilityLimitError(
-      "Reservation feasibility group has too many claims; narrow or partition the scope."
-    );
-  }
   // Freeze each allocation list once. Exact claims do not need broad selector × position scans.
-  const allocationsByReservation = reservations.map(
+  const allocationsByReservation = capturedAllocations ?? reservations.map(
     /** Freeze one reservation's exact allocation list before graph construction. */
     (reservation) => reservation.allocations
   );
-  const broadReservations: InventoryReservation[] = [];
-  const candidatePositionIdentities = new Set<string>();
+  /** Broad claims need selector and exact-split checks unless component discovery already captured them. */
+  let hasBroadReservations = false;
+  /** Retain eligible exact claim references while their allocation positions are already being resolved. */
+  const exactEligibility = new Map<string, Set<InventoryReservation>>();
+  /** Resolve indexed claim references to their original allocation and graph slots. */
+  const indexByReservation = new Map<InventoryReservation, number>();
   /** Common scale includes requested, allocated and remaining stock quantities. */
   let decimals = 0;
   for (
@@ -1279,9 +1910,10 @@ function reservationGroupFeasibility(
     const reservation = reservations[reservationIndex];
     const allocations = allocationsByReservation[reservationIndex];
     if (reservation === undefined || allocations === undefined) continue;
+    indexByReservation.set(reservation, reservationIndex);
     decimals = Math.max(decimals, reservation.requested.decimals);
     if (allocations.length === 0) {
-      broadReservations.push(reservation);
+      hasBroadReservations = true;
       continue;
     }
     for (const allocation of allocations) {
@@ -1289,34 +1921,17 @@ function reservationGroupFeasibility(
       const identity = inventoryStockPositionIdentity(allocation.position);
       const position = projection.positions[identity];
       if (
-        position !== undefined &&
+        capturedEligibility === undefined && position !== undefined &&
         reservationPositionEligible(reservation, projection, position.key, atEpochMs)
       ) {
-        candidatePositionIdentities.add(identity);
+        let claims = exactEligibility.get(identity);
+        if (claims === undefined) exactEligibility.set(identity, claims = new Set());
+        claims.add(reservation);
       }
     }
   }
-  if (broadReservations.length > 0) {
-    for (const identity of inventorySparseRecordValue(
-      projection.positionIdsByItemRevisionId,
-      first.itemRevisionId
-    ) ?? []) {
-      const position = projection.positions[identity];
-      if (position === undefined) {
-        throw new Error(
-          `Reservation item-revision index references missing position ${identity}.`
-        );
-      }
-      for (const reservation of broadReservations) {
-        if (
-          reservationPositionEligible(reservation, projection, position.key, atEpochMs)
-        ) {
-          candidatePositionIdentities.add(identity);
-          break;
-        }
-      }
-    }
-  }
+  /** Pure exact groups reuse resolved bindings instead of searching every allocation for every row. */
+  const preparedEligibility = capturedEligibility ?? (hasBroadReservations ? undefined : exactEligibility);
   const placementNodeIds = reservationFeasibilityPlacementNodeIds(
     projection,
     reservations,
@@ -1347,24 +1962,23 @@ function reservationGroupFeasibility(
     if (capacity.amountMinor <= 0n) {
       continue;
     }
-    const reservationCandidate = candidatePositionIdentities.has(identity);
-    const { indivisibleIncrement, stockSplit, frozenWeightSplit } = createIndivisibleReservationIncrement(
-      catalog, position, axis.axisId, capacity, reservationCandidate
-    );
+    /** A row bears candidate-priority debt only when a retained claim can make a legal positive draw. */
+    let reservationCandidate = false;
+    /** Resolve exact split restrictions once, only after a claim matches this physical row. */
+    let issueRestrictions: ReservationPositionIssueRestrictions | undefined;
     let eligibleReservationCount = 0;
     /** Claims carrying a measured binding for this row. Only unfixed multi-package rows need this list. */
     let frozenWeightClaims: number[] | undefined;
     /** Whether an eligible prospective claim could draw the whole unfixed row. */
     let broadCanUseWholeRow = false;
-    for (
-      let reservationIndex = 0;
-      reservationIndex < reservations.length;
-      reservationIndex += 1
-    ) {
-      const reservation = reservations[reservationIndex];
+    /** Diagnostic edges have already passed the same selector, expiry and legal-increment checks. */
+    const eligibleClaims = preparedEligibility === undefined ? reservations : preparedEligibility.get(identity) ?? [];
+    for (const reservation of eligibleClaims) {
+      // Discovery and this group share the same immutable claim objects.
+      const reservationIndex = indexByReservation.get(reservation)!;
       const allocations = allocationsByReservation[reservationIndex];
-      if (reservation === undefined || allocations === undefined) continue;
-      if (
+      if (allocations === undefined) continue;
+      if (preparedEligibility !== undefined || (
         allocations.length === 0
           ? reservationPositionEligible(
               reservation,
@@ -1384,18 +1998,25 @@ function reservationGroupFeasibility(
                   atEpochMs
                 )
             )
-      ) {
-        // A prospective claim needs at least one legal increment; retained measured bindings keep their own evidence.
-        if (indivisibleIncrement !== undefined && allocations.length === 0 &&
-            compareQuantity(reservation.requested, indivisibleIncrement) < 0) continue;
+      )) {
+        issueRestrictions ??= createIndivisibleReservationIncrement(catalog, position, axis.axisId, capacity, true);
+        // The single and component routes share exact two-sided split admission before attributing debt.
+        // Retained measured bindings preserve their evidence; captured broad edges already passed this owner.
+        if (allocations.length === 0 && preparedEligibility === undefined &&
+            !reservationClaimCanUseStockIncrement(reservation.requested, capacity, issueRestrictions)) continue;
+        reservationCandidate = true;
         eligibleReservationCount += 1;
-        if (frozenWeightSplit === true) {
+        if (issueRestrictions.frozenWeightSplit === true) {
           if (allocations.length > 0) (frozenWeightClaims ??= []).push(reservationIndex);
           else broadCanUseWholeRow = true;
         }
       }
     }
-    // A selector match below the legal whole increment creates no prospective claim edge.
+    /** Noncandidate backing retains its nominal debt increment without imposing an unneeded physical split. */
+    const { indivisibleIncrement, stockSplit } = issueRestrictions ?? createIndivisibleReservationIncrement(
+      catalog, position, axis.axisId, capacity, false
+    );
+    // A selector match without a storable positive draw remains backing, never a prospective claim edge.
     burdenPositions.push({
       identity,
       position: position.key,
@@ -1403,7 +2024,7 @@ function reservationGroupFeasibility(
       reservationCandidate,
       eligibleReservationCount,
       ...(indivisibleIncrement === undefined ? {} : { indivisibleIncrement }),
-      ...(stockSplit === undefined ? {} : { stockSplit }),
+      ...(!reservationCandidate || stockSplit === undefined ? {} : { stockSplit }),
       ...(frozenWeightClaims === undefined ? {} : broadCanUseWholeRow ? { frozenWeightClaims } : { frozenWeightOnly: true }),
     });
   }
@@ -1462,33 +2083,26 @@ function reservationGroupFeasibility(
         : { stockSplit: position.stockSplit }),
     });
   }
-  if (positions.length > MAXIMUM_RESERVATION_FEASIBILITY_POSITIONS) {
-    throw new InventoryReservationFeasibilityLimitError(
-      "Reservation feasibility group has too many stock rows; narrow or partition the scope."
-    );
-  }
-
   if (decimals > 0) {
     for (const [index, position] of positions.entries()) {
       if (position.indivisibleIncrement !== undefined) continue;
+      /** Debt never changes the physical debit/remainder precision required by the real row. */
       const physical = position.beforeBurden ?? position.capacity;
-      if (physical.decimals >= decimals) continue;
-      // An aligned integer within the safe digit range remains exactly divisible.
-      if (Number.isSafeInteger(Number(physical.amountMinor) * 10 ** (decimals - physical.decimals))) continue;
-      const stockCount = quantityAtDecimals(physical, decimals);
-      // At any finer scale at least one side would need to cancel its extra
-      // digits to fit. As the total is on this grid, both sides stay on it.
+      /** Share the same exact loose-stock grid with prospective component admission. */
+      const looseSplit = reservationLooseStockSplit(physical, decimals);
+      if (looseSplit === undefined) continue;
       positions[index] = {
+        /** Retain capacity, exact bindings and any debt or frozen-measure evidence. */
         ...position,
-        indivisibleIncrement: { amountMinor: 1, decimals, unit: axis.unit },
-        stockSplit: { stockCount, limitedAxisDigits: [1n] },
+        /** Add only the shared storage precision restriction. */
+        ...looseSplit,
       };
       hasWholeStock = true;
     }
   }
   positions.sort(compareFeasibilityPosition);
 
-  if (broadReservations.length === 0) {
+  if (!hasBroadReservations) {
     return exactReservationGroupFeasibility({
       reservations,
       allocationsByReservation,
@@ -1496,77 +2110,118 @@ function reservationGroupFeasibility(
       projection,
       atEpochMs,
       decimals,
+      ...(sharedVisitAssignmentState === undefined ? {} : {
+        /** Only precision-restricted exact rows charge states; ordinary exact sums remain direct. */
+        visitAssignmentState: sharedVisitAssignmentState,
+      }),
     });
   }
 
+  /** A large mixed report may remain fully backed by legal loose stock without any whole-stock search. */
+  const requiresLooseProof = hasWholeStock && (
+    reservations.length > MAXIMUM_RESERVATION_FEASIBILITY_RESERVATIONS ||
+    positions.length > MAXIMUM_RESERVATION_FEASIBILITY_POSITIONS
+  );
   let totalRequested = 0n;
+  /** Exact demand at the single scale shared by this component. */
   const requestedByReservation: bigint[] = [];
+  /** Whole-stock searches keep dense rows; divisible flow retains only actual positive cells. */
   const edgeCapacityByReservation: bigint[][] = [];
+  /** Exact allocations are keyed once, not rescanned for each capacity row. */
+  const allocatedByPositionByReservation: (ReadonlyMap<string, bigint> | undefined)[] = [];
+  /** Loose flow visits its actual edges instead of every possible claim/position pair. */
+  const positivePositionsByReservation: number[][] | undefined = hasWholeStock && !requiresLooseProof ? undefined : [];
   /** Reuse scaled divisible capacities across eligible edges and the total capacity bound. */
   const divisibleCapacityByPosition: bigint[] = [];
   /** Upper limit on divisible stock each claim can draw through its own edges. */
   const divisibleCapacityByReservation: bigint[] = [];
-  let edgeCount = 0;
-  for (
-    let reservationIndex = 0;
-    reservationIndex < reservations.length;
-    reservationIndex += 1
-  ) {
+  for (let reservationIndex = 0; reservationIndex < reservations.length; reservationIndex += 1) {
     const reservation = reservations[reservationIndex];
     const allocations = allocationsByReservation[reservationIndex];
     if (reservation === undefined || allocations === undefined) continue;
     const requested = quantityAtDecimals(reservation.requested, decimals);
     totalRequested += requested;
     requestedByReservation.push(requested);
+    edgeCapacityByReservation.push(hasWholeStock && !requiresLooseProof ? new Array<bigint>(positions.length).fill(0n) : []);
+    positivePositionsByReservation?.push([]);
+    divisibleCapacityByReservation.push(0n);
+    if (allocations.length === 0) {
+      allocatedByPositionByReservation.push(undefined);
+      continue;
+    }
     const allocatedByPosition = new Map<string, bigint>();
     for (const allocation of allocations) {
-      allocatedByPosition.set(
-        inventoryStockPositionIdentity(allocation.position),
-        quantityAtDecimals(allocation.quantity, decimals)
-      );
+      allocatedByPosition.set(inventoryStockPositionIdentity(allocation.position), quantityAtDecimals(allocation.quantity, decimals));
     }
-    const edgeCapacities: bigint[] = [];
-    let divisibleDemand = 0n;
-    for (
-      let positionIndex = 0;
-      positionIndex < positions.length;
-      positionIndex += 1
-    ) {
-      const candidate = positions[positionIndex];
-      if (candidate === undefined) continue;
-      const edgeCapacity =
-        allocations.length === 0
-          ? candidate.frozenWeightOnly !== true && reservationPositionEligible(
-              reservation,
-              projection,
-              candidate.position,
-              atEpochMs
-            )
-            ? requested
-            : 0n
-          : reservationPositionEligible(
-              reservation,
-              projection,
-              candidate.position,
-              atEpochMs
-            )
-          ? allocatedByPosition.get(candidate.identity) ?? 0n
-          : 0n;
-      edgeCapacities.push(edgeCapacity);
-      if (edgeCapacity > 0n) {
+    allocatedByPositionByReservation.push(allocatedByPosition);
+  }
+  let edgeCount = 0;
+  for (let positionIndex = 0; positionIndex < positions.length; positionIndex += 1) {
+    const candidate = positions[positionIndex];
+    if (candidate === undefined) continue;
+    // The proof uses only rows still divisible after debt and precision preparation.
+    if (requiresLooseProof && candidate.indivisibleIncrement !== undefined) continue;
+    /** Large diagnostic components reuse the indexed eligible owners of this exact physical row. */
+    const eligibleClaims = capturedEligibility === undefined ? reservations : capturedEligibility.get(candidate.identity) ?? [];
+    for (const reservation of eligibleClaims) {
+      // Every captured claim belongs to this same immutable group.
+      const reservationIndex = indexByReservation.get(reservation)!;
+      const allocated = allocatedByPositionByReservation[reservationIndex];
+      const requested = requestedByReservation[reservationIndex] ?? 0n;
+      const eligible = capturedEligibility !== undefined ||
+        reservationPositionEligible(reservation, projection, candidate.position, atEpochMs);
+      const edgeCapacity = !eligible ? 0n : allocated === undefined
+        ? candidate.frozenWeightOnly === true ? 0n : requested
+        : allocated.get(candidate.identity) ?? 0n;
+      if (edgeCapacity <= 0n) continue;
+      // Precision-restricted whole edges are counted only after their exact post-deficit ceiling below.
+      // Loose capacity and retained measured bindings keep their existing edge accounting.
+      if (candidate.indivisibleIncrement === undefined || candidate.stockSplit === undefined) {
         edgeCount += 1;
-        if (hasWholeStock && candidate.indivisibleIncrement === undefined) {
-          const capacity = divisibleCapacityByPosition[positionIndex] ??= quantityAtDecimals(candidate.capacity, decimals);
-          divisibleDemand += edgeCapacity < capacity ? edgeCapacity : capacity;
-        }
+        assertReservationFeasibilityEdgeCount(edgeCount);
+      }
+      edgeCapacityByReservation[reservationIndex]![positionIndex] = edgeCapacity;
+      positivePositionsByReservation?.[reservationIndex]!.push(positionIndex);
+      if (hasWholeStock && !requiresLooseProof && candidate.indivisibleIncrement === undefined) {
+        const capacity = divisibleCapacityByPosition[positionIndex] ??= quantityAtDecimals(candidate.capacity, decimals);
+        divisibleCapacityByReservation[reservationIndex]! += edgeCapacity < capacity ? edgeCapacity : capacity;
       }
     }
-    edgeCapacityByReservation.push(edgeCapacities);
-    divisibleCapacityByReservation.push(divisibleDemand);
   }
-  if (edgeCount > MAXIMUM_RESERVATION_FEASIBILITY_EDGES) {
+  if (!hasWholeStock || requiresLooseProof) {
+    /** Reuse exact max-flow with only the captured legal loose-stock edges. */
+    const fulfillableMinor = maximumContinuousReservationFlow({
+      /** Loose capacities were prepared with the same debt and precision rules as whole-stock search. */
+      positions,
+      /** No whole-stock branch has consumed any original claim demand. */
+      remainingDemand: requestedByReservation,
+      /** Sparse positive capacity cells are indexed by their original claim and position slots. */
+      edgeCapacityByReservation,
+      /** All demand and capacity values share this exact scale. */
+      decimals,
+      ...(positivePositionsByReservation === undefined ? {} : {
+        /** Visit only actual positive edges in the existing flow network. */
+        positivePositionsByReservation,
+      }),
+    });
+    // A partial loose proof cannot decide a mixed component that still needs whole-stock assignments.
+    if (!hasWholeStock || fulfillableMinor === totalRequested) return {
+      /** Preserve the common exact scale used by every demand and stock edge. */
+      decimals,
+      /** Include every admitted claim even when it currently has no eligible stock. */
+      requestedMinor: totalRequested,
+      /** Mixed components return only when loose stock proves all demand; loose-only groups retain exact shortage. */
+      fulfillableMinor,
+    };
+  }
+  if (hasWholeStock && reservations.length > MAXIMUM_RESERVATION_FEASIBILITY_RESERVATIONS) {
     throw new InventoryReservationFeasibilityLimitError(
-      "Reservation feasibility graph has too many eligible claim/stock pairs; narrow the selectors."
+      "Reservation feasibility group has too many claims; narrow or partition the scope."
+    );
+  }
+  if (hasWholeStock && positions.length > MAXIMUM_RESERVATION_FEASIBILITY_POSITIONS) {
+    throw new InventoryReservationFeasibilityLimitError(
+      "Reservation feasibility group has too many stock rows; narrow or partition the scope."
     );
   }
 
@@ -1612,6 +2267,9 @@ function reservationGroupFeasibility(
         const edges = edgeCapacityByReservation[reservationIndex];
         if (edges !== undefined) edges[positionIndex] = eligibleCount * incrementMinor;
         if (eligibleCount === 0n) continue;
+        // Only a positive legal split spends the graph's unchanged edge budget.
+        edgeCount += 1;
+        assertReservationFeasibilityEdgeCount(edgeCount);
       }
       eligibleReservationCount += 1;
       rowEligibleDemand += eligibleCount * incrementMinor;
@@ -1648,7 +2306,7 @@ function reservationGroupFeasibility(
     decimals,
   };
   /** Every independent component spends from this same original assignment budget. */
-  const visitAssignmentState = reservationAssignmentStateVisitor();
+  const visitAssignmentState = sharedVisitAssignmentState ?? reservationAssignmentStateVisitor();
   /** Loose-only graphs keep the ordinary single-flow route without component discovery. */
   const components = indivisibleGroups.length > 0 && requestedByReservation.length > 1
     ? independentReservationStockGraphs(graph) : [graph];
@@ -2081,11 +2739,13 @@ interface ExactReservationGroupFeasibilityInput {
   /** Positive eligible positions retained by at least one exact claim. */
   readonly positions: readonly ReservationFeasibilityPosition[];
   /** Current published projection used for expiry/selector checks. */
-  readonly projection: InventoryProjectionState;
+  readonly projection: InventoryReservationStockContext;
   /** Authority time for eligibility. */
   readonly atEpochMs: number;
   /** Shared exact decimal scale. */
   readonly decimals: number;
+  /** Reuse the original group counter only if a precision-constrained row needs assignment search. */
+  readonly visitAssignmentState?: () => void;
 }
 
 /**
@@ -2100,6 +2760,7 @@ function exactReservationGroupFeasibility({
   projection,
   atEpochMs,
   decimals,
+  visitAssignmentState,
 }: ExactReservationGroupFeasibilityInput): ReservationGroupFeasibility {
   const stockByIdentity = new Map<string, {
     /** Available shared-scale quantity after deficit burden. */
@@ -2177,8 +2838,8 @@ function exactReservationGroupFeasibility({
   }
 
   let fulfillable = 0n;
-  /** Share the usual work limit across the independently constrained rows. */
-  let visitRestrictedAssignment: (() => void) | undefined;
+  /** Share the original group budget across constrained rows, creating a local counter only when needed. */
+  let visitRestrictedAssignment = visitAssignmentState;
   for (const [identity, { capacity, increment, stockSplit }] of stockByIdentity) {
     const counts = restrictedCountsByPosition.get(identity);
     if (counts !== undefined && increment !== undefined && stockSplit !== undefined) {
@@ -2243,7 +2904,7 @@ function maximumExactRestrictedStockCount({
 
 /** Freeze one reservation to the exact item revision that defines its requested axis. */
 function freezeReservationEligibleItemRevisions(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   itemRevisionId: string,
   rawSelector: InventoryStockSelector
 ): InventoryStockSelector {
@@ -2278,7 +2939,7 @@ function freezeReservationEligibleItemRevisions(
 
 /** Resolve direct-placement pools whose positive stock can back this competing claim group. */
 function reservationFeasibilityPlacementNodeIds(
-  projection: InventoryProjectionState,
+  projection: InventoryReservationStockContext,
   reservations: readonly InventoryReservation[],
   allocationsByReservation: readonly (readonly InventoryReservationAllocation[])[],
   revisionId: string
@@ -2312,11 +2973,7 @@ function reservationFeasibilityPlacementNodeIds(
     }
     // Resolve only relevant direct deficit pools; large empty subtrees do not
     // contribute capacity and must not trigger a descendant graph walk.
-    for (const placementNodeId of inventorySelectedDeficitPlacementNodeIds(
-      projection,
-      reservation.selector,
-      revisionId
-    )) {
+    for (const placementNodeId of projection.deficitPlacementNodeIds(reservation.selector, revisionId)) {
       placementNodeIds.add(placementNodeId);
     }
   }
@@ -2347,9 +3004,58 @@ interface ReservationPositionIssueRestrictions extends Pick<ReservationFeasibili
   readonly frozenWeightSplit?: true;
 }
 
+/** Keep a prospective capacity edge only when the row can supply a positive exact draw within the request. */
+function reservationClaimCanUseStockIncrement(
+  requested: Quantity,
+  physicalCapacity: Quantity,
+  restrictions: ReservationPositionIssueRestrictions,
+): boolean {
+  /** Loose stock may also require an exact split grid at the claim's requested scale. */
+  const { indivisibleIncrement, stockSplit } = restrictions.indivisibleIncrement === undefined
+    ? reservationLooseStockSplit(physicalCapacity, requested.decimals) ?? restrictions
+    : restrictions;
+  if (indivisibleIncrement === undefined) return true;
+  if (compareQuantity(requested, indivisibleIncrement) < 0) return false;
+  if (stockSplit === undefined) return true;
+  /** Shared decimal scale preserves the exact whole-package count without floating-point division. */
+  const decimals = Math.max(requested.decimals, indivisibleIncrement.decimals);
+  /** A claim may use no more whole increments than its requested reservation-axis quantity. */
+  const requestedCount = quantityAtDecimals(requested, decimals) / quantityAtDecimals(indivisibleIncrement, decimals);
+  return greatestStorableReservationStockSplit(stockSplit, requestedCount) > 0n;
+}
+
+/** Reuse the solver's exact loose-stock debit/remainder grid at a finer requested scale. */
+function reservationLooseStockSplit(
+  physical: Quantity | InventoryWorkingQuantity,
+  decimals: number,
+): ReservationPositionIssueRestrictions | undefined {
+  if (physical.decimals >= decimals) return undefined;
+  // An aligned integer within the safe digit range remains exactly divisible.
+  if (Number.isSafeInteger(Number(physical.amountMinor) * 10 ** (decimals - physical.decimals))) return undefined;
+  // At a finer scale both sides must cancel extra digits to fit, so both stay on this exact grid.
+  return {
+    /** One unit of the common decimal grid is the nominal prospective draw. */
+    indivisibleIncrement: {
+      /** Express a single grid unit without rounding. */
+      amountMinor: 1,
+      /** Preserve the finer scale required by the claim or complete feasibility group. */
+      decimals,
+      /** Keep the original physical measurement unit. */
+      unit: physical.unit,
+    },
+    /** Require both the removed quantity and retained balance to fit stored exact digits. */
+    stockSplit: {
+      /** Complete unburdened physical balance expressed on the same grid. */
+      stockCount: quantityAtDecimals(physical, decimals),
+      /** This loose quantity has one stored digit constraint per grid unit. */
+      limitedAxisDigits: [1n],
+    },
+  };
+}
+
 /** Determine nominal indivisibility and any additional package issue count restrictions. */
 function createIndivisibleReservationIncrement(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   stock: InventoryStockPosition,
   axisId: string,
   capacity: Quantity,
@@ -2508,12 +3214,16 @@ function maximumReservationAssignmentWithIndivisibleGroups({
     if (previousPrefix !== undefined && previousPrefix >= assignedMinor) return;
     seen.set(stateIdentity, assignedMinor);
     if (groupIndex === groups.length) {
-      const continuous = maximumContinuousReservationFlow(
+      const continuous = maximumContinuousReservationFlow({
+        /** Whole-stock choices leave the same accepted physical rows available to the leaf. */
         positions,
+        /** Only demand not yet satisfied by whole picks reaches the continuous flow. */
         remainingDemand,
-        edgeMatrix,
-        decimals
-      );
+        /** Preserve the original bounded matrix with all branch-specific exact ceilings. */
+        edgeCapacityByReservation: edgeMatrix,
+        /** Reuse the common scale of the full assignment problem. */
+        decimals,
+      });
       const fulfillable = assignedMinor + continuous;
       if (fulfillable > best) best = fulfillable;
       return;
@@ -2749,13 +3459,24 @@ function maximumBoundedReservationFulfillmentFlow({
   return network.maximumFlow(source, sink, target);
 }
 
+/** Exact loose-stock capacities and claim edges at one common decimal scale. */
+interface ContinuousReservationFlowInput {
+  /** Physical positions retaining their original divisible or whole-stock classification. */
+  readonly positions: readonly ReservationFeasibilityPosition[];
+  /** Demand remaining after any already selected whole-stock assignments. */
+  readonly remainingDemand: readonly bigint[];
+  /** Exact ceilings on each eligible claim-to-position edge. */
+  readonly edgeCapacityByReservation: readonly (readonly bigint[])[];
+  /** Shared scale used by the edge capacities and remaining demand. */
+  readonly decimals: number;
+  /** Divisible diagnostics enumerate actual positive edges; bounded whole-stock leaves retain their matrix. */
+  readonly positivePositionsByReservation?: readonly (readonly number[])[];
+}
+
 /** Run ordinary exact max-flow only across stock rows legal to divide on the reservation axis. */
-function maximumContinuousReservationFlow(
-  positions: readonly ReservationFeasibilityPosition[],
-  remainingDemand: readonly bigint[],
-  edgeCapacityByReservation: readonly (readonly bigint[])[],
-  decimals: number
-): bigint {
+function maximumContinuousReservationFlow({
+  positions, remainingDemand, edgeCapacityByReservation, decimals, positivePositionsByReservation,
+}: ContinuousReservationFlowInput): bigint {
   const source = 0;
   const firstReservationNode = 1;
   const firstPositionNode = firstReservationNode + remainingDemand.length;
@@ -2770,11 +3491,11 @@ function maximumContinuousReservationFlow(
     const demand = remainingDemand[reservationIndex] ?? 0n;
     target += demand;
     network.addEdge(source, firstReservationNode + reservationIndex, demand);
-    for (
-      let positionIndex = 0;
-      positionIndex < positions.length;
-      positionIndex += 1
-    ) {
+    /** Sparse positive membership is already complete for this claim at the accepted cut. */
+    const positivePositions = positivePositionsByReservation?.[reservationIndex];
+    const candidateCount = positivePositions?.length ?? positions.length;
+    for (let index = 0; index < candidateCount; index += 1) {
+      const positionIndex = positivePositions?.[index] ?? index;
       const position = positions[positionIndex];
       if (position === undefined || position.indivisibleIncrement !== undefined)
         continue;
@@ -2823,8 +3544,8 @@ function compareReservationIndivisibleGroup(
 class BigIntFlowNetwork {
   /** Directed residual capacities keyed by from/to node. */
   private readonly residual = new Map<string, bigint>();
-  /** Bidirectional adjacency used by breadth-first augmenting-path search. */
-  private readonly adjacency = new Map<number, number[]>();
+  /** Unique bidirectional neighbors preserve insertion order for breadth-first augmenting-path search. */
+  private readonly adjacency = new Map<number, Set<number>>();
 
   /** Add one directed capacity and its zero-capacity reverse edge. */
   addEdge(from: number, to: number, capacity: bigint): void {
@@ -2901,9 +3622,9 @@ class BigIntFlowNetwork {
 
   /** Add one neighbor once while preserving deterministic insertion order. */
   private addNeighbor(node: number, neighbor: number): void {
-    const neighbors = this.adjacency.get(node) ?? [];
-    if (!neighbors.includes(neighbor)) neighbors.push(neighbor);
-    this.adjacency.set(node, neighbors);
+    let neighbors = this.adjacency.get(node);
+    if (neighbors === undefined) this.adjacency.set(node, neighbors = new Set());
+    neighbors.add(neighbor);
   }
 
   /** Read one directed residual capacity, defaulting missing edges to zero. */
@@ -2976,19 +3697,17 @@ function findReservationOperationReplay(
 function addReservationOperation(
   book: InventoryReservationBook,
   reservation: InventoryReservation,
-  operation: NewInventoryReservationOperation
+  operation: NewInventoryReservationOperation,
+  lifecycleSequence?: number,
 ): InventoryReservationBook {
   if (inventorySparseRecordValue(book.operations, operation.operationId) !== undefined) {
     throw new Error(
       `Reservation operation '${operation.operationId}' already exists.`
     );
   }
-  let lifecycleSequence = 1;
-  for (const earlier of Object.values(book.operations)) {
-    lifecycleSequence = Math.max(
-      lifecycleSequence,
-      earlier.lifecycleSequence + 1
-    );
+  if (lifecycleSequence === undefined) {
+    lifecycleSequence = 1;
+    for (const earlier of Object.values(book.operations)) lifecycleSequence = Math.max(lifecycleSequence, earlier.lifecycleSequence + 1);
   }
   const retainedOperation: InventoryReservationOperation = {
     ...operation,
@@ -3004,14 +3723,16 @@ function addReservationOperation(
 function replaceReservationWithOperation(
   book: InventoryReservationBook,
   reservation: InventoryReservation,
-  operation: NewInventoryReservationOperation
+  operation: NewInventoryReservationOperation,
+  lifecycleSequence?: number,
 ): InventoryReservationBook {
   const reservations = cloneInventorySparseRecord(book.reservations);
   setInventorySparseRecordValue(reservations, reservation.reservationId, reservation);
   return addReservationOperation(
     { reservations, operations: book.operations },
     reservation,
-    operation
+    operation,
+    lifecycleSequence,
   );
 }
 

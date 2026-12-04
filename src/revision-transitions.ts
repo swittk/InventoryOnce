@@ -1,7 +1,7 @@
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import {
   assertPositionMatchesItem,
   inventoryCatalogFromSnapshot,
-  type InventoryCatalog,
   type InventoryItemDefinitionRevision,
 } from "./catalog.js";
 import type { InventoryRevisionTransitionLine } from "./commands.js";
@@ -17,18 +17,23 @@ import {
   inventoryStockPositionIdentity,
   normalizeInventoryStockPositionKey,
   type InventoryStockPositionKey,
+  type InventoryStockPosition,
 } from "./model.js";
+import { compareInventoryIdentityText } from "./ordering.js";
 import { findInventoryPositions } from "./projection.js";
-import { InventoryCountStatus } from "./counts.js";
-import { InventoryReservationStatus } from "./reservations.js";
 import { compareQuantity, parseQuantity, positiveQuantity, quantityEq, zeroQuantity } from "./quantity.js";
 import { convertInventoryRevisionQuantity } from "./revision-transition-math.js";
 import {
   inventoryStockSelectorIdentity,
   type InventoryStockSelector,
 } from "./selectors.js";
-import { InventoryTransferStatus } from "./transfers.js";
 import type { InventoryWorldState } from "./world.js";
+import {
+  inventoryCountRevisionDependencyKeys,
+  inventoryReservationRevisionDependencyKeys,
+  inventoryTransferRevisionDependencyKeys,
+  type InventoryRevisionDependencies,
+} from "./segmented-metadata.js";
 
 /** User-specified equivalence between immutable primary units, not a guessed scale. */
 export interface InventoryRevisionTransitionUnitMapping {
@@ -78,6 +83,24 @@ export interface InventoryRevisionTransitionPlan {
   readonly applicable: boolean;
 }
 
+/** Complete selected stock and current source-revision lifecycle facts from one published head. */
+export interface InventoryRevisionTransitionContext extends InventoryRevisionDependencies {
+  /** Frozen definitions and active pointer from the same accepted catalogue root. */
+  readonly catalog: InventoryCatalogLookup;
+  /** Shared publication revision carried into the reviewed conversion evidence. */
+  readonly worldRevision: number;
+  /** Every signed row selected by the request's exact source-revision selector. */
+  readonly positions: readonly InventoryStockPosition[];
+}
+
+/** Same semantic request evaluated against either a real canonical world or native selected facts. */
+export interface PlanInventoryRevisionTransitionInContextInput {
+  /** Complete stock and lifecycle dependencies captured at one publication revision. */
+  readonly context: InventoryRevisionTransitionContext;
+  /** Exact item revisions, conversion and optional physical selection chosen by the caller. */
+  readonly request: InventoryRevisionTransitionRequest;
+}
+
 /** Required invariant for independently measured quantities across one clerical revision change. */
 function independentlyMeasuredAxesMatch(
   source: InventoryItemDefinitionRevision,
@@ -115,12 +138,49 @@ function transitionedMeasurements(
   );
 }
 
-/** Compute all affected physical rows and explicit blockers before any durable write. */
+/** Validate the authored scope and bind it to the exact source revision before reading stock. */
+export function inventoryRevisionTransitionSelector(request: InventoryRevisionTransitionRequest): InventoryStockSelector {
+  if (request.selector !== undefined &&
+    (request.selector.itemId !== request.itemId ||
+      (request.selector.itemRevisionIds !== undefined &&
+        (request.selector.itemRevisionIds.length !== 1 ||
+          request.selector.itemRevisionIds[0] !== request.fromRevisionId)))) {
+    throw new Error("Revision-transition selector must target the exact source item revision.");
+  }
+  return { ...request.selector, itemId: request.itemId, itemRevisionIds: [request.fromRevisionId] };
+}
+
+/** Read a real canonical world's facts with the caller's captured catalogue when supplied. */
+export function inventoryRevisionTransitionContextFromWorld(
+  world: InventoryWorldState,
+  request: InventoryRevisionTransitionRequest,
+  catalog: InventoryCatalogLookup = inventoryCatalogFromSnapshot(world.catalog),
+): InventoryRevisionTransitionContext {
+  return {
+    catalog,
+    worldRevision: world.revision,
+    positions: findInventoryPositions(world.projection, inventoryRevisionTransitionSelector(request)),
+    reservations: Object.values(world.reservations.reservations),
+    counts: Object.values(world.counts.counts),
+    transfers: Object.values(world.projection.transfers),
+  };
+}
+
+/** Adapt the actual complete world to the shared revision-transition semantic owner. */
 export function planInventoryRevisionTransition(
   world: InventoryWorldState,
   request: InventoryRevisionTransitionRequest
 ): InventoryRevisionTransitionPlan {
-  const catalog: InventoryCatalog = inventoryCatalogFromSnapshot(world.catalog);
+  return planInventoryRevisionTransitionInContext({
+    request, context: inventoryRevisionTransitionContextFromWorld(world, request),
+  });
+}
+
+/** Compute the existing exact conversion and lifecycle blockers over one complete selected context. */
+export function planInventoryRevisionTransitionInContext({
+  context, request,
+}: PlanInventoryRevisionTransitionInContextInput): InventoryRevisionTransitionPlan {
+  const { catalog } = context;
   const sourceItem = catalog.itemRevision(request.fromRevisionId);
   const targetItem = catalog.itemRevision(request.toRevisionId);
   if (
@@ -130,21 +190,10 @@ export function planInventoryRevisionTransition(
   ) {
     throw new Error("Revision-transition revisions must be distinct definitions of the same item.");
   }
-  if (request.selector !== undefined &&
-    (request.selector.itemId !== request.itemId ||
-      (request.selector.itemRevisionIds !== undefined &&
-        (request.selector.itemRevisionIds.length !== 1 ||
-          request.selector.itemRevisionIds[0] !== request.fromRevisionId)))) {
-    throw new Error("Revision-transition selector must target the exact source item revision.");
-  }
-  const selector: InventoryStockSelector = {
-    ...request.selector,
-    itemId: request.itemId,
-    itemRevisionIds: [request.fromRevisionId],
-  };
+  const selector = inventoryRevisionTransitionSelector(request);
   const evidence: InventoryRevisionTransitionEvidence = {
     itemId: request.itemId,
-    expectedWorldRevision: world.revision,
+    expectedWorldRevision: context.worldRevision,
     selectorIdentity: inventoryStockSelectorIdentity(selector),
     fromRevisionId: request.fromRevisionId,
     toRevisionId: request.toRevisionId,
@@ -167,47 +216,58 @@ export function planInventoryRevisionTransition(
   }
   positiveQuantity(evidence.sourceUnit, "Revision-transition source-unit ratio");
   positiveQuantity(evidence.targetUnit, "Revision-transition target-unit ratio");
-  const positions = findInventoryPositions(world.projection, selector);
+  const positions = context.positions;
   // Open reservations consume the exact old item revision even when their
   // selector remains broad; never silently invalidate their claim bindings.
-  for (const claim of Object.values(world.reservations.reservations)) {
-    if (claim.itemRevisionId === request.fromRevisionId &&
-      claim.status === InventoryReservationStatus.Active) {
-      blockers.push({
-        code: "active-reservation",
-        message: "Release or finish active reservation '" + claim.reservationId +
-          "' before transitioning its item revision.",
-      });
+  // Dependency arrays are unordered membership collections; blocker identities are canonical.
+  const reservationIds: string[] = [];
+  for (const claim of context.reservations) {
+    if (inventoryReservationRevisionDependencyKeys(claim).includes(request.fromRevisionId)) {
+      reservationIds.push(claim.reservationId);
     }
+  }
+  reservationIds.sort(compareInventoryIdentityText);
+  for (const reservationId of reservationIds) {
+    blockers.push({
+      code: "active-reservation",
+      message: "Release or finish active reservation '" + reservationId +
+        "' before transitioning its item revision.",
+    });
   }
   // Counts freeze the item revision and observed position identities. Moving
   // those stock rows before reconciliation would strand the count's scope or
   // manufacture a false discrepancy, even when its observation is not complete.
-  for (const count of Object.values(world.counts.counts)) {
-    if (count.itemRevisionId !== request.fromRevisionId ||
-      (count.status !== InventoryCountStatus.Started &&
-        count.status !== InventoryCountStatus.Observed)) continue;
+  // Sort only the current exact-revision count members before emitting their blocker group.
+  const countIds: string[] = [];
+  for (const count of context.counts) {
+    if (inventoryCountRevisionDependencyKeys(count).includes(request.fromRevisionId)) {
+      countIds.push(count.countId);
+    }
+  }
+  countIds.sort(compareInventoryIdentityText);
+  for (const countId of countIds) {
     blockers.push({
       code: "active-count",
-      message: "Reconcile or abandon open count '" + count.countId +
+      message: "Reconcile or abandon open count '" + countId +
         "' before changing its item revision.",
     });
   }
   // A prepared/partially received transfer retains source revision and exact
   // measurements. Converting the stock mid-lifecycle would strand its receipt.
-  for (const transfer of Object.values(world.projection.transfers)) {
-    if (transfer.status === InventoryTransferStatus.Received ||
-      transfer.status === InventoryTransferStatus.Released) continue;
-    if (transfer.lines.some(
-      /** Match the exact retained source revision of any active transfer line. */
-      (line) => line.sourcePosition.itemRevisionId === request.fromRevisionId
-    )) {
-      blockers.push({
-        code: "active-transfer",
-        message: "Complete or release transfer '" + transfer.transferId +
-          "' before changing this item revision.",
-      });
+  // Preserve the transfer group while making its order independent of adapter row order.
+  const transferIds: string[] = [];
+  for (const transfer of context.transfers) {
+    if (inventoryTransferRevisionDependencyKeys(transfer).includes(request.fromRevisionId)) {
+      transferIds.push(transfer.transferId);
     }
+  }
+  transferIds.sort(compareInventoryIdentityText);
+  for (const transferId of transferIds) {
+    blockers.push({
+      code: "active-transfer",
+      message: "Complete or release transfer '" + transferId +
+        "' before changing this item revision.",
+    });
   }
   for (const position of positions) {
     const from = position.key;
@@ -283,7 +343,7 @@ export function planInventoryRevisionTransition(
     });
   }
   return {
-    worldRevision: world.revision,
+    worldRevision: context.worldRevision,
     request,
     evidence,
     lines,
@@ -292,12 +352,13 @@ export function planInventoryRevisionTransition(
   };
 }
 
-/** Recheck the supplied request against its frozen evidence before checking or replaying an operation.
- * Caller-owned preview objects are not an authorization to change a conversion's intent.
+/** Recheck the request against its frozen evidence before checking or replaying an operation.
+ * Replay uses the approved units without a current catalogue read; new event admission still verifies their exact definitions.
+ * Callers already holding a catalogue may also check that ownership here.
  */
 export function assertInventoryRevisionTransitionPlanIntent(
   plan: InventoryRevisionTransitionPlan,
-  catalog: InventoryCatalog
+  catalog?: InventoryCatalogLookup
 ): void {
   const request = plan.request;
   const evidence = plan.evidence;
@@ -305,39 +366,56 @@ export function assertInventoryRevisionTransitionPlanIntent(
     plan.worldRevision !== evidence.expectedWorldRevision ||
     request.itemId !== evidence.itemId ||
     request.fromRevisionId !== evidence.fromRevisionId ||
-    request.toRevisionId !== evidence.toRevisionId ||
-    (request.selector !== undefined && (
-      request.selector.itemId !== request.itemId ||
-      (request.selector.itemRevisionIds !== undefined &&
-        (request.selector.itemRevisionIds.length !== 1 ||
-          request.selector.itemRevisionIds[0] !== request.fromRevisionId))
-    ))
+    request.toRevisionId !== evidence.toRevisionId
   ) {
     throw new Error("Revision-transition approved plan and current request have conflicting identities.");
   }
-  const selector: InventoryStockSelector = {
-    ...request.selector,
-    itemId: request.itemId,
-    itemRevisionIds: [request.fromRevisionId],
-  };
+  /** Share the preview's exact source binding while retaining the approval conflict diagnostic. */
+  let selector: InventoryStockSelector;
+  try {
+    selector = inventoryRevisionTransitionSelector(request);
+  } catch {
+    throw new Error("Revision-transition approved plan and current request have conflicting identities.");
+  }
   if (inventoryStockSelectorIdentity(selector) !== evidence.selectorIdentity) {
     throw new Error("Revision-transition request selector differs from the approved conversion scope.");
   }
-  const source = catalog.itemRevision(request.fromRevisionId);
-  const target = catalog.itemRevision(request.toRevisionId);
+  const source = catalog?.itemRevision(request.fromRevisionId);
+  const target = catalog?.itemRevision(request.toRevisionId);
   if (
-    source.itemId !== request.itemId ||
-    target.itemId !== request.itemId ||
+    (source !== undefined && source.itemId !== request.itemId) ||
+    (target !== undefined && target.itemId !== request.itemId) ||
     !quantityEq(
-      parseQuantity(request.conversion.sourceAmount, source.primaryAxis.unit),
+      parseQuantity(request.conversion.sourceAmount, source?.primaryAxis.unit ?? evidence.sourceUnit.unit),
       evidence.sourceUnit
     ) ||
     !quantityEq(
-      parseQuantity(request.conversion.targetAmount, target.primaryAxis.unit),
+      parseQuantity(request.conversion.targetAmount, target?.primaryAxis.unit ?? evidence.targetUnit.unit),
       evidence.targetUnit
     )
   ) {
     throw new Error("Revision-transition request ratio differs from the approved conversion evidence.");
+  }
+}
+
+/** Reviewed conversion and the complete current facts captured for a new publication attempt. */
+export interface AssertInventoryRevisionTransitionPlanCurrentInput {
+  /** Caller-approved exact conversion, retained across an idempotent retry. */
+  readonly plan: InventoryRevisionTransitionPlan;
+  /** Real current stock and lifecycle dependencies at the accepted publication head. */
+  readonly context: InventoryRevisionTransitionContext;
+}
+
+/** Preserve the original stale-preview and exact replan checks on either publication route. */
+export function assertInventoryRevisionTransitionPlanCurrent({
+  plan, context,
+}: AssertInventoryRevisionTransitionPlanCurrentInput): void {
+  if (context.worldRevision !== plan.worldRevision) {
+    throw new Error("Revision-transition preview is stale; re-preview after the current inventory world changed.");
+  }
+  const fresh = planInventoryRevisionTransitionInContext({ context, request: plan.request });
+  if (!inventoryRevisionTransitionPlansEqual(plan, fresh)) {
+    throw new Error("Revision-transition preview no longer matches exact current stock and dependencies.");
   }
 }
 

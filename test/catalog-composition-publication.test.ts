@@ -220,11 +220,11 @@ describe("composition/collection catalogue publication", () => {
           itemId: oldPackItem.itemId,
           placementNodeId: "store",
           lotId: "PUBLICATION-OLD-PACK",
-          packagingRevisionId: oldPackage.revisionId,
+          packagingRevisionId: newPackage.revisionId,
         },
         packageCount: 1,
       })
-    ).rejects.toThrow("publish the retained inventory catalogue first");
+    ).rejects.toThrow(newPackage.revisionId);
     expect(
       await storage.readOperation("open-before-composition-publication")
     ).toBeUndefined();

@@ -153,7 +153,7 @@ const storagePlanShapes: readonly StoragePlanShape[] = Object.freeze([
       expect(world.projection.lastRecordSequence).toBe(1);
       expect(
         world.projection.events["inventory:event:shape-catalog"]?.catalogDigest
-      ).toBe(world.catalog.digest);
+      ).toBe(world.catalogCommitment);
     },
     assertPublicReads: async (inventory) => {
       expect(

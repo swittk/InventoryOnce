@@ -1,3 +1,4 @@
+import type { InventoryPlacementGenealogyRole } from "./scoped-transformation-admission.js";
 import type { InMemoryInventorySegmentedPlacementStore } from "./segmented-placement.js";
 import { candidateSubtreePositionIds } from "./stock-scope.js";
 import { assertInventoryActiveSerialQuantity } from "./stock-amount-rules.js";
@@ -18,6 +19,7 @@ import {
   inventorySerialIdentity,
   inventoryStockPositionIdentity,
   type InventoryStockPosition,
+  type InventoryStockPositionKey,
 } from "./model.js";
 import {
   InventoryEventKind,
@@ -75,12 +77,16 @@ export interface ApplyInventorySegmentedStockEffectsInput {
   readonly event: InventoryCommittedEvent;
   /** Configured ordinary policy; validated Correction/HistoricalRepair envelopes retain their separate deficit rules even under Reject. */
   readonly deficitPolicy: InventoryDeficitPolicy;
+  /** Exact retained binding lookup when the stock owner is paired with placement metadata. */
+  readonly boundNodeId?: (serialIdentity: string) => string | undefined;
 }
 
 /** Inputs for one adapter-native stock or direct-contents event commit. */
 export interface CommitInventorySegmentedStockEventInput {
-  /** Exact retained catalogue snapshot used to validate this event. */
-  readonly catalog: InventoryCatalogSnapshot;
+  /** Captured versioned catalogue commitment used by the scoped event builder. */
+  readonly catalogRoot: string;
+  /** Complete configured definitions while both the durable catalogue and event journal remain empty. */
+  readonly initialCatalog?: InventoryCatalogSnapshot;
   /** Stable operation/idempotency identity. */
   readonly operationId: string;
   /** Frozen semantic intent fingerprint. */
@@ -95,6 +101,8 @@ export interface CommitInventorySegmentedStockEventInput {
   readonly deficitPolicy: InventoryDeficitPolicy;
   /** Domain-validated stock or direct-contents placement event draft. */
   readonly event: InventoryEventDraft;
+  /** Planner-owned genealogy context, independent of application event metadata. */
+  readonly placementGenealogyRole?: InventoryPlacementGenealogyRole;
 }
 
 /** Result of one adapter-native stock or direct-contents event commit or replay. */
@@ -117,8 +125,19 @@ export interface InventorySegmentedStockEventCommitCapability {
    * Preserve the completed operation receipt for same-intent retries after reopening the adapter.
    * An already-completed exact retry may return its original result before checking current fences.
    * For new publication, return undefined without writing when a supplied world or journal fence is stale.
-   * A changed world head makes the facade replan; an unchanged-head decline requests the canonical coordinator.
-   * Also return undefined without publishing when the event needs canonical whole-world coordination.
+   * A changed world head makes the facade replan.
+   * When the corresponding segmented planning reads are exposed, ordinary stock,
+   * placement metadata and transfer lifecycle events commit through this capability.
+   * Genealogy cycle validation may reach a correction or historical-repair envelope outside
+   * the native scope; decline before retaining a plan so an unchanged head can use canonical
+   * historical coordination. A stale head instead causes bounded replanning, and exhausting
+   * those attempts remains an error rather than permission for a whole-world fallback.
+   * Other ordinary noninstrumented declines at an unchanged head are contract errors.
+   * Reservation consumption instead uses commitSegmentedReservationOperation so its Issue
+   * event and reservation-claim delta publish atomically.
+   * Explicitly historical or global operations may require canonical coordination.
+   * The reference adapter's configured fault-injection mode also routes nonstaged events through
+   * canonical repair coordination; those instrumented runs do not establish native-path coverage.
    */
   commitSegmentedStockEvent(
     input: CommitInventorySegmentedStockEventInput
@@ -251,17 +270,10 @@ export function inventoryStorageSupportsSegmentedPositions(
   return typeof Reflect.get(value, "readPositionSegment") === "function";
 }
 
-/** Result of one coherent segmented read attempt across one stable published revision. */
-export interface InventorySegmentedPositionSnapshotRead<Result> {
-  /** True only when revision stayed unchanged for the complete read callback. */
-  readonly coherent: boolean;
-  /** Callback result when one coherent attempt succeeded. */
-  readonly value?: Result;
-}
-
 /**
  * Read one logical result across a single segmented revision.
- * Async adapters may retry when publication interleaves; callers can fall back after bounded attempts.
+ * Async adapters retry interleaved publication and reject after bounded contention;
+ * a coherent undefined callback result can still declare an unsupported selector.
  */
 export async function readInventorySegmentedPositionSnapshot<Result>(
   storage: InventorySegmentedPositionStorageCapability,
@@ -269,7 +281,7 @@ export async function readInventorySegmentedPositionSnapshot<Result>(
     segment: InventorySegmentedPositionReader
   ) => InventorySegmentedResult<Result>,
   maxAttempts = 3
-): Promise<InventorySegmentedPositionSnapshotRead<Result>> {
+): Promise<Result> {
   if (!Number.isSafeInteger(maxAttempts) || maxAttempts <= 0) {
     throw new Error(
       "Inventory segmented snapshot maxAttempts must be a positive safe integer."
@@ -280,11 +292,14 @@ export async function readInventorySegmentedPositionSnapshot<Result>(
     const beforeRevision = await segment.revision();
     const value = await read(segment);
     const afterRevision = await segment.revision();
-    if (beforeRevision === afterRevision) {
-      return { coherent: true, value };
+    // A canonical publication can replace this reader without changing its detached revision.
+    const latest = await storage.readPositionSegment();
+    const latestRevision = await latest.revision();
+    if (beforeRevision === afterRevision && afterRevision === latestRevision) {
+      return value;
     }
   }
-  return { coherent: false };
+  throw new Error(`Inventory position read could not capture one published revision after ${maxAttempts} attempts.`);
 }
 
 /** Indexed mutable position store that database adapters can implement transactionally. */
@@ -790,11 +805,14 @@ export class InMemoryInventorySegmentedPositionStore
     this.assertStockWriteRevision(input.expectedRevision, input.nextRevision);
     // Compute the complete changed set before mutating the published index.
     const nextRows = new Map<string, InventoryStockPosition | undefined>();
+    /** Retain the exact affected key even when its final signed balance disappears. */
+    const nextKeys = new Map<string, InventoryStockPositionKey>();
     /** Validated historical revisions may improve an existing deficit without closing it. */
     const requireNonNegative = input.deficitPolicy === InventoryDeficitPolicy.Reject &&
       input.event.kind !== InventoryEventKind.Correction && input.event.kind !== InventoryEventKind.HistoricalRepair;
     for (const effect of input.event.stockEffects) {
       const positionId = inventoryStockPositionIdentity(effect.position);
+      nextKeys.set(positionId, effect.position);
       const earlier =
         nextRows.has(positionId)
           ? nextRows.get(positionId)
@@ -803,7 +821,9 @@ export class InMemoryInventorySegmentedPositionStore
         earlier?.measurements ??
         zeroInventoryMeasurements(effect.measurementsDelta);
       const measurements = addInventoryMeasurements(baseMeasurements, effect.measurementsDelta);
-      assertInventoryMeasurementsFollowPrimarySign(measurements, `Stock position ${positionId}`);
+      assertInventoryMeasurementsFollowPrimarySign(measurements, input.event.kind === InventoryEventKind.CountAdjustment
+        ? `Count reconciliation requires a recount for stock position ${positionId}: the resulting balance`
+        : `Stock position ${positionId}`);
       if (requireNonNegative) {
         nonNegativeInventoryMeasurements(measurements, `Stock position ${positionId}`);
       }
@@ -825,7 +845,10 @@ export class InMemoryInventorySegmentedPositionStore
       /** Preserve the unknown start of a seeded positive destination. */
       positionIsPositive: (positionId) => (this.positions.get(positionId)?.measurements.primary.quantity.amountMinor ?? 0) > 0,
     });
-    for (const [positionId, position] of nextRows) {
+    /** Both maps have the same insertion order; affected keys remain available for depleted rows. */
+    for (const [positionId, arrivalKey] of nextKeys) {
+      /** A zero final balance intentionally has no live row. */
+      const position = nextRows.get(positionId);
       const positive = position !== undefined && position.measurements.primary.quantity.amountMinor > 0;
       const serialId = position?.key.serialId;
       if (positive && serialId !== undefined) {
@@ -836,9 +859,10 @@ export class InMemoryInventorySegmentedPositionStore
       }
       if (positiveLayerStarts.has(positionId)) {
         if (!positive) {
-          // A zeroed position still has its exact key in the pre-event snapshot.
-          const arrivalSerial = serialId ?? this.positions.get(positionId)?.key.serialId;
-          if (!inventoryConservedArrivalCanSettleDeficit(input.event, arrivalSerial)) {
+          const arrivalSerial = arrivalKey.serialId;
+          const embodiedNodeId = arrivalSerial === undefined ? undefined :
+            input.boundNodeId?.(inventorySerialIdentity(arrivalKey.itemId, arrivalSerial));
+          if (!inventoryConservedArrivalCanSettleDeficit(input.event, arrivalSerial, embodiedNodeId !== undefined)) {
             throw new Error(`Conserved FIFO provenance destination ${positionId} is not positive after its event.`);
           }
           // No live stock remains to carry an age after the exact debit settles.

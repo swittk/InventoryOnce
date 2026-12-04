@@ -1,3 +1,4 @@
+import { inventoryEventWhereaboutsItemMembership } from "./whereabouts-membership.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import {
   InventoryEventKind,
@@ -11,6 +12,16 @@ import {
 } from "./model.js";
 import type { InventoryProjectionState } from "./projection.js";
 import { inventorySparseRecordValue } from "./sparse-record.js";
+
+/** Actual current-position indexes needed by the shared unresolved stock filters. */
+export type InventoryWhereaboutsPositionReadState = Pick<InventoryProjectionState,
+  "positions" | "positionIdsByWhereaboutsId" | "positionIdsByItemId"
+>;
+
+/** Actual event and position indexes needed to interpret complete selected whereabouts cohorts. */
+export type InventoryWhereaboutsReadState = InventoryWhereaboutsPositionReadState & Pick<InventoryProjectionState,
+  "events" | "eventIdsBySequence" | "eventSequencesByWhereaboutsId"
+>;
 
 /** Physical/lifecycle meaning one retained event has for a whereabouts cohort. */
 export enum InventoryWhereaboutsAction {
@@ -70,9 +81,19 @@ export interface InventoryWhereaboutsHistoryQuery {
   readonly resolved?: boolean;
 }
 
-/** Build indexed whereabouts lifecycles from retained cohort event sequences plus current stock. */
+/** Reuse a shared event only until its last selected cohort consumes it. */
+interface InventoryWhereaboutsSharedItemMembership {
+  /** Exact selected item sets derived once from the retained event and its correction root. */
+  readonly itemsByCohort: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Selected cohorts, including history-only impacts, that occur later in the lifecycle traversal. */
+  remainingConsumers: number;
+  /** Actual Set members retained until the last selected cohort releases this entry. */
+  readonly itemMembershipCount: number;
+}
+
+/** Build lifecycles from current stock and complete retained history for each selected cohort, including correction roots. */
 export function inventoryWhereaboutsLifecycles(
-  projection: InventoryProjectionState,
+  projection: InventoryWhereaboutsReadState,
   onlyWhereaboutsIds?: ReadonlySet<string>
 ): readonly InventoryWhereaboutsLifecycle[] {
   /** Cohort ids selected directly from the rebuildable projection index. */
@@ -93,7 +114,24 @@ export function inventoryWhereaboutsLifecycles(
       readonly currentPositions: InventoryStockPosition[];
     }
   >();
+  /** Multiple selected cohorts can reuse one event derivation; an exact single cohort cannot. */
+  const itemMembershipByEventId = lifecycleIds.length > 1
+    ? new Map<string, InventoryWhereaboutsSharedItemMembership>()
+    : undefined;
+  /** Positive membership charges bound both retained items and shared entries by the selected cohort count. */
+  const membershipCacheBudget = lifecycleIds.length;
+  /** Count live retained Set members independently of the number of shared history events. */
+  let cachedItemMembershipCount = 0;
+  /** Determine future consumers without retaining a counter for every disjoint event. */
+  const remainingCohorts = itemMembershipByEventId === undefined ? undefined : new Set(lifecycleIds);
+  /** Bound membership collection before allocation for both exact and multi-cohort reads. */
+  const selectedCohorts = onlyWhereaboutsIds ?? new Set(lifecycleIds);
+  /** Retain at most one identity per failed shared-map attempt among events encountered in selected histories. */
+  const nonretainedMembershipEvents = new Set<string>();
   for (const whereaboutsId of lifecycleIds) {
+    remainingCohorts?.delete(whereaboutsId);
+    /** Uncached histories need item sets only for the cohort currently being reduced. */
+    const currentCohort = new Set([whereaboutsId]);
     const sequences =
       inventorySparseRecordValue(
         projection.eventSequencesByWhereaboutsId,
@@ -126,11 +164,57 @@ export function inventoryWhereaboutsLifecycles(
         event,
         actions: inventoryWhereaboutsActionsForEvent(event, whereaboutsId),
       });
-      for (const itemId of inventoryItemIdsTouchedByWhereaboutsEvent(
-        projection,
-        event,
-        whereaboutsId
-      )) {
+      /** A retained entry always has another selected history consumer. */
+      const cachedMembership = itemMembershipByEventId?.get(eventId);
+      /** A disjoint event's map remains local to this one event iteration. */
+      let itemMembership = cachedMembership?.itemsByCohort;
+      if (itemMembership === undefined) {
+        /** Corrections retain the physical membership of their original committed event. */
+        const rootId = event.correction?.correctsEventId;
+        /** Resolve the retained root from the same immutable history cut. */
+        const root = rootId === undefined ? undefined : inventorySparseRecordValue(projection.events, rootId);
+        /** Attempt a shared map only while positive retention capacity remains. */
+        const canShare = itemMembershipByEventId !== undefined && remainingCohorts !== undefined && remainingCohorts.size > 0 &&
+          cachedItemMembershipCount < membershipCacheBudget && !nonretainedMembershipEvents.has(eventId);
+        itemMembership = inventoryEventWhereaboutsItemMembership(event, root, canShare ? selectedCohorts : currentCohort);
+        if (canShare && itemMembershipByEventId !== undefined && itemMembership.size > 0 &&
+            itemMembership.size + (event.historicalImpact?.whereaboutsIds.length ?? 0) > 1) {
+          /** Filter before retention so unrelated impact cohorts never enter the cache bookkeeping set. */
+          const futureConsumers = new Set<string>();
+          for (const cohortId of itemMembership.keys()) {
+            if (remainingCohorts?.has(cohortId)) futureConsumers.add(cohortId);
+          }
+          for (const cohortId of event.historicalImpact?.whereaboutsIds ?? []) {
+            if (remainingCohorts?.has(cohortId)) futureConsumers.add(cohortId);
+          }
+          /** A future cohort named by both physical items and repair impact consumes one cache visit. */
+          const remainingConsumers = futureConsumers.size;
+          if (remainingConsumers > 0) {
+            /** Set sizes measure retention without walking the individual item identities again. */
+            let itemMembershipCount = 0;
+            for (const itemIds of itemMembership.values()) itemMembershipCount += itemIds.size;
+            // Empty history-only maps stay local; every shared entry must consume positive capacity.
+            if (itemMembershipCount > 0 && itemMembershipCount <= membershipCacheBudget - cachedItemMembershipCount) {
+              itemMembershipByEventId.set(eventId, {
+                /** Reuse the existing immutable result without copying its maps or sets. */
+                itemsByCohort: itemMembership,
+                /** Release the entry immediately after these remaining consumers have used it. */
+                remainingConsumers,
+                /** Return this exact retention capacity when the last consumer releases the entry. */
+                itemMembershipCount,
+              });
+              cachedItemMembershipCount += itemMembershipCount;
+            } else if (itemMembershipCount > 0) nonretainedMembershipEvents.add(eventId);
+          }
+        }
+      } else if (cachedMembership !== undefined) {
+        cachedMembership.remainingConsumers -= 1;
+        if (cachedMembership.remainingConsumers === 0) {
+          itemMembershipByEventId?.delete(eventId);
+          cachedItemMembershipCount -= cachedMembership.itemMembershipCount;
+        }
+      }
+      for (const itemId of itemMembership.get(whereaboutsId) ?? []) {
         builder.itemIds.add(itemId);
       }
     }
@@ -196,9 +280,9 @@ export function inventoryWhereaboutsLifecycles(
   return result;
 }
 
-/** Filter complete lifecycle history without rescanning application-owned storage. */
+/** Filter cohort lifecycles; scoped callers must supply each selected cohort's complete retained history, including correction roots. */
 export function findInventoryWhereaboutsHistory(
-  projection: InventoryProjectionState,
+  projection: InventoryWhereaboutsReadState,
   query: InventoryWhereaboutsHistoryQuery = {}
 ): readonly InventoryWhereaboutsLifecycle[] {
   const whereaboutsIds = normalizeOptionalWhereaboutsFilter(
@@ -268,55 +352,6 @@ export function findInventoryWhereaboutsHistory(
     result.push(lifecycle);
   }
   return result;
-}
-
-/** Return every item identity directly touched by one whereabouts event/correction root. */
-function inventoryItemIdsTouchedByWhereaboutsEvent(
-  projection: InventoryProjectionState,
-  event: InventoryCommittedEvent,
-  whereaboutsId: string
-): ReadonlySet<string> {
-  const result = new Set<string>();
-  addDirectInventoryItemIds(result, event, whereaboutsId);
-  for (const assertion of event.historicalRepair?.assertions ?? []) {
-    addDirectInventoryItemIds(result, assertion.event, whereaboutsId);
-  }
-  if (event.correction !== undefined) {
-    const corrected = inventorySparseRecordValue(
-      projection.events,
-      event.correction.correctsEventId
-    );
-    if (corrected !== undefined) {
-      addDirectInventoryItemIds(result, corrected, whereaboutsId);
-    }
-  }
-  return result;
-}
-
-/** Add item identities from stock/provenance evidence belonging to one exact cohort. */
-function addDirectInventoryItemIds(
-  result: Set<string>,
-  event: InventoryEventDraft,
-  whereaboutsId: string
-): void {
-  for (const effect of event.stockEffects) {
-    if (effect.position.whereaboutsId === whereaboutsId) {
-      result.add(effect.position.itemId);
-    }
-  }
-  for (const transfer of event.positiveLayerProvenanceTransfers ?? []) {
-    if (transfer.from.whereaboutsId === whereaboutsId) {
-      result.add(transfer.from.itemId);
-    }
-    if (transfer.to.whereaboutsId === whereaboutsId) {
-      result.add(transfer.to.itemId);
-    }
-  }
-  for (const override of event.positiveLayerProvenanceOverrides ?? []) {
-    if (override.position.whereaboutsId === whereaboutsId) {
-      result.add(override.position.itemId);
-    }
-  }
 }
 
 /** Whether an assertion directly references this exact whereabouts cohort. */

@@ -63,7 +63,7 @@ A clinic may physically dispense before a receipt is entered. Under explicit Rec
 
 ### Claim feasibility
 
-All active claims must have at least one feasible non-overlapping assignment to eligible, known-placed on-hand resources. Refining a broad claim may narrow its eligible set but may not make the set of all claims infeasible. Consumption happens at most once.
+Reserve, refine, allocate, and exact allocation replacement require a feasible non-overlapping assignment for every active claim in the changed claim's complete competition component. Build that component from active claims sharing positive eligible physical positions or recorded-deficit backing pools, with the changed claim's old and new eligible footprints united before traversal over one captured physical state. The entire affected component must be feasible after admission, including any prior shortage within it. An unrelated component may remain short, and the whole-book report must continue to expose that shortage. Independently recorded physical changes can reduce capacity while preserving claim evidence. Consumption happens at most once.
 
 ### Heterogeneous compositions and read-only collections
 

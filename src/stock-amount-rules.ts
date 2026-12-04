@@ -1,8 +1,8 @@
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import { InventoryAmountKind, type InventoryAmount } from "./amounts.js";
 import {
   InventoryCompositionOutputAmountKind,
   InventoryMeasurementRequirement,
-  type InventoryCatalog,
   type InventoryCompositionOutputDefinition,
   type InventoryItemDefinitionRevision,
   type InventoryPackagingDefinitionRevision,
@@ -79,9 +79,26 @@ export function assertInventoryAmountKind(amount: InventoryAmount): void {
   }
 }
 
+/** Infer or verify the exact package identity selected by the amount without reading catalogue state. */
+export function inventoryPositionWithAmountPackaging(
+  position: InventoryStockPositionInput,
+  packagingRevisionId: string | undefined,
+): InventoryStockPositionInput {
+  if (packagingRevisionId === undefined) {
+    if (position.packagingRevisionId !== undefined) {
+      throw new Error("Movement from intact packaged stock must use packageAmount with that exact revision.");
+    }
+    return position;
+  }
+  if (position.packagingRevisionId !== undefined && position.packagingRevisionId !== packagingRevisionId) {
+    throw new Error("Stock position packaging revision differs from package amount.");
+  }
+  return { ...position, packagingRevisionId };
+}
+
 /** Resolve the item revision selected by a package, explicit revision, or active catalogue. */
 export function findCommandItem(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   position: InventoryStockPositionInput,
   amount: InventoryAmount,
   explicitItemRevisionId: string | undefined,

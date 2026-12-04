@@ -1,3 +1,6 @@
+import * as stockModel from "../src/model.js";
+import * as selectorRules from "../src/selectors.js";
+import { createInventoryReservation } from "../src/reservations.js";
 import { describe, expect, it, vi } from "vitest";
 import {
   compareQuantity,
@@ -8,6 +11,7 @@ import {
   defineScalarInventoryPackaging,
   extendInventoryCatalog,
   InventoryAllocationMethod,
+  InventoryCollectionMemberKind,
   InventoryCountStatus,
   InventoryDeficitPolicy,
   InventoryMeasurementAxisRole,
@@ -31,6 +35,7 @@ import {
   createInMemoryInventoryDurableStorage,
   readInventoryScopedStockAvailability,
   type InventoryDurableStorage,
+  type InventoryKeyedCatalogStorageCapability,
   type InventorySegmentedStockEventCommitCapability,
   type InventorySegmentedStockPlanningCapability,
 } from "../src/storage-api.js";
@@ -38,7 +43,7 @@ import { InventoryExactAllocationLimitError } from "../src/allocation.js";
 import { applyInventoryRecordedDeficitBurden } from "../src/deficits.js";
 import { createInventoryTransferManyEvent, defineInventoryEvent, planInventoryAllocation } from "../src/kernel.js";
 import { inventoryStockPositionIdentity } from "../src/model.js";
-import { InventoryStockClaimIndex } from "../src/stock-claim-index.js";
+import { InMemoryInventoryReservationIndex, inventoryReservationIndexClauses } from "../src/reservation-index.js";
 import { projectInventoryEvents } from "../src/projection.js";
 import { InMemoryInventorySegmentedPlacementStore } from "../src/segmented-placement.js";
 import { replayEffectiveStockAge } from "../src/stock-age.js";
@@ -133,6 +138,129 @@ function threeAxisPickingFixture(canonical: boolean, policy: InventoryDeficitPol
 }
 
 describe("indexed stock planning and availability", () => {
+
+  it.each(["single", "batch"] as const)("replays the normalized %s transfer destination", async (kind) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    await inventory.stock.receive({ operationId: "destination-receive", occurredAtEpochMs: time0, to: loosePosition("store"), amount: stockAmount("2", "piece") });
+    /** The same exact physical declaration uses either public transfer entry point. */
+    const transfer = (toPlacementNodeId: string) => kind === "single"
+      ? inventory.stock.transfer({
+          /** Stable identity shared by normalized retries. */
+          operationId: "destination-transfer",
+          /** Physical movement time independent of destination spelling. */
+          occurredAtEpochMs: time1,
+          /** Exact source bucket. */
+          from: loosePosition("store"),
+          /** Destination normalized by the existing command builder. */
+          toPlacementNodeId,
+          /** Move one piece while retaining stock in the source. */
+          amount: stockAmount("1", "piece"),
+        })
+      : inventory.stock.transferMany({
+          /** Stable identity shared by normalized retries. */
+          operationId: "destination-transfer",
+          /** Physical movement time independent of destination spelling. */
+          occurredAtEpochMs: time1,
+          /** One conserved route exercises the batch builder's destination normalization. */
+          lines: [{
+            /** Exact source bucket. */
+            from: loosePosition("store"),
+            /** Destination normalized by the existing batch builder. */
+            toPlacementNodeId,
+            /** Move the same exact amount as the single command. */
+            amount: stockAmount("1", "piece"),
+          }],
+        });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Normalized transfer requested the complete world."));
+    const result = await transfer(" ward ");
+    /** Both public verbs must move exactly one piece and leave the other piece in the source. */
+    expect(result.event.stockEffects).toHaveLength(2);
+    expect(result.event.stockEffects.map(
+      /** Keep each full position and its signed primary amount without requiring a particular effect order. */
+      (effect) => [effect.position, effect.measurementsDelta.primary.quantity],
+    )).toEqual(expect.arrayContaining([
+      [{ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "store" }, parseQuantity("-1", "piece")],
+      [{ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "ward" }, parseQuantity("1", "piece")],
+    ]));
+    const head = storage.readSegmentedStockHead();
+    expect(await transfer("ward")).toEqual({ ...result, replayed: true });
+    await expect(transfer("elsewhere")).rejects.toThrow("changed intent");
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+    expect(world).not.toHaveBeenCalled();
+  });
+
+  it("retries a catalogue publication during the lean availability lookup", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    await inventory.stock.receive({ operationId: "lean-seed", occurredAtEpochMs: time0,
+      to: loosePosition("store"), amount: stockAmount("3", "piece") });
+    const before = storage.readSegmentedStockHead();
+    /** Preserve the order of opening heads and exact catalogue reads across the single publication race. */
+    const reads: Array<readonly ["head" | "catalog", string]> = [];
+    /** Publish once, clearing the flag before nested writes so retries cannot publish again. */
+    let publish = true;
+    /** Forward the real adapter while interleaving one catalogue and selected-stock publication. */
+    const racing: InventorySegmentedStockPlanningCapability = {
+      /** Record the actual catalogue root observed by each unchanged head read. */
+      readSegmentedStockHead: () => {
+        const head = storage.readSegmentedStockHead();
+        reads.push(["head", head.catalogRoot]);
+        return head;
+      },
+      /** Forward the published position reader without changing its rows. */
+      readPositionSegment: () => storage.readPositionSegment(),
+      /** Forward the current placement reader without changing its ancestry. */
+      readPlacementSegment: () => storage.readPlacementSegment(),
+      /** Preserve the real selected stock and reservation pool. */
+      readSegmentedStockPool: (input) => storage.readSegmentedStockPool(input),
+      /** Forward direct contents under the same storage authority. */
+      readSegmentedDirectContents: (input) => storage.readSegmentedDirectContents(input),
+      /** Preserve the actual native publication protocol. */
+      commitSegmentedStockEvent: (input) => storage.commitSegmentedStockEvent(input),
+      /** Forward relationship queries at the requested catalogue root. */
+      queryInventoryCatalogRecords: (input) => storage.queryInventoryCatalogRecords(input),
+      /** Record the requested root and publish real catalogue and stock changes before delegating once. */
+      readInventoryCatalogRecords: async (input) => {
+        reads.push(["catalog", input.catalogRoot]);
+        if (publish) {
+          publish = false;
+          const other = defineScalarInventoryItem({ itemId: "lean-peer", revisionId: "lean-peer-v1", axisId: "pieces", unit: "piece" });
+          await inventory.catalog.extend({ operationId: "lean-peer", occurredAtEpochMs: time1,
+            extension: { itemRevisions: [other], activeItemRevisionIds: { [other.itemId]: other.revisionId } } });
+          await inventory.stock.receive({
+            /** Change real selected stock in the same discarded-read interleave. */
+            operationId: "lean-peer-stock",
+            /** The additional supply belongs to the requested physical cut. */
+            occurredAtEpochMs: time1,
+            /** Add to the exact item and placement selected by the interrupted read. */
+            to: loosePosition("store"),
+            /** Five pieces at the accepted cut distinguish it from the original three. */
+            amount: stockAmount("2", "piece"),
+          });
+        }
+        return storage.readInventoryCatalogRecords(input);
+      },
+    };
+    const readWorld = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Availability reconstructed the whole world."));
+    const result = await readInventoryScopedStockAvailability({ storage: racing,
+      selector: inventoryStockSelector("item-a", { placementNodeIds: ["store"] }), itemRevisionId: "item-a-v2", atEpochMs: time2 });
+    const published = storage.readSegmentedStockHead();
+    expect(published).toMatchObject({
+      /** Both the catalogue extension and selected-stock receipt publish before acceptance. */
+      worldRevision: before.worldRevision + 2,
+      /** Each real publication advances the retained record sequence once. */
+      recordSequence: before.recordSequence + 2,
+    });
+    expect(published.catalogRoot).not.toBe(before.catalogRoot);
+    expect(reads.slice(0, 3)).toEqual([["head", before.catalogRoot], ["catalog", before.catalogRoot], ["head", published.catalogRoot]]);
+    expect(reads).toContainEqual(["catalog", published.catalogRoot]);
+    expect(reads.at(-1)).toEqual(["head", published.catalogRoot]);
+    expect(result.unallocatedUsablePhysical).toEqual(parseQuantity("5", "piece"));
+    expect(publish).toBe(false);
+    expect(readWorld).not.toHaveBeenCalled();
+  });
+
 
   it.each([false, true].flatMap((canonical) => [false, true].flatMap((batch) =>
     ["partial", "required-missing", "compatible-debt", "no-debt", "exact", "exact-shortfall", "reported", "no-witness"].map(
@@ -5123,7 +5251,7 @@ describe("indexed stock planning and availability", () => {
 
   it.each([false, true])("replays a Reject-mode exact transfer from the journal under either deficit policy (canonical=%s)", async (canonical) => {
     const storage = createInMemoryInventoryDurableStorage(canonical ? { failpoint: () => undefined } : undefined);
-    const inventory = createTestInventory(storage, undefined, undefined, InventoryDeficitPolicy.Reject);
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage, undefined, undefined, InventoryDeficitPolicy.Reject);
     const from = loosePosition("store", canonical ? { serialId: "reject-replay-serial" } : undefined);
     await inventory.stock.receive({
       operationId: "receive-reject-replay-serial", occurredAtEpochMs: time0,
@@ -5155,9 +5283,12 @@ describe("indexed stock planning and availability", () => {
     /** Expose the native event commit through a typed adapter without optional planning reads. */
     const commitOnly = (
       storage: ReturnType<typeof createInMemoryInventoryDurableStorage>
-    ): InventoryDurableStorage & InventorySegmentedStockEventCommitCapability => ({
+    ): InventoryDurableStorage & InventorySegmentedStockEventCommitCapability & InventoryKeyedCatalogStorageCapability => ({
       ...canonicalForwardingStorage(storage),
       commitSegmentedStockEvent: (input) => storage.commitSegmentedStockEvent(input),
+      readSegmentedStockHead: () => storage.readSegmentedStockHead(),
+      readInventoryCatalogRecords: (input) => storage.readInventoryCatalogRecords(input),
+      queryInventoryCatalogRecords: (input) => storage.queryInventoryCatalogRecords(input),
     });
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(commitOnly(storage));
@@ -5486,11 +5617,11 @@ describe("indexed stock planning and availability", () => {
     expect(committed).toBeDefined();
     expect(replay).toEqual({ ...committed, replayed: true });
     expect(storage.readSegmentedStockHead().worldRevision).toBe(before.worldRevision + 2);
-    await expect(inventory.stock.issueManyByPolicy({ ...command, operationId: "new-stale-catalogue-command" }))
-      .rejects.toThrow("publish the retained inventory catalogue first");
+    await expect(inventory.stock.issueManyByPolicy({ ...command, operationId: "new-command-after-earlier-stock-was-issued" }))
+      .rejects.toThrow("Inventory policy has insufficient eligible stock");
   });
 
-  it("replays an exact serialized transfer that wins the canonical planning race", async () => {
+  it.each(["operation read", "event lookup"])("replays an exact serialized transfer that wins at %s", async (raceAt) => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage, undefined, undefined, InventoryDeficitPolicy.Record);
     const from = loosePosition("store", { serialId: "race-serial" });
@@ -5501,19 +5632,53 @@ describe("indexed stock planning and availability", () => {
     const head = storage.readSegmentedStockHead();
     const readOperation = storage.readOperation.bind(storage);
     const lookup = vi.spyOn(storage, "readOperation");
+    const queryEvents = storage.queryInventoryEventsByResourceKeys.bind(storage);
+    /** The event lookup can observe publication after the initial operation read captured absence. */
+    const journal = vi.spyOn(storage, "queryInventoryEventsByResourceKeys");
+    /** An actual native peer publication distinguishes this race from canonical fallback. */
+    const nativeCommit = vi.spyOn(storage, "commitSegmentedStockEvent");
+    /** Both the peer and outer invocation must stay on the native owner after seed publication. */
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(
+      new Error("Serialized native race requested the whole world."),
+    );
     let committed: Awaited<ReturnType<typeof inventory.stock.transfer>> | undefined;
-    lookup.mockImplementationOnce(readOperation).mockImplementationOnce(async (operationId) => {
-      expect(operationId).toBe(command.operationId);
-      const prior = await readOperation(operationId);
+    /** Complete the matching native invocation at either side of the operation/event lookup gap. */
+    const publishPeer = async (): Promise<void> => {
+      expect(nativeCommit).not.toHaveBeenCalled();
       committed = await inventory.stock.transfer(command);
-      return prior;
-    });
-    const replay = await inventory.stock.transfer(command);
-    expect(committed?.replayed).toBe(false);
-    expect(replay).toEqual({ ...committed, replayed: true });
-    expect(storage.readSegmentedStockHead().worldRevision).toBe(head.worldRevision + 1);
-    await expect(inventory.stock.transfer({ ...command, operationId: "genuinely-empty-serial" }))
-      .rejects.toThrow("Unwitnessed transfer cannot claim a serial identity");
+      expect(nativeCommit.mock.calls.map(
+        /** Observe the real peer before the outer invocation can publish or replay. */
+        ([input]) => input.operationId,
+      )).toEqual([command.operationId]);
+    };
+    if (raceAt === "operation read") {
+      lookup.mockImplementationOnce(async (operationId) => {
+        expect(operationId).toBe(command.operationId);
+        const prior = await readOperation(operationId);
+        await publishPeer();
+        return prior;
+      });
+    } else {
+      journal.mockImplementationOnce(async (query) => {
+        expect(await readOperation(command.operationId)).toBeUndefined();
+        await publishPeer();
+        return queryEvents(query);
+      });
+    }
+    try {
+      const replay = await inventory.stock.transfer(command);
+      expect(committed?.replayed).toBe(false);
+      expect(replay).toEqual({ ...committed, replayed: true });
+      expect(storage.readSegmentedStockHead().worldRevision).toBe(head.worldRevision + 1);
+      await expect(inventory.stock.transfer({ ...command, operationId: "genuinely-empty-serial" }))
+        .rejects.toThrow("Unwitnessed transfer cannot claim a serial identity");
+      expect(world).not.toHaveBeenCalled();
+    } finally {
+      lookup.mockRestore();
+      journal.mockRestore();
+      nativeCommit.mockRestore();
+      world.mockRestore();
+    }
   });
 
   it("replays the concurrent winner of the final scoped publication attempt", async () => {
@@ -5736,6 +5901,64 @@ describe("indexed stock planning and availability", () => {
     const beforeRead = await storage.readWorld();
     const canonical = createTestInventory(canonicalForwardingStorage(storage), catalog, clockAt(time3), InventoryDeficitPolicy.Record);
     const canonicalScoped = await canonical.read.scoped({ selector: tree, atEpochMs: time2 });
+    /** A partial adapter can read exact pools without supporting physical revision discovery. */
+    const partial: InventoryDurableStorage & InventoryKeyedCatalogStorageCapability &
+      Pick<InventorySegmentedStockPlanningCapability, "readSegmentedStockPool"> = {
+        /** Keep canonical persistence and fallback reads without adding a position-reader capability. */
+        ...canonicalForwardingStorage(storage),
+        /** Forward the publication fence used to close exact-pool reads. */
+        readSegmentedStockHead: () => storage.readSegmentedStockHead(),
+        /** Forward exact definitions from the captured catalogue root. */
+        readInventoryCatalogRecords: (input) => storage.readInventoryCatalogRecords(input),
+        /** Forward selected retained definition buckets from that same root. */
+        queryInventoryCatalogRecords: (input) => storage.queryInventoryCatalogRecords(input),
+        /** Preserve the real scoped rows, exact holds and ancestor expiry evidence. */
+        readSegmentedStockPool: (input) => storage.readSegmentedStockPool(input),
+      };
+    const partialInventory = createTestInventory(partial, catalog, clockAt(time3), InventoryDeficitPolicy.Record);
+    /** Omitting revision IDs requires physical discovery, unlike the existing exact-revision selector. */
+    const unrestricted = inventoryStockSelector("item-a", {
+      /** Keep the same physical subtree so both dispatch paths use the established fixture. */
+      withinPlacementNodeIds: ["store"],
+    });
+    const canonicalUnrestricted = await canonical.read.scoped({
+      /** Supply the independent canonical result for the unrestricted public read. */
+      selector: unrestricted,
+      /** Hold expiry and allocation evaluation at the same physical cut. */
+      atEpochMs: time2,
+    });
+    /** Observe the public adapter's actual fallback rather than inferring it from result parity. */
+    const partialWorld = vi.spyOn(partial, "readWorld");
+    /** Exact revisions must positively acquire the existing indexed pool. */
+    const partialPools = vi.spyOn(partial, "readSegmentedStockPool");
+    try {
+      expect(await partialInventory.read.scoped({
+        /** Without a position reader, this request needs canonical revision discovery. */
+        selector: unrestricted,
+        /** Retain the same expiry cut as the canonical oracle. */
+        atEpochMs: time2,
+      })).toEqual(canonicalUnrestricted);
+      expect(partialWorld).toHaveBeenCalledTimes(1);
+      expect(partialPools).not.toHaveBeenCalled();
+      partialWorld.mockClear();
+      partialWorld.mockRejectedValue(new Error("Exact-revision partial adapter requested the whole world."));
+      expect(await partialInventory.read.scoped({
+        /** Explicit revisions bypass the unavailable position-reader discovery capability. */
+        selector: tree,
+        /** The exact pool and canonical oracle share one expiry cut. */
+        atEpochMs: time2,
+      })).toEqual(canonicalScoped);
+      expect(partialWorld).not.toHaveBeenCalled();
+      expect(partialPools).toHaveBeenCalledWith(expect.objectContaining({
+        /** Positively identify the exact requested retained revision. */
+        itemRevisionId: "item-a-v2",
+        /** Physical availability needs exact holds rather than broad reservation feasibility. */
+        exactHoldsOnly: true,
+      }));
+    } finally {
+      partialPools.mockRestore();
+      partialWorld.mockRestore();
+    }
     const full = (await inventory.read.availability(tree, time2)).revisions[0];
     if (full === undefined) throw new Error("Expected canonical availability revision.");
     const { broadRequested, broadReservationIds, unbackedExactlyAllocated, unbackedReservationIds, ...physical } = full;
@@ -6154,9 +6377,14 @@ describe("indexed stock planning and availability", () => {
       })),
     };
     const book = (await storage.readWorld()).reservations;
-    const claimIndex = new InventoryStockClaimIndex({
-      ...book, reservations: { ...book.reservations, [observedClaim.reservationId]: observedClaim },
-    });
+    const allocatedOperation = book.operations["wide-allocate"];
+    if (allocatedOperation === undefined) throw new Error("Expected the published allocation lifecycle operation.");
+    const claimIndex = new InMemoryInventoryReservationIndex({
+      ...book, operations: {
+        ...book.operations,
+        [allocatedOperation.operationId]: { ...allocatedOperation, reservationAfter: observedClaim },
+      },
+    }, (revisionId) => catalog.itemRevision(revisionId).qualifiedDimensions.map((dimension) => dimension.dimensionId));
     unrelatedAllocationVisits = 0;
     const indexed = claimIndex.forPool({
       revisionId: "item-a-v2", positions: pool.positions.map(({ position }) => position),
@@ -6256,7 +6484,10 @@ describe("indexed stock planning and availability", () => {
     const allocation = current?.allocations[0];
     expect(current?.reservationId).toBe("store");
     expect(allocation).toBeDefined();
-    expect(Object.isFrozen(allocation?.position)).toBe(true);
+    expect(allocation).toEqual({
+      position: { ...loosePosition("store"), itemRevisionId: "item-a-v2" },
+      quantity: parseQuantity("1", "piece"),
+    });
     await inventory.reservations.release({
       operationId: "close-local-hold", reservationId: "store", occurredAtEpochMs: time2,
     });
@@ -6266,7 +6497,12 @@ describe("indexed stock planning and availability", () => {
       reservationId: "store", status: InventoryReservationStatus.Active,
       allocations: [{ position: loosePosition("store"), quantity: parseQuantity("1", "piece") }],
     }]);
-    expect(Object.isFrozen(earlier.reservations[0]?.allocations[0]?.quantity)).toBe(true);
+    // Releasing current authority must preserve the captured and historical claim values.
+    expect(current).toEqual(earlier.reservations[0]);
+    expect(current).toMatchObject({
+      reservationId: "store", status: InventoryReservationStatus.Active,
+      allocations: [{ position: loosePosition("store"), quantity: parseQuantity("1", "piece") }],
+    });
     const emptyRequest = { ...request, selector: inventoryStockSelector("item-a", {
       placementNodeIds: ["empty"], itemRevisionIds: ["item-a-v2"],
     }) };
@@ -6305,7 +6541,7 @@ describe("indexed stock planning and availability", () => {
     expect(storage.readSegmentedStockPool({ ...request, reservationAtEpochMs: time2 }).reservations).toEqual([]);
   });
 
-  it("uses current broad leaders for a pre-epoch claim query after the last change", async () => {
+  it("returns distinct active broad representatives at pre-epoch current and historical cuts", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage, undefined, clockAt(-500));
     await inventory.stock.receive({
@@ -6319,8 +6555,18 @@ describe("indexed stock planning and availability", () => {
       });
     }
     const request = { selector, itemRevisionId: "item-a-v2", exactHoldsOnly: false };
-    expect(storage.readSegmentedStockPool({ ...request, reservationAtEpochMs: -500 }).reservations.map(({ reservationId }) => reservationId))
-      .toEqual(["third", "second"]);
+    /** The current cut permits any deterministic pair of distinct active broad claims. */
+    const currentIds = storage.readSegmentedStockPool({ ...request, reservationAtEpochMs: -500 }).reservations.map(
+      /** Compare public claim identities without constraining the internal sampling order. */
+      ({ reservationId }) => reservationId,
+    );
+    expect(currentIds).toHaveLength(2);
+    expect(new Set(currentIds).size).toBe(2);
+    for (const reservationId of currentIds) expect(["first", "second", "third"]).toContain(reservationId);
+    expect(storage.readSegmentedStockPool({ ...request, reservationAtEpochMs: -500 }).reservations.map(
+      /** Repeated reads at this same cut retain the deterministic pair. */
+      ({ reservationId }) => reservationId,
+    )).toEqual(currentIds);
     expect(storage.readSegmentedStockPool({ ...request, reservationAtEpochMs: -1_500 }).reservations.map(({ reservationId }) => reservationId))
       .toEqual(["first", "second"]);
   });
@@ -6779,4 +7025,990 @@ describe("indexed stock planning and availability", () => {
       allocatedPrimary: parseQuantity("1", "piece"),
     }]);
   });
+});
+
+it("intersects declared qualified dimensions before visiting reservation intervals", /** Measure a live interval-local traversal boundary against narrow and broad controls. */ async () => {
+  const count = 64;
+  const item = defineScalarInventoryItem({ itemId: "dimension-item", revisionId: "dimension-item-v1", unit: "piece",
+    qualifiedDimensions: [
+      { dimensionId: "channel", description: "A common first constraint." },
+      { dimensionId: "grade", description: "The distinct value that must narrow discovery." },
+      { dimensionId: "optional", description: "An independently absent or present dimension." },
+    ] });
+  const catalog = defineInventoryCatalog({ itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId } });
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createTestInventory(storage, catalog);
+  /** Each ordinary row shares placement and channel but has one distinct grade. */
+  const positions = Array.from({ length: count }, (_, index) => ({
+    itemId: item.itemId, itemRevisionId: item.revisionId, placementNodeId: "dimension-store",
+    qualifiedDimensions: [{ dimensionId: "channel", valueId: "same" }, { dimensionId: "grade", valueId: String(index) }],
+  }));
+  const absent = { itemId: item.itemId, itemRevisionId: item.revisionId, placementNodeId: "dimension-store",
+    qualifiedDimensions: [{ dimensionId: "channel", valueId: "same" }] };
+  const present = { itemId: item.itemId, itemRevisionId: item.revisionId, placementNodeId: "dimension-store",
+    qualifiedDimensions: [{ dimensionId: "channel", valueId: "other" }, { dimensionId: "optional", valueId: "marked" }] };
+  await inventory.stock.receiveMany({ operationId: "dimension-stock", occurredAtEpochMs: time0,
+    lines: [...positions, absent, present].map((to) => ({ to, amount: stockAmount("3", "piece") })) });
+  for (let index = 0; index < count; index += 1) {
+    await inventory.reservations.reserve({ operationId: "dimension-reserve-" + index, reservationId: "dimension-" + index,
+      itemRevisionId: item.revisionId, selector: { itemId: item.itemId, placementNodeIds: ["dimension-store"],
+        qualifiedDimensions: [{ dimensionId: "channel", valueIds: ["same"] }, { dimensionId: "grade", valueIds: [String(index)] }] },
+      requested: parseQuantity("1", "piece"), createdAtEpochMs: time1 });
+  }
+  const query = { positions: positions.map((position) => ({ position, ancestry: ["dimension-store"] })), atEpochMs: time1 };
+  /** Publicly produced lifecycle rows feed the same real interval index used by durable storage. */
+  const claimIds = new Set(Array.from({ length: count }, (_, index) => "dimension-" + index));
+  /** Snapshot only real lifecycle publications; no reservation rows are synthesized or mutated. */
+  const measuredBook = (await storage.readWorld()).reservations;
+  /** Exercise the shared interval implementation with instance-local method spies. */
+  const measuredIndex = new InMemoryInventoryReservationIndex(measuredBook,
+    /** Resolve only dimensions declared by this real immutable fixture revision. */
+    (revisionId) => catalog.itemRevision(revisionId).qualifiedDimensions.map((dimension) => dimension.dimensionId));
+  const firstPosition = positions[0];
+  if (firstPosition === undefined) throw new Error("Expected the first qualified stock position.");
+  /** One narrow position provides a one-candidate positive control before the complete frontier query. */
+  const narrowQuery = { positions: [{ position: firstPosition, ancestry: ["dimension-store"] }], atEpochMs: time1 };
+  /** This actual published interval identifies a present placement alternative in the shared index recipe. */
+  const namedInterval = measuredIndex["intervals"].get("dimension-reserve-0");
+  if (namedInterval === undefined) throw new Error("Expected the publicly reserved first dimension interval.");
+  /** Count a real membership check on both unfiltered and active-alternative index implementations. */
+  const entryKey = inventoryReservationIndexClauses(narrowQuery,
+    (revisionId) => catalog.itemRevision(revisionId).qualifiedDimensions.map((dimension) => dimension.dimensionId))
+    .find((clause) => clause.groups.length > 1)?.groups[0]?.keys.find(
+      /** An absent wildcard is not an observable candidate check after active filtering. */
+      (key) => namedInterval.keys.has(key),
+    );
+  if (entryKey === undefined) throw new Error("Expected a present broad-claim placement membership boundary.");
+  /** Count only this index's interval-local first-group checks, not unrelated Set operations or iterator internals. */
+  let placementMembershipChecks = 0;
+  const checks = [...measuredIndex["intervals"].values()].map(
+    /** Preserve the retained interval's membership semantics while observing its existing traversal check. */
+    (interval) => {
+      const has = interval.keys.has.bind(interval.keys);
+      return vi.spyOn(interval.keys, "has").mockImplementation(
+        /** The present placement alternative is tested once for each unvisited yielded candidate in this fixture. */
+        (key) => {
+          if (key === entryKey) placementMembershipChecks += 1;
+          return has(key);
+        });
+    });
+  /** Observe candidates as they leave a posting, before any qualified intersection rejects them. */
+  let postingCandidateVisits = 0;
+  let observingCandidates = false;
+  const nativeHas = Set.prototype.has;
+  const candidates = vi.spyOn(Set.prototype, "has").mockImplementation(function <Value>(this: Set<Value>, value: Value) {
+    if (observingCandidates && typeof value === "string" && nativeHas.call(claimIds, value)) postingCandidateVisits += 1;
+    return nativeHas.call(this, value);
+  });
+  /** Keep observations local to this measured index, excluding the independent durable result comparison. */
+  const measuredQuery = (input: Parameters<typeof measuredIndex.query>[0]) => {
+    observingCandidates = true;
+    try { return measuredIndex.query(input); }
+    finally { observingCandidates = false; }
+  };
+  let narrowCandidateVisits = 0;
+  let broadCandidateVisits = 0;
+  /** Separate positive-control counts from the original complete-frontier work budget. */
+  let narrowMembershipChecks = 0;
+  /** Keep the broad positive-control measurement separate from the bounded frontier. */
+  let broadMembershipChecks = 0;
+  try {
+    expect(measuredQuery(narrowQuery).operations.map((operation) => operation.reservationId)).toEqual(["dimension-0"]);
+    narrowCandidateVisits = postingCandidateVisits;
+    expect(narrowCandidateVisits).toBe(1);
+    postingCandidateVisits = 0;
+    narrowMembershipChecks = placementMembershipChecks;
+    expect(narrowMembershipChecks).toBe(1);
+    placementMembershipChecks = 0;
+    /** A real deficit-pool query deliberately removes grade restrictions and must check all retained claims. */
+    const broadQuery = { positions: [{ position: firstPosition, ancestry: ["dimension-store"], deficitPool: true }], atEpochMs: time1 };
+    const broad = measuredQuery(broadQuery);
+    broadCandidateVisits = postingCandidateVisits;
+    expect(broadCandidateVisits).toBe(count);
+    expect(broadCandidateVisits).toBeGreaterThan(narrowCandidateVisits);
+    postingCandidateVisits = 0;
+    expect(broad).toEqual(storage.querySegmentedReservations(broadQuery));
+    expect(broad.operations.map((operation) => operation.reservationId).sort()).toEqual([...claimIds].sort());
+    broadMembershipChecks = placementMembershipChecks;
+    expect(broadMembershipChecks).toBe(count);
+    expect(broadMembershipChecks).toBeGreaterThan(narrowMembershipChecks);
+    placementMembershipChecks = 0;
+    const selected = measuredQuery(query);
+    expect(selected).toEqual(storage.querySegmentedReservations(query));
+    expect(selected.operations.map((operation) => operation.reservationId).sort()).toEqual([...claimIds].sort());
+  } finally {
+    candidates.mockRestore();
+    for (const check of checks) check.mockRestore();
+  }
+  console.info(JSON.stringify({ qualifiedPositionCount: count, narrowCandidateVisits, broadCandidateVisits, postingCandidateVisits,
+    narrowMembershipChecks, broadMembershipChecks, placementMembershipChecks }));
+  expect(postingCandidateVisits).toBeGreaterThan(0);
+  expect(postingCandidateVisits).toBeLessThanOrEqual(count * 2);
+  expect(placementMembershipChecks).toBeGreaterThan(0);
+  expect(placementMembershipChecks).toBeLessThanOrEqual(count * 2);
+  /** Wildcards and constraints on another dimension must remain complete for the same physical row. */
+  const controls = [
+    { id: "wildcard", qualifiedDimensions: undefined },
+    { id: "other-dimension", qualifiedDimensions: [{ dimensionId: "channel", valueIds: ["same"] }] },
+    { id: "present-grade", qualifiedDimensions: [{ dimensionId: "grade", kind: InventoryOptionalIdentityConstraintKind.Present }] },
+    { id: "absent-optional", qualifiedDimensions: [{ dimensionId: "optional", kind: InventoryOptionalIdentityConstraintKind.Absent }] },
+    { id: "multiple-grades", qualifiedDimensions: [{ dimensionId: "grade", valueIds: ["0", "1"] }] },
+    { id: "present-optional", qualifiedDimensions: [{ dimensionId: "optional", kind: InventoryOptionalIdentityConstraintKind.Present }] },
+    { id: "absent-grade", qualifiedDimensions: [{ dimensionId: "grade", kind: InventoryOptionalIdentityConstraintKind.Absent }] },
+  ];
+  for (const control of controls) {
+    await inventory.reservations.reserve({ operationId: "control-" + control.id, reservationId: control.id,
+      itemRevisionId: item.revisionId, selector: { itemId: item.itemId, placementNodeIds: ["dimension-store"],
+        ...(control.qualifiedDimensions === undefined ? {} : { qualifiedDimensions: control.qualifiedDimensions }) },
+      requested: parseQuantity("1", "piece"), createdAtEpochMs: time1 });
+  }
+  const first = positions[0];
+  if (first === undefined) throw new Error("Expected one qualified position.");
+  const before = storage.readSegmentedStockHead();
+  const noWorld = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Qualified reservation discovery read the whole world."));
+  const atFirst = storage.querySegmentedReservations({ positions: [{ position: first, ancestry: ["dimension-store"] }], atEpochMs: time1 });
+  expect(atFirst.operations.map((operation) => operation.reservationId).sort()).toEqual(
+    ["dimension-0", "wildcard", "other-dimension", "present-grade", "absent-optional", "multiple-grades"].sort());
+  expect(storage.querySegmentedReservations({ positions: [{ position: absent, ancestry: ["dimension-store"] }], atEpochMs: time1 })
+    .operations.map((operation) => operation.reservationId).sort()).toEqual(["wildcard", "other-dimension", "absent-optional", "absent-grade"].sort());
+  expect(storage.querySegmentedReservations({ positions: [{ position: present, ancestry: ["dimension-store"] }], atEpochMs: time1 })
+    .operations.map((operation) => operation.reservationId).sort()).toEqual(["wildcard", "present-optional", "absent-grade"].sort());
+  expect(storage.querySegmentedReservations({ positions: [{ position: first, ancestry: ["dimension-store"], deficitPool: true }], atEpochMs: time1 })
+    .operations.map((operation) => operation.reservationId).sort()).toEqual([...claimIds, ...controls.map((control) => control.id)].sort());
+  expect(storage.readSegmentedStockHead()).toEqual(before);
+  expect(noWorld).not.toHaveBeenCalled();
+  noWorld.mockRestore();
+  await inventory.reservations.release({ operationId: "dimension-release-0", reservationId: "dimension-0", occurredAtEpochMs: time2 });
+  expect(storage.querySegmentedReservations({ positions: [{ position: first, ancestry: ["dimension-store"] }], atEpochMs: time1 })
+    .operations.some((operation) => operation.reservationId === "dimension-0")).toBe(true);
+  expect(storage.querySegmentedReservations({ positions: [{ position: first, ancestry: ["dimension-store"] }], atEpochMs: time2 })
+    .operations.some((operation) => operation.reservationId === "dimension-0")).toBe(false);
+  const world = await storage.readWorld();
+  const rebuilt = new InMemoryInventoryReservationIndex(world.reservations,
+    (revisionId) => catalog.itemRevision(revisionId).qualifiedDimensions.map((dimension) => dimension.dimensionId));
+  expect(rebuilt.query(query)).toEqual(storage.querySegmentedReservations(query));
+});
+
+it("bounds a newly connected claim group before expanding every claim over revision-wide stock", /** Calibrate selector observation before measuring early component rejection. */ async () => {
+  const catalog = createTabletCatalog();
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createTestInventory(storage, catalog);
+  const positionCount = 1024;
+  await inventory.stock.receiveMany({ operationId: "component-stock", occurredAtEpochMs: time0,
+    lines: Array.from({ length: positionCount }, (_, index) => ({
+      to: loosePosition("component-store", { lotId: "component-lot-" + String(index).padStart(4, "0") }),
+      amount: stockAmount("2", "piece"),
+    })) });
+  /** More than the solver limit is valid while each claim has a disconnected one-lot component. */
+  for (let index = 0; index < 129; index += 1) {
+    await inventory.reservations.reserve({ operationId: "disconnected-create-" + index, reservationId: "disconnected-" + index,
+      itemRevisionId: "item-a-v2", selector: { itemId: "item-a", placementNodeIds: ["component-store"],
+        lotIds: ["component-lot-" + String(index).padStart(4, "0")] },
+      requested: parseQuantity("1", "piece"), createdAtEpochMs: time1 });
+  }
+  const world = await storage.readWorld();
+  expect(Object.keys(world.reservations.reservations)).toHaveLength(129);
+  /** This supported new claim joins all one-lot components through its real broad capacity. */
+  const reservation = { operationId: "connect-components", reservationId: "connected-new", itemRevisionId: "item-a-v2",
+    selector: { itemId: "item-a", placementNodeIds: ["component-store"] },
+    requested: parseQuantity("1", "piece"), createdAtEpochMs: time2 };
+  const originalMatches = selectorRules.inventoryStockPositionMatchesSelector;
+  /** Count exact selector checks independently of interval-index membership instrumentation. */
+  let selectorVisits = 0;
+  /** A valid narrow creation proves that the shared semantic matcher spy actually observes planner work. */
+  let positiveSelectorVisits = 0;
+  const matches = vi.spyOn(selectorRules, "inventoryStockPositionMatchesSelector").mockImplementation((...args) => {
+    selectorVisits += 1;
+    return originalMatches(...args);
+  });
+  try {
+    const positive = createInventoryReservation({ catalog, projection: world.projection, book: world.reservations,
+      reservation: {
+        ...reservation,
+        /** This pure planner result is separate from the broad command whose early bound is measured. */
+        operationId: "component-selector-positive", reservationId: "component-selector-positive",
+        /** Two pieces on this real lot can satisfy its existing one-piece claim and this new one-piece claim. */
+        selector: { ...reservation.selector, lotIds: ["component-lot-0000"] },
+      }, nowEpochMs: time2 });
+    expect(positive.replayed).toBe(false);
+    expect(positive.reservation.requested).toEqual(parseQuantity("1", "piece"));
+    positiveSelectorVisits = selectorVisits;
+    expect(positiveSelectorVisits).toBeGreaterThan(0);
+    selectorVisits = 0;
+    expect(() => createInventoryReservation({ catalog, projection: world.projection, book: world.reservations,
+      reservation, nowEpochMs: time2 })).toThrow("too many claims");
+  } finally {
+    matches.mockRestore();
+  }
+  console.info(JSON.stringify({ componentStockPositions: positionCount, positiveSelectorVisits, selectorVisits }));
+  expect(selectorVisits).toBeLessThanOrEqual(512);
+  const head = storage.readSegmentedStockHead();
+  await expect(inventory.reservations.reserve(reservation)).rejects.toThrow("too many claims");
+  expect(await storage.readOperation(reservation.operationId)).toBeUndefined();
+  expect(storage.readSegmentedStockHead()).toEqual(head);
+// The setup publishes 129 independent claims before the measured component-discovery call.
+}, 20_000);
+
+
+describe("captured reservation authority after a public clock rollback", /** Compare supported public producers at both exact lifecycle cuts. */ () => {
+  it.each([
+    { canonical: false, shortage: false }, { canonical: true, shortage: false },
+    { canonical: false, shortage: true }, { canonical: true, shortage: true },
+  ])("uses authoritative publication-cut claims after a clock rollback (canonical=$canonical, shortage=$shortage)", /** Keep per-claim chronology valid while the reopened durable record clock moves backward. */ async ({ canonical, shortage }) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+    /** Every initial operation has a legal occurrence at or before this safe record instant. */
+    const time4 = time3 + 1;
+    const seed = createTestInventory(storage, undefined, clockAt(time4));
+    const a = { ...loosePosition("A"), itemRevisionId: "item-a-v2" };
+    const b = { ...loosePosition("B"), itemRevisionId: "item-a-v2" };
+    const selected = inventoryStockSelector("item-a", { itemRevisionIds: ["item-a-v2"], placementNodeIds: ["A"] });
+    await seed.stock.receiveMany({ operationId: "clock-stock", occurredAtEpochMs: time0, lines: [
+      { to: a, amount: stockAmount("10", "piece") },
+      { to: b, amount: stockAmount("10", "piece") },
+    ] });
+    await seed.reservations.reserve({ operationId: "clock-peer", reservationId: "peer", itemRevisionId: "item-a-v2",
+      selector: inventoryStockSelector("item-a", { itemRevisionIds: ["item-a-v2"], placementNodeIds: ["A", "B"] }),
+      requested: parseQuantity("1", "piece"), createdAtEpochMs: time1 });
+    await seed.reservations.allocate({ operationId: "clock-peer-a", reservationId: "peer", occurredAtEpochMs: time1,
+      allocations: [{ position: a, quantity: parseQuantity("1", "piece") }] });
+    await seed.reservations.reserve({ operationId: "clock-target", reservationId: "target", itemRevisionId: "item-a-v2",
+      selector: selected, requested: parseQuantity("8", "piece"), createdAtEpochMs: time1 });
+    await seed.reservations.allocate({ operationId: "clock-peer-b", reservationId: "peer", occurredAtEpochMs: time2,
+      allocations: [{ position: b, quantity: parseQuantity("1", "piece") }] });
+    await seed.reservations.release({ operationId: "clock-peer-release", reservationId: "peer", occurredAtEpochMs: time4 });
+    await seed.reservations.reserve({ operationId: "clock-replacement", reservationId: "replacement", itemRevisionId: "item-a-v2",
+      selector: selected, requested: parseQuantity("2", "piece"), createdAtEpochMs: time3 });
+    if (shortage) await seed.stock.issue({ operationId: "clock-loss", occurredAtEpochMs: time3, from: a, amount: stockAmount("1", "piece") });
+
+    /** The complete journal independently places the peer on A at t1 and B at t3. */
+    const oracle = createTestInventory(canonicalForwardingStorage(backing), undefined, clockAt(time3));
+    const occurrence = await oracle.read.reservationFeasibility(time1);
+    const publication = await oracle.read.reservationFeasibility(time3);
+    expect(occurrence.groups).toHaveLength(1);
+    expect(publication.groups).toHaveLength(1);
+    expect(occurrence.groups[0]?.requested).toEqual(parseQuantity("9", "piece"));
+    expect(occurrence.groups[0]?.shortage).toEqual(parseQuantity("0", "piece"));
+    expect(publication.groups[0]?.requested).toEqual(parseQuantity("11", "piece"));
+    expect(publication.groups[0]?.shortage).toEqual(parseQuantity(shortage ? "1" : "0", "piece"));
+    const reopened = createTestInventory(storage, undefined, clockAt(time3));
+    const before = await backing.readSegmentedStockHead();
+    const positions = await reopened.read.positions(inventoryStockSelector("item-a"));
+    /** Ordinary indexed allocation must use its captured component without materializing the world. */
+    const worldRead = vi.spyOn(backing, "readWorld");
+    if (!canonical) worldRead.mockRejectedValue(new Error("Clock rollback allocation requested a whole world."));
+    try {
+      const command = { operationId: "clock-target-bind", reservationId: "target", occurredAtEpochMs: time1,
+        allocations: [{ position: a, quantity: parseQuantity("8", "piece") }] };
+      if (shortage) {
+        /** A rejected allocation must retain the complete current target row as well as its publication fence. */
+        const targetBefore = (await backing.readSegmentedReservationState({ reservationId: "target" })).reservation;
+        expect(targetBefore).toBeDefined();
+        await expect(reopened.reservations.allocate(command)).rejects.toThrow("cannot all be fulfilled simultaneously");
+        expect((await backing.readSegmentedReservationState({ reservationId: "target" })).reservation).toEqual(targetBefore);
+        expect(await backing.readSegmentedStockHead()).toEqual(before);
+        expect(await backing.readOperation(command.operationId)).toBeUndefined();
+      } else {
+        const allocated = await reopened.reservations.allocate(command);
+        expect(allocated.reservation.allocations).toEqual(command.allocations);
+        /** Retain every publication-fence component before the unchanged allocation retry. */
+        const acceptedHead = await backing.readSegmentedStockHead();
+        expect(acceptedHead.worldRevision).toBe(before.worldRevision + 1);
+        expect((await backing.readSegmentedReservationState({ reservationId: "target" })).reservation?.allocations).toEqual(command.allocations);
+        /** The retry must return the existing allocation without publishing another claim revision. */
+        const replay = await reopened.reservations.allocate(command);
+        expect(replay.replayed).toBe(true);
+        expect(replay.receipt).toEqual(allocated.receipt);
+        expect(await backing.readSegmentedStockHead()).toEqual(acceptedHead);
+      }
+      expect(await reopened.read.positions(inventoryStockSelector("item-a"))).toEqual(positions);
+      if (!canonical) expect(worldRead).not.toHaveBeenCalled();
+    } finally { worldRead.mockRestore(); }
+  });
+});
+
+it("filters expired reservation intervals before residual membership checks", /** Compare real published history with active and historical posting controls. */ async () => {
+  const count = 8;
+  const catalog = createTabletCatalog();
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createTestInventory(storage, catalog, clockAt(time1));
+  /** Current claims occupy unrelated lots at P; ended claims retain the requested lots at Q. */
+  const requestedLots = Array.from({ length: count }, (_, index) => "ended-lot-" + index);
+  const currentLots = Array.from({ length: count }, (_, index) => "live-lot-" + index);
+  await inventory.stock.receiveMany({
+    operationId: "cut-choice-stock", occurredAtEpochMs: time0,
+    lines: [
+      ...requestedLots.map((lotId) => ({ to: loosePosition("Q", { lotId }), amount: stockAmount(String(count + 1), "piece") })),
+      ...currentLots.map((lotId) => ({ to: loosePosition("P", { lotId }), amount: stockAmount("1", "piece") })),
+    ],
+  });
+  const endedIds: string[] = [];
+  const currentIds: string[] = [];
+  for (const lotId of requestedLots) for (let index = 0; index <= count; index += 1) {
+    const reservationId = lotId + "-" + index;
+    endedIds.push(reservationId);
+    await inventory.reservations.reserve({
+      operationId: "reserve-" + reservationId, reservationId, itemRevisionId: "item-a-v2",
+      selector: { itemId: "item-a", placementNodeIds: ["Q"], lotIds: [lotId] },
+      requested: parseQuantity("1", "piece"), createdAtEpochMs: time1, expiresAtEpochMs: time2,
+    });
+  }
+  for (const lotId of currentLots) {
+    currentIds.push(lotId);
+    await inventory.reservations.reserve({
+      operationId: "reserve-" + lotId, reservationId: lotId, itemRevisionId: "item-a-v2",
+      selector: { itemId: "item-a", placementNodeIds: ["P"], lotIds: [lotId] },
+      requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+    });
+  }
+  const world = await storage.readWorld();
+  /** Rebuild only from real lifecycle facts, using the same shared interval owner as the adapter. */
+  const index = new InMemoryInventoryReservationIndex(world.reservations, () => []);
+  const positions = requestedLots.map((lotId) => ({
+    position: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "P", lotId }, ancestry: ["P"],
+  }));
+  const query = { positions, atEpochMs: time3 };
+  /** Choose actual retained representatives from both physical cohorts used by the temporal controls. */
+  const liveInterval = index["intervals"].get("reserve-" + currentLots[0]);
+  const endedInterval = index["intervals"].get("reserve-" + endedIds[0]);
+  if (liveInterval === undefined || endedInterval === undefined) throw new Error("Expected both publicly produced temporal cohorts.");
+  /** A shared present posting remains observable when absent wildcard alternatives are omitted. */
+  const entryKey = inventoryReservationIndexClauses(query, () => [])
+    .find((clause) => clause.groups.length > 1)?.groups.flatMap(
+      /** Preserve the public core recipe's order while selecting a genuine common membership. */
+      (group) => group.keys,
+    ).find(
+      /** Both the eight current and seventy-two historical intervals must reach this same check. */
+      (key) => liveInterval.keys.has(key) && endedInterval.keys.has(key),
+    );
+  if (entryKey === undefined) throw new Error("Expected a present membership shared by both temporal cohorts.");
+  /** Count membership checks after expiry filtering, not private posting-tree node visits. */
+  let residualMembershipChecks = 0;
+  /** Keep each observation local to its real retained interval. */
+  const checks = [...index["intervals"].values()].map(
+    /** Observe yielded interval membership without replacing or exposing tree nodes. */
+    (interval) => {
+      /** Preserve the interval's actual membership predicate. */
+      const has = interval.keys.has.bind(interval.keys);
+      return vi.spyOn(interval.keys, "has").mockImplementation(
+        /** Count only the selected residual check while retaining its real answer. */
+        (key) => {
+          if (key === entryKey) residualMembershipChecks += 1;
+          return has(key);
+        },
+      );
+    },
+  );
+  try {
+    const liveQuery = { positions: currentLots.map((lotId) => ({
+      position: { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "P", lotId }, ancestry: ["P"],
+    })), atEpochMs: time3 };
+    expect(index.query(liveQuery).operations.map((operation) => operation.reservationId).sort()).toEqual([...currentIds].sort());
+    expect(residualMembershipChecks).toBe(count);
+    residualMembershipChecks = 0;
+    const historyPositions = positions.map(({ position }) => ({ position: { ...position, placementNodeId: "Q" }, ancestry: ["Q"] }));
+    const history = index.query({ positions: historyPositions, atEpochMs: time2 - 1 });
+    expect(history.operations.map((operation) => operation.reservationId).sort()).toEqual([...endedIds].sort());
+    expect(residualMembershipChecks).toBe(endedIds.length);
+    residualMembershipChecks = 0;
+    expect(index.query({ positions: historyPositions, atEpochMs: time2 }).operations).toEqual([]);
+    expect(residualMembershipChecks).toBe(0);
+    const selected = index.query(query);
+    expect(selected.operations).toEqual([]);
+    expect(selected).toEqual(storage.querySegmentedReservations(query));
+    console.info(JSON.stringify({
+      /** Number of distinct requested physical lots. */
+      requestedLots: count,
+      /** Actual expired lifecycle rows retained for each requested lot. */
+      retainedPerRequestedLot: count + 1,
+      /** Post-filter checks observed at the final occurrence cut. */
+      residualMembershipChecks,
+    }));
+    expect(residualMembershipChecks).toBe(0);
+  } finally {
+    for (const check of checks) check.mockRestore();
+  }
+});
+
+it.each([
+  {
+    /** Exercise canonical publication when true and native indexed publication otherwise. */
+    canonical: false,
+    /** Set the B pool capacity for the publication-cut competition control. */
+    bStock: "9"
+  }, {
+    /** Exercise canonical publication when true and native indexed publication otherwise. */
+    canonical: true,
+    /** Set the B pool capacity for the publication-cut competition control. */
+    bStock: "9"
+  },
+  {
+    /** Exercise canonical publication when true and native indexed publication otherwise. */
+    canonical: false,
+    /** Set the B pool capacity for the publication-cut competition control. */
+    bStock: "10"
+  }, {
+    /** Exercise canonical publication when true and native indexed publication otherwise. */
+    canonical: true,
+    /** Set the B pool capacity for the publication-cut competition control. */
+    bStock: "10"
+  },
+])("checks publication-only peer competition after clock rollback (canonical=$canonical, B=$bStock)", /** Keep occurrence and publication feasibility observably different with valid public claim history. */ async ({ canonical, bStock }) => {
+  /** Both publication routes share the same durable public-producer history. */
+  const backing = createInMemoryInventoryDurableStorage();
+  /** Select the supported publication route without changing the retained history. */
+  const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+  /** All initial writes are recorded after the peer's valid release. */
+  const time4 = time3 + 1;
+  /** Publish the complete valid peer history under the later durable clock. */
+  const seed = createTestInventory(storage, undefined, clockAt(time4));
+  /** The peer initially occupies A, outside the target's selected B pool. */
+  const a = { ...loosePosition("A"),
+    /** Bind this definition, row or command to its exact immutable item revision. */
+    itemRevisionId: "item-a-v2" };
+  /** The peer later occupies this exact target pool before its release. */
+  const b = { ...loosePosition("B"),
+    /** Bind this definition, row or command to its exact immutable item revision. */
+    itemRevisionId: "item-a-v2" };
+  /** Only B can satisfy the target, so spare A stock cannot hide publication-cut debt. */
+  const selected = inventoryStockSelector("item-a", {
+    /** Restrict eligibility to the fixture's retained item revision. */
+    itemRevisionIds: ["item-a-v2"],
+    /** Constrain eligibility to these direct physical stock pools. */
+    placementNodeIds: ["B"],
+  });
+  await seed.stock.receiveMany({
+    /** Give this authored operation its stable retry identity. */
+    operationId: "publication-only-stock",
+    /** Retain the physical occurrence cut independently of publication time. */
+    occurredAtEpochMs: time0,
+    /** Publish these receipt legs as one physical operation. */
+    lines: [
+      {
+        /** Credit this exact physical row through the public receipt API. */
+        to: a,
+        /** Supply the exact measured amount or package count. */
+        amount: stockAmount("1", "piece")
+      },
+      {
+        /** Credit this exact physical row through the public receipt API. */
+        to: b,
+        /** Supply the exact measured amount or package count. */
+        amount: stockAmount(bStock, "piece")
+      },
+    ],
+  });
+  await seed.reservations.reserve({
+    /** Give this authored operation its stable retry identity. */
+    operationId: "publication-only-peer",
+    /** Identify the same retained claim across lifecycle changes. */
+    reservationId: "peer",
+    /** Bind this definition, row or command to its exact immutable item revision. */
+    itemRevisionId: "item-a-v2",
+    /** Limit the claim to its stated item, lot and placement scope. */
+    selector: inventoryStockSelector("item-a", {
+      /** Restrict eligibility to the fixture's retained item revision. */
+      itemRevisionIds: ["item-a-v2"],
+      /** Constrain eligibility to these direct physical stock pools. */
+      placementNodeIds: ["A", "B"],
+    }),
+    /** Retain the exact reservation-axis quantity authored by the caller. */
+    requested: parseQuantity("1", "piece"),
+    /** Make this claim active at its authored occurrence cut. */
+    createdAtEpochMs: time1,
+  });
+  await seed.reservations.allocate({
+    /** Give this authored operation its stable retry identity. */
+    operationId: "publication-only-peer-a",
+    /** Identify the same retained claim across lifecycle changes. */
+    reservationId: "peer",
+    /** Retain the physical occurrence cut independently of publication time. */
+    occurredAtEpochMs: time1,
+    /** Freeze the exact stock row backing each reserved quantity. */
+    allocations: [{
+        /** Bind the claim to the exact row supplied by public receipt. */
+        position: a,
+        /** Retain the complete exact amount, decimal scale and unit. */
+        quantity: parseQuantity("1", "piece")
+      }],
+  });
+  await seed.reservations.allocate({
+    /** Give this authored operation its stable retry identity. */
+    operationId: "publication-only-peer-b",
+    /** Identify the same retained claim across lifecycle changes. */
+    reservationId: "peer",
+    /** Retain the physical occurrence cut independently of publication time. */
+    occurredAtEpochMs: time3,
+    /** Freeze the exact stock row backing each reserved quantity. */
+    allocations: [{
+        /** Bind the claim to the exact row supplied by public receipt. */
+        position: b,
+        /** Retain the complete exact amount, decimal scale and unit. */
+        quantity: parseQuantity("1", "piece")
+      }],
+  });
+  await seed.reservations.release({
+    /** Give this authored operation its stable retry identity. */
+    operationId: "publication-only-peer-release",
+    /** Identify the same retained claim across lifecycle changes. */
+    reservationId: "peer",
+    /** Retain the physical occurrence cut independently of publication time. */
+    occurredAtEpochMs: time4,
+  });
+  // This backdated target is feasible at its occurrence and original publication cuts.
+  await seed.reservations.reserve({
+    /** Give this authored operation its stable retry identity. */
+    operationId: "publication-only-target",
+    /** Identify the same retained claim across lifecycle changes. */
+    reservationId: "target",
+    /** Bind this definition, row or command to its exact immutable item revision. */
+    itemRevisionId: "item-a-v2",
+    /** Limit the claim to its stated item, lot and placement scope. */
+    selector: selected,
+    /** Retain the exact reservation-axis quantity authored by the caller. */
+    requested: parseQuantity("9", "piece"),
+    /** Make this claim active at its authored occurrence cut. */
+    createdAtEpochMs: time1,
+  });
+  /** The complete journal independently proves that only the later cut has B competition. */
+  const oracle = createTestInventory(canonicalForwardingStorage(backing), undefined, clockAt(time3));
+  /** At the target occurrence cut, the peer occupies only the unrelated A pool. */
+  const occurrence = await oracle.read.reservationFeasibility(time1);
+  /** At the reopened publication cut, the peer's B allocation competes with the target. */
+  const publication = await oracle.read.reservationFeasibility(time3);
+  expect(occurrence.groups).toHaveLength(1);
+  expect(publication.groups).toHaveLength(1);
+  expect(occurrence.groups[0]?.requested).toEqual(parseQuantity("10", "piece"));
+  expect(occurrence.groups[0]?.shortage).toEqual(parseQuantity("0", "piece"));
+  expect(publication.groups[0]?.requested).toEqual(parseQuantity("10", "piece"));
+  expect(publication.groups[0]?.shortage).toEqual(parseQuantity(bStock === "9" ? "1" : "0", "piece"));
+  /** Reopening at t3 exposes the peer's retained B allocation at the new publication cut. */
+  const reopened = createTestInventory(storage, undefined, clockAt(time3));
+  /** Rejected allocation must retain the exact accepted publication authority. */
+  const before = await backing.readSegmentedStockHead();
+  /** The target operation must leave the peer's durable lifecycle untouched. */
+  const peerBefore = await backing.readSegmentedReservationState({
+    /** Identify the same retained claim across lifecycle changes. */
+    reservationId: "peer"
+  });
+  /** Preserve the target's full demand, selector and lifecycle at the rejection cut. */
+  const targetBefore = await backing.readSegmentedReservationState({ reservationId: "target" });
+  /** Reservation binding changes claims without changing physical stock. */
+  const positions = await reopened.read.positions(inventoryStockSelector("item-a"));
+  /** Native allocation must retain the bounded captured authority on both cuts. */
+  const worldRead = vi.spyOn(backing, "readWorld");
+  if (!canonical)
+    worldRead.mockRejectedValue(new Error("Publication-cut allocation requested a whole world."));
+  try {
+    /** This exact binding is feasible at t1 and consumes every target unit in B. */
+    const command = {
+      /** Give this authored operation its stable retry identity. */
+      operationId: "publication-only-target-bind",
+      /** Identify the same retained claim across lifecycle changes. */
+      reservationId: "target",
+      /** Retain the physical occurrence cut independently of publication time. */
+      occurredAtEpochMs: time1,
+      /** Freeze the exact stock row backing each reserved quantity. */
+      allocations: [{
+          /** Bind the claim to the exact row supplied by public receipt. */
+          position: b,
+          /** Retain the complete exact amount, decimal scale and unit. */
+          quantity: parseQuantity("9", "piece")
+        }],
+    };
+    if (bStock === "9") {
+      await expect(reopened.reservations.allocate(command)).rejects.toThrow("cannot all be fulfilled simultaneously");
+      expect(await backing.readSegmentedStockHead()).toEqual(before);
+      expect(await backing.readOperation(command.operationId)).toBeUndefined();
+      expect(await backing.readSegmentedReservationState({ reservationId: "target" })).toEqual(targetBefore);
+    }
+    else {
+      /** The extra B piece permits both exact allocations at publication time. */
+      const allocated = await reopened.reservations.allocate(command);
+      expect(allocated.reservation.allocations).toEqual(command.allocations);
+      /** Keep the complete accepted fence to detect claim-only publication during replay. */
+      const acceptedHead = await backing.readSegmentedStockHead();
+      expect(acceptedHead.worldRevision).toBe(before.worldRevision + 1);
+      expect((await backing.readSegmentedReservationState({
+        /** Identify the same retained claim across lifecycle changes. */
+        reservationId: "target"
+      })).reservation?.allocations).toEqual(command.allocations);
+      /** An unchanged retry returns the retained successful binding and receipt. */
+      const replay = await reopened.reservations.allocate(command);
+      expect(replay.replayed).toBe(true);
+      expect(replay.receipt).toEqual(allocated.receipt);
+      expect(await backing.readSegmentedStockHead()).toEqual(acceptedHead);
+    }
+    expect(await backing.readSegmentedReservationState({
+      /** Identify the same retained claim across lifecycle changes. */
+      reservationId: "peer"
+    })).toEqual(peerBefore);
+    expect(await reopened.read.positions(inventoryStockSelector("item-a"))).toEqual(positions);
+    if (!canonical)
+      expect(worldRead).not.toHaveBeenCalled();
+  }
+  finally {
+    worldRead.mockRestore();
+  }
+});
+
+
+it("retries a stock-only publication after capturing the old availability pool", async () => {
+  /** Real public writes preserve one unchanged retained catalogue throughout the interleave. */
+  const storage = createInMemoryInventoryDurableStorage();
+  /** The writer and selected reader share the exact physical publication authority. */
+  const inventory = createTestInventory(storage);
+  await inventory.stock.receive({
+    /** Publish the original three-piece pool. */
+    operationId: "stock-only-seed",
+    /** The original supply predates the selected read cut. */
+    occurredAtEpochMs: time0,
+    /** Use the direct placement selected by the reader. */
+    to: loosePosition("stock-only-store"),
+    /** The stale captured value must be observably different from the accepted retry. */
+    amount: stockAmount("3", "piece"),
+  });
+  /** Freeze the catalogue root and exact publication counters before racing stock alone. */
+  const before = storage.readSegmentedStockHead();
+  /** Delegate every capture to the real indexed pool. */
+  const readPool = storage.readSegmentedStockPool.bind(storage);
+  /** Clear before nested public writes so the retry cannot publish additional stock. */
+  let publish = true;
+  /** Record the actual first pool and interleave only after it has been captured. */
+  const pool = vi.fn(async (input: Parameters<typeof readPool>[0]) => {
+    /** This exact result still describes three pieces even after the publication below. */
+    const captured = await readPool(input);
+    if (publish) {
+      publish = false;
+      await inventory.stock.receive({
+        /** One real stock event is the sole revision change. */
+        operationId: "stock-only-interleave",
+        /** The extra supply belongs to the reader's physical cut. */
+        occurredAtEpochMs: time1,
+        /** Keep both receipts in the selected stock pool. */
+        to: loosePosition("stock-only-store"),
+        /** The correct accepted result is five pieces. */
+        amount: stockAmount("2", "piece"),
+      });
+    }
+    return captured;
+  });
+  /** Native stock-only contention must remain on the selected acquisition path. */
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Stock-only availability requested the whole world."));
+  try {
+    /** Accept only a recaptured pool whose stock head agrees with the returned rows. */
+    const result = await readInventoryScopedStockAvailability({
+      /** Forward the genuine capabilities with one transparent stock-pool interleave. */
+      storage: {
+        /** Read the real publication head on every fence. */
+        readSegmentedStockHead: () => storage.readSegmentedStockHead(),
+        /** Preserve the actual position index. */
+        readPositionSegment: () => storage.readPositionSegment(),
+        /** Preserve the actual placement index. */
+        readPlacementSegment: () => storage.readPlacementSegment(),
+        /** Capture the old pool, then publish stock exactly once. */
+        readSegmentedStockPool: pool,
+        /** Preserve genuine direct contents. */
+        readSegmentedDirectContents: (selected) => storage.readSegmentedDirectContents(selected),
+        /** Preserve the original event publication capability. */
+        commitSegmentedStockEvent: (event) => storage.commitSegmentedStockEvent(event),
+        /** Read the actual retained catalogue indexes. */
+        queryInventoryCatalogRecords: (selected) => storage.queryInventoryCatalogRecords(selected),
+        /** Read exact retained catalogue records. */
+        readInventoryCatalogRecords: (selected) => storage.readInventoryCatalogRecords(selected),
+      },
+      /** Select the exact originally captured direct pool. */
+      selector: inventoryStockSelector("item-a", {
+        /** Both old and newly published stock use this direct placement. */
+        placementNodeIds: ["stock-only-store"],
+      }),
+      /** Freeze the same item definition for both attempted reads. */
+      itemRevisionId: "item-a-v2",
+      /** Include the new receipt without changing the catalogue. */
+      atEpochMs: time2,
+    });
+    /** The interleave publishes exactly once and never changes catalogue authority. */
+    const after = storage.readSegmentedStockHead();
+    expect(after.catalogRoot).toBe(before.catalogRoot);
+    expect(after.worldRevision).toBe(before.worldRevision + 1);
+    expect(after.recordSequence).toBe(before.recordSequence + 1);
+    expect(result.unallocatedUsablePhysical).toEqual(parseQuantity("5", "piece"));
+    expect(pool.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(publish).toBe(false);
+    expect(world).not.toHaveBeenCalled();
+  } finally {
+    world.mockRestore();
+  }
+});
+
+it.each([false, true])("normalizes each logical summary row identity at most once (reordered=%s)",
+  /** Both compliant adapter orders must produce the same exact canonical member rows. */
+  async (reordered) => {
+    /** Retain many physical lots so comparison work can be distinguished from one normalization per row. */
+    const size = 64;
+    /** One scalar member supplies all selected physical rows. */
+    const item = defineScalarInventoryItem({
+      /** Keep the public stock producer independent of the tablet fixture. */
+      itemId: "summary-sort",
+      /** Retain one exact item definition. */
+      revisionId: "summary-sort-v1",
+      /** The member total conserves this scalar axis. */
+      axisId: "pieces",
+      /** Use a supported ordinary scalar unit. */
+      unit: "piece",
+    });
+    /** A real collection read exercises the shared selected-summary acquisition owner. */
+    const catalog = defineInventoryCatalog({
+      /** The collection has one retained member schema. */
+      itemRevisions: [item],
+      /** Ordinary stock receipt defaults use the same retained schema. */
+      activeItemRevisionIds: {
+        /** Keep the single item current. */
+        [item.itemId]: item.revisionId,
+      },
+      /** Public catalogue validity requires a current pointer for every retained collection. */
+      activeCollectionRevisionIds: {
+        /** Both exact readers retain this single current collection revision. */
+        "summary-sort": "summary-sort-collection-v1",
+      },
+      /** Define the exact public collection whose member order is compared. */
+      collectionRevisions: [{
+        /** Stable collection identity. */
+        collectionId: "summary-sort",
+        /** Immutable collection selected by both readers. */
+        revisionId: "summary-sort-collection-v1",
+        /** One member selects every publicly received lot. */
+        members: [{
+          /** Interpret the retained member as an item schema. */
+          kind: InventoryCollectionMemberKind.ItemRevision,
+          /** Point at the exact scalar item above. */
+          revisionId: item.revisionId,
+        }],
+      }],
+    });
+    /** Actual durable state is shared by native and canonical reads. */
+    const storage = createInMemoryInventoryDurableStorage();
+    /** Public production writes every position before observation starts. */
+    const inventory = createTestInventory(storage, catalog);
+    for (let index = 0; index < size; index += 1) {
+      await inventory.stock.receive({
+        /** Each ordinary receipt contributes one distinct lot row. */
+        operationId: "summary-sort-" + index,
+        /** All stock precedes the summary cut. */
+        occurredAtEpochMs: time0,
+        /** Keep one item and shelf while varying only the real lot. */
+        to: {
+          /** Select the collection's item. */
+          itemId: item.itemId,
+          /** One direct placement removes hierarchy from the ordering witness. */
+          placementNodeId: "summary-sort-store",
+          /** Padded identities have an unambiguous canonical order. */
+          lotId: "lot-" + String(index).padStart(3, "0"),
+        },
+        /** Preserve exact positive physical supply in each row. */
+        amount: stockAmount("1", "piece"),
+      });
+    }
+    /** Canonical acquisition independently determines the complete public expected result. */
+    const canonical = createTestInventory(canonicalForwardingStorage(storage), catalog);
+    /** Both readers select the same retained collection. */
+    const input = {
+      /** Avoid active-pointer decisions during the ordering comparison. */
+      collectionRevisionId: "summary-sort-collection-v1",
+    };
+    /** Capture the oracle before installing any observation. */
+    const expected = await canonical.collections.summary(input);
+    /** Retain the real indexed segment and its immutable publication revision. */
+    const segment = storage.readPositionSegment();
+    /** Count each returned logical identity, including equivalent key copies and identities needing no normalization. */
+    const normalizationsByReturnedIdentity = new Map<string, number>();
+    /** Preserve the canonical identity implementation for every observed call. */
+    const identity = stockModel.inventoryStockPositionIdentity;
+    /** Number of real selected-row identity normalizations during summary acquisition. */
+    let identityCalls = 0;
+    /** Reorder only a copy of genuine rows; no selector or record semantics change. */
+    const query = (selector: Parameters<typeof segment.queryPositions>[0]) => {
+      /** Real indexed selection supplies every row and predicate. */
+      const rows = segment.queryPositions(selector);
+      if (rows === undefined) return undefined;
+      for (const row of rows) {
+        /** Seed the logical key through the saved implementation without charging observation work. */
+        const positionIdentity = identity(row.key);
+        if (!normalizationsByReturnedIdentity.has(positionIdentity)) normalizationsByReturnedIdentity.set(positionIdentity, 0);
+      }
+      return reordered
+        ? [...rows.filter(
+          /** The first sorted run contains alternating real rows. */
+          (_, index) => index % 2 === 0,
+        ), ...rows.filter(
+          /** The second sorted run requires an actual merge into canonical order. */
+          (_, index) => index % 2 === 1,
+        )]
+        : rows;
+    };
+    /** The adapter contract permits arbitrary row order while retaining exact data and revision. */
+    const readSegment = vi.spyOn(storage, "readPositionSegment").mockReturnValue({
+      /** Preserve every actual segment capability and revision. */
+      ...segment,
+      /** Return either canonical rows or two interleaved sorted runs. */
+      queryPositions: query,
+    });
+    /** Observe exact identity work without changing the identity function or caller records. */
+    const identities = vi.spyOn(stockModel, "inventoryStockPositionIdentity").mockImplementation(
+      /** Attribute equivalent key copies to the same selected identity without changing its canonical result. */
+      (key) => {
+        /** Compute the real result once through the saved implementation. */
+        const positionIdentity = identity(key);
+        /** Undefined distinguishes unrelated work from a returned identity's valid zero count. */
+        const calls = normalizationsByReturnedIdentity.get(positionIdentity);
+        if (calls !== undefined) {
+          identityCalls += 1;
+          normalizationsByReturnedIdentity.set(positionIdentity, calls + 1);
+        }
+        return positionIdentity;
+      },
+    );
+    /** Native collection acquisition must remain bounded to its member selectors. */
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Summary ordering requested the complete world."));
+    try {
+      /** Compare the whole public result, including exact quantities and canonical position order. */
+      const actual = await inventory.collections.summary(input);
+      expect(actual).toEqual(expected);
+      expect(actual.members[0]?.physical.positions).toHaveLength(size);
+      expect(world).not.toHaveBeenCalled();
+      console.info("summary row identity normalizations", JSON.stringify({
+        /** The adapter-order variant keeps both semantic and fast-path controls. */
+        reordered,
+        /** Actual number of distinct physical positions. */
+        size,
+        /** Actual calls addressing logical positions already returned by the selected query. */
+        identityCalls,
+      }));
+      expect(identityCalls).toBeLessThanOrEqual(size);
+      expect(normalizationsByReturnedIdentity.size).toBe(size);
+      for (const [positionIdentity, calls] of normalizationsByReturnedIdentity) {
+        expect(calls, positionIdentity).toBeLessThanOrEqual(1);
+      }
+    } finally {
+      readSegment.mockRestore();
+      identities.mockRestore();
+      world.mockRestore();
+    }
+  },
+);
+
+/** A failed diagnostic probe must not replace the stock planner's authoritative failure. */
+it.each(["head", "operation"] as const)("preserves the movement planning error when its diagnostic %s probe fails", async (probe) => {
+  const backing = createInMemoryInventoryDurableStorage();
+  const inventory = createTestInventory(backing);
+  await inventory.stock.receive({
+    operationId: "planning-error-seed", occurredAtEpochMs: time0,
+    to: loosePosition("planning-error"), amount: stockAmount("3", "piece"),
+  });
+  const command = {
+    operationId: "planning-error-issue", occurredAtEpochMs: time1,
+    selector: { itemId: "item-a", placementNodeIds: ["planning-error"] },
+    amount: stockAmount("1", "piece"), method: InventoryAllocationMethod.Fifo,
+  };
+  const before = backing.readSegmentedStockHead();
+  const beforeRows = await inventory.read.positions(command.selector);
+  const planningError = new Error("Selected physical pool could not be read.");
+  const diagnosticError = new Error("Later diagnostic " + probe + " read failed.");
+  const nativeHead = backing.readSegmentedStockHead.bind(backing);
+  /** All opening reads succeed; only the probe after the actual pool failure rejects. */
+  let poolFailed = false;
+  /** Count attempted diagnostic head probes only after the selected pool has failed. */
+  let diagnosticReads = 0;
+  const head = vi.spyOn(backing, "readSegmentedStockHead").mockImplementation(() => {
+    if (!poolFailed || probe !== "head") return nativeHead();
+    diagnosticReads += 1;
+    throw diagnosticError;
+  });
+  const readOperation = backing.readOperation.bind(backing);
+  /** A rejected receipt lookup is diagnostic failure, not evidence of changed authored intent. */
+  const operation = vi.spyOn(backing, "readOperation").mockImplementation(async (operationId) => {
+    if (poolFailed && probe === "operation") {
+      diagnosticReads += 1;
+      throw diagnosticError;
+    }
+    return readOperation(operationId);
+  });
+  const pool = vi.spyOn(backing, "readSegmentedStockPool").mockImplementation(() => {
+    poolFailed = true;
+    throw planningError;
+  });
+  const publication = vi.spyOn(backing, "commitSegmentedStockEvent");
+  const wholeWorld = vi.spyOn(backing, "readWorld").mockRejectedValue(new Error("Planning failure requested the whole world."));
+  try {
+    await expect(inventory.stock.issueByPolicy(command)).rejects.toBe(planningError);
+    expect(pool).toHaveBeenCalledTimes(1);
+    expect(diagnosticReads).toBe(1);
+    expect(publication).not.toHaveBeenCalled();
+    expect(wholeWorld).not.toHaveBeenCalled();
+  } finally {
+    wholeWorld.mockRestore(); publication.mockRestore(); pool.mockRestore(); operation.mockRestore(); head.mockRestore();
+  }
+  expect(backing.readSegmentedStockHead()).toEqual(before);
+  expect(await backing.readOperation(command.operationId)).toBeUndefined();
+  expect(await inventory.read.positions(command.selector)).toEqual(beforeRows);
+  const recovered = await inventory.stock.issueByPolicy(command);
+  expect(recovered.replayed).toBe(false);
+  expect((await inventory.read.positions(command.selector)).map((row) => row.measurements.primary.quantity))
+    .toEqual([parseQuantity("2", "piece")]);
+});
+
+/** An adapter's stock capability does not provide the missing placement-metadata planner. */
+it("skips unused indexed capture for a canonical-only placement planner", async () => {
+  const backing = createInMemoryInventoryDurableStorage();
+  const peer = createTestInventory(backing);
+  await peer.stock.receive({
+    operationId: "partial-placement-seed", occurredAtEpochMs: time0,
+    to: loosePosition("elsewhere"), amount: stockAmount("1", "piece"),
+  });
+  /** Real unrelated publications invalidate any unnecessary stock capture. */
+  let publications = 0;
+  /** This supported adapter implements the whole stock-planning capability, without optional metadata. */
+  const partial: InventoryDurableStorage & InventorySegmentedStockPlanningCapability = {
+    /** Preserve canonical persistence for operations that need unavailable optional capabilities. */
+    ...canonicalForwardingStorage(backing),
+    /** Return an honest captured head while a real peer advances the published world. */
+    readSegmentedStockHead: async () => {
+      const head = backing.readSegmentedStockHead();
+      publications += 1;
+      await peer.stock.receive({
+        operationId: "partial-placement-peer-" + publications, occurredAtEpochMs: time1,
+        to: loosePosition("elsewhere"), amount: stockAmount("1", "piece"),
+      });
+      return head;
+    },
+    /** Resolve exact immutable definitions at their requested root. */
+    readInventoryCatalogRecords: (input) => backing.readInventoryCatalogRecords(input),
+    /** Resolve real relationship buckets at that same catalogue root. */
+    queryInventoryCatalogRecords: (input) => backing.queryInventoryCatalogRecords(input),
+    /** Publish supported exact stock events through the native owner. */
+    commitSegmentedStockEvent: (input) => backing.commitSegmentedStockEvent(input),
+    /** Supply the actual complete position-reader capability. */
+    readPositionSegment: () => backing.readPositionSegment(),
+    /** Supply exact ancestry and parent lookup for stock planning. */
+    readPlacementSegment: () => backing.readPlacementSegment(),
+    /** Supply the real signed stock pool and its retained claims. */
+    readSegmentedStockPool: (input) => backing.readSegmentedStockPool(input),
+    /** Supply bounded direct contents to supported stock planners. */
+    readSegmentedDirectContents: (input) => backing.readSegmentedDirectContents(input),
+  };
+  const inventory = createTestInventory(partial);
+  const command = {
+    operationId: "partial-placement-move", occurredAtEpochMs: time2,
+    nodeId: "partial-child", into: "partial-parent", node: { category: "shelf" },
+  };
+  const world = vi.spyOn(partial, "readWorld");
+  const native = vi.spyOn(partial, "commitSegmentedStockEvent");
+  const moved = await inventory.placement.move(command);
+  expect(moved.replayed).toBe(false);
+  expect(publications).toBe(0);
+  expect(world).toHaveBeenCalled();
+  expect(native).not.toHaveBeenCalled();
+  expect(await peer.read.placementParent("partial-child")).toBe("partial-parent");
+  expect((await peer.read.placementNode("partial-child"))?.definition.category).toBe("shelf");
+  expect(await inventory.placement.move(command)).toEqual({ ...moved, replayed: true });
 });

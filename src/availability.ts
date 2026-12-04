@@ -1,5 +1,7 @@
+import { inventoryReservationStockContext, type InventoryReservationStockContext } from "./reservation-stock.js";
+import type { InventoryScopedStockPosition } from "./stock-scope.js";
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import type {
-  InventoryCatalog,
   InventoryItemDefinitionRevision,
 } from "./catalog.js";
 import {
@@ -59,9 +61,6 @@ import {
   normalizeInventoryStockSelector,
   type InventoryStockSelector,
 } from "./selectors.js";
-import {
-  inventoryPositionIsExpiredAt,
-} from "./usability.js";
 
 /** Exact physical/claim availability facts for one stock position. */
 export interface InventoryPositionAvailability {
@@ -138,7 +137,7 @@ export interface InventoryAvailabilitySummary {
 /** Inputs for computing one availability summary from current published truth. */
 export interface SummarizeInventoryAvailabilityInput {
   /** Frozen catalogue defining measurement/reservation axes. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Current physical/event/lot/placement projection. */
   readonly projection: InventoryProjectionState;
   /** Current reservation lifecycle book. */
@@ -166,6 +165,7 @@ export function summarizeInventoryAvailability({
       activeReservations.push(reservation);
     }
   }
+  const claimsByRevision = inventoryAvailabilityReservationsByRevision(activeReservations);
   const revisionIds = inventoryAvailabilityRevisionIds(
     catalog,
     selector,
@@ -179,7 +179,7 @@ export function summarizeInventoryAvailability({
         projection,
         selector,
         positions: positionsByRevision.get(revisionId) ?? [],
-        activeReservations,
+        activeReservations: claimsByRevision.get(revisionId) ?? [],
         revisionId,
         atEpochMs,
       })
@@ -196,6 +196,19 @@ export function summarizeInventoryAvailability({
       atEpochMs,
     }),
   };
+}
+
+/** Group active authority rows once for all revision summaries without changing global feasibility inputs. */
+export function inventoryAvailabilityReservationsByRevision(
+  reservations: readonly InventoryReservation[]
+): ReadonlyMap<ItemRevisionId, readonly InventoryReservation[]> {
+  const groups = new Map<ItemRevisionId, InventoryReservation[]>();
+  for (const reservation of reservations) {
+    let rows = groups.get(reservation.itemRevisionId);
+    if (rows === undefined) { rows = []; groups.set(reservation.itemRevisionId, rows); }
+    rows.push(reservation);
+  }
+  return groups;
 }
 
 /** Group selected physical positions by exact frozen item revision. */
@@ -218,7 +231,7 @@ function selectedPositionsByRevision(
 
 /** Return requested/physical revisions in deterministic order, retaining active zero stock. */
 export function inventoryAvailabilityRevisionIds(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   selector: InventoryStockSelector,
   physicalRevisionIds: Iterable<ItemRevisionId>
 ): readonly ItemRevisionId[] {
@@ -245,7 +258,7 @@ export function inventoryAvailabilityRevisionIds(
 /** Inputs for building one exact revision availability summary. */
 interface SummarizeAvailabilityRevisionInput {
   /** Frozen catalogue defining measurement/reservation axes. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Current physical/event/lot/placement projection. */
   readonly projection: InventoryProjectionState;
   /** Normalized read selector. */
@@ -270,26 +283,40 @@ function summarizeAvailabilityRevision({
   revisionId,
   atEpochMs,
 }: SummarizeAvailabilityRevisionInput): InventoryAvailabilityRevisionSummary {
+  return summarizeInventoryAvailabilityRevisionFromPool({ catalog, selector, positions, activeReservations, revisionId, atEpochMs,
+    stock: inventoryReservationStockContext(projection),
+    signedRows: inventoryStockPoolRowsFromProjection(projection, inventoryRecordedDeficitPoolSelector(selector, revisionId)),
+  });
+}
+
+/** Complete explicit dependencies for one revision of the global availability report. */
+export interface SummarizeInventoryAvailabilityRevisionFromPoolInput {
+  /** Frozen definitions for this revision and its exact packages. */
+  readonly catalog: InventoryCatalogLookup;
+  /** Accepted physical metadata, including absent exact allocations. */
+  readonly stock: InventoryReservationStockContext;
+  /** Requested normalized stock selection. */
+  readonly selector: InventoryStockSelector;
+  /** Current selected positions of this exact revision. */
+  readonly positions: readonly InventoryStockPosition[];
+  /** Complete signed pools backing the selection, without lot/package filtering. */
+  readonly signedRows: readonly InventoryScopedStockPosition[];
+  /** Active claims of this exact revision at the requested cut. */
+  readonly activeReservations: readonly InventoryReservation[];
+  /** Exact retained revision reported by this summary. */
+  readonly revisionId: ItemRevisionId;
+  /** Shared authority time for stock expiry and claim lifecycle. */
+  readonly atEpochMs: number;
+}
+
+/** Reuse broad demand, unbacked holds and physical availability semantics on captured dependencies. */
+export function summarizeInventoryAvailabilityRevisionFromPool(input: SummarizeInventoryAvailabilityRevisionFromPoolInput): InventoryAvailabilityRevisionSummary {
+  const { catalog, stock, selector, positions, signedRows, activeReservations, revisionId, atEpochMs } = input;
   const item = catalog.itemRevision(revisionId);
   const reservationAxis = catalog.measurementAxis(item, item.reservationAxisId);
-  const reservationIndex = availabilityClaimTotals({
-    activeReservations,
-    projection,
-    selector,
-    positions,
-    revisionId,
-    unit: reservationAxis.unit,
-    atEpochMs,
-  });
-  const signedRows = inventoryStockPoolRowsFromProjection(
-    projection,
-    inventoryRecordedDeficitPoolSelector(selector, revisionId)
-  );
+  const reservationIndex = availabilityClaimTotals({ activeReservations, stock, selector, positions, revisionId, unit: reservationAxis.unit, atEpochMs });
   return {
-    ...summarizeInventoryPhysicalAvailability({
-      catalog, selector, item, atEpochMs,
-      pool: { positions: signedRows, reservations: activeReservations },
-    }),
+    ...summarizeInventoryPhysicalAvailability({ catalog, selector, item, atEpochMs, pool: { positions: signedRows, reservations: activeReservations } }),
     unbackedExactlyAllocated: reservationIndex.unbacked.quantity,
     unbackedReservationIds: reservationIndex.unbacked.reservationIds,
     broadRequested: reservationIndex.broadRequested,
@@ -306,7 +333,7 @@ export type InventoryPhysicalAvailabilityRevisionSummary = Omit<
 /** Exact physical availability reduction over one complete indexed or canonical pool. */
 interface SummarizeInventoryPhysicalAvailabilityInput {
   /** Retained catalogue defining the reservation axis. */
-  readonly catalog: InventoryCatalog;
+  readonly catalog: InventoryCatalogLookup;
   /** Frozen definition of the item revision in this pool. */
   readonly item: InventoryItemDefinitionRevision;
   /** Normalized filters within the pool, including lot, placement, and ownership. */
@@ -770,8 +797,8 @@ interface AvailabilityReservationIndex {
 interface IndexAvailabilityReservationsInput {
   /** Active reservation rows reconstructed at the requested authority time. */
   readonly activeReservations: readonly InventoryReservation[];
-  /** Current published projection. */
-  readonly projection: InventoryProjectionState;
+  /** Selected positions with their captured placement paths and effective-expiry evidence. */
+  readonly stock: InventoryReservationStockContext;
   /** Normalized read selector. */
   readonly selector: InventoryStockSelector;
   /** Selected current positions for this revision. */
@@ -791,7 +818,7 @@ interface IndexAvailabilityReservationsInput {
  */
 function availabilityClaimTotals({
   activeReservations,
-  projection,
+  stock,
   selector,
   positions,
   revisionId,
@@ -824,7 +851,7 @@ function availabilityClaimTotals({
       if (touches === undefined) {
         touches = reservationTouchesPositions(
           reservation,
-          projection,
+          stock,
           positions,
           atEpochMs
         );
@@ -842,11 +869,11 @@ function availabilityClaimTotals({
       const identity = inventoryStockPositionIdentity(allocation.position);
       if (selectedPositionIdentities.has(identity)) continue;
       if (
-        projection.positions[identity] === undefined &&
+        stock.positions[identity] === undefined &&
         inventoryStockPositionMatchesNormalizedSelector(
           allocation.position,
           normalizedSelector,
-          projection.placement
+          stock.placement
         )
       ) {
         addExactQuantityDigits(unbackedQuantity, BigInt(allocation.quantity.amountMinor), allocation.quantity.decimals);
@@ -890,7 +917,7 @@ function unheldWorkingCapacity(
 /** Return whether one broad claim can use at least one selected current position. */
 function reservationTouchesPositions(
   reservation: InventoryReservation,
-  projection: InventoryProjectionState,
+  stock: InventoryReservationStockContext,
   positions: readonly InventoryStockPosition[],
   atEpochMs: number
 ): boolean {
@@ -900,14 +927,14 @@ function reservationTouchesPositions(
       !inventoryStockPositionMatchesNormalizedSelector(
         position.key,
         normalizedSelector,
-        projection.placement
+        stock.placement
       )
     ) {
       continue;
     }
     if (
       reservation.allowExpiredStock !== true &&
-      inventoryPositionIsExpiredAt(projection, position.key, atEpochMs)
+      stock.isExpiredAt(position.key, atEpochMs)
     ) {
       continue;
     }

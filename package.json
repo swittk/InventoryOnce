@@ -32,7 +32,8 @@
     "src",
     "test",
     "tsconfig.json",
-    "tsconfig.test.json"
+    "tsconfig.test.json",
+    "!formal/implementation-conformance/EXECUTABLE_ASSURANCE_REPORT.json"
   ],
   "scripts": {
     "clean": "rm -rf dist",

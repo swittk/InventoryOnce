@@ -107,7 +107,7 @@ function performanceRows(log) {
   );
 }
 
-/** Parse terminal TLC state counts. */
+/** Parse terminal TLC model state counts, excluding control and witness searches. */
 function tlaRows(section) {
   const result = [];
   let current;
@@ -116,6 +116,11 @@ function tlaRows(section) {
     if (header !== null) {
       current = { model: header[1] };
       result.push(current);
+      continue;
+    }
+    // Rejection and reachability sections report their own search statistics.
+    if (/^=== TLC\b.* ===$/u.test(line)) {
+      current = undefined;
       continue;
     }
     if (current === undefined) continue;

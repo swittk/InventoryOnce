@@ -1,3 +1,4 @@
+import { inventoryCatalogRootFromSnapshot } from "../src/storage-api.js";
 import { performance } from "node:perf_hooks";
 
 import { describe, expect, it, vi } from "vitest";
@@ -30,8 +31,9 @@ import {
   type InventoryStockPosition,
 } from "../src/model.js";
 import { parseQuantity } from "../src/quantity.js";
+import { InventoryOptionalIdentityConstraintKind } from "../src/selectors.js";
 import { InventoryDeficitPolicy, projectInventoryEvents } from "../src/projection.js";
-import { inventoryCatalogSnapshot } from "../src/catalog.js";
+import { defineScalarInventoryItem, inventoryCatalogSnapshot } from "../src/catalog.js";
 import { commitInventoryEvent } from "../src/events.js";
 import {
   createInventoryReceiptEvent,
@@ -146,8 +148,275 @@ async function expectSegmentMatchesPublishedWorld(
 
 describe("segmented inventory position store", () => {
 
+  it.each([false, true])("rejects catalogue event-ID collisions before retaining an operation (canonical=%s)", async (canonical) => {
+    const catalog = createTabletCatalog();
+    /** A supported kernel fact may use an explicit event ID independently of its operation ID. */
+    const retained = commitInventoryEvent({
+      ...createInventoryReceiptEvent({
+        catalog, operationId: "kernel-receipt", occurredAtEpochMs: time0,
+        to: loosePosition("store"), amount: stockAmount("1", "piece"),
+      }),
+      eventId: "inventory:event:add-catalog",
+    }, time1, 1);
+    const snapshot = inventoryCatalogSnapshot(catalog);
+    const initialWorld = {
+      ...emptyInventoryWorldState(), revision: 1, catalog: snapshot,
+      catalogCommitment: inventoryCatalogRootFromSnapshot(snapshot),
+      projection: projectInventoryEvents({ catalog, events: [retained], deficitPolicy: InventoryDeficitPolicy.Reject }),
+    };
+    const backing = createInMemoryInventoryDurableStorage({ initialWorld });
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, catalog);
+    const item = defineScalarInventoryItem({ itemId: "added-item", revisionId: "added-item-v1", axisId: "pieces", unit: "piece" });
+    /** One valid append whose generated event ID collides with the retained kernel fact. */
+    const declaration = {
+      operationId: "add-catalog", occurredAtEpochMs: time2,
+      extension: { itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId } },
+    };
+    const before = backing.readSegmentedStockHead();
+    await expect(inventory.catalog.extend(declaration)).rejects.toThrow("eventId");
+    expect(await backing.readOperation(declaration.operationId)).toBeUndefined();
+    expect(await backing.listApplyingOperations({ limit: 10 })).toEqual([]);
+    expect(backing.readSegmentedStockHead()).toEqual(before);
+    expect(await backing.readWorld()).toEqual(initialWorld);
+
+    /** Rejection leaves the shared writer available for a different valid publication. */
+    const validDeclaration = { ...declaration, operationId: "after-collision" };
+    const published = await inventory.catalog.extend(validDeclaration);
+    expect(published.published).toBe(true);
+    expect((await backing.readOperation(validDeclaration.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
+    const accepted = backing.readSegmentedStockHead();
+    expect(await inventory.catalog.extend(validDeclaration)).toEqual({ ...published, replayed: true });
+    expect(backing.readSegmentedStockHead()).toEqual(accepted);
+  });
+
+  it.each([false, true])("rejects eventless catalogue reuse of a kernel operation identity (canonical=%s)", async (canonical) => {
+    const catalog = createTabletCatalog();
+    /** The retained fact has current kernel semantics but no originating durable replay receipt. */
+    const receiptCommand = {
+      catalog, operationId: "kernel-receive", occurredAtEpochMs: time0,
+      to: loosePosition("store"), amount: stockAmount("1", "piece"),
+    };
+    const retained = commitInventoryEvent(createInventoryReceiptEvent(receiptCommand), time1, 1);
+    const snapshot = inventoryCatalogSnapshot(catalog);
+    const initialWorld = {
+      ...emptyInventoryWorldState(), revision: 1, catalog: snapshot,
+      catalogCommitment: inventoryCatalogRootFromSnapshot(snapshot),
+      projection: projectInventoryEvents({ catalog, events: [retained], deficitPolicy: InventoryDeficitPolicy.Reject }),
+    };
+    const backing = createInMemoryInventoryDurableStorage({ initialWorld });
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, catalog);
+    const before = backing.readSegmentedStockHead();
+    await expect(inventory.catalog.extend({
+      operationId: receiptCommand.operationId, occurredAtEpochMs: time2, extension: {},
+    })).rejects.toThrow("changed intent");
+    expect(await backing.readOperation(receiptCommand.operationId)).toBeUndefined();
+    expect(await backing.listApplyingOperations({ limit: 10 })).toEqual([]);
+    expect(backing.readSegmentedStockHead()).toEqual(before);
+    expect(await backing.readWorld()).toEqual(initialWorld);
+
+    const fresh = { operationId: "fresh-noop", occurredAtEpochMs: time2, extension: {} };
+    const noop = await inventory.catalog.extend(fresh);
+    expect(noop).toEqual({
+      receipt: { operationId: fresh.operationId, recordedAtEpochMs: time3, worldRevision: 2 },
+      published: false, replayed: false,
+    });
+    expect((await backing.readOperation(fresh.operationId))?.receipt).toEqual(noop.receipt);
+    const accepted = backing.readSegmentedStockHead();
+    expect(await inventory.catalog.extend(fresh)).toEqual({ ...noop, replayed: true });
+    await expect(inventory.catalog.extend({ ...fresh, metadata: { reason: "changed" } })).rejects.toThrow("changed intent");
+    expect(backing.readSegmentedStockHead()).toEqual(accepted);
+
+    /** The original physical command still binds the retained fact through the existing canonical owner. */
+    const bound = await inventory.stock.receive(receiptCommand);
+    expect(bound.event).toEqual(retained);
+    expect(bound.receipt.eventId).toBe(retained.eventId);
+    expect((await backing.readWorld()).projection).toEqual(initialWorld.projection);
+  });
+
+
+
+  for (const kind of ["count", "reservation"]) {
+    it.each([false, true])("rejects eventless " + kind + " reuse of a kernel operation identity (canonical=%s)", async (canonical) => {
+      const catalog = createTabletCatalog();
+      /** Current kernel publication owns this identity before a durable receipt exists. */
+      const receiptCommand = {
+        catalog, operationId: "kernel-lifecycle-receive", occurredAtEpochMs: time0,
+        to: loosePosition("store"), amount: stockAmount("5", "piece"),
+      };
+      const retained = commitInventoryEvent(createInventoryReceiptEvent(receiptCommand), time1, 1);
+      const snapshot = inventoryCatalogSnapshot(catalog);
+      const initialWorld = {
+        ...emptyInventoryWorldState(), revision: 1, catalog: snapshot,
+        catalogCommitment: inventoryCatalogRootFromSnapshot(snapshot),
+        projection: projectInventoryEvents({ catalog, events: [retained], deficitPolicy: InventoryDeficitPolicy.Reject }),
+      };
+      const backing = createInMemoryInventoryDurableStorage({ initialWorld });
+      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing, catalog);
+      /** Both commands are eventless and carry a different intent from the retained receipt. */
+      const publish = (operationId: string, changed = false) => kind === "count"
+        ? inventory.counts.start({
+          operationId, countId: "identity-count", startedAtEpochMs: time2,
+          selector: { itemId: "item-a", placementNodeIds: ["store"] },
+          ...(changed ? { metadata: { reason: "changed" } } : {}),
+        })
+        : inventory.reservations.reserve({
+          operationId, reservationId: "identity-claim", itemRevisionId: "item-a-v2",
+          selector: { itemId: "item-a", placementNodeIds: ["store"] },
+          requested: parseQuantity("1", "piece"), createdAtEpochMs: time2,
+          ...(changed ? { metadata: { reason: "changed" } } : {}),
+        });
+      const before = backing.readSegmentedStockHead();
+      /** Separate public planning reads from the explicit world comparisons below. */
+      const world = vi.spyOn(backing, "readWorld");
+      await expect(publish(receiptCommand.operationId)).rejects.toThrow("changed intent");
+      if (!canonical) expect(world).not.toHaveBeenCalled();
+      expect(await backing.readOperation(receiptCommand.operationId)).toBeUndefined();
+      expect(await backing.listApplyingOperations({ limit: 10 })).toEqual([]);
+      expect(backing.readSegmentedStockHead()).toEqual(before);
+      expect(backing.readSegmentedCountState({ countId: "identity-count" })).toEqual({});
+      expect(backing.readSegmentedReservationState({ reservationId: "identity-claim" })).toEqual({});
+      expect(await backing.readWorld()).toEqual(initialWorld);
+      world.mockClear();
+
+      /** A fresh identity publishes its own eventless receipt and replays before mutable lifecycle checks. */
+      const fresh = await publish("fresh-lifecycle");
+      expect(fresh.replayed).toBe(false);
+      expect(fresh.event).toBeUndefined();
+      expect(fresh.receipt.eventId).toBeUndefined();
+      expect(fresh.receipt.worldRevision).toBe(2);
+      expect((await backing.readOperation("fresh-lifecycle"))?.state).toBe(InventoryDurableOperationState.Completed);
+      if (kind === "count") {
+        /** Inspect the fresh public count before replay could conceal an incorrect snapshot cut. */
+        const count = await inventory.read.count("identity-count");
+        expect(count?.snapshotRecordSequence).toBe(before.recordSequence);
+      } else {
+        /** Inspect the fresh public claim before comparing it with its own replay result. */
+        const reservation = await inventory.read.reservation("identity-claim");
+        expect(reservation?.requested).toEqual(parseQuantity("1", "piece"));
+        expect(reservation?.selector).toEqual({
+          /** The one-piece claim belongs only to the received item. */
+          itemId: "item-a",
+          /** Freeze eligibility to the exact scalar revision requested by this reservation. */
+          itemRevisionIds: ["item-a-v2"],
+          /** The canonical selector must retain only the requested direct placement. */
+          placement: {
+            /** Permit the explicit direct node rather than all placed stock. */
+            kind: InventoryOptionalIdentityConstraintKind.Allowed,
+            /** Store is the sole direct placement admitted by the public declaration. */
+            valueIds: ["store"],
+          },
+          /** Preserve the canonical allowed-placement shorthand for the same exact scope. */
+          placementNodeIds: ["store"],
+        });
+      }
+      const accepted = backing.readSegmentedStockHead();
+      expect(await publish("fresh-lifecycle")).toEqual({ ...fresh, replayed: true });
+      await expect(publish("fresh-lifecycle", true)).rejects.toThrow("changed intent");
+      expect(backing.readSegmentedStockHead()).toEqual(accepted);
+      expect(backing.readSegmentedEvent(retained.eventId)).toEqual(retained);
+      if (!canonical) expect(world).not.toHaveBeenCalled();
+      world.mockRestore();
+      expect((await backing.readWorld()).projection).toEqual(initialWorld.projection);
+    });
+  }
+
+  it("captures historical deficit revisions for an omission with no current stock delta", /** Preserve the exact historical shortage interval and its independently known one-piece peak. */ async () => {
+    const catalog = createTabletCatalog();
+    const canonicalStorage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(canonicalForwardingStorage(canonicalStorage), catalog, undefined, InventoryDeficitPolicy.Record);
+    const position = loosePosition("historical-interval");
+    const amount = stockAmount("1", "piece");
+    await inventory.stock.recordHistorical({
+      operationId: "retained-pair", occurredAtEpochMs: time2,
+      reason: "Record the earlier opening and closing movements.",
+      assertions: [
+        { assertionId: "retained-open", assert: (plans) => plans.receive({ occurredAtEpochMs: time0, to: position, amount }) },
+        { assertionId: "retained-close", assert: (plans) => plans.issue({ occurredAtEpochMs: time0 + 40, from: position, amount }) },
+      ],
+    });
+    const issue = await inventory.stock.issue({ operationId: "interval-issue", occurredAtEpochMs: time0 + 10, from: position, amount });
+    const receipt = await inventory.stock.receive({ operationId: "interval-receipt", occurredAtEpochMs: time0 + 30, to: position, amount });
+    const before = await canonicalStorage.readWorld();
+    const omitted = await inventory.stock.recordHistorical({
+      operationId: "omit-retained-pair", occurredAtEpochMs: time3,
+      reason: "Both retained assertions duplicate external records.",
+      assertions: [], omittedAssertionIds: ["retained-open", "retained-close"],
+    });
+    expect(omitted.event.stockEffects).toEqual([]);
+    expect(omitted.event.positiveLayerProvenanceOverrides).toEqual([]);
+    expect(omitted.event.historicalRepair?.assertions).toEqual([]);
+    expect(omitted.event.historicalImpact?.deficits).toMatchObject([{
+      itemRevisionId: "item-a-v2", position: { ...position, itemRevisionId: "item-a-v2" },
+      startedByEventId: issue.event.eventId, startedAtEpochMs: time0 + 10,
+      endedByEventId: receipt.event.eventId, endedAtEpochMs: time0 + 30,
+      // Omitting the retained pair leaves exactly the intervening one-piece issue unbacked.
+      maximumDeficit: { primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") }, independent: [] },
+    }]);
+    const operation = await canonicalStorage.readOperation("omit-retained-pair");
+    if (operation === undefined) throw new Error("Missing the admitted historical operation.");
+    const native = createInMemoryInventoryDurableStorage({ initialWorld: before });
+    const head = native.readSegmentedStockHead();
+    /** Exercise the optional native publisher with the canonical builder's real event and intent. */
+    const input = {
+      catalogRoot: head.catalogRoot, operationId: operation.operationId,
+      intentFingerprint: operation.intentFingerprint, recordedAtEpochMs: operation.recordedAtEpochMs,
+      expectedWorldRevision: head.worldRevision, expectedRecordSequence: head.recordSequence,
+      deficitPolicy: InventoryDeficitPolicy.Record, event: omitted.event,
+    };
+    const world = vi.spyOn(native, "readWorld");
+    const published = await native.commitSegmentedStockEvent(input);
+    expect(published).toMatchObject({ worldRevision: before.revision + 1, replayed: false, event: omitted.event });
+    expect(world).not.toHaveBeenCalled();
+    world.mockRestore();
+    expect(await native.readWorld()).toEqual(await canonicalStorage.readWorld());
+    const accepted = native.readSegmentedStockHead();
+    expect(await native.commitSegmentedStockEvent(input)).toEqual({ ...published, replayed: true });
+    expect(native.readSegmentedStockHead()).toEqual(accepted);
+  });
+
+  it.each(["correction", "historical repair"])("resumes an unrelated Applying receipt before replanning %s", async (kind) => {
+    let interrupted = false;
+    const storage = createInMemoryInventoryDurableStorage({
+      /** Keep one valid unrelated receipt frozen but unpublished at the shared head. */
+      failpoint: (point) => {
+        if (!interrupted && point.operationId === "history-peer" && point.stage === InventoryStorageWriteStage.Begin && point.timing === "after") {
+          interrupted = true;
+          throw new Error("Interrupted unrelated receipt.");
+        }
+      },
+    });
+    const inventory = createTestInventory(storage);
+    const original = await inventory.stock.receive({ operationId: "history-original", occurredAtEpochMs: time0,
+      to: loosePosition("selected"), amount: stockAmount("2", "piece") });
+    const before = storage.readSegmentedStockHead();
+    await expect(inventory.stock.receive({ operationId: "history-peer", occurredAtEpochMs: time1,
+      to: loosePosition("unrelated"), amount: stockAmount("1", "piece") })).rejects.toThrow("Interrupted unrelated receipt.");
+    expect((await storage.readOperation("history-peer"))?.state).toBe(InventoryDurableOperationState.Applying);
+    expect(storage.readSegmentedStockHead()).toEqual(before);
+    /** Both historical envelopes must rebuild after recovery advances the accepted head. */
+    const record = () => kind === "correction"
+      ? inventory.stock.correct({ operationId: "history-change", occurredAtEpochMs: time2,
+        correctsEventId: original.event.eventId, reason: "The selected receipt contained one piece.",
+        replaceWith: (plans) => plans.receive({ occurredAtEpochMs: time0, to: loosePosition("selected"), amount: stockAmount("1", "piece") }) })
+      : inventory.stock.recordHistorical({ operationId: "history-change", occurredAtEpochMs: time2,
+        reason: "One earlier selected receipt was omitted.",
+        assertions: [{ assertionId: "history-omitted-receipt", assert: (plans) => plans.receive({
+          occurredAtEpochMs: time0 + 1, to: loosePosition("selected"), amount: stockAmount("1", "piece") }) }] });
+    const result = await record();
+    expect(result.receipt.worldRevision).toBe(before.worldRevision + 2);
+    expect((await storage.readOperation("history-peer"))?.state).toBe(InventoryDurableOperationState.Completed);
+    expect((await storage.readOperation("history-change"))?.baseRevision).toBe(before.worldRevision + 1);
+    expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["unrelated"] }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("1", "piece"));
+    expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["selected"] }))[0]?.measurements.primary.quantity).toEqual(parseQuantity(kind === "correction" ? "1" : "3", "piece"));
+    const published = storage.readSegmentedStockHead();
+    expect(await record()).toEqual({ ...result, replayed: true });
+    expect(storage.readSegmentedStockHead()).toEqual(published);
+    await expectSegmentMatchesPublishedWorld(storage);
+  });
+
+
   it.each(["completed-changed", "completed-exact", "applying-exact"])(
-    "reads retained event payloads only for completed exact retries (%s)",
+    "reads one exact retained operation before comparing original retry intent (%s)",
     async (retry) => {
       /** A real interrupted facade command supplies the Applying record without hand-built storage state. */
       let interrupt = retry === "applying-exact";
@@ -193,7 +462,7 @@ describe("segmented inventory position store", () => {
         } else {
           // Exercise the native decline with the facade's own admitted event and frozen intent.
           expect(await storage.commitSegmentedStockEvent({
-            catalog: inventoryCatalogSnapshot(catalog), operationId: operation.operationId,
+            catalogRoot: storage.readSegmentedStockHead().catalogRoot, operationId: operation.operationId,
             intentFingerprint: operation.intentFingerprint, recordedAtEpochMs: operation.recordedAtEpochMs,
             deficitPolicy: InventoryDeficitPolicy.Reject, event: operation.event,
           })).toBeUndefined();
@@ -208,8 +477,8 @@ describe("segmented inventory position store", () => {
       }
       expect(await storage.readWorld()).toEqual(before);
       console.log(JSON.stringify({ retry, retainedEventCopies, retainedEffects: operation.event.stockEffects.length }));
-      if (retry === "completed-exact") expect(retainedEventCopies).toBeGreaterThan(0);
-      else expect(retainedEventCopies).toBe(0);
+      if (retry === "applying-exact") expect(retainedEventCopies).toBe(0);
+      else expect(retainedEventCopies).toBe(1);
       if (retry === "applying-exact") {
         expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Applying);
         await inventory.stock.receiveMany(command);
@@ -569,7 +838,7 @@ describe("segmented inventory position store", () => {
             }),
           ].map((event, index) => commitInventoryEvent(event, time3, index + 1));
           const initialWorld = {
-            ...emptyInventoryWorldState(), revision: 3, catalog: inventoryCatalogSnapshot(catalog),
+            ...emptyInventoryWorldState(), revision: 3, catalog: inventoryCatalogSnapshot(catalog), catalogCommitment: inventoryCatalogRootFromSnapshot(inventoryCatalogSnapshot(catalog)),
             projection: projectInventoryEvents({ catalog, events, deficitPolicy: policy }),
           };
           const backing = createInMemoryInventoryDurableStorage({ initialWorld });

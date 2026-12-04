@@ -1,4 +1,6 @@
-import { assertInventoryAmountKind } from "./stock-amount-rules.js";
+import { parseQuantity, quantityToDecimalString } from "./quantity.js";
+import type { InventoryCatalogLookup } from "./catalog-lookup.js";
+import { assertInventoryAmountKind, inventoryPositionWithAmountPackaging } from "./stock-amount-rules.js";
 import {
   InventoryEventKind,
   InventoryTransferLifecycleAction,
@@ -17,7 +19,6 @@ import {
   type ResolvedInventoryAmount,
 } from "./amounts.js";
 import type {
-  InventoryCatalog,
   InventoryItemDefinitionRevision,
 } from "./catalog.js";
 import {
@@ -504,13 +505,17 @@ export interface InventoryTransferPrepareLineInput {
   /** Transfer-lifecycle lineId value retained or supplied by this record. */ readonly lineId: string;
   /** Transfer-lifecycle from value retained or supplied by this record. */ readonly from: InventoryStockPositionInput;
   /** Transfer-lifecycle amount value retained or supplied by this record. */ readonly amount: InventoryAmount;
-  /** Transfer-lifecycle itemRevisionId value retained or supplied by this record. */ readonly itemRevisionId?: string;
+  /** Optional exact source revision; for package amounts, its matching immutable owner is equivalent to omission. */ readonly itemRevisionId?: string;
 }
 
 /** First-class source commitment before any physical dispatch. */
 export interface CreateInventoryTransferPrepareEventInput
   extends InventoryCommandHeader {
-  /** Transfer-lifecycle catalog value retained or supplied by this record. */ readonly catalog: InventoryCatalog;
+  /**
+   * Definitions for each line's selected item revision and source/amount packaging.
+   * Include the active-item lookup only when no exact revision or package owner selects it.
+   */
+  readonly catalog: InventoryCatalogLookup;
   /** Transfer-lifecycle transferId value retained or supplied by this record. */ readonly transferId: string;
   /** Transfer-lifecycle transitPlacementNodeId value retained or supplied by this record. */ readonly transitPlacementNodeId: string;
   /** Transfer-lifecycle destinationPlacementNodeId value retained or supplied by this record. */ readonly destinationPlacementNodeId: string;
@@ -521,7 +526,8 @@ export interface CreateInventoryTransferPrepareEventInput
 /** Dispatch one whole prepared transfer into its dedicated transit partition. */
 export interface CreateInventoryTransferDispatchEventInput
   extends InventoryCommandHeader {
-  /** Transfer-lifecycle catalog value retained or supplied by this record. */ readonly catalog: InventoryCatalog;
+  /** Exact item and packaging definitions retained by the prepared source lines. */
+  readonly catalog: InventoryCatalogLookup;
   /** Transfer-lifecycle transfer value retained or supplied by this record. */ readonly transfer: InventoryTransfer;
   /** Transfer-lifecycle carrierCustodianId value retained or supplied by this record. */ readonly carrierCustodianId?: PartyId;
 }
@@ -535,7 +541,8 @@ export interface InventoryTransferReceiveLineInput {
 /** Receive named quantities, or all remaining quantities when lines are omitted. */
 export interface CreateInventoryTransferReceiveEventInput
   extends InventoryCommandHeader {
-  /** Transfer-lifecycle catalog value retained or supplied by this record. */ readonly catalog: InventoryCatalog;
+  /** Retained source item/package definitions, plus packages explicitly named by receipt amounts. */
+  readonly catalog: InventoryCatalogLookup;
   /** Transfer-lifecycle transfer value retained or supplied by this record. */ readonly transfer: InventoryTransfer;
   /** Transfer-lifecycle lines value retained or supplied by this record. */ readonly lines?: readonly InventoryTransferReceiveLineInput[];
 }
@@ -543,7 +550,8 @@ export interface CreateInventoryTransferReceiveEventInput
 /** Release one prepared transfer before dispatch. */
 export interface CreateInventoryTransferReleaseEventInput
   extends InventoryCommandHeader {
-  /** Transfer-lifecycle catalog value retained or supplied by this record. */ readonly catalog: InventoryCatalog;
+  /** Exact item and packaging definitions retained by the prepared source lines. */
+  readonly catalog: InventoryCatalogLookup;
   /** Transfer-lifecycle transfer value retained or supplied by this record. */ readonly transfer: InventoryTransfer;
 }
 
@@ -814,7 +822,7 @@ interface ResolvedTransferReceiveLine {
 
 /** Resolve one prepare request to its exact item revision, package identity, and measurements. */
 function resolveTransferPrepareLine(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   line: InventoryTransferPrepareLineInput
 ): ResolvedTransferPrepareLine {
   const item = transferCommandItem(
@@ -845,7 +853,7 @@ function fullRemainingReceiptLines(
 
 /** Resolve caller-named receive lines and reject duplicates or amounts above the remaining quantity. */
 function resolveRequestedReceiptLines(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   transfer: InventoryTransfer,
   requested: readonly InventoryTransferReceiveLineInput[]
 ): readonly ResolvedTransferReceiveLine[] {
@@ -883,7 +891,7 @@ function resolveRequestedReceiptLines(
 
 /** Resolve the item revision selected by a transfer amount and optional explicit revision. */
 function transferCommandItem(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   position: InventoryStockPositionInput,
   amount: InventoryAmount,
   explicitRevisionId: string | undefined
@@ -1009,7 +1017,7 @@ function transferAmountEvidence(
 
 /** Build and kernel-validate the event draft for one transfer lifecycle transition. */
 function transferLifecycleEvent(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   kind: InventoryEventKind,
   header: InventoryCommandHeader,
   stockEffects: readonly InventoryStockEffect[],
@@ -1041,6 +1049,64 @@ function transferLifecycleEvent(
       ...(header.metadata === undefined ? {} : { metadata: header.metadata }),
     },
   });
+}
+
+/** Freeze authored Prepare identity without catalogue reads; package-owner assertions are checked against planned or retained event evidence. */
+export function inventoryTransferPrepareIntentFingerprint(
+  input: Omit<CreateInventoryTransferPrepareEventInput, "catalog">,
+  sourcePositionFingerprint: (position: InventoryStockPositionInput) => InventoryIntentFingerprintValue
+): string {
+  /** Prepare lifecycle lines are normalized by stable line identity, independent of caller array order. */
+  const orderedLines = [...input.lines];
+  orderedLines.sort(
+    /** Match the existing prepare-event line normalization. */
+    (left, right) => compareInventoryIdentityText(left.lineId, right.lineId)
+  );
+  /** Package amounts already fix their immutable item owner; non-package explicit revision choices remain distinct. */
+  const encodedLines = orderedLines.map(
+    /** Freeze one authored line without resolving an active item or package definition. */
+    (line): InventoryIntentFingerprintValue => [
+      line.lineId,
+      sourcePositionFingerprint(inventoryPositionWithAmountPackaging(
+        line.from, line.amount.kind === InventoryAmountKind.Package ? line.amount.packagingRevisionId : undefined)),
+      line.amount.kind === InventoryAmountKind.Package ? null : line.itemRevisionId ?? null,
+      inventoryTransferAmountIntentValue(line.amount),
+    ]
+  );
+  return inventoryTransferActionIntentFingerprint(
+    input,
+    InventoryTransferLifecycleAction.Prepare,
+    input.transferId,
+    [
+      input.transitPlacementNodeId,
+      input.destinationPlacementNodeId,
+      input.destinationCustodianId ?? null,
+      encodedLines,
+    ]
+  );
+}
+
+/** Reject conflicting package-owner assertions using the original Prepare event before retained publication or repair resumes. */
+export function assertInventoryTransferPrepareRetainedIntent(
+  input: Omit<CreateInventoryTransferPrepareEventInput, "catalog">,
+  retainedEvent: InventoryEventDraft | undefined
+): void {
+  /** Resolve retained line identities once, and only when a package line repeats an explicit item revision. */
+  let retainedPositions: ReadonlyMap<string, InventoryStockPositionKey> | undefined;
+  for (const line of input.lines) {
+    if (line.amount.kind !== InventoryAmountKind.Package || line.itemRevisionId === undefined) continue;
+    const prepared = retainedEvent?.transferLifecycle;
+    if (prepared?.action !== InventoryTransferLifecycleAction.Prepare || prepared.transferId !== input.transferId) {
+      throw new Error("Inventory operationId was retried with changed intent.");
+    }
+    if (retainedPositions === undefined) retainedPositions = new Map(prepared.lines.map(
+      /** The immutable event supplies the original package owner independently of current catalogue state. */
+      (retained) => [retained.lineId, retained.sourcePosition]));
+    const position = retainedPositions.get(line.lineId);
+    if (position === undefined || position.packagingRevisionId !== line.amount.packagingRevisionId || position.itemRevisionId !== line.itemRevisionId) {
+      throw new Error("Inventory operationId was retried with changed intent.");
+    }
+  }
 }
 
 /** Stable caller-intent fingerprint for state-dependent dispatch planning. */
@@ -1130,10 +1196,15 @@ function inventoryTransferAmountIntentValue(
     (left, right) => compareInventoryIdentityText(left.axisId, right.axisId)
   );
   const independent = orderedIndependent.map(
-    /** Encode one independent measured axis into stable fingerprint parts. */
-    (axis) => [axis.axisId, axis.value, axis.unit] as const
+    /** Parse the authored decimal with the same exact quantity owner as physical event construction. */
+    (axis): InventoryIntentFingerprintValue => {
+      const parsed = parseQuantity(axis.value, axis.unit);
+      return [axis.axisId, quantityToDecimalString(parsed), parsed.unit];
+    }
   );
-  return amount.kind === InventoryAmountKind.Measured
-    ? [amount.kind, amount.primaryValue, amount.primaryUnit, independent]
-    : [amount.kind, amount.count, amount.packagingRevisionId, independent];
+  if (amount.kind === InventoryAmountKind.Measured) {
+    const primary = parseQuantity(amount.primaryValue, amount.primaryUnit);
+    return [amount.kind, quantityToDecimalString(primary), primary.unit, independent];
+  }
+  return [amount.kind, amount.count, amount.packagingRevisionId, independent];
 }

@@ -1,12 +1,12 @@
 import { compareInventoryIdentityText } from "./ordering.js";
-import {
-  extendInventoryCatalog,
-  inventoryCatalogFromSnapshot,
-  type InventoryCatalog,
-  type InventoryItemDefinitionRevision,
-  type InventoryPackagingDefinitionRevision,
+import { defineInventoryItem, inventoryItemRevisionDigest, inventoryPackagingRevisionDigest } from "./catalog.js";
+import type {
+  InventoryItemDefinitionRevision,
+  InventoryPackagingDefinitionRevision,
 } from "./catalog.js";
-import { createInventoryOnce } from "./facade.js";
+import { prepareInventoryExtensibleCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
+import { InventoryCatalogQueryIndex, InventoryCatalogRecordKind } from "./keyed-catalog-contract.js";
+import { captureInventoryItemCatalog, type InventoryItemCatalogInspectionInput } from "./scoped-catalog-context.js";
 import type { ItemId } from "./model.js";
 import {
   parseQuantity,
@@ -15,8 +15,8 @@ import {
   unitCode,
 } from "./quantity.js";
 import type { InventoryDurableStorage } from "./storage.js";
-import type { InventoryWorldState } from "./world.js";
-import { inventorySparseRecordValue } from "./sparse-record.js";
+import { commitInventoryCatalogOperation } from "./scoped-catalog.js";
+import { inventoryIntentFingerprint } from "./canonical.js";
 
 /** One exact package unit expressed as a quantity of the scalar item's primary unit. */
 export interface InventoryScalarPackageLevel {
@@ -66,7 +66,7 @@ export enum InventoryScalarCatalogPublicationKind {
 
 /** Inputs for selecting, appending, or activating one scalar unit/package revision. */
 export interface EnsureInventoryScalarCatalogRevisionInput {
-  /** Durable published inventory world. */
+  /** Durable published inventory authority. */
   readonly storage: InventoryDurableStorage;
   /** Stable item identity. */
   readonly itemId: ItemId;
@@ -78,7 +78,7 @@ export interface EnsureInventoryScalarCatalogRevisionInput {
   readonly allowCreate: boolean;
   /** Whether this command may move the active revision pointer. */
   readonly activateRevision?: boolean;
-  /** Stable retry identity for any catalogue publication. */
+  /** Identity for a required publication; unchanged selections neither create nor replay an operation. */
   readonly operationId: string;
   /** Canonical physical/publication occurrence time. */
   readonly occurredAtEpochMs: number;
@@ -86,27 +86,32 @@ export interface EnsureInventoryScalarCatalogRevisionInput {
   readonly defineRevision?: (
     declaration: InventoryScalarCatalogDeclaration
   ) => InventoryScalarCatalogDefinitions;
-  /** Optional application audit reason selected after the native transition kind is known. */
+  /**
+   * Optional audit text selected after the publication kind is known.
+   * Constant text belongs to retained intent. A kind callback runs for the selected publication path,
+   * including replay, and again only if a rebase changes that kind. Retained events keep their original text.
+   */
   readonly reason?:
     | string
     | ((kind: InventoryScalarCatalogPublicationKind) => string);
 }
 
-/** Published world plus the exact immutable revision interpreting one scalar command. */
+/** Current retained item selection after an optional durable catalogue publication. */
 export interface EnsureInventoryScalarCatalogRevisionResult {
-  /** Latest published world after an optional catalogue event. */
-  readonly world: InventoryWorldState;
-  /** Exact retained catalogue from that world. */
-  readonly catalog: InventoryCatalog;
-  /** Exact item revision selected for the caller. */
+  /** Selected lookup for this item, its retained revisions and their exact packages. */
+  readonly catalog: InventoryCatalogLookup;
+  /** Exact item revision selected from current retained meaning for this call. */
   readonly itemRevisionId: string;
-  /** True when this call advanced catalogue truth. */
+  /** True when this call advanced catalogue truth rather than replaying a publication. */
   readonly published: boolean;
-  /** True when the durable catalogue publication replayed. */
+  /** True only when a required publication replayed; an unchanged selection is a read and returns false. */
   readonly replayed: boolean;
 }
 
-/** Resolve one scalar unit/package declaration through native retained catalogue truth. */
+/** Ensure one scalar declaration against current retained meaning on every call.
+ * An unchanged selection is a read. Required publication delegates exact intent and replay
+ * checks to the shared catalogue owner; this helper does not freeze selection across calls.
+ */
 export async function ensureInventoryScalarCatalogRevision({
   storage,
   itemId,
@@ -119,18 +124,13 @@ export async function ensureInventoryScalarCatalogRevision({
   defineRevision,
   reason,
 }: EnsureInventoryScalarCatalogRevisionInput): Promise<EnsureInventoryScalarCatalogRevisionResult> {
-  const world = await storage.readWorld();
-  const catalog = inventoryCatalogFromSnapshot(world.catalog);
   const normalizedItemId = requireCatalogIdentity(itemId, "itemId");
   const normalizedRequestedUnit = normalizeCatalogUnit(requestedUnit);
-  const activeRevisionId = inventorySparseRecordValue(
-    catalog.activeItemRevisionIds,
-    normalizedItemId
-  );
-  const activeItem =
-    activeRevisionId === undefined
-      ? undefined
-      : catalog.itemRevision(activeRevisionId);
+  const capturedCatalog = await captureInventoryItemCatalog({ storage }, { itemId: normalizedItemId }, false);
+  const { catalog } = capturedCatalog;
+  const activeItem = catalog.itemRevisionsForItem(normalizedItemId).length === 0
+    ? undefined : catalog.activeItem(normalizedItemId);
+  const activeRevisionId = activeItem?.revisionId;
   const hasSeed =
     seed?.primaryUnit !== undefined || seed?.packageLevels !== undefined;
 
@@ -141,7 +141,7 @@ export async function ensureInventoryScalarCatalogRevision({
       activeItem.revisionId,
       normalizedRequestedUnit
     );
-    return unchangedScalarCatalog(world, catalog, activeItem.revisionId);
+    return unchangedScalarCatalog(catalog, activeItem.revisionId);
   }
   if (
     !hasSeed &&
@@ -184,6 +184,10 @@ export async function ensureInventoryScalarCatalogRevision({
     primaryUnit,
     packageLevels
   );
+  /** An omitted physical field is derived from this active revision, rather than independently asserted. */
+  const inheritedActiveRevisionId = activeItem !== undefined &&
+    (seed?.primaryUnit === undefined || seed?.packageLevels === undefined)
+    ? activeItem.revisionId : undefined;
   const declaration: InventoryScalarCatalogDeclaration = {
     itemId: normalizedItemId,
     primaryUnit,
@@ -204,21 +208,27 @@ export async function ensureInventoryScalarCatalogRevision({
       normalizedRequestedUnit
     );
     if (!activateRevision || selected.revisionId === activeRevisionId) {
-      return unchangedScalarCatalog(world, catalog, selected.revisionId);
+      return unchangedScalarCatalog(catalog, selected.revisionId);
     }
     return publishScalarCatalog({
       storage,
-      catalog,
       itemId: normalizedItemId,
       requestedUnit: normalizedRequestedUnit,
-      selectedItemRevisionId: selected.revisionId,
+      retainedContext: capturedCatalog,
+      selectedDefinitions: {
+        /** Activation selects the retained item without invoking the application factory. */
+        item: selected,
+        /** The complete selected package bucket is already captured by item inspection. */
+        packaging: catalog.packagingRevisionsForItemRevision(selected.revisionId),
+      },
+      declaration, allowCreate, activateRevision,
+      ...(typeof reason === "string" ? { authoredReason: reason } : {}),
+      ...(inheritedActiveRevisionId === undefined ? {} : { expectedActiveItemRevisionId: inheritedActiveRevisionId }),
       operationId,
       occurredAtEpochMs,
       activeItemRevisionIds: { [normalizedItemId]: selected.revisionId },
-      reason: scalarCatalogPublicationReason(
-        reason,
-        InventoryScalarCatalogPublicationKind.ActivateExisting
-      ),
+      reason,
+      publicationKind: InventoryScalarCatalogPublicationKind.ActivateExisting,
     });
   }
 
@@ -236,26 +246,28 @@ export async function ensureInventoryScalarCatalogRevision({
   assertScalarDefinitionsMatchDeclaration(definitions, declaration);
   return publishScalarCatalog({
     storage,
-    catalog,
     itemId: normalizedItemId,
     requestedUnit: normalizedRequestedUnit,
-    selectedItemRevisionId: definitions.item.revisionId,
+    selectedDefinitions: definitions,
+    declaration, allowCreate, activateRevision,
+    ...(typeof reason === "string" ? { authoredReason: reason } : {}),
     operationId,
     occurredAtEpochMs,
+    requireAbsentActiveItem: activeItem === undefined &&
+      (!activateRevision || seed?.primaryUnit === undefined || seed?.packageLevels === undefined),
+    ...(inheritedActiveRevisionId === undefined ? {} : { expectedActiveItemRevisionId: inheritedActiveRevisionId }),
     itemRevisions: [definitions.item],
     packagingRevisions: definitions.packaging,
     activeItemRevisionIds:
       activeItem === undefined || activateRevision
         ? { [normalizedItemId]: definitions.item.revisionId }
         : {},
-    reason: scalarCatalogPublicationReason(
-      reason,
-      activeItem === undefined
-        ? InventoryScalarCatalogPublicationKind.FirstRevision
-        : activateRevision
-        ? InventoryScalarCatalogPublicationKind.AppendAndActivate
-        : InventoryScalarCatalogPublicationKind.AppendOnly
-    ),
+    reason,
+    publicationKind: activeItem === undefined
+      ? InventoryScalarCatalogPublicationKind.FirstRevision
+      : activateRevision
+      ? InventoryScalarCatalogPublicationKind.AppendAndActivate
+      : InventoryScalarCatalogPublicationKind.AppendOnly,
   });
 }
 
@@ -285,14 +297,22 @@ function scalarCatalogPublicationReason(
 interface PublishScalarCatalogInput {
   /** Durable inventory authority storage. */
   readonly storage: InventoryDurableStorage;
-  /** Current exact retained catalogue. */
-  readonly catalog: InventoryCatalog;
   /** Stable item being selected. */
   readonly itemId: ItemId;
   /** Exact command unit that must resolve inside the selected retained revision. */
   readonly requestedUnit: string;
-  /** Exact revision selected after publication. */
-  readonly selectedItemRevisionId: string;
+  /** Coherent lookup and publication fence for an already retained item and complete package family. */
+  readonly retainedContext?: InventoryItemCatalogInspectionInput;
+  /** Complete candidate or retained item/package meaning selected by this publication. */
+  readonly selectedDefinitions: InventoryScalarCatalogDefinitions;
+  /** Complete normalized physical meaning selected by this scalar command. */
+  readonly declaration: InventoryScalarCatalogDeclaration;
+  /** Whether the caller permits appending an unretained physical meaning. */
+  readonly allowCreate: boolean;
+  /** Whether the caller permits changing the active revision. */
+  readonly activateRevision: boolean;
+  /** Caller-authored constant audit text, independent of a selected kind's callback/default text. */
+  readonly authoredReason?: string;
   /** Stable publication retry identity. */
   readonly operationId: string;
   /** Canonical publication occurrence time. */
@@ -303,66 +323,165 @@ interface PublishScalarCatalogInput {
   readonly packagingRevisions?: readonly InventoryPackagingDefinitionRevision[];
   /** Active item pointers changed by this publication. */
   readonly activeItemRevisionIds?: Readonly<Record<string, string>>;
-  /** Human/operator reason retained on the catalogue event. */
-  readonly reason: string;
+  /** Recheck missing active state when the first activation intent or a physical declaration field depended on its absence. */
+  readonly requireAbsentActiveItem?: boolean;
+  /** Active revision used to derive any omitted physical declaration fields. */
+  readonly expectedActiveItemRevisionId?: string;
+  /** Authored constant or generated kind-dependent text for the accepted catalogue event. */
+  readonly reason: EnsureInventoryScalarCatalogRevisionInput["reason"];
+  /** Initial selected path, also observed by the audit callback before retained replay. */
+  readonly publicationKind: InventoryScalarCatalogPublicationKind;
 }
 
-/** Publish one exact retained catalogue and return its selected scalar revision. */
+/** Publish one exact extension with its selected result prepared before each fresh commit. */
 async function publishScalarCatalog({
   storage,
-  catalog,
   itemId,
   requestedUnit,
-  selectedItemRevisionId,
+  retainedContext,
+  selectedDefinitions,
+  declaration,
+  allowCreate,
+  activateRevision,
+  authoredReason,
   operationId,
   occurredAtEpochMs,
   itemRevisions = [],
   packagingRevisions = [],
   activeItemRevisionIds = {},
+  requireAbsentActiveItem = false,
+  expectedActiveItemRevisionId,
   reason,
+  publicationKind,
 }: PublishScalarCatalogInput): Promise<EnsureInventoryScalarCatalogRevisionResult> {
-  const extended = extendInventoryCatalog({
-    catalog,
-    itemRevisions,
-    packagingRevisions,
-    activeItemRevisionIds,
+  /** Candidate and retained activation paths select the same exact immutable revision identity. */
+  const selectedItemRevisionId = selectedDefinitions.item.revisionId;
+  /** Validate both fresh prepared results and a replay's current selection through the same scalar rules. */
+  const selectedCatalog = (catalog: InventoryCatalogLookup): InventoryCatalogLookup => {
+    assertScalarRevisionBelongsToItem(catalog, itemId, selectedItemRevisionId);
+    assertScalarUnitResolves(catalog, itemId, selectedItemRevisionId, requestedUnit);
+    return catalog;
+  };
+  /** Reuse generated audit text across attempts whose selected publication kind stays the same. */
+  let selectedPublicationKind = publicationKind;
+  /** Retained replay observes the initial selection but keeps the original event's emitted text. */
+  let publicationReason = scalarCatalogPublicationReason(reason, selectedPublicationKind);
+  /** Stable authored metadata stays independent of an attempt's prepared audit text. */
+  const header = { operationId: requireCatalogIdentity(operationId, "operationId"), occurredAtEpochMs, reason: publicationReason };
+  /** A retry may need fewer writes while retaining the same complete selected family. */
+  const extension = { itemRevisions, packagingRevisions, activeItemRevisionIds };
+  /** Use admission normalization so raw factory dimension order cannot change retained item meaning. */
+  const selectedItemMeaning = inventoryItemRevisionDigest(defineInventoryItem(selectedDefinitions.item));
+  /** Exact non-primary packages define scalar intent; valid primary aliases add no physical meaning. */
+  const selectedPackageMeanings: string[] = [];
+  /** Immutable package identities prove family equality without rehashing every definition on each attempt. */
+  const selectedPackageIds = new Set<string>();
+  for (const packaging of selectedDefinitions.packaging) {
+    if (packaging.packageUnit !== declaration.primaryUnit) {
+      selectedPackageMeanings.push(inventoryPackagingRevisionDigest(packaging));
+    }
+    selectedPackageIds.add(packaging.revisionId);
+  }
+  // Factory order may differ from the retained bucket while selecting the same exact package revisions.
+  selectedPackageMeanings.sort(compareInventoryIdentityText);
+  /** Selection may turn an append into activation; the scalar meaning and selected identities stay the same. */
+  const intentFingerprint = inventoryIntentFingerprint([
+    "scalar-catalog", header.operationId, occurredAtEpochMs, itemId, requestedUnit, selectedItemRevisionId,
+    selectedItemMeaning, selectedPackageMeanings, declaration.primaryUnit,
+    declaration.packageLevels.map(
+      /** Retain exact canonical package meaning independently of which rows still need publication. */
+      (level) => [level.unit, level.primaryQuantity],
+    ),
+    allowCreate, activateRevision, authoredReason ?? null,
+  ]);
+  const publication = await commitInventoryCatalogOperation({
+    storage, header, allowUnchanged: true, unchangedIsRead: true, intentFingerprint,
+    declaration: { kind: "extension", extension },
+    /** Keep this attempt's complete selected family and exact packages without acquiring the published world. */
+    prepareCatalog: async ({ reader, catalogDelta }) => {
+      /** Only a published active pointer may resolve a physical tie; the proposed activation is not authority. */
+      const [baseActiveItem] = await reader.readInventoryCatalogRecords({
+        catalogRoot: catalogDelta.baseCatalogRoot,
+        keys: [{ kind: InventoryCatalogRecordKind.ActiveItem, id: itemId }],
+      });
+      const prepared = await prepareInventoryExtensibleCatalogLookup({
+        reader, catalogRoot: catalogDelta.baseCatalogRoot, admittedRecords: catalogDelta.records,
+        keys: [{ kind: InventoryCatalogRecordKind.ActiveItem, id: itemId }],
+        indexes: [{ index: InventoryCatalogQueryIndex.ItemRevisionsByItem, id: itemId }],
+      });
+      const catalog = await prepared.catalogForIndexes(prepared.catalog.itemRevisionsForItem(itemId).map(
+        /** Include retained historical and newly admitted packages for every revision in the selected family. */
+        (item) => ({ index: InventoryCatalogQueryIndex.PackagingByItemRevision, id: item.revisionId }),
+      ));
+      /** Recheck complete packages and exact-match ambiguity against this attempt's admitted family. */
+      const selected = selectScalarPhysicalRevision(
+        matchingScalarPhysicalRevisions(catalog, declaration),
+        baseActiveItem?.kind === InventoryCatalogRecordKind.ActiveItem ? baseActiveItem.revisionId : undefined,
+        itemId,
+      );
+      if (selected?.revisionId !== selectedItemRevisionId) {
+        throw new Error(
+          "Inventory revision '" + selectedItemRevisionId + "' no longer matches the complete scalar declaration for '" + itemId + "'; select the scalar declaration again.",
+        );
+      }
+      /** Fresh publication still fences the complete captured family, including physically equivalent primary aliases. */
+      const preparedPackages = catalog.packagingRevisionsForItemRevision(selectedItemRevisionId);
+      if (preparedPackages.length !== selectedPackageIds.size || preparedPackages.some(
+        /** Admission already enforces immutable meaning for each retained package identity. */
+        (packaging) => !selectedPackageIds.has(packaging.revisionId),
+      )) {
+        throw new Error("Inventory selected package family changed; select the scalar declaration again.");
+      }
+      if (catalogDelta.records.length > 0) {
+        /** Newly admitted item or package definitions make this an append even if a peer retained the item first. */
+        const appendsSelectedDefinitions = catalogDelta.records.some(
+          /** Item and package rows jointly define the selected physical family. */
+          (record) => (record.kind === InventoryCatalogRecordKind.ItemRevision && record.id === selectedItemRevisionId) ||
+            (record.kind === InventoryCatalogRecordKind.PackagingRevision && record.definition.itemRevisionId === selectedItemRevisionId),
+        );
+        /** Describe the writes admitted against this predecessor, rather than the losing initial selection. */
+        const acceptedKind = !appendsSelectedDefinitions
+          ? InventoryScalarCatalogPublicationKind.ActivateExisting
+          : baseActiveItem === undefined
+          ? InventoryScalarCatalogPublicationKind.FirstRevision
+          : activateRevision
+          ? InventoryScalarCatalogPublicationKind.AppendAndActivate
+          : InventoryScalarCatalogPublicationKind.AppendOnly;
+        if (acceptedKind !== selectedPublicationKind) {
+          selectedPublicationKind = acceptedKind;
+          publicationReason = scalarCatalogPublicationReason(reason, acceptedKind);
+        }
+      }
+      return { catalog: selectedCatalog(catalog), reason: publicationReason };
+    },
+    ...(requireAbsentActiveItem ? { requireAbsentActiveItemId: itemId } : {}),
+    ...(expectedActiveItemRevisionId === undefined ? {} : {
+      expectedActiveItem: { itemId, revisionId: expectedActiveItemRevisionId },
+    }),
   });
-  const inventory = createInventoryOnce({ catalog: extended, storage });
-  const publication = await inventory.catalog.publish({
-    operationId: requireCatalogIdentity(operationId, "operationId"),
-    occurredAtEpochMs,
-    reason,
-  });
-  const publishedWorld = await storage.readWorld();
-  const publishedCatalog = inventoryCatalogFromSnapshot(publishedWorld.catalog);
-  assertScalarRevisionBelongsToItem(
-    publishedCatalog,
-    itemId,
-    selectedItemRevisionId
-  );
-  assertScalarUnitResolves(
-    publishedCatalog,
-    itemId,
-    selectedItemRevisionId,
-    requestedUnit
-  );
+  // A replay published after the initial capture can repair its active pointer or add a
+  // new family. Older completed receipts keep that coherent selection despite unrelated peers.
+  const publishedCatalog = publication.replayed
+    ? selectedCatalog(
+      retainedContext !== undefined && publication.receipt.worldRevision <= retainedContext.fence.worldRevision
+        ? retainedContext.catalog
+        : (await captureInventoryItemCatalog({ storage }, { itemId }, false)).catalog,
+    )
+    : publication.catalog;
   return {
-    world: publishedWorld,
     catalog: publishedCatalog,
     itemRevisionId: selectedItemRevisionId,
-    published: !publication.replayed,
+    published: publication.published && !publication.replayed,
     replayed: publication.replayed,
   };
 }
 
-/** Return one unchanged published catalogue selection. */
+/** Return a current unchanged selection without consulting or creating a durable operation. */
 function unchangedScalarCatalog(
-  world: InventoryWorldState,
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   itemRevisionId: string
 ): EnsureInventoryScalarCatalogRevisionResult {
   return {
-    world,
     catalog,
     itemRevisionId,
     published: false,
@@ -370,13 +489,13 @@ function unchangedScalarCatalog(
   };
 }
 
-/** Find retained scalar revisions with the same physical primary/package declaration. */
+/** Find physical matches using the complete item-family bucket and package buckets for its candidate revisions. */
 function matchingScalarPhysicalRevisions(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   declaration: InventoryScalarCatalogDeclaration
 ): readonly InventoryItemDefinitionRevision[] {
   const matching: InventoryItemDefinitionRevision[] = [];
-  for (const revision of catalog.itemRevisions) {
+  for (const revision of catalog.itemRevisionsForItem(declaration.itemId)) {
     if (
       revision.itemId !== declaration.itemId ||
       revision.primaryAxis.unit !== declaration.primaryUnit ||
@@ -458,9 +577,9 @@ function normalizeScalarPackageLevels(
   return normalized;
 }
 
-/** Read simple scalar package declarations belonging to one exact item revision. */
+/** Read scalar package declarations using the exact item key and its complete package bucket. */
 function scalarPackageLevelsForRevision(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   itemId: ItemId,
   itemRevisionId: string
 ): readonly InventoryScalarPackageLevel[] {
@@ -475,7 +594,7 @@ function scalarPackageLevelsForRevision(
     );
   }
   const levels: InventoryScalarPackageLevel[] = [];
-  for (const packaging of catalog.packagingRevisions) {
+  for (const packaging of catalog.packagingRevisionsForItemRevision(itemRevisionId)) {
     if (
       packaging.itemId !== itemId ||
       packaging.itemRevisionId !== itemRevisionId
@@ -540,9 +659,9 @@ function assertScalarRequestedUnitDeclared(
   }
 }
 
-/** Prove a command unit resolves inside one exact retained scalar revision. */
+/** Resolve a command unit using the exact item key; non-primary units also require its complete package bucket. */
 function assertScalarUnitResolves(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   itemId: ItemId,
   itemRevisionId: string,
   requestedUnit: string
@@ -554,7 +673,7 @@ function assertScalarUnitResolves(
   );
   if (item.primaryAxis.unit === requestedUnit) return;
   let matchingPackages = 0;
-  for (const packaging of catalog.packagingRevisions) {
+  for (const packaging of catalog.packagingRevisionsForItemRevision(itemRevisionId)) {
     if (
       packaging.itemId === itemId &&
       packaging.itemRevisionId === itemRevisionId &&
@@ -570,9 +689,9 @@ function assertScalarUnitResolves(
   }
 }
 
-/** Require a retained revision to belong to the requested stable item. */
+/** Require stable-item ownership using only the prepared exact item-revision key. */
 function assertScalarRevisionBelongsToItem(
-  catalog: InventoryCatalog,
+  catalog: InventoryCatalogLookup,
   itemId: ItemId,
   itemRevisionId: string
 ): InventoryItemDefinitionRevision {
