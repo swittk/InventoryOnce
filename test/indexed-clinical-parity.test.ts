@@ -672,6 +672,9 @@ describe("public retry and read capability parity", () => {
     expect(await inventory.catalog.extend(secondCommand)).toEqual({ ...second, replayed: true });
     expect(storage.readSegmentedStockHead()).toEqual(afterEmpty);
     expect((await inventory.catalog.activeItem("tea")).revisionId).toBe(tea.revisionId);
+    /** Observe each bootstrap producer independently while the canonical route remains a real control. */
+    const bootstrapWorld = vi.spyOn(route, "readWorld");
+    if (!canonical) bootstrapWorld.mockRejectedValue(new Error("Indexed bootstrap requested the whole world."));
     if (countFirst) {
       // Count start is another supported eventless producer and must also admit configured bootstrap.
       const started = await inventory.counts.start({
@@ -693,6 +696,9 @@ describe("public retry and read capability parity", () => {
       expect(started.event).toBeUndefined();
       expect((await storage.readOperation("bootstrap-count-start"))?.state).toBe(InventoryDurableOperationState.Completed);
       expect(storage.readSegmentedStockHead().recordSequence).toBe(initial.recordSequence);
+      if (canonical) expect(bootstrapWorld).toHaveBeenCalled();
+      else expect(bootstrapWorld).not.toHaveBeenCalled();
+      bootstrapWorld.mockClear();
     }
     /** Both receipts omit a revision so durable active selection remains observable. */
     const teaPosition = {
@@ -711,6 +717,9 @@ describe("public retry and read capability parity", () => {
       /** Primary unit is taken from tea-v1. */
       amount: stockAmount("1", "piece"),
     });
+    if (canonical) expect(bootstrapWorld).toHaveBeenCalled();
+    else expect(bootstrapWorld).not.toHaveBeenCalled();
+    bootstrapWorld.mockRestore();
     expect(received.event.stockEffects[0]?.position.itemRevisionId).toBe(tea.revisionId);
     const published = storage.readSegmentedStockHead();
     expect(published.catalogRoot).not.toBe(initial.catalogRoot);

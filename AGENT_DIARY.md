@@ -4080,3 +4080,10 @@ Integrated all finite Review27 source and test dispositions through `2bdd04a2f2d
 - M09: the completed-replay controls now publish exactly one real unrelated peer inside the retained-operation read and assert its full final head, retained operation equality, and zero subsequent selected-family acquisitions.
 - The unchanged production baseline passed strict test compilation and both real-peer controls while both native/canonical interrupted-activation regressions failed at the stale active pointer. A first implementation attempt used the wrong existing capture type and its actual strict/runtime failures remain preserved; the corrected implementation uses the existing item inspection fence without changing the capture API.
 - Both strict TypeScript configurations and all 140 tests in the complete catalogue lifecycle, catalogue publication, and documentation suites pass with unchanged input hashes during the run. Evidence is retained under restart-20261204/review28-root. Full successor qualification, package/app evidence, review closure, and merge remain coordinator-owned.
+
+
+## 2026-12-04 — Review28 bootstrap and stock-only read controls
+
+- M11: independently trap whole-world reads around the indexed eventless count start and first configured-definition receipt; the canonical cases each demonstrate actual world acquisition.
+- M17: retain the catalogue-plus-stock contention case and add a real stock-only publication under the unchanged catalogue root. Both cases require the accepted callback revision, current selected rows, and correct active definition.
+- These are finite test-oracle improvements with no production change. Strict test compilation and all 72 cases in the three complete indexed clinical parity, read-model, and documentation files pass with stable input hashes. Actual receipts remain in restart-20261204/review28-root/root-oracles.

@@ -416,7 +416,7 @@ async function nativeSummaryFixture() {
 }
 
 describe("native selected summary acquisition and read contention", () => {
-  it("passes the accepted world revision with the captured rows after real publication contention", async () => {
+  it.each([false, true])("passes the accepted world revision with the captured rows after real publication contention (catalogue peer=%s)", async (cataloguePeer) => {
     const { backing, writer, canonical } = await nativeSummaryFixture();
     const selector = inventoryStockSelector("native-member", { ...nativeSummaryScope, itemRevisionIds: ["native-member-v1"] });
     /** This active pointer's value changes, so returning the discarded lookup is observable. */
@@ -431,12 +431,13 @@ describe("native selected summary acquisition and read contention", () => {
       unit: "piece",
     });
     const beforeHead = await backing.readSegmentedStockHead();
-    expect((await writer.catalog.activeItem("native-member")).revisionId).toBe("native-member-v1");
+    const original = await writer.catalog.activeItem("native-member");
+    expect(original.revisionId).toBe("native-member-v1");
     let changed = false;
     let callbackCalls = 0;
     const world = vi.fn(async () => { throw new Error("Shared selected acquisition requested the whole world."); });
     const reader = new Proxy(backing, {
-      /** Publish catalogue and stock after the first captured rows, forcing one accepted later lookup and fence. */
+      /** Publish stock, with or without a catalogue change, after the first captured rows. */
       get(target, property, receiver) {
         if (property === "readWorld") return world;
         if (property === "readPositionSegment") return () => {
@@ -447,19 +448,21 @@ describe("native selected summary acquisition and read contention", () => {
               const rows = await segment.queryPositions(selected);
               if (!changed) {
                 changed = true;
-                await writer.catalog.extend({
-                  /** One real publication changes the prepared active pointer. */
-                  operationId: "native-callback-catalogue",
-                  /** Retain the fixture's ordinary publication time. */
-                  occurredAtEpochMs: time2,
-                  /** Keep historical v1 while selecting the newly published v2. */
-                  extension: {
-                    /** The new active pointer resolves this exact item definition. */
-                    itemRevisions: [replacement],
-                    /** Change the same stable item used by the callback. */
-                    activeItemRevisionIds: { "native-member": replacement.revisionId },
-                  },
-                });
+                if (cataloguePeer) {
+                  await writer.catalog.extend({
+                    /** One real publication changes the prepared active pointer. */
+                    operationId: "native-callback-catalogue",
+                    /** Retain the fixture's ordinary publication time. */
+                    occurredAtEpochMs: time2,
+                    /** Keep historical v1 while selecting the newly published v2. */
+                    extension: {
+                      /** The new active pointer resolves this exact item definition. */
+                      itemRevisions: [replacement],
+                      /** Change the same stable item used by the callback. */
+                      activeItemRevisionIds: { "native-member": replacement.revisionId },
+                    },
+                  });
+                }
                 await writer.stock.receive({
                   /** A distinct real receipt changes the selected historical rows too. */
                   operationId: "native-callback-revision",
@@ -503,9 +506,11 @@ describe("native selected summary acquisition and read contention", () => {
     expect(callbackCalls).toBe(1);
     expect(accepted?.worldRevision).toBe((await backing.readSegmentedStockHead()).worldRevision);
     expect(accepted?.worldRevision).toBeGreaterThan(beforeHead.worldRevision);
-    expect((await backing.readSegmentedStockHead()).catalogRoot).not.toBe(beforeHead.catalogRoot);
+    const afterHead = await backing.readSegmentedStockHead();
+    if (cataloguePeer) expect(afterHead.catalogRoot).not.toBe(beforeHead.catalogRoot);
+    else expect(afterHead.catalogRoot).toBe(beforeHead.catalogRoot);
     expect(accepted?.positions).toEqual(await canonical.read.positions(selector));
-    expect(accepted?.item).toEqual(replacement);
+    expect(accepted?.item).toEqual(cataloguePeer ? replacement : original);
     expect(world).not.toHaveBeenCalled();
   });
 
