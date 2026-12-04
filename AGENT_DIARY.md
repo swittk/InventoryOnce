@@ -4150,3 +4150,12 @@ The reservation capability type now reflects its actual readers and publisher. R
 Revision and fungibility previews, reservation mutation and reads, transfer planning, and count planning now retain their original failure when the subsequent publication-head probe also fails. Typed retry signals still retry directly, and a successful probe can still establish contention. Counts use canonical acquisition for a stable unsupported scope only after a successful head read.
 
 Seven supported dependency-failure cases reproduced the lost error before the change. Both strict TypeScript checks and all 193 tests in the five affected files passed with the correction, including publication and replay controls. The existing solver budgets and indexed retry exhaustion policies are unchanged.
+
+
+## 2026-12-04 — Reuse accepted collection validation during admission
+
+Keyed catalogue admission reuses immutable retained collection definitions while validating every newly declared member, cycle and scalar roll-up. A new parent still resolves its complete retained membership when its own roll-up needs it. Canonical catalogue construction keeps its precomputed membership arrays.
+
+Explicit collection activation reads the accepted target without reopening its nested tree. A real collection dependency promotes the same target to recursive preparation, including when activation and a new parent occur together. Ordinary prepared lookups retain recursive membership behavior.
+
+Focused regression cases count retained collection lookups, compare exact activation reads, and preserve canonical definition, new roll-up membership, missing-reference and cycle controls.

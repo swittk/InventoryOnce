@@ -1041,6 +1041,8 @@ interface NormalizeInventoryCollectionDefinitionsInput {
   readonly itemRevisions: readonly InventoryItemDefinitionRevision[];
   /** Whether the canonical catalogue needs retained membership arrays for every collection revision. */
   readonly precomputeMemberships: boolean;
+  /** Accepted immutable definitions reused by keyed admission instead of revalidating their retained roll-ups. */
+  readonly retainedRevisions?: readonly InventoryCollectionDefinitionRevision[];
 }
 
 /** Normalized read-only collection definitions plus any requested canonical membership cache. */
@@ -1195,11 +1197,12 @@ function inventoryCollectionRollupMembership({
   return itemRevisionIds;
 }
 
-/** Normalize arbitrary-order nested collection revisions and reject cycles/ambiguous roll-ups. */
+/** Normalize new nested collections against accepted retained definitions, preserving reference, cycle and roll-up checks. */
 function normalizeInventoryCollectionDefinitions({
   rawRevisions,
   itemRevisions,
   precomputeMemberships,
+  retainedRevisions = [],
 }: NormalizeInventoryCollectionDefinitionsInput): InventoryCollectionNormalizationResult {
   const itemByRevisionId = new Map<
     ItemRevisionId,
@@ -1228,10 +1231,12 @@ function normalizeInventoryCollectionDefinitions({
     }
     rawByRevisionId.set(raw.revisionId, raw);
   }
+  /** Retained keyed definitions already passed the same immutable catalogue validation. */
   const normalizedByRevisionId = new Map<
     InventoryCollectionRevisionId,
     InventoryCollectionDefinitionRevision
   >();
+  for (const revision of retainedRevisions) normalizedByRevisionId.set(revision.revisionId, revision);
   const flattenedByRevisionId = new Map<
     InventoryCollectionRevisionId,
     readonly ItemRevisionId[]
@@ -3255,29 +3260,12 @@ export function normalizeInventoryCatalogAdmission({
   });
   const collectionRevisions: InventoryCollectionDefinitionRevision[] = [];
   if (rawCollections.length > 0) {
-    /** Only nested dependencies reachable from a new collection need normalization. */
-    const collectionsById = inventoryCatalogRevisionsById([...context.collectionRevisions, ...rawCollections]);
-    const collectionDependencies: InventoryCollectionDefinitionRevision[] = [];
-    /** Definitions whose nested dependencies still need gathering before shared normalization. */
-    const pending = [...rawCollections];
-    /** Expand each revision once here; the shared normalizer remains responsible for detecting cycles. */
-    const visited = new Set<string>();
-    while (pending.length > 0) {
-      const collection = pending.pop();
-      if (collection === undefined || visited.has(collection.revisionId)) continue;
-      visited.add(collection.revisionId);
-      collectionDependencies.push(collection);
-      for (const member of collection.members) {
-        if (member.kind === InventoryCollectionMemberKind.ItemRevision) continue;
-        const nested = collectionsById.get(member.revisionId);
-        // Missing references and actual cycles remain the shared normalizer's decision.
-        if (nested !== undefined) pending.push(nested);
-      }
-    }
+    /** New definitions still validate every edge and roll-up; immutable retained definitions need no repeated traversal. */
     const normalized = normalizeInventoryCollectionDefinitions({
-      rawRevisions: collectionDependencies,
+      rawRevisions: rawCollections,
       itemRevisions: allItemRevisions,
       precomputeMemberships: false,
+      retainedRevisions: context.collectionRevisions,
     });
     /** A nested retained collection may be visited, but it is never a new publication row. */
     const newRevisionIds = new Set<string>();

@@ -1226,6 +1226,112 @@ it("retains only requested collection memberships during keyed reads and admissi
   }
 });
 
+
+it("reuses retained roll-up validation when admitting one parent", async () => {
+  /** One exact leaf keeps every retained scalar view legal without growing membership. */
+  const item = pieceItem("rollup-leaf", "rollup-leaf-v1");
+  /** A retained item outside the chain exercises the new parent's membership check. */
+  const outside = pieceItem("rollup-outside", "rollup-outside-v1");
+  /** Every retained collection declares the same exact one-piece scalar conversion. */
+  const rollups: NonNullable<InventoryCollectionDefinitionRevision["rollups"]> = [{
+    /** Stable name of the scalar view within each collection revision. */
+    rollupId: "pieces",
+    /** The declared item axis supplies the scalar basis. */
+    basisAxisId: item.primaryAxis.axisId,
+    /** Preserve the exact stock unit. */
+    basisUnit: item.primaryAxis.unit,
+    /** Only this actual leaf contributes to the view. */
+    members: [{
+      /** Exact retained member reached through the nested chain. */
+      itemRevisionId: item.revisionId,
+      /** Convert the item's declared stock axis. */
+      measurementAxisId: item.primaryAxis.axisId,
+      /** One physical piece contributes one scalar piece. */
+      memberQuantity: parseQuantity("1", "piece"),
+      /** Keep the exact same-unit conversion. */
+      rollupQuantity: parseQuantity("1", "piece"),
+    }],
+  }];
+  /** A small immutable chain exposes repeated descendant work without a scale fixture. */
+  const collections: InventoryCollectionDefinitionRevision[] = [];
+  for (let index = 0; index < 32; index += 1) {
+    /** Each stable collection has one exact retained revision. */
+    const revisionId = "rollup-chain-" + index;
+    collections.push({
+      collectionId: revisionId, revisionId,
+      members: [index === 0
+        ? { kind: InventoryCollectionMemberKind.ItemRevision, revisionId: item.revisionId }
+        : { kind: InventoryCollectionMemberKind.CollectionRevision, revisionId: "rollup-chain-" + (index - 1) }],
+      rollups,
+    });
+  }
+  /** Canonical construction establishes all retained references, cycles and scalar conversions. */
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [item, outside],
+    activeItemRevisionIds: { [item.itemId]: item.revisionId, [outside.itemId]: outside.revisionId },
+    collectionRevisions: collections,
+    activeCollectionRevisionIds: Object.fromEntries(collections.map((collection) => [collection.collectionId, collection.revisionId])),
+  });
+  /** The new parent alone is admitted; its retained descendants never become writes. */
+  const parent: InventoryCollectionDefinitionRevision = {
+    collectionId: "rollup-parent", revisionId: "rollup-parent-v1",
+    members: [{ kind: InventoryCollectionMemberKind.CollectionRevision, revisionId: "rollup-chain-31" }],
+  };
+  /** Compare exact normalized meaning before observing keyed admission work. */
+  const canonical = extendInventoryCatalog({
+    catalog, collectionRevisions: [parent], activeCollectionRevisionIds: { [parent.collectionId]: parent.revisionId },
+  });
+  /** The current keyed protocol supplies the same accepted immutable facts. */
+  const fixture = keyedCatalogFixture(catalog);
+  /** Count only lookups of this fixture's retained collection revisions. */
+  const retainedIds = new Set(collections.map((collection) => collection.revisionId));
+  /** Every observed lookup still delegates to the ordinary map implementation. */
+  const nativeGet = Map.prototype.get;
+  let retainedLookups = 0;
+  let admissionLookups = 0;
+  /** Observe repeated descendant visits rather than only retained flattened-array slots. */
+  const observe = vi.spyOn(Map.prototype, "get").mockImplementation(function <Key, Value>(this: Map<Key, Value>, key: Key) {
+    if (typeof key === "string" && retainedIds.has(key)) retainedLookups += 1;
+    return nativeGet.call(this, key);
+  });
+  try {
+    const delta = await prepareInventoryCatalogDelta({
+      reader: fixture.reader, catalogRoot: fixture.catalogRoot,
+      extension: { collectionRevisions: [parent], activeCollectionRevisionIds: { [parent.collectionId]: parent.revisionId } },
+    });
+    admissionLookups = retainedLookups;
+    expect(recordNames(delta.records)).toEqual([
+      "active-collection:" + parent.collectionId, "collection-revision:" + parent.revisionId,
+    ]);
+    expect(delta.records.find((record) => record.kind === InventoryCatalogRecordKind.CollectionRevision)).toMatchObject({
+      definition: canonical.collectionRevision(parent.revisionId),
+    });
+  } finally {
+    observe.mockRestore();
+  }
+  /** A newly authored roll-up must still prove membership through the retained chain. */
+  const rolledUp: InventoryCollectionDefinitionRevision = {
+    ...parent, collectionId: "new-rollup-parent", revisionId: "new-rollup-parent-v1", rollups,
+  };
+  const extension = { collectionRevisions: [rolledUp], activeCollectionRevisionIds: { [rolledUp.collectionId]: rolledUp.revisionId } };
+  const converted = await prepareInventoryCatalogDelta({
+    reader: fixture.reader, catalogRoot: fixture.catalogRoot, extension,
+  });
+  expect(converted.records.find((record) => record.kind === InventoryCatalogRecordKind.CollectionRevision)).toMatchObject({
+    definition: extendInventoryCatalog({ catalog, ...extension }).collectionRevision(rolledUp.revisionId),
+  });
+  await expect(prepareInventoryCatalogDelta({
+    reader: fixture.reader, catalogRoot: fixture.catalogRoot,
+    extension: {
+      collectionRevisions: [{
+        ...rolledUp, members: [{ kind: InventoryCollectionMemberKind.ItemRevision, revisionId: outside.revisionId }],
+      }],
+      activeCollectionRevisionIds: { [rolledUp.collectionId]: rolledUp.revisionId },
+    },
+  })).rejects.toThrow("outside collection membership");
+  expect(admissionLookups).toBeLessThanOrEqual(collections.length * 4);
+});
+
 it("normalizes and captures a deep parent-first collection without depending on the JavaScript call stack", async () => {
   const item = pieceItem("deep-item", "deep-item-v1");
   const collections: InventoryCollectionDefinitionRevision[] = [];
@@ -1563,15 +1669,17 @@ it("reads a historical collection's active pointer without expanding its unrelat
     "item-revision:" + selected.revisionId,
   ]);
 
-  /** Explicit activation needs the exact retained target and every referenced descendant. */
+  /** Pointer-only activation needs the accepted exact target without reopening its retained tree. */
   fixture.readKeys.length = 0;
-  await prepareInventoryCatalogDelta({
+  const unchanged = await prepareInventoryCatalogDelta({
     reader: fixture.reader, catalogRoot: fixture.catalogRoot,
     extension: { activeCollectionRevisionIds: { [active.collectionId]: active.revisionId } },
   });
-  expect(fixture.readKeys).toContainEqual({ kind: InventoryCatalogRecordKind.CollectionRevision, id: active.revisionId });
-  expect(fixture.readKeys).toContainEqual({ kind: InventoryCatalogRecordKind.CollectionRevision, id: nested.revisionId });
-  expect(fixture.readKeys).toContainEqual({ kind: InventoryCatalogRecordKind.ItemRevision, id: unrelated.revisionId });
+  expect(unchanged.records).toEqual([]);
+  expect(recordNames(fixture.readKeys)).toEqual([
+    "active-collection:" + active.collectionId,
+    "collection-revision:" + active.revisionId,
+  ]);
 
   /** A real exact reference promotes the retained collection to a full dependency root. */
   fixture.readKeys.length = 0;
@@ -1582,7 +1690,10 @@ it("reads a historical collection's active pointer without expanding its unrelat
         collectionId: "collection-parent", revisionId: "collection-parent-v1",
         members: [{ kind: InventoryCollectionMemberKind.CollectionRevision, revisionId: active.revisionId }],
       }],
-      activeCollectionRevisionIds: { "collection-parent": "collection-parent-v1" },
+      // An activation in the same attempt cannot downgrade the parent's real dependency.
+      activeCollectionRevisionIds: {
+        [active.collectionId]: active.revisionId, "collection-parent": "collection-parent-v1",
+      },
     },
   });
   expect(fixture.readKeys).toContainEqual({ kind: InventoryCatalogRecordKind.CollectionRevision, id: nested.revisionId });

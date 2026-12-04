@@ -168,11 +168,13 @@ function inventoryCatalogActiveKey(content: InventoryCatalogDeclaredContent): In
   }
 }
 
-/** Enqueue selected definitions, following packaged-output compositions only for admission graph validation. */
+/** Enqueue selected definitions, separating admission-only activation presence from dependency and composition graph reads. */
 function enqueueInventoryCatalogDependencies(
   content: InventoryCatalogDeclaredContent,
   enqueue: (key: InventoryCatalogKey) => void,
   enqueueCompositionGraph?: (key: InventoryCatalogKey) => void,
+  /** An explicit admission activation needs only the accepted target's stable collection identity. */
+  enqueueCollectionActivation?: (key: InventoryCatalogKey) => void,
 ): void {
   switch (content.kind) {
     case InventoryCatalogRecordKind.ItemRevision:
@@ -237,7 +239,7 @@ function enqueueInventoryCatalogDependencies(
       enqueue({ kind: InventoryCatalogRecordKind.TransformationRevision, id: content.revisionId });
       return;
     case InventoryCatalogRecordKind.ActiveCollection:
-      enqueue({ kind: InventoryCatalogRecordKind.CollectionRevision, id: content.revisionId });
+      (enqueueCollectionActivation ?? enqueue)({ kind: InventoryCatalogRecordKind.CollectionRevision, id: content.revisionId });
       return;
     case InventoryCatalogRecordKind.ActiveFungibility:
       enqueue({ kind: InventoryCatalogRecordKind.FungibilityRevision, id: content.revisionId });
@@ -417,12 +419,16 @@ async function loadInventoryCatalogClosure({
     pending.set(identity, { kind: key.kind, id: key.id });
   };
 
-  for (const key of presenceKeys) {
+  /** Read an accepted target without downgrading any proposed or already requested dependency. */
+  const enqueuePresence = (key: InventoryCatalogKey): void => {
     const identity = inventoryCatalogKeyIdentity(key);
-    if (retained.has(identity)) continue;
+    if (retained.has(identity) || proposedByKey.has(identity) ||
+        (pending.has(identity) && !presenceOnly.has(identity))) return;
     presenceOnly.add(identity);
     pending.set(identity, { kind: key.kind, id: key.id });
-  }
+  };
+
+  for (const key of presenceKeys) enqueuePresence(key);
   for (const record of records) {
     retained.set(inventoryCatalogKeyIdentity(record), record);
     enqueue(record);
@@ -475,7 +481,11 @@ async function loadInventoryCatalogClosure({
       /** Promote reached edges independently of whether the same definition was resubmitted unchanged. */
       const expandGraph = pendingGraph.delete(identity) || changedComposition;
       if (expandGraph) visitedGraph.add(identity);
-      if (effective !== undefined) enqueueInventoryCatalogDependencies(effective, enqueue, expandGraph ? enqueueCompositionGraph : undefined);
+      if (effective !== undefined) enqueueInventoryCatalogDependencies(
+        effective, enqueue, expandGraph ? enqueueCompositionGraph : undefined,
+        // Prepared lookups still expand active trees; only an explicit admission activation can stop at presence.
+        declaration?.kind === InventoryCatalogRecordKind.ActiveCollection ? enqueuePresence : undefined,
+      );
     }
   }
   for (const identity of visited) state.visited.add(identity);
