@@ -233,7 +233,8 @@
         "stock-policy-issue",
         "stock-policy-transfer",
         "read-current",
-        "operation-result-helper"
+        "operation-result-helper",
+        "placement-candidates"
       ],
       "refinementMode": "state-result-refinement",
       "resultProjection": "Independent arithmetic, event order, revision, and replay stutter agree.",
@@ -275,7 +276,8 @@
         "RepairLiveness"
       ],
       "operationFamilies": [
-        "catalog-publication"
+        "catalog-publication",
+        "catalog-publication-draft"
       ],
       "refinementMode": "bounded-property",
       "resultProjection": "Published catalogue, replay, immutable revision retention, and rejection properties agree.",
@@ -650,7 +652,8 @@
       "operationFamilies": [
         "count",
         "durable-protocol",
-        "read-current"
+        "read-current",
+        "placement-candidates"
       ],
       "refinementMode": "state-result-refinement",
       "resultProjection": "Lifecycle, discrepancy, target, revision, and replay agree.",
@@ -1315,7 +1318,8 @@
       "operationFamilies": [
         "stock-receipt",
         "read-current",
-        "allocation-helper"
+        "allocation-helper",
+        "placement-candidates"
       ],
       "refinementMode": "bounded-property",
       "resultProjection": "Published indexes rebuild exactly and write/read/allocation growth remains bounded near-linear.",
@@ -2104,7 +2108,8 @@
         "traceability",
         "fungibility-movement",
         "migration-definition",
-        "composition-open"
+        "composition-open",
+        "placement-candidates"
       ],
       "refinementMode": "direct-property",
       "resultProjection": "Every mapped implementation body is reached from a registered Vitest callback and either returns the expected finite result or rejects malformed input without publishing state.",
@@ -2208,7 +2213,8 @@
       ],
       "operationFamilies": [
         "read-current",
-        "read-snapshot"
+        "read-snapshot",
+        "placement-candidates"
       ],
       "refinementMode": "bounded-property",
       "resultProjection": "Every summary, lot, container, package, and worldRevision observation remains bound to the first published world after a later publication.",
@@ -2743,7 +2749,8 @@
         "stock-policy-transfer",
         "read-current",
         "allocation-helper",
-        "durable-protocol"
+        "durable-protocol",
+        "placement-candidates"
       ],
       "refinementMode": "bounded-property",
       "resultProjection": "One fenced published event keeps ordered request picks, carried FIFO origins, exact receipt on replay and the canonical physical availability observation.",

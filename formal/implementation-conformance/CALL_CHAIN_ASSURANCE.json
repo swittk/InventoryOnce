@@ -1,7 +1,7 @@
 {
   "counts": {
-    "callables": 8094,
-    "edges": 25003,
+    "callables": 8107,
+    "edges": 25048,
     "publicEntries": 733,
     "publicEntriesWithTargets": 733,
     "publicEntriesWithWitnesses": 733,
@@ -6958,10 +6958,10 @@
                 "column": 67,
                 "file": "test/indexed-reservations.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-reservations.test.ts:150687:<anonymous@2480>",
+                "id": "test/indexed-reservations.test.ts:151109:<anonymous@2486>",
                 "kind": "ArrowFunction",
-                "line": 2480,
-                "name": "<anonymous@2480>",
+                "line": 2486,
+                "name": "<anonymous@2486>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -7151,10 +7151,10 @@
                 "column": 128,
                 "file": "test/indexed-reservations.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-reservations.test.ts:103953:<anonymous@1726>",
+                "id": "test/indexed-reservations.test.ts:104075:<anonymous@1728>",
                 "kind": "ArrowFunction",
-                "line": 1726,
-                "name": "<anonymous@1726>",
+                "line": 1728,
+                "name": "<anonymous@1728>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -10081,10 +10081,10 @@
                 "column": 128,
                 "file": "test/indexed-reservations.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-reservations.test.ts:103953:<anonymous@1726>",
+                "id": "test/indexed-reservations.test.ts:104075:<anonymous@1728>",
                 "kind": "ArrowFunction",
-                "line": 1726,
-                "name": "<anonymous@1726>",
+                "line": 1728,
+                "name": "<anonymous@1728>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -10223,10 +10223,10 @@
                 "column": 128,
                 "file": "test/indexed-reservations.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-reservations.test.ts:103953:<anonymous@1726>",
+                "id": "test/indexed-reservations.test.ts:104075:<anonymous@1728>",
                 "kind": "ArrowFunction",
-                "line": 1726,
-                "name": "<anonymous@1726>",
+                "line": 1728,
+                "name": "<anonymous@1728>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -10970,9 +10970,9 @@
           "column": 1,
           "file": "src/reservations.ts",
           "hasBody": true,
-          "id": "src/reservations.ts:59121:allocateInventoryReservation",
+          "id": "src/reservations.ts:61090:allocateInventoryReservation",
           "kind": "FunctionDeclaration",
-          "line": 1206,
+          "line": 1241,
           "name": "allocateInventoryReservation"
         }
       ],
@@ -10983,9 +10983,9 @@
             "column": 1,
             "file": "src/reservations.ts",
             "hasBody": true,
-            "id": "src/reservations.ts:59121:allocateInventoryReservation",
+            "id": "src/reservations.ts:61090:allocateInventoryReservation",
             "kind": "FunctionDeclaration",
-            "line": 1206,
+            "line": 1241,
             "name": "allocateInventoryReservation"
           },
           "witness": {
@@ -11023,9 +11023,9 @@
                 "column": 1,
                 "file": "src/reservations.ts",
                 "hasBody": true,
-                "id": "src/reservations.ts:59121:allocateInventoryReservation",
+                "id": "src/reservations.ts:61090:allocateInventoryReservation",
                 "kind": "FunctionDeclaration",
-                "line": 1206,
+                "line": 1241,
                 "name": "allocateInventoryReservation",
                 "reason": "resolved-call"
               }
@@ -12067,9 +12067,9 @@
                 "column": 1,
                 "file": "src/reservations.ts",
                 "hasBody": true,
-                "id": "src/reservations.ts:59121:allocateInventoryReservation",
+                "id": "src/reservations.ts:61090:allocateInventoryReservation",
                 "kind": "FunctionDeclaration",
-                "line": 1206,
+                "line": 1241,
                 "name": "allocateInventoryReservation",
                 "reason": "resolved-call"
               },
@@ -17063,9 +17063,9 @@
           "column": 1,
           "file": "src/reservations.ts",
           "hasBody": true,
-          "id": "src/reservations.ts:63622:expireInventoryReservation",
+          "id": "src/reservations.ts:65591:expireInventoryReservation",
           "kind": "FunctionDeclaration",
-          "line": 1319,
+          "line": 1354,
           "name": "expireInventoryReservation"
         }
       ],
@@ -17076,9 +17076,9 @@
             "column": 1,
             "file": "src/reservations.ts",
             "hasBody": true,
-            "id": "src/reservations.ts:63622:expireInventoryReservation",
+            "id": "src/reservations.ts:65591:expireInventoryReservation",
             "kind": "FunctionDeclaration",
-            "line": 1319,
+            "line": 1354,
             "name": "expireInventoryReservation"
           },
           "witness": {
@@ -17136,9 +17136,9 @@
                 "column": 1,
                 "file": "src/reservations.ts",
                 "hasBody": true,
-                "id": "src/reservations.ts:63622:expireInventoryReservation",
+                "id": "src/reservations.ts:65591:expireInventoryReservation",
                 "kind": "FunctionDeclaration",
-                "line": 1319,
+                "line": 1354,
                 "name": "expireInventoryReservation",
                 "reason": "resolved-call"
               }
@@ -17438,9 +17438,9 @@
           "column": 1,
           "file": "src/reservations.ts",
           "hasBody": true,
-          "id": "src/reservations.ts:44076:inspectInventoryReservationFeasibility",
+          "id": "src/reservations.ts:46045:inspectInventoryReservationFeasibility",
           "kind": "FunctionDeclaration",
-          "line": 871,
+          "line": 906,
           "name": "inspectInventoryReservationFeasibility"
         }
       ],
@@ -17451,9 +17451,9 @@
             "column": 1,
             "file": "src/reservations.ts",
             "hasBody": true,
-            "id": "src/reservations.ts:44076:inspectInventoryReservationFeasibility",
+            "id": "src/reservations.ts:46045:inspectInventoryReservationFeasibility",
             "kind": "FunctionDeclaration",
-            "line": 871,
+            "line": 906,
             "name": "inspectInventoryReservationFeasibility"
           },
           "witness": {
@@ -17491,9 +17491,9 @@
                 "column": 1,
                 "file": "src/reservations.ts",
                 "hasBody": true,
-                "id": "src/reservations.ts:44076:inspectInventoryReservationFeasibility",
+                "id": "src/reservations.ts:46045:inspectInventoryReservationFeasibility",
                 "kind": "FunctionDeclaration",
-                "line": 871,
+                "line": 906,
                 "name": "inspectInventoryReservationFeasibility",
                 "reason": "resolved-call"
               }
@@ -21229,10 +21229,10 @@
                 "column": 128,
                 "file": "test/indexed-reservations.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-reservations.test.ts:103953:<anonymous@1726>",
+                "id": "test/indexed-reservations.test.ts:104075:<anonymous@1728>",
                 "kind": "ArrowFunction",
-                "line": 1726,
-                "name": "<anonymous@1726>",
+                "line": 1728,
+                "name": "<anonymous@1728>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -21814,9 +21814,9 @@
           "column": 1,
           "file": "src/reservations.ts",
           "hasBody": true,
-          "id": "src/reservations.ts:54246:inventoryReservationIsActiveAt",
+          "id": "src/reservations.ts:56215:inventoryReservationIsActiveAt",
           "kind": "FunctionDeclaration",
-          "line": 1085,
+          "line": 1120,
           "name": "inventoryReservationIsActiveAt"
         }
       ],
@@ -21827,9 +21827,9 @@
             "column": 1,
             "file": "src/reservations.ts",
             "hasBody": true,
-            "id": "src/reservations.ts:54246:inventoryReservationIsActiveAt",
+            "id": "src/reservations.ts:56215:inventoryReservationIsActiveAt",
             "kind": "FunctionDeclaration",
-            "line": 1085,
+            "line": 1120,
             "name": "inventoryReservationIsActiveAt"
           },
           "witness": {
@@ -21877,9 +21877,9 @@
                 "column": 1,
                 "file": "src/reservations.ts",
                 "hasBody": true,
-                "id": "src/reservations.ts:54246:inventoryReservationIsActiveAt",
+                "id": "src/reservations.ts:56215:inventoryReservationIsActiveAt",
                 "kind": "FunctionDeclaration",
-                "line": 1085,
+                "line": 1120,
                 "name": "inventoryReservationIsActiveAt",
                 "reason": "resolved-call"
               }
@@ -21895,9 +21895,9 @@
           "column": 1,
           "file": "src/reservations.ts",
           "hasBody": true,
-          "id": "src/reservations.ts:52430:inventoryReservationsAt",
+          "id": "src/reservations.ts:54399:inventoryReservationsAt",
           "kind": "FunctionDeclaration",
-          "line": 1038,
+          "line": 1073,
           "name": "inventoryReservationsAt"
         }
       ],
@@ -21908,9 +21908,9 @@
             "column": 1,
             "file": "src/reservations.ts",
             "hasBody": true,
-            "id": "src/reservations.ts:52430:inventoryReservationsAt",
+            "id": "src/reservations.ts:54399:inventoryReservationsAt",
             "kind": "FunctionDeclaration",
-            "line": 1038,
+            "line": 1073,
             "name": "inventoryReservationsAt"
           },
           "witness": {
@@ -21928,19 +21928,19 @@
                 "column": 83,
                 "file": "test/indexed-reservations.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-reservations.test.ts:112882:<anonymous@1904>",
+                "id": "test/indexed-reservations.test.ts:113004:<anonymous@1906>",
                 "kind": "ArrowFunction",
-                "line": 1904,
-                "name": "<anonymous@1904>",
+                "line": 1906,
+                "name": "<anonymous@1906>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 1,
                 "file": "src/reservations.ts",
                 "hasBody": true,
-                "id": "src/reservations.ts:52430:inventoryReservationsAt",
+                "id": "src/reservations.ts:54399:inventoryReservationsAt",
                 "kind": "FunctionDeclaration",
-                "line": 1038,
+                "line": 1073,
                 "name": "inventoryReservationsAt",
                 "reason": "resolved-call"
               }
@@ -22394,10 +22394,10 @@
                 "column": 128,
                 "file": "test/indexed-reservations.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-reservations.test.ts:103953:<anonymous@1726>",
+                "id": "test/indexed-reservations.test.ts:104075:<anonymous@1728>",
                 "kind": "ArrowFunction",
-                "line": 1726,
-                "name": "<anonymous@1726>",
+                "line": 1728,
+                "name": "<anonymous@1728>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -23395,9 +23395,9 @@
           "column": 1,
           "file": "src/reservations.ts",
           "hasBody": true,
-          "id": "src/reservations.ts:66059:markInventoryReservationConsumed",
+          "id": "src/reservations.ts:68028:markInventoryReservationConsumed",
           "kind": "FunctionDeclaration",
-          "line": 1381,
+          "line": 1416,
           "name": "markInventoryReservationConsumed"
         }
       ],
@@ -23408,9 +23408,9 @@
             "column": 1,
             "file": "src/reservations.ts",
             "hasBody": true,
-            "id": "src/reservations.ts:66059:markInventoryReservationConsumed",
+            "id": "src/reservations.ts:68028:markInventoryReservationConsumed",
             "kind": "FunctionDeclaration",
-            "line": 1381,
+            "line": 1416,
             "name": "markInventoryReservationConsumed"
           },
           "witness": {
@@ -23448,9 +23448,9 @@
                 "column": 1,
                 "file": "src/reservations.ts",
                 "hasBody": true,
-                "id": "src/reservations.ts:66059:markInventoryReservationConsumed",
+                "id": "src/reservations.ts:68028:markInventoryReservationConsumed",
                 "kind": "FunctionDeclaration",
-                "line": 1381,
+                "line": 1416,
                 "name": "markInventoryReservationConsumed",
                 "reason": "resolved-call"
               }
@@ -23803,20 +23803,20 @@
                 "column": 53,
                 "file": "test/indexed-clinical-parity.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-clinical-parity.test.ts:15163:<anonymous@223>",
+                "id": "test/indexed-clinical-parity.test.ts:14738:<anonymous@215>",
                 "kind": "ArrowFunction",
-                "line": 223,
-                "name": "<anonymous@223>",
+                "line": 215,
+                "name": "<anonymous@215>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 213,
                 "file": "test/indexed-clinical-parity.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-clinical-parity.test.ts:44890:<anonymous@771>",
+                "id": "test/indexed-clinical-parity.test.ts:44465:<anonymous@763>",
                 "kind": "ArrowFunction",
-                "line": 771,
-                "name": "<anonymous@771>",
+                "line": 763,
+                "name": "<anonymous@763>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -25706,9 +25706,9 @@
           "column": 1,
           "file": "src/reservations.ts",
           "hasBody": true,
-          "id": "src/reservations.ts:56195:refineInventoryReservation",
+          "id": "src/reservations.ts:58164:refineInventoryReservation",
           "kind": "FunctionDeclaration",
-          "line": 1120,
+          "line": 1155,
           "name": "refineInventoryReservation"
         }
       ],
@@ -25719,9 +25719,9 @@
             "column": 1,
             "file": "src/reservations.ts",
             "hasBody": true,
-            "id": "src/reservations.ts:56195:refineInventoryReservation",
+            "id": "src/reservations.ts:58164:refineInventoryReservation",
             "kind": "FunctionDeclaration",
-            "line": 1120,
+            "line": 1155,
             "name": "refineInventoryReservation"
           },
           "witness": {
@@ -25759,9 +25759,9 @@
                 "column": 1,
                 "file": "src/reservations.ts",
                 "hasBody": true,
-                "id": "src/reservations.ts:56195:refineInventoryReservation",
+                "id": "src/reservations.ts:58164:refineInventoryReservation",
                 "kind": "FunctionDeclaration",
-                "line": 1120,
+                "line": 1155,
                 "name": "refineInventoryReservation",
                 "reason": "resolved-call"
               }
@@ -25777,9 +25777,9 @@
           "column": 1,
           "file": "src/reservations.ts",
           "hasBody": true,
-          "id": "src/reservations.ts:62317:releaseInventoryReservation",
+          "id": "src/reservations.ts:64286:releaseInventoryReservation",
           "kind": "FunctionDeclaration",
-          "line": 1279,
+          "line": 1314,
           "name": "releaseInventoryReservation"
         }
       ],
@@ -25790,9 +25790,9 @@
             "column": 1,
             "file": "src/reservations.ts",
             "hasBody": true,
-            "id": "src/reservations.ts:62317:releaseInventoryReservation",
+            "id": "src/reservations.ts:64286:releaseInventoryReservation",
             "kind": "FunctionDeclaration",
-            "line": 1279,
+            "line": 1314,
             "name": "releaseInventoryReservation"
           },
           "witness": {
@@ -25830,9 +25830,9 @@
                 "column": 1,
                 "file": "src/reservations.ts",
                 "hasBody": true,
-                "id": "src/reservations.ts:62317:releaseInventoryReservation",
+                "id": "src/reservations.ts:64286:releaseInventoryReservation",
                 "kind": "FunctionDeclaration",
-                "line": 1279,
+                "line": 1314,
                 "name": "releaseInventoryReservation",
                 "reason": "resolved-call"
               }
@@ -33982,20 +33982,20 @@
                 "column": 53,
                 "file": "test/indexed-clinical-parity.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-clinical-parity.test.ts:15163:<anonymous@223>",
+                "id": "test/indexed-clinical-parity.test.ts:14738:<anonymous@215>",
                 "kind": "ArrowFunction",
-                "line": 223,
-                "name": "<anonymous@223>",
+                "line": 215,
+                "name": "<anonymous@215>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 213,
                 "file": "test/indexed-clinical-parity.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-clinical-parity.test.ts:44890:<anonymous@771>",
+                "id": "test/indexed-clinical-parity.test.ts:44465:<anonymous@763>",
                 "kind": "ArrowFunction",
-                "line": 771,
-                "name": "<anonymous@771>",
+                "line": 763,
+                "name": "<anonymous@763>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -45290,10 +45290,10 @@
                 "column": 77,
                 "file": "test/indexed-reservations.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-reservations.test.ts:118155:<anonymous@1978>",
+                "id": "test/indexed-reservations.test.ts:118428:<anonymous@1982>",
                 "kind": "ArrowFunction",
-                "line": 1978,
-                "name": "<anonymous@1978>",
+                "line": 1982,
+                "name": "<anonymous@1982>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -45685,20 +45685,20 @@
                 "column": 53,
                 "file": "test/indexed-clinical-parity.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-clinical-parity.test.ts:15163:<anonymous@223>",
+                "id": "test/indexed-clinical-parity.test.ts:14738:<anonymous@215>",
                 "kind": "ArrowFunction",
-                "line": 223,
-                "name": "<anonymous@223>",
+                "line": 215,
+                "name": "<anonymous@215>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 98,
                 "file": "test/indexed-clinical-parity.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-clinical-parity.test.ts:25106:<anonymous@414>",
+                "id": "test/indexed-clinical-parity.test.ts:24681:<anonymous@406>",
                 "kind": "ArrowFunction",
-                "line": 414,
-                "name": "<anonymous@414>",
+                "line": 406,
+                "name": "<anonymous@406>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -46425,10 +46425,10 @@
                 "column": 74,
                 "file": "test/indexed-reservations.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-reservations.test.ts:127759:<anonymous@2112>",
+                "id": "test/indexed-reservations.test.ts:128181:<anonymous@2118>",
                 "kind": "ArrowFunction",
-                "line": 2112,
-                "name": "<anonymous@2112>",
+                "line": 2118,
+                "name": "<anonymous@2118>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -47337,10 +47337,10 @@
                 "column": 83,
                 "file": "test/indexed-reservations.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-reservations.test.ts:112882:<anonymous@1904>",
+                "id": "test/indexed-reservations.test.ts:113004:<anonymous@1906>",
                 "kind": "ArrowFunction",
-                "line": 1904,
-                "name": "<anonymous@1904>",
+                "line": 1906,
+                "name": "<anonymous@1906>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -48238,20 +48238,20 @@
                 "column": 53,
                 "file": "test/indexed-clinical-parity.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-clinical-parity.test.ts:15163:<anonymous@223>",
+                "id": "test/indexed-clinical-parity.test.ts:14738:<anonymous@215>",
                 "kind": "ArrowFunction",
-                "line": 223,
-                "name": "<anonymous@223>",
+                "line": 215,
+                "name": "<anonymous@215>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 98,
                 "file": "test/indexed-clinical-parity.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-clinical-parity.test.ts:25106:<anonymous@414>",
+                "id": "test/indexed-clinical-parity.test.ts:24681:<anonymous@406>",
                 "kind": "ArrowFunction",
-                "line": 414,
-                "name": "<anonymous@414>",
+                "line": 406,
+                "name": "<anonymous@406>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -50922,20 +50922,20 @@
                 "column": 49,
                 "file": "test/indexed-clinical-parity.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-clinical-parity.test.ts:7427:<anonymous@112>",
+                "id": "test/indexed-clinical-parity.test.ts:6964:<anonymous@104>",
                 "kind": "ArrowFunction",
-                "line": 112,
-                "name": "<anonymous@112>",
+                "line": 104,
+                "name": "<anonymous@104>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 89,
                 "file": "test/indexed-clinical-parity.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-clinical-parity.test.ts:8515:<anonymous@127>",
+                "id": "test/indexed-clinical-parity.test.ts:8054:<anonymous@119>",
                 "kind": "ArrowFunction",
-                "line": 127,
-                "name": "<anonymous@127>",
+                "line": 119,
+                "name": "<anonymous@119>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -54694,5 +54694,5 @@
     }
   },
   "schemaVersion": 1,
-  "surfaceSha256": "eee15e1d586cd57dc657ec4618174726ad222eb104f09b10391fb197a60edb98"
+  "surfaceSha256": "385c21916038ee452f505d2cc7e1327005ea8d9fcea16158e7b0de344a1229ab"
 }

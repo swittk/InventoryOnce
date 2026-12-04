@@ -3,8 +3,8 @@
     "authorityMethods": 14,
     "callAndConstructSignatures": 733,
     "classMethods": 134,
-    "compilerCallGraphCallables": 8094,
-    "compilerCallGraphEdges": 25003,
+    "compilerCallGraphCallables": 8107,
+    "compilerCallGraphEdges": 25048,
     "compilerCallGraphTestRoots": 81,
     "compilerCallGraphUnresolvedApis": 0,
     "compilerCallGraphWitnessedApis": 733,
@@ -12834,7 +12834,7 @@
           "path": "src/recorded-movement.ts"
         },
         {
-          "occurrences": 17,
+          "occurrences": 19,
           "path": "src/reservation-index.ts"
         },
         {
@@ -16411,10 +16411,10 @@
               "column": 67,
               "file": "test/indexed-reservations.test.ts",
               "hasBody": true,
-              "id": "test/indexed-reservations.test.ts:150687:<anonymous@2480>",
+              "id": "test/indexed-reservations.test.ts:151109:<anonymous@2486>",
               "kind": "ArrowFunction",
-              "line": 2480,
-              "name": "<anonymous@2480>",
+              "line": 2486,
+              "name": "<anonymous@2486>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -16919,10 +16919,10 @@
               "column": 128,
               "file": "test/indexed-reservations.test.ts",
               "hasBody": true,
-              "id": "test/indexed-reservations.test.ts:103953:<anonymous@1726>",
+              "id": "test/indexed-reservations.test.ts:104075:<anonymous@1728>",
               "kind": "ArrowFunction",
-              "line": 1726,
-              "name": "<anonymous@1726>",
+              "line": 1728,
+              "name": "<anonymous@1728>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -24589,10 +24589,10 @@
               "column": 128,
               "file": "test/indexed-reservations.test.ts",
               "hasBody": true,
-              "id": "test/indexed-reservations.test.ts:103953:<anonymous@1726>",
+              "id": "test/indexed-reservations.test.ts:104075:<anonymous@1728>",
               "kind": "ArrowFunction",
-              "line": 1726,
-              "name": "<anonymous@1726>",
+              "line": 1728,
+              "name": "<anonymous@1728>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -24931,10 +24931,10 @@
               "column": 128,
               "file": "test/indexed-reservations.test.ts",
               "hasBody": true,
-              "id": "test/indexed-reservations.test.ts:103953:<anonymous@1726>",
+              "id": "test/indexed-reservations.test.ts:104075:<anonymous@1728>",
               "kind": "ArrowFunction",
-              "line": 1726,
-              "name": "<anonymous@1726>",
+              "line": 1728,
+              "name": "<anonymous@1728>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -26842,9 +26842,9 @@
               "column": 1,
               "file": "src/reservations.ts",
               "hasBody": true,
-              "id": "src/reservations.ts:59121:allocateInventoryReservation",
+              "id": "src/reservations.ts:61090:allocateInventoryReservation",
               "kind": "FunctionDeclaration",
-              "line": 1206,
+              "line": 1241,
               "name": "allocateInventoryReservation",
               "reason": "resolved-call"
             }
@@ -26853,9 +26853,9 @@
             "column": 1,
             "file": "src/reservations.ts",
             "hasBody": true,
-            "id": "src/reservations.ts:59121:allocateInventoryReservation",
+            "id": "src/reservations.ts:61090:allocateInventoryReservation",
             "kind": "FunctionDeclaration",
-            "line": 1206,
+            "line": 1241,
             "name": "allocateInventoryReservation"
           },
           "test": "test/formal-public-surface-completion.test.ts"
@@ -26882,9 +26882,9 @@
           "column": 1,
           "file": "src/reservations.ts",
           "hasBody": true,
-          "id": "src/reservations.ts:59121:allocateInventoryReservation",
+          "id": "src/reservations.ts:61090:allocateInventoryReservation",
           "kind": "FunctionDeclaration",
-          "line": 1206,
+          "line": 1241,
           "name": "allocateInventoryReservation"
         }
       ],
@@ -28952,9 +28952,9 @@
               "column": 1,
               "file": "src/reservations.ts",
               "hasBody": true,
-              "id": "src/reservations.ts:59121:allocateInventoryReservation",
+              "id": "src/reservations.ts:61090:allocateInventoryReservation",
               "kind": "FunctionDeclaration",
-              "line": 1206,
+              "line": 1241,
               "name": "allocateInventoryReservation",
               "reason": "resolved-call"
             },
@@ -29593,7 +29593,7 @@
         "test/keyed-catalog-admission.test.ts",
         "test/indexed-catalog.test.ts"
       ],
-      "family": "read-current",
+      "family": "placement-candidates",
       "gaps": [],
       "implementationTargets": [
         {
@@ -29643,9 +29643,9 @@
         "FungibilityPool",
         "CorrectionHistory"
       ],
-      "rejectionRelation": "Catalogue inspection of an undeclared item succeeds with empty revision arrays and no active item. Exact lookups requiring a retained definition and invalid selectors/times reject; reads never fall back to staged or compatibility truth.",
-      "resultMapping": "Read result maps to exact current positions, placement ancestry, summaries, availability, plans, metadata, claims, counts, or events from one world revision.",
-      "retryRelation": "Reads are side-effect-free; repeated reads without publication are equal.",
+      "rejectionRelation": "Consumes an already normalized selector and conforming complete postings; errors from supplied posting readers propagate. Undefined is the normal item-index fallback, not a rejection. This helper does not validate retained catalogue definitions or apply the full selector.",
+      "resultMapping": "Returns direct-placement or bounded-subtree candidate position IDs, which can include positions outside other selector constraints, or undefined to retain the caller item/revision-index fallback. The caller applies the full selector before returning selected positions.",
+      "retryRelation": "Pure read over the supplied postings: the same normalized selector, candidate count and unchanged postings produce the same candidate choice. No durable retry identity or publication fence is acquired.",
       "signature": {
         "callSignatures": [
           {
@@ -30987,7 +30987,7 @@
         "test/catalog-extension.test.ts",
         "test/indexed-catalog.test.ts"
       ],
-      "family": "catalog-publication",
+      "family": "catalog-publication-draft",
       "gaps": [
         "GAP-HASH-COLLISION-ASSUMPTION",
         "GAP-DB-IMPLEMENTATION-UNBOUNDED"
@@ -31023,9 +31023,9 @@
         "PublishedHeadCAS",
         "RepairLiveness"
       ],
-      "rejectionRelation": "The native adapter declines a stale base without writes; public extension re-admits the declaration against a fresh head and may succeed. Immutable redefinition, missing retained meanings, and changed retained intent reject.",
-      "resultMapping": "A delta event freezes its changed records and commitment; durable publication returns its receipt, optional catalog event and replay flag without changing physical buckets. Scalar selection instead returns the current selected lookup/revision and publication flags, never a receipt.",
-      "retryRelation": "Required publication replays the retained receipt for exact intent and rejects changed intent. Scalar selection that needs no publication is a read: it neither acquires the operation nor reports replay, even when that operation published its active revision earlier.",
+      "rejectionRelation": "Invalid event identities or occurrence time and an empty publication delta reject through shared event validation. Declaration admission and durable stale-head or changed-intent checks belong to callers.",
+      "resultMapping": "Returns an InventoryEventDraft containing the admitted catalogue delta and its commitment, with no stock effects. It does not publish a world or return a durable receipt or replay flag.",
+      "retryRelation": "Repeated calls construct drafts from the supplied immutable inputs. No operation is acquired, no receipt is retained and no retained-intent replay check occurs here; durable publication belongs to the caller.",
       "signature": {
         "callSignatures": [
           {
@@ -38814,9 +38814,9 @@
               "column": 1,
               "file": "src/reservations.ts",
               "hasBody": true,
-              "id": "src/reservations.ts:63622:expireInventoryReservation",
+              "id": "src/reservations.ts:65591:expireInventoryReservation",
               "kind": "FunctionDeclaration",
-              "line": 1319,
+              "line": 1354,
               "name": "expireInventoryReservation",
               "reason": "resolved-call"
             }
@@ -38825,9 +38825,9 @@
             "column": 1,
             "file": "src/reservations.ts",
             "hasBody": true,
-            "id": "src/reservations.ts:63622:expireInventoryReservation",
+            "id": "src/reservations.ts:65591:expireInventoryReservation",
             "kind": "FunctionDeclaration",
-            "line": 1319,
+            "line": 1354,
             "name": "expireInventoryReservation"
           },
           "test": "test/formal-public-surface-completion.test.ts"
@@ -38854,9 +38854,9 @@
           "column": 1,
           "file": "src/reservations.ts",
           "hasBody": true,
-          "id": "src/reservations.ts:63622:expireInventoryReservation",
+          "id": "src/reservations.ts:65591:expireInventoryReservation",
           "kind": "FunctionDeclaration",
-          "line": 1319,
+          "line": 1354,
           "name": "expireInventoryReservation"
         }
       ],
@@ -39577,9 +39577,9 @@
               "column": 1,
               "file": "src/reservations.ts",
               "hasBody": true,
-              "id": "src/reservations.ts:44076:inspectInventoryReservationFeasibility",
+              "id": "src/reservations.ts:46045:inspectInventoryReservationFeasibility",
               "kind": "FunctionDeclaration",
-              "line": 871,
+              "line": 906,
               "name": "inspectInventoryReservationFeasibility",
               "reason": "resolved-call"
             }
@@ -39588,9 +39588,9 @@
             "column": 1,
             "file": "src/reservations.ts",
             "hasBody": true,
-            "id": "src/reservations.ts:44076:inspectInventoryReservationFeasibility",
+            "id": "src/reservations.ts:46045:inspectInventoryReservationFeasibility",
             "kind": "FunctionDeclaration",
-            "line": 871,
+            "line": 906,
             "name": "inspectInventoryReservationFeasibility"
           },
           "test": "test/projection-index-scale.test.ts"
@@ -39617,9 +39617,9 @@
           "column": 1,
           "file": "src/reservations.ts",
           "hasBody": true,
-          "id": "src/reservations.ts:44076:inspectInventoryReservationFeasibility",
+          "id": "src/reservations.ts:46045:inspectInventoryReservationFeasibility",
           "kind": "FunctionDeclaration",
-          "line": 871,
+          "line": 906,
           "name": "inspectInventoryReservationFeasibility"
         }
       ],
@@ -46837,10 +46837,10 @@
               "column": 128,
               "file": "test/indexed-reservations.test.ts",
               "hasBody": true,
-              "id": "test/indexed-reservations.test.ts:103953:<anonymous@1726>",
+              "id": "test/indexed-reservations.test.ts:104075:<anonymous@1728>",
               "kind": "ArrowFunction",
-              "line": 1726,
-              "name": "<anonymous@1726>",
+              "line": 1728,
+              "name": "<anonymous@1728>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -47987,11 +47987,11 @@
       "inputMapping": "Identity, direct-placement, ancestry-selector, and traceability fields map to finite model atoms and exact set constraints.",
       "internalReferences": [
         {
-          "occurrences": 2,
+          "occurrences": 4,
           "path": "src/reservation-index.ts"
         },
         {
-          "occurrences": 2,
+          "occurrences": 4,
           "path": "src/reservations.ts"
         }
       ],
@@ -48093,9 +48093,9 @@
               "column": 1,
               "file": "src/reservations.ts",
               "hasBody": true,
-              "id": "src/reservations.ts:54246:inventoryReservationIsActiveAt",
+              "id": "src/reservations.ts:56215:inventoryReservationIsActiveAt",
               "kind": "FunctionDeclaration",
-              "line": 1085,
+              "line": 1120,
               "name": "inventoryReservationIsActiveAt",
               "reason": "resolved-call"
             }
@@ -48104,9 +48104,9 @@
             "column": 1,
             "file": "src/reservations.ts",
             "hasBody": true,
-            "id": "src/reservations.ts:54246:inventoryReservationIsActiveAt",
+            "id": "src/reservations.ts:56215:inventoryReservationIsActiveAt",
             "kind": "FunctionDeclaration",
-            "line": 1085,
+            "line": 1120,
             "name": "inventoryReservationIsActiveAt"
           },
           "test": "test/fungibility.test.ts"
@@ -48129,9 +48129,9 @@
           "column": 1,
           "file": "src/reservations.ts",
           "hasBody": true,
-          "id": "src/reservations.ts:54246:inventoryReservationIsActiveAt",
+          "id": "src/reservations.ts:56215:inventoryReservationIsActiveAt",
           "kind": "FunctionDeclaration",
-          "line": 1085,
+          "line": 1120,
           "name": "inventoryReservationIsActiveAt"
         }
       ],
@@ -48227,19 +48227,19 @@
               "column": 83,
               "file": "test/indexed-reservations.test.ts",
               "hasBody": true,
-              "id": "test/indexed-reservations.test.ts:112882:<anonymous@1904>",
+              "id": "test/indexed-reservations.test.ts:113004:<anonymous@1906>",
               "kind": "ArrowFunction",
-              "line": 1904,
-              "name": "<anonymous@1904>",
+              "line": 1906,
+              "name": "<anonymous@1906>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 1,
               "file": "src/reservations.ts",
               "hasBody": true,
-              "id": "src/reservations.ts:52430:inventoryReservationsAt",
+              "id": "src/reservations.ts:54399:inventoryReservationsAt",
               "kind": "FunctionDeclaration",
-              "line": 1038,
+              "line": 1073,
               "name": "inventoryReservationsAt",
               "reason": "resolved-call"
             }
@@ -48248,9 +48248,9 @@
             "column": 1,
             "file": "src/reservations.ts",
             "hasBody": true,
-            "id": "src/reservations.ts:52430:inventoryReservationsAt",
+            "id": "src/reservations.ts:54399:inventoryReservationsAt",
             "kind": "FunctionDeclaration",
-            "line": 1038,
+            "line": 1073,
             "name": "inventoryReservationsAt"
           },
           "test": "test/indexed-reservations.test.ts"
@@ -48277,9 +48277,9 @@
           "column": 1,
           "file": "src/reservations.ts",
           "hasBody": true,
-          "id": "src/reservations.ts:52430:inventoryReservationsAt",
+          "id": "src/reservations.ts:54399:inventoryReservationsAt",
           "kind": "FunctionDeclaration",
-          "line": 1038,
+          "line": 1073,
           "name": "inventoryReservationsAt"
         }
       ],
@@ -49263,10 +49263,10 @@
               "column": 128,
               "file": "test/indexed-reservations.test.ts",
               "hasBody": true,
-              "id": "test/indexed-reservations.test.ts:103953:<anonymous@1726>",
+              "id": "test/indexed-reservations.test.ts:104075:<anonymous@1728>",
               "kind": "ArrowFunction",
-              "line": 1726,
-              "name": "<anonymous@1726>",
+              "line": 1728,
+              "name": "<anonymous@1728>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -51390,9 +51390,9 @@
               "column": 1,
               "file": "src/reservations.ts",
               "hasBody": true,
-              "id": "src/reservations.ts:66059:markInventoryReservationConsumed",
+              "id": "src/reservations.ts:68028:markInventoryReservationConsumed",
               "kind": "FunctionDeclaration",
-              "line": 1381,
+              "line": 1416,
               "name": "markInventoryReservationConsumed",
               "reason": "resolved-call"
             }
@@ -51401,9 +51401,9 @@
             "column": 1,
             "file": "src/reservations.ts",
             "hasBody": true,
-            "id": "src/reservations.ts:66059:markInventoryReservationConsumed",
+            "id": "src/reservations.ts:68028:markInventoryReservationConsumed",
             "kind": "FunctionDeclaration",
-            "line": 1381,
+            "line": 1416,
             "name": "markInventoryReservationConsumed"
           },
           "test": "test/review-hardening.test.ts"
@@ -51430,9 +51430,9 @@
           "column": 1,
           "file": "src/reservations.ts",
           "hasBody": true,
-          "id": "src/reservations.ts:66059:markInventoryReservationConsumed",
+          "id": "src/reservations.ts:68028:markInventoryReservationConsumed",
           "kind": "FunctionDeclaration",
-          "line": 1381,
+          "line": 1416,
           "name": "markInventoryReservationConsumed"
         }
       ],
@@ -52062,20 +52062,20 @@
               "column": 53,
               "file": "test/indexed-clinical-parity.test.ts",
               "hasBody": true,
-              "id": "test/indexed-clinical-parity.test.ts:15163:<anonymous@223>",
+              "id": "test/indexed-clinical-parity.test.ts:14738:<anonymous@215>",
               "kind": "ArrowFunction",
-              "line": 223,
-              "name": "<anonymous@223>",
+              "line": 215,
+              "name": "<anonymous@215>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 213,
               "file": "test/indexed-clinical-parity.test.ts",
               "hasBody": true,
-              "id": "test/indexed-clinical-parity.test.ts:44890:<anonymous@771>",
+              "id": "test/indexed-clinical-parity.test.ts:44465:<anonymous@763>",
               "kind": "ArrowFunction",
-              "line": 771,
-              "name": "<anonymous@771>",
+              "line": 763,
+              "name": "<anonymous@763>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -56093,9 +56093,9 @@
               "column": 1,
               "file": "src/reservations.ts",
               "hasBody": true,
-              "id": "src/reservations.ts:56195:refineInventoryReservation",
+              "id": "src/reservations.ts:58164:refineInventoryReservation",
               "kind": "FunctionDeclaration",
-              "line": 1120,
+              "line": 1155,
               "name": "refineInventoryReservation",
               "reason": "resolved-call"
             }
@@ -56104,9 +56104,9 @@
             "column": 1,
             "file": "src/reservations.ts",
             "hasBody": true,
-            "id": "src/reservations.ts:56195:refineInventoryReservation",
+            "id": "src/reservations.ts:58164:refineInventoryReservation",
             "kind": "FunctionDeclaration",
-            "line": 1120,
+            "line": 1155,
             "name": "refineInventoryReservation"
           },
           "test": "test/review-hardening.test.ts"
@@ -56133,9 +56133,9 @@
           "column": 1,
           "file": "src/reservations.ts",
           "hasBody": true,
-          "id": "src/reservations.ts:56195:refineInventoryReservation",
+          "id": "src/reservations.ts:58164:refineInventoryReservation",
           "kind": "FunctionDeclaration",
-          "line": 1120,
+          "line": 1155,
           "name": "refineInventoryReservation"
         }
       ],
@@ -56234,9 +56234,9 @@
               "column": 1,
               "file": "src/reservations.ts",
               "hasBody": true,
-              "id": "src/reservations.ts:62317:releaseInventoryReservation",
+              "id": "src/reservations.ts:64286:releaseInventoryReservation",
               "kind": "FunctionDeclaration",
-              "line": 1279,
+              "line": 1314,
               "name": "releaseInventoryReservation",
               "reason": "resolved-call"
             }
@@ -56245,9 +56245,9 @@
             "column": 1,
             "file": "src/reservations.ts",
             "hasBody": true,
-            "id": "src/reservations.ts:62317:releaseInventoryReservation",
+            "id": "src/reservations.ts:64286:releaseInventoryReservation",
             "kind": "FunctionDeclaration",
-            "line": 1279,
+            "line": 1314,
             "name": "releaseInventoryReservation"
           },
           "test": "test/record-key-domain.test.ts"
@@ -56274,9 +56274,9 @@
           "column": 1,
           "file": "src/reservations.ts",
           "hasBody": true,
-          "id": "src/reservations.ts:62317:releaseInventoryReservation",
+          "id": "src/reservations.ts:64286:releaseInventoryReservation",
           "kind": "FunctionDeclaration",
-          "line": 1279,
+          "line": 1314,
           "name": "releaseInventoryReservation"
         }
       ],
@@ -72326,20 +72326,20 @@
               "column": 53,
               "file": "test/indexed-clinical-parity.test.ts",
               "hasBody": true,
-              "id": "test/indexed-clinical-parity.test.ts:15163:<anonymous@223>",
+              "id": "test/indexed-clinical-parity.test.ts:14738:<anonymous@215>",
               "kind": "ArrowFunction",
-              "line": 223,
-              "name": "<anonymous@223>",
+              "line": 215,
+              "name": "<anonymous@215>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 213,
               "file": "test/indexed-clinical-parity.test.ts",
               "hasBody": true,
-              "id": "test/indexed-clinical-parity.test.ts:44890:<anonymous@771>",
+              "id": "test/indexed-clinical-parity.test.ts:44465:<anonymous@763>",
               "kind": "ArrowFunction",
-              "line": 771,
-              "name": "<anonymous@771>",
+              "line": 763,
+              "name": "<anonymous@763>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -96037,10 +96037,10 @@
               "column": 77,
               "file": "test/indexed-reservations.test.ts",
               "hasBody": true,
-              "id": "test/indexed-reservations.test.ts:118155:<anonymous@1978>",
+              "id": "test/indexed-reservations.test.ts:118428:<anonymous@1982>",
               "kind": "ArrowFunction",
-              "line": 1978,
-              "name": "<anonymous@1978>",
+              "line": 1982,
+              "name": "<anonymous@1982>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -97604,20 +97604,20 @@
               "column": 53,
               "file": "test/indexed-clinical-parity.test.ts",
               "hasBody": true,
-              "id": "test/indexed-clinical-parity.test.ts:15163:<anonymous@223>",
+              "id": "test/indexed-clinical-parity.test.ts:14738:<anonymous@215>",
               "kind": "ArrowFunction",
-              "line": 223,
-              "name": "<anonymous@223>",
+              "line": 215,
+              "name": "<anonymous@215>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 98,
               "file": "test/indexed-clinical-parity.test.ts",
               "hasBody": true,
-              "id": "test/indexed-clinical-parity.test.ts:25106:<anonymous@414>",
+              "id": "test/indexed-clinical-parity.test.ts:24681:<anonymous@406>",
               "kind": "ArrowFunction",
-              "line": 414,
-              "name": "<anonymous@414>",
+              "line": 406,
+              "name": "<anonymous@406>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -99576,10 +99576,10 @@
               "column": 74,
               "file": "test/indexed-reservations.test.ts",
               "hasBody": true,
-              "id": "test/indexed-reservations.test.ts:127759:<anonymous@2112>",
+              "id": "test/indexed-reservations.test.ts:128181:<anonymous@2118>",
               "kind": "ArrowFunction",
-              "line": 2112,
-              "name": "<anonymous@2112>",
+              "line": 2118,
+              "name": "<anonymous@2118>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -101910,10 +101910,10 @@
               "column": 83,
               "file": "test/indexed-reservations.test.ts",
               "hasBody": true,
-              "id": "test/indexed-reservations.test.ts:112882:<anonymous@1904>",
+              "id": "test/indexed-reservations.test.ts:113004:<anonymous@1906>",
               "kind": "ArrowFunction",
-              "line": 1904,
-              "name": "<anonymous@1904>",
+              "line": 1906,
+              "name": "<anonymous@1906>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -104379,20 +104379,20 @@
               "column": 53,
               "file": "test/indexed-clinical-parity.test.ts",
               "hasBody": true,
-              "id": "test/indexed-clinical-parity.test.ts:15163:<anonymous@223>",
+              "id": "test/indexed-clinical-parity.test.ts:14738:<anonymous@215>",
               "kind": "ArrowFunction",
-              "line": 223,
-              "name": "<anonymous@223>",
+              "line": 215,
+              "name": "<anonymous@215>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 98,
               "file": "test/indexed-clinical-parity.test.ts",
               "hasBody": true,
-              "id": "test/indexed-clinical-parity.test.ts:25106:<anonymous@414>",
+              "id": "test/indexed-clinical-parity.test.ts:24681:<anonymous@406>",
               "kind": "ArrowFunction",
-              "line": 414,
-              "name": "<anonymous@414>",
+              "line": 406,
+              "name": "<anonymous@406>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -109973,20 +109973,20 @@
               "column": 49,
               "file": "test/indexed-clinical-parity.test.ts",
               "hasBody": true,
-              "id": "test/indexed-clinical-parity.test.ts:7427:<anonymous@112>",
+              "id": "test/indexed-clinical-parity.test.ts:6964:<anonymous@104>",
               "kind": "ArrowFunction",
-              "line": 112,
-              "name": "<anonymous@112>",
+              "line": 104,
+              "name": "<anonymous@104>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 89,
               "file": "test/indexed-clinical-parity.test.ts",
               "hasBody": true,
-              "id": "test/indexed-clinical-parity.test.ts:8515:<anonymous@127>",
+              "id": "test/indexed-clinical-parity.test.ts:8054:<anonymous@119>",
               "kind": "ArrowFunction",
-              "line": 127,
-              "name": "<anonymous@127>",
+              "line": 119,
+              "name": "<anonymous@119>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -116201,7 +116201,7 @@
           "path": "src/recorded-movement.ts"
         },
         {
-          "occurrences": 17,
+          "occurrences": 19,
           "path": "src/reservation-index.ts"
         },
         {
@@ -118660,6 +118660,45 @@
       ],
       "status": "covered"
     },
+    "catalog-publication-draft": {
+      "adapterCoverage": [
+        "memory",
+        "all-operation-failpoints"
+      ],
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-storage-refinement.test.ts",
+        "test/catalog-publication.test.ts",
+        "test/catalog-lifecycle.test.ts",
+        "test/catalog-extension.test.ts",
+        "test/indexed-catalog.test.ts"
+      ],
+      "gaps": [
+        "GAP-HASH-COLLISION-ASSUMPTION",
+        "GAP-DB-IMPLEMENTATION-UNBOUNDED"
+      ],
+      "inputMapping": "Declared keyed changes, their deterministic delta commitment, or an explicit complete snapshot and operation identity map to retained meanings and one abstract publication step.",
+      "invariants": [
+        "PublishedSnapshotsRemainRetained",
+        "PublishedMeaningsNeverChange",
+        "OnePublicationPerOperation",
+        "PartialWritesAreInvisible",
+        "ApplyingEventuallyTerminates"
+      ],
+      "models": [
+        "CatalogPublication",
+        "InventoryOperation",
+        "PublishedHeadCAS",
+        "RepairLiveness"
+      ],
+      "rejectionRelation": "Invalid event identities or occurrence time and an empty publication delta reject through shared event validation. Declaration admission and durable stale-head or changed-intent checks belong to callers.",
+      "resultMapping": "Returns an InventoryEventDraft containing the admitted catalogue delta and its commitment, with no stock effects. It does not publish a world or return a durable receipt or replay flag.",
+      "retryRelation": "Repeated calls construct drafts from the supplied immutable inputs. No operation is acquired, no receipt is retained and no retained-intent replay check occurs here; durable publication belongs to the caller.",
+      "stateProjection": [
+        "abstractInventoryState"
+      ],
+      "status": "covered"
+    },
     "collection-read": {
       "adapterCoverage": [
         "memory"
@@ -119293,6 +119332,58 @@
       "stateProjection": [
         "abstractInventoryState",
         "abstractOperationResult"
+      ],
+      "status": "covered"
+    },
+    "placement-candidates": {
+      "adapterCoverage": [
+        "memory"
+      ],
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/read-model.test.ts",
+        "test/read-snapshot.test.ts",
+        "test/availability.test.ts",
+        "test/containers.test.ts",
+        "test/keyed-catalog-admission.test.ts",
+        "test/indexed-catalog.test.ts"
+      ],
+      "gaps": [],
+      "inputMapping": "Selector, catalogue identity/dependency, direct-placement, subtree, and time fields map to a query over one published abstract revision.",
+      "invariants": [
+        "ActiveIsRetained",
+        "PublishedMeaningsNeverChange",
+        "HeadReferencesCompleteWorld",
+        "ReportMatchesCurrentTruth",
+        "CurrentPhysicalStateIsExclusive",
+        "UnresolvedStockStillExists",
+        "PlacementIsAcyclic",
+        "AncestorMovePreservesDirectStockAnchors",
+        "ReportsMatchExactPhysicalIdentity",
+        "PoolReportMatchesExactPhysicalTruth",
+        "ReportMatchesCurrentPhysicalTruth",
+        "OriginalHistoryIsNeverErased",
+        "HeadFollowsPublishedAttempts"
+      ],
+      "models": [
+        "CatalogPublication",
+        "PublishedHeadCAS",
+        "ResourceDimensions",
+        "PlacementGraph",
+        "UseByReservation",
+        "ReservationScope",
+        "CollectionView",
+        "FungibilityPool",
+        "CorrectionHistory"
+      ],
+      "rejectionRelation": "Consumes an already normalized selector and conforming complete postings; errors from supplied posting readers propagate. Undefined is the normal item-index fallback, not a rejection. This helper does not validate retained catalogue definitions or apply the full selector.",
+      "resultMapping": "Returns direct-placement or bounded-subtree candidate position IDs, which can include positions outside other selector constraints, or undefined to retain the caller item/revision-index fallback. The caller applies the full selector before returning selected positions.",
+      "retryRelation": "Pure read over the supplied postings: the same normalized selector, candidate count and unchanged postings produce the same candidate choice. No durable retry identity or publication fence is acquired.",
+      "stateProjection": [
+        "abstractInventoryState",
+        "abstractReservationState",
+        "abstractCountState",
+        "abstractTraceabilityState"
       ],
       "status": "covered"
     },
@@ -120015,5 +120106,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "eee15e1d586cd57dc657ec4618174726ad222eb104f09b10391fb197a60edb98"
+  "surfaceSha256": "385c21916038ee452f505d2cc7e1327005ea8d9fcea16158e7b0de344a1229ab"
 }
