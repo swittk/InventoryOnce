@@ -78178,7 +78178,7 @@
       "optional": false,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/catalog.ts:3649:13.lotId": {
+    "anonymous@src/catalog.ts:3727:13.lotId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78201,7 +78201,7 @@
       "optional": true,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/catalog.ts:3649:13.qualifiedDimensions": {
+    "anonymous@src/catalog.ts:3727:13.qualifiedDimensions": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78224,7 +78224,7 @@
       "optional": true,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/catalog.ts:3649:13.serialId": {
+    "anonymous@src/catalog.ts:3727:13.serialId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78247,7 +78247,7 @@
       "optional": true,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/catalog.ts:3655:45.dimensionId": {
+    "anonymous@src/catalog.ts:3733:45.dimensionId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78270,7 +78270,7 @@
       "optional": false,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/catalog.ts:3655:45.valueId": {
+    "anonymous@src/catalog.ts:3733:45.valueId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -79682,5 +79682,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "385c21916038ee452f505d2cc7e1327005ea8d9fcea16158e7b0de344a1229ab"
+  "surfaceSha256": "b1714dab3118affbdacf0842fbca4138d85ea0d6c0972e8a26c5a6c09cb0dbd7"
 }
