@@ -1684,35 +1684,42 @@ it.each(["stock", "catalog"] as const)("reuses the captured scalar family after 
   const before = storage.readSegmentedStockHead();
   const retained = await storage.readOperation(command.operationId);
   const readOperation = storage.readOperation.bind(storage);
-  /** Initial selection remains uncontended; the stock peer starts only after replay has found its retained operation. */
+  /** Publish exactly one real peer after the completed operation is read and before replay receives it. */
   let retainedReplay = false;
+  let publications = 0;
+  let peerHead: InventorySegmentedStockHead | undefined;
   const operations = vi.spyOn(storage, "readOperation").mockImplementation(async (operationId) => {
     const operation = await readOperation(operationId);
-    if (operationId === command.operationId && operation?.state === InventoryDurableOperationState.Completed) retainedReplay = true;
+    if (operationId === command.operationId && operation?.state === InventoryDurableOperationState.Completed) {
+      retainedReplay = true;
+      if (publications === 0) {
+        publications += 1;
+        if (peerKind === "stock") {
+          await inventory.stock.receive({ operationId: "scalar-replay-stock-peer", occurredAtEpochMs: time2,
+            to: { itemId: unrelated.itemId, placementNodeId: "elsewhere" }, amount: stockAmount("1", "piece") });
+        } else {
+          const peerItem = defineScalarInventoryItem({
+            itemId: unrelated.itemId, revisionId: unrelated.itemId + "-v2", unit: "piece",
+          });
+          await inventory.catalog.extend({
+            operationId: "scalar-replay-catalog-peer", occurredAtEpochMs: time2,
+            extension: { itemRevisions: [peerItem], activeItemRevisionIds: { [unrelated.itemId]: peerItem.revisionId } },
+          });
+        }
+        peerHead = storage.readSegmentedStockHead();
+      }
+    }
     return operation;
   });
   const readRecords = storage.readInventoryCatalogRecords.bind(storage);
-  /** A redundant result capture races real unrelated stock or catalogue publications. */
-  let publications = 0;
+  /** Completed replay must keep its coherent family without another selected-family acquisition. */
+  let replayFamilyReads = 0;
   const reader: InventoryCatalogKeyedReader = storage;
   const definitions = vi.spyOn(reader, "readInventoryCatalogRecords").mockImplementation(async (input) => {
-    const rows = await readRecords(input);
     if (retainedReplay && input.keys.some((key) => key.kind === InventoryCatalogRecordKind.ActiveItem && key.id === first.item.itemId)) {
-      publications += 1;
-      if (peerKind === "stock") {
-        await inventory.stock.receive({ operationId: "scalar-replay-stock-peer-" + publications, occurredAtEpochMs: time2,
-          to: { itemId: unrelated.itemId, placementNodeId: "elsewhere" }, amount: stockAmount("1", "piece") });
-      } else {
-        const peerItem = defineScalarInventoryItem({
-          itemId: unrelated.itemId, revisionId: unrelated.itemId + "-v" + (publications + 1), unit: "piece",
-        });
-        await inventory.catalog.extend({
-          operationId: "scalar-replay-catalog-peer-" + publications, occurredAtEpochMs: time2,
-          extension: { itemRevisions: [peerItem], activeItemRevisionIds: { [unrelated.itemId]: peerItem.revisionId } },
-        });
-      }
+      replayFamilyReads += 1;
     }
-    return rows;
+    return readRecords(input);
   });
   const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Scalar replay materialized the world."));
   try {
@@ -1721,10 +1728,18 @@ it.each(["stock", "catalog"] as const)("reuses the captured scalar family after 
     expect(replayed.catalog.activeItem(first.item.itemId)).toEqual(first.item);
     expect(replayed.catalog.packagingRevisionsForItemRevision(selected.item.revisionId)).toEqual(selected.packaging);
     expect(retainedReplay).toBe(true);
-    expect(publications).toBe(0);
-    expect(storage.readSegmentedStockHead()).toEqual(before);
+    expect(publications).toBe(1);
+    expect(replayFamilyReads).toBe(0);
+    expect(peerHead).toMatchObject({ worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1 });
+    expect(storage.readSegmentedStockHead()).toEqual(peerHead);
     expect(await readOperation(command.operationId)).toEqual(retained);
-    expect(storage.readPositionSegment().positionsByItemRevision(unrelated.revisionId)).toEqual([]);
+    const peerPositions = storage.readPositionSegment().positionsByItemRevision(unrelated.revisionId);
+    if (peerKind === "stock") {
+      expect(peerPositions).toHaveLength(1);
+      expect(peerPositions[0]?.measurements.primary.quantity.amountMinor).toBe(1);
+    } else {
+      expect(peerPositions).toEqual([]);
+    }
     expect(world).not.toHaveBeenCalled();
   } finally {
     definitions.mockRestore(); operations.mockRestore(); world.mockRestore();
@@ -1841,6 +1856,53 @@ it.each([false, true])("retains append-only audit text when a peer publishes the
   expect((await backing.readOperation(command.operationId))?.event?.reason).toBe("Accepted package path: append-only");
   expect(reason.mock.calls).toEqual([[InventoryScalarCatalogPublicationKind.AppendOnly]]);
   expect(backing.readSegmentedStockHead()).toMatchObject({ worldRevision: 3, recordSequence: 3 });
+});
+
+/** Repair must return the newly published active pointer even when both scalar families were retained before Begin. */
+it.each([false, true])("repairs an interrupted activation of a retained scalar family (canonical=%s)", async (canonical) => {
+  const operationId = "pending-retained-scalar-activation";
+  let interrupted = false;
+  const backing = createInMemoryInventoryDurableStorage({
+    /** Retain the real activation plan without publishing its pointer change. */
+    failpoint: (point) => {
+      if (!interrupted && point.operationId === operationId &&
+          point.stage === InventoryStorageWriteStage.Begin && point.timing === "after") {
+        interrupted = true;
+        throw new Error("Interrupted retained scalar activation.");
+      }
+    },
+  });
+  const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+  const first = defineRevision({ itemId: "pending-retained-scalar", primaryUnit: "piece",
+    packageLevels: [{ unit: "box", primaryQuantity: "10" }] });
+  const selected = defineRevision({ itemId: first.item.itemId, primaryUnit: "piece",
+    packageLevels: [{ unit: "box", primaryQuantity: "20" }] });
+  const inventory = createInventoryOnce({ storage });
+  await inventory.catalog.extend({
+    operationId: "pending-retained-scalar-base", occurredAtEpochMs: time0,
+    extension: { itemRevisions: [first.item, selected.item], packagingRevisions: [...first.packaging, ...selected.packaging],
+      activeItemRevisionIds: { [first.item.itemId]: first.item.revisionId } },
+  });
+  const command = {
+    storage, operationId, occurredAtEpochMs: time1, itemId: first.item.itemId, requestedUnit: "box",
+    allowCreate: false, activateRevision: true,
+    seed: { primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "20" }] },
+  };
+  const before = backing.readSegmentedStockHead();
+  await expect(ensureInventoryScalarCatalogRevision(command)).rejects.toThrow("Interrupted retained scalar activation.");
+  const applying = await backing.readOperation(operationId);
+  expect(applying?.state).toBe(InventoryDurableOperationState.Applying);
+  expect(backing.readSegmentedStockHead()).toEqual(before);
+  const repaired = await ensureInventoryScalarCatalogRevision(command);
+  expect(repaired).toMatchObject({ itemRevisionId: selected.item.revisionId, published: false, replayed: true });
+  expect(repaired.catalog.activeItem(first.item.itemId)).toEqual(selected.item);
+  expect(repaired.catalog.packagingRevisionsForItemRevision(selected.item.revisionId)).toEqual(selected.packaging);
+  expect(await backing.readOperation(operationId)).toMatchObject({
+    state: InventoryDurableOperationState.Completed, receipt: applying?.receipt,
+  });
+  expect(backing.readSegmentedStockHead()).toMatchObject({
+    worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1,
+  });
 });
 
 /** A pending first publication still needs the newly retained family after its repair completes. */

@@ -6,7 +6,7 @@ import type {
 } from "./catalog.js";
 import { prepareInventoryExtensibleCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
 import { InventoryCatalogQueryIndex, InventoryCatalogRecordKind } from "./keyed-catalog-contract.js";
-import { captureInventoryItemCatalog } from "./scoped-catalog-context.js";
+import { captureInventoryItemCatalog, type InventoryItemCatalogInspectionInput } from "./scoped-catalog-context.js";
 import type { ItemId } from "./model.js";
 import {
   parseQuantity,
@@ -126,7 +126,8 @@ export async function ensureInventoryScalarCatalogRevision({
 }: EnsureInventoryScalarCatalogRevisionInput): Promise<EnsureInventoryScalarCatalogRevisionResult> {
   const normalizedItemId = requireCatalogIdentity(itemId, "itemId");
   const normalizedRequestedUnit = normalizeCatalogUnit(requestedUnit);
-  const { catalog } = await captureInventoryItemCatalog({ storage }, { itemId: normalizedItemId }, false);
+  const capturedCatalog = await captureInventoryItemCatalog({ storage }, { itemId: normalizedItemId }, false);
+  const { catalog } = capturedCatalog;
   const activeItem = catalog.itemRevisionsForItem(normalizedItemId).length === 0
     ? undefined : catalog.activeItem(normalizedItemId);
   const activeRevisionId = activeItem?.revisionId;
@@ -213,7 +214,7 @@ export async function ensureInventoryScalarCatalogRevision({
       storage,
       itemId: normalizedItemId,
       requestedUnit: normalizedRequestedUnit,
-      retainedCatalog: catalog,
+      retainedContext: capturedCatalog,
       selectedDefinitions: {
         /** Activation selects the retained item without invoking the application factory. */
         item: selected,
@@ -300,8 +301,8 @@ interface PublishScalarCatalogInput {
   readonly itemId: ItemId;
   /** Exact command unit that must resolve inside the selected retained revision. */
   readonly requestedUnit: string;
-  /** Initial coherent lookup when the selected item and complete package family were already retained. */
-  readonly retainedCatalog?: InventoryCatalogLookup;
+  /** Coherent lookup and publication fence for an already retained item and complete package family. */
+  readonly retainedContext?: InventoryItemCatalogInspectionInput;
   /** Complete candidate or retained item/package meaning selected by this publication. */
   readonly selectedDefinitions: InventoryScalarCatalogDefinitions;
   /** Complete normalized physical meaning selected by this scalar command. */
@@ -337,7 +338,7 @@ async function publishScalarCatalog({
   storage,
   itemId,
   requestedUnit,
-  retainedCatalog,
+  retainedContext,
   selectedDefinitions,
   declaration,
   allowCreate,
@@ -456,10 +457,14 @@ async function publishScalarCatalog({
       expectedActiveItem: { itemId, revisionId: expectedActiveItemRevisionId },
     }),
   });
-  // Retained activation already has a coherent selected family. Only repair of a new
-  // declaration needs another capture to acquire definitions absent from the initial lookup.
+  // A replay published after the initial capture can repair its active pointer or add a
+  // new family. Older completed receipts keep that coherent selection despite unrelated peers.
   const publishedCatalog = publication.replayed
-    ? selectedCatalog(retainedCatalog ?? (await captureInventoryItemCatalog({ storage }, { itemId }, false)).catalog)
+    ? selectedCatalog(
+      retainedContext !== undefined && publication.receipt.worldRevision <= retainedContext.fence.worldRevision
+        ? retainedContext.catalog
+        : (await captureInventoryItemCatalog({ storage }, { itemId }, false)).catalog,
+    )
     : publication.catalog;
   return {
     catalog: publishedCatalog,
