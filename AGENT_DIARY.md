@@ -4187,3 +4187,12 @@ The storage entrypoint dependency-index helper now uses the existing retained-hi
 Review32 exposed repeated filtering of the unsubmitted rows in one captured reservation pool when reached claims each allowed the shared lot and a distinct alternative. The private dependency planner now builds exact lot postings lazily for finite allowlists and removes covered candidates from both private indexes. It still applies the full selector, retains failed candidates for later scopes, captures the complete signed pool once, and submits each discovered frontier at both authority cuts. Unrestricted selectors keep their existing traversal.
 
 Two real public reservation regressions preserved their original unchanged-source failures: 12 and 24 reached claims made 78 and 300 predicate visits against predeclared bounds of 24 and 48. With the correction, those visits are 12 and 24; the complete existing reservation file passes all 65 cases, both strict TypeScript checks pass, the one pool read and complete peer closures remain observed, and native world fallback remains trapped. The diary is the only change appended after these focused checks. No claim is made about a globally linear bound for unrestricted selectors.
+
+
+## 2026-12-04 — Preserve catalogue retry meaning and reuse roll-up evidence
+
+Catalogue extension intent now treats identical normalized revision repeats as admission no-ops across all six definition families, while retaining distinct conflicting meanings. Scalar activation retries remain valid after a peer adds a one-to-one primary-unit alias; fresh publications still fence the complete captured package family, and exact non-primary package identities remain part of retry intent.
+
+Keyed collection admission reuses proven membership from completed new roll-ups only for the exact item revisions requested by their conversions. Unrequested membership still uses the existing traversal, and a single new roll-up over a retained chain keeps its bounded walk.
+
+Five focused regression cases first failed on the prior source. The corrected source passed those cases and 27 existing controls, plus both strict TypeScript checks. These focused checks preserve fresh-family race rejection, immutable intent conflicts, retained roll-up membership validation, and current-selection behavior.

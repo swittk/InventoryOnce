@@ -1879,3 +1879,62 @@ it("publishes output-only transformation membership through the reference store"
   });
   expect(lookup.transformationsForItem(to.itemId)).toEqual([transformation]);
 });
+
+it("reuses exact membership across newly declared nested roll-ups", async () => {
+  const item = pieceItem("new-rollup-leaf", "new-rollup-leaf-v1");
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [item], activeItemRevisionIds: { [item.itemId]: item.revisionId },
+  });
+  /** Every newly declared level asks the same one-item membership question. */
+  const rollups: NonNullable<InventoryCollectionDefinitionRevision["rollups"]> = [{
+    rollupId: "pieces", basisAxisId: item.primaryAxis.axisId, basisUnit: item.primaryAxis.unit,
+    members: [{
+      itemRevisionId: item.revisionId, measurementAxisId: item.primaryAxis.axisId,
+      memberQuantity: parseQuantity("1", "piece"), rollupQuantity: parseQuantity("1", "piece"),
+    }],
+  }];
+  /** A small chain makes repeated descendant work observable without a timing benchmark. */
+  const collections: InventoryCollectionDefinitionRevision[] = [];
+  for (let index = 0; index < 32; index += 1) {
+    const revisionId = "new-rollup-chain-" + index;
+    collections.push({
+      collectionId: revisionId, revisionId, rollups,
+      members: [index === 0
+        ? { kind: InventoryCollectionMemberKind.ItemRevision, revisionId: item.revisionId }
+        : { kind: InventoryCollectionMemberKind.CollectionRevision, revisionId: "new-rollup-chain-" + (index - 1) }],
+    });
+  }
+  /** Parent-first input must retain the same canonical definitions as ordinary catalogue extension. */
+  const extension = {
+    collectionRevisions: [...collections].reverse(),
+    activeCollectionRevisionIds: Object.fromEntries(collections.map((collection) => [collection.collectionId, collection.revisionId])),
+  };
+  const canonical = extendInventoryCatalog({ catalog, ...extension });
+  const fixture = keyedCatalogFixture(catalog);
+  const collectionIds = new Set(collections.map((collection) => collection.revisionId));
+  /** Count ordinary map accesses returning collection definitions, leaving all production behavior intact. */
+  const nativeGet = Map.prototype.get;
+  let definitionLookups = 0;
+  let admissionLookups = 0;
+  const observe = vi.spyOn(Map.prototype, "get").mockImplementation(function <Key, Value>(this: Map<Key, Value>, key: Key) {
+    const value = nativeGet.call(this, key);
+    if (typeof key === "string" && collectionIds.has(key) && typeof value === "object" && value !== null &&
+        "collectionId" in value && "members" in value) definitionLookups += 1;
+    return value;
+  });
+  try {
+    const delta = await prepareInventoryCatalogDelta({
+      reader: fixture.reader, catalogRoot: fixture.catalogRoot, extension,
+    });
+    admissionLookups = definitionLookups;
+    for (const collection of collections) {
+      expect(delta.records.find((record) =>
+        record.kind === InventoryCatalogRecordKind.CollectionRevision && record.definition.revisionId === collection.revisionId,
+      )).toMatchObject({ definition: canonical.collectionRevision(collection.revisionId) });
+    }
+    expect(delta.records).toHaveLength(collections.length * 2);
+  } finally {
+    observe.mockRestore();
+  }
+  expect(admissionLookups).toBeLessThanOrEqual(collections.length * 8);
+});

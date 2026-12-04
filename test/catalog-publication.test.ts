@@ -1134,3 +1134,42 @@ it.each([false, true])("keeps explicit topology identities with incidental appli
   await expect(inventory.placement.move({ ...command, into: "changed-shelf" })).rejects.toThrow("changed intent");
   expect(backing.readSegmentedStockHead()).toEqual(head);
 });
+
+it.each([false, true])("resumes an extension after an identical revision repeat is removed (canonical=%s)", async (canonical) => {
+  const item = defineScalarInventoryItem({
+    itemId: "repeated-intent", revisionId: "repeated-intent-v1", axisId: "pieces", unit: "piece",
+  });
+  /** Stop once after the real adapter freezes the plan, before it publishes any world change. */
+  let interrupted = false;
+  const operationId = "repeated-intent-extension";
+  const backing = createInMemoryInventoryDurableStorage({ failpoint: (point) => {
+    if (!interrupted && point.operationId === operationId &&
+        point.stage === InventoryStorageWriteStage.Begin && point.timing === "after") {
+      interrupted = true;
+      throw new Error("Interrupted repeated catalogue declaration.");
+    }
+  } });
+  const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+  const inventory = createInventoryOnce({ storage, clock: clockAt(time3) });
+  const command = { operationId, occurredAtEpochMs: time0,
+    extension: { itemRevisions: [item, item], activeItemRevisionIds: { [item.itemId]: item.revisionId } } };
+  const before = backing.readSegmentedStockHead();
+  await expect(inventory.catalog.extend(command)).rejects.toThrow("Interrupted repeated catalogue declaration.");
+  const applying = await backing.readOperation(operationId);
+  expect(applying?.state).toBe(InventoryDurableOperationState.Applying);
+  expect(backing.readSegmentedStockHead()).toEqual(before);
+  /** Equal definitions are admission no-ops; changing their multiplicity must preserve the frozen operation. */
+  const replayed = await inventory.catalog.extend({ ...command,
+    extension: { ...command.extension, itemRevisions: [item] } });
+  expect(replayed.replayed).toBe(true);
+  expect((await inventory.catalog.activeItem(item.itemId)).revisionId).toBe(item.revisionId);
+  const completed = await backing.readOperation(operationId);
+  expect(completed?.state).toBe(InventoryDurableOperationState.Completed);
+  const completedHead = backing.readSegmentedStockHead();
+  /** A conflicting definition with the same revision identity remains a different authored intent. */
+  await expect(inventory.catalog.extend({ ...command,
+    extension: { ...command.extension, itemRevisions: [item, { ...item, metadata: { meaning: "changed" } }] } }))
+    .rejects.toThrow("changed intent");
+  expect(await backing.readOperation(operationId)).toEqual(completed);
+  expect(backing.readSegmentedStockHead()).toEqual(completedHead);
+});

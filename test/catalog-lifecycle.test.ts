@@ -1942,3 +1942,34 @@ it.each([false, true])("acquires a new scalar family after repairing its pending
     worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1,
   });
 });
+
+it.each([false, true])("replays an exact scalar activation after a peer adds a primary-unit alias (canonical=%s)", async (canonical) => {
+  const backing = createInMemoryInventoryDurableStorage();
+  const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+  const inventory = createInventoryOnce({ storage });
+  const active = defineRevision({ itemId: "alias-replay", primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "10" }] });
+  const selected = defineRevision({ itemId: active.item.itemId, primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "20" }] });
+  await inventory.catalog.extend({ operationId: "alias-replay-base", occurredAtEpochMs: time0,
+    extension: { itemRevisions: [active.item, selected.item], packagingRevisions: [...active.packaging, ...selected.packaging],
+      activeItemRevisionIds: { [active.item.itemId]: active.item.revisionId } } });
+  /** This immutable command selects an existing physical revision and retains its completed activation. */
+  const command = { storage, itemId: active.item.itemId, requestedUnit: "box", allowCreate: false, activateRevision: true,
+    seed: { primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "20" }] },
+    operationId: "alias-replay-activation", occurredAtEpochMs: time1 };
+  const published = await ensureInventoryScalarCatalogRevision(command);
+  expect(published).toMatchObject({ itemRevisionId: selected.item.revisionId, published: true, replayed: false });
+  const retained = await backing.readOperation(command.operationId);
+  /** A public peer append adds a valid physical alias and restores the other active revision. */
+  const alias = defineScalarInventoryPackaging({
+    revisionId: "alias-replay-piece", item: selected.item, packageUnit: "piece", contains: "1",
+  });
+  await inventory.catalog.extend({ operationId: "alias-replay-peer", occurredAtEpochMs: time2,
+    extension: { packagingRevisions: [alias], activeItemRevisionIds: { [active.item.itemId]: active.item.revisionId } } });
+  const peerHead = backing.readSegmentedStockHead();
+  const replayed = await ensureInventoryScalarCatalogRevision(command);
+  expect(replayed).toMatchObject({ itemRevisionId: selected.item.revisionId, published: false, replayed: true });
+  expect(replayed.catalog.activeItem(active.item.itemId)).toEqual(active.item);
+  expect(replayed.catalog.packagingRevisionsForItemRevision(selected.item.revisionId)).toContainEqual(alias);
+  expect(await backing.readOperation(command.operationId)).toEqual(retained);
+  expect(backing.readSegmentedStockHead()).toEqual(peerHead);
+});

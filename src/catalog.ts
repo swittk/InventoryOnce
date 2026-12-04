@@ -1168,12 +1168,21 @@ interface InventoryCollectionRollupMembershipInput {
     InventoryCollectionRevisionId,
     InventoryCollectionDefinitionRevision
   >;
+  /** Only exact items requested by this new collection's scalar conversions need membership evidence. */
+  readonly requestedItemRevisionIds: ReadonlySet<ItemRevisionId>;
+  /** Proven members from new roll-up-bearing children; unrequested items remain unknown. */
+  readonly completedMembershipByRevisionId: ReadonlyMap<
+    InventoryCollectionRevisionId,
+    ReadonlySet<ItemRevisionId>
+  >;
 }
 
 /** Derive membership for one roll-up-bearing collection without retaining intermediate flattened arrays. */
 function inventoryCollectionRollupMembership({
   members,
   normalizedByRevisionId,
+  requestedItemRevisionIds,
+  completedMembershipByRevisionId,
 }: InventoryCollectionRollupMembershipInput): ReadonlySet<ItemRevisionId> {
   /** Distinct exact items whose membership authorizes this collection's scalar roll-ups. */
   const itemRevisionIds = new Set<ItemRevisionId>();
@@ -1185,11 +1194,28 @@ function inventoryCollectionRollupMembership({
     const member = pending.pop();
     if (member === undefined) continue;
     if (member.kind === InventoryCollectionMemberKind.ItemRevision) {
-      itemRevisionIds.add(member.revisionId);
+      if (requestedItemRevisionIds.has(member.revisionId)) itemRevisionIds.add(member.revisionId);
       continue;
     }
     if (expanded.has(member.revisionId)) continue;
     expanded.add(member.revisionId);
+    /** Reuse a completed child only when it answers every membership question needed by this parent. */
+    const completed = completedMembershipByRevisionId.get(member.revisionId);
+    if (completed !== undefined) {
+      let coversRequestedItems = true;
+      for (const itemRevisionId of requestedItemRevisionIds) {
+        if (!completed.has(itemRevisionId)) {
+          coversRequestedItems = false;
+          break;
+        }
+      }
+      if (coversRequestedItems) {
+        for (const itemRevisionId of requestedItemRevisionIds) {
+          itemRevisionIds.add(itemRevisionId);
+        }
+        continue;
+      }
+    }
     const nested = normalizedByRevisionId.get(member.revisionId);
     if (nested === undefined) throw new Error("Nested inventory collection lost its normalized definition.");
     for (const nestedMember of nested.members) pending.push(nestedMember);
@@ -1240,6 +1266,11 @@ function normalizeInventoryCollectionDefinitions({
   const flattenedByRevisionId = new Map<
     InventoryCollectionRevisionId,
     readonly ItemRevisionId[]
+  >();
+  /** Cache only questions authored by new roll-ups, never every intermediate transitive membership. */
+  const completedRollupMembershipByRevisionId = new Map<
+    InventoryCollectionRevisionId,
+    ReadonlySet<ItemRevisionId>
   >();
   const visiting = new Set<InventoryCollectionRevisionId>();
 
@@ -1303,17 +1334,25 @@ function normalizeInventoryCollectionDefinitions({
             },
           })
         : undefined;
-      /** A keyed collection needs transitive membership only when it declares scalar roll-ups. */
-      const rollups = raw.rollups === undefined || raw.rollups.length === 0
-        ? []
-        : normalizeInventoryCollectionRollups(
-            raw.rollups,
-            flattenedItems === undefined
-              ? inventoryCollectionRollupMembership({ members, normalizedByRevisionId })
-              : new Set(flattenedItems),
-            itemByRevisionId,
-            currentRevisionId
-          );
+      /** A keyed collection needs transitive membership only for its declared scalar conversions. */
+      let rollups: readonly InventoryCollectionRollupDefinition[] = [];
+      if (raw.rollups !== undefined && raw.rollups.length > 0) {
+        const requestedItemRevisionIds = new Set<ItemRevisionId>();
+        for (const rollup of raw.rollups) {
+          for (const member of rollup.members) requestedItemRevisionIds.add(member.itemRevisionId);
+        }
+        const membership = flattenedItems === undefined
+          ? inventoryCollectionRollupMembership({
+              members, normalizedByRevisionId, requestedItemRevisionIds,
+              completedMembershipByRevisionId: completedRollupMembershipByRevisionId,
+            })
+          : new Set(flattenedItems);
+        rollups = normalizeInventoryCollectionRollups(raw.rollups, membership, itemByRevisionId, currentRevisionId);
+        if (flattenedItems === undefined) {
+          /** Successful validation proves every requested member; later parents may reuse these exact facts. */
+          completedRollupMembershipByRevisionId.set(currentRevisionId, membership);
+        }
+      }
       const normalized = cloneAndFreezeInventoryCollectionRevision({
         collectionId: raw.collectionId,
         revisionId: currentRevisionId,
@@ -3036,22 +3075,50 @@ function orderInventoryFungibilityDeclaration(
   return { ...pool, members: [...pool.members].sort(compareFungibilityMember) };
 }
 
-/** Fingerprint declared intent with admission's unordered-field ordering, independent of the current catalogue. */
+/** Collapse equal normalized declarations while retaining every distinct conflicting meaning in retry intent. */
+function uniqueInventoryCatalogDeclarations<Revision>(
+  revisions: readonly Revision[],
+  digest: (revision: Revision) => string
+): readonly Revision[] {
+  const seen = new Set<string>();
+  const unique: Revision[] = [];
+  for (const revision of revisions) {
+    const meaning = digest(revision);
+    if (seen.has(meaning)) continue;
+    seen.add(meaning);
+    unique.push(revision);
+  }
+  return unique;
+}
+
+/** Fingerprint declared intent with admission's no-op repeats and ordering, independent of the current catalogue. */
 export function inventoryCatalogExtensionDigest(extension: Omit<ExtendInventoryCatalogInput, "catalog">): string {
   return inventoryCatalogDigest({
     ...extension,
-    itemRevisions: (extension.itemRevisions ?? []).map(
-      /** Item admission orders axes and qualified dimensions by their existing identity comparators. */
-      (item) => ({ ...item,
-        independentAxes: [...item.independentAxes].sort(compareMeasurementAxisDefinition),
-        qualifiedDimensions: [...item.qualifiedDimensions].sort(compareDimensionDefinition),
-      }),
+    itemRevisions: uniqueInventoryCatalogDeclarations(
+      (extension.itemRevisions ?? []).map(
+        /** Item admission orders axes and qualified dimensions by their existing identity comparators. */
+        (item) => ({ ...item,
+          independentAxes: [...item.independentAxes].sort(compareMeasurementAxisDefinition),
+          qualifiedDimensions: [...item.qualifiedDimensions].sort(compareDimensionDefinition),
+        }),
+      ),
+      inventoryItemRevisionDigest,
     ),
     activeItemRevisionIds: extension.activeItemRevisionIds ?? {},
-    compositionRevisions: (extension.compositionRevisions ?? []).map(orderInventoryCompositionDeclaration),
-    transformationRevisions: (extension.transformationRevisions ?? []).map(orderInventoryTransformationDeclaration),
-    collectionRevisions: (extension.collectionRevisions ?? []).map(orderInventoryCollectionDeclaration),
-    fungibilityRevisions: (extension.fungibilityRevisions ?? []).map(orderInventoryFungibilityDeclaration),
+    packagingRevisions: uniqueInventoryCatalogDeclarations(extension.packagingRevisions ?? [], inventoryPackagingRevisionDigest),
+    compositionRevisions: uniqueInventoryCatalogDeclarations(
+      (extension.compositionRevisions ?? []).map(orderInventoryCompositionDeclaration), inventoryCompositionRevisionDigest,
+    ),
+    transformationRevisions: uniqueInventoryCatalogDeclarations(
+      (extension.transformationRevisions ?? []).map(orderInventoryTransformationDeclaration), inventoryTransformationRevisionDigest,
+    ),
+    collectionRevisions: uniqueInventoryCatalogDeclarations(
+      (extension.collectionRevisions ?? []).map(orderInventoryCollectionDeclaration), inventoryCollectionRevisionDigest,
+    ),
+    fungibilityRevisions: uniqueInventoryCatalogDeclarations(
+      (extension.fungibilityRevisions ?? []).map(orderInventoryFungibilityDeclaration), inventoryFungibilityRevisionDigest,
+    ),
   });
 }
 

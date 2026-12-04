@@ -372,12 +372,14 @@ async function publishScalarCatalog({
   const extension = { itemRevisions, packagingRevisions, activeItemRevisionIds };
   /** Use admission normalization so raw factory dimension order cannot change retained item meaning. */
   const selectedItemMeaning = inventoryItemRevisionDigest(defineInventoryItem(selectedDefinitions.item));
-  /** Scalar validation and admission preserve each selected package's complete exact meaning. */
+  /** Exact non-primary packages define scalar intent; valid primary aliases add no physical meaning. */
   const selectedPackageMeanings: string[] = [];
   /** Immutable package identities prove family equality without rehashing every definition on each attempt. */
   const selectedPackageIds = new Set<string>();
   for (const packaging of selectedDefinitions.packaging) {
-    selectedPackageMeanings.push(inventoryPackagingRevisionDigest(packaging));
+    if (packaging.packageUnit !== declaration.primaryUnit) {
+      selectedPackageMeanings.push(inventoryPackagingRevisionDigest(packaging));
+    }
     selectedPackageIds.add(packaging.revisionId);
   }
   // Factory order may differ from the retained bucket while selecting the same exact package revisions.
@@ -422,7 +424,7 @@ async function publishScalarCatalog({
           "Inventory revision '" + selectedItemRevisionId + "' no longer matches the complete scalar declaration for '" + itemId + "'; select the scalar declaration again.",
         );
       }
-      /** Physical matching deliberately ignores primary aliases; frozen retry identity retains those exact packages. */
+      /** Fresh publication still fences the complete captured family, including physically equivalent primary aliases. */
       const preparedPackages = catalog.packagingRevisionsForItemRevision(selectedItemRevisionId);
       if (preparedPackages.length !== selectedPackageIds.size || preparedPackages.some(
         /** Admission already enforces immutable meaning for each retained package identity. */
