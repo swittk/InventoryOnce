@@ -3084,8 +3084,19 @@ describe("late historical repair", () => {
   it.each([false, true])("restores an embodied serial after a zero-net historical scrap replacement (canonical=%s)",
     /** Omitting an active replacement must follow the effective historical retirement without changing metadata masters. */
     async (canonical) => {
-      const backing = createInMemoryInventoryDurableStorage();
-      const inventory = createTestInventory(canonical ? canonicalForwardingStorage(backing) : backing);
+      let interrupted = false;
+      const backing = createInMemoryInventoryDurableStorage({
+        /** Freeze the eligible zero-net replacement after its native plan has actually been retained. */
+        failpoint: ({ operationId, stage, timing }) => {
+          if (!canonical && operationId === "replacement-cab-second" && stage === InventoryStorageWriteStage.Begin &&
+              timing === "after" && !interrupted) {
+            interrupted = true;
+            throw new Error("Interrupted staged historical replacement.");
+          }
+        },
+      });
+      const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+      const inventory = createTestInventory(storage);
       await inventory.stock.receive({
         /** Fund the ordinary serialized-container workflow before any historical changes. */
         operationId: "replacement-cab-receive", occurredAtEpochMs: time0,
@@ -3117,7 +3128,7 @@ describe("late historical repair", () => {
       expect((await inventory.read.placementNode("REPLACEMENT-CAB"))?.retiredByEventId).toBe(first.event.eventId);
       /** Retain the published pre-replacement world to check the metadata owner's copy-on-write boundary. */
       const beforeReplacement = await backing.readWorld();
-      const replacement = await inventory.stock.recordHistorical({
+      const replacementInput: InventoryOnceHistoricalRepairInput = {
         /** Replace the original historical fact without changing today's absent serial stock. */
         operationId: "replacement-cab-second", occurredAtEpochMs: time3,
         reason: "Correct the historical retirement time.",
@@ -3130,7 +3141,55 @@ describe("late historical repair", () => {
             amount: stockAmount("1", "piece"), reason: "Corrected retirement time.",
           }),
         }],
-      });
+      };
+      /** Both adapters retain the same supported replacement; only the native case interrupts its staged publication. */
+      let replacement: Awaited<ReturnType<typeof inventory.stock.recordHistorical>>;
+      if (canonical) {
+        replacement = await inventory.stock.recordHistorical(replacementInput);
+      } else {
+        await expect(inventory.stock.recordHistorical(replacementInput)).rejects.toThrow("Interrupted staged historical replacement.");
+        expect(interrupted).toBe(true);
+        const readOperation = storage.readOperation.bind(storage);
+        const applying = await readOperation(replacementInput.operationId);
+        expect(applying?.state).toBe(InventoryDurableOperationState.Applying);
+        expect(applying?.segmentedPlan).toBeDefined();
+        expect(applying?.plan).toBeUndefined();
+        const frozen = applying?.segmentedPlan?.event;
+        expect(frozen?.historicalRepair?.omittedAssertionIds).toEqual(["replacement-cab-scrap-a"]);
+        expect(frozen?.stockEffects).toEqual([]);
+        const interruptedHead = backing.readSegmentedStockHead();
+        let planOnlyReads = 0;
+        /** A conforming adapter retains the native plan without duplicating its event on the Applying row. */
+        const planOnly = vi.spyOn(storage, "readOperation").mockImplementation(async (operationId) => {
+          const operation = await readOperation(operationId);
+          if (operationId !== replacementInput.operationId || operation?.state !== InventoryDurableOperationState.Applying) return operation;
+          planOnlyReads += 1;
+          const { event: _duplicatedEvent, ...retainedPlan } = operation;
+          return retainedPlan;
+        });
+        const worldRead = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Retained native history retry loaded the world."));
+        try {
+          replacement = await inventory.stock.recordHistorical(replacementInput);
+          expect(planOnlyReads).toBeGreaterThan(0);
+          expect(replacement).toEqual({ receipt: applying?.receipt, event: frozen, replayed: true });
+          const completed = await readOperation(replacementInput.operationId);
+          expect(completed).toMatchObject({
+            state: InventoryDurableOperationState.Completed, receipt: applying?.receipt, event: frozen,
+          });
+          const publishedHead = backing.readSegmentedStockHead();
+          expect(publishedHead).toEqual({
+            ...interruptedHead, worldRevision: interruptedHead.worldRevision + 1,
+            recordSequence: interruptedHead.recordSequence + 1,
+          });
+          expect(await inventory.stock.recordHistorical(replacementInput)).toEqual(replacement);
+          expect(backing.readSegmentedStockHead()).toEqual(publishedHead);
+          expect(await readOperation(replacementInput.operationId)).toEqual(completed);
+          expect(worldRead).not.toHaveBeenCalled();
+        } finally {
+          planOnly.mockRestore();
+          worldRead.mockRestore();
+        }
+      }
       /** Observe native metadata before a later world read could replay and conceal a stale publication. */
       expect(backing.readSegmentedPlacementNode("REPLACEMENT-CAB")).toEqual({
         /** Only the effective retiring envelope changes; the original metadata assertion is retained. */
