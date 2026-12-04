@@ -4052,3 +4052,11 @@ All45 Review27 originals have finite private dispositions. I03 has no supported 
 - The existing zero-net historical scrap-replacement fixture now interrupts its native case after Begin and positively requires a retained segmented plan with no canonical plan. Its conforming operation reader omits only the optional duplicate Applying event.
 - The first retry returns the frozen plan event and receipt, completes exactly once, and retains the same head and operation on the next retry. The canonical case and later embodied-retirement restoration checks remain intact.
 - Production source is unchanged. Both strict TypeScript configurations and all 320 cases in the complete historical-repair suite pass; this is a strengthened passing oracle, not a new production-failure claim.
+
+
+## 2026-12-04 — Exact indexed publication and selector assertions
+
+- Existing physical lifecycle fixtures now compare complete stock partitions, signed measurement vectors, frozen receipts, output metadata roots and unrelated revision rows at publication and repair boundaries. Rejection controls preserve the full retained target state, and interrupted contents movement exposes no early child-parent publication.
+- Selector observations now require the requested revision, placement and cohort constraints. Real unrelated items, lots and out-of-scope stock provide negative controls; current missing-cohort reads also check the cutoff just before the actual missing time. Wide receipt and reservation backing checks permit valid reductions in repeated work.
+- Added the finite stock-only publication peer to the existing composition preview race and a real omission-only whereabouts impact case with an independent unaffected cohort. Clarified the partial catalogue contract for recorded movement; runtime behavior is unchanged.
+- Both strict TypeScript configurations passed. The 24-file run passed 1,118 of 1,119 cases; the sole failure was an expected selector missing an existing normalized placement field. After correcting that expectation, the complete affected file passed all eight cases and strict test compilation passed again. All other validated inputs remained unchanged.

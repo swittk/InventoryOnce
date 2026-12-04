@@ -349,10 +349,19 @@ describe("indexed catalogue declarations", () => {
       if (published) expect((await activeItem).revisionId).toBe("new-v1");
       else await expect(activeItem).rejects.toThrow("Unknown active inventory item 'new'");
     }
-    const targetRoot = (await storage.readOperation("repair"))?.segmentedPlan?.catalogRoot;
+    const applying = await storage.readOperation("repair");
+    const targetRoot = applying?.segmentedPlan?.catalogRoot;
+    const frozenEvent = applying?.event ?? applying?.segmentedPlan?.event;
+    const frozenReceipt = applying?.receipt;
     expect(targetRoot).toBeDefined();
+    expect(frozenReceipt).toBeDefined();
+    if (noOp) expect(frozenEvent).toBeUndefined();
+    else expect(frozenEvent).toBeDefined();
     await repairInventoryDurableOperations({ storage });
-    expect((await storage.readOperation("repair"))?.state).toBe(InventoryDurableOperationState.Completed);
+    const completed = await storage.readOperation("repair");
+    expect(completed?.state).toBe(InventoryDurableOperationState.Completed);
+    expect(completed?.event).toEqual(frozenEvent);
+    expect(completed?.receipt).toEqual(frozenReceipt);
     const repairedHead = storage.readSegmentedStockHead();
     expect(repairedHead).toEqual({
       worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + (noOp ? 0 : 1), catalogRoot: targetRoot,
@@ -364,7 +373,10 @@ describe("indexed catalogue declarations", () => {
     }
     const result = await publishInventoryCatalogExtension(command);
     expect(storage.readSegmentedStockHead()).toEqual(repairedHead);
-    expect(result).toMatchObject({ replayed: true, published: !noOp, receipt: { recordedAtEpochMs: time1, worldRevision: before.worldRevision + 1 } });
+    expect(result).toEqual({
+      replayed: true, published: !noOp, receipt: frozenReceipt,
+      ...(noOp ? {} : { event: frozenEvent }),
+    });
     expect(storage.readSegmentedStockHead()).toMatchObject({
       worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + (noOp ? 0 : 1),
     });

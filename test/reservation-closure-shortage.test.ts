@@ -2311,6 +2311,8 @@ it("retains native report backing without rescanning each broad claim's competit
   });
   /** Observe only the dependency reader's existing narrow competition-matching boundary. */
   const discovery = vi.spyOn(stockScope, "inventoryScopedStockMatches");
+  /** Observe signed backing independently of the selector-matching work. */
+  const pools = vi.spyOn(storage, "readSegmentedStockPool");
   const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Native report capture requested the complete world."));
   try {
     for (const lotId of ["a", "b"]) await inventory.reservations.reserve({
@@ -2329,6 +2331,7 @@ it("retains native report backing without rescanning each broad claim's competit
     });
     expect(discovery).toHaveBeenCalled();
     discovery.mockClear();
+    pools.mockClear();
     const head = storage.readSegmentedStockHead();
     expect((await inventory.read.reservationFeasibility(time2)).groups).toEqual([{
       /** Both independently admitted claims concern one item. */
@@ -2345,10 +2348,12 @@ it("retains native report backing without rescanning each broad claim's competit
       shortage: parseQuantity("0", "piece"),
     }]);
     expect(discovery).not.toHaveBeenCalled();
+    expect(pools.mock.calls.length).toBeLessThanOrEqual(1);
     expect(storage.readSegmentedStockHead()).toEqual(head);
     expect(world).not.toHaveBeenCalled();
   } finally {
     discovery.mockRestore();
+    pools.mockRestore();
     world.mockRestore();
   }
 });

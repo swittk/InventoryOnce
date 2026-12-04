@@ -2323,6 +2323,7 @@ describe("physical package-owner retry equivalence", () => {
             await expect(inventory.stock.receive(initial)).rejects.toThrow("Interrupted physical package receipt.");
             expect(storage.readSegmentedStockHead()).toEqual(before);
             expect(await inventory.read.positions({ itemId: "item-a" })).toEqual([]);
+            expect(await inventory.read.placementNode("package-owner-shelf")).toBeUndefined();
           }
           /** Capture the actual operation, including its original receipt and event evidence. */
           const retained = await storage.readOperation(initial.operationId);
@@ -2377,6 +2378,9 @@ describe("physical package-owner retry equivalence", () => {
             buckets.mockRestore();
             world.mockRestore();
           }
+          expect(await inventory.read.placementNode("package-owner-shelf")).toMatchObject({
+            definition: { nodeId: "package-owner-shelf", acceptsPlacement: true },
+          });
           /** Exactly one real package is published, even after Applying repair. */
           const rows = storage.readPositionSegment().positionsByItemRevision("item-a-v2");
           expect(rows).toHaveLength(1);

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   InventoryAllocationMethod, InventoryDeficitPolicy, InventoryFungibilityReservationEffectKind, InventoryStockWhereaboutsState,
   createInventoryOnce, defineInventoryCatalog, defineScalarInventoryFungibilityPool,
-  defineScalarInventoryItem, parseQuantity, planInventoryFungibilityAllocation, stockAmount,
+  defineScalarInventoryItem, parseQuantity, planInventoryFungibilityAllocation, scalarInventoryMeasurements, stockAmount,
 } from "../src/index.js";
 import { createInMemoryInventoryDurableStorage, InventoryReservationQuerySelection } from "../src/storage-api.js";
 import { clockAt, time0, time1, time2, time3 } from "./test-fixtures.js";
@@ -487,6 +487,8 @@ describe("scoped fungibility dependency capture", () => {
     expect(result).toEqual(expected);
     expect(result.shortfall).toEqual(parseQuantity("0", "equivalent"));
     const beforeHead = backing.readSegmentedStockHead();
+    const firstClaim = await inventory.read.reservation("first-claim");
+    expect(firstClaim).toBeDefined();
     const command = { ...request, operationId: "issue-selected", occurredAtEpochMs: time3 };
     const issued = await inventory.fungibility.issue(command);
     expect(issued.event.stockEffects.map(({ position }) => position.itemId)).toEqual(["first", "second"]);
@@ -494,6 +496,13 @@ describe("scoped fungibility dependency capture", () => {
       .toEqual([parseQuantity("-2", "piece"), parseQuantity("-1", "piece")]);
     const committedHead = backing.readSegmentedStockHead();
     expect(committedHead.worldRevision).toBe(beforeHead.worldRevision + 1);
+    for (const itemId of ["first", "second"]) {
+      expect(await inventory.read.positions({ itemId })).toEqual([{
+        key: { itemId, itemRevisionId: itemId + "-v1", placementNodeId: "store" },
+        measurements: scalarInventoryMeasurements("pieces", parseQuantity("2", "piece")),
+      }]);
+    }
+    expect(await inventory.read.reservation("first-claim")).toEqual(firstClaim);
     expect(await inventory.fungibility.issue(command)).toEqual({ ...issued, replayed: true });
     expect(backing.readSegmentedStockHead()).toEqual(committedHead);
     expect(readWorld).not.toHaveBeenCalled();

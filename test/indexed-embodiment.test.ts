@@ -78,6 +78,7 @@ describe("indexed embodied resource lifecycle", () => {
         expiresAtEpochMs: time3,
       }]);
       expect(parents).not.toHaveBeenCalled();
+      const publishedHead = storage.readSegmentedStockHead();
       await expect(inventory.stock.receive({
         /** Rejected placement must not leave a durable operation. */
         operationId: "blocked-loose-lot-receipt",
@@ -94,6 +95,8 @@ describe("indexed embodied resource lifecycle", () => {
         },
       })).rejects.toThrow("does not accept stock");
       expect(await storage.readOperation("blocked-loose-lot-receipt")).toBeUndefined();
+      expect(storage.readSegmentedStockHead()).toEqual(publishedHead);
+      expect(storage.readSegmentedLotDefinition({ itemId: "item-a", lotId: "blocked-lot" })).toBeUndefined();
       expect(world).not.toHaveBeenCalled();
     } finally {
       parents.mockRestore();

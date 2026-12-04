@@ -344,7 +344,10 @@ describe("indexed metadata lifecycle", () => {
     expect(storage.readSegmentedLotDefinition({ itemId: "item-a", lotId: "LOT" })).toBeUndefined();
     await repairInventoryDurableOperations({ storage });
     expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
-    expect(storage.readSegmentedLotDefinition({ itemId: "item-a", lotId: "LOT" })).toMatchObject({ definition: { itemId: "item-a", lotId: "LOT", ...command.lot } });
+    expect(storage.readSegmentedLotDefinition({ itemId: "item-a", lotId: "LOT" })).toMatchObject({
+      definition: { itemId: "item-a", lotId: "LOT", ...command.lot },
+      rootEventId: frozen?.event?.eventId,
+    });
     const repairedHead = storage.readSegmentedStockHead();
     expect(repairedHead).toMatchObject({ worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1 });
     const repaired = await createInventoryOnce({ storage, clock }).lots.define(command);

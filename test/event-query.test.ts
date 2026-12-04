@@ -134,6 +134,47 @@ describe("indexed retained event history", () => {
     }
   });
 
+  it("matches omission-only whereabouts impact independently of stock effects", async () => {
+    const inventory = createTestInventory();
+    await inventory.stock.receiveMany({ operationId: "impact-seed", occurredAtEpochMs: time0,
+      lines: [
+        { to: loosePosition("impact-store"), amount: stockAmount("1", "piece") },
+        { to: loosePosition("unaffected-store"), amount: stockAmount("1", "piece") },
+      ] });
+    const unaffected = await inventory.stock.markMissing({ operationId: "unaffected-missing", occurredAtEpochMs: time1,
+      from: loosePosition("unaffected-store"), amount: stockAmount("1", "piece") });
+    const unaffectedId = unaffected.event.stockEffects.find((effect) => effect.position.whereaboutsId !== undefined)?.position.whereaboutsId;
+    const added = await inventory.stock.recordHistorical({
+      operationId: "impact-add", occurredAtEpochMs: time3, reason: "Retain one recovered missing interval.",
+      assertions: [{
+        assertionId: "impact-missing",
+        assert: (plans) => plans.markMissing({ occurredAtEpochMs: time1,
+          from: loosePosition("impact-store"), amount: stockAmount("1", "piece") }),
+      }, {
+        assertionId: "impact-return",
+        assert: (plans) => plans.place({ occurredAtEpochMs: time2, from: plans.outputOf("impact-missing"),
+          into: "impact-store", amount: stockAmount("1", "piece") }),
+      }],
+    });
+    const affectedId = added.event.historicalRepair?.assertions.find(
+      (assertion) => assertion.assertionId === "impact-missing",
+    )?.event.stockEffects.find((effect) => effect.position.whereaboutsId !== undefined)?.position.whereaboutsId;
+    if (affectedId === undefined || unaffectedId === undefined) throw new Error("Expected two real public missing cohorts.");
+    const omitted = await inventory.stock.recordHistorical({
+      operationId: "impact-omit", occurredAtEpochMs: time3, reason: "Omit only the recovered interval.",
+      assertions: [], omittedAssertionIds: ["impact-missing", "impact-return"],
+    });
+    expect(omitted.event.stockEffects).toEqual([]);
+    expect(omitted.event.historicalRepair?.assertions).toEqual([]);
+    expect(eventWhereaboutsMembership.inventoryEventWhereaboutsItemMembership(omitted.event).size).toBe(0);
+    expect(omitted.event.historicalImpact?.whereaboutsIds).toEqual([affectedId]);
+    const keys = inventoryEventResourceKeys(omitted.event);
+    expect(keys).toContain("whereabouts:" + affectedId);
+    expect(keys).not.toContain("whereabouts:" + unaffectedId);
+    expect(inventoryEventMatchesQuery(omitted.event, normalizeInventoryEventQuery({ whereaboutsIds: [affectedId] }))).toBe(true);
+    expect(inventoryEventMatchesQuery(omitted.event, normalizeInventoryEventQuery({ whereaboutsIds: [unaffectedId] }))).toBe(false);
+  });
+
   it("queries serial/resource history, embedded historical assertions, and stable pages", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);

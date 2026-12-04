@@ -251,6 +251,9 @@ describe("reusable physical transformation definitions", () => {
     const reader = createInventoryOnce({ storage });
     expect(await reader.transformations.plan(input)).toEqual(expected);
     expect(query).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledWith(expect.objectContaining({
+      itemId: "med-a", withinPlacementNodeIds: ["decline-room"],
+    }));
     expect(world).toHaveBeenCalledTimes(1);
 
     query.mockClear();

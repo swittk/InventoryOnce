@@ -128,15 +128,19 @@ describe("indexed revision transition", () => {
       return rows;
     });
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Transition replay used the canonical world route."));
+    const relationships = vi.spyOn(storage, "queryInventoryCatalogRecords").mockImplementation(() => {
+      throw new Error("Transition replay queried current catalogue relationships.");
+    });
     try {
       expect(await inventory.stock.transitionRevision(command)).toEqual({ ...first, replayed: true });
       expect(publications).toBe(1);
       await expect(inventory.stock.transitionRevision({ ...command, plan: changedPlan })).rejects.toThrow("changed intent");
       expect(await storage.readOperation(command.operationId)).toEqual(retained);
       expect(definitions).not.toHaveBeenCalled();
+      expect(relationships).not.toHaveBeenCalled();
       expect(world).not.toHaveBeenCalled();
     } finally {
-      definitions.mockRestore(); world.mockRestore();
+      definitions.mockRestore(); relationships.mockRestore(); world.mockRestore();
     }
     expect(storage.readPositionSegment().positionsByItemRevision("subject-v2").map(({ measurements }) => measurements.primary.quantity))
       .toEqual([parseQuantity("2", "box")]);
@@ -651,7 +655,10 @@ describe("indexed revision transition", () => {
     /** The retained row fixes the complete receipt before repair publishes anything. */
     const frozenReceipt = applying.receipt;
     const repaired = await inventory.stock.transitionRevision(command);
-    expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
+    const completed = await storage.readOperation(command.operationId);
+    expect(completed?.state).toBe(InventoryDurableOperationState.Completed);
+    expect(completed?.event).toEqual(frozenEvent);
+    expect(completed?.receipt).toEqual(frozenReceipt);
     expect(repaired.replayed).toBe(true);
     expect(repaired.event).toEqual(frozenEvent);
     expect(repaired.receipt).toEqual(frozenReceipt);
@@ -717,6 +724,9 @@ it("resolves a completed transition before unrelated catalogue-root captures", a
     },
   );
   const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Transition replay requested the current world."));
+  const relationships = vi.spyOn(storage, "queryInventoryCatalogRecords").mockImplementation(() => {
+    throw new Error("Transition replay queried current catalogue relationships.");
+  });
   try {
     expect(await inventory.stock.transitionRevision(command)).toEqual({ ...first, replayed: true });
     expect(await inventory.stock.transitionRevision({ ...command, plan: {
@@ -739,8 +749,9 @@ it("resolves a completed transition before unrelated catalogue-root captures", a
     ]);
     expect(captures).toBe(0);
     expect(definitions).not.toHaveBeenCalled();
+    expect(relationships).not.toHaveBeenCalled();
     expect(world).not.toHaveBeenCalled();
   } finally {
-    definitions.mockRestore(); world.mockRestore();
+    definitions.mockRestore(); relationships.mockRestore(); world.mockRestore();
   }
 });

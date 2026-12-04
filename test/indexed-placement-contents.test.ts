@@ -63,12 +63,18 @@ describe("indexed placement subtree contents", () => {
         { nodeId: "child-b", fromParentNodeId: source, toParentNodeId: "destination" },
       ]);
       expect(storage.readSegmentedStockHead()).toEqual(before);
+      /** Preserve planning work before the independent publication diagnostics, then measure retry separately. */
+      const planningParentReads = parents.mock.calls.slice();
+      const unpublishedPlacement = storage.readPlacementSegment();
+      expect(await unpublishedPlacement.parentNodeId("child-a")).toBe(source);
+      expect(await unpublishedPlacement.parentNodeId("child-b")).toBe(source);
+      parents.mockClear();
       const moved = await inventory.placement.moveContents(command);
       expect(moved.replayed).toBe(true);
       expect(moved.receipt.worldRevision).toBe(before.worldRevision + 1);
       expect(moved.event.placementChanges).toEqual(applying?.segmentedPlan?.embodiment?.placementChanges);
       expect(storage.readSegmentedStockHead().worldRevision).toBe(before.worldRevision + 1);
-      for (const [nodeId] of parents.mock.calls) expect(nodeId.startsWith("source-node-")).toBe(false);
+      for (const [nodeId] of [...planningParentReads, ...parents.mock.calls]) expect(nodeId.startsWith("source-node-")).toBe(false);
       const placement = storage.readPlacementSegment();
       expect(await placement.parentNodeId("child-a")).toBe("destination");
       expect(await placement.parentNodeId("child-b")).toBe("destination");

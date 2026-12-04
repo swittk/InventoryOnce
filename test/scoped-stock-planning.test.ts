@@ -7591,6 +7591,8 @@ it.each([
     /** Identify the same retained claim across lifecycle changes. */
     reservationId: "peer"
   });
+  /** Preserve the target's full demand, selector and lifecycle at the rejection cut. */
+  const targetBefore = await backing.readSegmentedReservationState({ reservationId: "target" });
   /** Reservation binding changes claims without changing physical stock. */
   const positions = await reopened.read.positions(inventoryStockSelector("item-a"));
   /** Native allocation must retain the bounded captured authority on both cuts. */
@@ -7618,10 +7620,7 @@ it.each([
       await expect(reopened.reservations.allocate(command)).rejects.toThrow("cannot all be fulfilled simultaneously");
       expect(await backing.readSegmentedStockHead()).toEqual(before);
       expect(await backing.readOperation(command.operationId)).toBeUndefined();
-      expect((await backing.readSegmentedReservationState({
-        /** Identify the same retained claim across lifecycle changes. */
-        reservationId: "target"
-      })).reservation?.allocations).toEqual([]);
+      expect(await backing.readSegmentedReservationState({ reservationId: "target" })).toEqual(targetBefore);
     }
     else {
       /** The extra B piece permits both exact allocations at publication time. */

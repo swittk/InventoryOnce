@@ -1442,6 +1442,7 @@ describe("indexed physical count lifecycle", () => {
           to: loosePosition("deep-" + index, { serialId: "DEEP-" + index }), amount: stockAmount("1", "piece"),
         }));
       const receipt = await inventory.stock.receiveMany({ operationId: "wide-deep-receipt", occurredAtEpochMs: time0, lines });
+      expect(receipt.event.stockEffects).toHaveLength(depth);
       for (let index = 0; index < depth; index += 1) {
         await inventory.placement.move({
           operationId: "deep-parent-" + index, occurredAtEpochMs: time0,
@@ -1458,14 +1459,8 @@ describe("indexed physical count lifecycle", () => {
           /** Preserve every exact observed serial and its complete measurement vector. */
           ({ key, measurements }) => ({ position: key, measurements })),
       });
-      /** Repeated posting hits remain legitimate; only the event's role-dependent scans must be deduplicated. */
-      let receiptReturns = 0;
-      const read = storage.queryInventoryEventsByResourceKeys.bind(storage);
-      const resourceRead = vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(async (input) => {
-        const page = await read(input);
-        for (const event of page.events) if (event.eventId === receipt.event.eventId) receiptReturns += 1;
-        return page;
-      });
+      /** Replay must avoid new posting reads; fresh planning may retain a previously fetched wide receipt. */
+      const resourceRead = vi.spyOn(storage, "queryInventoryEventsByResourceKeys");
       const broad = vi.spyOn(storage, "queryInventoryEvents");
       const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Deep subtree count requested the whole world."));
       const matches = vi.spyOn(selectors, "inventoryStockPositionMatchesNormalizedSelector");
@@ -1475,7 +1470,6 @@ describe("indexed physical count lifecycle", () => {
         matchingCalls.push(matches.mock.calls.length);
         expect(completed.count.status).toBe(InventoryCountStatus.Completed);
         expect(completed.event).toBeUndefined();
-        expect(receiptReturns).toBeGreaterThan(1);
         expect(await inventory.read.positions(selector)).toEqual(beforeRows);
         const head = storage.readSegmentedStockHead();
         const reads = resourceRead.mock.calls.length;

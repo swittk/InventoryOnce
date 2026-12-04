@@ -11,6 +11,7 @@ import {
   InventoryTraceabilityRelationKind,
   inventoryStockSelector,
   parseQuantity,
+  scalarInventoryMeasurements,
   stockAmount,
 } from "../src/index.js";
 import {
@@ -1938,4 +1939,16 @@ it.each([false, true])("keeps effective genealogy creators in the effective even
     invalidatesCreatedByEventId: creator.event.eventId,
   });
   expect(Object.values((await storage.readWorld()).projection.traceability.relations)).toEqual([unrelatedRelation]);
+  const remaining = await inventory.read.positions({ itemId: "item-a" });
+  expect(remaining).toHaveLength(2);
+  expect(remaining).toEqual(expect.arrayContaining([
+    {
+      key: { ...line("A").position, itemRevisionId: "item-a-v2" },
+      measurements: scalarInventoryMeasurements("pieces", parseQuantity("1", "piece")),
+    },
+    {
+      key: { ...line("UNRELATED-B", "unrelated-effective-genealogy").position, itemRevisionId: "item-a-v2" },
+      measurements: scalarInventoryMeasurements("pieces", parseQuantity("1", "piece")),
+    },
+  ]));
 });

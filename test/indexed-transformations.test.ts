@@ -197,6 +197,7 @@ describe("indexed ordinary transformations", () => {
     expect(retainedOperation.state).toBe(InventoryDurableOperationState.Applying);
     /** Use the frozen event identity for the independent native genealogy observation. */
     const retainedEventId = retainedEvent.eventId;
+    if (published) expect(outputLotBeforeRepair?.rootEventId).toBe(retainedEventId);
     expect(genealogyBeforeRepair).toEqual(published ? [{
       /** The physical conversion creates a genealogy edge. */
       kind: InventoryTraceabilityRelationKind.Genealogy,
@@ -238,7 +239,9 @@ describe("indexed ordinary transformations", () => {
     expect(repairedOutputs.map((row) => [row.key, row.measurements.primary.quantity])).toEqual([
       [{ itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: "store", lotId: "B" }, parseQuantity("1", "piece")],
     ]);
-    expect(storage.readSegmentedLotDefinition({ itemId: "item-a", lotId: "B" })?.definition.expiresAtEpochMs).toBe(time3);
+    expect(storage.readSegmentedLotDefinition({ itemId: "item-a", lotId: "B" })).toMatchObject({
+      definition: { expiresAtEpochMs: time3 }, rootEventId: retainedEventId,
+    });
     /** Repair must retain every receipt field before a public retry can supply or restore evidence. */
     const repairedReceipt = repairReceipts.find(
       /** Select the real interrupted transformation among all repaired operations. */
@@ -428,11 +431,11 @@ describe("indexed ordinary transformations", () => {
       }
       expect(planned.outputs).toEqual(definition.outputs);
       /** Equivalent normalized selectors acquire their shared rows once. */
-      const sharedSelectorQueries = queryPositions.mock.calls.length;
+      const sharedSelectorQueries = queryPositions.mock.calls.map(([selector]) => selector);
       queryPositions.mockClear();
       const unavailable = await native.transformations.plan(unavailableRequest);
       /** A genuinely distinct empty selection still receives its own backend query. */
-      const distinctSelectorQueries = queryPositions.mock.calls.length;
+      const distinctSelectorQueries = queryPositions.mock.calls.map(([selector]) => selector);
       expect(unavailable).toEqual(expectedUnavailable);
       expect(unavailable.applicable).toBe(false);
       expect(unavailable.inputs[0]?.sufficient).toBe(true);
@@ -444,8 +447,20 @@ describe("indexed ordinary transformations", () => {
       expect(nativePublication).not.toHaveBeenCalled();
       expect(canonicalBegin).not.toHaveBeenCalled();
       expect(world).not.toHaveBeenCalled();
-      expect(sharedSelectorQueries).toBe(1);
-      expect(distinctSelectorQueries).toBe(2);
+      /** Exact revision and placement constraints reach the backend in normalized form. */
+      const sharedSelector = {
+        itemId: item.itemId, itemRevisionIds: [item.revisionId],
+        placementNodeIds: ["empty-store", "shared-store"],
+        placement: { kind: "allowed", valueIds: ["empty-store", "shared-store"] },
+      };
+      expect(sharedSelectorQueries).toEqual([sharedSelector]);
+      expect(distinctSelectorQueries).toHaveLength(2);
+      expect(distinctSelectorQueries).toEqual(expect.arrayContaining([
+        sharedSelector, {
+          ...sharedSelector, placementNodeIds: ["empty-store"],
+          placement: { kind: "allowed", valueIds: ["empty-store"] },
+        },
+      ]));
     } finally {
       positionReads.mockRestore();
       world.mockRestore(); nativePublication.mockRestore(); canonicalBegin.mockRestore();

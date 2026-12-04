@@ -710,6 +710,14 @@ describe("keyed catalogue admission", () => {
       expect(record).toEqual(expected.records.get(inventoryCatalogKeyIdentity(record)));
     }
     expect(delta.catalogRoot).toBe(expected.catalogRoot);
+    const reorderedDelta = await prepareInventoryCatalogDelta({
+      reader: empty.reader, catalogRoot: empty.catalogRoot, extension: reordered,
+    });
+    expect(reorderedDelta.records).toHaveLength(delta.records.length);
+    for (const record of reorderedDelta.records) {
+      expect(record).toEqual(expected.records.get(inventoryCatalogKeyIdentity(record)));
+    }
+    expect(reorderedDelta.catalogRoot).toBe(delta.catalogRoot);
   });
 
   it("binds record and root commitments to content while ignoring input record order", () => {

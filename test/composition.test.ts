@@ -1417,7 +1417,7 @@ describe("indexed composition preview and opening", () => {
     }
   });
 
-  it.each([false, true])("retries a preview whose exact lot read spans a genuine catalogue publication (lot fails=%s)", /** A real publication allows rebasing both a completed and a rejected lot read. */ async (failLotRead) => {
+  it.each([[true, false], [true, true], [false, false]] as const)("retries a preview whose exact lot read spans a genuine publication (catalogue=%s, lot fails=%s)", /** Catalogue and stock-only publications independently invalidate an old lot read. */ async (publishCatalog, failLotRead) => {
     const fixture = ocpCatalog();
     const storage = createInMemoryInventoryDurableStorage();
     const initial = createInventoryOnce({ storage, catalog: fixture.catalog, clock: clockAt(time3) });
@@ -1437,29 +1437,31 @@ describe("indexed composition preview and opening", () => {
     const readLot = storage.readSegmentedLotDefinition.bind(storage);
     /** Retain the one-method interception so it can be restored after every assertion outcome. */
     const lot = vi.spyOn(lotReader, "readSegmentedLotDefinition").mockImplementation(
-      /** Publish one real competing catalogue after reading the first lot, before returning it. */
+      /** Publish the selected real peer changes after reading the first lot, before returning it. */
       async (input) => {
         /** Capture the lot from the preview's original cut before the competing publication. */
         const current = readLot(input);
         lotReads += 1;
         if (lotReads === 1) {
-          /** The independent peer definition changes only catalogue publication authority. */
-          const other = defineScalarInventoryItem({ itemId: "preview-peer", revisionId: "preview-peer-v1", axisId: "pieces", unit: "piece" });
-          await publishInventoryCatalogExtension({
-            /** Use the same real publisher whose head the preview captured. */
-            storage,
-            /** This independent operation wins only during the first lot read. */
-            operationId: "catalog-peer",
-            /** Retain the original peer occurrence time. */
-            occurredAtEpochMs: time0,
-            /** Append one compatible item without altering the preview's definitions. */
-            extension: {
-              /** Retain the peer's exact immutable item definition. */
-              itemRevisions: [other],
-              /** Activate the new peer through ordinary catalogue admission. */
-              activeItemRevisionIds: { [other.itemId]: other.revisionId },
-            },
-          });
+          if (publishCatalog) {
+            /** The independent peer definition changes only catalogue publication authority. */
+            const other = defineScalarInventoryItem({ itemId: "preview-peer", revisionId: "preview-peer-v1", axisId: "pieces", unit: "piece" });
+            await publishInventoryCatalogExtension({
+              /** Use the same real publisher whose head the preview captured. */
+              storage,
+              /** This independent operation wins only during the first lot read. */
+              operationId: "catalog-peer",
+              /** Retain the original peer occurrence time. */
+              occurredAtEpochMs: time0,
+              /** Append one compatible item without altering the preview's definitions. */
+              extension: {
+                /** Retain the peer's exact immutable item definition. */
+                itemRevisions: [other],
+                /** Activate the new peer through ordinary catalogue admission. */
+                activeItemRevisionIds: { [other.itemId]: other.revisionId },
+              },
+            });
+          }
           await peer.stock.correct({
             operationId: "correct-preview-source-lot", occurredAtEpochMs: time2,
             correctsEventId: root.event.eventId, reason: "Correct the retained receipt's expiry.",
@@ -1483,8 +1485,10 @@ describe("indexed composition preview and opening", () => {
       const preview = await inventory.compositions.previewOpen({ operationId: "preview", occurredAtEpochMs: time1, from, packageCount: 1 });
       /** Compare the returned preview with the actual head published by the peer. */
       const published = storage.readSegmentedStockHead();
-      expect(published).toMatchObject({ worldRevision: before.worldRevision + 2, recordSequence: before.recordSequence + 2 });
-      expect(published.catalogRoot).not.toBe(before.catalogRoot);
+      const publications = publishCatalog ? 2 : 1;
+      expect(published).toMatchObject({ worldRevision: before.worldRevision + publications, recordSequence: before.recordSequence + publications });
+      if (publishCatalog) expect(published.catalogRoot).not.toBe(before.catalogRoot);
+      else expect(published.catalogRoot).toBe(before.catalogRoot);
       expect(preview).toMatchObject({ worldRevision: published.worldRevision, recordSequence: published.recordSequence });
       expect(lotReads).toBe(2);
       expect(preview.event.lotDefinitions).toEqual([

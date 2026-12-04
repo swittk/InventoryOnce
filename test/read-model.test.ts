@@ -734,7 +734,10 @@ describe("native selected summary acquisition and read contention", () => {
   });
 
   it.each([false, true])("reads scoped availability with a pool-only adapter (explicit revisions: %s)", async (explicitRevisions) => {
-    const { backing, canonical } = await nativeSummaryFixture();
+    const { backing, canonical, writer } = await nativeSummaryFixture();
+    await writer.stock.receive({ operationId: "pool-only-outside", occurredAtEpochMs: time1,
+      to: { itemId: "native-shared", placementNodeId: "native-outside", ownerId: "clinic" },
+      itemRevisionId: "native-shared-v1", amount: stockAmount("1", "piece") });
     const selector = inventoryStockSelector("native-shared", {
       ...nativeSummaryScope,
       ...(explicitRevisions ? { itemRevisionIds: ["native-shared-v1"] } : {}),
@@ -752,9 +755,20 @@ describe("native selected summary acquisition and read contention", () => {
     };
     if (explicitRevisions) world.mockRejectedValue(new Error("An explicit revision required no position discovery."));
     const reader = createInventoryOnce({ storage, clock: clockAt(time2) });
-    expect(await reader.read.scoped({ selector, atEpochMs: time2 })).toEqual(expected);
+    const actual = await reader.read.scoped({ selector, atEpochMs: time2 });
+    expect(actual).toEqual(expected);
+    expect(actual.revisions.flatMap((revision) => revision.positions.map(
+      /** An otherwise matching owner/revision outside the selected room must remain excluded. */
+      ({ position }) => position.key.placementNodeId,
+    ))).not.toContain("native-outside");
     if (explicitRevisions) {
       expect(pool).toHaveBeenCalledTimes(1);
+      expect(pool).toHaveBeenCalledWith(expect.objectContaining({
+        itemRevisionId: "native-shared-v1",
+        selector: expect.objectContaining({
+          itemId: "native-shared", itemRevisionIds: ["native-shared-v1"], withinPlacementNodeIds: ["native-room"],
+        }),
+      }));
       expect(world).not.toHaveBeenCalled();
     } else {
       expect(pool).not.toHaveBeenCalled();

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   createInventoryOnce, defineInventoryCatalog, defineInventoryItem, defineScalarInventoryItem,
   InventoryCountStatus, InventoryMeasurementAxisRole, InventoryMeasurementRequirement,
-  measuredStockAmount, packageAmount, parseQuantity, publishInventoryCatalogExtension, stockAmount, unitCode,
+  measuredStockAmount, negateInventoryMeasurements, packageAmount, parseQuantity, publishInventoryCatalogExtension, stockAmount, unitCode,
   type InventoryOnceCorrectInput,
 } from "../src/index.js";
 import { InMemoryInventoryDurableStorage, InventoryDurableOperationState, InventoryWorldRevisionConflictError } from "../src/storage-api.js";
@@ -434,7 +434,16 @@ describe("public retry and read capability parity", () => {
         },
       });
     }
+    const otherItem = defineScalarInventoryItem({
+      itemId: "item-b", revisionId: "lot-order-item-b-v1", axisId: "pieces", unit: "piece",
+    });
+    await inventory.catalog.extend({ operationId: "lot-order-other-item", occurredAtEpochMs: time0,
+      extension: { itemRevisions: [otherItem], activeItemRevisionIds: { "item-b": otherItem.revisionId } } });
+    await inventory.stock.receive({ operationId: "lot-order-other-lot", occurredAtEpochMs: time0,
+      to: { itemId: "item-b", placementNodeId: "store", lotId: "OTHER" }, amount: stockAmount("1", "piece"),
+      lot: { expiresAtEpochMs: time3 } });
     const snapshot = await inventory.read.snapshot();
+    expect(snapshot.lots().map((lot) => lot.definition.itemId).sort()).toEqual(["item-a", "item-a", "item-b"]);
     const expected = snapshot.lots("item-a");
     expect(expected.map((lot) => lot.definition.lotId)).toEqual(["A", '"']);
     const canonical = createTestInventory(canonicalForwardingStorage(storage));
@@ -445,7 +454,7 @@ describe("public retry and read capability parity", () => {
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Native lot listing read the complete world."));
     expect(await inventory.read.lots("item-a")).toEqual(expected);
     expect(await inventory.read.lots()).toEqual(snapshot.lots());
-    expect(listings).toHaveBeenCalledTimes(2);
+    expect(listings.mock.calls).toEqual([["item-a"], [undefined]]);
     expect(world).not.toHaveBeenCalled();
   });
 
@@ -835,8 +844,21 @@ describe("public retry and read capability parity", () => {
       lines: [line],
     };
     const first = await inventory.transfers.prepare(command);
+    /** Authored quantities determine both legs before any replay result becomes an oracle. */
+    const preparedMeasurements = {
+      primary: { axisId: "pieces", quantity: parseQuantity("1", "piece") },
+      independent: [{ axisId: "weight", quantity: parseQuantity("2.50", "kg") }],
+    };
     expect(first.event.stockEffects).toHaveLength(2);
-    expect(first.event.stockEffects.every((effect) => effect.position.itemRevisionId === item.revisionId)).toBe(true);
+    expect(first.event.stockEffects.map(
+      /** Compare every key dimension and both signed physical measurements. */
+      ({ position, measurementsDelta }) => ({ position, measurementsDelta }),
+    )).toEqual(expect.arrayContaining([
+      { position: { ...from, itemRevisionId: item.revisionId },
+        measurementsDelta: negateInventoryMeasurements(preparedMeasurements) },
+      { position: { ...from, itemRevisionId: item.revisionId, transferId: command.transferId },
+        measurementsDelta: preparedMeasurements },
+    ]));
     const equivalent = {
       ...command,
       /** Whitespace, a plus sign and leading zeros preserve both exact quantities and their scales. */

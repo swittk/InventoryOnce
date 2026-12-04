@@ -499,6 +499,9 @@ describe("first-class physical transfer lifecycle", () => {
       /** This exact path establishes the inside selector's pre-Prepare eligibility. */
       const ancestryBefore = await inventory.read.placementAncestry("inner");
       expect(ancestryBefore).toEqual(["inner", "cart", "origin"]);
+      /** The authored one-piece carrier fixes both exact publication partitions. */
+      const carrierKey = { ...carrierPosition, itemRevisionId: carrier.revisionId };
+      const carrierMeasurements = scalarInventoryMeasurements(carrier.primaryAxis.axisId, parseQuantity("1", "piece"));
       /** Native Prepare must retain its bounded route in both reservation controls. */
       const world = canonical ? undefined : vi.spyOn(storage, "readWorld")
         .mockRejectedValue(new Error("Native carrier Prepare requested the whole world."));
@@ -527,10 +530,19 @@ describe("first-class physical transfer lifecycle", () => {
         });
         expect(prepared.transfer.status).toBe(InventoryTransferStatus.Prepared);
         expect(prepared.transfer.lines[0]?.sourcePosition).toMatchObject(carrierPosition);
-        expect(prepared.event.stockEffects.map(
-          /** Both Prepare partitions retain their physical origin placement. */
-          ({ position }) => position.placementNodeId,
-        )).toEqual(["origin", "origin"]);
+        const preparedEffects = prepared.event.stockEffects.map(
+          /** Compare complete physical identities and signed vectors independently of event metadata. */
+          ({ position, measurementsDelta }) => ({ position, measurementsDelta }),
+        );
+        expect(preparedEffects).toHaveLength(2);
+        expect(preparedEffects).toEqual(expect.arrayContaining([
+          { position: carrierKey, measurementsDelta: negateInventoryMeasurements(carrierMeasurements) },
+          { position: { ...carrierKey, transferId: "carrier-transfer" }, measurementsDelta: carrierMeasurements },
+        ]));
+        expect((await inventory.read.positions({ itemId: "carrier" })).map(
+          /** A full item partition exposes any free stock left beside the prepared carrier. */
+          ({ key, measurements }) => ({ key, measurements }),
+        )).toEqual([{ key: { ...carrierKey, transferId: "carrier-transfer" }, measurements: carrierMeasurements }]);
         if (world !== undefined) expect(world).not.toHaveBeenCalled();
       } finally { world?.mockRestore(); }
       expect(await inventory.read.placementAncestry("inner")).toEqual(ancestryBefore);
@@ -546,6 +558,13 @@ describe("first-class physical transfer lifecycle", () => {
         transferId: "carrier-transfer",
       });
       expect(await inventory.read.placementAncestry("inner")).toEqual(["inner", "cart", "transit"]);
+      expect((await inventory.read.positions({ itemId: "carrier" })).map(
+        /** Dispatch leaves exactly the one carrier in transit and no prepared-origin remainder. */
+        ({ key, measurements }) => ({ key, measurements }),
+      )).toEqual([{
+        key: { ...carrierKey, placementNodeId: "transit", transferId: "carrier-transfer" },
+        measurements: carrierMeasurements,
+      }]);
       /** Dispatch changes ancestry while preserving every nested stock row and quantity. */
       expect(await inventory.read.positions({ itemId: "contents" })).toEqual(contentsBefore);
       /** The isolated claim now proves its own loss of origin eligibility after the real move. */

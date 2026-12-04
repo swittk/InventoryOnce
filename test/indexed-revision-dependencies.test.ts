@@ -60,6 +60,8 @@ describe("indexed current revision dependencies", () => {
       const otherBucket = buckets.find((bucket) => bucket.revision === "item-a-v2");
       if (oldBucket === undefined || otherBucket === undefined) throw new Error("Both real revision buckets must be observed.");
       const captured = backing.readSegmentedRevisionDependencies("item-a-v1").counts;
+      const otherCount = backing.readSegmentedRevisionDependencies("item-a-v2").counts;
+      expect(otherCount).toMatchObject([{ countId: "bucket-other", status: InventoryCountStatus.Started }]);
       expect(oldBucket.rowIds().sort()).toEqual(["bucket-first", "bucket-sibling"]);
       /** Replacing a still-open row must not add a second membership to its retained bucket. */
       const observed = await inventory.counts.observe({
@@ -76,6 +78,7 @@ describe("indexed current revision dependencies", () => {
       expect(oldBucket.retained()).toBe(true);
       expect(oldBucket.rowIds()).toEqual(["bucket-sibling"]);
       expect(backing.readSegmentedRevisionDependencies("item-a-v1").counts).toMatchObject([{ countId: "bucket-sibling" }]);
+      expect(backing.readSegmentedRevisionDependencies("item-a-v2").counts).toEqual(otherCount);
       await inventory.counts.abandon({
         operationId: "abandon-bucket-other", countId: "bucket-other", occurredAtEpochMs: time1, reason: "Close the other revision.",
       });

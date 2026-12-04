@@ -984,9 +984,13 @@ describe("indexed first-class transfer lifecycle", () => {
       expect(accepted.recordSequence).toBe(before.recordSequence + 1);
       const selector = inventoryStockSelector("item-a", { placementNodeIds: ["A"] });
       const positionsBeforeReject = await inventory.read.positions(selector);
-      const preparedRow = positionsBeforeReject.find(row => row.key.transferId === "DISJOINT-T");
-      expect(preparedRow?.key.lotId).toBe("selected");
-      expect(preparedRow?.measurements.primary.quantity).toEqual(parseQuantity("2", "piece"));
+      expect(positionsBeforeReject).toHaveLength(2);
+      expect(positionsBeforeReject).toEqual(expect.arrayContaining([
+        { key: { ...affected, itemRevisionId: "item-a-v2" },
+          measurements: scalarInventoryMeasurements("pieces", parseQuantity("1", "piece")) },
+        { key: { ...selected, itemRevisionId: "item-a-v2", transferId: "DISJOINT-T" },
+          measurements: scalarInventoryMeasurements("pieces", parseQuantity("2", "piece")) },
+      ]));
       await expect(inventory.transfers.prepare({
         operationId: "native-component-rejected", occurredAtEpochMs: time3,
         transferId: "AFFECTED-T", transitPlacementNodeId: "TRANSIT", destinationPlacementNodeId: "B",

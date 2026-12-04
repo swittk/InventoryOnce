@@ -212,6 +212,11 @@ describe("indexed item whereabouts reads", () => {
       .toEqual({ current: 1, history: itemIds.length });
     expect(currentHydrations.map(/** Every current hydration remains restricted to the requested item and actual cohort. */ ([selector]) => selector))
       .toEqual([{ itemId: targetItemId, whereaboutsIds: [detached.whereaboutsId] }]);
+    expect(historyHydrations.map(([selector]) => selector)).toEqual(expect.arrayContaining(
+      itemIds.map(/** History hydrates exactly this one shared cohort for each retained item, in any call order. */ (itemId) => ({
+        itemId, whereaboutsIds: [detached.whereaboutsId],
+      })),
+    ));
   });
 
 
@@ -855,6 +860,7 @@ describe("indexed item whereabouts reads", () => {
       /** Both unplaced physical states may supply the later public missing-state filter. */
       whereaboutsStates: [InventoryStockWhereaboutsState.Detached, InventoryStockWhereaboutsState.Missing],
     });
+    expect(await cold.read.whereabouts({ ...input, missingBeforeEpochMs: time2 - 1 })).toEqual([]);
     expect(world).not.toHaveBeenCalled();
   });
 
@@ -954,6 +960,7 @@ describe("indexed item whereabouts reads", () => {
     /** The complete-world owner already supplies the correct unsupported-selector semantics. */
     const world = vi.spyOn(storage, "readWorld");
     expect(await cold.read.whereabouts(input)).toEqual(expected);
+    expect(await cold.read.whereabouts({ ...input, missingBeforeEpochMs: time2 - 1 })).toEqual([]);
     expect(resources).not.toHaveBeenCalled();
     expect(world).toHaveBeenCalled();
   });

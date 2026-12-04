@@ -154,6 +154,15 @@ describe("segmented inventory event journal", () => {
         });
         journal.append(receipt.event);
         receiptEventIds.push(receipt.event.eventId);
+        if (itemId === "query-a" && (round === 0 || round === 15)) {
+          /** Put an included item with an excluded lot inside each direction's first page window. */
+          const otherLot = await inventory.stock.receive({
+            operationId: "query-unselected-lot-" + round, occurredAtEpochMs: time0 + round,
+            to: { itemId, lotId: "unselected-lot", placementNodeId: "query-bin-0" },
+            amount: stockAmount("1", "piece"),
+          });
+          journal.append(otherLot.event);
+        }
         /** A real issue shares the selected lot but must be rejected by the receipt-kind posting. */
         const issue = await inventory.stock.issue({
           /** Each issue is an independent public operation following its matching receipt. */
