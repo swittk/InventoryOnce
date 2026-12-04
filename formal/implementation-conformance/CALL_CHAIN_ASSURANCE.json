@@ -1,7 +1,7 @@
 {
   "counts": {
-    "callables": 8037,
-    "edges": 24832,
+    "callables": 8034,
+    "edges": 24826,
     "publicEntries": 732,
     "publicEntriesWithTargets": 732,
     "publicEntriesWithWitnesses": 732,
@@ -18765,9 +18765,9 @@
           "column": 1,
           "file": "src/commands.ts",
           "hasBody": true,
-          "id": "src/commands.ts:93822:inventoryEventIdForOperation",
+          "id": "src/commands.ts:93724:inventoryEventIdForOperation",
           "kind": "FunctionDeclaration",
-          "line": 2409,
+          "line": 2408,
           "name": "inventoryEventIdForOperation"
         }
       ],
@@ -18778,9 +18778,9 @@
             "column": 1,
             "file": "src/commands.ts",
             "hasBody": true,
-            "id": "src/commands.ts:93822:inventoryEventIdForOperation",
+            "id": "src/commands.ts:93724:inventoryEventIdForOperation",
             "kind": "FunctionDeclaration",
-            "line": 2409,
+            "line": 2408,
             "name": "inventoryEventIdForOperation"
           },
           "witness": {
@@ -18828,9 +18828,9 @@
                 "column": 1,
                 "file": "src/commands.ts",
                 "hasBody": true,
-                "id": "src/commands.ts:93822:inventoryEventIdForOperation",
+                "id": "src/commands.ts:93724:inventoryEventIdForOperation",
                 "kind": "FunctionDeclaration",
-                "line": 2409,
+                "line": 2408,
                 "name": "inventoryEventIdForOperation",
                 "reason": "resolved-call"
               }
@@ -21472,10 +21472,10 @@
                 "column": 112,
                 "file": "test/catalog-publication.test.ts",
                 "hasBody": true,
-                "id": "test/catalog-publication.test.ts:59690:<anonymous@1132>",
+                "id": "test/catalog-publication.test.ts:57432:<anonymous@1094>",
                 "kind": "ArrowFunction",
-                "line": 1132,
-                "name": "<anonymous@1132>",
+                "line": 1094,
+                "name": "<anonymous@1094>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -40741,10 +40741,10 @@
                 "column": 112,
                 "file": "test/catalog-publication.test.ts",
                 "hasBody": true,
-                "id": "test/catalog-publication.test.ts:59690:<anonymous@1132>",
+                "id": "test/catalog-publication.test.ts:57432:<anonymous@1094>",
                 "kind": "ArrowFunction",
-                "line": 1132,
-                "name": "<anonymous@1132>",
+                "line": 1094,
+                "name": "<anonymous@1094>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -44915,10 +44915,10 @@
                 "column": 112,
                 "file": "test/catalog-publication.test.ts",
                 "hasBody": true,
-                "id": "test/catalog-publication.test.ts:59690:<anonymous@1132>",
+                "id": "test/catalog-publication.test.ts:57432:<anonymous@1094>",
                 "kind": "ArrowFunction",
-                "line": 1132,
-                "name": "<anonymous@1132>",
+                "line": 1094,
+                "name": "<anonymous@1094>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -45522,21 +45522,31 @@
             "chain": [
               {
                 "column": 1,
-                "file": "test/catalog-publication.test.ts",
+                "file": "test/catalog-stock.test.ts",
                 "hasBody": true,
-                "id": "test-root:test/catalog-publication.test.ts",
+                "id": "test-root:test/catalog-stock.test.ts",
                 "kind": "TestRoot",
                 "line": 1,
-                "name": "test/catalog-publication.test.ts"
+                "name": "test/catalog-stock.test.ts"
               },
               {
-                "column": 116,
-                "file": "test/catalog-publication.test.ts",
+                "column": 65,
+                "file": "test/catalog-stock.test.ts",
                 "hasBody": true,
-                "id": "test/catalog-publication.test.ts:53988:<anonymous@1038>",
+                "id": "test/catalog-stock.test.ts:902:<anonymous@37>",
                 "kind": "ArrowFunction",
-                "line": 1038,
-                "name": "<anonymous@1038>",
+                "line": 37,
+                "name": "<anonymous@37>",
+                "reason": "external-callback-dispatch"
+              },
+              {
+                "column": 95,
+                "file": "test/catalog-stock.test.ts",
+                "hasBody": true,
+                "id": "test/catalog-stock.test.ts:10636:<anonymous@307>",
+                "kind": "ArrowFunction",
+                "line": 307,
+                "name": "<anonymous@307>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -45560,7 +45570,7 @@
                 "reason": "interface-to-implementation"
               }
             ],
-            "test": "test/catalog-publication.test.ts"
+            "test": "test/catalog-stock.test.ts"
           }
         }
       ]
@@ -46060,10 +46070,10 @@
                 "column": 112,
                 "file": "test/catalog-publication.test.ts",
                 "hasBody": true,
-                "id": "test/catalog-publication.test.ts:59690:<anonymous@1132>",
+                "id": "test/catalog-publication.test.ts:57432:<anonymous@1094>",
                 "kind": "ArrowFunction",
-                "line": 1132,
-                "name": "<anonymous@1132>",
+                "line": 1094,
+                "name": "<anonymous@1094>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -51195,21 +51205,21 @@
             "chain": [
               {
                 "column": 1,
-                "file": "test/catalog-publication.test.ts",
+                "file": "test/containers.test.ts",
                 "hasBody": true,
-                "id": "test-root:test/catalog-publication.test.ts",
+                "id": "test-root:test/containers.test.ts",
                 "kind": "TestRoot",
                 "line": 1,
-                "name": "test/catalog-publication.test.ts"
+                "name": "test/containers.test.ts"
               },
               {
-                "column": 116,
-                "file": "test/catalog-publication.test.ts",
+                "column": 221,
+                "file": "test/containers.test.ts",
                 "hasBody": true,
-                "id": "test/catalog-publication.test.ts:53988:<anonymous@1038>",
+                "id": "test/containers.test.ts:90845:<anonymous@1929>",
                 "kind": "ArrowFunction",
-                "line": 1038,
-                "name": "<anonymous@1038>",
+                "line": 1929,
+                "name": "<anonymous@1929>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -51233,7 +51243,7 @@
                 "reason": "interface-to-implementation"
               }
             ],
-            "test": "test/catalog-publication.test.ts"
+            "test": "test/containers.test.ts"
           }
         }
       ]
