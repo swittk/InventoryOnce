@@ -1159,8 +1159,16 @@ export function defineInventoryCollection({
   return result;
 }
 
+/** Admission-local bound on memoized pair work before using one ordinary graph traversal. */
+interface InventoryCollectionMembershipWork {
+  /** Remaining direct-member visits, proportional to captured members and authored conversion questions. */
+  remaining: number;
+}
+
 /** Validated direct members and completed nested definitions needed by one collection's roll-ups. */
 interface InventoryCollectionRollupMembershipInput {
+  /** Exact new revision whose scalar conversions are being admitted. */
+  readonly collectionRevisionId: InventoryCollectionRevisionId;
   /** Accepted direct item or nested collection members of the collection being normalized. */
   readonly members: readonly InventoryCollectionMemberDefinition[];
   /** Already-normalized nested revisions available after postorder reference and cycle validation. */
@@ -1170,55 +1178,120 @@ interface InventoryCollectionRollupMembershipInput {
   >;
   /** Only exact items requested by this new collection's scalar conversions need membership evidence. */
   readonly requestedItemRevisionIds: ReadonlySet<ItemRevisionId>;
-  /** Proven members from new roll-up-bearing children; unrequested items remain unknown. */
-  readonly completedMembershipByRevisionId: ReadonlyMap<
+  /** Share the finite memoization budget across all new roll-ups in this admission. */
+  readonly membershipWork: InventoryCollectionMembershipWork;
+  /** Answers for exact collection/item pairs reached during this immutable admission. */
+  readonly membershipByRevisionId: Map<
     InventoryCollectionRevisionId,
-    ReadonlySet<ItemRevisionId>
+    Map<ItemRevisionId, boolean>
   >;
 }
 
-/** Derive membership for one roll-up-bearing collection without retaining intermediate flattened arrays. */
+/** Derive only requested memberships, reusing each retained child answer across sibling roll-ups. */
 function inventoryCollectionRollupMembership({
+  collectionRevisionId,
   members,
   normalizedByRevisionId,
   requestedItemRevisionIds,
-  completedMembershipByRevisionId,
+  membershipWork,
+  membershipByRevisionId,
 }: InventoryCollectionRollupMembershipInput): ReadonlySet<ItemRevisionId> {
   /** Distinct exact items whose membership authorizes this collection's scalar roll-ups. */
   const itemRevisionIds = new Set<ItemRevisionId>();
-  /** Shared descendants contribute their direct members only once during this traversal. */
-  const expanded = new Set<InventoryCollectionRevisionId>();
-  /** Pending validated members keep deep retained graphs independent of call-stack depth. */
-  const pending = [...members];
-  while (pending.length > 0) {
-    const member = pending.pop();
-    if (member === undefined) continue;
-    if (member.kind === InventoryCollectionMemberKind.ItemRevision) {
-      if (requestedItemRevisionIds.has(member.revisionId)) itemRevisionIds.add(member.revisionId);
-      continue;
-    }
-    if (expanded.has(member.revisionId)) continue;
-    expanded.add(member.revisionId);
-    /** Reuse a completed child only when it answers every membership question needed by this parent. */
-    const completed = completedMembershipByRevisionId.get(member.revisionId);
-    if (completed !== undefined) {
-      let coversRequestedItems = true;
-      for (const itemRevisionId of requestedItemRevisionIds) {
-        if (!completed.has(itemRevisionId)) {
-          coversRequestedItems = false;
-          break;
+  /** One collection still answering the current item question, without copying its descendants. */
+  interface MembershipFrame {
+    /** The exact revision owns the completed answer. */
+    readonly revisionId: InventoryCollectionRevisionId;
+    /** Validated direct members in their retained order. */
+    readonly members: readonly InventoryCollectionMemberDefinition[];
+    /** Next direct branch to inspect if earlier branches do not contain the item. */
+    nextMember: number;
+  }
+  for (const itemRevisionId of requestedItemRevisionIds) {
+    /** Explicit postorder frames keep deep graphs independent of the JavaScript call stack. */
+    const pending: MembershipFrame[] = [{ revisionId: collectionRevisionId, members, nextMember: 0 }];
+    /** A positive child answer completes each pending ancestor; a negative one continues its siblings. */
+    let matched = false;
+    while (pending.length > 0) {
+      const frame = pending.at(-1);
+      if (frame === undefined) break;
+      if (matched || frame.nextMember === frame.members.length) {
+        let answers = membershipByRevisionId.get(frame.revisionId);
+        if (answers === undefined) {
+          answers = new Map();
+          membershipByRevisionId.set(frame.revisionId, answers);
         }
-      }
-      if (coversRequestedItems) {
-        for (const itemRevisionId of requestedItemRevisionIds) {
-          itemRevisionIds.add(itemRevisionId);
-        }
+        // A negative answer is retained only after every direct branch has been checked.
+        answers.set(itemRevisionId, matched);
+        pending.pop();
         continue;
       }
+      if (membershipWork.remaining === 0) {
+        // Many distinct item questions can cost more than walking this graph once.
+        // Keep that original traversal and retain no incomplete negative answers.
+        itemRevisionIds.clear();
+        const expanded = new Set<InventoryCollectionRevisionId>();
+        const remainingMembers = [...members];
+        while (remainingMembers.length > 0) {
+          const remainingMember = remainingMembers.pop();
+          if (remainingMember === undefined) continue;
+          if (remainingMember.kind === InventoryCollectionMemberKind.ItemRevision) {
+            if (requestedItemRevisionIds.has(remainingMember.revisionId)) itemRevisionIds.add(remainingMember.revisionId);
+            continue;
+          }
+          if (expanded.has(remainingMember.revisionId)) continue;
+          expanded.add(remainingMember.revisionId);
+          /** A child may replace traversal only when every current membership question has a completed answer. */
+          const completedAnswers = membershipByRevisionId.get(remainingMember.revisionId);
+          if (completedAnswers !== undefined && completedAnswers.size >= requestedItemRevisionIds.size) {
+            let allAnswered = true;
+            for (const requested of requestedItemRevisionIds) {
+              if (!completedAnswers.has(requested)) {
+                allAnswered = false;
+                break;
+              }
+            }
+            if (allAnswered) {
+              for (const requested of requestedItemRevisionIds) {
+                if (completedAnswers.get(requested) === true) itemRevisionIds.add(requested);
+              }
+              continue;
+            }
+          }
+          const nested = normalizedByRevisionId.get(remainingMember.revisionId);
+          if (nested === undefined) throw new Error("Nested inventory collection lost its normalized definition.");
+          for (const nestedMember of nested.members) remainingMembers.push(nestedMember);
+        }
+        /** Only this authored root's requested answers are complete; intermediate negatives remain unknown. */
+        let rootAnswers = membershipByRevisionId.get(collectionRevisionId);
+        if (rootAnswers === undefined) {
+          rootAnswers = new Map();
+          membershipByRevisionId.set(collectionRevisionId, rootAnswers);
+        }
+        for (const requested of requestedItemRevisionIds) {
+          rootAnswers.set(requested, itemRevisionIds.has(requested));
+        }
+        return itemRevisionIds;
+      }
+      membershipWork.remaining -= 1;
+      const member = frame.members[frame.nextMember];
+      frame.nextMember += 1;
+      if (member === undefined) continue;
+      if (member.kind === InventoryCollectionMemberKind.ItemRevision) {
+        matched = member.revisionId === itemRevisionId;
+        continue;
+      }
+      const completed = membershipByRevisionId.get(member.revisionId)?.get(itemRevisionId);
+      if (completed !== undefined) {
+        matched = completed;
+        continue;
+      }
+      const nested = normalizedByRevisionId.get(member.revisionId);
+      if (nested === undefined) throw new Error("Nested inventory collection lost its normalized definition.");
+      // Reference and cycle validation already completed before these membership questions.
+      pending.push({ revisionId: member.revisionId, members: nested.members, nextMember: 0 });
     }
-    const nested = normalizedByRevisionId.get(member.revisionId);
-    if (nested === undefined) throw new Error("Nested inventory collection lost its normalized definition.");
-    for (const nestedMember of nested.members) pending.push(nestedMember);
+    if (matched) itemRevisionIds.add(itemRevisionId);
   }
   return itemRevisionIds;
 }
@@ -1242,6 +1315,8 @@ function normalizeInventoryCollectionDefinitions({
     InventoryCollectionRevisionId,
     InventoryCollectionDefinitionRevision
   >();
+  /** Captured member slots and authored questions bound useful memoization without scanning their contents. */
+  let membershipWorkSize = 0;
   for (const raw of rawRevisions) {
     assertInventoryIdentity(raw.collectionId, "collectionId");
     assertInventoryIdentity(raw.revisionId, "collection revisionId");
@@ -1256,21 +1331,28 @@ function normalizeInventoryCollectionDefinitions({
       );
     }
     rawByRevisionId.set(raw.revisionId, raw);
+    membershipWorkSize += raw.members.length;
+    for (const rollup of raw.rollups ?? []) membershipWorkSize += rollup.members.length;
   }
   /** Retained keyed definitions already passed the same immutable catalogue validation. */
   const normalizedByRevisionId = new Map<
     InventoryCollectionRevisionId,
     InventoryCollectionDefinitionRevision
   >();
-  for (const revision of retainedRevisions) normalizedByRevisionId.set(revision.revisionId, revision);
+  for (const revision of retainedRevisions) {
+    normalizedByRevisionId.set(revision.revisionId, revision);
+    membershipWorkSize += revision.members.length;
+  }
+  /** Memoized traversal may use a small multiple of input work; larger question sets keep the original bulk walk. */
+  const membershipWork: InventoryCollectionMembershipWork = { remaining: membershipWorkSize * 4 };
   const flattenedByRevisionId = new Map<
     InventoryCollectionRevisionId,
     readonly ItemRevisionId[]
   >();
-  /** Cache only questions authored by new roll-ups, never every intermediate transitive membership. */
-  const completedRollupMembershipByRevisionId = new Map<
+  /** Share exact membership answers reached by new roll-ups, without flattened member arrays. */
+  const rollupMembershipByRevisionId = new Map<
     InventoryCollectionRevisionId,
-    ReadonlySet<ItemRevisionId>
+    Map<ItemRevisionId, boolean>
   >();
   const visiting = new Set<InventoryCollectionRevisionId>();
 
@@ -1343,15 +1425,11 @@ function normalizeInventoryCollectionDefinitions({
         }
         const membership = flattenedItems === undefined
           ? inventoryCollectionRollupMembership({
-              members, normalizedByRevisionId, requestedItemRevisionIds,
-              completedMembershipByRevisionId: completedRollupMembershipByRevisionId,
+              collectionRevisionId: currentRevisionId, members, normalizedByRevisionId, requestedItemRevisionIds,
+              membershipWork, membershipByRevisionId: rollupMembershipByRevisionId,
             })
           : new Set(flattenedItems);
         rollups = normalizeInventoryCollectionRollups(raw.rollups, membership, itemByRevisionId, currentRevisionId);
-        if (flattenedItems === undefined) {
-          /** Successful validation proves every requested member; later parents may reuse these exact facts. */
-          completedRollupMembershipByRevisionId.set(currentRevisionId, membership);
-        }
       }
       const normalized = cloneAndFreezeInventoryCollectionRevision({
         collectionId: raw.collectionId,

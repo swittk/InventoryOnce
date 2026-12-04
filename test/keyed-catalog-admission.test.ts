@@ -1938,3 +1938,324 @@ it("reuses exact membership across newly declared nested roll-ups", async () => 
   }
   expect(admissionLookups).toBeLessThanOrEqual(collections.length * 8);
 });
+
+
+it.each([16, 32])("reuses retained membership across %i sibling roll-ups", async (size) => {
+  /** The shared retained chain contains one exact item. */
+  const item = pieceItem("sibling-leaf", "sibling-leaf-v1");
+  /** A different valid item lets later controls distinguish exact membership questions. */
+  const outside = pieceItem("sibling-outside", "sibling-outside-v1");
+  /** Every sibling asks the same scalar membership question. */
+  const rollups: NonNullable<InventoryCollectionDefinitionRevision["rollups"]> = [{
+    /** Name local to the new collection. */
+    rollupId: "pieces",
+    /** Use the retained item's declared measurement axis. */
+    basisAxisId: item.primaryAxis.axisId,
+    /** The scalar view keeps the physical unit. */
+    basisUnit: item.primaryAxis.unit,
+    /** Only the requested exact item contributes. */
+    members: [{
+      /** Exact immutable item whose membership must be proved. */
+      itemRevisionId: item.revisionId,
+      /** The item's stock axis supplies the conversion. */
+      measurementAxisId: item.primaryAxis.axisId,
+      /** One physical piece contributes to this view. */
+      memberQuantity: parseQuantity("1", "piece"),
+      /** Preserve the same-unit scalar amount. */
+      rollupQuantity: parseQuantity("1", "piece"),
+    }],
+  }];
+  /** Many siblings share this already validated chain; no retained row is rewritten. */
+  const retained: InventoryCollectionDefinitionRevision[] = [];
+  for (let index = 0; index < size; index += 1) {
+    const revisionId = "sibling-chain-" + index;
+    retained.push({
+      /** Stable collection owner. */
+      collectionId: revisionId,
+      /** Exact retained revision. */
+      revisionId,
+      /** Each level adds one edge above the same leaf. */
+      members: [index === 0
+        ? { kind: InventoryCollectionMemberKind.ItemRevision, revisionId: item.revisionId }
+        : { kind: InventoryCollectionMemberKind.CollectionRevision, revisionId: "sibling-chain-" + (index - 1) }],
+    });
+  }
+  const catalog = defineInventoryCatalog({
+    /** Both identities are valid catalogue members; only one belongs to the chain. */
+    itemRevisions: [item, outside],
+    /** Current item selection is independent of collection membership. */
+    activeItemRevisionIds: { [item.itemId]: item.revisionId, [outside.itemId]: outside.revisionId },
+    /** Canonical admission validates the retained references once before measurement. */
+    collectionRevisions: retained,
+    /** Every retained collection has its current revision selected. */
+    activeCollectionRevisionIds: Object.fromEntries(retained.map((collection) => [collection.collectionId, collection.revisionId])),
+  });
+  /** New independent roots all select the same retained descendant. */
+  const siblings: InventoryCollectionDefinitionRevision[] = [];
+  for (let index = 0; index < size; index += 1) {
+    const revisionId = "sibling-parent-" + index;
+    siblings.push({
+      /** Separate public collection identity. */
+      collectionId: revisionId,
+      /** Separate exact revision to be admitted. */
+      revisionId,
+      /** The common retained chain must not be traversed again for each sibling. */
+      members: [{ kind: InventoryCollectionMemberKind.CollectionRevision, revisionId: "sibling-chain-" + (size - 1) }],
+      /** Each root requests the same supported scalar conversion. */
+      rollups,
+    });
+  }
+  const extension = {
+    /** One coherent append admits every sibling. */
+    collectionRevisions: siblings,
+    /** Select each newly admitted revision. */
+    activeCollectionRevisionIds: Object.fromEntries(siblings.map((collection) => [collection.collectionId, collection.revisionId])),
+  };
+  const canonical = extendInventoryCatalog({ catalog, ...extension });
+  const fixture = keyedCatalogFixture(catalog);
+  const retainedIds = new Set(retained.map((collection) => collection.revisionId));
+  /** Observe actual collection-definition lookups without changing any input or map result. */
+  const nativeGet = Map.prototype.get;
+  let definitionLookups = 0;
+  let admissionLookups = 0;
+  const observe = vi.spyOn(Map.prototype, "get").mockImplementation(function <Key, Value>(this: Map<Key, Value>, key: Key) {
+    const value = nativeGet.call(this, key);
+    if (typeof key === "string" && retainedIds.has(key) && typeof value === "object" && value !== null &&
+        "collectionId" in value && "members" in value) definitionLookups += 1;
+    return value;
+  });
+  try {
+    const delta = await prepareInventoryCatalogDelta({
+      reader: fixture.reader, catalogRoot: fixture.catalogRoot, extension,
+    });
+    admissionLookups = definitionLookups;
+    for (const sibling of siblings) {
+      expect(delta.records.find((record) =>
+        record.kind === InventoryCatalogRecordKind.CollectionRevision && record.definition.revisionId === sibling.revisionId,
+      )).toMatchObject({ definition: canonical.collectionRevision(sibling.revisionId) });
+    }
+    expect(delta.records).toHaveLength(siblings.length * 2);
+  } finally {
+    observe.mockRestore();
+  }
+  /** Reading the retained chain and proving its one requested membership has a linear work budget. */
+  expect(admissionLookups).toBeLessThanOrEqual(size * 12);
+
+  /** A new item question must not borrow the positive answer for the chain's leaf. */
+  const outsideRollups: NonNullable<InventoryCollectionDefinitionRevision["rollups"]> = [{
+    /** The outside item has its own exact scalar membership question. */
+    rollupId: "pieces",
+    /** Use that item's declared measurement axis. */
+    basisAxisId: outside.primaryAxis.axisId,
+    /** Preserve its physical unit. */
+    basisUnit: outside.primaryAxis.unit,
+    /** The unrelated exact item is valid, but absent from the retained chain. */
+    members: [{
+      itemRevisionId: outside.revisionId, measurementAxisId: outside.primaryAxis.axisId,
+      memberQuantity: parseQuantity("1", "piece"), rollupQuantity: parseQuantity("1", "piece"),
+    }],
+  }];
+  const disjoint: InventoryCollectionDefinitionRevision = {
+    collectionId: "sibling-disjoint", revisionId: "sibling-disjoint-v1",
+    members: [{ kind: InventoryCollectionMemberKind.CollectionRevision, revisionId: "sibling-chain-" + (size - 1) }],
+    rollups: outsideRollups,
+  };
+  await expect(prepareInventoryCatalogDelta({
+    reader: fixture.reader, catalogRoot: fixture.catalogRoot,
+    extension: {
+      collectionRevisions: [...siblings, disjoint],
+      activeCollectionRevisionIds: { ...extension.activeCollectionRevisionIds, [disjoint.collectionId]: disjoint.revisionId },
+    },
+  })).rejects.toThrow("outside collection membership");
+  /** A nonmatching shared child must not hide a later direct member with the requested identity. */
+  const validDisjoint: InventoryCollectionDefinitionRevision = {
+    ...disjoint,
+    members: [...disjoint.members, { kind: InventoryCollectionMemberKind.ItemRevision, revisionId: outside.revisionId }],
+  };
+  const valid = await prepareInventoryCatalogDelta({
+    reader: fixture.reader, catalogRoot: fixture.catalogRoot,
+    extension: {
+      collectionRevisions: [...siblings, validDisjoint],
+      activeCollectionRevisionIds: { ...extension.activeCollectionRevisionIds, [validDisjoint.collectionId]: validDisjoint.revisionId },
+    },
+  });
+  expect(valid.records.find((record) =>
+    record.kind === InventoryCatalogRecordKind.CollectionRevision && record.definition.revisionId === validDisjoint.revisionId,
+  )).toMatchObject({
+    definition: extendInventoryCatalog({
+      catalog, collectionRevisions: [validDisjoint],
+      activeCollectionRevisionIds: { [validDisjoint.collectionId]: validDisjoint.revisionId },
+    }).collectionRevision(validDisjoint.revisionId),
+  });
+});
+
+
+it("keeps one multi-item roll-up bounded while sharing retained membership answers", async () => {
+  const size = 64;
+  /** One authored view asks about many exact items in the same retained chain. */
+  const items = Array.from({ length: size }, (_, index) => pieceItem("wide-member-" + index, "wide-member-" + index + "-v1"));
+  /** This chain must stay a shared graph walk, not one complete walk for every requested item. */
+  const collections: InventoryCollectionDefinitionRevision[] = [];
+  for (let index = 0; index < size; index += 1) {
+    const revisionId = "wide-chain-" + index;
+    collections.push({
+      /** Stable owner of this retained level. */
+      collectionId: revisionId,
+      /** Exact immutable retained definition. */
+      revisionId,
+      /** The bottom collection contains all items; upper levels each add one edge. */
+      members: index === 0
+        ? items.map((item) => ({ kind: InventoryCollectionMemberKind.ItemRevision, revisionId: item.revisionId }))
+        : [{ kind: InventoryCollectionMemberKind.CollectionRevision, revisionId: "wide-chain-" + (index - 1) }],
+    });
+  }
+  const catalog = defineInventoryCatalog({
+    /** Every authored conversion names one of these current exact revisions. */
+    itemRevisions: items,
+    /** Select each item so the fixture is a complete current catalogue. */
+    activeItemRevisionIds: Object.fromEntries(items.map((item) => [item.itemId, item.revisionId])),
+    /** The chain is already admitted before the measured append. */
+    collectionRevisions: collections,
+    /** Retained collections also have their current definitions selected. */
+    activeCollectionRevisionIds: Object.fromEntries(collections.map((collection) => [collection.collectionId, collection.revisionId])),
+  });
+  const parent: InventoryCollectionDefinitionRevision = {
+    /** One ordinary new collection owns the view. */
+    collectionId: "wide-parent",
+    /** Exact new definition to admit. */
+    revisionId: "wide-parent-v1",
+    /** Select the complete retained chain. */
+    members: [{ kind: InventoryCollectionMemberKind.CollectionRevision, revisionId: "wide-chain-" + (size - 1) }],
+    /** All exact items contribute to one piece-based scalar view. */
+    rollups: [{
+      rollupId: "pieces", basisAxisId: "pieces", basisUnit: parseQuantity("1", "piece").unit,
+      members: items.map((item) => ({
+        itemRevisionId: item.revisionId, measurementAxisId: item.primaryAxis.axisId,
+        memberQuantity: parseQuantity("1", "piece"), rollupQuantity: parseQuantity("1", "piece"),
+      })),
+    }],
+  };
+  const extension = {
+    /** Admit only this new parent. */
+    collectionRevisions: [parent],
+    /** Make its exact definition current. */
+    activeCollectionRevisionIds: { [parent.collectionId]: parent.revisionId },
+  };
+  const canonical = extendInventoryCatalog({ catalog, ...extension });
+  const fixture = keyedCatalogFixture(catalog);
+  const retainedIds = new Set(collections.map((collection) => collection.revisionId));
+  const nativeGet = Map.prototype.get;
+  let definitionLookups = 0;
+  let admissionLookups = 0;
+  const observe = vi.spyOn(Map.prototype, "get").mockImplementation(function <Key, Value>(this: Map<Key, Value>, key: Key) {
+    const value = nativeGet.call(this, key);
+    if (typeof key === "string" && retainedIds.has(key) && typeof value === "object" && value !== null &&
+        "collectionId" in value && "members" in value) definitionLookups += 1;
+    return value;
+  });
+  try {
+    const delta = await prepareInventoryCatalogDelta({
+      reader: fixture.reader, catalogRoot: fixture.catalogRoot, extension,
+    });
+    admissionLookups = definitionLookups;
+    expect(delta.records.find((record) => record.kind === InventoryCatalogRecordKind.CollectionRevision)).toMatchObject({
+      definition: canonical.collectionRevision(parent.revisionId),
+    });
+    expect(delta.records).toHaveLength(2);
+  } finally {
+    observe.mockRestore();
+  }
+  /** A bounded memoization prefix plus one complete graph traversal stays below quadratic pair expansion. */
+  expect(admissionLookups).toBeLessThanOrEqual(size * 16);
+});
+
+
+/** Exhausting bounded pair work must retain completed authored-root evidence for later new roll-ups. */
+it("reuses authored membership after the bulk traversal exhausts pair work", async () => {
+  const size = 64;
+  /** The first new view asks every item question across the existing many-item retained chain. */
+  const items = Array.from({ length: size }, (_, index) => pieceItem("fallback-item-" + index, "fallback-item-" + index + "-v1"));
+  const item = items[0];
+  if (item === undefined) throw new Error("The composed membership fixture needs its first exact item.");
+  /** Preserve the existing retained shape: 64 leaf members followed by 63 single-child levels. */
+  const retained: InventoryCollectionDefinitionRevision[] = [];
+  for (let index = 0; index < size; index += 1) {
+    const revisionId = "fallback-retained-" + index;
+    retained.push({
+      collectionId: revisionId, revisionId,
+      members: index === 0
+        ? items.map((member) => ({ kind: InventoryCollectionMemberKind.ItemRevision, revisionId: member.revisionId }))
+        : [{ kind: InventoryCollectionMemberKind.CollectionRevision, revisionId: "fallback-retained-" + (index - 1) }],
+    });
+  }
+  const catalog = defineInventoryCatalog({
+    itemRevisions: items,
+    activeItemRevisionIds: Object.fromEntries(items.map((member) => [member.itemId, member.revisionId])),
+    collectionRevisions: retained,
+    activeCollectionRevisionIds: Object.fromEntries(retained.map((collection) => [collection.collectionId, collection.revisionId])),
+  });
+  /** This authored root is deliberately first, exhausting the shared finite pair-work budget. */
+  const wideParent: InventoryCollectionDefinitionRevision = {
+    collectionId: "fallback-a-wide-parent", revisionId: "fallback-a-wide-parent-v1",
+    members: [{ kind: InventoryCollectionMemberKind.CollectionRevision, revisionId: "fallback-retained-" + (size - 1) }],
+    rollups: [{
+      rollupId: "pieces", basisAxisId: item.primaryAxis.axisId, basisUnit: item.primaryAxis.unit,
+      members: items.map((member) => ({
+        itemRevisionId: member.revisionId, measurementAxisId: member.primaryAxis.axisId,
+        memberQuantity: parseQuantity("1", "piece"), rollupQuantity: parseQuantity("1", "piece"),
+      })),
+    }],
+  };
+  /** The later 32-level authored chain asks one repeated exact item question, as in the existing control. */
+  const rollups: NonNullable<InventoryCollectionDefinitionRevision["rollups"]> = [{
+    rollupId: "pieces", basisAxisId: item.primaryAxis.axisId, basisUnit: item.primaryAxis.unit,
+    members: [{
+      itemRevisionId: item.revisionId, measurementAxisId: item.primaryAxis.axisId,
+      memberQuantity: parseQuantity("1", "piece"), rollupQuantity: parseQuantity("1", "piece"),
+    }],
+  }];
+  const collections: InventoryCollectionDefinitionRevision[] = [];
+  for (let index = 0; index < 32; index += 1) {
+    const revisionId = "fallback-z-new-" + index;
+    collections.push({
+      collectionId: revisionId, revisionId, rollups,
+      members: [index === 0
+        ? { kind: InventoryCollectionMemberKind.ItemRevision, revisionId: item.revisionId }
+        : { kind: InventoryCollectionMemberKind.CollectionRevision, revisionId: "fallback-z-new-" + (index - 1) }],
+    });
+  }
+  /** One ordinary extension combines the two existing supported shapes without changing their separate bounds. */
+  const extension = {
+    collectionRevisions: [wideParent, ...collections.slice().reverse()],
+    activeCollectionRevisionIds: Object.fromEntries([wideParent, ...collections].map((collection) => [collection.collectionId, collection.revisionId])),
+  };
+  const canonical = extendInventoryCatalog({ catalog, ...extension });
+  const fixture = keyedCatalogFixture(catalog);
+  const collectionIds = new Set(collections.map((collection) => collection.revisionId));
+  /** Count only new-chain definition reads; wide retained traversal keeps its existing separate control. */
+  const nativeGet = Map.prototype.get;
+  let definitionLookups = 0;
+  let admissionLookups = 0;
+  const observe = vi.spyOn(Map.prototype, "get").mockImplementation(function <Key, Value>(this: Map<Key, Value>, key: Key) {
+    const value = nativeGet.call(this, key);
+    if (typeof key === "string" && collectionIds.has(key) && typeof value === "object" && value !== null &&
+        "collectionId" in value && "members" in value) definitionLookups += 1;
+    return value;
+  });
+  try {
+    const delta = await prepareInventoryCatalogDelta({
+      reader: fixture.reader, catalogRoot: fixture.catalogRoot, extension,
+    });
+    admissionLookups = definitionLookups;
+    for (const collection of [wideParent, ...collections]) {
+      expect(delta.records.find((record) =>
+        record.kind === InventoryCatalogRecordKind.CollectionRevision && record.definition.revisionId === collection.revisionId,
+      )).toMatchObject({ definition: canonical.collectionRevision(collection.revisionId) });
+    }
+    expect(delta.records).toHaveLength((collections.length + 1) * 2);
+  } finally {
+    observe.mockRestore();
+  }
+  console.info("composed catalogue membership work", { admissionLookups, bound: collections.length * 8 });
+  expect(admissionLookups).toBeLessThanOrEqual(collections.length * 8);
+});

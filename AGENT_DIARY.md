@@ -4228,3 +4228,17 @@ The first integrated assurance generation completed, but its audit rejected a co
 Reservation feasibility now charges precision-restricted package edges only after their post-deficit split ceiling is positive. Original physical split measurements and retained measured allocations keep their existing rules, and genuinely usable graphs remain subject to the same edge limit.
 
 A public native/canonical regression first reproduced the premature limit with private loose backing and recorded package-shelf debt. Both strict TypeScript checks and all 72 cases across the complete reservation-closure and documentation files pass. Controls retain real edge-limit rejection before debt and after repayment.
+
+
+## 2026-12-04 — Reuse requested retained collection membership
+
+Keyed catalogue admission now shares exact collection/item membership answers across sibling roll-ups. Positive answers stop at the first matching branch; negative answers are retained only after every branch finishes. Iterative frames preserve deep-graph support. A budget proportional to captured member slots and authored conversion questions bounds memoization work and retained answers; broad question sets retain the original bulk graph walk.
+
+Two sibling fixtures preserved unchanged-source failures of 256 and 1,024 retained-definition lookups against bounds of 192 and 384. Both now pass without changing their bounds. The complete 35-case admission file and both strict TypeScript checks pass, including a separate many-item control, exact canonical definitions, and positive and negative membership controls. Integrated assurance, full qualification and exact package/application evidence remain separate work. Version remains 0.1.2.
+
+
+## 2026-12-04 — Retain completed membership after bounded fallback
+
+When collection admission exhausts its pair-work budget, the bulk traversal now retains completed requested answers for the authored root. It reuses a child's answers only when they cover every current question. Unfinished negative answers remain unknown, the existing budget is unchanged, and retained collection closures are not flattened.
+
+Combining the existing many-item retained chain with a later same-item roll-up chain reproduced 560 definition reads against the existing bound of 256. The correction reduces that count to 64. Both strict TypeScript checks, all 36 catalogue admission cases, and both documentation checks pass with unchanged canonical definitions and publication records.
