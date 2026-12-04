@@ -1,6 +1,7 @@
 import {
   InventoryCollectionMemberKind,
   InventoryCompositionOutputAmountKind,
+  inventoryCatalogExtensionDigest,
   inventoryCollectionRevisionDigest,
   inventoryCompositionRevisionDigest,
   inventoryFungibilityRevisionDigest,
@@ -376,7 +377,7 @@ export function extendInventoryCatalogClosure(
   return state.pendingExtension;
 }
 
-/** Traverse one selected closure while this captured state's earlier extension has finished. */
+/** Traverse selected dependencies, starting composition graph checks only for changed roots or newly reached edges. */
 async function loadInventoryCatalogClosure({
   reader,
   catalogRoot,
@@ -427,10 +428,11 @@ async function loadInventoryCatalogClosure({
     enqueue(record);
   }
   for (const content of proposed) {
-    proposedByKey.set(inventoryCatalogKeyIdentity(content), content);
-    // Active-pointer updates do not add edges; only proposed compositions start graph validation.
-    if (content.kind === InventoryCatalogRecordKind.CompositionRevision) enqueueCompositionGraph(content);
-    else enqueue(content);
+    /** Read the collision before deciding whether this declaration introduces a graph root. */
+    const identity = inventoryCatalogKeyIdentity(content);
+    proposedByKey.set(identity, content);
+    presenceOnly.delete(identity);
+    pending.set(identity, { kind: content.kind, id: content.id });
   }
   for (const key of keys) enqueue(key);
 
@@ -454,15 +456,24 @@ async function loadInventoryCatalogClosure({
       (key) => {
         const identity = inventoryCatalogKeyIdentity(key);
         return !presenceOnly.has(identity) &&
-          ((!state.visited.has(identity) && !visited.has(identity)) || pendingGraph.has(identity));
+          (proposedByKey.has(identity) || (!state.visited.has(identity) && !visited.has(identity)) || pendingGraph.has(identity));
       }
     );
     for (const key of dependencies) visited.add(inventoryCatalogKeyIdentity(key));
     for (const key of dependencies) {
       const identity = inventoryCatalogKeyIdentity(key);
-      const effective = proposedByKey.get(identity) ?? retained.get(identity);
-      /** Promote graph reachability without repeating completed ordinary dependency reads. */
-      const expandGraph = pendingGraph.delete(identity);
+      /** Resubmitted content must use the semantic owner's unordered-field comparison. */
+      const declaration = proposedByKey.get(identity);
+      /** The exact captured collision remains available to the shared immutable-revision validator. */
+      const previous = retained.get(identity);
+      const effective = declaration ?? previous;
+      /** An identical retained definition adds no edge, but a new composition reaching it still needs its graph. */
+      const changedComposition = declaration?.kind === InventoryCatalogRecordKind.CompositionRevision &&
+        (previous?.kind !== InventoryCatalogRecordKind.CompositionRevision ||
+          inventoryCatalogExtensionDigest({ compositionRevisions: [declaration.definition] }) !==
+          inventoryCatalogExtensionDigest({ compositionRevisions: [previous.definition] }));
+      /** Promote reached edges independently of whether the same definition was resubmitted unchanged. */
+      const expandGraph = pendingGraph.delete(identity) || changedComposition;
       if (expandGraph) visitedGraph.add(identity);
       if (effective !== undefined) enqueueInventoryCatalogDependencies(effective, enqueue, expandGraph ? enqueueCompositionGraph : undefined);
     }

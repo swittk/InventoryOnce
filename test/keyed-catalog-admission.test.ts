@@ -1333,8 +1333,11 @@ it("admits a new composition head above a long retained chain without recursive 
     compositionId: "chain-composition-new", revisionId: "chain-composition-new",
     source, output, itemRevisions,
   });
+  /** Resubmitting the retained head cannot hide its edges from the new composition's graph check. */
+  const retainedHead = compositionRevisions[chainLength - 1];
+  if (retainedHead === undefined) throw new Error("Missing retained composition head.");
   const extension = {
-    compositionRevisions: [head], activeCompositionRevisionIds: { [head.compositionId]: head.revisionId },
+    compositionRevisions: [head, retainedHead], activeCompositionRevisionIds: { [head.compositionId]: head.revisionId },
   };
   /** One new head reaches every retained composition without relying on a leaf-first validation warm-up. */
   const delta = await prepareInventoryCatalogDelta({ reader: fixture.reader, catalogRoot: fixture.catalogRoot, extension });
@@ -1539,8 +1542,29 @@ it("reads only direct dependencies for one exact composition definition in a ret
       "packaging-revision:definition-package-8",
       "source-composition:definition-package-8",
     ]);
+    /** A new operation may resubmit the same immutable composition without reopening its retained output graph. */
+    capturedKeys.length = 0;
+    const beforeUnchanged = storage.readSegmentedStockHead();
+    const unchanged = await inventory.catalog.extend({
+      operationId: "definition-chain-unchanged", occurredAtEpochMs: 1,
+      extension: { compositionRevisions: [selected] },
+    });
+    expect(unchanged.published).toBe(false);
+    expect(unchanged.replayed).toBe(false);
+    expect(storage.readSegmentedStockHead().recordSequence).toBe(beforeUnchanged.recordSequence);
+    expect(await storage.readOperation("definition-chain-unchanged")).toMatchObject({ receipt: unchanged.receipt });
+    /** Preserve observed storage work before exercising the immutable-collision control. */
+    const unchangedKeys = [...capturedKeys];
+    console.info("unchanged composition admission keys", recordNames(unchangedKeys));
+    await expect(inventory.catalog.extend({
+      operationId: "definition-chain-redefined", occurredAtEpochMs: 2,
+      extension: { compositionRevisions: [{ ...selected, metadata: { changed: "yes" } }] },
+    })).rejects.toThrow("cannot be redefined");
     expect(query).not.toHaveBeenCalled();
     expect(world).not.toHaveBeenCalled();
+    // One retained definition and its direct dependencies suffice; the seven earlier compositions are unrelated work.
+    expect(unchangedKeys.length).toBeLessThanOrEqual(8);
+    expect(unchangedKeys).not.toContainEqual({ kind: InventoryCatalogRecordKind.CompositionRevision, id: "definition-composition-1" });
   } finally {
     definitions.mockRestore(); world.mockRestore(); query.mockRestore();
   }

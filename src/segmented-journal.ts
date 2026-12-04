@@ -846,9 +846,11 @@ function* inventoryJournalPostingSequences({
       previous = sequence;
       seekSequence = yield sequence;
     }
-    /** Advance only this posting, seeking past a gap requested by another intersecting union. */
+    /** Advance beside the current posting before seeking across a genuinely skipped retained range. */
     let nextIndex = first.index + window.step;
-    if (seekSequence !== undefined && (seekSequence - sequence) * window.step > 1) {
+    if (seekSequence !== undefined && (seekSequence - sequence) * window.step > 1 &&
+        nextIndex >= 0 && nextIndex < first.rows.length &&
+        (first.rows[nextIndex]! - seekSequence) * window.step < 0) {
       nextIndex = window.step === 1
         ? inventoryJournalPostingLowerBound(first.rows, seekSequence)
         : inventoryJournalPostingLowerBound(first.rows, seekSequence + 1) - 1;

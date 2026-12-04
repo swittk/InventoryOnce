@@ -268,9 +268,13 @@ describe("segmented inventory event journal", () => {
     async (direction) => {
       /** Keep candidate population fixed while increasing the number of alternative placement postings. */
       const postingReads: number[] = [];
+      /** Two dense disjoint postings should advance beside each other without a binary search per sequence. */
+      const adjacentPostingReads: number[] = [];
+      /** Sparse opposing postings still need direct seeks across long retained gaps. */
+      const gapPostingReads: number[] = [];
       for (const alternativeCount of [16, 64]) {
         /** Each public item has its own exact scalar revision. */
-        const itemRevisions = ["intersection-a", "intersection-b"].map(
+        const itemRevisions = ["intersection-a", "intersection-b", "intersection-other"].map(
           /** Equal stock axes let the query difference come only from item and placement identities. */
           (itemId) => defineScalarInventoryItem({
             /** Stable item namespace used by the public receipt. */
@@ -293,6 +297,8 @@ describe("segmented inventory event journal", () => {
             "intersection-a": "intersection-a-v1",
             /** Second namespace supplies disjoint placement alternatives. */
             "intersection-b": "intersection-b-v1",
+            /** Unrelated receipts separate adjacent selected postings in durable order. */
+            "intersection-other": "intersection-other-v1",
           },
         });
         /** Real facade operations populate the index under measurement. */
@@ -316,6 +322,8 @@ describe("segmented inventory event journal", () => {
               to: {
                 /** Select the current item's exact active revision. */
                 itemId,
+                /** One item-qualified lot supplies a single dense posting for the adjacent-sequence check. */
+                lotId: itemId + "-lot",
                 /** Each item-b receipt belongs to exactly one alternative placement. */
                 placementNodeId: itemId === "intersection-a"
                   ? "intersection-a-bin"
@@ -325,6 +333,13 @@ describe("segmented inventory event journal", () => {
               amount: stockAmount("1", "piece"),
             });
             journal.append(receipt.event);
+            /** An ordinary unrelated delivery leaves a sequence gap between the two selected dimensions. */
+            const unrelated = await inventory.stock.receive({
+              operationId: itemId + "-unrelated-" + round, occurredAtEpochMs: time0 + round,
+              to: { itemId: "intersection-other", placementNodeId: "intersection-other-bin" },
+              amount: stockAmount("1", "piece"),
+            });
+            journal.append(unrelated.event);
           }
         }
         /** Count reads of real numeric posting elements, including binary seeks and heap comparisons. */
@@ -358,6 +373,34 @@ describe("segmented inventory event journal", () => {
           expect(page.nextCursor).toBeUndefined();
           expect(eventReads).not.toHaveBeenCalled();
           postingReads.push(visitedPostings);
+          /** The same real receipts form two alternating single-posting groups. */
+          visitedPostings = 0;
+          const adjacent = journal.queryEvents({
+            itemIds: ["intersection-a"], lots: [{ itemId: "intersection-b", lotId: "intersection-b-lot" }],
+            direction, limit: 3,
+          });
+          expect(adjacent.events).toEqual([]);
+          expect(adjacent.nextCursor).toBeUndefined();
+          expect(eventReads).not.toHaveBeenCalled();
+          adjacentPostingReads.push(visitedPostings);
+          /** Matching pages retain the authored item-b receipt sequences in either direction. */
+          const matching = journal.queryEvents({
+            itemIds: ["intersection-b"], lots: [{ itemId: "intersection-b", lotId: "intersection-b-lot" }],
+            direction, limit: 3,
+          });
+          expect(matching.events.map(/** Compare independently authored durable receipt order. */ (event) => event.recordSequence))
+            .toEqual(direction === InventoryEventQueryDirection.Ascending ? [3, 7, 11] : [511, 507, 503]);
+          expect(matching.nextCursor).toBeDefined();
+          /** Selecting one alternative leaves widely separated targets inside the dense item posting. */
+          visitedPostings = 0;
+          eventReads.mockClear();
+          const gaps = journal.queryEvents({
+            itemIds: ["intersection-a"], placementNodeIds: ["intersection-b-bin-0"], direction, limit: 3,
+          });
+          expect(gaps.events).toEqual([]);
+          expect(gaps.nextCursor).toBeUndefined();
+          expect(eventReads).not.toHaveBeenCalled();
+          gapPostingReads.push(visitedPostings);
         } finally {
           for (const [key, rows] of retainedPostings) journal["sequencesByResourceKey"].set(key, rows);
           eventReads.mockRestore();
@@ -365,12 +408,18 @@ describe("segmented inventory event journal", () => {
       }
       /** Retain exact observed work in the baseline and fixed test logs. */
       console.info("journal alternative posting reads", direction, postingReads);
-      // Quadrupling alternatives with the same 256 receipts should grow merge work, not multiply every candidate probe.
+      console.info("journal adjacent posting reads", direction, adjacentPostingReads);
+      console.info("journal gap posting reads", direction, gapPostingReads);
+      // Quadrupling alternatives with the same 256 selected receipts should grow merge work, not multiply every candidate probe.
       const [fewerAlternatives, moreAlternatives] = postingReads;
       if (fewerAlternatives === undefined || moreAlternatives === undefined) {
         throw new Error("Missing posting-read measurements for both alternative counts.");
       }
       expect(moreAlternatives).toBeLessThan(fewerAlternatives * 2);
+      // The two-target gap case must seek rather than enumerate the dense posting between its targets.
+      expect(gapPostingReads[1]).toBeLessThan(128);
+      // Each of the 256 alternating events needs bounded adjacent work, not a full binary seek.
+      for (const reads of adjacentPostingReads) expect(reads).toBeLessThanOrEqual(256 * 6);
     },
   );
 
