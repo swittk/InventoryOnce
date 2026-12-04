@@ -1,7 +1,7 @@
 {
   "counts": {
-    "callables": 8076,
-    "edges": 24947,
+    "callables": 8094,
+    "edges": 25003,
     "publicEntries": 733,
     "publicEntriesWithTargets": 733,
     "publicEntriesWithWitnesses": 733,
@@ -1009,9 +1009,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:81258:activeCollection",
+          "id": "src/catalog.ts:83282:activeCollection",
           "kind": "MethodDeclaration",
-          "line": 1879,
+          "line": 1918,
           "name": "activeCollection"
         }
       ],
@@ -1022,9 +1022,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:81258:activeCollection",
+            "id": "src/catalog.ts:83282:activeCollection",
             "kind": "MethodDeclaration",
-            "line": 1879,
+            "line": 1918,
             "name": "activeCollection"
           },
           "witness": {
@@ -1062,9 +1062,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:81258:activeCollection",
+                "id": "src/catalog.ts:83282:activeCollection",
                 "kind": "MethodDeclaration",
-                "line": 1879,
+                "line": 1918,
                 "name": "activeCollection",
                 "reason": "resolved-call"
               }
@@ -1080,9 +1080,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:76421:activeComposition",
+          "id": "src/catalog.ts:78445:activeComposition",
           "kind": "MethodDeclaration",
-          "line": 1745,
+          "line": 1784,
           "name": "activeComposition"
         }
       ],
@@ -1093,9 +1093,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:76421:activeComposition",
+            "id": "src/catalog.ts:78445:activeComposition",
             "kind": "MethodDeclaration",
-            "line": 1745,
+            "line": 1784,
             "name": "activeComposition"
           },
           "witness": {
@@ -1133,9 +1133,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:76421:activeComposition",
+                "id": "src/catalog.ts:78445:activeComposition",
                 "kind": "MethodDeclaration",
-                "line": 1745,
+                "line": 1784,
                 "name": "activeComposition",
                 "reason": "resolved-call"
               }
@@ -1151,9 +1151,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:82494:activeFungibilityPool",
+          "id": "src/catalog.ts:84518:activeFungibilityPool",
           "kind": "MethodDeclaration",
-          "line": 1912,
+          "line": 1951,
           "name": "activeFungibilityPool"
         }
       ],
@@ -1164,9 +1164,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:82494:activeFungibilityPool",
+            "id": "src/catalog.ts:84518:activeFungibilityPool",
             "kind": "MethodDeclaration",
-            "line": 1912,
+            "line": 1951,
             "name": "activeFungibilityPool"
           },
           "witness": {
@@ -1204,9 +1204,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:82494:activeFungibilityPool",
+                "id": "src/catalog.ts:84518:activeFungibilityPool",
                 "kind": "MethodDeclaration",
-                "line": 1912,
+                "line": 1951,
                 "name": "activeFungibilityPool",
                 "reason": "resolved-call"
               }
@@ -1222,9 +1222,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:74858:activeItem",
+          "id": "src/catalog.ts:76882:activeItem",
           "kind": "MethodDeclaration",
-          "line": 1706,
+          "line": 1745,
           "name": "activeItem"
         }
       ],
@@ -1235,9 +1235,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:74858:activeItem",
+            "id": "src/catalog.ts:76882:activeItem",
             "kind": "MethodDeclaration",
-            "line": 1706,
+            "line": 1745,
             "name": "activeItem"
           },
           "witness": {
@@ -1265,9 +1265,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:74858:activeItem",
+                "id": "src/catalog.ts:76882:activeItem",
                 "kind": "MethodDeclaration",
-                "line": 1706,
+                "line": 1745,
                 "name": "activeItem",
                 "reason": "resolved-call"
               }
@@ -1283,9 +1283,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:77807:activeTransformation",
+          "id": "src/catalog.ts:79831:activeTransformation",
           "kind": "MethodDeclaration",
-          "line": 1785,
+          "line": 1824,
           "name": "activeTransformation"
         }
       ],
@@ -1296,9 +1296,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:77807:activeTransformation",
+            "id": "src/catalog.ts:79831:activeTransformation",
             "kind": "MethodDeclaration",
-            "line": 1785,
+            "line": 1824,
             "name": "activeTransformation"
           },
           "witness": {
@@ -1336,9 +1336,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:77807:activeTransformation",
+                "id": "src/catalog.ts:79831:activeTransformation",
                 "kind": "MethodDeclaration",
-                "line": 1785,
+                "line": 1824,
                 "name": "activeTransformation",
                 "reason": "resolved-call"
               }
@@ -1354,9 +1354,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:82070:collectionItemRevisionIds",
+          "id": "src/catalog.ts:84094:collectionItemRevisionIds",
           "kind": "MethodDeclaration",
-          "line": 1901,
+          "line": 1940,
           "name": "collectionItemRevisionIds"
         }
       ],
@@ -1367,9 +1367,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:82070:collectionItemRevisionIds",
+            "id": "src/catalog.ts:84094:collectionItemRevisionIds",
             "kind": "MethodDeclaration",
-            "line": 1901,
+            "line": 1940,
             "name": "collectionItemRevisionIds"
           },
           "witness": {
@@ -1397,9 +1397,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:82070:collectionItemRevisionIds",
+                "id": "src/catalog.ts:84094:collectionItemRevisionIds",
                 "kind": "MethodDeclaration",
-                "line": 1901,
+                "line": 1940,
                 "name": "collectionItemRevisionIds",
                 "reason": "resolved-call"
               }
@@ -1415,9 +1415,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:81658:collectionRevision",
+          "id": "src/catalog.ts:83682:collectionRevision",
           "kind": "MethodDeclaration",
-          "line": 1890,
+          "line": 1929,
           "name": "collectionRevision"
         }
       ],
@@ -1428,9 +1428,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:81658:collectionRevision",
+            "id": "src/catalog.ts:83682:collectionRevision",
             "kind": "MethodDeclaration",
-            "line": 1890,
+            "line": 1929,
             "name": "collectionRevision"
           },
           "witness": {
@@ -1458,9 +1458,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:81658:collectionRevision",
+                "id": "src/catalog.ts:83682:collectionRevision",
                 "kind": "MethodDeclaration",
-                "line": 1890,
+                "line": 1929,
                 "name": "collectionRevision",
                 "reason": "resolved-call"
               }
@@ -1476,9 +1476,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:77290:compositionForSourcePackagingRevision",
+          "id": "src/catalog.ts:79314:compositionForSourcePackagingRevision",
           "kind": "MethodDeclaration",
-          "line": 1771,
+          "line": 1810,
           "name": "compositionForSourcePackagingRevision"
         }
       ],
@@ -1489,9 +1489,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:77290:compositionForSourcePackagingRevision",
+            "id": "src/catalog.ts:79314:compositionForSourcePackagingRevision",
             "kind": "MethodDeclaration",
-            "line": 1771,
+            "line": 1810,
             "name": "compositionForSourcePackagingRevision"
           },
           "witness": {
@@ -1529,9 +1529,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:77290:compositionForSourcePackagingRevision",
+                "id": "src/catalog.ts:79314:compositionForSourcePackagingRevision",
                 "kind": "MethodDeclaration",
-                "line": 1771,
+                "line": 1810,
                 "name": "compositionForSourcePackagingRevision",
                 "reason": "resolved-call"
               }
@@ -1547,9 +1547,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:76853:compositionRevision",
+          "id": "src/catalog.ts:78877:compositionRevision",
           "kind": "MethodDeclaration",
-          "line": 1758,
+          "line": 1797,
           "name": "compositionRevision"
         }
       ],
@@ -1560,9 +1560,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:76853:compositionRevision",
+            "id": "src/catalog.ts:78877:compositionRevision",
             "kind": "MethodDeclaration",
-            "line": 1758,
+            "line": 1797,
             "name": "compositionRevision"
           },
           "witness": {
@@ -1590,9 +1590,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:76853:compositionRevision",
+                "id": "src/catalog.ts:78877:compositionRevision",
                 "kind": "MethodDeclaration",
-                "line": 1758,
+                "line": 1797,
                 "name": "compositionRevision",
                 "reason": "resolved-call"
               }
@@ -1608,9 +1608,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:74634:define",
+          "id": "src/catalog.ts:76658:define",
           "kind": "MethodDeclaration",
-          "line": 1701,
+          "line": 1740,
           "name": "define"
         }
       ],
@@ -1621,9 +1621,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:74634:define",
+            "id": "src/catalog.ts:76658:define",
             "kind": "MethodDeclaration",
-            "line": 1701,
+            "line": 1740,
             "name": "define"
           },
           "witness": {
@@ -1651,9 +1651,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:123823:defineInventoryCatalog",
+                "id": "src/catalog.ts:125847:defineInventoryCatalog",
                 "kind": "FunctionDeclaration",
-                "line": 2996,
+                "line": 3035,
                 "name": "defineInventoryCatalog",
                 "reason": "resolved-call"
               },
@@ -1661,9 +1661,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:74634:define",
+                "id": "src/catalog.ts:76658:define",
                 "kind": "MethodDeclaration",
-                "line": 1701,
+                "line": 1740,
                 "name": "define",
                 "reason": "resolved-call"
               }
@@ -1679,9 +1679,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:82893:fungibilityRevision",
+          "id": "src/catalog.ts:84917:fungibilityRevision",
           "kind": "MethodDeclaration",
-          "line": 1923,
+          "line": 1962,
           "name": "fungibilityRevision"
         }
       ],
@@ -1692,9 +1692,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:82893:fungibilityRevision",
+            "id": "src/catalog.ts:84917:fungibilityRevision",
             "kind": "MethodDeclaration",
-            "line": 1923,
+            "line": 1962,
             "name": "fungibilityRevision"
           },
           "witness": {
@@ -1732,9 +1732,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:82893:fungibilityRevision",
+                "id": "src/catalog.ts:84917:fungibilityRevision",
                 "kind": "MethodDeclaration",
-                "line": 1923,
+                "line": 1962,
                 "name": "fungibilityRevision",
                 "reason": "resolved-call"
               }
@@ -1750,9 +1750,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:75177:itemRevision",
+          "id": "src/catalog.ts:77201:itemRevision",
           "kind": "MethodDeclaration",
-          "line": 1714,
+          "line": 1753,
           "name": "itemRevision"
         }
       ],
@@ -1763,9 +1763,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:75177:itemRevision",
+            "id": "src/catalog.ts:77201:itemRevision",
             "kind": "MethodDeclaration",
-            "line": 1714,
+            "line": 1753,
             "name": "itemRevision"
           },
           "witness": {
@@ -1793,9 +1793,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:75177:itemRevision",
+                "id": "src/catalog.ts:77201:itemRevision",
                 "kind": "MethodDeclaration",
-                "line": 1714,
+                "line": 1753,
                 "name": "itemRevision",
                 "reason": "resolved-call"
               }
@@ -1811,9 +1811,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:75519:itemRevisionsForItem",
+          "id": "src/catalog.ts:77543:itemRevisionsForItem",
           "kind": "MethodDeclaration",
-          "line": 1722,
+          "line": 1761,
           "name": "itemRevisionsForItem"
         }
       ],
@@ -1824,9 +1824,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:75519:itemRevisionsForItem",
+            "id": "src/catalog.ts:77543:itemRevisionsForItem",
             "kind": "MethodDeclaration",
-            "line": 1722,
+            "line": 1761,
             "name": "itemRevisionsForItem"
           },
           "witness": {
@@ -1854,9 +1854,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:75519:itemRevisionsForItem",
+                "id": "src/catalog.ts:77543:itemRevisionsForItem",
                 "kind": "MethodDeclaration",
-                "line": 1722,
+                "line": 1761,
                 "name": "itemRevisionsForItem",
                 "reason": "resolved-call"
               }
@@ -1872,9 +1872,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:83301:measurementAxis",
+          "id": "src/catalog.ts:85325:measurementAxis",
           "kind": "MethodDeclaration",
-          "line": 1936,
+          "line": 1975,
           "name": "measurementAxis"
         }
       ],
@@ -1885,9 +1885,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:83301:measurementAxis",
+            "id": "src/catalog.ts:85325:measurementAxis",
             "kind": "MethodDeclaration",
-            "line": 1936,
+            "line": 1975,
             "name": "measurementAxis"
           },
           "witness": {
@@ -1925,9 +1925,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:83301:measurementAxis",
+                "id": "src/catalog.ts:85325:measurementAxis",
                 "kind": "MethodDeclaration",
-                "line": 1936,
+                "line": 1975,
                 "name": "measurementAxis",
                 "reason": "resolved-call"
               }
@@ -1943,9 +1943,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:75744:packagingRevision",
+          "id": "src/catalog.ts:77768:packagingRevision",
           "kind": "MethodDeclaration",
-          "line": 1729,
+          "line": 1768,
           "name": "packagingRevision"
         }
       ],
@@ -1956,9 +1956,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:75744:packagingRevision",
+            "id": "src/catalog.ts:77768:packagingRevision",
             "kind": "MethodDeclaration",
-            "line": 1729,
+            "line": 1768,
             "name": "packagingRevision"
           },
           "witness": {
@@ -1986,9 +1986,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:75744:packagingRevision",
+                "id": "src/catalog.ts:77768:packagingRevision",
                 "kind": "MethodDeclaration",
-                "line": 1729,
+                "line": 1768,
                 "name": "packagingRevision",
                 "reason": "resolved-call"
               }
@@ -2004,9 +2004,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:76130:packagingRevisionsForItemRevision",
+          "id": "src/catalog.ts:78154:packagingRevisionsForItemRevision",
           "kind": "MethodDeclaration",
-          "line": 1738,
+          "line": 1777,
           "name": "packagingRevisionsForItemRevision"
         }
       ],
@@ -2017,9 +2017,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:76130:packagingRevisionsForItemRevision",
+            "id": "src/catalog.ts:78154:packagingRevisionsForItemRevision",
             "kind": "MethodDeclaration",
-            "line": 1738,
+            "line": 1777,
             "name": "packagingRevisionsForItemRevision"
           },
           "witness": {
@@ -2047,9 +2047,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:76130:packagingRevisionsForItemRevision",
+                "id": "src/catalog.ts:78154:packagingRevisionsForItemRevision",
                 "kind": "MethodDeclaration",
-                "line": 1738,
+                "line": 1777,
                 "name": "packagingRevisionsForItemRevision",
                 "reason": "resolved-call"
               }
@@ -2065,9 +2065,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:78260:transformationRevision",
+          "id": "src/catalog.ts:80284:transformationRevision",
           "kind": "MethodDeclaration",
-          "line": 1798,
+          "line": 1837,
           "name": "transformationRevision"
         }
       ],
@@ -2078,9 +2078,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:78260:transformationRevision",
+            "id": "src/catalog.ts:80284:transformationRevision",
             "kind": "MethodDeclaration",
-            "line": 1798,
+            "line": 1837,
             "name": "transformationRevision"
           },
           "witness": {
@@ -2118,9 +2118,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:78260:transformationRevision",
+                "id": "src/catalog.ts:80284:transformationRevision",
                 "kind": "MethodDeclaration",
-                "line": 1798,
+                "line": 1837,
                 "name": "transformationRevision",
                 "reason": "resolved-call"
               }
@@ -2136,9 +2136,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:80627:transformationsBetweenRevisions",
+          "id": "src/catalog.ts:82651:transformationsBetweenRevisions",
           "kind": "MethodDeclaration",
-          "line": 1862,
+          "line": 1901,
           "name": "transformationsBetweenRevisions"
         }
       ],
@@ -2149,9 +2149,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:80627:transformationsBetweenRevisions",
+            "id": "src/catalog.ts:82651:transformationsBetweenRevisions",
             "kind": "MethodDeclaration",
-            "line": 1862,
+            "line": 1901,
             "name": "transformationsBetweenRevisions"
           },
           "witness": {
@@ -2189,9 +2189,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:80627:transformationsBetweenRevisions",
+                "id": "src/catalog.ts:82651:transformationsBetweenRevisions",
                 "kind": "MethodDeclaration",
-                "line": 1862,
+                "line": 1901,
                 "name": "transformationsBetweenRevisions",
                 "reason": "resolved-call"
               }
@@ -2207,9 +2207,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:78706:transformationsForItem",
+          "id": "src/catalog.ts:80730:transformationsForItem",
           "kind": "MethodDeclaration",
-          "line": 1811,
+          "line": 1850,
           "name": "transformationsForItem"
         }
       ],
@@ -2220,9 +2220,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:78706:transformationsForItem",
+            "id": "src/catalog.ts:80730:transformationsForItem",
             "kind": "MethodDeclaration",
-            "line": 1811,
+            "line": 1850,
             "name": "transformationsForItem"
           },
           "witness": {
@@ -2250,9 +2250,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:78706:transformationsForItem",
+                "id": "src/catalog.ts:80730:transformationsForItem",
                 "kind": "MethodDeclaration",
-                "line": 1811,
+                "line": 1850,
                 "name": "transformationsForItem",
                 "reason": "resolved-call"
               }
@@ -2268,9 +2268,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:79325:transformationsFromRevision",
+          "id": "src/catalog.ts:81349:transformationsFromRevision",
           "kind": "MethodDeclaration",
-          "line": 1826,
+          "line": 1865,
           "name": "transformationsFromRevision"
         }
       ],
@@ -2281,9 +2281,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:79325:transformationsFromRevision",
+            "id": "src/catalog.ts:81349:transformationsFromRevision",
             "kind": "MethodDeclaration",
-            "line": 1826,
+            "line": 1865,
             "name": "transformationsFromRevision"
           },
           "witness": {
@@ -2311,9 +2311,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:79325:transformationsFromRevision",
+                "id": "src/catalog.ts:81349:transformationsFromRevision",
                 "kind": "MethodDeclaration",
-                "line": 1826,
+                "line": 1865,
                 "name": "transformationsFromRevision",
                 "reason": "resolved-call"
               }
@@ -2329,9 +2329,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:79974:transformationsToRevision",
+          "id": "src/catalog.ts:81998:transformationsToRevision",
           "kind": "MethodDeclaration",
-          "line": 1844,
+          "line": 1883,
           "name": "transformationsToRevision"
         }
       ],
@@ -2342,9 +2342,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:79974:transformationsToRevision",
+            "id": "src/catalog.ts:81998:transformationsToRevision",
             "kind": "MethodDeclaration",
-            "line": 1844,
+            "line": 1883,
             "name": "transformationsToRevision"
           },
           "witness": {
@@ -2372,9 +2372,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:79974:transformationsToRevision",
+                "id": "src/catalog.ts:81998:transformationsToRevision",
                 "kind": "MethodDeclaration",
-                "line": 1844,
+                "line": 1883,
                 "name": "transformationsToRevision",
                 "reason": "resolved-call"
               }
@@ -3384,9 +3384,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:81258:activeCollection",
+          "id": "src/catalog.ts:83282:activeCollection",
           "kind": "MethodDeclaration",
-          "line": 1879,
+          "line": 1918,
           "name": "activeCollection"
         }
       ],
@@ -3397,9 +3397,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:81258:activeCollection",
+            "id": "src/catalog.ts:83282:activeCollection",
             "kind": "MethodDeclaration",
-            "line": 1879,
+            "line": 1918,
             "name": "activeCollection"
           },
           "witness": {
@@ -3437,9 +3437,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:81258:activeCollection",
+                "id": "src/catalog.ts:83282:activeCollection",
                 "kind": "MethodDeclaration",
-                "line": 1879,
+                "line": 1918,
                 "name": "activeCollection",
                 "reason": "resolved-call"
               }
@@ -3455,9 +3455,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:76421:activeComposition",
+          "id": "src/catalog.ts:78445:activeComposition",
           "kind": "MethodDeclaration",
-          "line": 1745,
+          "line": 1784,
           "name": "activeComposition"
         }
       ],
@@ -3468,9 +3468,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:76421:activeComposition",
+            "id": "src/catalog.ts:78445:activeComposition",
             "kind": "MethodDeclaration",
-            "line": 1745,
+            "line": 1784,
             "name": "activeComposition"
           },
           "witness": {
@@ -3508,9 +3508,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:76421:activeComposition",
+                "id": "src/catalog.ts:78445:activeComposition",
                 "kind": "MethodDeclaration",
-                "line": 1745,
+                "line": 1784,
                 "name": "activeComposition",
                 "reason": "resolved-call"
               }
@@ -3526,9 +3526,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:82494:activeFungibilityPool",
+          "id": "src/catalog.ts:84518:activeFungibilityPool",
           "kind": "MethodDeclaration",
-          "line": 1912,
+          "line": 1951,
           "name": "activeFungibilityPool"
         }
       ],
@@ -3539,9 +3539,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:82494:activeFungibilityPool",
+            "id": "src/catalog.ts:84518:activeFungibilityPool",
             "kind": "MethodDeclaration",
-            "line": 1912,
+            "line": 1951,
             "name": "activeFungibilityPool"
           },
           "witness": {
@@ -3579,9 +3579,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:82494:activeFungibilityPool",
+                "id": "src/catalog.ts:84518:activeFungibilityPool",
                 "kind": "MethodDeclaration",
-                "line": 1912,
+                "line": 1951,
                 "name": "activeFungibilityPool",
                 "reason": "resolved-call"
               }
@@ -3597,9 +3597,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:74858:activeItem",
+          "id": "src/catalog.ts:76882:activeItem",
           "kind": "MethodDeclaration",
-          "line": 1706,
+          "line": 1745,
           "name": "activeItem"
         }
       ],
@@ -3610,9 +3610,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:74858:activeItem",
+            "id": "src/catalog.ts:76882:activeItem",
             "kind": "MethodDeclaration",
-            "line": 1706,
+            "line": 1745,
             "name": "activeItem"
           },
           "witness": {
@@ -3640,9 +3640,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:74858:activeItem",
+                "id": "src/catalog.ts:76882:activeItem",
                 "kind": "MethodDeclaration",
-                "line": 1706,
+                "line": 1745,
                 "name": "activeItem",
                 "reason": "resolved-call"
               }
@@ -3658,9 +3658,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:77807:activeTransformation",
+          "id": "src/catalog.ts:79831:activeTransformation",
           "kind": "MethodDeclaration",
-          "line": 1785,
+          "line": 1824,
           "name": "activeTransformation"
         }
       ],
@@ -3671,9 +3671,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:77807:activeTransformation",
+            "id": "src/catalog.ts:79831:activeTransformation",
             "kind": "MethodDeclaration",
-            "line": 1785,
+            "line": 1824,
             "name": "activeTransformation"
           },
           "witness": {
@@ -3711,9 +3711,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:77807:activeTransformation",
+                "id": "src/catalog.ts:79831:activeTransformation",
                 "kind": "MethodDeclaration",
-                "line": 1785,
+                "line": 1824,
                 "name": "activeTransformation",
                 "reason": "resolved-call"
               }
@@ -3729,9 +3729,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:82070:collectionItemRevisionIds",
+          "id": "src/catalog.ts:84094:collectionItemRevisionIds",
           "kind": "MethodDeclaration",
-          "line": 1901,
+          "line": 1940,
           "name": "collectionItemRevisionIds"
         }
       ],
@@ -3742,9 +3742,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:82070:collectionItemRevisionIds",
+            "id": "src/catalog.ts:84094:collectionItemRevisionIds",
             "kind": "MethodDeclaration",
-            "line": 1901,
+            "line": 1940,
             "name": "collectionItemRevisionIds"
           },
           "witness": {
@@ -3772,9 +3772,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:82070:collectionItemRevisionIds",
+                "id": "src/catalog.ts:84094:collectionItemRevisionIds",
                 "kind": "MethodDeclaration",
-                "line": 1901,
+                "line": 1940,
                 "name": "collectionItemRevisionIds",
                 "reason": "resolved-call"
               }
@@ -3790,9 +3790,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:81658:collectionRevision",
+          "id": "src/catalog.ts:83682:collectionRevision",
           "kind": "MethodDeclaration",
-          "line": 1890,
+          "line": 1929,
           "name": "collectionRevision"
         }
       ],
@@ -3803,9 +3803,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:81658:collectionRevision",
+            "id": "src/catalog.ts:83682:collectionRevision",
             "kind": "MethodDeclaration",
-            "line": 1890,
+            "line": 1929,
             "name": "collectionRevision"
           },
           "witness": {
@@ -3833,9 +3833,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:81658:collectionRevision",
+                "id": "src/catalog.ts:83682:collectionRevision",
                 "kind": "MethodDeclaration",
-                "line": 1890,
+                "line": 1929,
                 "name": "collectionRevision",
                 "reason": "resolved-call"
               }
@@ -3851,9 +3851,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:77290:compositionForSourcePackagingRevision",
+          "id": "src/catalog.ts:79314:compositionForSourcePackagingRevision",
           "kind": "MethodDeclaration",
-          "line": 1771,
+          "line": 1810,
           "name": "compositionForSourcePackagingRevision"
         }
       ],
@@ -3864,9 +3864,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:77290:compositionForSourcePackagingRevision",
+            "id": "src/catalog.ts:79314:compositionForSourcePackagingRevision",
             "kind": "MethodDeclaration",
-            "line": 1771,
+            "line": 1810,
             "name": "compositionForSourcePackagingRevision"
           },
           "witness": {
@@ -3904,9 +3904,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:77290:compositionForSourcePackagingRevision",
+                "id": "src/catalog.ts:79314:compositionForSourcePackagingRevision",
                 "kind": "MethodDeclaration",
-                "line": 1771,
+                "line": 1810,
                 "name": "compositionForSourcePackagingRevision",
                 "reason": "resolved-call"
               }
@@ -3922,9 +3922,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:76853:compositionRevision",
+          "id": "src/catalog.ts:78877:compositionRevision",
           "kind": "MethodDeclaration",
-          "line": 1758,
+          "line": 1797,
           "name": "compositionRevision"
         }
       ],
@@ -3935,9 +3935,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:76853:compositionRevision",
+            "id": "src/catalog.ts:78877:compositionRevision",
             "kind": "MethodDeclaration",
-            "line": 1758,
+            "line": 1797,
             "name": "compositionRevision"
           },
           "witness": {
@@ -3965,9 +3965,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:76853:compositionRevision",
+                "id": "src/catalog.ts:78877:compositionRevision",
                 "kind": "MethodDeclaration",
-                "line": 1758,
+                "line": 1797,
                 "name": "compositionRevision",
                 "reason": "resolved-call"
               }
@@ -3983,9 +3983,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:74634:define",
+          "id": "src/catalog.ts:76658:define",
           "kind": "MethodDeclaration",
-          "line": 1701,
+          "line": 1740,
           "name": "define"
         }
       ],
@@ -3996,9 +3996,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:74634:define",
+            "id": "src/catalog.ts:76658:define",
             "kind": "MethodDeclaration",
-            "line": 1701,
+            "line": 1740,
             "name": "define"
           },
           "witness": {
@@ -4026,9 +4026,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:123823:defineInventoryCatalog",
+                "id": "src/catalog.ts:125847:defineInventoryCatalog",
                 "kind": "FunctionDeclaration",
-                "line": 2996,
+                "line": 3035,
                 "name": "defineInventoryCatalog",
                 "reason": "resolved-call"
               },
@@ -4036,9 +4036,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:74634:define",
+                "id": "src/catalog.ts:76658:define",
                 "kind": "MethodDeclaration",
-                "line": 1701,
+                "line": 1740,
                 "name": "define",
                 "reason": "resolved-call"
               }
@@ -4054,9 +4054,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:82893:fungibilityRevision",
+          "id": "src/catalog.ts:84917:fungibilityRevision",
           "kind": "MethodDeclaration",
-          "line": 1923,
+          "line": 1962,
           "name": "fungibilityRevision"
         }
       ],
@@ -4067,9 +4067,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:82893:fungibilityRevision",
+            "id": "src/catalog.ts:84917:fungibilityRevision",
             "kind": "MethodDeclaration",
-            "line": 1923,
+            "line": 1962,
             "name": "fungibilityRevision"
           },
           "witness": {
@@ -4107,9 +4107,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:82893:fungibilityRevision",
+                "id": "src/catalog.ts:84917:fungibilityRevision",
                 "kind": "MethodDeclaration",
-                "line": 1923,
+                "line": 1962,
                 "name": "fungibilityRevision",
                 "reason": "resolved-call"
               }
@@ -4125,9 +4125,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:75177:itemRevision",
+          "id": "src/catalog.ts:77201:itemRevision",
           "kind": "MethodDeclaration",
-          "line": 1714,
+          "line": 1753,
           "name": "itemRevision"
         }
       ],
@@ -4138,9 +4138,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:75177:itemRevision",
+            "id": "src/catalog.ts:77201:itemRevision",
             "kind": "MethodDeclaration",
-            "line": 1714,
+            "line": 1753,
             "name": "itemRevision"
           },
           "witness": {
@@ -4168,9 +4168,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:75177:itemRevision",
+                "id": "src/catalog.ts:77201:itemRevision",
                 "kind": "MethodDeclaration",
-                "line": 1714,
+                "line": 1753,
                 "name": "itemRevision",
                 "reason": "resolved-call"
               }
@@ -4186,9 +4186,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:75519:itemRevisionsForItem",
+          "id": "src/catalog.ts:77543:itemRevisionsForItem",
           "kind": "MethodDeclaration",
-          "line": 1722,
+          "line": 1761,
           "name": "itemRevisionsForItem"
         }
       ],
@@ -4199,9 +4199,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:75519:itemRevisionsForItem",
+            "id": "src/catalog.ts:77543:itemRevisionsForItem",
             "kind": "MethodDeclaration",
-            "line": 1722,
+            "line": 1761,
             "name": "itemRevisionsForItem"
           },
           "witness": {
@@ -4229,9 +4229,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:75519:itemRevisionsForItem",
+                "id": "src/catalog.ts:77543:itemRevisionsForItem",
                 "kind": "MethodDeclaration",
-                "line": 1722,
+                "line": 1761,
                 "name": "itemRevisionsForItem",
                 "reason": "resolved-call"
               }
@@ -4247,9 +4247,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:83301:measurementAxis",
+          "id": "src/catalog.ts:85325:measurementAxis",
           "kind": "MethodDeclaration",
-          "line": 1936,
+          "line": 1975,
           "name": "measurementAxis"
         }
       ],
@@ -4260,9 +4260,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:83301:measurementAxis",
+            "id": "src/catalog.ts:85325:measurementAxis",
             "kind": "MethodDeclaration",
-            "line": 1936,
+            "line": 1975,
             "name": "measurementAxis"
           },
           "witness": {
@@ -4300,9 +4300,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:83301:measurementAxis",
+                "id": "src/catalog.ts:85325:measurementAxis",
                 "kind": "MethodDeclaration",
-                "line": 1936,
+                "line": 1975,
                 "name": "measurementAxis",
                 "reason": "resolved-call"
               }
@@ -4318,9 +4318,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:75744:packagingRevision",
+          "id": "src/catalog.ts:77768:packagingRevision",
           "kind": "MethodDeclaration",
-          "line": 1729,
+          "line": 1768,
           "name": "packagingRevision"
         }
       ],
@@ -4331,9 +4331,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:75744:packagingRevision",
+            "id": "src/catalog.ts:77768:packagingRevision",
             "kind": "MethodDeclaration",
-            "line": 1729,
+            "line": 1768,
             "name": "packagingRevision"
           },
           "witness": {
@@ -4361,9 +4361,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:75744:packagingRevision",
+                "id": "src/catalog.ts:77768:packagingRevision",
                 "kind": "MethodDeclaration",
-                "line": 1729,
+                "line": 1768,
                 "name": "packagingRevision",
                 "reason": "resolved-call"
               }
@@ -4379,9 +4379,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:76130:packagingRevisionsForItemRevision",
+          "id": "src/catalog.ts:78154:packagingRevisionsForItemRevision",
           "kind": "MethodDeclaration",
-          "line": 1738,
+          "line": 1777,
           "name": "packagingRevisionsForItemRevision"
         }
       ],
@@ -4392,9 +4392,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:76130:packagingRevisionsForItemRevision",
+            "id": "src/catalog.ts:78154:packagingRevisionsForItemRevision",
             "kind": "MethodDeclaration",
-            "line": 1738,
+            "line": 1777,
             "name": "packagingRevisionsForItemRevision"
           },
           "witness": {
@@ -4422,9 +4422,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:76130:packagingRevisionsForItemRevision",
+                "id": "src/catalog.ts:78154:packagingRevisionsForItemRevision",
                 "kind": "MethodDeclaration",
-                "line": 1738,
+                "line": 1777,
                 "name": "packagingRevisionsForItemRevision",
                 "reason": "resolved-call"
               }
@@ -4440,9 +4440,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:78260:transformationRevision",
+          "id": "src/catalog.ts:80284:transformationRevision",
           "kind": "MethodDeclaration",
-          "line": 1798,
+          "line": 1837,
           "name": "transformationRevision"
         }
       ],
@@ -4453,9 +4453,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:78260:transformationRevision",
+            "id": "src/catalog.ts:80284:transformationRevision",
             "kind": "MethodDeclaration",
-            "line": 1798,
+            "line": 1837,
             "name": "transformationRevision"
           },
           "witness": {
@@ -4493,9 +4493,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:78260:transformationRevision",
+                "id": "src/catalog.ts:80284:transformationRevision",
                 "kind": "MethodDeclaration",
-                "line": 1798,
+                "line": 1837,
                 "name": "transformationRevision",
                 "reason": "resolved-call"
               }
@@ -4511,9 +4511,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:80627:transformationsBetweenRevisions",
+          "id": "src/catalog.ts:82651:transformationsBetweenRevisions",
           "kind": "MethodDeclaration",
-          "line": 1862,
+          "line": 1901,
           "name": "transformationsBetweenRevisions"
         }
       ],
@@ -4524,9 +4524,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:80627:transformationsBetweenRevisions",
+            "id": "src/catalog.ts:82651:transformationsBetweenRevisions",
             "kind": "MethodDeclaration",
-            "line": 1862,
+            "line": 1901,
             "name": "transformationsBetweenRevisions"
           },
           "witness": {
@@ -4564,9 +4564,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:80627:transformationsBetweenRevisions",
+                "id": "src/catalog.ts:82651:transformationsBetweenRevisions",
                 "kind": "MethodDeclaration",
-                "line": 1862,
+                "line": 1901,
                 "name": "transformationsBetweenRevisions",
                 "reason": "resolved-call"
               }
@@ -4582,9 +4582,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:78706:transformationsForItem",
+          "id": "src/catalog.ts:80730:transformationsForItem",
           "kind": "MethodDeclaration",
-          "line": 1811,
+          "line": 1850,
           "name": "transformationsForItem"
         }
       ],
@@ -4595,9 +4595,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:78706:transformationsForItem",
+            "id": "src/catalog.ts:80730:transformationsForItem",
             "kind": "MethodDeclaration",
-            "line": 1811,
+            "line": 1850,
             "name": "transformationsForItem"
           },
           "witness": {
@@ -4625,9 +4625,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:78706:transformationsForItem",
+                "id": "src/catalog.ts:80730:transformationsForItem",
                 "kind": "MethodDeclaration",
-                "line": 1811,
+                "line": 1850,
                 "name": "transformationsForItem",
                 "reason": "resolved-call"
               }
@@ -4643,9 +4643,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:79325:transformationsFromRevision",
+          "id": "src/catalog.ts:81349:transformationsFromRevision",
           "kind": "MethodDeclaration",
-          "line": 1826,
+          "line": 1865,
           "name": "transformationsFromRevision"
         }
       ],
@@ -4656,9 +4656,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:79325:transformationsFromRevision",
+            "id": "src/catalog.ts:81349:transformationsFromRevision",
             "kind": "MethodDeclaration",
-            "line": 1826,
+            "line": 1865,
             "name": "transformationsFromRevision"
           },
           "witness": {
@@ -4686,9 +4686,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:79325:transformationsFromRevision",
+                "id": "src/catalog.ts:81349:transformationsFromRevision",
                 "kind": "MethodDeclaration",
-                "line": 1826,
+                "line": 1865,
                 "name": "transformationsFromRevision",
                 "reason": "resolved-call"
               }
@@ -4704,9 +4704,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:79974:transformationsToRevision",
+          "id": "src/catalog.ts:81998:transformationsToRevision",
           "kind": "MethodDeclaration",
-          "line": 1844,
+          "line": 1883,
           "name": "transformationsToRevision"
         }
       ],
@@ -4717,9 +4717,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:79974:transformationsToRevision",
+            "id": "src/catalog.ts:81998:transformationsToRevision",
             "kind": "MethodDeclaration",
-            "line": 1844,
+            "line": 1883,
             "name": "transformationsToRevision"
           },
           "witness": {
@@ -4747,9 +4747,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:79974:transformationsToRevision",
+                "id": "src/catalog.ts:81998:transformationsToRevision",
                 "kind": "MethodDeclaration",
-                "line": 1844,
+                "line": 1883,
                 "name": "transformationsToRevision",
                 "reason": "resolved-call"
               }
@@ -6958,10 +6958,10 @@
                 "column": 67,
                 "file": "test/indexed-reservations.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-reservations.test.ts:145910:<anonymous@2392>",
+                "id": "test/indexed-reservations.test.ts:150687:<anonymous@2480>",
                 "kind": "ArrowFunction",
-                "line": 2392,
-                "name": "<anonymous@2392>",
+                "line": 2480,
+                "name": "<anonymous@2480>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -10403,9 +10403,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:71200:InventoryCatalog",
+          "id": "src/catalog.ts:73224:InventoryCatalog",
           "kind": "Constructor",
-          "line": 1642,
+          "line": 1681,
           "name": "InventoryCatalog"
         }
       ],
@@ -10416,9 +10416,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:71200:InventoryCatalog",
+            "id": "src/catalog.ts:73224:InventoryCatalog",
             "kind": "Constructor",
-            "line": 1642,
+            "line": 1681,
             "name": "InventoryCatalog"
           },
           "witness": {
@@ -10446,9 +10446,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:123823:defineInventoryCatalog",
+                "id": "src/catalog.ts:125847:defineInventoryCatalog",
                 "kind": "FunctionDeclaration",
-                "line": 2996,
+                "line": 3035,
                 "name": "defineInventoryCatalog",
                 "reason": "resolved-call"
               },
@@ -10456,9 +10456,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:74634:define",
+                "id": "src/catalog.ts:76658:define",
                 "kind": "MethodDeclaration",
-                "line": 1701,
+                "line": 1740,
                 "name": "define",
                 "reason": "resolved-call"
               },
@@ -10466,9 +10466,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:71200:InventoryCatalog",
+                "id": "src/catalog.ts:73224:InventoryCatalog",
                 "kind": "Constructor",
-                "line": 1642,
+                "line": 1681,
                 "name": "InventoryCatalog",
                 "reason": "resolved-call"
               }
@@ -11568,9 +11568,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:88712:assertInventoryCatalogRetainsSnapshot",
+          "id": "src/catalog.ts:90736:assertInventoryCatalogRetainsSnapshot",
           "kind": "FunctionDeclaration",
-          "line": 2057,
+          "line": 2096,
           "name": "assertInventoryCatalogRetainsSnapshot"
         }
       ],
@@ -11581,9 +11581,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:88712:assertInventoryCatalogRetainsSnapshot",
+            "id": "src/catalog.ts:90736:assertInventoryCatalogRetainsSnapshot",
             "kind": "FunctionDeclaration",
-            "line": 2057,
+            "line": 2096,
             "name": "assertInventoryCatalogRetainsSnapshot"
           },
           "witness": {
@@ -11621,9 +11621,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:88712:assertInventoryCatalogRetainsSnapshot",
+                "id": "src/catalog.ts:90736:assertInventoryCatalogRetainsSnapshot",
                 "kind": "FunctionDeclaration",
-                "line": 2057,
+                "line": 2096,
                 "name": "assertInventoryCatalogRetainsSnapshot",
                 "reason": "resolved-call"
               }
@@ -11943,9 +11943,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:150932:assertMeasurementsMatchItem",
+          "id": "src/catalog.ts:154049:assertMeasurementsMatchItem",
           "kind": "FunctionDeclaration",
-          "line": 3537,
+          "line": 3604,
           "name": "assertMeasurementsMatchItem"
         }
       ],
@@ -11956,9 +11956,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:150932:assertMeasurementsMatchItem",
+            "id": "src/catalog.ts:154049:assertMeasurementsMatchItem",
             "kind": "FunctionDeclaration",
-            "line": 3537,
+            "line": 3604,
             "name": "assertMeasurementsMatchItem"
           },
           "witness": {
@@ -11996,9 +11996,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:150932:assertMeasurementsMatchItem",
+                "id": "src/catalog.ts:154049:assertMeasurementsMatchItem",
                 "kind": "FunctionDeclaration",
-                "line": 3537,
+                "line": 3604,
                 "name": "assertMeasurementsMatchItem",
                 "reason": "resolved-call"
               }
@@ -12095,9 +12095,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:152417:assertPositionMatchesItem",
+          "id": "src/catalog.ts:155534:assertPositionMatchesItem",
           "kind": "FunctionDeclaration",
-          "line": 3580,
+          "line": 3647,
           "name": "assertPositionMatchesItem"
         }
       ],
@@ -12108,9 +12108,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:152417:assertPositionMatchesItem",
+            "id": "src/catalog.ts:155534:assertPositionMatchesItem",
             "kind": "FunctionDeclaration",
-            "line": 3580,
+            "line": 3647,
             "name": "assertPositionMatchesItem"
           },
           "witness": {
@@ -12158,9 +12158,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:152417:assertPositionMatchesItem",
+                "id": "src/catalog.ts:155534:assertPositionMatchesItem",
                 "kind": "FunctionDeclaration",
-                "line": 3580,
+                "line": 3647,
                 "name": "assertPositionMatchesItem",
                 "reason": "resolved-call"
               }
@@ -12733,9 +12733,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:160871:compareTransformationRevision",
+          "id": "src/catalog.ts:163988:compareTransformationRevision",
           "kind": "FunctionDeclaration",
-          "line": 3793,
+          "line": 3860,
           "name": "compareTransformationRevision"
         }
       ],
@@ -12746,9 +12746,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:160871:compareTransformationRevision",
+            "id": "src/catalog.ts:163988:compareTransformationRevision",
             "kind": "FunctionDeclaration",
-            "line": 3793,
+            "line": 3860,
             "name": "compareTransformationRevision"
           },
           "witness": {
@@ -12776,9 +12776,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:79325:transformationsFromRevision",
+                "id": "src/catalog.ts:81349:transformationsFromRevision",
                 "kind": "MethodDeclaration",
-                "line": 1826,
+                "line": 1865,
                 "name": "transformationsFromRevision",
                 "reason": "resolved-call"
               },
@@ -12786,9 +12786,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:160871:compareTransformationRevision",
+                "id": "src/catalog.ts:163988:compareTransformationRevision",
                 "kind": "FunctionDeclaration",
-                "line": 3793,
+                "line": 3860,
                 "name": "compareTransformationRevision",
                 "reason": "external-callback-dispatch"
               }
@@ -15865,9 +15865,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:123823:defineInventoryCatalog",
+          "id": "src/catalog.ts:125847:defineInventoryCatalog",
           "kind": "FunctionDeclaration",
-          "line": 2996,
+          "line": 3035,
           "name": "defineInventoryCatalog"
         }
       ],
@@ -15878,9 +15878,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:123823:defineInventoryCatalog",
+            "id": "src/catalog.ts:125847:defineInventoryCatalog",
             "kind": "FunctionDeclaration",
-            "line": 2996,
+            "line": 3035,
             "name": "defineInventoryCatalog"
           },
           "witness": {
@@ -15908,9 +15908,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:123823:defineInventoryCatalog",
+                "id": "src/catalog.ts:125847:defineInventoryCatalog",
                 "kind": "FunctionDeclaration",
-                "line": 2996,
+                "line": 3035,
                 "name": "defineInventoryCatalog",
                 "reason": "resolved-call"
               }
@@ -16556,9 +16556,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:85616:emptyInventoryCatalogSnapshot",
+          "id": "src/catalog.ts:87640:emptyInventoryCatalogSnapshot",
           "kind": "FunctionDeclaration",
-          "line": 1981,
+          "line": 2020,
           "name": "emptyInventoryCatalogSnapshot"
         }
       ],
@@ -16569,9 +16569,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:85616:emptyInventoryCatalogSnapshot",
+            "id": "src/catalog.ts:87640:emptyInventoryCatalogSnapshot",
             "kind": "FunctionDeclaration",
-            "line": 1981,
+            "line": 2020,
             "name": "emptyInventoryCatalogSnapshot"
           },
           "witness": {
@@ -16609,9 +16609,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:85616:emptyInventoryCatalogSnapshot",
+                "id": "src/catalog.ts:87640:emptyInventoryCatalogSnapshot",
                 "kind": "FunctionDeclaration",
-                "line": 1981,
+                "line": 2020,
                 "name": "emptyInventoryCatalogSnapshot",
                 "reason": "resolved-call"
               }
@@ -17154,9 +17154,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:127213:extendInventoryCatalog",
+          "id": "src/catalog.ts:130330:extendInventoryCatalog",
           "kind": "FunctionDeclaration",
-          "line": 3062,
+          "line": 3129,
           "name": "extendInventoryCatalog"
         }
       ],
@@ -17167,9 +17167,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:127213:extendInventoryCatalog",
+            "id": "src/catalog.ts:130330:extendInventoryCatalog",
             "kind": "FunctionDeclaration",
-            "line": 3062,
+            "line": 3129,
             "name": "extendInventoryCatalog"
           },
           "witness": {
@@ -17197,9 +17197,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:127213:extendInventoryCatalog",
+                "id": "src/catalog.ts:130330:extendInventoryCatalog",
                 "kind": "FunctionDeclaration",
-                "line": 3062,
+                "line": 3129,
                 "name": "extendInventoryCatalog",
                 "reason": "resolved-call"
               }
@@ -17357,9 +17357,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:158849:findItemMeasurementAxis",
+          "id": "src/catalog.ts:161966:findItemMeasurementAxis",
           "kind": "FunctionDeclaration",
-          "line": 3731,
+          "line": 3798,
           "name": "findItemMeasurementAxis"
         }
       ],
@@ -17370,9 +17370,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:158849:findItemMeasurementAxis",
+            "id": "src/catalog.ts:161966:findItemMeasurementAxis",
             "kind": "FunctionDeclaration",
-            "line": 3731,
+            "line": 3798,
             "name": "findItemMeasurementAxis"
           },
           "witness": {
@@ -17420,9 +17420,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:158849:findItemMeasurementAxis",
+                "id": "src/catalog.ts:161966:findItemMeasurementAxis",
                 "kind": "FunctionDeclaration",
-                "line": 3731,
+                "line": 3798,
                 "name": "findItemMeasurementAxis",
                 "reason": "resolved-call"
               }
@@ -17823,9 +17823,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:125929:inventoryCatalogExtensionDigest",
+          "id": "src/catalog.ts:128478:inventoryCatalogExtensionDigest",
           "kind": "FunctionDeclaration",
-          "line": 3040,
+          "line": 3095,
           "name": "inventoryCatalogExtensionDigest"
         }
       ],
@@ -17836,9 +17836,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:125929:inventoryCatalogExtensionDigest",
+            "id": "src/catalog.ts:128478:inventoryCatalogExtensionDigest",
             "kind": "FunctionDeclaration",
-            "line": 3040,
+            "line": 3095,
             "name": "inventoryCatalogExtensionDigest"
           },
           "witness": {
@@ -17876,9 +17876,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:125929:inventoryCatalogExtensionDigest",
+                "id": "src/catalog.ts:128478:inventoryCatalogExtensionDigest",
                 "kind": "FunctionDeclaration",
-                "line": 3040,
+                "line": 3095,
                 "name": "inventoryCatalogExtensionDigest",
                 "reason": "resolved-call"
               }
@@ -17894,9 +17894,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:87795:inventoryCatalogFromSnapshot",
+          "id": "src/catalog.ts:89819:inventoryCatalogFromSnapshot",
           "kind": "FunctionDeclaration",
-          "line": 2035,
+          "line": 2074,
           "name": "inventoryCatalogFromSnapshot"
         }
       ],
@@ -17907,9 +17907,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:87795:inventoryCatalogFromSnapshot",
+            "id": "src/catalog.ts:89819:inventoryCatalogFromSnapshot",
             "kind": "FunctionDeclaration",
-            "line": 2035,
+            "line": 2074,
             "name": "inventoryCatalogFromSnapshot"
           },
           "witness": {
@@ -17947,9 +17947,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:87795:inventoryCatalogFromSnapshot",
+                "id": "src/catalog.ts:89819:inventoryCatalogFromSnapshot",
                 "kind": "FunctionDeclaration",
-                "line": 2035,
+                "line": 2074,
                 "name": "inventoryCatalogFromSnapshot",
                 "reason": "resolved-call"
               }
@@ -17965,9 +17965,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:86720:inventoryCatalogSnapshot",
+          "id": "src/catalog.ts:88744:inventoryCatalogSnapshot",
           "kind": "FunctionDeclaration",
-          "line": 2012,
+          "line": 2051,
           "name": "inventoryCatalogSnapshot"
         }
       ],
@@ -17978,9 +17978,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:86720:inventoryCatalogSnapshot",
+            "id": "src/catalog.ts:88744:inventoryCatalogSnapshot",
             "kind": "FunctionDeclaration",
-            "line": 2012,
+            "line": 2051,
             "name": "inventoryCatalogSnapshot"
           },
           "witness": {
@@ -18008,9 +18008,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:86720:inventoryCatalogSnapshot",
+                "id": "src/catalog.ts:88744:inventoryCatalogSnapshot",
                 "kind": "FunctionDeclaration",
-                "line": 2012,
+                "line": 2051,
                 "name": "inventoryCatalogSnapshot",
                 "reason": "resolved-call"
               }
@@ -18069,9 +18069,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:130547:normalizeInventoryCatalogAdmission",
+                "id": "src/catalog.ts:133664:normalizeInventoryCatalogAdmission",
                 "kind": "FunctionDeclaration",
-                "line": 3151,
+                "line": 3218,
                 "name": "normalizeInventoryCatalogAdmission",
                 "reason": "resolved-call"
               },
@@ -18079,9 +18079,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:51837:normalizeInventoryCollectionDefinitions",
+                "id": "src/catalog.ts:52976:normalizeInventoryCollectionDefinitions",
                 "kind": "FunctionDeclaration",
-                "line": 1201,
+                "line": 1227,
                 "name": "normalizeInventoryCollectionDefinitions",
                 "reason": "resolved-call"
               },
@@ -18089,9 +18089,9 @@
                 "column": 19,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:54124:resolve",
+                "id": "src/catalog.ts:55498:resolve",
                 "kind": "ArrowFunction",
-                "line": 1259,
+                "line": 1290,
                 "name": "resolve",
                 "reason": "resolved-call"
               },
@@ -18218,9 +18218,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:110774:inventoryCollectionRevisionDigest",
+          "id": "src/catalog.ts:112798:inventoryCollectionRevisionDigest",
           "kind": "FunctionDeclaration",
-          "line": 2624,
+          "line": 2663,
           "name": "inventoryCollectionRevisionDigest"
         }
       ],
@@ -18231,9 +18231,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:110774:inventoryCollectionRevisionDigest",
+            "id": "src/catalog.ts:112798:inventoryCollectionRevisionDigest",
             "kind": "FunctionDeclaration",
-            "line": 2624,
+            "line": 2663,
             "name": "inventoryCollectionRevisionDigest"
           },
           "witness": {
@@ -18271,9 +18271,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:88712:assertInventoryCatalogRetainsSnapshot",
+                "id": "src/catalog.ts:90736:assertInventoryCatalogRetainsSnapshot",
                 "kind": "FunctionDeclaration",
-                "line": 2057,
+                "line": 2096,
                 "name": "assertInventoryCatalogRetainsSnapshot",
                 "reason": "resolved-call"
               },
@@ -18281,9 +18281,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:110774:inventoryCollectionRevisionDigest",
+                "id": "src/catalog.ts:112798:inventoryCollectionRevisionDigest",
                 "kind": "FunctionDeclaration",
-                "line": 2624,
+                "line": 2663,
                 "name": "inventoryCollectionRevisionDigest",
                 "reason": "resolved-call"
               }
@@ -18380,9 +18380,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:108817:inventoryCompositionRevisionDigest",
+          "id": "src/catalog.ts:110841:inventoryCompositionRevisionDigest",
           "kind": "FunctionDeclaration",
-          "line": 2573,
+          "line": 2612,
           "name": "inventoryCompositionRevisionDigest"
         }
       ],
@@ -18393,9 +18393,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:108817:inventoryCompositionRevisionDigest",
+            "id": "src/catalog.ts:110841:inventoryCompositionRevisionDigest",
             "kind": "FunctionDeclaration",
-            "line": 2573,
+            "line": 2612,
             "name": "inventoryCompositionRevisionDigest"
           },
           "witness": {
@@ -18433,9 +18433,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:88712:assertInventoryCatalogRetainsSnapshot",
+                "id": "src/catalog.ts:90736:assertInventoryCatalogRetainsSnapshot",
                 "kind": "FunctionDeclaration",
-                "line": 2057,
+                "line": 2096,
                 "name": "assertInventoryCatalogRetainsSnapshot",
                 "reason": "resolved-call"
               },
@@ -18443,9 +18443,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:108817:inventoryCompositionRevisionDigest",
+                "id": "src/catalog.ts:110841:inventoryCompositionRevisionDigest",
                 "kind": "FunctionDeclaration",
-                "line": 2573,
+                "line": 2612,
                 "name": "inventoryCompositionRevisionDigest",
                 "reason": "resolved-call"
               }
@@ -19292,9 +19292,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:111980:inventoryFungibilityRevisionDigest",
+          "id": "src/catalog.ts:114004:inventoryFungibilityRevisionDigest",
           "kind": "FunctionDeclaration",
-          "line": 2659,
+          "line": 2698,
           "name": "inventoryFungibilityRevisionDigest"
         }
       ],
@@ -19305,9 +19305,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:111980:inventoryFungibilityRevisionDigest",
+            "id": "src/catalog.ts:114004:inventoryFungibilityRevisionDigest",
             "kind": "FunctionDeclaration",
-            "line": 2659,
+            "line": 2698,
             "name": "inventoryFungibilityRevisionDigest"
           },
           "witness": {
@@ -19345,9 +19345,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:88712:assertInventoryCatalogRetainsSnapshot",
+                "id": "src/catalog.ts:90736:assertInventoryCatalogRetainsSnapshot",
                 "kind": "FunctionDeclaration",
-                "line": 2057,
+                "line": 2096,
                 "name": "assertInventoryCatalogRetainsSnapshot",
                 "reason": "resolved-call"
               },
@@ -19355,9 +19355,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:111980:inventoryFungibilityRevisionDigest",
+                "id": "src/catalog.ts:114004:inventoryFungibilityRevisionDigest",
                 "kind": "FunctionDeclaration",
-                "line": 2659,
+                "line": 2698,
                 "name": "inventoryFungibilityRevisionDigest",
                 "reason": "resolved-call"
               }
@@ -19707,9 +19707,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:107222:inventoryItemRevisionDigest",
+          "id": "src/catalog.ts:109246:inventoryItemRevisionDigest",
           "kind": "FunctionDeclaration",
-          "line": 2527,
+          "line": 2566,
           "name": "inventoryItemRevisionDigest"
         }
       ],
@@ -19720,9 +19720,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:107222:inventoryItemRevisionDigest",
+            "id": "src/catalog.ts:109246:inventoryItemRevisionDigest",
             "kind": "FunctionDeclaration",
-            "line": 2527,
+            "line": 2566,
             "name": "inventoryItemRevisionDigest"
           },
           "witness": {
@@ -19770,9 +19770,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:107222:inventoryItemRevisionDigest",
+                "id": "src/catalog.ts:109246:inventoryItemRevisionDigest",
                 "kind": "FunctionDeclaration",
-                "line": 2527,
+                "line": 2566,
                 "name": "inventoryItemRevisionDigest",
                 "reason": "resolved-call"
               }
@@ -20872,9 +20872,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:108053:inventoryPackagingRevisionDigest",
+          "id": "src/catalog.ts:110077:inventoryPackagingRevisionDigest",
           "kind": "FunctionDeclaration",
-          "line": 2550,
+          "line": 2589,
           "name": "inventoryPackagingRevisionDigest"
         }
       ],
@@ -20885,9 +20885,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:108053:inventoryPackagingRevisionDigest",
+            "id": "src/catalog.ts:110077:inventoryPackagingRevisionDigest",
             "kind": "FunctionDeclaration",
-            "line": 2550,
+            "line": 2589,
             "name": "inventoryPackagingRevisionDigest"
           },
           "witness": {
@@ -20935,9 +20935,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:108053:inventoryPackagingRevisionDigest",
+                "id": "src/catalog.ts:110077:inventoryPackagingRevisionDigest",
                 "kind": "FunctionDeclaration",
-                "line": 2550,
+                "line": 2589,
                 "name": "inventoryPackagingRevisionDigest",
                 "reason": "resolved-call"
               }
@@ -22929,9 +22929,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:109905:inventoryTransformationRevisionDigest",
+          "id": "src/catalog.ts:111929:inventoryTransformationRevisionDigest",
           "kind": "FunctionDeclaration",
-          "line": 2601,
+          "line": 2640,
           "name": "inventoryTransformationRevisionDigest"
         }
       ],
@@ -22942,9 +22942,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:109905:inventoryTransformationRevisionDigest",
+            "id": "src/catalog.ts:111929:inventoryTransformationRevisionDigest",
             "kind": "FunctionDeclaration",
-            "line": 2601,
+            "line": 2640,
             "name": "inventoryTransformationRevisionDigest"
           },
           "witness": {
@@ -22982,9 +22982,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:88712:assertInventoryCatalogRetainsSnapshot",
+                "id": "src/catalog.ts:90736:assertInventoryCatalogRetainsSnapshot",
                 "kind": "FunctionDeclaration",
-                "line": 2057,
+                "line": 2096,
                 "name": "assertInventoryCatalogRetainsSnapshot",
                 "reason": "resolved-call"
               },
@@ -22992,9 +22992,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:109905:inventoryTransformationRevisionDigest",
+                "id": "src/catalog.ts:111929:inventoryTransformationRevisionDigest",
                 "kind": "FunctionDeclaration",
-                "line": 2601,
+                "line": 2640,
                 "name": "inventoryTransformationRevisionDigest",
                 "reason": "resolved-call"
               }
@@ -24003,9 +24003,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:130547:normalizeInventoryCatalogAdmission",
+          "id": "src/catalog.ts:133664:normalizeInventoryCatalogAdmission",
           "kind": "FunctionDeclaration",
-          "line": 3151,
+          "line": 3218,
           "name": "normalizeInventoryCatalogAdmission"
         }
       ],
@@ -24016,9 +24016,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:130547:normalizeInventoryCatalogAdmission",
+            "id": "src/catalog.ts:133664:normalizeInventoryCatalogAdmission",
             "kind": "FunctionDeclaration",
-            "line": 3151,
+            "line": 3218,
             "name": "normalizeInventoryCatalogAdmission"
           },
           "witness": {
@@ -24046,9 +24046,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:130547:normalizeInventoryCatalogAdmission",
+                "id": "src/catalog.ts:133664:normalizeInventoryCatalogAdmission",
                 "kind": "FunctionDeclaration",
-                "line": 3151,
+                "line": 3218,
                 "name": "normalizeInventoryCatalogAdmission",
                 "reason": "resolved-call"
               }
@@ -28140,9 +28140,9 @@
           "column": 3,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:71200:InventoryCatalog",
+          "id": "src/catalog.ts:73224:InventoryCatalog",
           "kind": "Constructor",
-          "line": 1642,
+          "line": 1681,
           "name": "InventoryCatalog"
         }
       ],
@@ -28153,9 +28153,9 @@
             "column": 3,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:71200:InventoryCatalog",
+            "id": "src/catalog.ts:73224:InventoryCatalog",
             "kind": "Constructor",
-            "line": 1642,
+            "line": 1681,
             "name": "InventoryCatalog"
           },
           "witness": {
@@ -28183,9 +28183,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:123823:defineInventoryCatalog",
+                "id": "src/catalog.ts:125847:defineInventoryCatalog",
                 "kind": "FunctionDeclaration",
-                "line": 2996,
+                "line": 3035,
                 "name": "defineInventoryCatalog",
                 "reason": "resolved-call"
               },
@@ -28193,9 +28193,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:74634:define",
+                "id": "src/catalog.ts:76658:define",
                 "kind": "MethodDeclaration",
-                "line": 1701,
+                "line": 1740,
                 "name": "define",
                 "reason": "resolved-call"
               },
@@ -28203,9 +28203,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:71200:InventoryCatalog",
+                "id": "src/catalog.ts:73224:InventoryCatalog",
                 "kind": "Constructor",
-                "line": 1642,
+                "line": 1681,
                 "name": "InventoryCatalog",
                 "reason": "resolved-call"
               }
@@ -28535,9 +28535,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:88712:assertInventoryCatalogRetainsSnapshot",
+          "id": "src/catalog.ts:90736:assertInventoryCatalogRetainsSnapshot",
           "kind": "FunctionDeclaration",
-          "line": 2057,
+          "line": 2096,
           "name": "assertInventoryCatalogRetainsSnapshot"
         }
       ],
@@ -28548,9 +28548,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:88712:assertInventoryCatalogRetainsSnapshot",
+            "id": "src/catalog.ts:90736:assertInventoryCatalogRetainsSnapshot",
             "kind": "FunctionDeclaration",
-            "line": 2057,
+            "line": 2096,
             "name": "assertInventoryCatalogRetainsSnapshot"
           },
           "witness": {
@@ -28588,9 +28588,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:88712:assertInventoryCatalogRetainsSnapshot",
+                "id": "src/catalog.ts:90736:assertInventoryCatalogRetainsSnapshot",
                 "kind": "FunctionDeclaration",
-                "line": 2057,
+                "line": 2096,
                 "name": "assertInventoryCatalogRetainsSnapshot",
                 "reason": "resolved-call"
               }
@@ -28687,9 +28687,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:150932:assertMeasurementsMatchItem",
+          "id": "src/catalog.ts:154049:assertMeasurementsMatchItem",
           "kind": "FunctionDeclaration",
-          "line": 3537,
+          "line": 3604,
           "name": "assertMeasurementsMatchItem"
         }
       ],
@@ -28700,9 +28700,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:150932:assertMeasurementsMatchItem",
+            "id": "src/catalog.ts:154049:assertMeasurementsMatchItem",
             "kind": "FunctionDeclaration",
-            "line": 3537,
+            "line": 3604,
             "name": "assertMeasurementsMatchItem"
           },
           "witness": {
@@ -28740,9 +28740,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:150932:assertMeasurementsMatchItem",
+                "id": "src/catalog.ts:154049:assertMeasurementsMatchItem",
                 "kind": "FunctionDeclaration",
-                "line": 3537,
+                "line": 3604,
                 "name": "assertMeasurementsMatchItem",
                 "reason": "resolved-call"
               }
@@ -28758,9 +28758,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:152417:assertPositionMatchesItem",
+          "id": "src/catalog.ts:155534:assertPositionMatchesItem",
           "kind": "FunctionDeclaration",
-          "line": 3580,
+          "line": 3647,
           "name": "assertPositionMatchesItem"
         }
       ],
@@ -28771,9 +28771,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:152417:assertPositionMatchesItem",
+            "id": "src/catalog.ts:155534:assertPositionMatchesItem",
             "kind": "FunctionDeclaration",
-            "line": 3580,
+            "line": 3647,
             "name": "assertPositionMatchesItem"
           },
           "witness": {
@@ -28821,9 +28821,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:152417:assertPositionMatchesItem",
+                "id": "src/catalog.ts:155534:assertPositionMatchesItem",
                 "kind": "FunctionDeclaration",
-                "line": 3580,
+                "line": 3647,
                 "name": "assertPositionMatchesItem",
                 "reason": "resolved-call"
               }
@@ -29285,9 +29285,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:160871:compareTransformationRevision",
+          "id": "src/catalog.ts:163988:compareTransformationRevision",
           "kind": "FunctionDeclaration",
-          "line": 3793,
+          "line": 3860,
           "name": "compareTransformationRevision"
         }
       ],
@@ -29298,9 +29298,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:160871:compareTransformationRevision",
+            "id": "src/catalog.ts:163988:compareTransformationRevision",
             "kind": "FunctionDeclaration",
-            "line": 3793,
+            "line": 3860,
             "name": "compareTransformationRevision"
           },
           "witness": {
@@ -29328,9 +29328,9 @@
                 "column": 3,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:79325:transformationsFromRevision",
+                "id": "src/catalog.ts:81349:transformationsFromRevision",
                 "kind": "MethodDeclaration",
-                "line": 1826,
+                "line": 1865,
                 "name": "transformationsFromRevision",
                 "reason": "resolved-call"
               },
@@ -29338,9 +29338,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:160871:compareTransformationRevision",
+                "id": "src/catalog.ts:163988:compareTransformationRevision",
                 "kind": "FunctionDeclaration",
-                "line": 3793,
+                "line": 3860,
                 "name": "compareTransformationRevision",
                 "reason": "external-callback-dispatch"
               }
@@ -29782,9 +29782,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:123823:defineInventoryCatalog",
+          "id": "src/catalog.ts:125847:defineInventoryCatalog",
           "kind": "FunctionDeclaration",
-          "line": 2996,
+          "line": 3035,
           "name": "defineInventoryCatalog"
         }
       ],
@@ -29795,9 +29795,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:123823:defineInventoryCatalog",
+            "id": "src/catalog.ts:125847:defineInventoryCatalog",
             "kind": "FunctionDeclaration",
-            "line": 2996,
+            "line": 3035,
             "name": "defineInventoryCatalog"
           },
           "witness": {
@@ -29825,9 +29825,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:123823:defineInventoryCatalog",
+                "id": "src/catalog.ts:125847:defineInventoryCatalog",
                 "kind": "FunctionDeclaration",
-                "line": 2996,
+                "line": 3035,
                 "name": "defineInventoryCatalog",
                 "reason": "resolved-call"
               }
@@ -30483,9 +30483,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:85616:emptyInventoryCatalogSnapshot",
+          "id": "src/catalog.ts:87640:emptyInventoryCatalogSnapshot",
           "kind": "FunctionDeclaration",
-          "line": 1981,
+          "line": 2020,
           "name": "emptyInventoryCatalogSnapshot"
         }
       ],
@@ -30496,9 +30496,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:85616:emptyInventoryCatalogSnapshot",
+            "id": "src/catalog.ts:87640:emptyInventoryCatalogSnapshot",
             "kind": "FunctionDeclaration",
-            "line": 1981,
+            "line": 2020,
             "name": "emptyInventoryCatalogSnapshot"
           },
           "witness": {
@@ -30536,9 +30536,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:85616:emptyInventoryCatalogSnapshot",
+                "id": "src/catalog.ts:87640:emptyInventoryCatalogSnapshot",
                 "kind": "FunctionDeclaration",
-                "line": 1981,
+                "line": 2020,
                 "name": "emptyInventoryCatalogSnapshot",
                 "reason": "resolved-call"
               }
@@ -30686,9 +30686,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:127213:extendInventoryCatalog",
+          "id": "src/catalog.ts:130330:extendInventoryCatalog",
           "kind": "FunctionDeclaration",
-          "line": 3062,
+          "line": 3129,
           "name": "extendInventoryCatalog"
         }
       ],
@@ -30699,9 +30699,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:127213:extendInventoryCatalog",
+            "id": "src/catalog.ts:130330:extendInventoryCatalog",
             "kind": "FunctionDeclaration",
-            "line": 3062,
+            "line": 3129,
             "name": "extendInventoryCatalog"
           },
           "witness": {
@@ -30729,9 +30729,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:127213:extendInventoryCatalog",
+                "id": "src/catalog.ts:130330:extendInventoryCatalog",
                 "kind": "FunctionDeclaration",
-                "line": 3062,
+                "line": 3129,
                 "name": "extendInventoryCatalog",
                 "reason": "resolved-call"
               }
@@ -30889,9 +30889,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:158849:findItemMeasurementAxis",
+          "id": "src/catalog.ts:161966:findItemMeasurementAxis",
           "kind": "FunctionDeclaration",
-          "line": 3731,
+          "line": 3798,
           "name": "findItemMeasurementAxis"
         }
       ],
@@ -30902,9 +30902,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:158849:findItemMeasurementAxis",
+            "id": "src/catalog.ts:161966:findItemMeasurementAxis",
             "kind": "FunctionDeclaration",
-            "line": 3731,
+            "line": 3798,
             "name": "findItemMeasurementAxis"
           },
           "witness": {
@@ -30952,9 +30952,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:158849:findItemMeasurementAxis",
+                "id": "src/catalog.ts:161966:findItemMeasurementAxis",
                 "kind": "FunctionDeclaration",
-                "line": 3731,
+                "line": 3798,
                 "name": "findItemMeasurementAxis",
                 "reason": "resolved-call"
               }
@@ -31365,9 +31365,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:125929:inventoryCatalogExtensionDigest",
+          "id": "src/catalog.ts:128478:inventoryCatalogExtensionDigest",
           "kind": "FunctionDeclaration",
-          "line": 3040,
+          "line": 3095,
           "name": "inventoryCatalogExtensionDigest"
         }
       ],
@@ -31378,9 +31378,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:125929:inventoryCatalogExtensionDigest",
+            "id": "src/catalog.ts:128478:inventoryCatalogExtensionDigest",
             "kind": "FunctionDeclaration",
-            "line": 3040,
+            "line": 3095,
             "name": "inventoryCatalogExtensionDigest"
           },
           "witness": {
@@ -31418,9 +31418,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:125929:inventoryCatalogExtensionDigest",
+                "id": "src/catalog.ts:128478:inventoryCatalogExtensionDigest",
                 "kind": "FunctionDeclaration",
-                "line": 3040,
+                "line": 3095,
                 "name": "inventoryCatalogExtensionDigest",
                 "reason": "resolved-call"
               }
@@ -31436,9 +31436,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:87795:inventoryCatalogFromSnapshot",
+          "id": "src/catalog.ts:89819:inventoryCatalogFromSnapshot",
           "kind": "FunctionDeclaration",
-          "line": 2035,
+          "line": 2074,
           "name": "inventoryCatalogFromSnapshot"
         }
       ],
@@ -31449,9 +31449,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:87795:inventoryCatalogFromSnapshot",
+            "id": "src/catalog.ts:89819:inventoryCatalogFromSnapshot",
             "kind": "FunctionDeclaration",
-            "line": 2035,
+            "line": 2074,
             "name": "inventoryCatalogFromSnapshot"
           },
           "witness": {
@@ -31489,9 +31489,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:87795:inventoryCatalogFromSnapshot",
+                "id": "src/catalog.ts:89819:inventoryCatalogFromSnapshot",
                 "kind": "FunctionDeclaration",
-                "line": 2035,
+                "line": 2074,
                 "name": "inventoryCatalogFromSnapshot",
                 "reason": "resolved-call"
               }
@@ -31507,9 +31507,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:86720:inventoryCatalogSnapshot",
+          "id": "src/catalog.ts:88744:inventoryCatalogSnapshot",
           "kind": "FunctionDeclaration",
-          "line": 2012,
+          "line": 2051,
           "name": "inventoryCatalogSnapshot"
         }
       ],
@@ -31520,9 +31520,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:86720:inventoryCatalogSnapshot",
+            "id": "src/catalog.ts:88744:inventoryCatalogSnapshot",
             "kind": "FunctionDeclaration",
-            "line": 2012,
+            "line": 2051,
             "name": "inventoryCatalogSnapshot"
           },
           "witness": {
@@ -31550,9 +31550,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:86720:inventoryCatalogSnapshot",
+                "id": "src/catalog.ts:88744:inventoryCatalogSnapshot",
                 "kind": "FunctionDeclaration",
-                "line": 2012,
+                "line": 2051,
                 "name": "inventoryCatalogSnapshot",
                 "reason": "resolved-call"
               }
@@ -31611,9 +31611,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:130547:normalizeInventoryCatalogAdmission",
+                "id": "src/catalog.ts:133664:normalizeInventoryCatalogAdmission",
                 "kind": "FunctionDeclaration",
-                "line": 3151,
+                "line": 3218,
                 "name": "normalizeInventoryCatalogAdmission",
                 "reason": "resolved-call"
               },
@@ -31621,9 +31621,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:51837:normalizeInventoryCollectionDefinitions",
+                "id": "src/catalog.ts:52976:normalizeInventoryCollectionDefinitions",
                 "kind": "FunctionDeclaration",
-                "line": 1201,
+                "line": 1227,
                 "name": "normalizeInventoryCollectionDefinitions",
                 "reason": "resolved-call"
               },
@@ -31631,9 +31631,9 @@
                 "column": 19,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:54124:resolve",
+                "id": "src/catalog.ts:55498:resolve",
                 "kind": "ArrowFunction",
-                "line": 1259,
+                "line": 1290,
                 "name": "resolve",
                 "reason": "resolved-call"
               },
@@ -31659,9 +31659,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:110774:inventoryCollectionRevisionDigest",
+          "id": "src/catalog.ts:112798:inventoryCollectionRevisionDigest",
           "kind": "FunctionDeclaration",
-          "line": 2624,
+          "line": 2663,
           "name": "inventoryCollectionRevisionDigest"
         }
       ],
@@ -31672,9 +31672,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:110774:inventoryCollectionRevisionDigest",
+            "id": "src/catalog.ts:112798:inventoryCollectionRevisionDigest",
             "kind": "FunctionDeclaration",
-            "line": 2624,
+            "line": 2663,
             "name": "inventoryCollectionRevisionDigest"
           },
           "witness": {
@@ -31712,9 +31712,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:88712:assertInventoryCatalogRetainsSnapshot",
+                "id": "src/catalog.ts:90736:assertInventoryCatalogRetainsSnapshot",
                 "kind": "FunctionDeclaration",
-                "line": 2057,
+                "line": 2096,
                 "name": "assertInventoryCatalogRetainsSnapshot",
                 "reason": "resolved-call"
               },
@@ -31722,9 +31722,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:110774:inventoryCollectionRevisionDigest",
+                "id": "src/catalog.ts:112798:inventoryCollectionRevisionDigest",
                 "kind": "FunctionDeclaration",
-                "line": 2624,
+                "line": 2663,
                 "name": "inventoryCollectionRevisionDigest",
                 "reason": "resolved-call"
               }
@@ -31740,9 +31740,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:108817:inventoryCompositionRevisionDigest",
+          "id": "src/catalog.ts:110841:inventoryCompositionRevisionDigest",
           "kind": "FunctionDeclaration",
-          "line": 2573,
+          "line": 2612,
           "name": "inventoryCompositionRevisionDigest"
         }
       ],
@@ -31753,9 +31753,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:108817:inventoryCompositionRevisionDigest",
+            "id": "src/catalog.ts:110841:inventoryCompositionRevisionDigest",
             "kind": "FunctionDeclaration",
-            "line": 2573,
+            "line": 2612,
             "name": "inventoryCompositionRevisionDigest"
           },
           "witness": {
@@ -31793,9 +31793,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:88712:assertInventoryCatalogRetainsSnapshot",
+                "id": "src/catalog.ts:90736:assertInventoryCatalogRetainsSnapshot",
                 "kind": "FunctionDeclaration",
-                "line": 2057,
+                "line": 2096,
                 "name": "assertInventoryCatalogRetainsSnapshot",
                 "reason": "resolved-call"
               },
@@ -31803,9 +31803,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:108817:inventoryCompositionRevisionDigest",
+                "id": "src/catalog.ts:110841:inventoryCompositionRevisionDigest",
                 "kind": "FunctionDeclaration",
-                "line": 2573,
+                "line": 2612,
                 "name": "inventoryCompositionRevisionDigest",
                 "reason": "resolved-call"
               }
@@ -31902,9 +31902,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:111980:inventoryFungibilityRevisionDigest",
+          "id": "src/catalog.ts:114004:inventoryFungibilityRevisionDigest",
           "kind": "FunctionDeclaration",
-          "line": 2659,
+          "line": 2698,
           "name": "inventoryFungibilityRevisionDigest"
         }
       ],
@@ -31915,9 +31915,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:111980:inventoryFungibilityRevisionDigest",
+            "id": "src/catalog.ts:114004:inventoryFungibilityRevisionDigest",
             "kind": "FunctionDeclaration",
-            "line": 2659,
+            "line": 2698,
             "name": "inventoryFungibilityRevisionDigest"
           },
           "witness": {
@@ -31955,9 +31955,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:88712:assertInventoryCatalogRetainsSnapshot",
+                "id": "src/catalog.ts:90736:assertInventoryCatalogRetainsSnapshot",
                 "kind": "FunctionDeclaration",
-                "line": 2057,
+                "line": 2096,
                 "name": "assertInventoryCatalogRetainsSnapshot",
                 "reason": "resolved-call"
               },
@@ -31965,9 +31965,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:111980:inventoryFungibilityRevisionDigest",
+                "id": "src/catalog.ts:114004:inventoryFungibilityRevisionDigest",
                 "kind": "FunctionDeclaration",
-                "line": 2659,
+                "line": 2698,
                 "name": "inventoryFungibilityRevisionDigest",
                 "reason": "resolved-call"
               }
@@ -32084,9 +32084,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:107222:inventoryItemRevisionDigest",
+          "id": "src/catalog.ts:109246:inventoryItemRevisionDigest",
           "kind": "FunctionDeclaration",
-          "line": 2527,
+          "line": 2566,
           "name": "inventoryItemRevisionDigest"
         }
       ],
@@ -32097,9 +32097,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:107222:inventoryItemRevisionDigest",
+            "id": "src/catalog.ts:109246:inventoryItemRevisionDigest",
             "kind": "FunctionDeclaration",
-            "line": 2527,
+            "line": 2566,
             "name": "inventoryItemRevisionDigest"
           },
           "witness": {
@@ -32147,9 +32147,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:107222:inventoryItemRevisionDigest",
+                "id": "src/catalog.ts:109246:inventoryItemRevisionDigest",
                 "kind": "FunctionDeclaration",
-                "line": 2527,
+                "line": 2566,
                 "name": "inventoryItemRevisionDigest",
                 "reason": "resolved-call"
               }
@@ -32935,9 +32935,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:108053:inventoryPackagingRevisionDigest",
+          "id": "src/catalog.ts:110077:inventoryPackagingRevisionDigest",
           "kind": "FunctionDeclaration",
-          "line": 2550,
+          "line": 2589,
           "name": "inventoryPackagingRevisionDigest"
         }
       ],
@@ -32948,9 +32948,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:108053:inventoryPackagingRevisionDigest",
+            "id": "src/catalog.ts:110077:inventoryPackagingRevisionDigest",
             "kind": "FunctionDeclaration",
-            "line": 2550,
+            "line": 2589,
             "name": "inventoryPackagingRevisionDigest"
           },
           "witness": {
@@ -32998,9 +32998,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:108053:inventoryPackagingRevisionDigest",
+                "id": "src/catalog.ts:110077:inventoryPackagingRevisionDigest",
                 "kind": "FunctionDeclaration",
-                "line": 2550,
+                "line": 2589,
                 "name": "inventoryPackagingRevisionDigest",
                 "reason": "resolved-call"
               }
@@ -33361,9 +33361,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:109905:inventoryTransformationRevisionDigest",
+          "id": "src/catalog.ts:111929:inventoryTransformationRevisionDigest",
           "kind": "FunctionDeclaration",
-          "line": 2601,
+          "line": 2640,
           "name": "inventoryTransformationRevisionDigest"
         }
       ],
@@ -33374,9 +33374,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:109905:inventoryTransformationRevisionDigest",
+            "id": "src/catalog.ts:111929:inventoryTransformationRevisionDigest",
             "kind": "FunctionDeclaration",
-            "line": 2601,
+            "line": 2640,
             "name": "inventoryTransformationRevisionDigest"
           },
           "witness": {
@@ -33414,9 +33414,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:88712:assertInventoryCatalogRetainsSnapshot",
+                "id": "src/catalog.ts:90736:assertInventoryCatalogRetainsSnapshot",
                 "kind": "FunctionDeclaration",
-                "line": 2057,
+                "line": 2096,
                 "name": "assertInventoryCatalogRetainsSnapshot",
                 "reason": "resolved-call"
               },
@@ -33424,9 +33424,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:109905:inventoryTransformationRevisionDigest",
+                "id": "src/catalog.ts:111929:inventoryTransformationRevisionDigest",
                 "kind": "FunctionDeclaration",
-                "line": 2601,
+                "line": 2640,
                 "name": "inventoryTransformationRevisionDigest",
                 "reason": "resolved-call"
               }
@@ -34182,9 +34182,9 @@
           "column": 1,
           "file": "src/catalog.ts",
           "hasBody": true,
-          "id": "src/catalog.ts:130547:normalizeInventoryCatalogAdmission",
+          "id": "src/catalog.ts:133664:normalizeInventoryCatalogAdmission",
           "kind": "FunctionDeclaration",
-          "line": 3151,
+          "line": 3218,
           "name": "normalizeInventoryCatalogAdmission"
         }
       ],
@@ -34195,9 +34195,9 @@
             "column": 1,
             "file": "src/catalog.ts",
             "hasBody": true,
-            "id": "src/catalog.ts:130547:normalizeInventoryCatalogAdmission",
+            "id": "src/catalog.ts:133664:normalizeInventoryCatalogAdmission",
             "kind": "FunctionDeclaration",
-            "line": 3151,
+            "line": 3218,
             "name": "normalizeInventoryCatalogAdmission"
           },
           "witness": {
@@ -34225,9 +34225,9 @@
                 "column": 1,
                 "file": "src/catalog.ts",
                 "hasBody": true,
-                "id": "src/catalog.ts:130547:normalizeInventoryCatalogAdmission",
+                "id": "src/catalog.ts:133664:normalizeInventoryCatalogAdmission",
                 "kind": "FunctionDeclaration",
-                "line": 3151,
+                "line": 3218,
                 "name": "normalizeInventoryCatalogAdmission",
                 "reason": "resolved-call"
               }
@@ -54694,5 +54694,5 @@
     }
   },
   "schemaVersion": 1,
-  "surfaceSha256": "988a0ea63ae77f735620b627b4a400a0ca75f2270fdb50f1ef696da9d7288279"
+  "surfaceSha256": "eee15e1d586cd57dc657ec4618174726ad222eb104f09b10391fb197a60edb98"
 }
