@@ -451,18 +451,8 @@ export function inventoryEventMatchesQuery(
     for (const whereaboutsId of event.historicalImpact?.whereaboutsIds ?? []) {
       keys.add(inventoryWhereaboutsEventKey(whereaboutsId));
     }
-    // Retained provenance names cohorts even without a stock delta. Replacement-only
-    // transfers do not establish membership, matching the journal discovery owner.
-    for (const retained of [event, ...(event.historicalRepair?.assertions.map(
-      /** Traverse the same retained ordinary assertions used by cohort discovery. */
-      (assertion) => assertion.event,
-    ) ?? [])]) {
-      for (const transfer of retained.positiveLayerProvenanceTransfers ?? []) {
-        if (transfer.from.whereaboutsId !== undefined) keys.add(inventoryWhereaboutsEventKey(transfer.from.whereaboutsId));
-        if (transfer.to.whereaboutsId !== undefined) keys.add(inventoryWhereaboutsEventKey(transfer.to.whereaboutsId));
-      }
-    }
   }
+  // Admitted provenance transfers name the same endpoints already present in stock effects.
   for (const assertion of assertions) collectOneEventResourceKeys(assertion, keys, query);
   if (!matchesResourceGroup(keys, query.itemIds, inventoryItemEventKey)) return false;
   if (!matchesResourceGroup(keys, query.itemRevisionIds, inventoryRevisionEventKey)) return false;

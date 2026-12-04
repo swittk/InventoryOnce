@@ -213,6 +213,7 @@ export async function ensureInventoryScalarCatalogRevision({
       storage,
       itemId: normalizedItemId,
       requestedUnit: normalizedRequestedUnit,
+      retainedCatalog: catalog,
       selectedDefinitions: {
         /** Activation selects the retained item without invoking the application factory. */
         item: selected,
@@ -299,6 +300,8 @@ interface PublishScalarCatalogInput {
   readonly itemId: ItemId;
   /** Exact command unit that must resolve inside the selected retained revision. */
   readonly requestedUnit: string;
+  /** Initial coherent lookup when the selected item and complete package family were already retained. */
+  readonly retainedCatalog?: InventoryCatalogLookup;
   /** Complete candidate or retained item/package meaning selected by this publication. */
   readonly selectedDefinitions: InventoryScalarCatalogDefinitions;
   /** Complete normalized physical meaning selected by this scalar command. */
@@ -334,6 +337,7 @@ async function publishScalarCatalog({
   storage,
   itemId,
   requestedUnit,
+  retainedCatalog,
   selectedDefinitions,
   declaration,
   allowCreate,
@@ -452,9 +456,10 @@ async function publishScalarCatalog({
       expectedActiveItem: { itemId, revisionId: expectedActiveItemRevisionId },
     }),
   });
-  // A retained activation can predate a peer's current selection; never overlay the old intent onto that current view.
+  // Retained activation already has a coherent selected family. Only repair of a new
+  // declaration needs another capture to acquire definitions absent from the initial lookup.
   const publishedCatalog = publication.replayed
-    ? selectedCatalog((await captureInventoryItemCatalog({ storage }, { itemId }, false)).catalog)
+    ? selectedCatalog(retainedCatalog ?? (await captureInventoryItemCatalog({ storage }, { itemId }, false)).catalog)
     : publication.catalog;
   return {
     catalog: publishedCatalog,

@@ -7899,7 +7899,7 @@ it.each([false, true])("normalizes each logical summary row identity at most onc
 );
 
 /** A failed diagnostic probe must not replace the stock planner's authoritative failure. */
-it("preserves the movement planning error when its diagnostic head probe fails", async () => {
+it.each(["head", "operation"] as const)("preserves the movement planning error when its diagnostic %s probe fails", async (probe) => {
   const backing = createInMemoryInventoryDurableStorage();
   const inventory = createTestInventory(backing);
   await inventory.stock.receive({
@@ -7914,16 +7914,25 @@ it("preserves the movement planning error when its diagnostic head probe fails",
   const before = backing.readSegmentedStockHead();
   const beforeRows = await inventory.read.positions(command.selector);
   const planningError = new Error("Selected physical pool could not be read.");
-  const diagnosticError = new Error("Later diagnostic head read failed.");
+  const diagnosticError = new Error("Later diagnostic " + probe + " read failed.");
   const nativeHead = backing.readSegmentedStockHead.bind(backing);
   /** All opening reads succeed; only the probe after the actual pool failure rejects. */
   let poolFailed = false;
   /** Count attempted diagnostic head probes only after the selected pool has failed. */
   let diagnosticReads = 0;
   const head = vi.spyOn(backing, "readSegmentedStockHead").mockImplementation(() => {
-    if (!poolFailed) return nativeHead();
+    if (!poolFailed || probe !== "head") return nativeHead();
     diagnosticReads += 1;
     throw diagnosticError;
+  });
+  const readOperation = backing.readOperation.bind(backing);
+  /** A rejected receipt lookup is diagnostic failure, not evidence of changed authored intent. */
+  const operation = vi.spyOn(backing, "readOperation").mockImplementation(async (operationId) => {
+    if (poolFailed && probe === "operation") {
+      diagnosticReads += 1;
+      throw diagnosticError;
+    }
+    return readOperation(operationId);
   });
   const pool = vi.spyOn(backing, "readSegmentedStockPool").mockImplementation(() => {
     poolFailed = true;
@@ -7938,7 +7947,7 @@ it("preserves the movement planning error when its diagnostic head probe fails",
     expect(publication).not.toHaveBeenCalled();
     expect(wholeWorld).not.toHaveBeenCalled();
   } finally {
-    wholeWorld.mockRestore(); publication.mockRestore(); pool.mockRestore(); head.mockRestore();
+    wholeWorld.mockRestore(); publication.mockRestore(); pool.mockRestore(); operation.mockRestore(); head.mockRestore();
   }
   expect(backing.readSegmentedStockHead()).toEqual(before);
   expect(await backing.readOperation(command.operationId)).toBeUndefined();
@@ -7947,4 +7956,60 @@ it("preserves the movement planning error when its diagnostic head probe fails",
   expect(recovered.replayed).toBe(false);
   expect((await inventory.read.positions(command.selector)).map((row) => row.measurements.primary.quantity))
     .toEqual([parseQuantity("2", "piece")]);
+});
+
+/** An adapter's stock capability does not provide the missing placement-metadata planner. */
+it("skips unused indexed capture for a canonical-only placement planner", async () => {
+  const backing = createInMemoryInventoryDurableStorage();
+  const peer = createTestInventory(backing);
+  await peer.stock.receive({
+    operationId: "partial-placement-seed", occurredAtEpochMs: time0,
+    to: loosePosition("elsewhere"), amount: stockAmount("1", "piece"),
+  });
+  /** Real unrelated publications invalidate any unnecessary stock capture. */
+  let publications = 0;
+  /** This supported adapter implements the whole stock-planning capability, without optional metadata. */
+  const partial: InventoryDurableStorage & InventorySegmentedStockPlanningCapability = {
+    /** Preserve canonical persistence for operations that need unavailable optional capabilities. */
+    ...canonicalForwardingStorage(backing),
+    /** Return an honest captured head while a real peer advances the published world. */
+    readSegmentedStockHead: async () => {
+      const head = backing.readSegmentedStockHead();
+      publications += 1;
+      await peer.stock.receive({
+        operationId: "partial-placement-peer-" + publications, occurredAtEpochMs: time1,
+        to: loosePosition("elsewhere"), amount: stockAmount("1", "piece"),
+      });
+      return head;
+    },
+    /** Resolve exact immutable definitions at their requested root. */
+    readInventoryCatalogRecords: (input) => backing.readInventoryCatalogRecords(input),
+    /** Resolve real relationship buckets at that same catalogue root. */
+    queryInventoryCatalogRecords: (input) => backing.queryInventoryCatalogRecords(input),
+    /** Publish supported exact stock events through the native owner. */
+    commitSegmentedStockEvent: (input) => backing.commitSegmentedStockEvent(input),
+    /** Supply the actual complete position-reader capability. */
+    readPositionSegment: () => backing.readPositionSegment(),
+    /** Supply exact ancestry and parent lookup for stock planning. */
+    readPlacementSegment: () => backing.readPlacementSegment(),
+    /** Supply the real signed stock pool and its retained claims. */
+    readSegmentedStockPool: (input) => backing.readSegmentedStockPool(input),
+    /** Supply bounded direct contents to supported stock planners. */
+    readSegmentedDirectContents: (input) => backing.readSegmentedDirectContents(input),
+  };
+  const inventory = createTestInventory(partial);
+  const command = {
+    operationId: "partial-placement-move", occurredAtEpochMs: time2,
+    nodeId: "partial-child", into: "partial-parent", node: { category: "shelf" },
+  };
+  const world = vi.spyOn(partial, "readWorld");
+  const native = vi.spyOn(partial, "commitSegmentedStockEvent");
+  const moved = await inventory.placement.move(command);
+  expect(moved.replayed).toBe(false);
+  expect(publications).toBe(0);
+  expect(world).toHaveBeenCalled();
+  expect(native).not.toHaveBeenCalled();
+  expect(await peer.read.placementParent("partial-child")).toBe("partial-parent");
+  expect((await peer.read.placementNode("partial-child"))?.definition.category).toBe("shelf");
+  expect(await inventory.placement.move(command)).toEqual({ ...moved, replayed: true });
 });

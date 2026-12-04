@@ -29,11 +29,14 @@ export interface ReadInventoryScopedWhereaboutsInput<Result> {
   readonly read: (state: InventoryWhereaboutsReadState) => Result;
 }
 
-/** Read selected current/history cohorts; explicit global reads and nonnative adapters retain their complete-world route. */
+/** Read bounded current cohorts and selected history; unsupported discovery uses the complete-world owner. */
 export async function readInventoryScopedWhereabouts<Result>(
   input: ReadInventoryScopedWhereaboutsInput<Result>
 ): Promise<Result | undefined> {
   const { storage } = input;
+  // Current position readers cannot select last-known placement across all items.
+  // Retained postings include resolved cohorts, so they cannot bound current discovery.
+  if (input.currentPositions !== undefined && input.whereaboutsIds === undefined && input.itemIds === undefined) return undefined;
   if ((input.whereaboutsIds === undefined && input.itemIds === undefined && input.lastPlacementNodeIds === undefined) ||
       !inventoryStorageSupportsSegmentedStockPlanning(storage) || !inventoryStorageSupportsSegmentedPositions(storage) ||
       !inventoryStorageSupportsEventQuery(storage)) return undefined;
@@ -61,7 +64,7 @@ export async function readInventoryScopedWhereabouts<Result>(
           if (position.key.whereaboutsId !== undefined) selectedCohorts.add(position.key.whereaboutsId);
         }
       } else {
-        // Cross-item last-placement discovery needs retained postings because current rows alone do not name resolved cohorts.
+        // Historical discovery intentionally includes resolved cohorts from retained postings.
         /** Choose retained placement evidence when no item posting can bound discovery. */
         const lastPlacementDiscovery = input.itemIds === undefined;
         /** Exact item or last-placement identities accepted by the same discovery pass. */
@@ -82,30 +85,6 @@ export async function readInventoryScopedWhereabouts<Result>(
           for (const [whereaboutsId, identities] of membership(event, root)) {
             for (const identity of identities) {
               if (selectedIdentities.has(identity)) { selectedCohorts.add(whereaboutsId); break; }
-            }
-          }
-        }
-        if (lastPlacementDiscovery && input.currentPositions !== undefined) {
-          /** Exact item/cohort pairs let cross-item discovery query current rows without scanning any item. */
-          const cohortsByItemId = new Map<string, Set<string>>();
-          for (const event of membershipEvents) {
-            const rootId = event.correction?.correctsEventId;
-            const root = rootId === undefined ? undefined : byId.get(rootId);
-            for (const [whereaboutsId, itemIds] of inventoryEventWhereaboutsItemMembership(event, root)) {
-              if (!selectedCohorts.has(whereaboutsId)) continue;
-              for (const itemId of itemIds) {
-                let cohorts = cohortsByItemId.get(itemId);
-                if (cohorts === undefined) cohortsByItemId.set(itemId, cohorts = new Set());
-                cohorts.add(whereaboutsId);
-              }
-            }
-          }
-          const current = await readScopedWhereaboutsPositions(segment, cohortsByItemId, selectedCohorts);
-          if (current === undefined) unsupportedSelector = true;
-          else {
-            selectedCohorts.clear();
-            for (const position of input.currentPositions(indexScopedWhereaboutsPositions(current))) {
-              if (position.key.whereaboutsId !== undefined) selectedCohorts.add(position.key.whereaboutsId);
             }
           }
         }

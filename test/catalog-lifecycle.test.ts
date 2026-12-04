@@ -25,6 +25,7 @@ import {
   InventoryCatalogRecordKind,
   type InventoryCatalogKeyedReader,
   InventoryDurableOperationState,
+  InventoryStorageWriteStage,
   type InventoryDurableStorage,
   type InventorySegmentedStockHead,
 } from "../src/storage-api.js";
@@ -1664,7 +1665,7 @@ it("uses catalogue-only scalar selection while unrelated native receipts advance
   }
 });
 
-it("uses catalogue-only scalar replay results while unrelated native receipts advance every capture", async () => {
+it.each(["stock", "catalog"] as const)("reuses the captured scalar family after retained replay despite unrelated %s writes", async (peerKind) => {
   const storage = createInMemoryInventoryDurableStorage();
   const first = defineRevision({ itemId: "scalar-replay-stock", primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "10" }] });
   const selected = defineRevision({ itemId: first.item.itemId, primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "20" }] });
@@ -1691,15 +1692,25 @@ it("uses catalogue-only scalar replay results while unrelated native receipts ad
     return operation;
   });
   const readRecords = storage.readInventoryCatalogRecords.bind(storage);
-  /** These ordinary native stock writes overlap only the post-replay catalogue result capture. */
+  /** A redundant result capture races real unrelated stock or catalogue publications. */
   let publications = 0;
   const reader: InventoryCatalogKeyedReader = storage;
   const definitions = vi.spyOn(reader, "readInventoryCatalogRecords").mockImplementation(async (input) => {
     const rows = await readRecords(input);
     if (retainedReplay && input.keys.some((key) => key.kind === InventoryCatalogRecordKind.ActiveItem && key.id === first.item.itemId)) {
       publications += 1;
-      await inventory.stock.receive({ operationId: "scalar-replay-stock-peer-" + publications, occurredAtEpochMs: time2,
-        to: { itemId: unrelated.itemId, placementNodeId: "elsewhere" }, amount: stockAmount("1", "piece") });
+      if (peerKind === "stock") {
+        await inventory.stock.receive({ operationId: "scalar-replay-stock-peer-" + publications, occurredAtEpochMs: time2,
+          to: { itemId: unrelated.itemId, placementNodeId: "elsewhere" }, amount: stockAmount("1", "piece") });
+      } else {
+        const peerItem = defineScalarInventoryItem({
+          itemId: unrelated.itemId, revisionId: unrelated.itemId + "-v" + (publications + 1), unit: "piece",
+        });
+        await inventory.catalog.extend({
+          operationId: "scalar-replay-catalog-peer-" + publications, occurredAtEpochMs: time2,
+          extension: { itemRevisions: [peerItem], activeItemRevisionIds: { [unrelated.itemId]: peerItem.revisionId } },
+        });
+      }
     }
     return rows;
   });
@@ -1709,12 +1720,11 @@ it("uses catalogue-only scalar replay results while unrelated native receipts ad
     expect(replayed).toMatchObject({ itemRevisionId: published.itemRevisionId, published: false, replayed: true });
     expect(replayed.catalog.activeItem(first.item.itemId)).toEqual(first.item);
     expect(replayed.catalog.packagingRevisionsForItemRevision(selected.item.revisionId)).toEqual(selected.packaging);
-    expect(publications).toBe(1);
-    expect(storage.readSegmentedStockHead()).toEqual({ ...before,
-      worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1 });
+    expect(retainedReplay).toBe(true);
+    expect(publications).toBe(0);
+    expect(storage.readSegmentedStockHead()).toEqual(before);
     expect(await readOperation(command.operationId)).toEqual(retained);
-    expect(storage.readPositionSegment().positionsByItemRevision(unrelated.revisionId).map(({ measurements }) => measurements.primary.quantity))
-      .toEqual([parseQuantity("1", "piece")]);
+    expect(storage.readPositionSegment().positionsByItemRevision(unrelated.revisionId)).toEqual([]);
     expect(world).not.toHaveBeenCalled();
   } finally {
     definitions.mockRestore(); operations.mockRestore(); world.mockRestore();
@@ -1831,4 +1841,42 @@ it.each([false, true])("retains append-only audit text when a peer publishes the
   expect((await backing.readOperation(command.operationId))?.event?.reason).toBe("Accepted package path: append-only");
   expect(reason.mock.calls).toEqual([[InventoryScalarCatalogPublicationKind.AppendOnly]]);
   expect(backing.readSegmentedStockHead()).toMatchObject({ worldRevision: 3, recordSequence: 3 });
+});
+
+/** A pending first publication still needs the newly retained family after its repair completes. */
+it.each([false, true])("acquires a new scalar family after repairing its pending publication (canonical=%s)", async (canonical) => {
+  const operationId = "pending-scalar-family";
+  let interrupted = false;
+  const backing = createInMemoryInventoryDurableStorage({
+    /** Interrupt only after the real immutable plan is retained and before it becomes published truth. */
+    failpoint: (point) => {
+      if (!interrupted && point.operationId === operationId &&
+          point.stage === InventoryStorageWriteStage.Begin && point.timing === "after") {
+        interrupted = true;
+        throw new Error("Interrupted new scalar family.");
+      }
+    },
+  });
+  const storage = canonical ? canonicalForwardingStorage(backing) : backing;
+  const declaration = { itemId: "pending-scalar", primaryUnit: "piece", packageLevels: [{ unit: "box", primaryQuantity: "10" }] };
+  const definitions = defineRevision(declaration);
+  const command = {
+    storage, operationId, occurredAtEpochMs: time0, itemId: declaration.itemId, requestedUnit: "box",
+    allowCreate: true, seed: { primaryUnit: declaration.primaryUnit, packageLevels: declaration.packageLevels }, defineRevision,
+  };
+  const before = backing.readSegmentedStockHead();
+  await expect(ensureInventoryScalarCatalogRevision(command)).rejects.toThrow("Interrupted new scalar family.");
+  const applying = await backing.readOperation(operationId);
+  expect(applying?.state).toBe(InventoryDurableOperationState.Applying);
+  expect(backing.readSegmentedStockHead()).toEqual(before);
+  const repaired = await ensureInventoryScalarCatalogRevision(command);
+  expect(repaired).toMatchObject({ itemRevisionId: definitions.item.revisionId, published: false, replayed: true });
+  expect(repaired.catalog.activeItem(declaration.itemId)).toEqual(definitions.item);
+  expect(repaired.catalog.packagingRevisionsForItemRevision(definitions.item.revisionId)).toEqual(definitions.packaging);
+  expect(await backing.readOperation(operationId)).toMatchObject({
+    state: InventoryDurableOperationState.Completed, receipt: applying?.receipt,
+  });
+  expect(backing.readSegmentedStockHead()).toMatchObject({
+    worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1,
+  });
 });

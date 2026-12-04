@@ -4421,16 +4421,21 @@ async function commitInventoryScopedMovement({
   /** Exact state-dependent commands retain their current-kernel event identity before planning. */
   const needsRetainedFactCheck = requestedEvent !== undefined || (buildRequestedEvent !== undefined && exactEvent === undefined);
   const requestedEventQuery = needsRetainedFactCheck && inventoryStorageSupportsEventQuery(storage) ? storage : undefined;
-  /** Resolve receipts before the clock, active pointers or current physical quantities. */
-  const readScopedReplay = async (): Promise<InventoryOnceEventResult | null | undefined> => {
-    const existing = await storage.readOperation(operationId);
-    if (existing === undefined) {
-      if (requestedEventQuery !== undefined) {
+  /** Resolve receipts before planning; recovery can preserve its original failure if only the lookup fails. */
+  const readScopedReplay = async (preservePlanningFailure?: () => never): Promise<InventoryOnceEventResult | null | undefined> => {
+    /** Only storage lookup failures are diagnostic; retained intent and repair failures remain authoritative. */
+    let existing: InventoryDurableOperation | undefined;
+    try {
+      existing = await storage.readOperation(operationId);
+      if (existing === undefined && requestedEventQuery !== undefined) {
         const retained = await requestedEventQuery.queryInventoryEventsByResourceKeys({ resourceKeys: ["event:" + (requestedEvent?.eventId ?? inventoryEventIdForOperation(operationId))], limit: 1 });
         if (retained.events.length !== 0) return null;
       }
-      return undefined;
+    } catch (error) {
+      if (preservePlanningFailure !== undefined) return preservePlanningFailure();
+      throw error;
     }
+    if (existing === undefined) return undefined;
     if (existing.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
     assertRetainedIntent?.(existing);
     const alreadyCompleted = existing.state === InventoryDurableOperationState.Completed;
@@ -4440,7 +4445,8 @@ async function commitInventoryScopedMovement({
   };
   const planningStorage = inventoryStorageSupportsSegmentedStockPlanning(storage) ? storage : undefined;
   if (inventoryStorageSupportsSegmentedStockEventCommit(storage) && inventoryStorageSupportsKeyedCatalog(storage) &&
-      (exactEvent !== undefined || planningStorage !== undefined) && (!needsRetainedFactCheck || requestedEventQuery !== undefined)) {
+      (exactEvent !== undefined || (planningStorage !== undefined && (planScoped !== undefined || plan !== undefined))) &&
+      (!needsRetainedFactCheck || requestedEventQuery !== undefined)) {
     let attempt = 0;
     for (; attempt < 8; attempt += 1) {
       const replay = await readScopedReplay();
@@ -4488,7 +4494,10 @@ async function commitInventoryScopedMovement({
         }
         if (error instanceof InventoryWorldRevisionConflictError || error instanceof InventoryCatalogRevisionConflictError) continue;
         if (publicationAttempted) throw error;
-        const concurrent = await readScopedReplay();
+        const concurrent = await readScopedReplay(
+          /** A failed recovery lookup must not replace the original prepublication planning error. */
+          () => { throw error; },
+        );
         if (concurrent === null) break;
         if (concurrent !== undefined) return concurrent;
         if (context !== undefined) {

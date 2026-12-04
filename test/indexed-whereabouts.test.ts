@@ -765,7 +765,7 @@ describe("indexed item whereabouts reads", () => {
         expect(actual.find((cohort) => cohort.whereaboutsId === whereaboutsId)?.history.map(({ event }) => event.eventId))
           .toContain(corrected.event.eventId);
       }
-      const lastPlacement = { lastPlacementNodeIds: ["shelf"] };
+      const lastPlacement = { itemIds: ["item-a"], lastPlacementNodeIds: ["shelf"] };
       const actual = await cold.read.whereabouts(lastPlacement);
       expect(actual).toEqual(snapshot.whereabouts(lastPlacement));
       expect(actual.find((cohort) => cohort.whereaboutsId === whereaboutsId)?.history.map(({ event }) => event.eventId))
@@ -858,8 +858,8 @@ describe("indexed item whereabouts reads", () => {
     expect(world).not.toHaveBeenCalled();
   });
 
-  /** Cross-item last-placement discovery must hydrate only matching cohorts despite a shared wide event. */
-  it("reads cross-item last-placement cohorts without placed-stock history or unrelated cohort expansion",
+  /** Current cross-item placement discovery needs canonical acquisition until a current-position selector exists. */
+  it("declines unsupported current last-placement discovery before scanning retained history",
     /** Preserve actual public cohort origins, exact-resource constraints and complete canonical parity. */
     async () => {
     /** Start with one known selected cohort and independently funded stock for the other controls. */
@@ -948,72 +948,14 @@ describe("indexed item whereabouts reads", () => {
       /** Both selected cohorts include retained outcomes as well as their origins. */
       (cohort) => cohort.history.length > 1
     )).toBe(true);
-    /** Delegate physical membership queries to the real captured position reader. */
-    const reader = storage.readPositionSegment();
-    /** Observe exact cohort selection without replacing its semantics. */
-    const queryPositions = vi.fn(reader.queryPositions.bind(reader));
-    /** Preserve the existing published capability contract for the wrapper. */
-    const capability: InventorySegmentedPositionStorageCapability = storage;
-    vi.spyOn(capability, "readPositionSegment").mockReturnValue({
-      /** Keep the original typed reader's remaining methods unchanged. */
-      ...reader,
-      /** Observe only this entry point while retaining its actual implementation. */
-      queryPositions
-    });
-    /** Keep the authoritative resource query behind the bounded-history observation. */
-    const query = storage.queryInventoryEventsByResourceKeys.bind(storage);
-    /** Record every requested resource and reject expansion into unrelated event histories. */
-    const resources = vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(
-      /** Allow the shelf discovery posting and only the two actually selected cohort postings. */
-      async (request) => {
-      for (const key of request.resourceKeys) {
-        expect(key === "whereabouts-last-placement:shelf" || key === "whereabouts:" + currentA.whereaboutsId ||
-          key === "whereabouts:" + currentB.whereaboutsId).toBe(true);
-      }
-      /** Inspect the actual adapter page without altering its events or cursor. */
-      const page = await query(request);
-      for (const event of page.events) expect(["seed", "noise-at-shelf", "noise-same-item"]).not.toContain(event.operationId);
-      return page;
-    });
-    vi.spyOn(storage, "queryInventoryEvents").mockImplementation(
-      /** Discovery must stay on the public resource postings rather than a general journal scan. */
-      () => { throw new Error("Unexpected general event query"); }
-    );
-    vi.spyOn(storage, "readInventoryCatalogRecords").mockImplementation(
-      /** Current whereabouts selection does not require a catalogue read. */
-      () => { throw new Error("Whereabouts does not need catalogue reads"); }
-    );
-    vi.spyOn(storage, "queryInventoryCatalogRecords").mockImplementation(
-      /** Last-placement discovery uses retained event postings, not catalogue relationship buckets. */
-      () => { throw new Error("Whereabouts does not need catalogue relationship queries"); }
-    );
-    vi.spyOn(storage, "readSegmentedStockPool").mockImplementation(
-      /** No reservation-planning pool is needed to discover these physical cohorts. */
-      () => { throw new Error("Whereabouts does not need claims"); }
-    );
-    /** Keep the complete-world fallback forbidden throughout this native read. */
-    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Unexpected whole-world read"));
+    /** No retained-history scan can stand in for the absent current last-placement index. */
+    const resources = vi.spyOn(storage, "queryInventoryEventsByResourceKeys")
+      .mockRejectedValue(new Error("Current discovery scanned retained history."));
+    /** The complete-world owner already supplies the correct unsupported-selector semantics. */
+    const world = vi.spyOn(storage, "readWorld");
     expect(await cold.read.whereabouts(input)).toEqual(expected);
-    expect(resources.mock.calls.some(
-      /** The read must actually use last-placement discovery before exact cohort hydration. */
-      ([request]) => request.resourceKeys.includes("whereabouts-last-placement:shelf")
-    )).toBe(true);
-    /** Exact hydration must visit both independently known cohorts, together or in separate batches. */
-    const requestedKeys = new Set(resources.mock.calls.flatMap(
-      /** Collect observed resource keys without prescribing adapter batching. */
-      ([request]) => request.resourceKeys,
-    ));
-    expect(requestedKeys).toEqual(new Set([
-      "whereabouts-last-placement:shelf",
-      "whereabouts:" + currentA.whereaboutsId,
-      "whereabouts:" + currentB.whereaboutsId,
-    ]));
-    expect(queryPositions).toHaveBeenCalled();
-    for (const [selector] of queryPositions.mock.calls) {
-      expect(selector.whereaboutsIds).toBeDefined();
-      expect(selector.whereaboutsIds).not.toContain(outside.whereaboutsId);
-    }
-    expect(world).not.toHaveBeenCalled();
+    expect(resources).not.toHaveBeenCalled();
+    expect(world).toHaveBeenCalled();
   });
 
   it("discovers only selected item cohorts through corrections and omitted history without scanning item stock history", async () => {
