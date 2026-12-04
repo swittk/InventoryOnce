@@ -6487,6 +6487,9 @@ it.each([false, true])("advances retirement ownership for a debt-settling transf
       valid: false,
       conflict: { code: "serialized-deficit", eventId: "inventory:event:debt-transform-record-debt" },
     });
+    await expect(inventory.stock.recordHistorical(restore)).rejects.toThrow(
+      "Historical replay cannot represent a negative serialized resource",
+    );
     expect(backing.readSegmentedStockHead()).toEqual(beforeRestore);
     expect(backing.readSegmentedPlacementNode(serialId)).toEqual({ ...originalNode, retiredByEventId: replacement.event.eventId });
     expect(await inventory.read.positions(selector)).toEqual([]);

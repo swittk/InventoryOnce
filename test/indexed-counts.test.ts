@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import * as selectors from "../src/selectors.js";
 import { defineInventoryCatalog, defineScalarInventoryItem, InventoryCountStatus, InventoryTrackingRequirement, parseQuantity, scalarInventoryMeasurements, stockAmount } from "../src/index.js";
 import { inventorySerialIdentity, inventoryStockPositionIdentity } from "../src/kernel.js";
-import { createInMemoryInventoryDurableStorage, InMemoryInventoryDurableStorage, InventoryDurableOperationState, InventoryStorageWriteStage, repairInventoryDurableOperations, type PrepareInventorySegmentedCountStartInput, type CommitInventorySegmentedCountOperationInput, type CommitInventoryCountOperationResult, type InventorySegmentedCountStorageCapability } from "../src/storage-api.js";
+import { createInMemoryInventoryDurableStorage, InMemoryInventoryDurableStorage, InventoryDurableOperationState, InventoryStorageWriteStage, repairInventoryDurableOperations, type BeginInventoryDurableOperationInput, type BeginInventoryDurableOperationResult, type PrepareInventorySegmentedCountStartInput, type CommitInventorySegmentedCountOperationInput, type CommitInventoryCountOperationResult, type InventorySegmentedCountStorageCapability } from "../src/storage-api.js";
 import { canonicalForwardingStorage, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 /** One exact physical observation in the retained scalar measurement schema. */
@@ -883,7 +883,14 @@ describe("indexed physical count lifecycle", () => {
     armed = true;
     const command = { operationId: "reconcile", countId: "count", completedAtEpochMs: time2 };
     await expect(inventory.counts.reconcile(command)).rejects.toThrow("Interrupted count.");
-    expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Applying);
+    const applying = await storage.readOperation(command.operationId);
+    expect(applying?.state).toBe(InventoryDurableOperationState.Applying);
+    /** The retained native plan owns the complete event before any repair can publish it. */
+    const frozenEvent = applying?.segmentedPlan?.event;
+    /** The operation's exact receipt must survive plan compaction and command replay. */
+    const frozenReceipt = applying?.receipt;
+    expect(frozenEvent).toBeDefined();
+    expect(frozenReceipt).toBeDefined();
     expect((await inventory.read.count("count"))?.status).toBe(published ? InventoryCountStatus.Completed : InventoryCountStatus.Observed);
     expect((await inventory.read.positions({ itemId: "item-a" })).map(
       /** Inspect the complete item partition at the interruption cut. */
@@ -898,7 +905,10 @@ describe("indexed physical count lifecycle", () => {
       ? { ...before, worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1 }
       : before);
     await repairInventoryDurableOperations({ storage });
-    expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Completed);
+    const completed = await storage.readOperation(command.operationId);
+    expect(completed?.state).toBe(InventoryDurableOperationState.Completed);
+    expect(completed?.event).toEqual(frozenEvent);
+    expect(completed?.receipt).toEqual(frozenReceipt);
     const reopened = createTestInventory(storage);
     expect((await reopened.read.count("count"))?.status).toBe(InventoryCountStatus.Completed);
     expect((await reopened.read.positions({ itemId: "item-a" })).map(
@@ -915,6 +925,8 @@ describe("indexed physical count lifecycle", () => {
     const repaired = await reopened.counts.reconcile(command);
     expect(storage.readSegmentedStockHead()).toEqual(repairedHead);
     expect(repaired.replayed).toBe(true);
+    expect(repaired.event).toEqual(frozenEvent);
+    expect(repaired.receipt).toEqual(frozenReceipt);
     expect(repaired.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("-2", "piece"));
     expect((await reopened.read.count("count"))?.status).toBe(InventoryCountStatus.Completed);
     expect(world).not.toHaveBeenCalled();
@@ -1867,6 +1879,26 @@ describe("indexed physical count lifecycle", () => {
       class RetainedHeadCountStorage extends InMemoryInventoryDurableStorage {
         /** Count pure pricing calls without changing durable stock or lifecycle records. */
         preparations = 0;
+        /** Count successful fresh native publications of the peer's exact start operation. */
+        acceptedNativeStarts = 0;
+        /** Count successful fresh canonical admissions of the peer's exact start operation. */
+        acceptedCanonicalStarts = 0;
+
+        /** Observe accepted native publication without counting declines, interruptions or replays. */
+        override async commitSegmentedCountOperation(input: CommitInventorySegmentedCountOperationInput): Promise<CommitInventoryCountOperationResult | undefined> {
+          const result = await super.commitSegmentedCountOperation(input);
+          if (input.operationId === "lookup-race-count" && result !== undefined && !result.replayed) {
+            this.acceptedNativeStarts += 1;
+          }
+          return result;
+        }
+
+        /** Observe canonical Begin only when it actually creates the retained peer operation. */
+        override async begin(input: BeginInventoryDurableOperationInput): Promise<BeginInventoryDurableOperationResult> {
+          const result = await super.begin(input);
+          if (input.operationId === "lookup-race-count" && result.created) this.acceptedCanonicalStarts += 1;
+          return result;
+        }
 
         /** Derive optional price facts solely from the original core-owned preflight. */
         prepareSegmentedCountStart(input: PrepareInventorySegmentedCountStartInput) {
@@ -2033,10 +2065,14 @@ describe("indexed physical count lifecycle", () => {
         const publishedPeerCount = await inventory.read.count(command.countId);
         /** Read the genuine operation retained by the public peer, without constructing its plan. */
         const peerOperation = await storage.readOperation(command.operationId);
-        /** Both storage routes retain the same count in their own native repair-plan shape. */
-        const peerCount = retainedApplying
-          ? peerOperation?.segmentedPlan?.countDelta?.count ?? peerOperation?.plan?.countDelta?.count
-          : publishedPeerCount;
+        /** Each route must retain the plan shape owned by its actual accepted publisher. */
+        const retainedPlan = canonical ? peerOperation?.plan : peerOperation?.segmentedPlan;
+        const otherPlan = canonical ? peerOperation?.segmentedPlan : peerOperation?.plan;
+        if (retainedApplying) {
+          expect(retainedPlan).toBeDefined();
+          expect(otherPlan).toBeUndefined();
+        }
+        const peerCount = retainedApplying ? retainedPlan?.countDelta?.count : publishedPeerCount;
         if (peerCount === undefined) throw new Error("Missing the peer's retained count start.");
         if (retainedApplying) expect(publishedPeerCount).toBeUndefined();
         /** Capture the complete eventless publication cut for the changed-intent rejection control. */
@@ -2049,6 +2085,10 @@ describe("indexed physical count lifecycle", () => {
         expect(peerCount.observations).toEqual([]);
         expect(peerOperation?.state).toBe(retainedApplying
           ? InventoryDurableOperationState.Applying : InventoryDurableOperationState.Completed);
+        if (!retainedApplying) {
+          expect(storage.acceptedNativeStarts).toBe(canonical ? 0 : 1);
+          expect(storage.acceptedCanonicalStarts).toBe(canonical ? 1 : 0);
+        }
         expect(await inventory.read.positions(command.selector)).toEqual(beforePositions);
         expect(storage.preparations).toBe(1);
         if (preparedMetadata) expect(peerCount.metadata?.frozenCost).toEqual({

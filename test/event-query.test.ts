@@ -41,25 +41,16 @@ describe("indexed retained event history", () => {
       })),
     });
     expect(received.event.stockEffects).toHaveLength(rowCount);
-    const nativeIterator = Array.prototype[Symbol.iterator];
     let effectVisits = 0;
-    /** Unknown is confined to a behavior-preserving observer of the heterogeneous Array intrinsic. */
-    Array.prototype[Symbol.iterator] = function (this: readonly unknown[]) {
-      const iterator = nativeIterator.call(this);
-      if (this === received.event.stockEffects) {
-        const next = iterator.next.bind(iterator);
-        /** Count actual yielded effects only from this immutable public event's source array. */
-        iterator.next = () => {
-          const entry = next();
-          if (!entry.done) effectVisits += 1;
-          return entry;
-        };
-      }
-      return iterator;
-    };
-    let keys: readonly string[];
-    try { keys = inventoryEventResourceKeys(received.event); }
-    finally { Array.prototype[Symbol.iterator] = nativeIterator; }
+    /** Observe only this fixture's source rows, including indexed reads made by forEach. */
+    const observedEffects = new Proxy(received.event.stockEffects, {
+      /** Count numeric element reads while preserving the array's ordinary behavior. */
+      get(target, property, receiver) {
+        if (typeof property === "string" && /^(0|[1-9][0-9]*)$/.test(property)) effectVisits += 1;
+        return Reflect.get(target, property, receiver);
+      },
+    });
+    const keys = inventoryEventResourceKeys({ ...received.event, stockEffects: observedEffects });
     /** Every exact physical key must survive whether the writer combines discovery with its ordinary resource pass. */
     expect(keys).toEqual([
       "event:" + received.event.eventId, "item:item-a", "revision:item-a-v2",

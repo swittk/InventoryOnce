@@ -692,6 +692,9 @@ describe("scoped fungibility dependency capture", () => {
       },
     };
     const expected = planInventoryFungibilityAllocation({ catalog, world, ...request });
+    /** Capture every current cargo row so an unexpected destination row cannot escape comparison. */
+    const cargoPartitionBefore = await backing.readPositionSegment().positionsByItem("cargo");
+    expect(cargoPartitionBefore).toHaveLength(2);
     /** Capture and independently validate both signed cargo rows before using them as the conservation oracle. */
     const cargoBefore = await Promise.all(["carrier", "shelf"].map(
       /** Read each permitted cargo placement through the current native position reader. */
@@ -788,6 +791,7 @@ describe("scoped fungibility dependency capture", () => {
     }]);
     expect(await Promise.all(["carrier", "shelf"].map((nodeId) => backing.readPositionSegment().positionsByPlacement(nodeId))))
       .toEqual(cargoBefore);
+    expect(await backing.readPositionSegment().positionsByItem("cargo")).toEqual(cargoPartitionBefore);
     const committedHead = backing.readSegmentedStockHead();
     expect(await inventory.fungibility.transfer(command)).toEqual({ ...transferred, replayed: true });
     expect(backing.readSegmentedStockHead()).toEqual(committedHead);

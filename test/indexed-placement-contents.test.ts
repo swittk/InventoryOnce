@@ -73,7 +73,9 @@ describe("indexed placement subtree contents", () => {
       expect(moved.replayed).toBe(true);
       expect(moved.receipt.worldRevision).toBe(before.worldRevision + 1);
       expect(moved.event.placementChanges).toEqual(applying?.segmentedPlan?.embodiment?.placementChanges);
-      expect(storage.readSegmentedStockHead().worldRevision).toBe(before.worldRevision + 1);
+      expect(storage.readSegmentedStockHead()).toEqual({
+        ...before, worldRevision: before.worldRevision + 1, recordSequence: before.recordSequence + 1,
+      });
       for (const [nodeId] of [...planningParentReads, ...parents.mock.calls]) expect(nodeId.startsWith("source-node-")).toBe(false);
       const placement = storage.readPlacementSegment();
       expect(await placement.parentNodeId("child-a")).toBe("destination");

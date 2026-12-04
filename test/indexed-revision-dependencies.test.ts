@@ -140,8 +140,9 @@ describe("indexed current revision dependencies", () => {
       expect(selected.reservations.find((row) => row.reservationId === "z-active")).toMatchObject({
         status: InventoryReservationStatus.Active, expiresAtEpochMs: time1,
       });
-      expect(backing.readSegmentedRevisionDependencies(newRevision).reservations.map((row) => row.reservationId))
-        .toEqual(["other-revision"]);
+      /** Retain the complete other-revision bucket before closing either selected old-revision claim. */
+      const otherRevisionReservations = backing.readSegmentedRevisionDependencies(newRevision).reservations;
+      expect(otherRevisionReservations.map((row) => row.reservationId)).toEqual(["other-revision"]);
       expect(backing.readSegmentedRevisionDependencies("unused-revision")).toEqual({ reservations: [], counts: [], transfers: [] });
 
       await inventory.reservations.refine({
@@ -150,7 +151,9 @@ describe("indexed current revision dependencies", () => {
       });
       expect(backing.readSegmentedRevisionDependencies(oldRevision).reservations.find((row) => row.reservationId === "a-active")?.selector.placementNodeIds).toEqual(["source"]);
       await inventory.reservations.release({ operationId: "release-current", reservationId: "10", occurredAtEpochMs: time2 });
+      expect(backing.readSegmentedRevisionDependencies(newRevision).reservations).toEqual(otherRevisionReservations);
       await inventory.reservations.expire({ operationId: "expire-current", reservationId: "2", occurredAtEpochMs: time2 });
+      expect(backing.readSegmentedRevisionDependencies(newRevision).reservations).toEqual(otherRevisionReservations);
       expect(backing.readSegmentedRevisionDependencies(oldRevision).reservations.map((row) => row.reservationId).sort())
         .toEqual(["a-active", "z-active"]);
 
