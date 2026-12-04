@@ -1233,7 +1233,7 @@ describe("indexed ordinary reservation lifecycle", () => {
     const inventory = createInventoryOnce({ storage: adapter, clock: { nowEpochMs: () => time2 }, deficitPolicy: InventoryDeficitPolicy.Record });
     expect.soft(inventoryStorageSupportsSegmentedReservations(adapter)).toBe(false);
     /** Retain the complete inferred adapter shape for the positive capability control. */
-    const completeAdapter = {
+    const completeAdapter: InventorySegmentedReservationStorageCapability & typeof adapter = {
       ...adapter,
       /** Adding only the missing topology reader completes the native capability group. */
       readPlacementSegment: storage.readPlacementSegment.bind(storage),
@@ -2608,4 +2608,218 @@ it.each([12, 24])("indexes singleton rejection proofs across %i distinct backed 
   expect(graph.proofLookups).toBeGreaterThan(0);
   expect.soft(indexed.proofLookups).toBeLessThanOrEqual(size * 2);
   expect.soft(graph.proofLookups).toBeLessThanOrEqual(size * 3);
+}, 30_000);
+
+/** An intact receipt can join independently admitted loose-backed claims without removing their legal backing. */
+it.each([
+  { canonical: false, claimCount: 129, rowsPerClaim: 1 },
+  { canonical: true, claimCount: 129, rowsPerClaim: 1 },
+  { canonical: false, claimCount: 128, rowsPerClaim: 5 },
+  { canonical: true, claimCount: 128, rowsPerClaim: 5 },
+])("keeps loose-backed claims readable after an intact receipt joins them (canonical=$canonical, claims=$claimCount, rows=$rowsPerClaim)", async ({ canonical, claimCount, rowsPerClaim }) => {
+  /** Ordinary scalar stock and the later one-piece intact package share one immutable revision. */
+  const item = defineScalarInventoryItem({
+    itemId: "whole-bridge-item", revisionId: "whole-bridge-v1", axisId: "pieces", unit: "piece",
+  });
+  const pack = defineScalarInventoryPackaging({
+    revisionId: "whole-bridge-pack", item, packageUnit: "box", contains: "1",
+  });
+  const storage = createInMemoryInventoryDurableStorage();
+  /** Keep public occurrence cuts aligned with genuine stock and claim publication. */
+  let now = time1;
+  const inventory = createInventoryOnce({
+    /** Both routes use the same current, correctly typed reference adapter. */
+    storage: canonical ? canonicalForwardingStorage(storage) : storage,
+    /** Publish the real scalar/package definitions before ordinary stock work. */
+    catalog: defineInventoryCatalog({
+      itemRevisions: [item], activeItemRevisionIds: { "whole-bridge-item": item.revisionId }, packagingRevisions: [pack],
+    }),
+    /** No report may acquire a later clock value than its selected cut. */
+    clock: { nowEpochMs: () => now },
+    /** Physical writes continue to record truth independently of reservation diagnostics. */
+    deficitPolicy: InventoryDeficitPolicy.Record,
+  });
+  /** Private lots keep each initial admission in its own feasible component. */
+  const lotIds = Array.from({ length: claimCount }, (_, index) => "whole-bridge-" + String(index).padStart(3, "0"));
+  /** Several real bins reach the row cap without exceeding the claim cap. */
+  const placements = Array.from({ length: rowsPerClaim }, (_, index) => "whole-bridge-store-" + index);
+  await inventory.stock.receiveMany({
+    operationId: "whole-bridge-private-stock", occurredAtEpochMs: time0,
+    lines: lotIds.flatMap((lotId) => placements.map((placementNodeId) => ({
+      to: { itemId: item.itemId, lotId, placementNodeId }, amount: stockAmount("1", "piece"),
+    }))),
+  });
+  for (const lotId of lotIds) await inventory.reservations.reserve({
+    operationId: "reserve-" + lotId, reservationId: lotId, itemRevisionId: item.revisionId,
+    /** The common lot is selected but has no stock during each independent admission. */
+    selector: { itemId: item.itemId, lotIds: [lotId, "whole-bridge-common"] },
+    requested: parseQuantity(String(rowsPerClaim), "piece"), createdAtEpochMs: time1,
+  });
+  /** The independent pre-receipt report is an exact positive control for every admitted claim. */
+  const before = await inventory.read.reservationFeasibility(time1);
+  expect(before.status).toBe(InventoryReservationFeasibilityStatus.Feasible);
+  expect(before.groups).toEqual([{
+    itemId: item.itemId, axisId: "pieces", reservationIds: lotIds,
+    requested: parseQuantity(String(claimCount * rowsPerClaim), "piece"),
+    fulfillable: parseQuantity(String(claimCount * rowsPerClaim), "piece"),
+    shortage: parseQuantity("0", "piece"),
+  }]);
+  now = time2;
+  await inventory.stock.receive({
+    operationId: "whole-bridge-common-receipt", occurredAtEpochMs: time2,
+    to: { itemId: item.itemId, lotId: "whole-bridge-common", placementNodeId: "whole-bridge-store-0" },
+    /** An ordinary intact package adds capacity; it does not remove any original loose assignment. */
+    amount: packageAmount(1, pack.revisionId),
+  });
+  /** Materialized truth and the publication head must remain unchanged by both rejected admission and reporting. */
+  const acceptedWorld = await storage.readWorld();
+  const acceptedHead = storage.readSegmentedStockHead();
+  await expect(inventory.reservations.reserve({
+    operationId: "whole-bridge-extra-admission", reservationId: "whole-bridge-extra", itemRevisionId: item.revisionId,
+    selector: { itemId: item.itemId, lotIds: ["whole-bridge-common"] },
+    requested: parseQuantity("1", "piece"), createdAtEpochMs: time2,
+  })).rejects.toThrow("Reservation feasibility group has too many claims");
+  expect(await storage.readOperation("whole-bridge-extra-admission")).toBeUndefined();
+  expect(storage.readSegmentedStockHead()).toEqual(acceptedHead);
+  expect(await storage.readWorld()).toEqual(acceptedWorld);
+  console.info("intact bridge positive controls", { canonical, claimCount, rowsPerClaim, privateRows: claimCount * rowsPerClaim });
+  /** The native report must retain its indexed route; canonical forwarding is the real full-world positive control. */
+  const world = vi.spyOn(storage, "readWorld");
+  if (!canonical) world.mockRejectedValue(new Error("Intact bridge feasibility requested the complete world."));
+  try {
+    const after = await inventory.read.reservationFeasibility(time2);
+    expect(after.status).toBe(InventoryReservationFeasibilityStatus.Feasible);
+    expect(after.groups).toEqual(before.groups);
+  } finally {
+    const worldReads = world.mock.calls.length;
+    world.mockRestore();
+    if (canonical) expect(worldReads).toBeGreaterThan(0);
+    else expect(worldReads).toBe(0);
+    expect(storage.readSegmentedStockHead()).toEqual(acceptedHead);
+    expect(await storage.readWorld()).toEqual(acceptedWorld);
+  }
+  now = time3;
+  await inventory.stock.issue({
+    operationId: "whole-bridge-private-issue", occurredAtEpochMs: time3,
+    from: { itemId: item.itemId, lotId: "whole-bridge-000", placementNodeId: "whole-bridge-store-0" },
+    amount: stockAmount("1", "piece"),
+  });
+  /** Once any claim needs whole stock, a partial loose proof must retain the original assignment bound. */
+  const afterIssueWorld = await storage.readWorld();
+  const afterIssueHead = storage.readSegmentedStockHead();
+  const boundedWorld = vi.spyOn(storage, "readWorld");
+  if (!canonical) boundedWorld.mockRejectedValue(new Error("Intact bridge limit check requested the complete world."));
+  try {
+    await expect(inventory.read.reservationFeasibility(time3)).rejects.toThrow(
+      claimCount > 128 ? "Reservation feasibility group has too many claims" : "Reservation feasibility group has too many stock rows",
+    );
+  } finally {
+    const worldReads = boundedWorld.mock.calls.length;
+    boundedWorld.mockRestore();
+    if (canonical) expect(worldReads).toBeGreaterThan(0);
+    else expect(worldReads).toBe(0);
+    expect(storage.readSegmentedStockHead()).toEqual(afterIssueHead);
+    expect(await storage.readWorld()).toEqual(afterIssueWorld);
+  }
+}, 30_000);
+
+
+/** Distinct active lot clauses reuse one bounded ancestry count at the same captured cut. */
+it.each([8, 16])("reuses bounded ancestry key counts across %i distinct active lot groups", async (lotCount) => {
+  const depth = lotCount * 2;
+  const storage = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({ catalog: createTabletCatalog(), storage, clock: { nowEpochMs: () => time1 } });
+  /** Every ancestor belongs to the public placement graph and owns a genuinely funded claim. */
+  const nodes = Array.from({ length: depth }, (_, index) => "count-ancestry-" + index);
+  for (const [index, nodeId] of nodes.entries()) {
+    await inventory.placement.define({
+      operationId: "define-" + nodeId, occurredAtEpochMs: time0, nodeId, placementNode: { acceptsPlacement: true },
+    });
+    if (index > 0) await inventory.placement.move({
+      operationId: "move-" + nodeId, occurredAtEpochMs: time0, nodeId, into: nodes[index - 1]!,
+    });
+  }
+  const bin = nodes[depth - 1]!;
+  const peerBin = "count-other-bin";
+  await inventory.placement.define({
+    operationId: "define-count-other-bin", occurredAtEpochMs: time0, nodeId: peerBin, placementNode: { acceptsPlacement: true },
+  });
+  const lots = Array.from({ length: lotCount }, (_, index) => "count-lot-" + String(index).padStart(2, "0"));
+  await inventory.stock.receiveMany({
+    operationId: "count-funded-stock", occurredAtEpochMs: time0,
+    lines: lots.flatMap((lotId) => [
+      { to: loosePosition(bin, { lotId }), amount: stockAmount("2", "piece") },
+      { to: loosePosition(peerBin, { lotId }), amount: stockAmount("1", "piece") },
+    ]),
+  });
+  const ancestorIds: string[] = [];
+  for (const [index, nodeId] of nodes.entries()) {
+    const reservationId = "count-ancestor-" + String(index).padStart(2, "0");
+    ancestorIds.push(reservationId);
+    await inventory.reservations.reserve({
+      operationId: "reserve-" + reservationId, reservationId, itemRevisionId: "item-a-v2",
+      selector: { itemId: "item-a", withinPlacementNodeIds: [nodeId] },
+      requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+    });
+  }
+  const peerIds: string[] = [];
+  for (const lotId of lots) {
+    const reservationId = "claim-" + lotId;
+    peerIds.push(reservationId);
+    await inventory.reservations.reserve({
+      operationId: "reserve-" + reservationId, reservationId, itemRevisionId: "item-a-v2",
+      selector: { itemId: "item-a", placementNodeIds: [peerBin], lotIds: [lotId] },
+      requested: parseQuantity("1", "piece"), createdAtEpochMs: time1,
+    });
+  }
+  /** Canonical feasibility proves all public claims are funded before the indexed work observation. */
+  const canonical = createInventoryOnce({ storage: canonicalForwardingStorage(storage), clock: { nowEpochMs: () => time1 } });
+  const expected = await canonical.read.reservationFeasibility(time1);
+  expect(expected.status).toBe(InventoryReservationFeasibilityStatus.Feasible);
+  expect(expected.groups).toEqual([{
+    itemId: "item-a", axisId: "pieces", reservationIds: [...peerIds, ...ancestorIds],
+    requested: parseQuantity(String(depth + lotCount), "piece"),
+    fulfillable: parseQuantity(String(depth + lotCount), "piece"), shortage: parseQuantity("0", "piece"),
+  }]);
+  const pool = storage.readSegmentedStockPool({
+    selector: { itemId: "item-a", placementNodeIds: [bin] }, itemRevisionId: "item-a-v2",
+    reservationAtEpochMs: time1, physicalOnly: true,
+  });
+  const selected = pool.positions.map(({ position, ancestry }) => ({ position: position.key, ancestry }));
+  expect(selected).toHaveLength(lotCount);
+  expect(selected[0]?.ancestry).toHaveLength(depth);
+  for (const position of selected) expect(position.ancestry).toBe(selected[0]?.ancestry);
+  const peerPool = storage.readSegmentedStockPool({
+    selector: { itemId: "item-a", placementNodeIds: [peerBin] }, itemRevisionId: "item-a-v2",
+    reservationAtEpochMs: time1, physicalOnly: true,
+  });
+  const before = await storage.readWorld();
+  const head = storage.readSegmentedStockHead();
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Ancestry count query requested the complete world."));
+  /** Observe every real subtree-key Map lookup, including cached count lookups that do not advance an iterator. */
+  let subtreeKeyLookups = 0;
+  const nativeGet = Map.prototype.get;
+  const lookup = vi.spyOn(Map.prototype, "get").mockImplementation(function <Key, Value>(this: Map<Key, Value>, key: Key): Value | undefined {
+    if (typeof key === "string" && key.startsWith('["broad","item-a-v2","within",')) subtreeKeyLookups += 1;
+    return nativeGet.call(this, key);
+  });
+  let operations: ReturnType<typeof storage.querySegmentedReservations>["operations"];
+  try {
+    operations = storage.querySegmentedReservations({ positions: selected, atEpochMs: time1 }).operations;
+  } finally { lookup.mockRestore(); }
+  try {
+    expect(operations.map(({ operationId }) => operationId)).toEqual(ancestorIds.map((id) => "reserve-" + id));
+    /** The distinct lot-specific claims remain discoverable at their actual placement after rejection at the selected bin. */
+    expect(storage.querySegmentedReservations({
+      positions: peerPool.positions.map(({ position, ancestry }) => ({ position: position.key, ancestry })), atEpochMs: time1,
+    }).operations.map(({ reservationId }) => reservationId)).toEqual(peerIds);
+    expect(await inventory.read.reservationFeasibility(time1)).toEqual(expected);
+    expect(world).not.toHaveBeenCalled();
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+  } finally { world.mockRestore(); }
+  expect(await storage.readWorld()).toEqual(before);
+  console.info("bounded ancestry key work", { lotCount, depth, subtreeKeyLookups });
+  expect(subtreeKeyLookups).toBeGreaterThan(0);
+  /** One preparation and one bounded group walk may scale with ancestry and lots, never their product. */
+  expect(subtreeKeyLookups).toBeLessThanOrEqual(depth * 4 + lotCount * 2 + 8);
 }, 30_000);

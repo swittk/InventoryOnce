@@ -1070,6 +1070,8 @@ describe("indexed physical count lifecycle", () => {
     readonly lateReceiptQuantity: string;
     /** Receipt occurrence determines whether it changes the original observation cut. */
     readonly receiptOccurredAtEpochMs: number;
+    /** An equal earlier issue preserves the signed discrepancy while changing its computed scale. */
+    readonly cancellingIssueQuantity?: string;
     /** A changed original discrepancy must reject retained derived metadata. */
     readonly expectRejection: boolean;
   }
@@ -1079,10 +1081,12 @@ describe("indexed physical count lifecycle", () => {
     { scenario: "a discrepancy appears", observedQuantity: "10", lateReceiptQuantity: "1", receiptOccurredAtEpochMs: time1, expectRejection: true },
     { scenario: "the discrepancy disappears", observedQuantity: "11", lateReceiptQuantity: "1", receiptOccurredAtEpochMs: time1, expectRejection: true },
     { scenario: "later movement preserves the discrepancy", observedQuantity: "8", lateReceiptQuantity: "1", receiptOccurredAtEpochMs: time2, expectRejection: false },
+    { scenario: "cancelling earlier movements change only scale", observedQuantity: "9", lateReceiptQuantity: "1.0",
+      cancellingIssueQuantity: "1.0", receiptOccurredAtEpochMs: time1, expectRejection: false },
   ];
   it.each(retainedCountRaceCases)("binds retained derived metadata when $scenario", async ({
     observedQuantity: quantity, lateReceiptQuantity: lateQuantity,
-    receiptOccurredAtEpochMs: lateOccurredAtEpochMs, expectRejection: reject,
+    receiptOccurredAtEpochMs: lateOccurredAtEpochMs, expectRejection: reject, cancellingIssueQuantity,
   }) => {
     /** Lose one response after the first stage has durably retained its prepared metadata. */
     let interrupted = false;
@@ -1143,6 +1147,10 @@ describe("indexed physical count lifecycle", () => {
       quantity: parseQuantity(String(Number(quantity) - 10), "piece"),
     });
     await inventory.stock.receive({ operationId: "derived-late-receive", occurredAtEpochMs: lateOccurredAtEpochMs, to: loosePosition("store"), amount: stockAmount(lateQuantity, "piece") });
+    if (cancellingIssueQuantity !== undefined) {
+      await inventory.stock.issue({ operationId: "derived-late-issue", occurredAtEpochMs: lateOccurredAtEpochMs,
+        from: loosePosition("store"), amount: stockAmount(cancellingIssueQuantity, "piece") });
+    }
     /** Reopening must use the retained start instead of preparing metadata from the new head. */
     const reopened = createTestInventory(storage);
     const beforePositions = await reopened.read.positions({ itemId: "item-a" });
@@ -1181,10 +1189,12 @@ describe("indexed physical count lifecycle", () => {
       if (position === undefined) throw new Error("Expected the retained count position.");
       await reopened.counts.observe({ operationId: "derived-direct-observe", countId: command.countId, observedAtEpochMs: time1, observations: [{ position, measurements: observed(quantity) }] });
       const completed = await reopened.counts.reconcile(directReconcile);
-      expect(completed.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("-2", "piece"));
+      expect(completed.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(
+        parseQuantity(cancellingIssueQuantity === undefined ? "-2" : "-1.0", "piece"));
       expect(completed.count.metadata).toEqual(frozenMetadata);
       expect(completed.count.status).toBe(InventoryCountStatus.Completed);
-      expect((await reopened.read.positions({ itemId: "item-a" }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("9", "piece"));
+      expect((await reopened.read.positions({ itemId: "item-a" }))[0]?.measurements.primary.quantity).toEqual(
+        parseQuantity(cancellingIssueQuantity === undefined ? "9" : "9.0", "piece"));
       /** Changed observation-through sequence and completion time still allow an exact semantic discrepancy. */
       const completedHead = storage.readSegmentedStockHead();
       expect(await reopened.counts.reconcile(directReconcile)).toEqual({ ...completed, replayed: true });

@@ -7168,7 +7168,7 @@
       "optional": true,
       "rationale": "Retained for audit, provenance, or explanation; it may participate in retry identity but does not alter conserved physical resources."
     },
-    "CreateInventoryDetachInput.__@historicalWhereaboutsId@2936": {
+    "CreateInventoryDetachInput.__@historicalWhereaboutsId@2944": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -8917,7 +8917,7 @@
       "optional": true,
       "rationale": "Retained for audit, provenance, or explanation; it may participate in retry identity but does not alter conserved physical resources."
     },
-    "CreateInventoryMarkMissingInput.__@historicalWhereaboutsId@2936": {
+    "CreateInventoryMarkMissingInput.__@historicalWhereaboutsId@2944": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78178,7 +78178,7 @@
       "optional": false,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/catalog.ts:3526:13.lotId": {
+    "anonymous@src/catalog.ts:3594:13.lotId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78201,7 +78201,7 @@
       "optional": true,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/catalog.ts:3526:13.qualifiedDimensions": {
+    "anonymous@src/catalog.ts:3594:13.qualifiedDimensions": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78224,7 +78224,7 @@
       "optional": true,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/catalog.ts:3526:13.serialId": {
+    "anonymous@src/catalog.ts:3594:13.serialId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78247,7 +78247,7 @@
       "optional": true,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/catalog.ts:3532:45.dimensionId": {
+    "anonymous@src/catalog.ts:3600:45.dimensionId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78270,7 +78270,7 @@
       "optional": false,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/catalog.ts:3532:45.valueId": {
+    "anonymous@src/catalog.ts:3600:45.valueId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -79676,11 +79676,11 @@
       "InventoryEventDraft|src/events.ts|19076|04849f27e95c",
       "InventoryIntentFingerprintValue|src/canonical.ts|81|409e33b74f02",
       "InventoryMetadataValue|src/model.ts|1577|5d09d8b2fba1",
-      "InventoryReservationIntervalNode|src/reservation-index.ts|23249|2ebce2d86baf",
+      "InventoryReservationIntervalNode|src/reservation-index.ts|23604|2ebce2d86baf",
       "external:696f4aebb78e",
       "external:cce81cd429ac"
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "05ee23f9447d2968b0a84ef93c0ef2577d72fa47e67669a62c232e04038f566a"
+  "surfaceSha256": "dd4b95e358f9442b291dac602e5e69798529e3e2f55ab454d0229ccb61b7f994"
 }

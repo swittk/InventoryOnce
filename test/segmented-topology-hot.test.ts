@@ -2,6 +2,7 @@ import { performance } from "node:perf_hooks";
 import { describe, expect, it, vi } from "vitest";
 import { InventoryDeficitPolicy, InventoryEventKind, InventoryReservationFeasibilityStatus, parseQuantity, stockAmount } from "../src/index.js";
 import { createInMemoryInventoryDurableStorage } from "../src/storage-api.js";
+import { inventoryStockPositionMatchesSelector, inventoryStockSelectorIsSubset } from "../src/kernel.js";
 import {
   canonicalForwardingStorage,
   clockAt,
@@ -29,6 +30,69 @@ async function defineStandaloneNode(
 }
 
 describe("adapter-native standalone topology events", () => {
+
+  it("scans each captured ancestry once across disjoint requested roots", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    /** A real public topology produces the conformant inclusive captured path. */
+    for (let depth = 1; depth < 32; depth += 1) {
+      await inventory.placement.move({
+        /** Every edge has its own ordinary durable identity. */
+        operationId: "selector-path-" + depth, occurredAtEpochMs: time0,
+        /** The selected leaf descends from all preceding chain nodes. */
+        nodeId: "SELECTOR-PATH-" + depth, into: "SELECTOR-PATH-" + (depth - 1),
+      });
+    }
+    /** Many valid root identities are disjoint from the one selected path. */
+    const roots = Array.from({ length: 32 }, (_, index) => "SELECTOR-OTHER-" + index);
+    const leaf = "SELECTOR-PATH-31";
+    const ancestry = await storage.readPlacementSegment().ancestry(leaf);
+    expect(ancestry).toHaveLength(32);
+    /** Use the current exact public stock-key contract at the captured leaf. */
+    const position = { itemId: "item-a", itemRevisionId: "item-a-v2", placementNodeId: leaf };
+    let elementReads = 0;
+    let pathReads = 0;
+    /** Observe numeric reads from this one immutable path without patching Array behavior. */
+    const observedAncestry = new Proxy(ancestry, {
+      /** Each numeric access represents a real examined ancestor entry. */
+      get: (target, property, receiver) => {
+        if (typeof property === "string" && /^(0|[1-9]\d*)$/.test(property)) elementReads += 1;
+        return Reflect.get(target, property, receiver);
+      },
+    });
+    /** The captured reader has the same exact node-first ancestry contract as native read scopes. */
+    const placement = (nodeId: string): readonly string[] => {
+      expect(nodeId).toBe(leaf);
+      pathReads += 1;
+      return observedAncestry;
+    };
+    const broader = { itemId: "item-a", withinPlacementNodeIds: roots };
+    expect(inventoryStockPositionMatchesSelector(position, broader, placement)).toBe(false);
+    const filterElementReads = elementReads;
+    expect(pathReads).toBe(1);
+    elementReads = 0;
+    pathReads = 0;
+    const narrower = { itemId: "item-a", placementNodeIds: [leaf] };
+    expect(inventoryStockSelectorIsSubset(narrower, broader, placement)).toBe(false);
+    const containmentElementReads = elementReads;
+    expect(pathReads).toBe(1);
+    /** A real ancestor remains a positive match for both reader-backed selector authorities. */
+    const matching = { itemId: "item-a", withinPlacementNodeIds: ["SELECTOR-PATH-0"] };
+    expect(inventoryStockPositionMatchesSelector(position, matching, placement)).toBe(true);
+    expect(inventoryStockSelectorIsSubset(narrower, matching, placement)).toBe(true);
+    /** Containment can prove exact-root equality even when topology is not available. */
+    const exact = { itemId: "item-a", withinPlacementNodeIds: [leaf] };
+    expect(inventoryStockSelectorIsSubset(narrower, exact)).toBe(true);
+    expect(inventoryStockSelectorIsSubset(narrower, broader)).toBe(false);
+    /** Filtering still requires topology, including when the direct node text equals a root. */
+    expect(() => inventoryStockPositionMatchesSelector(position, exact)).toThrow("requires current placement topology");
+    const { placementNodeId: _placementNodeId, ...unplaced } = position;
+    expect(inventoryStockPositionMatchesSelector(unplaced, exact)).toBe(false);
+    console.log("captured ancestry probes", { filterElementReads, containmentElementReads, pathLength: ancestry.length, roots: roots.length });
+    expect(Math.max(filterElementReads, containmentElementReads)).toBeLessThanOrEqual(ancestry.length);
+  });
+
+
 
   it.each([false, true])("admits standalone placement before the stock revision limit and preserves failed edges (count=%s)", async (startCount) => {
     const seeded = createInMemoryInventoryDurableStorage();

@@ -61,6 +61,52 @@ function requiredReplaySequence(sequences: ReadonlyMap<string, number>, identity
 
 describe("late historical repair", () => {
 
+  it.each(["historical", "correction"])("preserves the historical planning error when replay lookup fails (%s)", async (kind) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    const original = await inventory.stock.receive({
+      operationId: "diagnostic-receipt", occurredAtEpochMs: time0,
+      to: loosePosition("diagnostic-store"), amount: stockAmount("5", "piece"),
+    });
+    const before = await storage.readWorld();
+    const planningError = new Error("Published planning world unavailable.");
+    const probeError = new Error("Concurrent operation lookup unavailable.");
+    /** The first lookup is absent; only the recovery lookup fails. */
+    const operation = vi.spyOn(storage, "readOperation").mockResolvedValueOnce(undefined).mockRejectedValue(probeError);
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(planningError);
+    /** A failed definition capture cannot invoke either application callback. */
+    let callbacks = 0;
+    try {
+      const result = kind === "historical"
+        ? inventory.stock.recordHistorical({
+          operationId: "diagnostic-repair", occurredAtEpochMs: time2, reason: "Record the earlier delivery.",
+          assertions: [{
+            assertionId: "diagnostic-delivery",
+            assert: (plans) => {
+              callbacks += 1;
+              return plans.receive({ occurredAtEpochMs: time1, to: loosePosition("diagnostic-store"), amount: stockAmount("1", "piece") });
+            },
+          }],
+        })
+        : inventory.stock.correct({
+          operationId: "diagnostic-correction", occurredAtEpochMs: time2,
+          correctsEventId: original.event.eventId, reason: "Correct the delivered quantity.",
+          replaceWith: (plans) => {
+            callbacks += 1;
+            return plans.receive({ occurredAtEpochMs: time0, to: loosePosition("diagnostic-store"), amount: stockAmount("4", "piece") });
+          },
+        });
+      await expect(result).rejects.toBe(planningError);
+      expect(operation).toHaveBeenCalledTimes(2);
+      expect(world).toHaveBeenCalledTimes(1);
+      expect(callbacks).toBe(0);
+    } finally {
+      operation.mockRestore(); world.mockRestore();
+    }
+    expect(await storage.readWorld()).toEqual(before);
+  });
+
+
 
 
   it.each([false, true])("resumes plan-only historical and correction retries (canonical=%s)", async (canonical) => {

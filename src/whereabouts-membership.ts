@@ -16,15 +16,19 @@ export function inventoryEventWhereaboutsMembership(
   return [...result].sort(compareInventoryIdentityText);
 }
 
-/** Reuse retained item membership while preserving history-only cohorts named by an omission or correction. */
+/** Combine selected item membership with selected history-only impacts in insertion order. */
 export function inventoryEventWhereaboutsMembershipFromItems(
   event: InventoryEventDraft,
-  itemMembership: ReadonlyMap<string, ReadonlySet<string>>
+  itemMembership: ReadonlyMap<string, ReadonlySet<string>>,
+  /** Exact requested cohorts bound retention even when one repair names many unrelated impacts. */
+  onlyWhereaboutsIds: ReadonlySet<string>
 ): readonly string[] {
-  /** Replacement-only query matches do not add retained lifecycle membership. */
+  /** The caller already derived item membership for this same selected cohort set. */
   const result = new Set(itemMembership.keys());
-  for (const whereaboutsId of event.historicalImpact?.whereaboutsIds ?? []) result.add(whereaboutsId);
-  return [...result].sort(compareInventoryIdentityText);
+  for (const whereaboutsId of event.historicalImpact?.whereaboutsIds ?? []) {
+    if (onlyWhereaboutsIds.has(whereaboutsId)) result.add(whereaboutsId);
+  }
+  return [...result];
 }
 
 /** Collect both journal discovery dimensions in one pass over retained whereabouts evidence. */

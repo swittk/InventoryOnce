@@ -18,12 +18,15 @@ export interface ReadInventorySegmentedLotDefinitionInput {
   readonly lotId: LotId;
 }
 
-/** Existing head and stock publisher with an exact published lot metadata read. */
-export interface InventorySegmentedCompositionStorageCapability
-  extends InventorySegmentedStockEventCommitCapability, InventoryKeyedCatalogStorageCapability {
+/** Exact published definitions and source-lot facts required by side-effect-free composition planning. */
+interface InventorySegmentedCompositionReadCapability extends InventoryKeyedCatalogStorageCapability {
   /** Read the current lot assertion; absence does not restore a previously removed assertion. */
   readSegmentedLotDefinition(input: ReadInventorySegmentedLotDefinitionInput): InventorySegmentedResult<InventoryProjectedLotDefinition | undefined>;
 }
+
+/** Existing stock publisher with the exact read dependencies needed to prepare its composition draft. */
+export interface InventorySegmentedCompositionStorageCapability
+  extends InventorySegmentedStockEventCommitCapability, InventorySegmentedCompositionReadCapability {}
 
 /** A side-effect-free composition draft and the publication fence that supplied its derived facts. */
 export interface InventoryCompositionOpenPreview {
@@ -57,15 +60,20 @@ export interface PrepareInventoryCompositionOpenInput {
 
 /** Discover the complete scoped composition planning/publication capability. */
 export function inventoryStorageSupportsSegmentedComposition(storage: InventoryDurableStorage): storage is InventoryDurableStorage & InventorySegmentedCompositionStorageCapability {
-  return inventoryStorageSupportsKeyedCatalog(storage) &&
-    typeof Reflect.get(storage, "readSegmentedLotDefinition") === "function" &&
+  return inventoryStorageSupportsSegmentedCompositionReads(storage) &&
     typeof Reflect.get(storage, "commitSegmentedStockEvent") === "function";
+}
+
+/** Discover only the indexed facts needed by a read-only preview. */
+function inventoryStorageSupportsSegmentedCompositionReads(storage: InventoryDurableStorage): storage is InventoryDurableStorage & InventorySegmentedCompositionReadCapability {
+  return inventoryStorageSupportsKeyedCatalog(storage) &&
+    typeof Reflect.get(storage, "readSegmentedLotDefinition") === "function";
 }
 
 /** Build the same composition event from exact source metadata at one accepted publication head. */
 export async function prepareInventoryCompositionOpen(input: PrepareInventoryCompositionOpenInput): Promise<PreparedInventoryCompositionOpen> {
   const { storage, command } = input;
-  if (!inventoryStorageSupportsSegmentedComposition(storage)) {
+  if (!inventoryStorageSupportsSegmentedCompositionReads(storage)) {
     // Canonical adapters supply their real published world; callers never synthesize one.
     const world = await storage.readWorld();
     const catalog = inventoryCatalogBootstrapIsAvailable(world.catalogCommitment, world.projection.lastRecordSequence) && input.catalog !== undefined ? input.catalog : inventoryCatalogFromSnapshot(world.catalog);

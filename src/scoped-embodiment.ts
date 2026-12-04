@@ -254,32 +254,37 @@ export interface RestoreAuthorizedInventoryPlacementEmbodimentsInput {
 
 /** Exact source authority for omitting a serialized retirement from an earlier repair envelope. */
 interface HistoricalRepairOmitsEmbodiedRetirementInput {
-  /** Explicit assertions omitted from effective history by the current event. */
-  readonly omittedAssertionIds: readonly string[] | undefined;
+  /** Explicit omitted assertions prepared once for the current restoration attempt. */
+  readonly omittedAssertionIds: ReadonlySet<string>;
   /** Read the one retained envelope that retired this serial. */
   readonly retainedEvent: (eventId: string) => InventoryCommittedEvent | undefined;
+  /** Selected envelopes already indexed by item-qualified serial with exact omitted retirement authority. */
+  readonly omittedRetirementSerialsByEvent: Map<string, ReadonlySet<string>>;
   /** Envelope that owns the retirement. */
   readonly retirementEventId: string;
-  /** Item owning this serial namespace. */
-  readonly itemId: string;
-  /** Serial whose replay-proven retirement assertion must be explicitly omitted. */
-  readonly serialId: string;
+  /** Item-qualified serial whose exact retirement assertion must be explicitly omitted. */
+  readonly serialIdentity: string;
 }
 
 /** Allow revival only when the exact retained repair's serialized retirement is omitted. */
 function historicalRepairOmitsEmbodiedRetirement({
-  omittedAssertionIds, retainedEvent, retirementEventId, itemId, serialId,
+  omittedAssertionIds, retainedEvent, omittedRetirementSerialsByEvent, retirementEventId, serialIdentity,
 }: HistoricalRepairOmitsEmbodiedRetirementInput): boolean {
-  if (omittedAssertionIds === undefined || omittedAssertionIds.length === 0) return false;
-  const retiredBy = retainedEvent(retirementEventId);
-  if (retiredBy?.historicalRepair === undefined) return false;
-  /** Match only assertions explicitly omitted by the current authorized repair. */
-  const omitted = new Set(omittedAssertionIds);
-  for (const retirement of retiredBy.historicalRepair.embodimentRetirements ?? []) {
-    if (retirement.itemId === itemId && retirement.serialId === serialId &&
-        omitted.has(retirement.assertionId)) return true;
+  /** Index an exact selected envelope only when one of its retired nodes needs omission authority. */
+  let omittedSerials = omittedRetirementSerialsByEvent.get(retirementEventId);
+  if (omittedSerials === undefined) {
+    const retiredBy = retainedEvent(retirementEventId);
+    /** Only exact retirement assertions included in this repair authorize these item-qualified serials. */
+    const selected = new Set<string>();
+    for (const retirement of retiredBy?.historicalRepair?.embodimentRetirements ?? []) {
+      if (omittedAssertionIds.has(retirement.assertionId)) {
+        selected.add(inventorySerialIdentity(retirement.itemId, retirement.serialId));
+      }
+    }
+    omittedSerials = selected;
+    omittedRetirementSerialsByEvent.set(retirementEventId, selected);
   }
-  return false;
+  return omittedSerials.has(serialIdentity);
 }
 
 /** Authenticate retirement ownership through the already-admitted correction chain and its exact retiring envelope. */
@@ -302,17 +307,25 @@ export function restoreAuthorizedInventoryPlacementEmbodiments(
 ): readonly InventoryPlacementNodeUpdate[] {
   /** Only a changed retirement owner or a restored node needs metadata publication. */
   const nodeChanges: InventoryPlacementNodeUpdate[] = [];
+  /** Omission authority is needed only when a selected retired node can be restored. */
+  const omitted = input.event.historicalRepair?.omittedAssertionIds;
+  /** Build omission membership once, when the first selected retired node needs it. */
+  let omittedAssertionIds: ReadonlySet<string> | undefined;
+  /** Index selected retiring envelopes only for an actual omission-authority check. */
+  let omittedRetirementSerialsByEvent: Map<string, ReadonlySet<string>> | undefined;
   for (const nodeId of input.touchedEmbodiedNodeIds) {
     const projected = input.node(nodeId);
     const embodiment = projected?.definition.embodiedBy;
     if (projected === undefined || projected.retiredByEventId === undefined || embodiment === undefined) continue;
     const serialIdentity = inventorySerialIdentity(embodiment.itemId, embodiment.serialId);
     /** The same exact omission proof owns both retirement replacement and later restoration. */
-    const omitsRetirement = historicalRepairOmitsEmbodiedRetirement({
-      omittedAssertionIds: input.event.historicalRepair?.omittedAssertionIds,
-      retainedEvent: input.retainedEvent, retirementEventId: projected.retiredByEventId,
-      itemId: embodiment.itemId, serialId: embodiment.serialId,
-    });
+    const omitsRetirement = omitted !== undefined && omitted.length > 0 &&
+      historicalRepairOmitsEmbodiedRetirement({
+        omittedAssertionIds: omittedAssertionIds ??= new Set(omitted),
+        omittedRetirementSerialsByEvent: omittedRetirementSerialsByEvent ??= new Map(),
+        retainedEvent: input.retainedEvent, retirementEventId: projected.retiredByEventId,
+        serialIdentity,
+      });
     if (input.positivePositionId(serialIdentity) === undefined) {
       // A net-zero replacement still changes which retained assertion must be omitted to restore this serial.
       if (omitsRetirement && input.replacementRetirementSerials.has(serialIdentity)) {

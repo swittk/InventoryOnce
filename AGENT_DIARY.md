@@ -4132,3 +4132,14 @@ The original 8b038 full qualification completed successfully before this bounded
 The M02 boundary correction in 5092bda5e03946518a19c580977f51c39147ee54 is retained. Review28 now closes with three supported production fixes, ten finite test improvements, nine contract declines and thirteen optional deferrals across its thirty-five original findings. The superseded 8b038 candidate and all earlier evidence remain available; no successor qualification is inferred from them.
 
 Both existing assurance generation commands passed with Node 24.14.1, pnpm 10.20.0 and CI unset. Only the established three assurance JSON files and Markdown report changed during generation. This commit freezes the corrected source and reports for exact full qualification, packaging and fresh install, application validation and one full Review29 request. Version remains 0.1.2; merge and master containment remain required, with no release or deployment.
+
+
+## 2026-12-04 — Tighten indexed planning, recovery and metadata identity
+
+Oversized mixed reservation components can prove complete feasibility from their legal divisible backing through the existing exact sparse-flow owner. Incomplete proofs retain the original solver limits. Shared reservation groups resume their bounded ancestry counts, and keyed catalogue admission avoids constructing unused flattened membership arrays.
+
+Historical restoration indexes only the omitted assertions and retiring envelopes needed by selected retired nodes. Captured ancestry matching scans one path against prepared root membership. Selected whereabouts capture filters historical impact identities before allocating the result, preserving impact-only history.
+
+Composition and historical recovery preserve the original planning failure when a diagnostic operation lookup also fails. Computed count discrepancies compare exact values across redundant decimal scales while authored intent fingerprints retain their existing semantics.
+
+The reservation capability type now reflects its actual readers and publisher. Read-only composition previews can use exact catalogue and lot readers independently of stock publication capability; commit eligibility is unchanged. Focused regression checks cover both supported storage routes, retained solver guards, publication and replay, exact identity, and bounded selected work. Version remains 0.1.2.

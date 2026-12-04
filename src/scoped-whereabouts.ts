@@ -194,8 +194,7 @@ function buildIndexedWhereaboutsReadState(
     const root = rootId === undefined ? undefined : inventorySparseRecordValue(events, rootId);
     /** Derive selected position evidence once for both lifecycle indexing and current hydration. */
     const itemMembership = inventoryEventWhereaboutsItemMembership(event, root, whereaboutsIds);
-    for (const whereaboutsId of inventoryEventWhereaboutsMembershipFromItems(event, itemMembership)) {
-      if (!whereaboutsIds.has(whereaboutsId)) continue;
+    for (const whereaboutsId of inventoryEventWhereaboutsMembershipFromItems(event, itemMembership, whereaboutsIds)) {
       /** Keep every retained envelope in the selected cohort's durable sequence order. */
       const sequences = sequencesByCohort.get(whereaboutsId);
       if (sequences === undefined) sequencesByCohort.set(whereaboutsId, [event.recordSequence]);

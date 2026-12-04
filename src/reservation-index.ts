@@ -19,6 +19,12 @@ interface InventoryReservationPreparedKeyGroup extends InventoryReservationIndex
   readonly retainedCount: number;
   /** Query-local identity of the exact ordered active keys keeps intersection encoding independent of path depth. */
   readonly identity: number;
+  /** Known active intervals across the completed prefix and the current partially counted posting. */
+  activeCount: number;
+  /** Exact active count contributed only by postings before the current count cursor. */
+  completedActiveCount: number;
+  /** First alternative whose active posting count has not been fully consumed. */
+  nextCountKey: number;
 }
 
 /** One candidate branch; every group must match before the semantic selector check. */
@@ -547,7 +553,7 @@ export class InMemoryInventoryReservationIndex {
     /** Equal active key arrays share a compact identity even when their small clause groups are distinct objects. */
     const groupIdentities = new Map<string, number>();
     /** Count only far enough to prove whether a posting can improve the current candidate bound. */
-    const postingCountAtCut = (key: string, limit: number): number => {
+    const postingCountAtCut = (key: string, limit: number): InventoryReservationPostingCount => {
       /** Retain traversal progress when a later clause needs a larger bound for this posting. */
       let counted = countsAtCut.get(key);
       if (counted === undefined) {
@@ -565,7 +571,21 @@ export class InMemoryInventoryReservationIndex {
         if (counted.intervals.next().done) counted.complete = true;
         else counted.count += 1;
       }
-      return counted.count;
+      return counted;
+    };
+    /** Resume one group's bounded count only when a later clause needs a larger active bound. */
+    const groupCountAtCut = (group: InventoryReservationPreparedKeyGroup, limit: number): number => {
+      while (group.activeCount < limit && group.nextCountKey < group.keys.length) {
+        // The captured active keys stay fixed for this synchronous occurrence-cut query.
+        const key = group.keys[group.nextCountKey]!;
+        const counted = postingCountAtCut(key, Math.max(1, limit - group.completedActiveCount));
+        group.activeCount = group.completedActiveCount + counted.count;
+        // Keep a partial posting at the cursor so a higher bound can resume its remaining intervals.
+        if (!counted.complete) break;
+        group.completedActiveCount = group.activeCount;
+        group.nextCountKey += 1;
+      }
+      return group.activeCount;
     };
     for (const clause of inventoryReservationIndexClauses(input, this.qualifiedDimensionIdsForRevision)) {
       const residualInput = input.selection === InventoryReservationQuerySelection.BroadRepresentatives || clause.positionQuery === undefined
@@ -581,7 +601,7 @@ export class InMemoryInventoryReservationIndex {
         if (active === undefined) {
           const keys: string[] = [];
           let retainedCount = 0;
-          for (const key of group.keys) if (postingCountAtCut(key, 1) > 0) {
+          for (const key of group.keys) if (postingCountAtCut(key, 1).count > 0) {
             keys.push(key);
             retainedCount += this.postings.get(key)?.size ?? 0;
           }
@@ -601,6 +621,12 @@ export class InMemoryInventoryReservationIndex {
             retainedCount,
             /** Reuse the canonical compact key identity across repeated clauses. */
             identity,
+            /** Presence preparation has not yet summed this group's posting counts. */
+            activeCount: 0,
+            /** No complete posting prefix has been consumed by the group counter. */
+            completedActiveCount: 0,
+            /** Begin at the first active alternative and retain partial posting progress. */
+            nextCountKey: 0,
           };
           activeGroups.set(group, active);
         }
@@ -621,17 +647,10 @@ export class InMemoryInventoryReservationIndex {
       }
       if (smallestCount === 0) continue;
       for (const group of groups) {
+        /** Single-group queries need presence only, preserving early bounded representative reads. */
+        const limit = clause.groups.length === 1 ? 1 : smallestCount;
         /** Exact when smaller than the current bound, otherwise sufficient to reject this candidate. */
-        let count = 0;
-        for (const key of group.keys) {
-          /** Single-group queries need presence only, preserving early bounded representative reads. */
-          const limit = clause.groups.length === 1 ? 1 : Math.max(1, smallestCount - count);
-          /** Continue at most to the current best bound and retain this work for later clauses. */
-          const activeCount = postingCountAtCut(key, limit);
-          if (activeCount > 0) count += activeCount;
-          // Remaining alternatives cannot make this group smaller after it reaches the best known bound.
-          if (count >= smallestCount) break;
-        }
+        const count = groupCountAtCut(group, limit);
         if (count < smallestCount) { smallest = group; smallestCount = count; }
         if (count === 0) break;
       }

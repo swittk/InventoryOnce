@@ -481,16 +481,16 @@ function placementSubtreeMatches(
       "Selector withinPlacementNodeIds requires current placement topology."
     );
   }
-  /** Reuse the inclusive path when several requested roots share this position. */
-  let ancestry: readonly string[] | undefined;
-  for (const ancestorNodeId of ancestorNodeIds) {
-    if (
-      (typeof placement === "function"
-        ? (ancestry ??= placement(placementNodeId)).includes(ancestorNodeId)
-        : inventoryPlacementNodeIsWithin(placement, placementNodeId, ancestorNodeId))
-    ) {
-      return true;
+  if (typeof placement === "function") {
+    /** Prepare requested roots once so each entry of the captured inclusive path is examined at most once. */
+    const roots = new Set(ancestorNodeIds);
+    for (const ancestorNodeId of placement(placementNodeId)) {
+      if (roots.has(ancestorNodeId)) return true;
     }
+    return false;
+  }
+  for (const ancestorNodeId of ancestorNodeIds) {
+    if (inventoryPlacementNodeIsWithin(placement, placementNodeId, ancestorNodeId)) return true;
   }
   return false;
 }
@@ -665,17 +665,19 @@ function placementSelectorIsSubset(
   }
   const broaderRoots = broader.withinPlacementNodeIds;
   if (broaderRoots === undefined) return true;
+  /** Share broader-root membership across every direct node or subtree root in this containment evaluation. */
+  const rootMembership = new Set(broaderRoots);
   const narrowerDirect = narrower.placementNodeIds;
   if (narrowerDirect !== undefined) {
     for (const nodeId of narrowerDirect) {
-      if (!nodeIsWithinAnyRoot(nodeId, broaderRoots, placement)) return false;
+      if (!nodeIsWithinAnyRoot(nodeId, rootMembership, placement)) return false;
     }
     return true;
   }
   const narrowerRoots = narrower.withinPlacementNodeIds;
   if (narrowerRoots === undefined) return false;
   for (const nodeId of narrowerRoots) {
-    if (!nodeIsWithinAnyRoot(nodeId, broaderRoots, placement)) return false;
+    if (!nodeIsWithinAnyRoot(nodeId, rootMembership, placement)) return false;
   }
   return true;
 }
@@ -683,21 +685,20 @@ function placementSelectorIsSubset(
 /** Prove selector containment by exact-root equality or captured ancestry; without topology only equality is provable. */
 function nodeIsWithinAnyRoot(
   nodeId: string,
-  roots: readonly string[],
+  roots: ReadonlySet<string>,
   placement: InventoryPlacementScope | undefined
 ): boolean {
-  /** Read a path only after the exact-root check needs ancestry, then reuse it for later roots. */
-  let ancestry: readonly string[] | undefined;
-  for (const root of roots) {
-    if (nodeId === root) return true;
-    if (
-      placement !== undefined &&
-      (typeof placement === "function"
-        ? (ancestry ??= placement(nodeId)).includes(root)
-        : inventoryPlacementNodeIsWithin(placement, nodeId, root))
-    ) {
-      return true;
+  if (roots.has(nodeId)) return true;
+  if (placement === undefined) return false;
+  if (typeof placement === "function") {
+    /** Each captured ancestry is scanned once against the already-prepared broader root membership. */
+    for (const ancestorNodeId of placement(nodeId)) {
+      if (roots.has(ancestorNodeId)) return true;
     }
+    return false;
+  }
+  for (const root of roots) {
+    if (inventoryPlacementNodeIsWithin(placement, nodeId, root)) return true;
   }
   return false;
 }

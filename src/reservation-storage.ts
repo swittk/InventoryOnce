@@ -119,8 +119,10 @@ export interface CommitInventoryReservationOperationResult {
   readonly replayed: boolean;
 }
 
-/** Indexed reservation facts and publication sharing the existing stock/catalogue mutation fence. */
-export interface InventorySegmentedReservationStorageCapability extends InventorySegmentedStockPlanningCapability {
+/** Indexed reservation facts and their publisher; standalone stock publication and direct-contents reads remain separate capabilities. */
+export interface InventorySegmentedReservationStorageCapability extends Omit<
+  InventorySegmentedStockPlanningCapability, "readSegmentedDirectContents" | "commitSegmentedStockEvent"
+> {
   /** Read one current claim and one exact lifecycle operation without a book scan. */
   readSegmentedReservationState(input: ReadInventorySegmentedReservationStateInput): InventorySegmentedResult<InventorySegmentedReservationState>;
   /**

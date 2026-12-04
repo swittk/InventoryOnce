@@ -2082,17 +2082,11 @@ function reservationGroupFeasibility({
     });
   }
 
-  // Exact bindings above retain their sparse route; loose-only reports use the existing flow below.
-  if (hasWholeStock && reservations.length > MAXIMUM_RESERVATION_FEASIBILITY_RESERVATIONS) {
-    throw new InventoryReservationFeasibilityLimitError(
-      "Reservation feasibility group has too many claims; narrow or partition the scope."
-    );
-  }
-  if (hasWholeStock && positions.length > MAXIMUM_RESERVATION_FEASIBILITY_POSITIONS) {
-    throw new InventoryReservationFeasibilityLimitError(
-      "Reservation feasibility group has too many stock rows; narrow or partition the scope."
-    );
-  }
+  /** A large mixed report may remain fully backed by legal loose stock without any whole-stock search. */
+  const requiresLooseProof = hasWholeStock && (
+    reservations.length > MAXIMUM_RESERVATION_FEASIBILITY_RESERVATIONS ||
+    positions.length > MAXIMUM_RESERVATION_FEASIBILITY_POSITIONS
+  );
   let totalRequested = 0n;
   /** Exact demand at the single scale shared by this component. */
   const requestedByReservation: bigint[] = [];
@@ -2101,7 +2095,7 @@ function reservationGroupFeasibility({
   /** Exact allocations are keyed once, not rescanned for each capacity row. */
   const allocatedByPositionByReservation: (ReadonlyMap<string, bigint> | undefined)[] = [];
   /** Loose flow visits its actual edges instead of every possible claim/position pair. */
-  const positivePositionsByReservation: number[][] | undefined = hasWholeStock ? undefined : [];
+  const positivePositionsByReservation: number[][] | undefined = hasWholeStock && !requiresLooseProof ? undefined : [];
   /** Reuse scaled divisible capacities across eligible edges and the total capacity bound. */
   const divisibleCapacityByPosition: bigint[] = [];
   /** Upper limit on divisible stock each claim can draw through its own edges. */
@@ -2113,7 +2107,7 @@ function reservationGroupFeasibility({
     const requested = quantityAtDecimals(reservation.requested, decimals);
     totalRequested += requested;
     requestedByReservation.push(requested);
-    edgeCapacityByReservation.push(hasWholeStock ? new Array<bigint>(positions.length).fill(0n) : []);
+    edgeCapacityByReservation.push(hasWholeStock && !requiresLooseProof ? new Array<bigint>(positions.length).fill(0n) : []);
     positivePositionsByReservation?.push([]);
     divisibleCapacityByReservation.push(0n);
     if (allocations.length === 0) {
@@ -2130,6 +2124,8 @@ function reservationGroupFeasibility({
   for (let positionIndex = 0; positionIndex < positions.length; positionIndex += 1) {
     const candidate = positions[positionIndex];
     if (candidate === undefined) continue;
+    // The proof uses only rows still divisible after debt and precision preparation.
+    if (requiresLooseProof && candidate.indivisibleIncrement !== undefined) continue;
     /** Large diagnostic components reuse the indexed eligible owners of this exact physical row. */
     const eligibleClaims = capturedEligibility === undefined ? reservations : capturedEligibility.get(candidate.identity) ?? [];
     for (const reservation of eligibleClaims) {
@@ -2147,19 +2143,15 @@ function reservationGroupFeasibility({
       assertReservationFeasibilityEdgeCount(edgeCount);
       edgeCapacityByReservation[reservationIndex]![positionIndex] = edgeCapacity;
       positivePositionsByReservation?.[reservationIndex]!.push(positionIndex);
-      if (hasWholeStock && candidate.indivisibleIncrement === undefined) {
+      if (hasWholeStock && !requiresLooseProof && candidate.indivisibleIncrement === undefined) {
         const capacity = divisibleCapacityByPosition[positionIndex] ??= quantityAtDecimals(candidate.capacity, decimals);
         divisibleCapacityByReservation[reservationIndex]! += edgeCapacity < capacity ? edgeCapacity : capacity;
       }
     }
   }
-  if (!hasWholeStock) return {
-    /** Preserve the common exact scale used by every demand and stock edge. */
-    decimals,
-    /** Include every admitted claim even when it currently has no eligible stock. */
-    requestedMinor: totalRequested,
-    /** Reuse exact max-flow with only the captured positive graph edges. */
-    fulfillableMinor: maximumContinuousReservationFlow({
+  if (!hasWholeStock || requiresLooseProof) {
+    /** Reuse exact max-flow with only the captured legal loose-stock edges. */
+    const fulfillableMinor = maximumContinuousReservationFlow({
       /** Loose capacities were prepared with the same debt and precision rules as whole-stock search. */
       positions,
       /** No whole-stock branch has consumed any original claim demand. */
@@ -2172,8 +2164,27 @@ function reservationGroupFeasibility({
         /** Visit only actual positive edges in the existing flow network. */
         positivePositionsByReservation,
       }),
-    }),
-  };
+    });
+    // A partial loose proof cannot decide a mixed component that still needs whole-stock assignments.
+    if (!hasWholeStock || fulfillableMinor === totalRequested) return {
+      /** Preserve the common exact scale used by every demand and stock edge. */
+      decimals,
+      /** Include every admitted claim even when it currently has no eligible stock. */
+      requestedMinor: totalRequested,
+      /** Mixed components return only when loose stock proves all demand; loose-only groups retain exact shortage. */
+      fulfillableMinor,
+    };
+  }
+  if (hasWholeStock && reservations.length > MAXIMUM_RESERVATION_FEASIBILITY_RESERVATIONS) {
+    throw new InventoryReservationFeasibilityLimitError(
+      "Reservation feasibility group has too many claims; narrow or partition the scope."
+    );
+  }
+  if (hasWholeStock && positions.length > MAXIMUM_RESERVATION_FEASIBILITY_POSITIONS) {
+    throw new InventoryReservationFeasibilityLimitError(
+      "Reservation feasibility group has too many stock rows; narrow or partition the scope."
+    );
+  }
 
   /** Merged package/serial capacities; ordinary package count does not create search nodes. */
   const indivisibleGroups: ReservationIndivisibleGroup[] = [];

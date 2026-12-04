@@ -1161,6 +1161,21 @@ describe("indexed composition preview and opening", () => {
     expect((await inventory.compositions.forSourcePackagingRevision(fixture.oldPack.revisionId)).revisionId).toBe("brand-x-composition-v1");
     const before = storage.readSegmentedStockHead();
     const preview = await inventory.compositions.previewOpen(command);
+    /** A read-only native capability supplies exact definitions and lot facts without a stock publisher. */
+    const readOnlyAdapter = {
+      /** Preserve the ordinary durable protocol for other commands. */
+      ...canonicalForwardingStorage(storage),
+      /** Fence the published definitions and lot evidence. */
+      readSegmentedStockHead: storage.readSegmentedStockHead.bind(storage),
+      /** Read selected immutable definitions. */
+      readInventoryCatalogRecords: storage.readInventoryCatalogRecords.bind(storage),
+      /** Resolve selected relationship buckets. */
+      queryInventoryCatalogRecords: storage.queryInventoryCatalogRecords.bind(storage),
+      /** Read the source lot required by this composition. */
+      readSegmentedLotDefinition: storage.readSegmentedLotDefinition.bind(storage),
+    };
+    const readOnly = createInventoryOnce({ storage: readOnlyAdapter, clock: clockAt(time3) });
+    expect(await readOnly.compositions.previewOpen(command)).toEqual(preview);
     expect(preview).toMatchObject({ worldRevision: before.worldRevision, recordSequence: before.recordSequence });
     expect(preview.event.stockEffects.map(
       /** Preserve each complete position so additional effects cannot be hidden by item-key deduplication. */
@@ -1364,7 +1379,10 @@ describe("indexed composition preview and opening", () => {
     }
   });
 
-  it.each([false, true])("preserves the original lot error without proven revision conflict (probe fails=%s)", /** A diagnostic read cannot replace the failure that caused public preview to stop. */ async (probeFails) => {
+  it.each([
+    { publish: false, probeFails: false }, { publish: false, probeFails: true },
+    { publish: true, probeFails: false }, { publish: true, probeFails: true },
+  ])("preserves the original lot error without proven revision conflict (publish=$publish, probe fails=$probeFails)", /** Diagnostic reads cannot replace the failure that stopped composition planning. */ async ({ publish, probeFails }) => {
     const fixture = ocpCatalog();
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createInventoryOnce({ storage, catalog: fixture.catalog, clock: clockAt(time3) });
@@ -1385,7 +1403,9 @@ describe("indexed composition preview and opening", () => {
     const before = readHead();
     /** The public adapter contract permits both metadata and head reads to reject asynchronously. */
     const reader: Pick<InventorySegmentedCompositionStorageCapability, "readSegmentedLotDefinition" | "readSegmentedStockHead"> = storage;
+    const readOperation = storage.readOperation.bind(storage);
     const lotError = new Error("Exact source lot read failed.");
+    const replayError = new Error("Diagnostic operation read failed.");
     const probeError = new Error("Diagnostic head read failed.");
     /** Fail only the diagnostic head probe after the original lot read has rejected. */
     let lotFailed = false;
@@ -1403,17 +1423,29 @@ describe("indexed composition preview and opening", () => {
         }
         return readHead();
       });
+    /** Count only recovery lookups after planning has already failed. */
+    let replayProbeReads = 0;
+    const operation = vi.spyOn(storage, "readOperation").mockImplementation(async (operationId) => {
+      if (lotFailed) {
+        replayProbeReads += 1;
+        if (probeFails) throw replayError;
+      }
+      return readOperation(operationId);
+    });
+    const publication = vi.spyOn(storage, "commitSegmentedStockEvent");
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Preview error fell back to a whole world."));
     try {
-      await expect(inventory.compositions.previewOpen({ operationId: "preview-error", occurredAtEpochMs: time1,
-        from, packageCount: 1 })).rejects.toBe(lotError);
+      const command = { operationId: "preview-error", occurredAtEpochMs: time1, from, packageCount: 1 };
+      await expect(publish ? inventory.compositions.open(command) : inventory.compositions.previewOpen(command)).rejects.toBe(lotError);
+      expect(replayProbeReads).toBe(publish ? 1 : 0);
+      expect(publication).not.toHaveBeenCalled();
       expect(lot).toHaveBeenCalledTimes(1);
       expect(probeReads).toBe(1);
       expect(readHead()).toEqual(before);
-      expect(await storage.readOperation("preview-error")).toBeUndefined();
+      expect(await readOperation("preview-error")).toBeUndefined();
       expect(world).not.toHaveBeenCalled();
     } finally {
-      lot.mockRestore(); head.mockRestore(); world.mockRestore();
+      lot.mockRestore(); head.mockRestore(); operation.mockRestore(); publication.mockRestore(); world.mockRestore();
     }
   });
 

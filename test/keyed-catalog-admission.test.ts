@@ -986,7 +986,7 @@ it("does not expand inactive transformation dependencies for active From and To 
 
 
 
-it("retains only requested collection memberships for a shared graph with distinct items", async () => {
+it("retains only requested collection memberships during keyed reads and admission", async () => {
   /** Each ordinary item contributes one distinct result identity. */
   const items = Array.from({ length: 33 }, (_, index) => pieceItem("membership-item-" + index, "membership-item-v" + index));
   /** Every chain level also reaches the same leaf, so duplicate paths must stay distinct from duplicate items. */
@@ -1019,7 +1019,75 @@ it("retains only requested collection memberships for a shared graph with distin
     keys: [{ kind: InventoryCatalogRecordKind.CollectionRevision, id: "membership-collection-0" }],
   });
   const expected = items.map((item) => item.revisionId).sort();
+  /** Canonical construction continues to retain every complete membership. */
+  const leafItem = items[31];
+  /** The shared leaf supplies a distinct member outside the chain's last direct item. */
+  const sharedItem = items[32];
+  if (leafItem === undefined || sharedItem === undefined) throw new Error("Collection membership fixture lost its leaves.");
+  /** One supported append names the already-retained graph without requiring any roll-up. */
+  const parent: InventoryCollectionDefinitionRevision = {
+    /** New stable collection exposed by this publication. */
+    collectionId: "membership-parent",
+    /** Immutable identity above the retained chain. */
+    revisionId: "membership-parent-v1",
+    /** Exact retained root whose leaves must remain reachable. */
+    members: [{
+      /** Preserve a real nested collection dependency. */
+      kind: InventoryCollectionMemberKind.CollectionRevision,
+      /** The root reaches every distinct item and the shared leaf. */
+      revisionId: "membership-collection-0",
+    }],
+  };
+  /** The canonical control computes the same complete new parent membership. */
+  const canonicalParent = extendInventoryCatalog({
+    /** Previously published, validated definitions. */
+    catalog,
+    /** Only this parent is new. */
+    collectionRevisions: [parent],
+    /** A new stable collection must have its active pointer. */
+    activeCollectionRevisionIds: { [parent.collectionId]: parent.revisionId },
+  });
+  expect(canonicalParent.collectionItemRevisionIds(parent.revisionId)).toEqual(expected);
+  expect(catalog.collectionItemRevisionIds("membership-collection-0")).toEqual(expected);
+  /** Roll-up admission must still resolve a deeply nested item when membership is needed. */
+  const rolledUp: InventoryCollectionDefinitionRevision = {
+    ...parent,
+    /** Separate stable identity for the conversion control. */
+    collectionId: "membership-rollup",
+    /** Separate immutable conversion definition. */
+    revisionId: "membership-rollup-v1",
+    /** Explicit conversion of the deepest direct item. */
+    rollups: [{
+      /** Identity of this scalar view. */
+      rollupId: "pieces",
+      /** The exact scalar item axis remains the basis. */
+      basisAxisId: leafItem.primaryAxis.axisId,
+      /** Preserve the item's exact unit. */
+      basisUnit: leafItem.primaryAxis.unit,
+      /** One legal nested member is sufficient to require membership validation. */
+      members: [{
+        /** The selected item is reached through the complete retained chain. */
+        itemRevisionId: leafItem.revisionId,
+        /** Convert the item's declared stock axis. */
+        measurementAxisId: leafItem.primaryAxis.axisId,
+        /** Exact physical reference quantity. */
+        memberQuantity: parseQuantity("1", "piece"),
+        /** Exact same-unit contribution to the scalar view. */
+        rollupQuantity: parseQuantity("1", "piece"),
+      }],
+    }],
+  };
+  /** Capture the canonical conversion result before counting keyed work. */
+  const canonicalRollup = extendInventoryCatalog({
+    /** Same retained definitions as the keyed reader. */
+    catalog,
+    /** A real nested roll-up exercises shared membership semantics. */
+    collectionRevisions: [rolledUp],
+    /** Activate the new conversion definition. */
+    activeCollectionRevisionIds: { [rolledUp.collectionId]: rolledUp.revisionId },
+  });
   const collectionIds = new Set(collections.map((collection) => collection.revisionId));
+  collectionIds.add(parent.revisionId);
   let retainedSlots = 0;
   const nativeSet = Map.prototype.set;
   /** Count the actual member-array slots retained for these public collection identities. */
@@ -1041,6 +1109,118 @@ it("retains only requested collection memberships for a shared graph with distin
     expect(firstSlots).toBeLessThanOrEqual(root.length);
     expect(replaySlots).toBe(firstSlots);
     expect(totalSlots).toBeLessThanOrEqual(root.length + child.length);
+    /** Isolate slots retained by the new keyed admission from the existing lookup controls. */
+    const beforeAdmission = retainedSlots;
+    /** Native admission receives only the selected graph through the current keyed reader. */
+    const delta = await prepareInventoryCatalogDelta({
+      /** The same validated retained records used by the public lookup. */
+      reader: fixture.reader,
+      /** Every dependency is read at this committed catalogue root. */
+      catalogRoot: fixture.catalogRoot,
+      /** Publish one parent and its required active pointer. */
+      extension: {
+        /** The retained descendants are dependencies, never publication rows. */
+        collectionRevisions: [parent],
+        /** Select the new stable collection's immutable revision. */
+        activeCollectionRevisionIds: { [parent.collectionId]: parent.revisionId },
+      },
+    });
+    /** A linear storage bound permits a requested result without every intermediate membership. */
+    const admissionSlots = retainedSlots - beforeAdmission;
+    expect(recordNames(delta.records)).toEqual([
+      "active-collection:" + parent.collectionId,
+      "collection-revision:" + parent.revisionId,
+    ]);
+    expect(delta.records.find((record) => record.kind === InventoryCatalogRecordKind.CollectionRevision)).toMatchObject({
+      /** Keyed normalization preserves the canonical definition exactly. */
+      definition: canonicalParent.collectionRevision(parent.revisionId),
+    });
+    /** A roll-up still needs exact transitive membership before it can be accepted. */
+    const rollupDelta = await prepareInventoryCatalogDelta({
+      /** Reuse the same current keyed protocol without a whole catalogue capability. */
+      reader: fixture.reader,
+      /** Stable read fence for the control. */
+      catalogRoot: fixture.catalogRoot,
+      /** Add the valid deeply nested scalar conversion. */
+      extension: {
+        /** New collection with the explicit nested roll-up. */
+        collectionRevisions: [rolledUp],
+        /** Required active pointer for its stable identity. */
+        activeCollectionRevisionIds: { [rolledUp.collectionId]: rolledUp.revisionId },
+      },
+    });
+    expect(rollupDelta.records.find((record) => record.kind === InventoryCatalogRecordKind.CollectionRevision)).toMatchObject({
+      /** The same shared normalization controls quantities and exact membership. */
+      definition: canonicalRollup.collectionRevision(rolledUp.revisionId),
+    });
+    await expect(prepareInventoryCatalogDelta({
+      /** Retained definitions remain valid in this rejected application declaration. */
+      reader: fixture.reader,
+      /** Use the same immutable source cut. */
+      catalogRoot: fixture.catalogRoot,
+      /** Narrow membership so the declared deep roll-up member is now outside the collection. */
+      extension: {
+        /** Preserve the conversion while replacing its collection's exact member. */
+        collectionRevisions: [{
+          ...rolledUp,
+          /** The shared leaf does not contain the chain's distinct deepest item. */
+          members: [{
+            /** A legal direct item reference that cannot satisfy the other item's roll-up. */
+            kind: InventoryCollectionMemberKind.ItemRevision,
+            /** The separate shared leaf is known and valid. */
+            revisionId: sharedItem.revisionId,
+          }],
+        }],
+        /** Supply the ordinary required active pointer. */
+        activeCollectionRevisionIds: { [rolledUp.collectionId]: rolledUp.revisionId },
+      },
+    })).rejects.toThrow("outside collection membership");
+    await expect(prepareInventoryCatalogDelta({
+      /** Same conformant reader for an invalid nested reference. */
+      reader: fixture.reader,
+      /** Preserve the committed root. */
+      catalogRoot: fixture.catalogRoot,
+      /** Unknown nested identities must still fail during normal admission. */
+      extension: {
+        /** Only the declared nested identity changes. */
+        collectionRevisions: [{
+          ...parent,
+          /** This dependency is absent from the retained and proposed graphs. */
+          members: [{
+            /** Exercise nested collection reference validation. */
+            kind: InventoryCollectionMemberKind.CollectionRevision,
+            /** An actually missing exact revision. */
+            revisionId: "membership-missing",
+          }],
+        }],
+        /** Valid activation cannot conceal the missing dependency. */
+        activeCollectionRevisionIds: { [parent.collectionId]: parent.revisionId },
+      },
+    })).rejects.toThrow("Unknown nested inventory collection revision");
+    await expect(prepareInventoryCatalogDelta({
+      /** Same conformant reader for the new cyclic declaration. */
+      reader: fixture.reader,
+      /** Preserve the committed root. */
+      catalogRoot: fixture.catalogRoot,
+      /** A self-reference is a real cycle in the proposed graph. */
+      extension: {
+        /** Keep the proposed identity while making its child cyclic. */
+        collectionRevisions: [{
+          ...parent,
+          /** This parent is also its own nested dependency. */
+          members: [{
+            /** The cycle is a collection edge, not an unknown item. */
+            kind: InventoryCollectionMemberKind.CollectionRevision,
+            /** The proposed revision already occurs on the current ancestry. */
+            revisionId: parent.revisionId,
+          }],
+        }],
+        /** Supply ordinary activation to reach graph validation. */
+        activeCollectionRevisionIds: { [parent.collectionId]: parent.revisionId },
+      },
+    })).rejects.toThrow("collection graph contains a cycle");
+    expect(admissionSlots).toBeLessThanOrEqual(expected.length * 2);
+
   } finally {
     retain.mockRestore();
   }

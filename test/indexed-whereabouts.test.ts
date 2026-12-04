@@ -1296,4 +1296,36 @@ it.each([false, true])("counts future selected repair consumers before retaining
   expect(sharedConsumers).toBe(shared ? 1 : undefined);
   console.info("future selected repair retention", { shared, unselectedCohorts: size, unselectedAdds, sharedEntries, sharedConsumers });
   expect(unselectedAdds).toBe(0);
+  /** Include one history-only impact so narrowing cannot discard its omission envelope. */
+  const impactOnlyId = unselectedIds.values().next().value;
+  if (impactOnlyId === undefined) throw new Error("Expected a public omitted cohort.");
+  const requested = new Set([...selectedIds, impactOnlyId]);
+  const expectedIndexed = inventoryWhereaboutsLifecycles(projection, requested);
+  expect(expectedIndexed.find(({ whereaboutsId }) => whereaboutsId === impactOnlyId)?.history
+    .some(({ event }) => event.eventId === repair.event.eventId)).toBe(true);
+  /** Observe only the indexed capture union, excluding journal and reducer work. */
+  let collecting = false;
+  let discardedImpactAdds = 0;
+  const collect = whereaboutsMembership.inventoryEventWhereaboutsMembershipFromItems;
+  const collectSpy = vi.spyOn(whereaboutsMembership, "inventoryEventWhereaboutsMembershipFromItems")
+    .mockImplementation((...args) => {
+      collecting = true;
+      try { return collect(...args); }
+      finally { collecting = false; }
+    });
+  const impactAdd = vi.spyOn(Set.prototype, "add").mockImplementation(function <Value>(this: Set<Value>, value: Value) {
+    if (collecting && typeof value === "string" && unselectedIds.has(value) && !requested.has(value)) discardedImpactAdds += 1;
+    return nativeAdd.call(this, value);
+  });
+  const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Exact impact history requested the whole world."));
+  try {
+    const indexed = await inventory.read.whereaboutsHistory({ whereaboutsIds: [...requested] });
+    expect(indexed).toEqual(expectedIndexed);
+    expect(collectSpy).toHaveBeenCalled();
+    expect(world).not.toHaveBeenCalled();
+    console.info("selected indexed impact union", { shared, discardedImpactAdds });
+    expect(discardedImpactAdds).toBe(0);
+  } finally {
+    world.mockRestore(); impactAdd.mockRestore(); collectSpy.mockRestore();
+  }
 });

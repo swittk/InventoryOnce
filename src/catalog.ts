@@ -1033,7 +1033,17 @@ export function inventoryCollectionMemberItemRevisionIds({
   return itemRevisionIds;
 }
 
-/** Normalized read-only collection definitions plus pre-flattened member item revisions. */
+/** Exact collection definitions and the canonical membership cache requirement for normalization. */
+interface NormalizeInventoryCollectionDefinitionsInput {
+  /** Arbitrary-order collection revisions whose references and roll-ups must be valid together. */
+  readonly rawRevisions: readonly InventoryCollectionDefinitionRevision[];
+  /** Exact item revisions available to every collection in this normalization closure. */
+  readonly itemRevisions: readonly InventoryItemDefinitionRevision[];
+  /** Whether the canonical catalogue needs retained membership arrays for every collection revision. */
+  readonly precomputeMemberships: boolean;
+}
+
+/** Normalized read-only collection definitions plus any requested canonical membership cache. */
 interface InventoryCollectionNormalizationResult {
   /** Immutable collection revisions sorted by stable/revision identity. */
   readonly revisions: readonly InventoryCollectionDefinitionRevision[];
@@ -1042,7 +1052,7 @@ interface InventoryCollectionNormalizationResult {
     InventoryCollectionRevisionId,
     InventoryCollectionDefinitionRevision
   >;
-  /** Pre-flattened exact item revisions by collection revision. */
+  /** Pre-flattened exact item revisions by collection revision, empty when precomputation is not requested. */
   readonly itemRevisionIdsByRevisionId: ReadonlyMap<
     InventoryCollectionRevisionId,
     readonly ItemRevisionId[]
@@ -1133,10 +1143,11 @@ export function defineInventoryCollection({
       retained.push(candidate);
   }
   retained.push(definition);
-  const normalized = normalizeInventoryCollectionDefinitions(
-    retained,
-    itemRevisions
-  );
+  const normalized = normalizeInventoryCollectionDefinitions({
+    rawRevisions: retained,
+    itemRevisions,
+    precomputeMemberships: true,
+  });
   const result = normalized.byRevisionId.get(definition.revisionId);
   if (result === undefined) {
     throw new Error(
@@ -1146,11 +1157,50 @@ export function defineInventoryCollection({
   return result;
 }
 
+/** Validated direct members and completed nested definitions needed by one collection's roll-ups. */
+interface InventoryCollectionRollupMembershipInput {
+  /** Accepted direct item or nested collection members of the collection being normalized. */
+  readonly members: readonly InventoryCollectionMemberDefinition[];
+  /** Already-normalized nested revisions available after postorder reference and cycle validation. */
+  readonly normalizedByRevisionId: ReadonlyMap<
+    InventoryCollectionRevisionId,
+    InventoryCollectionDefinitionRevision
+  >;
+}
+
+/** Derive membership for one roll-up-bearing collection without retaining intermediate flattened arrays. */
+function inventoryCollectionRollupMembership({
+  members,
+  normalizedByRevisionId,
+}: InventoryCollectionRollupMembershipInput): ReadonlySet<ItemRevisionId> {
+  /** Distinct exact items whose membership authorizes this collection's scalar roll-ups. */
+  const itemRevisionIds = new Set<ItemRevisionId>();
+  /** Shared descendants contribute their direct members only once during this traversal. */
+  const expanded = new Set<InventoryCollectionRevisionId>();
+  /** Pending validated members keep deep retained graphs independent of call-stack depth. */
+  const pending = [...members];
+  while (pending.length > 0) {
+    const member = pending.pop();
+    if (member === undefined) continue;
+    if (member.kind === InventoryCollectionMemberKind.ItemRevision) {
+      itemRevisionIds.add(member.revisionId);
+      continue;
+    }
+    if (expanded.has(member.revisionId)) continue;
+    expanded.add(member.revisionId);
+    const nested = normalizedByRevisionId.get(member.revisionId);
+    if (nested === undefined) throw new Error("Nested inventory collection lost its normalized definition.");
+    for (const nestedMember of nested.members) pending.push(nestedMember);
+  }
+  return itemRevisionIds;
+}
+
 /** Normalize arbitrary-order nested collection revisions and reject cycles/ambiguous roll-ups. */
-function normalizeInventoryCollectionDefinitions(
-  rawRevisions: readonly InventoryCollectionDefinitionRevision[],
-  itemRevisions: readonly InventoryItemDefinitionRevision[]
-): InventoryCollectionNormalizationResult {
+function normalizeInventoryCollectionDefinitions({
+  rawRevisions,
+  itemRevisions,
+  precomputeMemberships,
+}: NormalizeInventoryCollectionDefinitionsInput): InventoryCollectionNormalizationResult {
   const itemByRevisionId = new Map<
     ItemRevisionId,
     InventoryItemDefinitionRevision
@@ -1236,16 +1286,29 @@ function normalizeInventoryCollectionDefinitions(
         continue;
       }
       members.sort(compareCollectionMember);
-      const flattenedItems = inventoryCollectionMemberItemRevisionIds({
-        members,
-        /** Postorder guarantees every selected child has completed normalization. */
-        nestedItemRevisionIds: (nestedRevisionId) => {
-          const nestedItems = flattenedByRevisionId.get(nestedRevisionId);
-          if (nestedItems === undefined) throw new Error("Nested inventory collection lost its flattened item set.");
-          return nestedItems;
-        },
-      });
-      const rollups = normalizeInventoryCollectionRollups(raw.rollups ?? [], new Set(flattenedItems), itemByRevisionId, currentRevisionId);
+      /** Canonical construction retains every membership; keyed admission consumes only normalized definitions. */
+      const flattenedItems = precomputeMemberships
+        ? inventoryCollectionMemberItemRevisionIds({
+            members,
+            /** Postorder guarantees every selected child has completed normalization. */
+            nestedItemRevisionIds: (nestedRevisionId) => {
+              const nestedItems = flattenedByRevisionId.get(nestedRevisionId);
+              if (nestedItems === undefined) throw new Error("Nested inventory collection lost its flattened item set.");
+              return nestedItems;
+            },
+          })
+        : undefined;
+      /** A keyed collection needs transitive membership only when it declares scalar roll-ups. */
+      const rollups = raw.rollups === undefined || raw.rollups.length === 0
+        ? []
+        : normalizeInventoryCollectionRollups(
+            raw.rollups,
+            flattenedItems === undefined
+              ? inventoryCollectionRollupMembership({ members, normalizedByRevisionId })
+              : new Set(flattenedItems),
+            itemByRevisionId,
+            currentRevisionId
+          );
       const normalized = cloneAndFreezeInventoryCollectionRevision({
         collectionId: raw.collectionId,
         revisionId: currentRevisionId,
@@ -1256,7 +1319,7 @@ function normalizeInventoryCollectionDefinitions(
       });
       visiting.delete(currentRevisionId);
       normalizedByRevisionId.set(currentRevisionId, normalized);
-      flattenedByRevisionId.set(currentRevisionId, Object.freeze(flattenedItems));
+      if (flattenedItems !== undefined) flattenedByRevisionId.set(currentRevisionId, Object.freeze(flattenedItems));
       pending.pop();
     }
   };
@@ -2249,10 +2312,11 @@ function createInventoryCatalogParts(
     });
   }
 
-  const normalizedCollections = normalizeInventoryCollectionDefinitions(
-    input.collectionRevisions ?? [],
-    itemRevisions
-  );
+  const normalizedCollections = normalizeInventoryCollectionDefinitions({
+    rawRevisions: input.collectionRevisions ?? [],
+    itemRevisions,
+    precomputeMemberships: true,
+  });
   const collectionRevisions = normalizedCollections.revisions;
   const collectionByRevisionId = normalizedCollections.byRevisionId;
   const collectionItemRevisionIdsByRevisionId =
@@ -3210,7 +3274,11 @@ export function normalizeInventoryCatalogAdmission({
         if (nested !== undefined) pending.push(nested);
       }
     }
-    const normalized = normalizeInventoryCollectionDefinitions(collectionDependencies, allItemRevisions);
+    const normalized = normalizeInventoryCollectionDefinitions({
+      rawRevisions: collectionDependencies,
+      itemRevisions: allItemRevisions,
+      precomputeMemberships: false,
+    });
     /** A nested retained collection may be visited, but it is never a new publication row. */
     const newRevisionIds = new Set<string>();
     for (const revision of rawCollections) newRevisionIds.add(revision.revisionId);

@@ -11,15 +11,217 @@ import {
   parseQuantity,
   scalarInventoryMeasurements,
   stockAmount,
+  type InventoryOnceHistoricalRepairInput,
 } from "../src/index.js";
 import { inventorySerialIdentity, inventoryEventIntentFingerprint, createInventoryPlacementNodeMetadataEvent, createInventoryTransferPrepareEvent, createInventoryTransferDispatchEvent, createInventoryTransferReceiveEvent, createInventoryTransferReleaseEvent } from "../src/kernel.js";
-import type { InventoryEventDraft } from "../src/events.js";
+import type { InventoryCommittedEvent, InventoryEventDraft } from "../src/events.js";
+import * as scopedEmbodiment from "../src/scoped-embodiment.js";
 import type { InventoryStockPosition } from "../src/model.js";
 import { InventoryDurableOperationState } from "../src/storage.js";
 import { createInMemoryInventoryDurableStorage, type InMemoryInventoryDurableStorage, InMemoryInventorySegmentedPlacementStore, InventoryStorageWriteStage, repairInventoryDurableOperations } from "../src/storage-api.js";
 import { canonicalForwardingStorage, clockAt, createTabletCatalog, createTestInventory, loosePosition, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 describe("indexed embodied resource lifecycle", () => {
+
+  it("indexes exact omitted retirement evidence once for a public carrier restoration", async () => {
+    /** A separate item may legally own the same serial text without sharing retirement authority. */
+    const otherItem = defineScalarInventoryItem({
+      /** Independent serial namespace for the untouched retirement control. */
+      itemId: "item-b",
+      /** Exact revision retained by its real receipt. */
+      revisionId: "item-b-v1",
+      /** Same physical scalar unit as the ordinary carrier fixture. */
+      unit: "piece",
+      /** The scalar stock axis remains explicit. */
+      axisId: "pieces",
+    });
+    const catalog = extendInventoryCatalog({
+      /** Retain the ordinary public item and packaging definitions. */
+      catalog: createTabletCatalog(),
+      /** Add only the separate namespace control. */
+      itemRevisions: [otherItem],
+      /** Activate the new item's exact revision. */
+      activeItemRevisionIds: { "item-b": otherItem.revisionId },
+    });
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage, catalog);
+    /** Twelve ordinary carriers make repeated evidence scans visible without a timing threshold. */
+    const carriers = Array.from({ length: 12 }, (_, index) => ({
+      /** Every restored carrier belongs to the original item namespace. */
+      itemId: "item-a",
+      /** Physical serial retained by receipt, metadata and retirement. */
+      serialId: "OMISSION-" + index,
+      /** Independent placement master for this resource. */
+      nodeId: "OMISSION-NODE-" + index,
+      /** The precise historical assertion that must be omitted to restore it. */
+      assertionId: "omission-scrap-" + index,
+    }));
+    /** This retained retirement is not authorized by omissions from the other item's namespace. */
+    const other = {
+      /** Separate item with the same serial text as the first carrier. */
+      itemId: "item-b",
+      /** Deliberately equal serial text must not collapse item-qualified identities. */
+      serialId: "OMISSION-0",
+      /** Distinct metadata master remains retired throughout restoration. */
+      nodeId: "OMISSION-OTHER",
+      /** This exact retirement assertion is never omitted. */
+      assertionId: "omission-other-scrap",
+    };
+    const allCarriers = [...carriers, other];
+    await inventory.stock.receiveMany({
+      /** Establish every genuine serialized resource before defining its node. */
+      operationId: "omission-carriers-receive", occurredAtEpochMs: time0,
+      /** One exact positive piece per physical serial. */
+      lines: allCarriers.map(({ itemId, serialId }) => ({
+        /** Public receipt position retains the serial's item namespace. */
+        to: { itemId, serialId, placementNodeId: "store" },
+        /** Serialized resources remain indivisible one-piece stock. */
+        amount: stockAmount("1", "piece"),
+      })),
+    });
+    for (const { itemId, serialId, nodeId } of allCarriers) {
+      await inventory.placement.define({
+        /** Each ordinary metadata event owns one immutable node master. */
+        operationId: "define-" + nodeId, occurredAtEpochMs: time1, nodeId,
+        /** Bind only the already-live item-qualified resource. */
+        placementNode: { category: "cart", acceptsPlacement: true, embodiedBy: { itemId, serialId } },
+      });
+    }
+    const originalRows = await inventory.read.positions({ itemId: "item-a" });
+    const originalNodes = await Promise.all(carriers.map(({ nodeId }) => inventory.read.placementNode(nodeId)));
+    const retired = await inventory.stock.recordHistorical({
+      /** One earlier envelope genuinely retires every selected carrier. */
+      operationId: "omission-carriers-scrap", occurredAtEpochMs: time3,
+      /** Preserve the real late-recorded historical explanation. */
+      reason: "Record the previously reported destruction of these empty carriers.",
+      /** Use ordinary scrap planners, rather than hand-authored retirement evidence. */
+      assertions: allCarriers.map(({ itemId, serialId, assertionId }): InventoryOnceHistoricalRepairInput["assertions"][number] => ({
+        /** Exact identity later selected by the omission-only repair. */
+        assertionId,
+        /** Author the same supported physical scrap for every resource. */
+        assert: (plans) => plans.scrap({
+          /** All scraps follow the public definitions at the same valid physical cut. */
+          occurredAtEpochMs: time2,
+          /** Select the exact item-qualified resource. */
+          from: { itemId, serialId, placementNodeId: "store" },
+          /** Retire the complete serialized resource. */
+          amount: stockAmount("1", "piece"),
+          /** Retain an ordinary reason in the historical assertion. */
+          reason: "Reported carrier destruction.",
+        }),
+      })),
+    });
+    expect(retired.event.historicalRepair?.embodimentRetirements).toHaveLength(allCarriers.length);
+    for (const { nodeId } of allCarriers) {
+      expect((await inventory.read.placementNode(nodeId))?.retiredByEventId).toBe(retired.event.eventId);
+    }
+    const otherRetiredNode = await inventory.read.placementNode(other.nodeId);
+    /** Observe only the real shared authority while preserving all immutable event values. */
+    const restore = scopedEmbodiment.restoreAuthorizedInventoryPlacementEmbodiments;
+    /** Per-attempt omission iteration counts avoid conflating separate legitimate planning cuts. */
+    const omissionReads: number[] = [];
+    /** Per-attempt selected-envelope retirement element reads expose repeated linear searches. */
+    const retirementReads: number[] = [];
+    /** Selected retirement envelope reads must also be shared by carriers in one attempt. */
+    const envelopeReads: number[] = [];
+    const observation = vi.spyOn(scopedEmbodiment, "restoreAuthorizedInventoryPlacementEmbodiments").mockImplementation((input) => {
+      const historical = input.event.historicalRepair;
+      if (historical?.omittedAssertionIds?.length !== carriers.length) return restore(input);
+      let omissions = 0;
+      let retirements = 0;
+      let envelopes = 0;
+      /** The proxy observes numeric slots on this immutable input; it changes no value or global behavior. */
+      const observedOmissions = new Proxy(historical.omittedAssertionIds, {
+        /** Count actual iteration of this repair's omission identities. */
+        get: (target, property, receiver) => {
+          if (typeof property === "string" && /^(0|[1-9]\d*)$/.test(property)) omissions += 1;
+          return Reflect.get(target, property, receiver);
+        },
+      });
+      /** Reuse observer wrappers for the same retained envelope without hiding owner read attempts. */
+      const observedEnvelopes = new Map<string, InventoryCommittedEvent | undefined>();
+      const result = restore({
+        ...input,
+        /** Only the read observer differs from the actual admitted event. */
+        event: { ...input.event, historicalRepair: { ...historical, omittedAssertionIds: observedOmissions } },
+        /** Preserve exact retained values while measuring the selected evidence scans. */
+        retainedEvent: (eventId) => {
+          envelopes += 1;
+          if (observedEnvelopes.has(eventId)) return observedEnvelopes.get(eventId);
+          const retained = input.retainedEvent(eventId);
+          const history = retained?.historicalRepair;
+          const evidence = history?.embodimentRetirements;
+          if (retained === undefined || history === undefined || evidence === undefined) {
+            observedEnvelopes.set(eventId, retained);
+            return retained;
+          }
+          const observed = {
+            ...retained,
+            /** Exact immutable retirement facts are observed without changing their order or content. */
+            historicalRepair: {
+              ...history,
+              /** Every selected retirement element read is counted on the original array. */
+              embodimentRetirements: new Proxy(evidence, {
+                /** Numeric array reads expose repeated searches of the same envelope. */
+                get: (target, property, receiver) => {
+                  if (typeof property === "string" && /^(0|[1-9]\d*)$/.test(property)) retirements += 1;
+                  return Reflect.get(target, property, receiver);
+                },
+              }),
+            },
+          };
+          observedEnvelopes.set(eventId, observed);
+          return observed;
+        },
+      });
+      omissionReads.push(omissions);
+      retirementReads.push(retirements);
+      envelopeReads.push(envelopes);
+      return result;
+    });
+    try {
+      const restored = await inventory.stock.recordHistorical({
+        /** An omission-only repair restores only the explicitly selected original item namespace. */
+        operationId: "omission-carriers-restore", occurredAtEpochMs: time3,
+        /** Inspection corrects the exact earlier assertions, without new stock declarations. */
+        reason: "These original-item carriers were not destroyed.",
+        /** No replacement assertion is needed for a pure omission. */
+        assertions: [],
+        /** The other item's same-text serial retirement is intentionally retained. */
+        omittedAssertionIds: carriers.map(({ assertionId }) => assertionId),
+      });
+      expect(await inventory.read.positions({ itemId: "item-a" })).toEqual(originalRows);
+      for (const [index, { nodeId }] of carriers.entries()) {
+        expect(await inventory.read.placementNode(nodeId)).toEqual({
+          ...originalNodes[index], assertedByEventId: restored.event.eventId,
+        });
+      }
+      expect(await inventory.read.placementNode(other.nodeId)).toEqual(otherRetiredNode);
+      expect(await inventory.read.positions({ itemId: other.itemId })).toEqual([]);
+      const beforeInvalidRevival = storage.readSegmentedStockHead();
+      await expect(inventory.stock.receive({
+        /** A fresh receipt cannot use another serial's omission authority. */
+        operationId: "omission-other-invalid-revival", occurredAtEpochMs: time3,
+        /** Select the same-text serial in the separate still-retired namespace. */
+        to: { itemId: other.itemId, serialId: other.serialId, placementNodeId: "store" },
+        /** Ordinary stock is still unable to bypass retired metadata. */
+        amount: stockAmount("1", "piece"),
+      })).rejects.toThrow("cannot become current stock again");
+      expect(storage.readSegmentedStockHead()).toEqual(beforeInvalidRevival);
+      expect(await storage.readOperation("omission-other-invalid-revival")).toBeUndefined();
+      expect(omissionReads.length).toBeGreaterThan(0);
+      expect(Math.max(...omissionReads)).toBeGreaterThan(0);
+      expect(Math.max(...retirementReads)).toBeGreaterThan(0);
+      console.log("public omission restoration probes", { omissionReads, retirementReads, envelopeReads });
+      expect(Math.max(...omissionReads)).toBeLessThanOrEqual(carriers.length);
+      expect(Math.max(...retirementReads)).toBeLessThanOrEqual(allCarriers.length);
+      expect(Math.max(...envelopeReads)).toBeLessThanOrEqual(1);
+    } finally {
+      observation.mockRestore();
+    }
+  });
+
+
   /** Loose stock needs its direct acceptance policy without any placement-path traversal. */
   it("keeps loose lot receipt ancestry work independent of destination depth", async () => {
     const storage = createInMemoryInventoryDurableStorage();

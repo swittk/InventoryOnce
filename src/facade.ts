@@ -2710,8 +2710,15 @@ async function commitInventoryIndexedCompositionOpen(
   const storage = internals.storage;
   if (!inventoryStorageSupportsSegmentedComposition(storage)) return undefined;
   /** Exact retries keep the original event even if source stock or lot metadata has since changed. */
-  const replay = async (): Promise<InventoryOnceEventResult | undefined> => {
-    const operation = await storage.readOperation(input.operationId);
+  const replay = async (preservePlanningFailure?: () => never): Promise<InventoryOnceEventResult | undefined> => {
+    /** Only the recovery lookup is diagnostic; intent and retained-plan repair stay authoritative. */
+    let operation: InventoryDurableOperation | undefined;
+    try {
+      operation = await storage.readOperation(input.operationId);
+    } catch (error) {
+      if (preservePlanningFailure !== undefined) return preservePlanningFailure();
+      throw error;
+    }
     if (operation === undefined) return undefined;
     if (operation.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
     const receipt = await resumeInventoryDurableOperation(storage, input.operationId);
@@ -2753,7 +2760,10 @@ async function commitInventoryIndexedCompositionOpen(
       }
       if (error instanceof InventoryWorldRevisionConflictError || error instanceof InventoryCatalogRevisionConflictError) continue;
       if (!publicationAttempted) {
-        const concurrent = await replay();
+        const concurrent = await replay(
+          /** A failed probe cannot supersede the source read that stopped planning. */
+          () => { throw error; },
+        );
         if (concurrent !== undefined) return concurrent;
       }
       throw error;
@@ -6961,7 +6971,13 @@ async function prepareInventoryHistoricalCallback<T>(
     const world = await internals.storage.readWorld();
     return build({ catalog: inventoryCatalogForPublishedWorld(world, internals.configuredCatalog) });
   } catch (error) {
-    const concurrent = await internals.storage.readOperation(operationId);
+    /** A failed diagnostic lookup cannot establish a retained winner or replace the planning error. */
+    let concurrent: InventoryDurableOperation | undefined;
+    try {
+      concurrent = await internals.storage.readOperation(operationId);
+    } catch {
+      throw error;
+    }
     if (concurrent !== undefined) return build({ retained: inventoryRetainedOperationEvent(concurrent) });
     throw error;
   }
@@ -10850,10 +10866,26 @@ function absoluteCountDiscrepancyFingerprint(event: InventoryEventDraft | undefi
       (effect) => [
         effect.itemRevisionId,
         inventoryStockPositionIdentity(effect.position),
-        inventoryMeasurementsFingerprint(effect.measurementsDelta),
+        [
+          absoluteCountMeasurementValue(effect.measurementsDelta.primary),
+          effect.measurementsDelta.independent.map(absoluteCountMeasurementValue),
+        ],
       ]
     ),
   ]);
+}
+
+/** Compare a computed discrepancy by exact signed value without changing authored command identity. */
+function absoluteCountMeasurementValue(measurement: InventoryMeasurementVector["primary"]): readonly [string, number, number, string] {
+  /** Arithmetic may retain redundant trailing digits after cancelling historical movements. */
+  let amountMinor = measurement.quantity.amountMinor;
+  /** Reduce only redundant decimal places; every significant digit, sign and unit remain intact. */
+  let decimals = measurement.quantity.decimals;
+  while (decimals > 0 && amountMinor % 10 === 0) {
+    amountMinor /= 10;
+    decimals -= 1;
+  }
+  return [measurement.axisId, amountMinor, decimals, measurement.quantity.unit];
 }
 
 /** One stable lifecycle operation identity derived from an absolute-count command. */
