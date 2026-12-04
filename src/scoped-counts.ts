@@ -13,7 +13,7 @@ import type { InventorySegmentedPlacementReader } from "./segmented-placement.js
 import { findInventoryPositions, type InventoryDeficitPolicy, type InventoryProjectionState } from "./projection.js";
 import { InventoryOptionalIdentityConstraintKind, inventoryStockPositionMatchesNormalizedSelector, type InventoryStockSelector } from "./selectors.js";
 import { inventorySparseRecordValue, setInventorySparseRecordValue } from "./sparse-record.js";
-import { InventoryApplyingOperationConflictError, inventoryStorageSupportsEventQuery, inventoryStorageSupportsSegmentedStockPlanning, type InventoryDurableStorage, type InventoryOperationReceipt, type InventorySegmentedStockPlanningCapability, type InventoryEventQueryStorageCapability } from "./storage.js";
+import { InventoryApplyingOperationConflictError, inventoryStorageSupportsEventQuery, inventoryStorageSupportsSegmentedStockPlanning, type InventoryDurableOperation, type InventoryDurableStorage, type InventoryOperationReceipt, type InventorySegmentedStockPlanningCapability, type InventoryEventQueryStorageCapability } from "./storage.js";
 import type { InventoryCatalogSnapshot } from "./catalog.js";
 import type { InventorySegmentedResult } from "./segmented-state.js";
 import type { InventoryWorldState } from "./world.js";
@@ -205,8 +205,7 @@ export async function commitInventoryCountOperation(input: CommitInventoryCountO
   };
   if (inventoryStorageSupportsSegmentedCounts(storage)) {
     /** Resolve exact retries before consulting current physical quantities or the clock. */
-    const replay = async (): Promise<CommitInventoryCountOperationResult | undefined> => {
-      const retained = await storage.readOperation(operationId);
+    const replay = async (retained: InventoryDurableOperation | undefined): Promise<CommitInventoryCountOperationResult | undefined> => {
       if (retained === undefined) return undefined;
       if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
       const receipt = await resumeInventoryDurableOperation(storage, operationId);
@@ -219,7 +218,7 @@ export async function commitInventoryCountOperation(input: CommitInventoryCountO
     let attempt = 0;
     for (; attempt < 8; attempt += 1) {
       // A peer may retain an eventless start between attempts without advancing the journal.
-      const retained = await replay();
+      const retained = await replay(await storage.readOperation(operationId));
       if (retained !== undefined) return retained;
       const head = await storage.readSegmentedStockHead();
       const state = await storage.readSegmentedCountState({ countId, operationId });
@@ -246,8 +245,14 @@ export async function commitInventoryCountOperation(input: CommitInventoryCountO
           ...(input.catalog === undefined ? {} : { configuredCatalog: input.catalog }),
         });
       } catch (error) {
-        /** A real retained result takes precedence over an unrelated catalogue capture failure. */
-        const winner = await replay();
+        /** Lookup failure preserves the capture error; a found operation keeps intent and repair authoritative. */
+        let concurrent: InventoryDurableOperation | undefined;
+        try {
+          concurrent = await storage.readOperation(operationId);
+        } catch {
+          throw error;
+        }
+        const winner = await replay(concurrent);
         if (winner !== undefined) return winner;
         // Without a retained operation, preserve the original bounded capture failure and attempt count.
         throw error;
@@ -322,7 +327,14 @@ export async function commitInventoryCountOperation(input: CommitInventoryCountO
         break;
       } catch (error) {
         if (publicationAttempted && !(error instanceof InventoryApplyingOperationConflictError) && !(error instanceof InventoryCatalogRevisionConflictError)) throw error;
-        const winner = await replay();
+        /** A failed lookup cannot replace the original failure; retained intent and repair remain authoritative. */
+        let concurrent: InventoryDurableOperation | undefined;
+        try {
+          concurrent = await storage.readOperation(operationId);
+        } catch {
+          throw error;
+        }
+        const winner = await replay(concurrent);
         if (winner !== undefined) return winner;
         if (error instanceof InventoryApplyingOperationConflictError) {
           await resumeInventoryDurableOperation(storage, error.applyingOperationId);
@@ -341,7 +353,7 @@ export async function commitInventoryCountOperation(input: CommitInventoryCountO
       }
     }
     if (attempt === 8) {
-      const winner = await replay();
+      const winner = await replay(await storage.readOperation(operationId));
       if (winner !== undefined) return winner;
       throw new Error(`Inventory operation '${operationId}' could not freeze a current count revision.`);
     }

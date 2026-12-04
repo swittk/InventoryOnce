@@ -2959,14 +2959,14 @@ class InventoryOnceFungibilityImplementation
   /** Preview exact FIFO/FEFO member lines without writing inventory truth. */
   async plan(input: InventoryOncePlanFungibilityInput): Promise<InventoryFungibilityAllocationPlan> {
     const internals = requireInventoryOnceInternals(this.owner);
-    /** Freeze one authority cut before retrying a contended selected read. */
-    const request = { ...input, atEpochMs: input.atEpochMs ?? internals.clock.nowEpochMs() };
     const scoped = await readInventoryScopedFungibilityPlan({
-      ...request, storage: internals.storage, deficitPolicy: internals.deficitPolicy,
+      ...input, storage: internals.storage, clock: internals.clock, deficitPolicy: internals.deficitPolicy,
       ...(internals.configuredCatalog === undefined ? {} : { configuredCatalog: internals.configuredCatalog }),
     });
     if (scoped !== undefined) return scoped;
     const world = await internals.storage.readWorld();
+    /** Canonical current time follows capture of the published world, matching the native attempt boundary. */
+    const request = { ...input, atEpochMs: input.atEpochMs ?? internals.clock.nowEpochMs() };
     return planInventoryFungibilityPreview({ ...request, world,
       catalog: inventoryCatalogForPublishedWorld(world, internals.configuredCatalog),
     }, internals.deficitPolicy);

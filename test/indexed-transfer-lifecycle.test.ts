@@ -58,7 +58,7 @@ async function receivePackageOwnerStock(inventory: ReturnType<typeof createTestI
 }
 
 describe("indexed first-class transfer lifecycle", () => {
-  it("preserves transfer planning failure when the diagnostic head read fails", async () => {
+  it.each(["head", "operation", "journal"] as const)("preserves transfer planning failure when the diagnostic %s read fails", async (probe) => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
     await receivePackageOwnerStock(inventory);
@@ -67,13 +67,25 @@ describe("indexed first-class transfer lifecycle", () => {
     const before = storage.readSegmentedStockHead();
     const planningError = new Error("Selected dependency read failed.");
     const probeError = new Error("Diagnostic publication head failed.");
-    /** Only the head probe after dependency failure rejects. */
+    /** Only the selected diagnostic after dependency failure rejects. */
     let dependencyFailed = false;
     let diagnosticReads = 0;
     const readHead = storage.readSegmentedStockHead.bind(storage);
     const head = vi.spyOn(storage, "readSegmentedStockHead").mockImplementation(() => {
-      if (dependencyFailed) { diagnosticReads += 1; throw probeError; }
+      if (dependencyFailed && probe === "head") { diagnosticReads += 1; throw probeError; }
       return readHead();
+    });
+
+    const readOperation = storage.readOperation.bind(storage);
+    const operationRead = vi.spyOn(storage, "readOperation").mockImplementation((operationId) => {
+      if (dependencyFailed && probe === "operation") { diagnosticReads += 1; throw probeError; }
+      return readOperation(operationId);
+    });
+
+    const readJournal = storage.queryInventoryEventsByResourceKeys.bind(storage);
+    const journal = vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation((query) => {
+      if (dependencyFailed && probe === "journal") { diagnosticReads += 1; throw probeError; }
+      return readJournal(query);
     });
     const dependency = vi.spyOn(storage, "readSegmentedTransfer").mockImplementation(() => {
       dependencyFailed = true;
@@ -86,7 +98,7 @@ describe("indexed first-class transfer lifecycle", () => {
       expect(diagnosticReads).toBe(1);
       expect(world).not.toHaveBeenCalled();
     } finally {
-      world.mockRestore(); dependency.mockRestore(); head.mockRestore();
+      world.mockRestore(); dependency.mockRestore(); head.mockRestore(); operationRead.mockRestore(); journal.mockRestore();
     }
     expect(storage.readSegmentedStockHead()).toEqual(before);
     expect(await storage.readOperation("package-owner-prepare")).toBeUndefined();

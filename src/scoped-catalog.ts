@@ -8,7 +8,7 @@ import { assertInventoryEpochMilliseconds } from "./events.js";
 import type { InventorySegmentedResult } from "./segmented-state.js";
 import {
   InventoryApplyingOperationConflictError, InventoryWorldRevisionConflictError,
-  type InventoryDurableStorage, type InventoryOperationReceipt, type InventorySegmentedStockHead, type InventorySegmentedStockPlanningCapability,
+  type InventoryDurableOperation, type InventoryDurableStorage, type InventoryOperationReceipt, type InventorySegmentedStockHead, type InventorySegmentedStockPlanningCapability,
 } from "./storage.js";
 import {
   InventoryCatalogRecordKind, InventoryCatalogRevisionConflictError,
@@ -187,8 +187,7 @@ export async function commitInventoryCatalogOperation(
   if (!Number.isSafeInteger(maxRevisionRetries) || maxRevisionRetries <= 0) throw new Error("Catalogue extension maxRevisionRetries must be positive.");
   assertInventoryEpochMilliseconds(header.occurredAtEpochMs, "inventory catalogue occurrence time");
   /** Retained intent resolves before any keyed read, complete materialization, clock or rebase. */
-  const replay = async (): Promise<InventoryReplayedCatalogPublicationResult | undefined> => {
-    const retained = await storage.readOperation(header.operationId);
+  const replay = async (retained: InventoryDurableOperation | undefined): Promise<InventoryReplayedCatalogPublicationResult | undefined> => {
     if (retained === undefined) return undefined;
     if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
     const receipt = await resumeInventoryDurableOperation(storage, header.operationId);
@@ -200,7 +199,7 @@ export async function commitInventoryCatalogOperation(
   /** Native fences and canonical Begin retries consume the same caller-supplied publication budget. */
   let remainingPublicationAttempts = maxRevisionRetries;
   for (let attempt = 0; attempt < maxRevisionRetries && remainingPublicationAttempts > 0; attempt += 1) {
-    const retained = await replay();
+    const retained = await replay(await storage.readOperation(header.operationId));
     if (retained !== undefined) return retained;
     const native = inventoryStorageSupportsSegmentedCatalog(storage) ? storage : undefined;
     // Complete declarations and explicitly canonical adapters use their real complete world.
@@ -258,7 +257,7 @@ export async function commitInventoryCatalogOperation(
       }) : undefined;
       if (!changed && "prepareCatalog" in input && input.unchangedIsRead && preparedCatalog !== undefined) {
         // A matching publisher may have retained the operation while this read was being prepared.
-        const concurrent = await replay();
+        const concurrent = await replay(await storage.readOperation(header.operationId));
         if (concurrent !== undefined) return concurrent;
         return { catalog: preparedCatalog.catalog, published: false, replayed: false };
       }
@@ -311,13 +310,20 @@ export async function commitInventoryCatalogOperation(
       }
       if (error instanceof InventoryWorldRevisionConflictError || error instanceof InventoryCatalogRevisionConflictError) continue;
       if (!publicationAttempted) {
-        const concurrent = await replay();
+        /** Only failure to look up a possible winner preserves the original admission error. */
+        let retained: InventoryDurableOperation | undefined;
+        try {
+          retained = await storage.readOperation(header.operationId);
+        } catch {
+          throw error;
+        }
+        const concurrent = await replay(retained);
         if (concurrent !== undefined) return concurrent;
       }
       throw error;
     }
   }
-  const concurrent = await replay();
+  const concurrent = await replay(await storage.readOperation(header.operationId));
   if (concurrent !== undefined) return concurrent;
   throw new Error("Inventory catalogue operation '" + header.operationId + "' could not rebase after " + maxRevisionRetries + " attempts.");
 }

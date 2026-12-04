@@ -24,7 +24,7 @@ import { applyInventoryReservationStockEvent, readInventoryReservationDependenci
 import { inventoryStorageSupportsSegmentedStockEventCommit, type InventorySegmentedStockEventCommitCapability } from "./segmented-state.js";
 import {
   inventoryStorageSupportsEventQuery, InventoryApplyingOperationConflictError, InventoryWorldRevisionConflictError,
-  type InventoryDurableStorage, type InventoryOperationReceipt,
+  type InventoryDurableOperation, type InventoryDurableStorage, type InventoryOperationReceipt,
 } from "./storage.js";
 import {
   applyInventoryTransferLifecycleEvent, assertInventoryTransferPrepareRetainedIntent, createInventoryTransferPrepareEvent, createInventoryTransferDispatchEvent, createInventoryTransferReceiveEvent,
@@ -144,8 +144,8 @@ export async function commitInventoryScopedTransferOperation(
     if (transfer === undefined) throw new Error("Inventory transfer '" + transferId + "' is missing after publication.");
     return transfer;
   };
-  /** Repair a frozen operation, or delegate journal-only facts before any new lifecycle planning. */
-  const replay = async (): Promise<InventoryScopedTransferResult | null | undefined> => {
+  /** Look up durable or journal-only identity separately from authoritative intent and repair. */
+  const readRetained = async (): Promise<InventoryDurableOperation | undefined | null> => {
     /** A matching receipt can appear while the exact journal lookup observes a peer publication. */
     let retained = await storage.readOperation(operationId);
     if (retained === undefined) {
@@ -159,6 +159,11 @@ export async function commitInventoryScopedTransferOperation(
       // Only a genuine journal-only fact needs canonical comparison and binding of its first receipt.
       if (retained === undefined) return null;
     }
+    return retained;
+  };
+  /** Repair a found frozen operation; journal-only facts retain their canonical delegation. */
+  const replay = async (retained: InventoryDurableOperation | undefined | null): Promise<InventoryScopedTransferResult | null | undefined> => {
+    if (retained === undefined || retained === null) return retained;
     if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
     if (command.action === InventoryTransferLifecycleAction.Prepare) assertInventoryTransferPrepareRetainedIntent(
       command.input, retained.event ?? retained.plan?.event ?? retained.segmentedPlan?.event);
@@ -170,7 +175,7 @@ export async function commitInventoryScopedTransferOperation(
   };
 
   for (let attempt = 0; attempt < 8; attempt += 1) {
-    const retained = await replay();
+    const retained = await replay(await readRetained());
     if (retained === null) return undefined;
     if (retained !== undefined) return retained;
     const head = await storage.readSegmentedStockHead();
@@ -219,7 +224,14 @@ export async function commitInventoryScopedTransferOperation(
       }
       if (error instanceof InventoryWorldRevisionConflictError || error instanceof InventoryCatalogRevisionConflictError) continue;
       if (publicationAttempted) throw error;
-      const concurrent = await replay();
+      /** An unavailable recovery lookup cannot replace the original planning failure. */
+      let retained: InventoryDurableOperation | undefined | null;
+      try {
+        retained = await readRetained();
+      } catch {
+        throw error;
+      }
+      const concurrent = await replay(retained);
       if (concurrent === null) return undefined;
       if (concurrent !== undefined) return concurrent;
       try {
@@ -231,7 +243,7 @@ export async function commitInventoryScopedTransferOperation(
       throw error;
     }
   }
-  const concurrent = await replay();
+  const concurrent = await replay(await readRetained());
   if (concurrent === null) return undefined;
   if (concurrent !== undefined) return concurrent;
   throw new Error("Inventory transfer '" + operationId + "' could not freeze a current revision after 8 attempts.");

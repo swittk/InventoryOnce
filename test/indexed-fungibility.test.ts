@@ -5,7 +5,7 @@ import {
   defineScalarInventoryItem, parseQuantity, planInventoryFungibilityAllocation, scalarInventoryMeasurements, stockAmount,
 } from "../src/index.js";
 import { createInMemoryInventoryDurableStorage, InventoryReservationQuerySelection } from "../src/storage-api.js";
-import { clockAt, time0, time1, time2, time3 } from "./test-fixtures.js";
+import { canonicalForwardingStorage, clockAt, time0, time1, time2, time3 } from "./test-fixtures.js";
 
 /** A tiny substitution pool with separate cargo and unrelated warehouse definitions. */
 function definitions() {
@@ -20,6 +20,98 @@ function definitions() {
 }
 
 describe("scoped fungibility dependency capture", () => {
+  it.each(["native", "canonical", "retry"] as const)("captures implicit preview time after the accepted %s head", async (route) => {
+    const backing = createInMemoryInventoryDurableStorage();
+    const writer = createInventoryOnce({
+      /** Real retained pool definitions. */
+      catalog: definitions(),
+      /** Publish the peer hold independently of the preview wrapper. */
+      storage: backing,
+      /** The peer publication occurs between the two preview clock values. */
+      clock: clockAt(time2),
+    });
+    await writer.stock.receive({
+      /** Supply the only available member unit. */
+      operationId: "preview-cut-stock",
+      /** Receipt precedes all preview cuts. */
+      occurredAtEpochMs: time0,
+      /** Exact first pool member at its direct placement. */
+      to: { itemId: "first", placementNodeId: "store" },
+      /** A one-piece hold consumes the complete supply. */
+      amount: stockAmount("1", "piece"),
+    });
+    /** Current time advances when the interleaved real publication completes. */
+    let now = time1;
+    let published = false;
+    /** Publish one valid peer hold before capture, or during the first native attempt. */
+    async function publishHold(): Promise<void> {
+      if (published) return;
+      published = true;
+      await writer.reservations.reserve({
+        /** Stable identity of the interleaved public command. */
+        operationId: "preview-cut-reserve",
+        /** Retain the entire received member supply. */
+        reservationId: "preview-cut-claim",
+        /** The exact immutable member revision. */
+        itemRevisionId: "first-v1",
+        /** The hold is later than the initial preview clock sample. */
+        createdAtEpochMs: time2,
+        /** Select the actual received row. */
+        selector: { itemId: "first", placementNodeIds: ["store"] },
+        /** Hold the only piece. */
+        requested: parseQuantity("1", "piece"),
+      });
+      now = time3;
+    }
+    const adapter = route === "canonical" ? canonicalForwardingStorage(backing) : backing;
+    const storage = new Proxy(adapter, {
+      /** Interleave through ordinary asynchronous adapter reads while preserving every advertised capability. */
+      get(target, property) {
+        if (route === "native" && property === "readSegmentedStockHead") return async () => {
+          await publishHold();
+          return backing.readSegmentedStockHead();
+        };
+        if (route === "canonical" && property === "readWorld") return async () => {
+          await publishHold();
+          return backing.readWorld();
+        };
+        if (route === "retry" && property === "querySegmentedReservations") return async (query: Parameters<typeof backing.querySegmentedReservations>[0]) => {
+          await publishHold();
+          return backing.querySegmentedReservations(query);
+        };
+        const value = Reflect.get(target, property);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const inventory = createInventoryOnce({
+      /** Reopen the real retained catalogue through the selected storage route. */
+      storage,
+      /** Each native attempt must resolve its own omitted current time. */
+      clock: { nowEpochMs: () => now },
+    });
+    const request = {
+      /** Exact published substitution definition. */
+      fungibilityRevisionId: "pool-v1",
+      /** The held unit cannot satisfy this request. */
+      requested: parseQuantity("1", "equivalent"),
+      /** Preserve the ordinary FIFO selection policy. */
+      method: InventoryAllocationMethod.Fifo,
+    };
+    const readWorld = vi.spyOn(backing, "readWorld");
+    try {
+      const plan = await inventory.fungibility.plan(request);
+      expect(published).toBe(true);
+      expect(plan.shortfall).toEqual(parseQuantity("1", "equivalent"));
+      /** Explicit historical physical time still supplies the default historical claim cut. */
+      expect((await inventory.fungibility.plan({ ...request, atEpochMs: time1 })).shortfall).toEqual(parseQuantity("0", "equivalent"));
+      /** An explicit historical claim cut stays independent of the current physical clock. */
+      expect((await inventory.fungibility.plan({ ...request, reservationAtEpochMs: time1 })).shortfall).toEqual(parseQuantity("0", "equivalent"));
+      if (route !== "canonical") expect(readWorld).not.toHaveBeenCalled();
+    } finally {
+      readWorld.mockRestore();
+    }
+  });
+
   it("preserves fungibility preview failure when the diagnostic head read fails", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createInventoryOnce({

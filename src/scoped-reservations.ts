@@ -24,7 +24,7 @@ import { inventoryStorageSupportsSegmentedMetadata, type InventorySegmentedMetad
 import { createInMemoryInventorySegmentedPositionStore } from "./segmented-state.js";
 import type { InventoryScopedStockPosition } from "./stock-scope.js";
 import { planInventoryReservationBinding, planInventoryReservationBindingInPool, resolveAllocationItemAndSelector, type PlanInventoryAllocationInput, type InventoryPolicyAllocationPlan } from "./picking.js";
-import { InventoryApplyingOperationConflictError, type InventoryDurableStorage } from "./storage.js";
+import { InventoryApplyingOperationConflictError, type InventoryDurableOperation, type InventoryDurableStorage } from "./storage.js";
 import type { InventoryWorldState } from "./world.js";
 
 /** One ordinary reservation planner's exact stock and lifecycle authority. */
@@ -103,8 +103,7 @@ export async function commitInventoryReservationOperation(input: CommitInventory
   const { storage, operationId, reservationId, intentFingerprint } = input;
   if (inventoryStorageSupportsSegmentedReservations(storage) && inventoryStorageSupportsSegmentedMetadata(storage)) {
     /** Retained replay repairs the same plan and returns the current claim row. */
-    const replay = async (): Promise<CommitInventoryReservationOperationResult | undefined> => {
-      const retained = await storage.readOperation(operationId);
+    const replay = async (retained: InventoryDurableOperation | undefined): Promise<CommitInventoryReservationOperationResult | undefined> => {
       if (retained === undefined) return undefined;
       if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
       const receipt = await resumeInventoryDurableOperation(storage, operationId);
@@ -116,7 +115,7 @@ export async function commitInventoryReservationOperation(input: CommitInventory
     };
     let attempt = 0;
     for (; attempt < 8; attempt += 1) {
-      const retained = await replay();
+      const retained = await replay(await storage.readOperation(operationId));
       if (retained !== undefined) return retained;
       const head = await storage.readSegmentedStockHead();
       /** Storage failures after plan publication stay visible for explicit repair. */
@@ -206,7 +205,14 @@ export async function commitInventoryReservationOperation(input: CommitInventory
         break;
       } catch (error) {
         if (publicationAttempted && !(error instanceof InventoryApplyingOperationConflictError) && !(error instanceof InventoryCatalogRevisionConflictError)) throw error;
-        const retained = await replay();
+        /** A failed lookup cannot replace the original failure; retained intent and repair remain authoritative. */
+        let concurrent: InventoryDurableOperation | undefined;
+        try {
+          concurrent = await storage.readOperation(operationId);
+        } catch {
+          throw error;
+        }
+        const retained = await replay(concurrent);
         if (retained !== undefined) return retained;
         if (error instanceof InventoryApplyingOperationConflictError) { await resumeInventoryDurableOperation(storage, error.applyingOperationId); continue; }
         if (error instanceof InventoryCatalogRevisionConflictError) continue;
@@ -220,7 +226,7 @@ export async function commitInventoryReservationOperation(input: CommitInventory
       }
     }
     if (attempt === 8) {
-      const concurrent = await replay();
+      const concurrent = await replay(await storage.readOperation(operationId));
       if (concurrent !== undefined) return concurrent;
       throw new Error("Inventory reservation '" + operationId + "' could not freeze a current revision after 8 attempts.");
     }

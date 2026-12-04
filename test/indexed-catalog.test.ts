@@ -44,6 +44,54 @@ function canonicalCatalogStorage(storage: InMemoryInventoryDurableStorage): Inve
 }
 
 describe("indexed catalogue declarations", () => {
+  it("preserves catalogue admission failure when the diagnostic operation read fails", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    await inventory.stock.receive({
+      /** Seed a published catalogue before a valid extension. */
+      operationId: "diagnostic-catalogue-stock",
+      /** Stock precedes the declaration. */
+      occurredAtEpochMs: time0,
+      /** Ordinary direct stock row. */
+      to: loosePosition("store"),
+      /** Positive supply establishes the existing catalogue. */
+      amount: stockAmount("1", "piece"),
+    });
+    const before = storage.readSegmentedStockHead();
+    const planningError = new Error("Catalogue admission dependency failed.");
+    const lookupError = new Error("Diagnostic operation lookup failed.");
+    /** Fail the secondary lookup only after the real keyed reader has failed. */
+    let dependencyFailed = false;
+    let diagnosticReads = 0;
+    const readOperation = storage.readOperation.bind(storage);
+    const operationRead = vi.spyOn(storage, "readOperation").mockImplementation((operationId) => {
+      if (dependencyFailed) { diagnosticReads += 1; throw lookupError; }
+      return readOperation(operationId);
+    });
+    const dependency = vi.spyOn(storage, "readInventoryCatalogRecords").mockImplementation(() => {
+      dependencyFailed = true;
+      throw planningError;
+    });
+    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Diagnostic recovery requested a world."));
+    try {
+      await expect(inventory.catalog.extend({
+        /** New operation with no prior durable receipt. */
+        operationId: "diagnostic-catalogue",
+        /** Extension occurs after the retained seed. */
+        occurredAtEpochMs: time1,
+        /** Valid immutable item and its active pointer. */
+        extension: itemExtension("diagnostic-item"),
+      })).rejects.toBe(planningError);
+      expect(dependency).toHaveBeenCalledTimes(1);
+      expect(diagnosticReads).toBe(1);
+      expect(world).not.toHaveBeenCalled();
+    } finally {
+      world.mockRestore(); dependency.mockRestore(); operationRead.mockRestore();
+    }
+    expect(storage.readSegmentedStockHead()).toEqual(before);
+    expect(await storage.readOperation("diagnostic-catalogue")).toBeUndefined();
+  });
+
   it.each(["catalogue", "count", "reservation"])("rejects exhausted eventless %s admission without retaining Applying", async (family) => {
     const seeded = createInMemoryInventoryDurableStorage();
     await createTestInventory(seeded).stock.receive({

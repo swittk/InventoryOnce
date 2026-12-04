@@ -43,7 +43,7 @@ function observeReservationPostingCounts<Result>({ query }: {
 }
 
 describe("indexed ordinary reservation lifecycle", () => {
-  it.each(["reserve", "feasibility", "availability"] as const)("preserves %s failure when the diagnostic head read fails", async (operation) => {
+  it.each([["reserve", "head"], ["feasibility", "head"], ["availability", "head"], ["reserve", "operation"]] as const)("preserves %s failure when the diagnostic %s read fails", async (operation, probe) => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createInventoryOnce({
       /** Established receipt and claim schema. */
@@ -71,13 +71,19 @@ describe("indexed ordinary reservation lifecycle", () => {
     const before = storage.readSegmentedStockHead();
     const planningError = new Error("Selected dependency read failed.");
     const probeError = new Error("Diagnostic publication head failed.");
-    /** Only the head probe after dependency failure rejects. */
+    /** Only the selected diagnostic after dependency failure rejects. */
     let dependencyFailed = false;
     let diagnosticReads = 0;
     const readHead = storage.readSegmentedStockHead.bind(storage);
     const head = vi.spyOn(storage, "readSegmentedStockHead").mockImplementation(() => {
-      if (dependencyFailed) { diagnosticReads += 1; throw probeError; }
+      if (dependencyFailed && probe === "head") { diagnosticReads += 1; throw probeError; }
       return readHead();
+    });
+
+    const readOperation = storage.readOperation.bind(storage);
+    const operationRead = vi.spyOn(storage, "readOperation").mockImplementation((operationId) => {
+      if (dependencyFailed && probe === "operation") { diagnosticReads += 1; throw probeError; }
+      return readOperation(operationId);
     });
     const dependency = vi.spyOn(storage, "querySegmentedReservations").mockImplementation(() => {
       dependencyFailed = true;
@@ -114,7 +120,7 @@ describe("indexed ordinary reservation lifecycle", () => {
       expect(diagnosticReads).toBe(1);
       expect(world).not.toHaveBeenCalled();
     } finally {
-      world.mockRestore(); dependency.mockRestore(); head.mockRestore();
+      world.mockRestore(); dependency.mockRestore(); head.mockRestore(); operationRead.mockRestore();
     }
     expect(storage.readSegmentedStockHead()).toEqual(before);
     expect(await storage.readOperation("diagnostic-reservation")).toBeUndefined();

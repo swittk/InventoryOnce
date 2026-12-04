@@ -21,7 +21,7 @@ function observed(quantity: string) {
 }
 
 describe("indexed physical count lifecycle", () => {
-  it("preserves count planning failure when the diagnostic head read fails", async () => {
+  it.each([["position", "head"], ["position", "operation"], ["catalogue", "operation"]] as const)("preserves count %s failure when the diagnostic %s read fails", async (dependencyKind, probe) => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);
     await inventory.stock.receive({
@@ -39,18 +39,39 @@ describe("indexed physical count lifecycle", () => {
     const before = storage.readSegmentedStockHead();
     const planningError = new Error("Selected dependency read failed.");
     const probeError = new Error("Diagnostic publication head failed.");
-    /** Only the head probe after dependency failure rejects. */
+    /** Only the selected diagnostic after dependency failure rejects. */
     let dependencyFailed = false;
     let diagnosticReads = 0;
     const readHead = storage.readSegmentedStockHead.bind(storage);
     const head = vi.spyOn(storage, "readSegmentedStockHead").mockImplementation(() => {
-      if (dependencyFailed) { diagnosticReads += 1; throw probeError; }
+      if (dependencyFailed && probe === "head") { diagnosticReads += 1; throw probeError; }
       return readHead();
     });
-    const dependency = vi.spyOn(storage, "readPositionSegment").mockImplementation(() => {
-      dependencyFailed = true;
-      throw planningError;
+
+    const readOperation = storage.readOperation.bind(storage);
+    const operationRead = vi.spyOn(storage, "readOperation").mockImplementation((operationId) => {
+      if (dependencyFailed && probe === "operation") { diagnosticReads += 1; throw probeError; }
+      return readOperation(operationId);
     });
+
+    /** Wait until the count owner enters its captured catalogue preparation. */
+    let countCaptured = false;
+    const readState = storage.readSegmentedCountState.bind(storage);
+    const countState = vi.spyOn(storage, "readSegmentedCountState").mockImplementation((input) => {
+      countCaptured = true;
+      return readState(input);
+    });
+    const readCatalog = storage.readInventoryCatalogRecords.bind(storage);
+    const dependency = dependencyKind === "catalogue"
+      ? vi.spyOn(storage, "readInventoryCatalogRecords").mockImplementation((input) => {
+        if (!countCaptured) return readCatalog(input);
+        dependencyFailed = true;
+        throw planningError;
+      })
+      : vi.spyOn(storage, "readPositionSegment").mockImplementation(() => {
+        dependencyFailed = true;
+        throw planningError;
+      });
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Diagnostic recovery requested a world."));
     try {
       await expect(inventory.counts.replaceAbsolute({
@@ -74,7 +95,7 @@ describe("indexed physical count lifecycle", () => {
       expect(diagnosticReads).toBe(1);
       expect(world).not.toHaveBeenCalled();
     } finally {
-      world.mockRestore(); dependency.mockRestore(); head.mockRestore();
+      world.mockRestore(); dependency.mockRestore(); head.mockRestore(); operationRead.mockRestore(); countState.mockRestore();
     }
     expect(storage.readSegmentedStockHead()).toEqual(before);
     expect(await storage.readOperation("diagnostic-count")).toBeUndefined();

@@ -1,4 +1,5 @@
 import type { InventoryCatalog } from "./catalog.js";
+import type { InventoryClock } from "./coordinator.js";
 import {
   inventoryFungibilityMemberSelector,
   normalizeInventoryFungibilityScope,
@@ -276,7 +277,11 @@ function mergeReservationDependencies(target: InventoryReservationBook, source: 
 }
 
 /** Read-only preview inputs whose native dependency capture stays behind the grouped facade. */
-export interface ReadInventoryScopedFungibilityPlanInput extends Omit<PlanInventoryFungibilityAllocationInput, "catalog" | "world"> {
+export interface ReadInventoryScopedFungibilityPlanInput extends Omit<PlanInventoryFungibilityAllocationInput, "catalog" | "world" | "atEpochMs"> {
+  /** Resolve omitted current time after this attempt captures its opening publication head. */
+  readonly clock: InventoryClock;
+  /** Explicit physical eligibility cut; omitted previews sample the clock on each attempt. */
+  readonly atEpochMs?: number;
   /** Current durable adapter; explicit canonical adapters return undefined to the facade. */
   readonly storage: InventoryDurableStorage;
   /** Complete definitions only for intentional genesis configuration. */
@@ -287,15 +292,17 @@ export interface ReadInventoryScopedFungibilityPlanInput extends Omit<PlanInvent
 
 /** Plan from one accepted native head, retrying contention without materializing a world. */
 export async function readInventoryScopedFungibilityPlan(input: ReadInventoryScopedFungibilityPlanInput): Promise<InventoryFungibilityAllocationPlan | undefined> {
-  const { storage, configuredCatalog, deficitPolicy, ...request } = input;
+  const { storage, configuredCatalog, deficitPolicy, clock, ...request } = input;
   if (!inventoryStorageSupportsScopedFungibility(storage)) return undefined;
   for (let attempt = 0; attempt < 8; attempt += 1) {
     const catalogContext = await prepareInventoryScopedCatalog({ storage,
       ...(configuredCatalog === undefined ? {} : { configuredCatalog }),
       keys: [{ kind: InventoryCatalogRecordKind.FungibilityRevision, id: request.fungibilityRevisionId }] });
     try {
-      const context = await readInventoryScopedFungibilityContext({ ...request, storage, catalogContext });
-      const result = planInventoryFungibilityAllocationInContext({ ...request, context, catalog: catalogContext.catalog }, deficitPolicy);
+      /** Each accepted head gets its own current cut; explicit physical and claim times remain unchanged. */
+      const attemptRequest = { ...request, atEpochMs: request.atEpochMs ?? clock.nowEpochMs() };
+      const context = await readInventoryScopedFungibilityContext({ ...attemptRequest, storage, catalogContext });
+      const result = planInventoryFungibilityAllocationInContext({ ...attemptRequest, context, catalog: catalogContext.catalog }, deficitPolicy);
       if (!inventoryPublicationHeadsMatch(catalogContext.head, await storage.readSegmentedStockHead())) continue;
       return result;
     } catch (error) {

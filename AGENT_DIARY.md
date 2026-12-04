@@ -4159,3 +4159,11 @@ Keyed catalogue admission reuses immutable retained collection definitions while
 Explicit collection activation reads the accepted target without reopening its nested tree. A real collection dependency promotes the same target to recursive preparation, including when activation and a new parent occur together. Ordinary prepared lookups retain recursive membership behavior.
 
 Focused regression cases count retained collection lookups, compare exact activation reads, and preserve canonical definition, new roll-up membership, missing-reference and cycle controls.
+
+## 2026-12-04 — Preserve recovery errors and capture current preview time
+
+Catalogue, reservation, transfer and count recovery now separate a possibly unavailable operation or journal lookup from authoritative retained-intent validation and durable repair. A failed diagnostic lookup preserves the original admission or planning failure. Found operations still validate exact intent and expose genuine repair failures.
+
+Fungibility previews resolve omitted physical time after capturing each native attempt's opening head, and after reading the canonical world. A retried native attempt samples again. Explicit physical and reservation cuts retain their authored values, and the existing bounded contention policy is unchanged.
+
+Six lookup-failure cases and three real peer-hold timing cases failed on the unchanged production source. The timing cases cover native capture, canonical capture and a contended native retry, with explicit historical-time controls. After the corrections, both strict TypeScript checks and all 246 tests across the five affected files passed. An earlier test-fixture method-name compile error is preserved separately and supplied no runtime evidence. Required full qualification, regenerated assurance and exact package/application evidence remain integration work. Version remains 0.1.2.
