@@ -4087,3 +4087,10 @@ Integrated all finite Review27 source and test dispositions through `2bdd04a2f2d
 - M11: independently trap whole-world reads around the indexed eventless count start and first configured-definition receipt; the canonical cases each demonstrate actual world acquisition.
 - M17: retain the catalogue-plus-stock contention case and add a real stock-only publication under the unchanged catalogue root. Both cases require the accepted callback revision, current selected rows, and correct active definition.
 - These are finite test-oracle improvements with no production change. Strict test compilation and all 72 cases in the three complete indexed clinical parity, read-model, and documentation files pass with stable input hashes. Actual receipts remain in restart-20261204/review28-root/root-oracles.
+
+
+### 2026-12-04 — Preserve authored measurement axis order in previews
+
+- Transformation preview sufficiency now indexes available independent measurements by axis identity. Catalogue-admitted recipes retain authored order; exact quantities, missing positive axes and the scalar fast path keep their existing behavior.
+- The existing transformation fixture publishes measured stock and compares sorted and authored-order recipes with a missing-volume control. Available measurements, selected positions and the unchanged durable world are checked exactly. Unchanged production source passed the controls and incorrectly rejected the sufficient authored-order recipe.
+- Both strict TypeScript configurations and all 66 cases in the complete transformation, transfer lifecycle, indexed transfer lifecycle and documentation suites pass. Authored decimal scale remains part of current quantity and command intent; replay fingerprint normalization was not added.
