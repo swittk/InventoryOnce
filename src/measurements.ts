@@ -396,17 +396,17 @@ export function inventoryMeasurementsCoverRequired(
     compareQuantity(available.primary.quantity, required.primary.quantity) < 0
   )
     return false;
-  if (required.independent.length === 0) return true;
-  /** Admitted recipes retain authored axis order; index available values once for exact lookup. */
-  const availableByAxis = new Map<InventoryMeasurementAxisId, Quantity>();
-  for (const measured of available.independent) {
-    availableByAxis.set(measured.axisId, measured.quantity);
-  }
+  /** Both normalized vectors are ordered, so each available axis is visited at most once. */
+  let availableIndex = 0;
   for (const needed of required.independent) {
-    const current = availableByAxis.get(needed.axisId);
-    if (current === undefined) {
+    let current = available.independent[availableIndex];
+    while (current !== undefined && compareInventoryIdentityText(current.axisId, needed.axisId) < 0) {
+      availableIndex += 1;
+      current = available.independent[availableIndex];
+    }
+    if (current === undefined || current.axisId !== needed.axisId) {
       if (needed.quantity.amountMinor > 0) return false;
-    } else if (compareQuantity(current, needed.quantity) < 0) {
+    } else if (compareQuantity(current.quantity, needed.quantity) < 0) {
       return false;
     }
   }

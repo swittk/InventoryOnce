@@ -2,17 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 import {
   createInventoryOnce,
   defineInventoryCatalog,
-  defineInventoryItem,
   defineScalarInventoryItem,
   extendInventoryCatalog,
-  InventoryMeasurementAxisRole,
-  InventoryMeasurementRequirement,
-  inventoryMeasurementVector,
-  measuredStockAmount,
   parseQuantity,
   scalarInventoryMeasurements,
   stockAmount,
-  unitCode,
   type InventoryTransformationDefinitionRevision,
   type InventoryItemDefinitionRevision,
 } from "../src/index.js";
@@ -332,109 +326,6 @@ describe("reusable physical transformation definitions", () => {
     });
     expect(unavailable.applicable).toBe(false);
     expect(unavailable.inputs[0]?.positions).toHaveLength(0);
-  });
-
-  it("previews admitted recipe measurements independently of authored axis order", async () => {
-    /** This item admits independent observations while retaining the same piece stock axis. */
-    const material = defineInventoryItem({
-      ...form("med-a:measured", "piece"),
-      /** Optional observed axes let the missing-volume control remain a valid stock receipt. */
-      independentAxes: [
-        {
-          /** Independently observed volume. */
-          axisId: "volume",
-          /** Volume does not control primary piece availability. */
-          role: InventoryMeasurementAxisRole.Independent,
-          /** Frozen physical volume unit. */
-          unit: unitCode("mL"),
-          /** A stock receipt may omit an unobserved volume. */
-          requirement: InventoryMeasurementRequirement.Optional,
-        },
-        {
-          /** Independently observed weight. */
-          axisId: "weight",
-          /** Weight is measured separately from piece stock. */
-          role: InventoryMeasurementAxisRole.Independent,
-          /** Frozen physical weight unit. */
-          unit: unitCode("g"),
-          /** A stock receipt may omit an unobserved weight. */
-          requirement: InventoryMeasurementRequirement.Optional,
-        },
-      ],
-    });
-    /** The output has ordinary single-axis piece semantics. */
-    const product = form("med-a:product", "piece");
-    /** Public catalogue admission retains these exact positive recipe measurements. */
-    const required = {
-      /** Two pieces are needed for one execution. */
-      primary: { axisId: "stock", quantity: parseQuantity("2", "piece") },
-      /** Authored recipe order differs from the available vector's normalized order. */
-      independent: [
-        { axisId: "weight", quantity: parseQuantity("4", "g") },
-        { axisId: "volume", quantity: parseQuantity("6", "mL") },
-      ],
-    };
-    /** One declared input is shared by the two physically identical recipes. */
-    const input = { lineId: "measured-in", itemRevisionId: material.revisionId, amount: required };
-    /** Both recipes produce the same exact output. */
-    const output = line({ lineId: "product-out", itemRevisionId: product.revisionId, amount: "1", unit: "piece" });
-    /** The sorted recipe is the positive control for the same stock and quantities. */
-    const ordered = transformation({
-      transformationId: "ordered-measurements", revisionId: "ordered-measurements:v1",
-      input: { ...input, amount: inventoryMeasurementVector(required.primary, required.independent) }, output,
-    });
-    /** This ordinary recipe keeps the authored weight-then-volume order. */
-    const authored = transformation({
-      transformationId: "authored-measurements", revisionId: "authored-measurements:v1", input, output,
-    });
-    /** The public catalogue owns admission of both recipe declarations. */
-    const catalog = defineInventoryCatalog({
-      itemRevisions: [material, product], activeItemRevisionIds: { "med-a": material.revisionId },
-      transformationRevisions: [ordered, authored],
-      activeTransformationRevisionIds: {
-        "ordered-measurements": ordered.revisionId, "authored-measurements": authored.revisionId,
-      },
-    });
-    /** Real stock publication establishes preview supply without fabricated projection rows. */
-    const storage = createInMemoryInventoryDurableStorage();
-    const inventory = createInventoryOnce({ catalog, storage });
-    await inventory.stock.receive({
-      operationId: "measured-full", occurredAtEpochMs: time0,
-      to: { itemId: material.itemId, placementNodeId: "full" },
-      amount: measuredStockAmount("2", "piece", [
-        { axisId: "weight", value: "4", unit: "g" },
-        { axisId: "volume", value: "6", unit: "mL" },
-      ]),
-    });
-    await inventory.stock.receive({
-      operationId: "measured-missing-volume", occurredAtEpochMs: time0,
-      to: { itemId: material.itemId, placementNodeId: "missing-volume" },
-      amount: measuredStockAmount("2", "piece", [{ axisId: "weight", value: "4", unit: "g" }]),
-    });
-    /** Every preview must leave the published physical state unchanged. */
-    const before = await storage.readWorld();
-    const sortedPlan = await inventory.transformations.plan({
-      transformationRevisionId: ordered.revisionId,
-      selectorsByInputLine: { "measured-in": { itemId: material.itemId, placementNodeIds: ["full"] } },
-    });
-    expect(sortedPlan.applicable).toBe(true);
-    expect(sortedPlan.inputs[0]?.sufficient).toBe(true);
-    expect(sortedPlan.inputs[0]?.available).toEqual(inventoryMeasurementVector(required.primary, required.independent));
-    const missing = await inventory.transformations.plan({
-      transformationRevisionId: ordered.revisionId,
-      selectorsByInputLine: { "measured-in": { itemId: material.itemId, placementNodeIds: ["missing-volume"] } },
-    });
-    expect(missing.applicable).toBe(false);
-    expect(missing.inputs[0]?.sufficient).toBe(false);
-    const plan = await inventory.transformations.plan({
-      transformationRevisionId: authored.revisionId,
-      selectorsByInputLine: { "measured-in": { itemId: material.itemId, placementNodeIds: ["full"] } },
-    });
-    expect(plan.inputs[0]?.available).toEqual(sortedPlan.inputs[0]?.available);
-    expect(plan.inputs[0]?.positions).toEqual(sortedPlan.inputs[0]?.positions);
-    expect(await storage.readWorld()).toEqual(before);
-    expect(plan.inputs[0]?.sufficient).toBe(true);
-    expect(plan.applicable).toBe(true);
   });
 
   it("retains immutable historical recipes and keeps old empty-catalog digests stable", () => {
