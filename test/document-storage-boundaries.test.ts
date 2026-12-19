@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { createInventoryOnce, defineInventoryCatalog, defineScalarInventoryItem, InventoryDeficitPolicy, stockAmount } from '../src/index.js';
+import { createInventoryOnce, defineInventoryCatalog, defineScalarInventoryItem, InventoryDeficitPolicy, parseQuantity, stockAmount } from '../src/index.js';
 import { createInventoryReceiptEvent } from '../src/kernel.js';
 import { applyInventoryMigrationPlan, defineInventoryMigration, dryRunInventoryMigration, resumeInventoryMigrationManifest } from '../src/migrations-api.js';
 import { INVENTORY_ONCE_HEAD_CLASS, INVENTORY_ONCE_HISTORY_CLASS } from '../src/document-storage-api.js';
@@ -23,6 +23,7 @@ import {
 import { InventoryOnceIndexedReaders } from '../src/document-storage/indexed-state-readers.js';
 import { withInventoryReadSnapshot } from '../src/document-storage/read-snapshot.js';
 
+/** Port returning one persisted row per page, with an optional first compact CAS miss. */
 function shortPagePort() {
   const rows = new Map<string, InventoryOnceAtomicDocument>();
   const fail = { compactOnce: false };
@@ -232,6 +233,7 @@ it('recovers a staged retry after a speculative append loses CAS and rejects dup
   expect((await fast.readSegmentedStockHead()).worldRevision).toBe(base + 1);
 });
 
+/** Publish the catalogue and placement; return an eligible receipt still to commit. */
 async function compactInventoryFixture(namespaceId: string, documents: InventoryOnceAtomicDocumentPort) {
   const catalog = defineInventoryCatalog({
     itemRevisions: [defineScalarInventoryItem({ itemId: 'item', revisionId: 'item-v1', unit: 'piece' })],
@@ -484,6 +486,36 @@ it('keeps world-only projection facts in step with ordinary receipts', async () 
   expect(await covered.summary()).toEqual({ stockedPositions: 1 });
 });
 
+it('refreshes world projections after eventless counts and reservations', async () => {
+  const { port } = shortPagePort();
+  const namespaceId = 'eventless-world-projector';
+  const storage = new AtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId, extension: {
+    factKinds: ['test-summary'],
+    async projectEvent() { return []; },
+    projectWorld(world) {
+      return [inventoryOnceStateFact('test-summary', 'total', {
+        counts: Object.keys(world.counts.counts).length,
+        reservations: Object.keys(world.reservations.reservations).length,
+      })];
+    },
+  } });
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [defineScalarInventoryItem({ itemId: 'supply', revisionId: 'v1', unit: 'piece' })],
+    activeItemRevisionIds: { supply: 'v1' },
+  });
+  const inventory = createInventoryOnce({ storage, catalog, clock: { nowEpochMs: () => 20 } });
+  await inventory.stock.receive({ operationId: 'receive-summary-stock', occurredAtEpochMs: 1,
+    to: { itemId: 'supply', placementNodeId: 'store' }, amount: stockAmount('2', 'piece') });
+  const facts = new InventoryOnceIndexedState(port, namespaceId);
+  expect(await facts.value('test-summary', 'total')).toEqual({ counts: 0, reservations: 0 });
+  await inventory.counts.start({ operationId: 'count-summary', countId: 'count-summary',
+    startedAtEpochMs: 4, selector: { itemId: 'supply', withinPlacementNodeIds: ['store'] } });
+  expect(await facts.value('test-summary', 'total')).toEqual({ counts: 1, reservations: 0 });
+  await inventory.reservations.reserve({ operationId: 'reservation-summary', reservationId: 'reservation-summary',
+    itemRevisionId: 'v1', selector: { itemId: 'supply' }, requested: parseQuantity('1', 'piece'), createdAtEpochMs: 5 });
+  expect(await facts.value('test-summary', 'total')).toEqual({ counts: 1, reservations: 1 });
+});
+
 it('reports failed asynchronous initialization through the first storage operation', async () => {
   const { port } = shortPagePort();
   const original = new Error('database schema is unavailable');
@@ -499,6 +531,7 @@ it('reports failed asynchronous initialization through the first storage operati
 it.each([false, true])('keeps the predecessor after a partial indexed state write (canonical %s)', async (canonical) => {
   const { port } = shortPagePort();
   const observed: (string | undefined)[] = [];
+  let positionKey: string | undefined;
   let failAfterPosition = false;
   const documents: InventoryOnceAtomicDocumentPort = {
     ...port,
@@ -520,6 +553,7 @@ it.each([false, true])('keeps the predecessor after a partial indexed state writ
       async beforeStatePage(_revision, _page, rows, previous) {
         const positions = rows.filter(r => r.recordKind === 'position');
         if (!positions.length) return;
+        positionKey = positions[0]!.recordKey;
         const prior = await previous.factsByKeys('position', positions.map(r => r.recordKey));
         observed.push(prior[0]?.payloadJson);
       },
@@ -534,6 +568,10 @@ it.each([false, true])('keeps the predecessor after a partial indexed state writ
   const receipt = { occurredAtEpochMs: 1, to: { itemId: 'supply', placementNodeId: 'store' },
     amount: stockAmount('1', 'piece') };
   await inventory.stock.receive({ ...receipt, operationId: 'predecessor-opening' });
+  expect(observed).toEqual([undefined]);
+  const state = new InventoryOnceIndexedState(documents, 'partial-predecessor-' + canonical);
+  const original = (await state.fact('position', positionKey!))?.payloadJson;
+  expect(original).toBeDefined();
   failAfterPosition = true;
   await expect(inventory.stock.receive({ ...receipt, operationId: 'predecessor-second' }))
     .rejects.toThrow('state writer interrupted');
@@ -541,5 +579,90 @@ it.each([false, true])('keeps the predecessor after a partial indexed state writ
   expect(observed[1]).toBeDefined();
   await storage.readSegmentedStockHead();
   expect(observed).toHaveLength(3);
-  expect(observed[2]).toBe(observed[1]);
+  expect(observed).toEqual([undefined, original, original]);
+});
+
+it('keeps the namespace writable when a peer aborts the same migration during begin', async () => {
+  const { port } = shortPagePort();
+  const namespaceId = 'migration-abort-before-claim';
+  const { storage, catalog } = await compactInventoryFixture(namespaceId, port);
+  const migrationId = 'aborted-before-competing-claim';
+  const plan = defineInventoryMigration({ catalog, declaration: {
+    migrationId, sourceSystem: 'validated-source', cutoverAtEpochMs: 10, openingStock: [],
+  } });
+  const dryRun = dryRunInventoryMigration({ catalog, plan, targetWorld: await storage.readWorld() });
+  type Begin = Parameters<typeof storage.beginMigrationManifest>[0];
+  let exact: Begin | undefined;
+  class Capture extends AtomicDocumentInventoryOnceDurableStorage {
+    override async beginMigrationManifest(input: Begin): ReturnType<typeof storage.beginMigrationManifest> {
+      exact = input;
+      throw new Error('capture the normal begin input');
+    }
+  }
+  await expect(applyInventoryMigrationPlan({ catalog, storage: new Capture({ namespaceId, documents: port }),
+    plan, dryRun, clock: { nowEpochMs: () => 30 } })).rejects.toThrow('capture the normal begin input');
+  const input = exact!;
+  let raced = false;
+  const waiter = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, documents: {
+    ...port,
+    async read(family, id) {
+      const before = await port.read(family, id);
+      if (family === INVENTORY_ONCE_HISTORY_CLASS && before === undefined && !raced) {
+        raced = true;
+        expect((await storage.beginMigrationManifest(input)).created).toBe(true);
+        expect(await storage.abortMigrationManifest(migrationId)).toMatchObject({ state: 'aborted' });
+      }
+      return before;
+    },
+  } });
+  await expect(waiter.beginMigrationManifest(input)).rejects.toThrow(/aborted/i);
+  expect(raced).toBe(true);
+  await expect(storage.listApplyingMigrationManifests({ limit: 1 })).resolves.toEqual([]);
+  const fresh = defineInventoryMigration({ catalog, declaration: {
+    migrationId: 'after-abort-next', sourceSystem: 'validated-source', cutoverAtEpochMs: 10, openingStock: [],
+  } });
+  await expect(applyInventoryMigrationPlan({ catalog, storage, plan: fresh,
+    dryRun: dryRunInventoryMigration({ catalog, plan: fresh, targetWorld: await storage.readWorld() }),
+    clock: { nowEpochMs: () => 30 } })).resolves.toBeDefined();
+});
+
+it('does not reacquire a staged count after seeing its retained abort', async () => {
+  const { port } = shortPagePort();
+  const namespaceId = 'abort-segmented-count-before-claim';
+  const { storage, catalog, draft } = await compactInventoryFixture(namespaceId, port);
+  expect(await storage.commitSegmentedStockEvent(draft)).toBeDefined();
+  type CountInput = Parameters<typeof storage.commitSegmentedCountOperation>[0];
+  let exact: CountInput | undefined;
+  class Capture extends AtomicDocumentInventoryOnceDurableStorage {
+    override async commitSegmentedCountOperation(input: CountInput): ReturnType<typeof storage.commitSegmentedCountOperation> {
+      exact = input;
+      throw new Error('capture the normal segmented count');
+    }
+  }
+  const operationId = 'aborted-staged-count';
+  const inventory = createInventoryOnce({ storage: new Capture({ namespaceId, documents: port }),
+    catalog, clock: { nowEpochMs: () => 30 } });
+  await expect(inventory.counts.start({ operationId, countId: 'staged', startedAtEpochMs: 9,
+    selector: { itemId: 'item', withinPlacementNodeIds: ['source'] } })).rejects.toThrow('capture the normal segmented count');
+  const input = exact!;
+  const peer = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId,
+    failpoint({ stage, timing }) {
+      if (stage === InventoryStorageWriteStage.Begin && timing === 'after') throw new Error('stop after claim');
+    },
+  });
+  let reads = 0;
+  class Waiter extends AtomicDocumentInventoryOnceDurableStorage {
+    override async readOperation(id: string): ReturnType<typeof storage.readOperation> {
+      if (id === operationId && ++reads === 2) {
+        await expect(peer.commitSegmentedCountOperation(input)).rejects.toThrow('stop after claim');
+        expect(await storage.abort(operationId)).toMatchObject({ state: 'aborted' });
+      }
+      return super.readOperation(id);
+    }
+  }
+  const waiter = new Waiter({ namespaceId, documents: port });
+  await expect(waiter.commitSegmentedCountOperation(input)).rejects.toThrow('Aborted inventory operation identity cannot be reused');
+  expect(reads).toBe(2);
+  expect(await storage.listApplyingOperations({ limit: 1 })).toEqual([]);
+  expect((await storage.readWorld()).counts.counts).toEqual({});
 });

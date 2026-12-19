@@ -1504,7 +1504,9 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   async commitSegmentedReservationOperation(
     input: CommitInventorySegmentedReservationOperationInput
   ): Promise<CommitInventoryReservationOperationResult | undefined> {
-    if (this.worldProjectionOnly) {
+    // An eventless change has no event for the native projector to apply.
+    // Let the world projector see the new reservation or count instead.
+    if (this.worldProjectionOnly || (input.event === undefined && this.extension?.projectWorld)) {
       await this.ready;
       return undefined;
     }
@@ -1669,7 +1671,9 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   async commitSegmentedCountOperation(
     input: CommitInventorySegmentedCountOperationInput
   ): Promise<CommitInventoryCountOperationResult | undefined> {
-    if (this.worldProjectionOnly) {
+    // An eventless change has no event for the native projector to apply.
+    // Let the world projector see the new reservation or count instead.
+    if (this.worldProjectionOnly || (input.event === undefined && this.extension?.projectWorld)) {
       await this.ready;
       return undefined;
     }
@@ -1816,8 +1820,14 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   ): Promise<boolean | undefined> {
     /** A retained operation owns replay; an eventful journal-only retry needs core to bind its receipt. */
     const existingOperation = await this.readOperation(operationId);
+    if (existingOperation) {
+      if (existingOperation.intentFingerprint !== intentFingerprint)
+        throw new Error('InventoryOnce operationId has a different retained intent.');
+      if (existingOperation.state === InventoryDurableOperationState.Aborted)
+        throw new Error('Aborted inventory operation identity cannot be reused.');
+      return false;
+    }
     if (
-      existingOperation === undefined &&
       (await this.journal.findEventByOperationId(operationId, head.recordSequence)) !== undefined
     ) {
       // Keep a peer's applying fence and a moved head ahead of the identity check.
@@ -1831,7 +1841,6 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       return undefined;
     }
     if (
-      existingOperation === undefined &&
       plan.event !== undefined &&
       (await this.journal.findEventById(plan.event.eventId, head.recordSequence)) !== undefined
     ) {
@@ -2917,6 +2926,9 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     validateInventoryMigrationManifestBeginInput(input);
     await this.fire(InventoryStorageWriteStage.MigrationBegin, 'before', input.migrationId);
     await this.compactTerminalFence();
+    // Capture the epoch before the exact receipt so a peer that aborts
+    // and releases this identity cannot leave us holding a new stale claim.
+    const head = await this.readHead();
     const history = await this.readMigrationHistory(input.migrationId);
     if (history !== undefined) {
       assertMigrationHistoryMatchesBegin(history, input);
@@ -2924,7 +2936,6 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       await this.fire(InventoryStorageWriteStage.MigrationBegin, 'after', input.migrationId);
       return { manifest, created: false };
     }
-    const head = await this.readHead();
     if (head.fenceKind === InventoryOnceFenceKind.Migration && head.fenceId === input.migrationId) {
       assertFenceIntent(head, input.planDigest);
       const manifest = await this.migrationFromHead(head);

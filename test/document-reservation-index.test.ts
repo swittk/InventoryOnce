@@ -222,6 +222,7 @@ async function createFixture(initialize = true) {
   };
 }
 
+/** Stored document port and query counters shared by the reservation index tests. */
 type IndexFixture = Awaited<ReturnType<typeof createFixture>>;
 
 /** Freeze one actual incremental plan without writing any state rows. */
