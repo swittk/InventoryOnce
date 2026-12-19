@@ -23,6 +23,7 @@ import {
   type InventoryOnceStatePlanManifest,
 } from './immutable-state-plan-store.js';
 import type { InventoryOnceReadSnapshot } from './read-snapshot.js';
+import { leaseInventorySnapshotReader } from './read-snapshot.js';
 import {
   InventoryOnceStateRecordKind as StateKind,
   InventoryOnceWorldDeltaFields,
@@ -775,6 +776,11 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         if (root !== head.catalogRoot)
           throw new InventoryCatalogRevisionConflictError(root, head.catalogRoot);
       };
+      let open = true;
+      /** Even a nested stock/topology reader expires with the callback. */
+      const assertOpen = () => {
+        if (!open) throw new Error('InventoryOnce read snapshot has expired.');
+      };
       const snapshot: InventoryOnceReadSnapshot = {
         guarantee: this.guarantee,
         readSegmentedStockHead: /** Supply the read segmented stock head required by this indexed read or write. */ () => stockHead,
@@ -786,17 +792,19 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
           assertRoot(input.catalogRoot);
           return this.catalogRecordPage(input, readKeys);
         },
-        readPositionSegment: /** Supply the read position segment required by this indexed read or write. */ () => readers.positionReader(),
-        readPlacementSegment: /** Supply the read placement segment required by this indexed read or write. */ () => readers.placementReader(),
+        readPositionSegment: /** Supply the read position segment required by this indexed read or write. */ () => leaseInventorySnapshotReader(readers.positionReader(), assertOpen),
+        readPlacementSegment: /** Supply the read placement segment required by this indexed read or write. */ () => leaseInventorySnapshotReader(readers.placementReader(), assertOpen),
         readSegmentedStockPool: /** Supply the read segmented stock pool required by this indexed read or write. */ (input) => readers.stockPool(input),
         readSegmentedDirectContents: /** Supply the read segmented direct contents required by this indexed read or write. */ (input) => readers.directContents(input),
       };
       let result: T;
       try {
-        result = await read(snapshot);
+        result = await read(leaseInventorySnapshotReader(snapshot, assertOpen));
       } catch (error) {
         if ((await this.readHeadUninitialized()).revision !== head.revision) continue;
         throw error;
+      } finally {
+        open = false;
       }
       if ((await this.readHeadUninitialized()).revision === head.revision) return result;
     }
@@ -807,24 +815,39 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   async readSegmentedStockPool(
     input: ReadInventorySegmentedStockPoolInput
   ): Promise<InventoryScopedStockPool> {
-    for (let attempt = 0; attempt < 8; attempt++) {
-      const head = await this.readHead();
-      try {
-        const pool = await (await this.indexedReaders(head)).stockPool(input);
-        if ((await this.readHead()).revision === head.revision) return pool;
-      } catch (error) {
-        // A committed rotation can mix old and new node links before the closing read repairs the head.
-        if ((await this.readHead()).revision === head.revision) throw error;
-      }
-    }
-    throw new Error('InventoryOnce stock pool changed while reading.');
+    return this.readWithPublishedRevision(
+      /** Read only the requested stock scope. */
+      (readers: InventoryOnceIndexedReaders) => readers.stockPool(input),
+      'InventoryOnce stock pool changed while reading.'
+    );
   }
 
   /** Resolve direct contents without inspecting unrelated inventory. */
   async readSegmentedDirectContents(
     input: ReadInventorySegmentedDirectContentsInput
   ): Promise<InventorySegmentedDirectContents> {
-    return (await this.indexedReaders()).directContents(input);
+    return this.readWithPublishedRevision(
+      /** Read all parts of the direct-contents proof against one revision. */
+      (readers: InventoryOnceIndexedReaders) => readers.directContents(input),
+      'InventoryOnce direct contents changed while reading.'
+    );
+  }
+
+  /** A slow peer may advance publication while several mutable indexes are read. */
+  private async readWithPublishedRevision<T>(
+    read: (readers: InventoryOnceIndexedReaders) => Promise<T>,
+    conflict: string,
+  ): Promise<T> {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const head = await this.readHead();
+      try {
+        const value = await read(await this.indexedReaders(head));
+        if ((await this.readHead()).revision === head.revision) return value;
+      } catch (error) {
+        if ((await this.readHead()).revision === head.revision) throw error;
+      }
+    }
+    throw new Error(conflict);
   }
 
   /** Bind all row reads to one repaired publication revision. */
@@ -870,9 +893,9 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     physical: InventoryOnceStatePlan,
     countEvidence?: CountEvidence,
   ): Promise<InventoryOnceStatePlan | undefined> {
-    const project = this.extension?.projectEvent;
-    if (!project) return physical;
-    const facts = await project(event, physical.roots, this.state, countEvidence);
+    const extension = this.extension;
+    if (!extension?.projectEvent) return physical;
+    const facts = await extension.projectEvent(event, physical.roots, this.state, countEvidence);
     if (facts === undefined) return undefined;
     this.assertExtensionFacts(facts);
     return { rows: [...physical.rows, ...facts], roots: physical.roots };
@@ -893,7 +916,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   ): InventoryOnceStatePlan {
     const project = this.extension?.projectWorld;
     return inventoryOnceStatePlanFromWorlds(before, after, roots, project && (/** Resolve the selected typed input for this indexed operation. */ (world) => {
-      const facts = project(world);
+      const facts = project.call(this.extension, world);
       this.assertExtensionFacts(facts);
       return facts;
     }));
@@ -2091,6 +2114,10 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     readonly recordedAtEpochMs: number;
   }): Promise<CommitInventorySegmentedStockEventResult | undefined> {
     const { head, event, statePlan, intentFingerprint, recordedAtEpochMs } = input;
+    // The bounded lookup observes only the captured prefix; a later publication
+    // is rejected by the same head CAS used for this compact attempt.
+    if (await this.journal.findEventById(event.eventId, head.recordSequence))
+      throw new Error('InventoryOnce eventId already belongs to a retained event.');
     const publication = await this.worldDeltas.publishAppend(
       head, event, statePlan, intentFingerprint, recordedAtEpochMs
     );
@@ -2655,20 +2682,29 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   ): Promise<InventoryOperationReceipt> {
     const operationId = head.fenceId;
     await this.fire(InventoryStorageWriteStage.Complete, 'before', operationId);
-    const deltaId = this.worldDeltas.id(head.fenceBaseRevision, operationId);
+    const current = this.worldDeltas.claimedId(head.fenceBaseRevision, operationId, head.fencePlanBlobId);
+    let deltaId = current;
+    const staging = {
+      operationId,
+      intentFingerprint: head.fenceIntent,
+      previousDeltaId: head.worldDeltaHeadId,
+      baseRevision: head.fenceBaseRevision,
+      nextRevision: plan.receipt.worldRevision,
+      recordedAtEpochMs: head.fenceRecordedAt,
+      event: plan.event,
+      countDelta: plan.countDelta,
+      reservationDelta: plan.reservationDelta,
+      statePlan: plan.statePlan,
+    };
+    if (head.worldWritten && !head.worldPublished &&
+        !(await this.worldDeltas.matchesStage(staging, current))) {
+      const previous = this.worldDeltas.id(head.fenceBaseRevision, operationId);
+      if (!(await this.worldDeltas.matchesStage(staging, previous)))
+        throw new Error('InventoryOnce native staging lost its exact world delta.');
+      deltaId = previous;
+    }
     if (!head.worldWritten) {
-      const staged = await this.worldDeltas.stage({
-        operationId,
-        intentFingerprint: head.fenceIntent,
-        previousDeltaId: head.worldDeltaHeadId,
-        baseRevision: head.fenceBaseRevision,
-        nextRevision: plan.receipt.worldRevision,
-        recordedAtEpochMs: head.fenceRecordedAt,
-        event: plan.event,
-        countDelta: plan.countDelta,
-        reservationDelta: plan.reservationDelta,
-        statePlan: plan.statePlan,
-      });
+      const staged = await this.worldDeltas.stage(staging, current);
       if (!staged)
         throw new Error('InventoryOnce native operation changed after its immutable plan was frozen.');
       const stateBlob = await this.statePlans.put(plan.statePlan);
@@ -2728,14 +2764,9 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   async abort(operationId: string): Promise<InventoryDurableOperation> {
     await this.ready;
     await this.compactTerminalFence();
-    const history = await this.readOperationHistory(operationId);
-    if (history?.state === InventoryDurableOperationState.Completed) {
-      throw new Error('Completed inventory operation cannot be aborted.');
-    }
-    if (history?.state === InventoryDurableOperationState.Aborted) {
-      return operationFromHistory(history);
-    }
-    let head = await this.requireOperationHead(operationId);
+    const opened = await this.readOperationHeadOrHistory(operationId);
+    if ('history' in opened) return this.abortedOperation(opened.history);
+    let head = opened.head;
     if (head.worldPublished) {
       throw new Error(
         'Published inventory operation cannot be aborted; finish plan compaction instead.'
@@ -2753,23 +2784,12 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         { abortClaimed: true }
       );
       if (claimed) {
-        head = await this.requireOperationHead(operationId);
+        head = { ...head, abortClaimed: true };
         await this.fire(InventoryStorageWriteStage.ClaimAbort, 'after', operationId);
       } else {
-        const terminal = await this.readOperationHistory(operationId);
-        if (terminal?.state === InventoryDurableOperationState.Completed) {
-          throw new Error('Completed inventory operation cannot be aborted.');
-        }
-        if (terminal?.state === InventoryDurableOperationState.Aborted) {
-          return operationFromHistory(terminal);
-        }
-        const current = await this.readHead();
-        if (
-          current.fenceKind !== InventoryOnceFenceKind.Operation ||
-          current.fenceId !== operationId
-        ) {
-          throw new Error('Inventory operation abort claim lost its durable fence.');
-        }
+        const retained = await this.readOperationHeadOrHistory(operationId);
+        if ('history' in retained) return this.abortedOperation(retained.history);
+        const current = retained.head;
         if (current.worldPublished) {
           throw new Error('Completed inventory operation cannot be aborted.');
         }
@@ -2900,14 +2920,9 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   /** Materialize and stage one complete migration target world while still invisible. */
   async writeMigrationWorld(migrationId: string): Promise<InventoryMigrationManifest> {
     await this.ready;
-    const history = await this.readMigrationHistory(migrationId);
-    if (history?.state === InventoryMigrationManifestState.Completed) {
-      return migrationFromHistory(history);
-    }
-    if (history?.state === InventoryMigrationManifestState.Aborted) {
-      throw new Error('Aborted inventory migration cannot be staged.');
-    }
-    let head = await this.requireMigrationHead(migrationId);
+    const opened = await this.readMigrationHeadOrHistory(migrationId);
+    if ('history' in opened) return this.completedMigration(opened.history, 'stage');
+    const head = opened.head;
     if (head.abortClaimed) {
       throw new Error('Aborted inventory migration cannot be staged.');
     }
@@ -2948,23 +2963,17 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     if (!written && !current.worldWritten) {
       throw new Error('InventoryOnce migration target-world CAS failed.');
     }
-    head = await this.requireMigrationHead(migrationId);
     await this.fire(InventoryStorageWriteStage.MigrationWorld, 'after', migrationId);
-    return this.migrationFromHead(head);
+    return current;
   }
 
   /** Atomically publish one staged migration world, then compact its manifest history. */
   async completeMigrationManifest(migrationId: string): Promise<InventoryMigrationManifest> {
     await this.ready;
     await this.compactTerminalFence();
-    const history = await this.readMigrationHistory(migrationId);
-    if (history?.state === InventoryMigrationManifestState.Completed) {
-      return migrationFromHistory(history);
-    }
-    if (history?.state === InventoryMigrationManifestState.Aborted) {
-      throw new Error('Aborted inventory migration cannot complete.');
-    }
-    let head = await this.requireMigrationHead(migrationId);
+    const opened = await this.readMigrationHeadOrHistory(migrationId);
+    if ('history' in opened) return this.completedMigration(opened.history, 'complete');
+    let head = opened.head;
     if (!head.worldWritten) {
       throw new Error('Migration manifest cannot complete before its full batch is staged.');
     }
@@ -3004,7 +3013,9 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
           worldPublished: true,
         }
       );
-      head = await this.requireMigrationHead(migrationId);
+      const retained = await this.readMigrationHeadOrHistory(migrationId);
+      if ('history' in retained) return this.completedMigration(retained.history, 'complete');
+      head = retained.head;
       if (!published && !head.worldPublished) {
         throw new Error('InventoryOnce migration published-head CAS failed.');
       }
@@ -3023,14 +3034,9 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   async abortMigrationManifest(migrationId: string): Promise<InventoryMigrationManifest> {
     await this.ready;
     await this.compactTerminalFence();
-    const history = await this.readMigrationHistory(migrationId);
-    if (history?.state === InventoryMigrationManifestState.Completed) {
-      throw new Error('Completed inventory migration cannot be aborted.');
-    }
-    if (history?.state === InventoryMigrationManifestState.Aborted) {
-      return migrationFromHistory(history);
-    }
-    let head = await this.requireMigrationHead(migrationId);
+    const opened = await this.readMigrationHeadOrHistory(migrationId);
+    if ('history' in opened) return this.abortedMigration(opened.history);
+    let head = opened.head;
     if (head.worldPublished) {
       throw new Error(
         'Published inventory migration cannot be aborted; finish manifest compaction instead.'
@@ -3048,23 +3054,12 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         { abortClaimed: true }
       );
       if (claimed) {
-        head = await this.requireMigrationHead(migrationId);
+        head = { ...head, abortClaimed: true };
         await this.fire(InventoryStorageWriteStage.MigrationClaimAbort, 'after', migrationId);
       } else {
-        const terminal = await this.readMigrationHistory(migrationId);
-        if (terminal?.state === InventoryMigrationManifestState.Completed) {
-          throw new Error('Completed inventory migration cannot be aborted.');
-        }
-        if (terminal?.state === InventoryMigrationManifestState.Aborted) {
-          return migrationFromHistory(terminal);
-        }
-        const current = await this.readHead();
-        if (
-          current.fenceKind !== InventoryOnceFenceKind.Migration ||
-          current.fenceId !== migrationId
-        ) {
-          throw new Error('Inventory migration abort claim lost its durable fence.');
-        }
+        const retained = await this.readMigrationHeadOrHistory(migrationId);
+        if ('history' in retained) return this.abortedMigration(retained.history);
+        const current = retained.head;
         if (current.worldPublished) {
           throw new Error('Completed inventory migration cannot be aborted.');
         }
@@ -3520,7 +3515,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       readPage: /** Read a bounded immutable page from the selected plan. */ (reference) => this.statePlans.readPage(reference),
       ...(beforeStatePage ? {
         beforeApply: /** Capture host projection evidence before overwriting this page. */ (revision: number, page: number, rows: readonly InventoryOnceStateFact[]) =>
-          beforeStatePage(revision, page, rows, this.state),
+          beforeStatePage.call(this.extension, revision, page, rows, this.state),
       } : {}),
       apply: /** Apply the verified page against the selected revision. */ (revision, roots, rows) => this.state.apply({ roots, rows }, revision),
     });
@@ -3540,15 +3535,6 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     }
     const head = parseHead(document);
     assertHeadNamespace(head, this.namespaceId);
-    return head;
-  }
-
-  /** Require the ordinary-operation fence and exact identity. */
-  private async requireOperationHead(operationId: string): Promise<InventoryOnceHeadState> {
-    const head = await this.readHead();
-    if (head.fenceKind !== InventoryOnceFenceKind.Operation || head.fenceId !== operationId) {
-      throw new Error(`Unknown inventory durable operation '${operationId}'.`);
-    }
     return head;
   }
 
@@ -3577,13 +3563,36 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     return structuredClone(history.receipt);
   }
 
-  /** Require the migration fence and exact identity. */
-  private async requireMigrationHead(migrationId: string): Promise<InventoryOnceHeadState> {
+  /** Recheck only the selected migration receipt if another writer clears its fence. */
+  private async readMigrationHeadOrHistory(migrationId: string): Promise<
+    { readonly head: InventoryOnceHeadState } | { readonly history: InventoryOnceMigrationHistoryPayload }
+  > {
     const head = await this.readHead();
-    if (head.fenceKind !== InventoryOnceFenceKind.Migration || head.fenceId !== migrationId) {
-      throw new Error(`Unknown inventory migration manifest '${migrationId}'.`);
-    }
-    return head;
+    if (head.fenceKind === InventoryOnceFenceKind.Migration && head.fenceId === migrationId) return { head };
+    const history = await this.readMigrationHistory(migrationId);
+    if (!history) throw new Error(`Unknown inventory migration manifest '${migrationId}'.`);
+    return { history };
+  }
+
+  /** Preserve the completed migration when a peer clears the fence before our next read. */
+  private completedMigration(history: InventoryOnceMigrationHistoryPayload, action: 'stage' | 'complete'): InventoryMigrationManifest {
+    if (history.state === InventoryMigrationManifestState.Aborted)
+      throw new Error(`Aborted inventory migration cannot be ${action === 'stage' ? 'staged' : 'completed'}.`);
+    return migrationFromHistory(history);
+  }
+
+  /** Only an exact aborted operation satisfies an abort retry. */
+  private abortedOperation(history: InventoryOnceOperationHistoryPayload): InventoryDurableOperation {
+    if (history.state === InventoryDurableOperationState.Completed)
+      throw new Error('Completed inventory operation cannot be aborted.');
+    return operationFromHistory(history);
+  }
+
+  /** Only an exact aborted migration satisfies an abort retry. */
+  private abortedMigration(history: InventoryOnceMigrationHistoryPayload): InventoryMigrationManifest {
+    if (history.state === InventoryMigrationManifestState.Completed)
+      throw new Error('Completed inventory migration cannot be aborted.');
+    return migrationFromHistory(history);
   }
 
   /** Read one compact terminal operation history row. */
@@ -3646,7 +3655,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         evidence = await this.writeOperationHistory(operationHistoryFromHead(head, plan, 'aborted'));
         await this.fire(InventoryStorageWriteStage.Abort, 'after', head.fenceId);
       }
-      if (evidence !== undefined) await this.publicationDocuments.releaseTerminalFence(evidence, head);
+      if (evidence !== undefined) await this.releaseObservedTerminalFence(evidence, head);
       return;
     }
     let evidence = await this.publicationDocuments.readTerminalReceiptEvidence(
@@ -3660,7 +3669,22 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       evidence = await this.writeMigrationHistory(migrationHistoryFromHead(head, plan, 'aborted'));
       await this.fire(InventoryStorageWriteStage.MigrationAbort, 'after', head.fenceId);
     }
-    if (evidence !== undefined) await this.publicationDocuments.releaseTerminalFence(evidence, head);
+    if (evidence !== undefined) await this.releaseObservedTerminalFence(evidence, head);
+  }
+
+  /** A terminal receipt may become visible after the head used to find it. */
+  private async releaseObservedTerminalFence(
+    evidence: InventoryOnceRetainedTerminalReceipt<unknown>, head: InventoryOnceHeadState,
+  ): Promise<void> {
+    const currentFlags = evidence.state === 'completed'
+      ? head.worldPublished && !head.abortClaimed
+      : !head.worldPublished && head.abortClaimed;
+    if (!currentFlags) {
+      const current = await this.readHeadUninitialized();
+      if (current.fenceKind !== head.fenceKind || current.fenceId !== head.fenceId) return;
+      head = current;
+    }
+    await this.publicationDocuments.releaseTerminalFence(evidence, head);
   }
 
   /** Fire one optional deterministic before/after persistence failpoint. */

@@ -118,9 +118,8 @@ export class InventoryOncePublicationDocuments<Head extends InventoryOnceDocumen
     kind: InventoryOnceHistoryKind,
     entityId: string,
   ): Promise<InventoryOnceRetainedTerminalReceipt<Payload> | undefined> {
-    const document = await this.documents.read(
-      INVENTORY_ONCE_HISTORY_CLASS, this.historyObjectId(kind, entityId),
-    );
+    const address = await this.terminalAddress(kind, entityId);
+    const document = address.legacy ?? await this.documents.read(INVENTORY_ONCE_HISTORY_CLASS, address.id);
     if (document === undefined) return undefined;
     if (
       document.namespaceId !== this.namespaceId || document.kind !== kind || document.entityId !== entityId
@@ -139,7 +138,7 @@ export class InventoryOncePublicationDocuments<Head extends InventoryOnceDocumen
 
   /** Freeze the byte-for-byte original receipt and disallow changed terminal retries. */
   async writeTerminalReceipt<Payload extends object>({ kind, entityId, intent, state, payload }: InventoryOnceTerminalReceiptInput<Payload>): Promise<InventoryOnceRetainedTerminalReceipt<Payload>> {
-    const objectId = this.historyObjectId(kind, entityId);
+    const { id: objectId } = await this.terminalAddress(kind, entityId);
     const payloadText = JSON.stringify(payload);
     const document: InventoryOnceAtomicDocument = {
       namespaceId: this.namespaceId, kind, entityId, intent, state,
@@ -183,9 +182,18 @@ export class InventoryOncePublicationDocuments<Head extends InventoryOnceDocumen
     }
   }
 
-  /** Preserve the original terminal receipt address. */
-  private historyObjectId(kind: InventoryOnceHistoryKind, id: string): string {
-    return inventoryOnceDurableObjectId(`inventoryonce:history:${this.namespaceId}:${kind}:${id}`);
+  /** Retain existing receipt addresses, but do not alias IDs containing an embedded history separator. */
+  private async terminalAddress(kind: InventoryOnceHistoryKind, id: string): Promise<{
+    readonly id: string;
+    readonly legacy?: InventoryOnceAtomicDocument;
+  }> {
+    const legacyId = inventoryOnceDurableObjectId(`inventoryonce:history:${this.namespaceId}:${kind}:${id}`);
+    const ambiguous = /:(operation|migration):/u;
+    if (!ambiguous.test(':' + this.namespaceId + ':') && !ambiguous.test(':' + id + ':')) return { id: legacyId };
+    const legacy = await this.documents.read(INVENTORY_ONCE_HISTORY_CLASS, legacyId);
+    if (legacy?.namespaceId === this.namespaceId && legacy.kind === kind && legacy.entityId === id)
+      return { id: legacyId, legacy };
+    return { id: inventoryOnceDurableObjectId(JSON.stringify(['inventoryonce:history:v2', this.namespaceId, kind, id])) };
   }
 }
 

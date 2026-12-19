@@ -107,6 +107,13 @@ export class InventoryOnceWorldDeltaDocuments {
     );
   }
 
+  /** A claimed plan owns a staging address distinct from all speculative appends. */
+  claimedId(baseRevision: number, operationId: string, frozenPlanId: string): string {
+    return inventoryOnceDurableObjectId(
+      JSON.stringify(['inventoryonce:claimed-world-delta:v1', this.namespaceId, baseRevision, operationId, frozenPlanId]),
+    );
+  }
+
   /** Decode and verify the state evidence used by both published-index repair passes. */
   async readPublished(id: string): Promise<InventoryOnceWorldDeltaDocument> {
     if (this.cachedDelta?.id === id) return this.cachedDelta.value;
@@ -119,14 +126,13 @@ export class InventoryOnceWorldDeltaDocuments {
     return value;
   }
 
-  /** Freeze one exact plan; report a competing same-id row without modifying the retained row. */
-  async stage(input: InventoryOnceWorldDeltaStageInput): Promise<boolean> {
+  /** Produce the same immutable scalar row for both append and claimed staging. */
+  private stageRow(input: InventoryOnceWorldDeltaStageInput): InventoryOnceAtomicDocument {
     const eventJson = JSON.stringify(input.event ?? null);
     const countDeltaJson = JSON.stringify(input.countDelta ?? null);
     const reservationDeltaJson = JSON.stringify(input.reservationDelta ?? null);
     const stateChangesJson = JSON.stringify(input.statePlan);
-    const id = this.id(input.baseRevision, input.operationId);
-    const row = {
+    return {
       namespaceId: this.namespaceId, operationId: input.operationId,
       intentFingerprint: input.intentFingerprint, previousDeltaId: input.previousDeltaId,
       baseRevision: input.baseRevision, nextRevision: input.nextRevision,
@@ -136,9 +142,25 @@ export class InventoryOnceWorldDeltaDocuments {
       reservationDeltaJson, reservationDeltaSha256: inventoryOnceDurableDigest(reservationDeltaJson),
       stateChangesJson, stateChangesSha256: inventoryOnceDurableDigest(stateChangesJson),
     };
+  }
+
+  /** Freeze one exact plan; report a competing same-id row without modifying the retained row. */
+  async stage(input: InventoryOnceWorldDeltaStageInput, id = this.id(input.baseRevision, input.operationId)): Promise<boolean> {
+    const row = this.stageRow(input);
     await this.documents.create(INVENTORY_ONCE_WORLD_DELTA_FAMILY, id, row);
-    const retained = this.decode(await this.documents.read(INVENTORY_ONCE_WORLD_DELTA_FAMILY, id));
-    return JSON.stringify(retained) === JSON.stringify(this.decode(row));
+    return this.matchesStageRow(row, id);
+  }
+
+  /** A pre-upgrade Applying head may point at the old shared address; verify its exact evidence. */
+  async matchesStage(input: InventoryOnceWorldDeltaStageInput, id: string): Promise<boolean> {
+    return this.matchesStageRow(this.stageRow(input), id);
+  }
+
+  /** Compare one prepared row without serializing its event and indexes again. */
+  private async matchesStageRow(expected: InventoryOnceAtomicDocument, id: string): Promise<boolean> {
+    const retained = await this.documents.read(INVENTORY_ONCE_WORLD_DELTA_FAMILY, id);
+    return retained !== undefined &&
+      JSON.stringify(this.decode(retained)) === JSON.stringify(this.decode(expected));
   }
 
   /** Freeze the exact event and state plan, then append their pointer against the repaired head. */

@@ -10,14 +10,14 @@ export type InventoryOnceReadSnapshot = Pick<InventoryDurableStorage, 'guarantee
 
 /** Storage that can fence multiple native reads against one publication revision. */
 export interface InventoryOnceReadSnapshotStorage {
-  /** Run the caller read against the selected repaired head. */
+  /** Await all reads inside the callback and return materialized values, not the live snapshot or readers. */
   withInventoryReadSnapshot<T>(
     read: (snapshot: InventoryOnceReadSnapshot) => Promise<T>
   ): Promise<T>;
 }
 
 /** Other adapters retain their existing individually fenced read primitives. */
-export function withInventoryReadSnapshot<T>(
+export async function withInventoryReadSnapshot<T>(
   storage: InventoryDurableStorage,
   read: (snapshot: InventoryOnceReadSnapshot) => Promise<T>
 ): Promise<T> {
@@ -26,4 +26,21 @@ export function withInventoryReadSnapshot<T>(
   }
   const scoped = storage as InventoryDurableStorage & Partial<InventoryOnceReadSnapshotStorage>;
   return scoped.withInventoryReadSnapshot ? scoped.withInventoryReadSnapshot(read) : read(storage);
+}
+
+/** Prevent materialization from escaping the publication window, including nested readers. */
+export function leaseInventorySnapshotReader<Reader extends object>(
+  reader: Reader,
+  assertOpen: () => void,
+): Reader {
+  const scoped = { ...reader };
+  for (const key of Object.keys(reader) as (keyof Reader)[]) {
+    const method = reader[key];
+    if (typeof method !== 'function') continue;
+    scoped[key] = (/** Guard this original reader call without changing its receiver. */ (...args: unknown[]) => {
+      assertOpen();
+      return Reflect.apply(method, reader, args);
+    }) as Reader[typeof key];
+  }
+  return scoped;
 }

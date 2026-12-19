@@ -642,8 +642,8 @@ export class InventoryOnceIndexedState {
     let afterKey: string | undefined;
     while (true) {
       const page = await this.page({ ...input, ...(afterKey === undefined ? {} : { afterKey }) });
-      result.push(...page);
-      if (page.length < PAGE_SIZE) return result;
+      if (!page.length) return result;
+      for (const row of page) result.push(row);
       afterKey = page[page.length - 1]!.recordKey;
     }
   }
@@ -668,9 +668,9 @@ export class InventoryOnceIndexedState {
     observed: InventoryOnceAtomicDocument | undefined
   ): Promise<void> {
     const document: InventoryOnceStateRecordType = {
+      ...fact,
       namespaceId: this.namespaceId,
       revision,
-      ...fact,
     };
     let previousRaw = observed;
     while (true) {

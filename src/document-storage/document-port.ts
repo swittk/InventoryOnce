@@ -16,7 +16,7 @@ export interface InventoryOnceImmutableDocumentPort {
   ensureClass(family: string, fields: InventoryOnceAtomicClassFields): Promise<void>;
   /** Read a deterministic row from primary storage. */
   read(family: string, id: string): Promise<InventoryOnceAtomicDocument | undefined>;
-  /** Read deterministic rows in the given input order, including missing positions. */
+  /** Read from primary or with equivalent repaired-head visibility, in input order including missing slots. */
   readMany(
     family: string,
     ids: readonly string[],
@@ -89,7 +89,7 @@ export interface InventoryOnceStateRecordQuery {
   readonly afterKey?: string;
   /** Exclusive upper bound for an indexed record-key family. */
   readonly beforeKey?: string;
-  /** Bound on returned rows; callers stream more pages when needed. */
+  /** Maximum rows in a primary (or equivalent repaired-head) read, ordered by record key. Any nonempty page can have a successor; only an empty page ends the stream. */
   readonly limit: number;
 }
 

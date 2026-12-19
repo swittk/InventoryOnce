@@ -87,7 +87,7 @@ export class InventoryOnceImmutableBlobStore {
     }
     const bytes = Buffer.from(JSON.stringify(value), 'utf8');
     const digest = sha256(bytes);
-    const blobId = durableObjectId(`inventoryonce:blob:${this.namespaceId}:${kind}:${digest}`);
+    const blobId = await this.addressForWrite(kind, digest);
     const chunks: Buffer[] = [];
     if (bytes.length === 0) chunks.push(Buffer.alloc(0));
     for (let offset = 0; offset < bytes.length; offset += INVENTORY_ONCE_BLOB_CHUNK_BYTES)
@@ -130,6 +130,25 @@ export class InventoryOnceImmutableBlobStore {
     };
   }
 
+  /** Keep ordinary deployed addresses, and reuse any owned old address already retained. */
+  private async addressForWrite(kind: string, digest: string): Promise<string> {
+    const legacy = this.legacyAddress(kind, digest);
+    if (!this.namespaceId.includes(':') && !kind.includes(':')) return legacy;
+    const row = await this.documents.read(INVENTORY_ONCE_BLOB_CLASS, legacy);
+    return row?.namespaceId === this.namespaceId && row.kind === kind && row.digest === digest
+      ? legacy : this.tupleAddress(kind, digest);
+  }
+
+  /** Read published references from the deployed single-domain encoding. */
+  private legacyAddress(kind: string, digest: string): string {
+    return durableObjectId(`inventoryonce:blob:${this.namespaceId}:${kind}:${digest}`);
+  }
+
+  /** Distinguish separators belonging to the namespace from separators in the kind. */
+  private tupleAddress(kind: string, digest: string): string {
+    return durableObjectId(JSON.stringify(['inventoryonce:blob:v2', this.namespaceId, kind, digest]));
+  }
+
   /** Load and verify one immutable JSON blob. */
   async get<Value extends object>(blobId: string, expectedKind: string): Promise<Value> {
     await this.ready;
@@ -139,7 +158,7 @@ export class InventoryOnceImmutableBlobStore {
     assertStringField(manifest, 'encoding', 'json-utf8-base64-v1');
     const digest = requireString(manifest, 'digest');
     if (
-      blobId !== durableObjectId(`inventoryonce:blob:${this.namespaceId}:${expectedKind}:${digest}`)
+      blobId !== this.legacyAddress(expectedKind, digest) && blobId !== this.tupleAddress(expectedKind, digest)
     ) {
       throw new Error(`InventoryOnce blob ${blobId} does not match its content address.`);
     }

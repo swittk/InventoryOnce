@@ -1,4 +1,5 @@
 import { InventoryOnceStateRecordKind as Kind } from './record-contract.js';
+import { createInventorySparseRecord } from '../sparse-record.js';
 import type { InventoryStockPosition, InventoryStockSelector } from '../index.js';
 import {
   compareQuantity,
@@ -184,8 +185,8 @@ export class InventoryOnceIndexedReaders {
         }
       }
     }
-    const relationByNodeId: Record<string, InventoryPlacementRelation> = {};
-    const childNodeIdsByParentNodeId: Record<string, string[]> = {};
+    const relationByNodeId = createInventorySparseRecord<InventoryPlacementRelation>();
+    const childNodeIdsByParentNodeId = createInventorySparseRecord<string[]>();
     for (const relation of relations) {
       relationByNodeId[relation.nodeId] = relation;
       (childNodeIdsByParentNodeId[relation.parentNodeId] ??= []).push(relation.nodeId);
@@ -251,7 +252,7 @@ export class InventoryOnceIndexedReaders {
     serialIds: readonly string[] | undefined
   ): AsyncGenerator<readonly InventoryOnceStateFact[], void, void> {
     for (const serialId of serialIds ?? [undefined]) {
-      /** Each allowed serial has its own record-key cursor; a short page finishes only that serial. */
+      /** Each allowed serial has its own record-key cursor; an empty page finishes only that serial. */
       let afterKey: string | undefined;
       while (true) {
         const page = await this.state.page({
@@ -260,8 +261,8 @@ export class InventoryOnceIndexedReaders {
           ...(afterKey === undefined ? {} : { afterKey }),
           limit: 128,
         });
+        if (!page.length) break;
         yield page;
-        if (page.length < 128) break;
         afterKey = page[page.length - 1]!.recordKey;
       }
     }
@@ -287,6 +288,7 @@ export class InventoryOnceIndexedReaders {
             ...(afterKey === undefined ? {} : { afterKey }),
             limit: 128,
           });
+          if (!page.length) break;
           const children = page.map(/** Map each selected row to its exact retained identity. */ (row) => row.recordKey);
           for (const child of children) {
             if (seen.has(child))
@@ -295,7 +297,6 @@ export class InventoryOnceIndexedReaders {
             pending.push(child);
           }
           yield children;
-          if (page.length < 128) break;
           afterKey = page[page.length - 1]!.recordKey;
         }
       }
