@@ -98,11 +98,11 @@ export function inventoryOnceStateRoot(
   return inventoryOnceDurableDigest(JSON.stringify([kind, roots[kind]]));
 }
 
-/** Build a fact with explicit flat index values; payload remains the native core value. */
+/** Build a present fact with a JSON-serializable value, including deliberate null. Omission is not a value. */
 export function inventoryOnceStateFact(
   recordKind: string,
   recordKey: string,
-  value: unknown,
+  value: object | string | number | boolean | null,
   indexes: Partial<
     Pick<
       InventoryOnceStateFact,

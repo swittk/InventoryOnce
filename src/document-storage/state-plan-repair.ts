@@ -6,10 +6,14 @@ export type InventoryDocumentStateRepairPlan<Roots, Row, Page> = {
   | {
       /** Inline rows, including deletion markers. */
       readonly rows: readonly Row[];
+      /** An inline plan never selects retained pages. */
+      readonly pages?: undefined;
     }
   | {
       /** In-order references bound by the retained immutable manifest. */
       readonly pages: readonly Page[];
+      /** A paged plan never includes inline facts. */
+      readonly rows?: undefined;
     }
 );
 
@@ -43,7 +47,7 @@ export async function applyInventoryDocumentStatePlan<Roots, Row, Page>({
 }: InventoryDocumentStateRepairInput<Roots, Row, Page>): Promise<void> {
   if (JSON.stringify(plan.roots) !== expectedRootsJson)
     throw new Error('InventoryOnce state plan roots disagree with the published head.');
-  if ('pages' in plan) {
+  if (plan.pages !== undefined) {
     let pageIndex = 0;
     for (const reference of plan.pages) {
       const page = await readPage(reference);

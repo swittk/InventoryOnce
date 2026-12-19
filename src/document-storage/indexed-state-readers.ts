@@ -163,7 +163,7 @@ export class InventoryOnceIndexedReaders {
         throw new Error('InventoryOnce indexed placement contains a repeated child.');
       seen.add(id);
       result.push(id);
-      pending.push(...(await this.children(id)));
+      for (const child of await this.children(id)) pending.push(child);
     }
     return result;
   }

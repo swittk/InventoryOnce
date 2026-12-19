@@ -63,8 +63,8 @@ export class InventoryOnceImmutableBlobStore {
   private readonly documents: InventoryOnceImmutableDocumentPort;
   /** Stable storage namespace. */
   private readonly namespaceId: string;
-  /** One-time schema initialization. */
-  private readonly ready: Promise<void>;
+  /** Share in-flight schema setup and retry it after an observed failure. */
+  private ready?: Promise<void>;
 
   /** Bind one namespace. */
   constructor(documents: InventoryOnceImmutableDocumentPort, namespaceId: string) {
@@ -73,21 +73,24 @@ export class InventoryOnceImmutableBlobStore {
     }
     this.documents = documents;
     this.namespaceId = namespaceId;
-    this.ready = this.ensureSchema();
   }
 
-  /** Persist one JSON-compatible value under a deterministic immutable identity. */
+  /** Persist a value whose JSON serialization has an object or array root. */
   async put<Value extends object>(
     kind: string,
     value: Value
   ): Promise<InventoryOnceImmutableBlobReference> {
-    await this.ready;
     if (kind.trim().length === 0) {
       throw new Error('InventoryOnce durable blob kind must not be empty.');
     }
-    const bytes = Buffer.from(JSON.stringify(value), 'utf8');
+    // Serialize once, before the first awaited operation; toJSON can change the root.
+    const serialized = JSON.stringify(value);
+    if (serialized?.[0] !== '{' && serialized?.[0] !== '[')
+      throw new Error('InventoryOnce durable blob requires a JSON object or array.');
+    const bytes = Buffer.from(serialized, 'utf8');
     const digest = sha256(bytes);
-    const blobId = await this.addressForWrite(kind, digest);
+    const blobId = this.blobAddress(kind, digest);
+    await this.ensureReady();
     const chunks: Buffer[] = [];
     if (bytes.length === 0) chunks.push(Buffer.alloc(0));
     for (let offset = 0; offset < bytes.length; offset += INVENTORY_ONCE_BLOB_CHUNK_BYTES)
@@ -130,36 +133,25 @@ export class InventoryOnceImmutableBlobStore {
     };
   }
 
-  /** Keep ordinary deployed addresses, and reuse any owned old address already retained. */
-  private async addressForWrite(kind: string, digest: string): Promise<string> {
-    const legacy = this.legacyAddress(kind, digest);
-    if (!this.namespaceId.includes(':') && !kind.includes(':')) return legacy;
-    const row = await this.documents.read(INVENTORY_ONCE_BLOB_CLASS, legacy);
-    return row?.namespaceId === this.namespaceId && row.kind === kind && row.digest === digest
-      ? legacy : this.tupleAddress(kind, digest);
-  }
-
-  /** Read published references from the deployed single-domain encoding. */
-  private legacyAddress(kind: string, digest: string): string {
-    return durableObjectId(`inventoryonce:blob:${this.namespaceId}:${kind}:${digest}`);
-  }
-
-  /** Distinguish separators belonging to the namespace from separators in the kind. */
-  private tupleAddress(kind: string, digest: string): string {
+  /** Encode the selected namespace, kind and content identity in one unambiguous tuple. */
+  private blobAddress(kind: string, digest: string): string {
     return durableObjectId(JSON.stringify(['inventoryonce:blob:v2', this.namespaceId, kind, digest]));
+  }
+
+  /** Encode the exact selected manifest and its ordered chunk index. */
+  private chunkAddress(blobId: string, index: number): string {
+    return durableObjectId(JSON.stringify(['inventoryonce:chunk:v2', this.namespaceId, blobId, index]));
   }
 
   /** Load and verify one immutable JSON blob. */
   async get<Value extends object>(blobId: string, expectedKind: string): Promise<Value> {
-    await this.ready;
+    await this.ensureReady();
     const manifest = await this.requireDocument(INVENTORY_ONCE_BLOB_CLASS, blobId);
     assertStringField(manifest, 'namespaceId', this.namespaceId);
     assertStringField(manifest, 'kind', expectedKind);
     assertStringField(manifest, 'encoding', 'json-utf8-base64-v1');
     const digest = requireString(manifest, 'digest');
-    if (
-      blobId !== this.legacyAddress(expectedKind, digest) && blobId !== this.tupleAddress(expectedKind, digest)
-    ) {
+    if (blobId !== this.blobAddress(expectedKind, digest)) {
       throw new Error(`InventoryOnce blob ${blobId} does not match its content address.`);
     }
     const byteLength = requireNonNegativeInteger(manifest, 'byteLength');
@@ -179,7 +171,7 @@ export class InventoryOnceImmutableBlobStore {
       const length = Math.min(INVENTORY_ONCE_BLOB_READ_PAGE_SIZE, chunkCount - offset);
       const chunkIds: string[] = [];
       for (let index = 0; index < length; index += 1)
-        chunkIds.push(durableObjectId(`inventoryonce:chunk:${this.namespaceId}:${blobId}:${offset + index}`));
+        chunkIds.push(this.chunkAddress(blobId, offset + index));
       const chunkRows = await this.documents.readMany(INVENTORY_ONCE_CHUNK_CLASS, chunkIds);
       for (let pageIndex = 0; pageIndex < length; pageIndex += 1) {
         const index = offset + pageIndex;
@@ -218,8 +210,17 @@ export class InventoryOnceImmutableBlobStore {
     if (sha256(bytes) !== digest) {
       throw new Error(`InventoryOnce blob ${blobId} digest mismatch.`);
     }
-    const parsed: unknown = JSON.parse(bytes.toString('utf8'));
-    return parsed as Value;
+    // These verified bytes were written by the object/array producer above.
+    // The requested shape within that root remains owned by its typed caller.
+    return JSON.parse(bytes.toString('utf8')) as Value;
+  }
+
+  /** Start storage setup only when an operation will await it. */
+  private ensureReady(): Promise<void> {
+    return this.ready ??= this.ensureSchema().catch(/** Release failed setup so the next operation can retry it. */ error => {
+      delete this.ready;
+      throw error;
+    });
   }
 
   /** Ensure manifest and chunk schemas. */
@@ -230,7 +231,7 @@ export class InventoryOnceImmutableBlobStore {
 
   /** Persist and verify one deterministic immutable chunk. */
   private async putChunk(blobId: string, index: number, bytes: Buffer): Promise<void> {
-    const objectId = durableObjectId(`inventoryonce:chunk:${this.namespaceId}:${blobId}:${index}`);
+    const objectId = this.chunkAddress(blobId, index);
     const document: InventoryOnceAtomicDocument = {
       namespaceId: this.namespaceId,
       blobId,

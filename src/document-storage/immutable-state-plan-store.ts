@@ -46,13 +46,19 @@ export class InventoryOnceImmutableStatePlanStore<Row, Roots> {
 
   /** Write every bounded page before returning the immutable manifest used by the head. */
   async put(plan: InventoryOnceStatePlan<Row, Roots>): Promise<InventoryOnceImmutableBlobReference> {
+    /** Capture input membership before any page writer can yield; row values are immutable. */
+    const rows = plan.rows.slice();
+    /** Retain the original published roots along with the selected row membership. */
+    const roots = plan.roots;
+    /** Count only facts committed to retained page references. */
+    let rowCount = 0;
     /** Page references are appended only after their complete immutable writes succeed. */
     const pages: InventoryOnceStatePlanPageReference[] = [];
     /** Only the current page's original row references are buffered here. */
     let pageRows: Row[] = [];
     /** Exact UTF-8 JSON size of this page, including its wrapper and row separators. */
     let pageBytes = EMPTY_PAGE_BYTES;
-    for (const row of plan.rows) {
+    for (const row of rows) {
       // Measure one flat fact, including the extra escaping of its payloadJson string.
       const rowBytes = Buffer.byteLength(JSON.stringify(row), 'utf8');
       const separatorBytes = pageRows.length === 0 ? 0 : 1;
@@ -60,7 +66,9 @@ export class InventoryOnceImmutableStatePlanStore<Row, Roots> {
         pageRows.length > 0 &&
         pageBytes + separatorBytes + rowBytes > INVENTORY_ONCE_STATE_PLAN_PAGE_TARGET_BYTES
       ) {
-        pages.push(await this.putPage(pageRows));
+        const page = await this.putPage(pageRows);
+        pages.push(page);
+        rowCount += page.rowCount;
         pageRows = [];
         pageBytes = EMPTY_PAGE_BYTES;
       }
@@ -68,11 +76,15 @@ export class InventoryOnceImmutableStatePlanStore<Row, Roots> {
       pageBytes += rowBytes + (pageRows.length === 0 ? 0 : 1);
       pageRows.push(row);
     }
-    if (pageRows.length > 0) pages.push(await this.putPage(pageRows));
+    if (pageRows.length > 0) {
+      const page = await this.putPage(pageRows);
+      pages.push(page);
+      rowCount += page.rowCount;
+    }
     const manifest: InventoryOnceStatePlanManifest<Roots> = {
-      roots: plan.roots,
+      roots,
       pages,
-      rowCount: plan.rows.length,
+      rowCount,
     };
     return this.blobs.put('published-state-plan-v1', manifest);
   }

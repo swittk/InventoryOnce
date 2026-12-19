@@ -16,16 +16,26 @@ export interface InventoryOnceReadSnapshotStorage {
   ): Promise<T>;
 }
 
-/** Other adapters retain their existing individually fenced read primitives. */
+/** Discover the complete advertised read subset; stock-pool support alone does not imply it. */
+function supportsSnapshotReads(storage: InventoryDurableStorage): storage is InventoryDurableStorage & InventoryOnceReadSnapshot {
+  return inventoryStorageSupportsSegmentedStockPlanning(storage) &&
+    typeof storage.readPositionSegment === 'function' &&
+    typeof storage.readPlacementSegment === 'function' &&
+    typeof storage.readSegmentedDirectContents === 'function';
+}
+
+/** Use native scoped reads when available, or the complete individually fenced read subset. */
 export async function withInventoryReadSnapshot<T>(
   storage: InventoryDurableStorage,
   read: (snapshot: InventoryOnceReadSnapshot) => Promise<T>
 ): Promise<T> {
-  if (!inventoryStorageSupportsSegmentedStockPlanning(storage)) {
-    throw new Error('Inventory read snapshot requires indexed stock planning.');
-  }
+  // The optional native scope supplies its own complete reader, not necessarily methods on its host.
   const scoped = storage as InventoryDurableStorage & Partial<InventoryOnceReadSnapshotStorage>;
-  return scoped.withInventoryReadSnapshot ? scoped.withInventoryReadSnapshot(read) : read(storage);
+  if (typeof scoped.withInventoryReadSnapshot === 'function') return scoped.withInventoryReadSnapshot(read);
+  if (!supportsSnapshotReads(storage)) {
+    throw new Error('Inventory read snapshot requires all indexed stock planning reads.');
+  }
+  return read(storage);
 }
 
 /** Prevent materialization from escaping the publication window, including nested readers. */
