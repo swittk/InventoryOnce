@@ -3,9 +3,9 @@
     "authorityMethods": 14,
     "callAndConstructSignatures": 733,
     "classMethods": 134,
-    "compilerCallGraphCallables": 8242,
-    "compilerCallGraphEdges": 25256,
-    "compilerCallGraphTestRoots": 83,
+    "compilerCallGraphCallables": 8256,
+    "compilerCallGraphEdges": 25271,
+    "compilerCallGraphTestRoots": 84,
     "compilerCallGraphUnresolvedApis": 0,
     "compilerCallGraphWitnessedApis": 733,
     "directExecutableApis": 371,
@@ -1611,7 +1611,7 @@
           "path": "src/deficits.ts"
         },
         {
-          "occurrences": 2,
+          "occurrences": 3,
           "path": "src/document-storage/document-port.ts"
         },
         {
@@ -1623,7 +1623,7 @@
           "path": "src/document-storage/indexed-journal.ts"
         },
         {
-          "occurrences": 3,
+          "occurrences": 4,
           "path": "src/document-storage/publication-documents.ts"
         },
         {
@@ -7161,7 +7161,7 @@
           "path": "src/deficits.ts"
         },
         {
-          "occurrences": 2,
+          "occurrences": 3,
           "path": "src/document-storage/document-port.ts"
         },
         {
@@ -7173,7 +7173,7 @@
           "path": "src/document-storage/indexed-journal.ts"
         },
         {
-          "occurrences": 3,
+          "occurrences": 4,
           "path": "src/document-storage/publication-documents.ts"
         },
         {
@@ -11234,7 +11234,7 @@
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
         {
-          "occurrences": 3,
+          "occurrences": 4,
           "path": "src/document-storage/publication-documents.ts"
         },
         {
@@ -18644,7 +18644,7 @@
           "path": "src/document-storage/indexed-journal.ts"
         },
         {
-          "occurrences": 6,
+          "occurrences": 7,
           "path": "src/document-storage/world-delta-documents.ts"
         },
         {
@@ -19248,7 +19248,7 @@
           "path": "src/document-storage/publication-repair.ts"
         },
         {
-          "occurrences": 8,
+          "occurrences": 11,
           "path": "src/document-storage/world-delta-documents.ts"
         },
         {
@@ -22774,7 +22774,7 @@
           "path": "src/document-storage/state-plan-repair.ts"
         },
         {
-          "occurrences": 10,
+          "occurrences": 13,
           "path": "src/document-storage/world-delta-documents.ts"
         },
         {
@@ -25542,7 +25542,7 @@
           "path": "src/document-storage/state-plan-repair.ts"
         },
         {
-          "occurrences": 10,
+          "occurrences": 13,
           "path": "src/document-storage/world-delta-documents.ts"
         },
         {
@@ -61284,7 +61284,7 @@
           "path": "src/document-storage/indexed-journal.ts"
         },
         {
-          "occurrences": 6,
+          "occurrences": 8,
           "path": "src/document-storage/publication-documents.ts"
         },
         {
@@ -90657,6 +90657,10 @@
           "path": "src/corrections.ts"
         },
         {
+          "occurrences": 1,
+          "path": "src/document-storage/publication-documents.ts"
+        },
+        {
           "occurrences": 8,
           "path": "src/facade.ts"
         },
@@ -93784,7 +93788,7 @@
           "path": "src/document-storage/state-plan-repair.ts"
         },
         {
-          "occurrences": 4,
+          "occurrences": 8,
           "path": "src/document-storage/world-delta-documents.ts"
         },
         {
@@ -96904,7 +96908,7 @@
           "path": "src/document-storage/publication-repair.ts"
         },
         {
-          "occurrences": 8,
+          "occurrences": 11,
           "path": "src/document-storage/world-delta-documents.ts"
         },
         {
@@ -102438,7 +102442,7 @@
           "path": "src/coordinator.ts"
         },
         {
-          "occurrences": 2,
+          "occurrences": 3,
           "path": "src/document-storage/publication-documents.ts"
         },
         {
@@ -103620,7 +103624,7 @@
           "path": "src/document-storage/publication-repair.ts"
         },
         {
-          "occurrences": 8,
+          "occurrences": 11,
           "path": "src/document-storage/world-delta-documents.ts"
         },
         {
@@ -114259,7 +114263,7 @@
           "path": "src/coordinator.ts"
         },
         {
-          "occurrences": 2,
+          "occurrences": 3,
           "path": "src/document-storage/publication-documents.ts"
         },
         {
@@ -115388,7 +115392,7 @@
           "path": "src/document-storage/state-plan-repair.ts"
         },
         {
-          "occurrences": 4,
+          "occurrences": 8,
           "path": "src/document-storage/world-delta-documents.ts"
         },
         {
@@ -115793,7 +115797,7 @@
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
         {
-          "occurrences": 3,
+          "occurrences": 4,
           "path": "src/document-storage/publication-documents.ts"
         },
         {
