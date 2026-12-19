@@ -3,15 +3,15 @@
     "authorityMethods": 14,
     "callAndConstructSignatures": 733,
     "classMethods": 134,
-    "compilerCallGraphCallables": 8256,
-    "compilerCallGraphEdges": 25271,
-    "compilerCallGraphTestRoots": 84,
+    "compilerCallGraphCallables": 8673,
+    "compilerCallGraphEdges": 26292,
+    "compilerCallGraphTestRoots": 85,
     "compilerCallGraphUnresolvedApis": 0,
     "compilerCallGraphWitnessedApis": 733,
-    "directExecutableApis": 371,
+    "directExecutableApis": 369,
     "explicitGapApis": 4,
     "facadeMethods": 142,
-    "indirectCallChainApis": 358,
+    "indirectCallChainApis": 360,
     "kernelCallables": 221,
     "maximumTypeDepth": 14,
     "migrationCallables": 15,
@@ -1611,6 +1611,10 @@
           "path": "src/deficits.ts"
         },
         {
+          "occurrences": 36,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 3,
           "path": "src/document-storage/document-port.ts"
         },
@@ -1623,6 +1627,26 @@
           "path": "src/document-storage/indexed-journal.ts"
         },
         {
+          "occurrences": 3,
+          "path": "src/document-storage/indexed-reservation-tree.ts"
+        },
+        {
+          "occurrences": 7,
+          "path": "src/document-storage/indexed-reservations.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-revision-dependencies.ts"
+        },
+        {
+          "occurrences": 17,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 4,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
           "occurrences": 4,
           "path": "src/document-storage/publication-documents.ts"
         },
@@ -1631,8 +1655,16 @@
           "path": "src/document-storage/publication-repair.ts"
         },
         {
+          "occurrences": 8,
+          "path": "src/document-storage/read-snapshot.ts"
+        },
+        {
           "occurrences": 2,
           "path": "src/document-storage/world-delta-documents.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage-api.ts"
         },
         {
           "occurrences": 37,
@@ -3604,22 +3636,12 @@
           "chain": [
             {
               "column": 1,
-              "file": "test/catalog-lifecycle.test.ts",
+              "file": "test/document-reservation-index.test.ts",
               "hasBody": true,
-              "id": "test-root:test/catalog-lifecycle.test.ts",
+              "id": "test-root:test/document-reservation-index.test.ts",
               "kind": "TestRoot",
               "line": 1,
-              "name": "test/catalog-lifecycle.test.ts"
-            },
-            {
-              "column": 118,
-              "file": "test/catalog-lifecycle.test.ts",
-              "hasBody": true,
-              "id": "test/catalog-lifecycle.test.ts:30615:<anonymous@707>",
-              "kind": "ArrowFunction",
-              "line": 707,
-              "name": "<anonymous@707>",
-              "reason": "external-callback-dispatch"
+              "name": "test/document-reservation-index.test.ts"
             },
             {
               "column": 1,
@@ -3651,7 +3673,7 @@
             "line": 1818,
             "name": "define"
           },
-          "test": "test/catalog-lifecycle.test.ts"
+          "test": "test/document-reservation-index.test.ts"
         }
       ],
       "directExecutableEntrypoints": [],
@@ -7161,6 +7183,10 @@
           "path": "src/deficits.ts"
         },
         {
+          "occurrences": 36,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 3,
           "path": "src/document-storage/document-port.ts"
         },
@@ -7173,6 +7199,26 @@
           "path": "src/document-storage/indexed-journal.ts"
         },
         {
+          "occurrences": 3,
+          "path": "src/document-storage/indexed-reservation-tree.ts"
+        },
+        {
+          "occurrences": 7,
+          "path": "src/document-storage/indexed-reservations.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-revision-dependencies.ts"
+        },
+        {
+          "occurrences": 17,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 4,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
           "occurrences": 4,
           "path": "src/document-storage/publication-documents.ts"
         },
@@ -7181,8 +7227,16 @@
           "path": "src/document-storage/publication-repair.ts"
         },
         {
+          "occurrences": 8,
+          "path": "src/document-storage/read-snapshot.ts"
+        },
+        {
           "occurrences": 2,
           "path": "src/document-storage/world-delta-documents.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage-api.ts"
         },
         {
           "occurrences": 37,
@@ -9158,22 +9212,12 @@
           "chain": [
             {
               "column": 1,
-              "file": "test/catalog-lifecycle.test.ts",
+              "file": "test/document-reservation-index.test.ts",
               "hasBody": true,
-              "id": "test-root:test/catalog-lifecycle.test.ts",
+              "id": "test-root:test/document-reservation-index.test.ts",
               "kind": "TestRoot",
               "line": 1,
-              "name": "test/catalog-lifecycle.test.ts"
-            },
-            {
-              "column": 118,
-              "file": "test/catalog-lifecycle.test.ts",
-              "hasBody": true,
-              "id": "test/catalog-lifecycle.test.ts:30615:<anonymous@707>",
-              "kind": "ArrowFunction",
-              "line": 707,
-              "name": "<anonymous@707>",
-              "reason": "external-callback-dispatch"
+              "name": "test/document-reservation-index.test.ts"
             },
             {
               "column": 1,
@@ -9205,7 +9249,7 @@
             "line": 1818,
             "name": "define"
           },
-          "test": "test/catalog-lifecycle.test.ts"
+          "test": "test/document-reservation-index.test.ts"
         }
       ],
       "directExecutableEntrypoints": [],
@@ -11234,6 +11278,10 @@
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
         {
+          "occurrences": 13,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 4,
           "path": "src/document-storage/publication-documents.ts"
         },
@@ -11414,6 +11462,10 @@
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
         {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 3,
           "path": "src/storage.ts"
         }
@@ -11576,6 +11628,10 @@
         {
           "occurrences": 2,
           "path": "src/coordinator.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
         },
         {
           "occurrences": 1,
@@ -11755,6 +11811,10 @@
       "internalReferences": [
         {
           "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 1,
           "path": "src/migrations.ts"
         },
         {
@@ -11918,6 +11978,10 @@
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
         {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 3,
           "path": "src/scoped-catalog.ts"
         }
@@ -12078,6 +12142,10 @@
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
         {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 3,
           "path": "src/scoped-counts.ts"
         }
@@ -12237,6 +12305,10 @@
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
         {
           "occurrences": 1,
           "path": "src/facade.ts"
@@ -12428,6 +12500,10 @@
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
         {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 2,
           "path": "src/reservation-storage.ts"
         },
@@ -12585,6 +12661,14 @@
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/read-snapshot.ts"
+        },
         {
           "occurrences": 3,
           "path": "src/facade.ts"
@@ -12810,12 +12894,36 @@
           "path": "src/counts.ts"
         },
         {
+          "occurrences": 16,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 5,
           "path": "src/document-storage/immutable-state-plan-store.ts"
         },
         {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-reservation-tree.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-reservations.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 3,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
           "occurrences": 2,
           "path": "src/document-storage/publication-repair.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/record-contract.ts"
         },
         {
           "occurrences": 1,
@@ -13207,6 +13315,10 @@
       "internalReferences": [
         {
           "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 1,
           "path": "src/migrations.ts"
         },
         {
@@ -13369,6 +13481,10 @@
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
         {
           "occurrences": 1,
           "path": "src/migrations.ts"
@@ -13538,6 +13654,10 @@
           "path": "src/coordinator.ts"
         },
         {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 2,
           "path": "src/storage.ts"
         }
@@ -13697,6 +13817,10 @@
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
         {
           "occurrences": 1,
           "path": "src/facade.ts"
@@ -13863,6 +13987,10 @@
       "internalReferences": [
         {
           "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 1,
           "path": "src/facade.ts"
         },
         {
@@ -14006,6 +14134,10 @@
         {
           "occurrences": 1,
           "path": "src/catalog-lookup.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
         },
         {
           "occurrences": 1,
@@ -14207,6 +14339,10 @@
       "internalReferences": [
         {
           "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 1,
           "path": "src/facade.ts"
         },
         {
@@ -14373,6 +14509,10 @@
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
         {
           "occurrences": 1,
           "path": "src/facade.ts"
@@ -14544,6 +14684,10 @@
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
         {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 2,
           "path": "src/reservation-storage.ts"
         },
@@ -14708,6 +14852,10 @@
         {
           "occurrences": 1,
           "path": "src/catalog-lookup.ts"
+        },
+        {
+          "occurrences": 3,
+          "path": "src/document-storage/atomic-document-storage.ts"
         },
         {
           "occurrences": 1,
@@ -14895,6 +15043,10 @@
         },
         {
           "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 2,
           "path": "src/migrations.ts"
         },
         {
@@ -15050,6 +15202,10 @@
         {
           "occurrences": 2,
           "path": "src/coordinator.ts"
+        },
+        {
+          "occurrences": 18,
+          "path": "src/document-storage/atomic-document-storage.ts"
         },
         {
           "occurrences": 11,
@@ -15222,6 +15378,10 @@
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
         {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 5,
           "path": "src/facade.ts"
         },
@@ -15379,6 +15539,10 @@
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
         {
           "occurrences": 4,
           "path": "src/facade.ts"
@@ -15560,6 +15724,10 @@
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
         {
+          "occurrences": 3,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 1,
           "path": "src/facade.ts"
         },
@@ -15713,6 +15881,10 @@
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
         {
           "occurrences": 1,
           "path": "src/facade.ts"
@@ -15883,6 +16055,10 @@
       "internalReferences": [
         {
           "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 1,
           "path": "src/scoped-fungibility.ts"
         },
         {
@@ -16051,6 +16227,10 @@
       "internalReferences": [
         {
           "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 1,
           "path": "src/facade.ts"
         },
         {
@@ -16213,6 +16393,10 @@
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
         {
           "occurrences": 1,
           "path": "src/facade.ts"
@@ -16380,6 +16564,10 @@
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
         {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 2,
           "path": "src/facade.ts"
         },
@@ -16541,6 +16729,10 @@
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
+        {
+          "occurrences": 3,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
         {
           "occurrences": 1,
           "path": "src/facade.ts"
@@ -16711,6 +16903,10 @@
       "internalReferences": [
         {
           "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 1,
           "path": "src/scoped-revision-transitions.ts"
         },
         {
@@ -16863,6 +17059,10 @@
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
         {
           "occurrences": 6,
           "path": "src/facade.ts"
@@ -17050,6 +17250,10 @@
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
         {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 1,
           "path": "src/facade.ts"
         },
@@ -17227,6 +17431,10 @@
       "internalReferences": [
         {
           "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 1,
           "path": "src/facade.ts"
         },
         {
@@ -17394,6 +17602,10 @@
         {
           "occurrences": 3,
           "path": "src/coordinator.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
         },
         {
           "occurrences": 13,
@@ -17596,6 +17808,10 @@
           "path": "src/coordinator.ts"
         },
         {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 3,
           "path": "src/storage.ts"
         }
@@ -17758,6 +17974,10 @@
         {
           "occurrences": 1,
           "path": "src/coordinator.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
         },
         {
           "occurrences": 3,
@@ -17935,6 +18155,10 @@
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
         {
           "occurrences": 1,
           "path": "src/migrations.ts"
@@ -18120,6 +18344,10 @@
           "path": "src/coordinator.ts"
         },
         {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 3,
           "path": "src/storage.ts"
         }
@@ -18282,6 +18510,10 @@
         {
           "occurrences": 1,
           "path": "src/coordinator.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
         },
         {
           "occurrences": 3,
@@ -18464,6 +18696,10 @@
           "path": "src/coordinator.ts"
         },
         {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 3,
           "path": "src/storage.ts"
         }
@@ -18638,6 +18874,10 @@
         {
           "occurrences": 2,
           "path": "src/counts.ts"
+        },
+        {
+          "occurrences": 3,
+          "path": "src/document-storage/atomic-document-storage.ts"
         },
         {
           "occurrences": 1,
@@ -18883,6 +19123,10 @@
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
         {
           "occurrences": 2,
           "path": "src/segmented-journal.ts"
@@ -19236,6 +19480,10 @@
           "path": "src/counts.ts"
         },
         {
+          "occurrences": 233,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 1,
           "path": "src/document-storage/immutable-blob-store.ts"
         },
@@ -19244,8 +19492,20 @@
           "path": "src/document-storage/indexed-journal.ts"
         },
         {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
           "occurrences": 11,
           "path": "src/document-storage/publication-repair.ts"
+        },
+        {
+          "occurrences": 4,
+          "path": "src/document-storage/record-contract.ts"
         },
         {
           "occurrences": 11,
@@ -19928,6 +20188,10 @@
           "path": "src/counts.ts"
         },
         {
+          "occurrences": 3,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 1,
           "path": "src/document-storage/indexed-journal.ts"
         },
@@ -20135,6 +20399,14 @@
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
+        {
+          "occurrences": 3,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 5,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
         {
           "occurrences": 1,
           "path": "src/fungibility.ts"
@@ -20998,6 +21270,18 @@
           "path": "src/deficits.ts"
         },
         {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 4,
+          "path": "src/document-storage/indexed-reservations.ts"
+        },
+        {
+          "occurrences": 15,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
           "occurrences": 39,
           "path": "src/facade.ts"
         },
@@ -21266,6 +21550,10 @@
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
         {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 2,
           "path": "src/segmented-placement.ts"
         },
@@ -21425,6 +21713,14 @@
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
         {
           "occurrences": 5,
           "path": "src/facade.ts"
@@ -21787,6 +22083,10 @@
       "internalReferences": [
         {
           "occurrences": 2,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 2,
           "path": "src/segmented-journal.ts"
         },
         {
@@ -21941,6 +22241,14 @@
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
+        {
+          "occurrences": 3,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 5,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
         {
           "occurrences": 1,
           "path": "src/fungibility.ts"
@@ -22116,6 +22424,26 @@
         {
           "occurrences": 2,
           "path": "src/corrections.ts"
+        },
+        {
+          "occurrences": 4,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/document-port.ts"
+        },
+        {
+          "occurrences": 6,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 4,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
+          "occurrences": 4,
+          "path": "src/document-storage/record-contract.ts"
         },
         {
           "occurrences": 4,
@@ -22758,8 +23086,32 @@
           "path": "src/deficits.ts"
         },
         {
+          "occurrences": 175,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/document-port.ts"
+        },
+        {
           "occurrences": 2,
           "path": "src/document-storage/indexed-journal.ts"
+        },
+        {
+          "occurrences": 6,
+          "path": "src/document-storage/indexed-reservations.ts"
+        },
+        {
+          "occurrences": 4,
+          "path": "src/document-storage/indexed-revision-dependencies.ts"
+        },
+        {
+          "occurrences": 11,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 23,
+          "path": "src/document-storage/indexed-state.ts"
         },
         {
           "occurrences": 4,
@@ -22768,6 +23120,14 @@
         {
           "occurrences": 10,
           "path": "src/document-storage/publication-repair.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/read-snapshot.ts"
+        },
+        {
+          "occurrences": 18,
+          "path": "src/document-storage/record-contract.ts"
         },
         {
           "occurrences": 9,
@@ -23114,6 +23474,10 @@
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
         {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
           "occurrences": 3,
           "path": "src/facade.ts"
         },
@@ -23447,6 +23811,10 @@
       "internalReferences": [
         {
           "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 1,
           "path": "src/scoped-reservations.ts"
         },
         {
@@ -23615,6 +23983,10 @@
       "internalReferences": [
         {
           "occurrences": 2,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 2,
           "path": "src/segmented-journal.ts"
         },
         {
@@ -23763,6 +24135,14 @@
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
+        {
+          "occurrences": 3,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 5,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
         {
           "occurrences": 1,
           "path": "src/fungibility.ts"
@@ -23980,8 +24360,28 @@
           "path": "src/deficits.ts"
         },
         {
+          "occurrences": 19,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 2,
           "path": "src/document-storage/immutable-state-plan-store.ts"
+        },
+        {
+          "occurrences": 10,
+          "path": "src/document-storage/indexed-reservations.ts"
+        },
+        {
+          "occurrences": 44,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 18,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
+          "occurrences": 5,
+          "path": "src/document-storage/record-contract.ts"
         },
         {
           "occurrences": 48,
@@ -24298,6 +24698,10 @@
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
         {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
           "occurrences": 2,
           "path": "src/segmented-state.ts"
         },
@@ -24452,6 +24856,10 @@
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
         {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
           "occurrences": 2,
           "path": "src/segmented-state.ts"
         },
@@ -24605,6 +25013,14 @@
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
         {
           "occurrences": 3,
           "path": "src/facade.ts"
@@ -24779,6 +25195,10 @@
       "internalReferences": [
         {
           "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 1,
           "path": "src/projection.ts"
         },
         {
@@ -24945,6 +25365,14 @@
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
+        {
+          "occurrences": 3,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
         {
           "occurrences": 1,
           "path": "src/facade.ts"
@@ -25119,6 +25547,10 @@
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
+        {
+          "occurrences": 3,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
         {
           "occurrences": 1,
           "path": "src/facade.ts"
@@ -25526,8 +25958,32 @@
           "path": "src/deficits.ts"
         },
         {
+          "occurrences": 175,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/document-port.ts"
+        },
+        {
           "occurrences": 2,
           "path": "src/document-storage/indexed-journal.ts"
+        },
+        {
+          "occurrences": 6,
+          "path": "src/document-storage/indexed-reservations.ts"
+        },
+        {
+          "occurrences": 4,
+          "path": "src/document-storage/indexed-revision-dependencies.ts"
+        },
+        {
+          "occurrences": 11,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 23,
+          "path": "src/document-storage/indexed-state.ts"
         },
         {
           "occurrences": 4,
@@ -25536,6 +25992,14 @@
         {
           "occurrences": 10,
           "path": "src/document-storage/publication-repair.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/read-snapshot.ts"
+        },
+        {
+          "occurrences": 18,
+          "path": "src/document-storage/record-contract.ts"
         },
         {
           "occurrences": 9,
@@ -25792,22 +26256,12 @@
           "chain": [
             {
               "column": 1,
-              "file": "test/catalog-lifecycle.test.ts",
+              "file": "test/document-reservation-index.test.ts",
               "hasBody": true,
-              "id": "test-root:test/catalog-lifecycle.test.ts",
+              "id": "test-root:test/document-reservation-index.test.ts",
               "kind": "TestRoot",
               "line": 1,
-              "name": "test/catalog-lifecycle.test.ts"
-            },
-            {
-              "column": 118,
-              "file": "test/catalog-lifecycle.test.ts",
-              "hasBody": true,
-              "id": "test/catalog-lifecycle.test.ts:30615:<anonymous@707>",
-              "kind": "ArrowFunction",
-              "line": 707,
-              "name": "<anonymous@707>",
-              "reason": "external-callback-dispatch"
+              "name": "test/document-reservation-index.test.ts"
             },
             {
               "column": 1,
@@ -25849,7 +26303,7 @@
             "line": 1759,
             "name": "InventoryCatalog"
           },
-          "test": "test/catalog-lifecycle.test.ts"
+          "test": "test/document-reservation-index.test.ts"
         }
       ],
       "directExecutableEntrypoints": [],
@@ -27315,6 +27769,10 @@
       "internalReferences": [
         {
           "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 2,
           "path": "src/storage.ts"
         }
       ],
@@ -27467,6 +27925,10 @@
       ],
       "inputMapping": "Source/destination positions and changed status/owner/custodian/authority/direct placement/qualified dimension map to one resource-key rewrite.",
       "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
         {
           "occurrences": 2,
           "path": "src/projection.ts"
@@ -29900,6 +30362,10 @@
           "path": "src/coordinator.ts"
         },
         {
+          "occurrences": 6,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 4,
           "path": "src/migrations.ts"
         },
@@ -30373,6 +30839,10 @@
         {
           "occurrences": 2,
           "path": "src/deficits.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-state-readers.ts"
         },
         {
           "occurrences": 2,
@@ -33550,6 +34020,10 @@
       "inputMapping": "Generic node identity/metadata, one direct-parent transition, or an explicit subtree-content action maps to one placement/metadata/resource event.",
       "internalReferences": [
         {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 3,
           "path": "src/facade.ts"
         },
@@ -36525,22 +36999,12 @@
           "chain": [
             {
               "column": 1,
-              "file": "test/catalog-lifecycle.test.ts",
+              "file": "test/document-reservation-index.test.ts",
               "hasBody": true,
-              "id": "test-root:test/catalog-lifecycle.test.ts",
+              "id": "test-root:test/document-reservation-index.test.ts",
               "kind": "TestRoot",
               "line": 1,
-              "name": "test/catalog-lifecycle.test.ts"
-            },
-            {
-              "column": 118,
-              "file": "test/catalog-lifecycle.test.ts",
-              "hasBody": true,
-              "id": "test/catalog-lifecycle.test.ts:30615:<anonymous@707>",
-              "kind": "ArrowFunction",
-              "line": 707,
-              "name": "<anonymous@707>",
-              "reason": "external-callback-dispatch"
+              "name": "test/document-reservation-index.test.ts"
             },
             {
               "column": 1,
@@ -36562,14 +37026,14 @@
             "line": 3113,
             "name": "defineInventoryCatalog"
           },
-          "test": "test/catalog-lifecycle.test.ts"
+          "test": "test/document-reservation-index.test.ts"
         }
       ],
       "directExecutableEntrypoints": [
-        "test/catalog-lifecycle.test.ts"
+        "test/document-reservation-index.test.ts"
       ],
       "directExecutableEvidence": [
-        "test/catalog-lifecycle.test.ts"
+        "test/document-reservation-index.test.ts"
       ],
       "evidenceMode": "direct-executable",
       "executableEvidence": [
@@ -37201,22 +37665,22 @@
           "chain": [
             {
               "column": 1,
-              "file": "test/reservation-closure-shortage.test.ts",
+              "file": "test/document-reservation-index.test.ts",
               "hasBody": true,
-              "id": "test-root:test/reservation-closure-shortage.test.ts",
+              "id": "test-root:test/document-reservation-index.test.ts",
               "kind": "TestRoot",
               "line": 1,
-              "name": "test/reservation-closure-shortage.test.ts"
+              "name": "test/document-reservation-index.test.ts"
             },
             {
-              "column": 101,
-              "file": "test/reservation-closure-shortage.test.ts",
+              "column": 1,
+              "file": "src/catalog.ts",
               "hasBody": true,
-              "id": "test/reservation-closure-shortage.test.ts:1548:<anonymous@53>",
-              "kind": "ArrowFunction",
-              "line": 53,
-              "name": "<anonymous@53>",
-              "reason": "external-callback-dispatch"
+              "id": "src/catalog.ts:26725:defineScalarInventoryItem",
+              "kind": "FunctionDeclaration",
+              "line": 551,
+              "name": "defineScalarInventoryItem",
+              "reason": "resolved-call"
             },
             {
               "column": 1,
@@ -37238,16 +37702,12 @@
             "line": 579,
             "name": "defineInventoryItem"
           },
-          "test": "test/reservation-closure-shortage.test.ts"
+          "test": "test/document-reservation-index.test.ts"
         }
       ],
-      "directExecutableEntrypoints": [
-        "test/reservation-closure-shortage.test.ts"
-      ],
-      "directExecutableEvidence": [
-        "test/reservation-closure-shortage.test.ts"
-      ],
-      "evidenceMode": "direct-executable",
+      "directExecutableEntrypoints": [],
+      "directExecutableEvidence": [],
+      "evidenceMode": "indirect-call-chain",
       "executableEvidence": [
         "test/formal-implementation-refinement.test.ts",
         "test/catalog-stock.test.ts",
@@ -37713,22 +38173,12 @@
           "chain": [
             {
               "column": 1,
-              "file": "test/catalog-extension.test.ts",
+              "file": "test/document-reservation-index.test.ts",
               "hasBody": true,
-              "id": "test-root:test/catalog-extension.test.ts",
+              "id": "test-root:test/document-reservation-index.test.ts",
               "kind": "TestRoot",
               "line": 1,
-              "name": "test/catalog-extension.test.ts"
-            },
-            {
-              "column": 83,
-              "file": "test/catalog-extension.test.ts",
-              "hasBody": true,
-              "id": "test/catalog-extension.test.ts:9618:<anonymous@241>",
-              "kind": "ArrowFunction",
-              "line": 241,
-              "name": "<anonymous@241>",
-              "reason": "external-callback-dispatch"
+              "name": "test/document-reservation-index.test.ts"
             },
             {
               "column": 1,
@@ -37750,14 +38200,14 @@
             "line": 551,
             "name": "defineScalarInventoryItem"
           },
-          "test": "test/catalog-extension.test.ts"
+          "test": "test/document-reservation-index.test.ts"
         }
       ],
       "directExecutableEntrypoints": [
-        "test/catalog-extension.test.ts"
+        "test/document-reservation-index.test.ts"
       ],
       "directExecutableEvidence": [
-        "test/catalog-extension.test.ts"
+        "test/document-reservation-index.test.ts"
       ],
       "evidenceMode": "direct-executable",
       "executableEvidence": [
@@ -38309,6 +38759,10 @@
       ],
       "inputMapping": "Generic node identity/metadata, one direct-parent transition, or an explicit subtree-content action maps to one placement/metadata/resource event.",
       "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
         {
           "occurrences": 2,
           "path": "src/projection.ts"
@@ -40624,6 +41078,10 @@
         },
         {
           "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 2,
           "path": "src/events.ts"
         },
         {
@@ -40717,22 +41175,12 @@
           "chain": [
             {
               "column": 1,
-              "file": "test/transformations.test.ts",
+              "file": "test/document-reservation-index.test.ts",
               "hasBody": true,
-              "id": "test-root:test/transformations.test.ts",
+              "id": "test-root:test/document-reservation-index.test.ts",
               "kind": "TestRoot",
               "line": 1,
-              "name": "test/transformations.test.ts"
-            },
-            {
-              "column": 84,
-              "file": "test/transformations.test.ts",
-              "hasBody": true,
-              "id": "test/transformations.test.ts:15412:<anonymous@370>",
-              "kind": "ArrowFunction",
-              "line": 370,
-              "name": "<anonymous@370>",
-              "reason": "external-callback-dispatch"
+              "name": "test/document-reservation-index.test.ts"
             },
             {
               "column": 1,
@@ -40754,14 +41202,14 @@
             "line": 2129,
             "name": "inventoryCatalogSnapshot"
           },
-          "test": "test/transformations.test.ts"
+          "test": "test/document-reservation-index.test.ts"
         }
       ],
       "directExecutableEntrypoints": [
-        "test/transformations.test.ts"
+        "test/document-reservation-index.test.ts"
       ],
       "directExecutableEvidence": [
-        "test/transformations.test.ts"
+        "test/document-reservation-index.test.ts"
       ],
       "evidenceMode": "direct-executable",
       "executableEvidence": [
@@ -41709,6 +42157,10 @@
       ],
       "inputMapping": "Selector, catalogue identity/dependency, direct-placement, subtree, and time fields map to a query over one published abstract revision.",
       "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
         {
           "occurrences": 3,
           "path": "src/fungibility.ts"
@@ -44577,6 +45029,14 @@
         {
           "occurrences": 2,
           "path": "src/composition.ts"
+        },
+        {
+          "occurrences": 3,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 5,
+          "path": "src/document-storage/indexed-state-readers.ts"
         },
         {
           "occurrences": 7,
@@ -49036,6 +49496,10 @@
       "inputMapping": "Identity, direct-placement, ancestry-selector, and traceability fields map to finite model atoms and exact set constraints.",
       "internalReferences": [
         {
+          "occurrences": 5,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 6,
           "path": "src/event-query.ts"
         },
@@ -49251,6 +49715,14 @@
         {
           "occurrences": 4,
           "path": "src/deficits.ts"
+        },
+        {
+          "occurrences": 5,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 4,
+          "path": "src/document-storage/indexed-state-readers.ts"
         },
         {
           "occurrences": 3,
@@ -49501,6 +49973,10 @@
         {
           "occurrences": 4,
           "path": "src/availability.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-state-readers.ts"
         },
         {
           "occurrences": 5,
@@ -50281,6 +50757,14 @@
         },
         {
           "occurrences": 2,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
+          "occurrences": 2,
           "path": "src/event-query.ts"
         },
         {
@@ -50443,6 +50927,10 @@
         {
           "occurrences": 3,
           "path": "src/corrections.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-state.ts"
         },
         {
           "occurrences": 3,
@@ -53612,6 +54100,10 @@
           "path": "src/counts.ts"
         },
         {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
           "occurrences": 10,
           "path": "src/facade.ts"
         },
@@ -55045,32 +55537,12 @@
           "chain": [
             {
               "column": 1,
-              "file": "test/catalog-lifecycle.test.ts",
+              "file": "test/document-reservation-index.test.ts",
               "hasBody": true,
-              "id": "test-root:test/catalog-lifecycle.test.ts",
+              "id": "test-root:test/document-reservation-index.test.ts",
               "kind": "TestRoot",
               "line": 1,
-              "name": "test/catalog-lifecycle.test.ts"
-            },
-            {
-              "column": 133,
-              "file": "test/catalog-lifecycle.test.ts",
-              "hasBody": true,
-              "id": "test/catalog-lifecycle.test.ts:24041:<anonymous@608>",
-              "kind": "ArrowFunction",
-              "line": 608,
-              "name": "<anonymous@608>",
-              "reason": "external-callback-dispatch"
-            },
-            {
-              "column": 1,
-              "file": "src/quantity.ts",
-              "hasBody": true,
-              "id": "src/quantity.ts:2473:parseQuantity",
-              "kind": "FunctionDeclaration",
-              "line": 62,
-              "name": "parseQuantity",
-              "reason": "resolved-call"
+              "name": "test/document-reservation-index.test.ts"
             },
             {
               "column": 1,
@@ -55092,12 +55564,16 @@
             "line": 51,
             "name": "quantity"
           },
-          "test": "test/catalog-lifecycle.test.ts"
+          "test": "test/document-reservation-index.test.ts"
         }
       ],
-      "directExecutableEntrypoints": [],
-      "directExecutableEvidence": [],
-      "evidenceMode": "indirect-call-chain",
+      "directExecutableEntrypoints": [
+        "test/document-reservation-index.test.ts"
+      ],
+      "directExecutableEvidence": [
+        "test/document-reservation-index.test.ts"
+      ],
+      "evidenceMode": "direct-executable",
       "executableEvidence": [
         "test/formal-implementation-refinement.test.ts",
         "test/formal-implementation-conformance.test.ts"
@@ -55156,6 +55632,14 @@
         {
           "occurrences": 7,
           "path": "src/deficits.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-state-readers.ts"
         },
         {
           "occurrences": 18,
@@ -58343,22 +58827,22 @@
           "chain": [
             {
               "column": 1,
-              "file": "test/reservation-closure-shortage.test.ts",
+              "file": "test/document-reservation-index.test.ts",
               "hasBody": true,
-              "id": "test-root:test/reservation-closure-shortage.test.ts",
+              "id": "test-root:test/document-reservation-index.test.ts",
               "kind": "TestRoot",
               "line": 1,
-              "name": "test/reservation-closure-shortage.test.ts"
+              "name": "test/document-reservation-index.test.ts"
             },
             {
-              "column": 101,
-              "file": "test/reservation-closure-shortage.test.ts",
+              "column": 1,
+              "file": "src/quantity.ts",
               "hasBody": true,
-              "id": "test/reservation-closure-shortage.test.ts:1548:<anonymous@53>",
-              "kind": "ArrowFunction",
-              "line": 53,
-              "name": "<anonymous@53>",
-              "reason": "external-callback-dispatch"
+              "id": "src/quantity.ts:2102:quantity",
+              "kind": "FunctionDeclaration",
+              "line": 51,
+              "name": "quantity",
+              "reason": "resolved-call"
             },
             {
               "column": 1,
@@ -58380,16 +58864,12 @@
             "line": 44,
             "name": "unitCode"
           },
-          "test": "test/reservation-closure-shortage.test.ts"
+          "test": "test/document-reservation-index.test.ts"
         }
       ],
-      "directExecutableEntrypoints": [
-        "test/reservation-closure-shortage.test.ts"
-      ],
-      "directExecutableEvidence": [
-        "test/reservation-closure-shortage.test.ts"
-      ],
-      "evidenceMode": "direct-executable",
+      "directExecutableEntrypoints": [],
+      "directExecutableEvidence": [],
+      "evidenceMode": "indirect-call-chain",
       "executableEvidence": [
         "test/formal-implementation-refinement.test.ts",
         "test/formal-implementation-conformance.test.ts"
@@ -58736,6 +59216,10 @@
         {
           "occurrences": 5,
           "path": "src/deficits.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-state-readers.ts"
         },
         {
           "occurrences": 2,
@@ -60957,22 +61441,12 @@
           "chain": [
             {
               "column": 1,
-              "file": "test/catalog-lifecycle.test.ts",
+              "file": "test/document-reservation-index.test.ts",
               "hasBody": true,
-              "id": "test-root:test/catalog-lifecycle.test.ts",
+              "id": "test-root:test/document-reservation-index.test.ts",
               "kind": "TestRoot",
               "line": 1,
-              "name": "test/catalog-lifecycle.test.ts"
-            },
-            {
-              "column": 118,
-              "file": "test/catalog-lifecycle.test.ts",
-              "hasBody": true,
-              "id": "test/catalog-lifecycle.test.ts:30615:<anonymous@707>",
-              "kind": "ArrowFunction",
-              "line": 707,
-              "name": "<anonymous@707>",
-              "reason": "external-callback-dispatch"
+              "name": "test/document-reservation-index.test.ts"
             },
             {
               "column": 1,
@@ -61014,7 +61488,7 @@
             "line": 1759,
             "name": "InventoryCatalog"
           },
-          "test": "test/catalog-lifecycle.test.ts"
+          "test": "test/document-reservation-index.test.ts"
         }
       ],
       "directExecutableEntrypoints": [],
@@ -61272,6 +61746,10 @@
           "path": "src/commands.ts"
         },
         {
+          "occurrences": 90,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 18,
           "path": "src/document-storage/immutable-blob-store.ts"
         },
@@ -61284,12 +61762,32 @@
           "path": "src/document-storage/indexed-journal.ts"
         },
         {
+          "occurrences": 35,
+          "path": "src/document-storage/indexed-reservations.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-revision-dependencies.ts"
+        },
+        {
+          "occurrences": 4,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 8,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
           "occurrences": 8,
           "path": "src/document-storage/publication-documents.ts"
         },
         {
           "occurrences": 5,
           "path": "src/document-storage/publication-repair.ts"
+        },
+        {
+          "occurrences": 5,
+          "path": "src/document-storage/record-contract.ts"
         },
         {
           "occurrences": 1,
@@ -63213,6 +63711,10 @@
         },
         {
           "occurrences": 2,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 2,
           "path": "src/events.ts"
         },
         {
@@ -64227,22 +64729,12 @@
           "chain": [
             {
               "column": 1,
-              "file": "test/catalog-lifecycle.test.ts",
+              "file": "test/document-reservation-index.test.ts",
               "hasBody": true,
-              "id": "test-root:test/catalog-lifecycle.test.ts",
+              "id": "test-root:test/document-reservation-index.test.ts",
               "kind": "TestRoot",
               "line": 1,
-              "name": "test/catalog-lifecycle.test.ts"
-            },
-            {
-              "column": 118,
-              "file": "test/catalog-lifecycle.test.ts",
-              "hasBody": true,
-              "id": "test/catalog-lifecycle.test.ts:30615:<anonymous@707>",
-              "kind": "ArrowFunction",
-              "line": 707,
-              "name": "<anonymous@707>",
-              "reason": "external-callback-dispatch"
+              "name": "test/document-reservation-index.test.ts"
             },
             {
               "column": 1,
@@ -64264,14 +64756,14 @@
             "line": 3113,
             "name": "defineInventoryCatalog"
           },
-          "test": "test/catalog-lifecycle.test.ts"
+          "test": "test/document-reservation-index.test.ts"
         }
       ],
       "directExecutableEntrypoints": [
-        "test/catalog-lifecycle.test.ts"
+        "test/document-reservation-index.test.ts"
       ],
       "directExecutableEvidence": [
-        "test/catalog-lifecycle.test.ts"
+        "test/document-reservation-index.test.ts"
       ],
       "evidenceMode": "direct-executable",
       "executableEvidence": [
@@ -64750,22 +65242,22 @@
           "chain": [
             {
               "column": 1,
-              "file": "test/reservation-closure-shortage.test.ts",
+              "file": "test/document-reservation-index.test.ts",
               "hasBody": true,
-              "id": "test-root:test/reservation-closure-shortage.test.ts",
+              "id": "test-root:test/document-reservation-index.test.ts",
               "kind": "TestRoot",
               "line": 1,
-              "name": "test/reservation-closure-shortage.test.ts"
+              "name": "test/document-reservation-index.test.ts"
             },
             {
-              "column": 101,
-              "file": "test/reservation-closure-shortage.test.ts",
+              "column": 1,
+              "file": "src/catalog.ts",
               "hasBody": true,
-              "id": "test/reservation-closure-shortage.test.ts:1548:<anonymous@53>",
-              "kind": "ArrowFunction",
-              "line": 53,
-              "name": "<anonymous@53>",
-              "reason": "external-callback-dispatch"
+              "id": "src/catalog.ts:26725:defineScalarInventoryItem",
+              "kind": "FunctionDeclaration",
+              "line": 551,
+              "name": "defineScalarInventoryItem",
+              "reason": "resolved-call"
             },
             {
               "column": 1,
@@ -64787,16 +65279,12 @@
             "line": 579,
             "name": "defineInventoryItem"
           },
-          "test": "test/reservation-closure-shortage.test.ts"
+          "test": "test/document-reservation-index.test.ts"
         }
       ],
-      "directExecutableEntrypoints": [
-        "test/reservation-closure-shortage.test.ts"
-      ],
-      "directExecutableEvidence": [
-        "test/reservation-closure-shortage.test.ts"
-      ],
-      "evidenceMode": "direct-executable",
+      "directExecutableEntrypoints": [],
+      "directExecutableEvidence": [],
+      "evidenceMode": "indirect-call-chain",
       "executableEvidence": [
         "test/formal-implementation-refinement.test.ts",
         "test/catalog-stock.test.ts",
@@ -65384,22 +65872,12 @@
           "chain": [
             {
               "column": 1,
-              "file": "test/catalog-extension.test.ts",
+              "file": "test/document-reservation-index.test.ts",
               "hasBody": true,
-              "id": "test-root:test/catalog-extension.test.ts",
+              "id": "test-root:test/document-reservation-index.test.ts",
               "kind": "TestRoot",
               "line": 1,
-              "name": "test/catalog-extension.test.ts"
-            },
-            {
-              "column": 83,
-              "file": "test/catalog-extension.test.ts",
-              "hasBody": true,
-              "id": "test/catalog-extension.test.ts:9618:<anonymous@241>",
-              "kind": "ArrowFunction",
-              "line": 241,
-              "name": "<anonymous@241>",
-              "reason": "external-callback-dispatch"
+              "name": "test/document-reservation-index.test.ts"
             },
             {
               "column": 1,
@@ -65421,14 +65899,14 @@
             "line": 551,
             "name": "defineScalarInventoryItem"
           },
-          "test": "test/catalog-extension.test.ts"
+          "test": "test/document-reservation-index.test.ts"
         }
       ],
       "directExecutableEntrypoints": [
-        "test/catalog-extension.test.ts"
+        "test/document-reservation-index.test.ts"
       ],
       "directExecutableEvidence": [
-        "test/catalog-extension.test.ts"
+        "test/document-reservation-index.test.ts"
       ],
       "evidenceMode": "direct-executable",
       "executableEvidence": [
@@ -67572,6 +68050,10 @@
         },
         {
           "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 2,
           "path": "src/events.ts"
         },
         {
@@ -67665,22 +68147,12 @@
           "chain": [
             {
               "column": 1,
-              "file": "test/transformations.test.ts",
+              "file": "test/document-reservation-index.test.ts",
               "hasBody": true,
-              "id": "test-root:test/transformations.test.ts",
+              "id": "test-root:test/document-reservation-index.test.ts",
               "kind": "TestRoot",
               "line": 1,
-              "name": "test/transformations.test.ts"
-            },
-            {
-              "column": 84,
-              "file": "test/transformations.test.ts",
-              "hasBody": true,
-              "id": "test/transformations.test.ts:15412:<anonymous@370>",
-              "kind": "ArrowFunction",
-              "line": 370,
-              "name": "<anonymous@370>",
-              "reason": "external-callback-dispatch"
+              "name": "test/document-reservation-index.test.ts"
             },
             {
               "column": 1,
@@ -67702,14 +68174,14 @@
             "line": 2129,
             "name": "inventoryCatalogSnapshot"
           },
-          "test": "test/transformations.test.ts"
+          "test": "test/document-reservation-index.test.ts"
         }
       ],
       "directExecutableEntrypoints": [
-        "test/transformations.test.ts"
+        "test/document-reservation-index.test.ts"
       ],
       "directExecutableEvidence": [
-        "test/transformations.test.ts"
+        "test/document-reservation-index.test.ts"
       ],
       "evidenceMode": "direct-executable",
       "executableEvidence": [
@@ -68354,6 +68826,10 @@
       ],
       "inputMapping": "Selector, catalogue identity/dependency, direct-placement, subtree, and time fields map to a query over one published abstract revision.",
       "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
         {
           "occurrences": 3,
           "path": "src/fungibility.ts"
@@ -69167,6 +69643,14 @@
         {
           "occurrences": 2,
           "path": "src/composition.ts"
+        },
+        {
+          "occurrences": 3,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 5,
+          "path": "src/document-storage/indexed-state-readers.ts"
         },
         {
           "occurrences": 7,
@@ -74388,32 +74872,12 @@
           "chain": [
             {
               "column": 1,
-              "file": "test/catalog-lifecycle.test.ts",
+              "file": "test/document-reservation-index.test.ts",
               "hasBody": true,
-              "id": "test-root:test/catalog-lifecycle.test.ts",
+              "id": "test-root:test/document-reservation-index.test.ts",
               "kind": "TestRoot",
               "line": 1,
-              "name": "test/catalog-lifecycle.test.ts"
-            },
-            {
-              "column": 133,
-              "file": "test/catalog-lifecycle.test.ts",
-              "hasBody": true,
-              "id": "test/catalog-lifecycle.test.ts:24041:<anonymous@608>",
-              "kind": "ArrowFunction",
-              "line": 608,
-              "name": "<anonymous@608>",
-              "reason": "external-callback-dispatch"
-            },
-            {
-              "column": 1,
-              "file": "src/quantity.ts",
-              "hasBody": true,
-              "id": "src/quantity.ts:2473:parseQuantity",
-              "kind": "FunctionDeclaration",
-              "line": 62,
-              "name": "parseQuantity",
-              "reason": "resolved-call"
+              "name": "test/document-reservation-index.test.ts"
             },
             {
               "column": 1,
@@ -74435,12 +74899,16 @@
             "line": 51,
             "name": "quantity"
           },
-          "test": "test/catalog-lifecycle.test.ts"
+          "test": "test/document-reservation-index.test.ts"
         }
       ],
-      "directExecutableEntrypoints": [],
-      "directExecutableEvidence": [],
-      "evidenceMode": "indirect-call-chain",
+      "directExecutableEntrypoints": [
+        "test/document-reservation-index.test.ts"
+      ],
+      "directExecutableEvidence": [
+        "test/document-reservation-index.test.ts"
+      ],
+      "evidenceMode": "direct-executable",
       "executableEvidence": [
         "test/formal-implementation-refinement.test.ts",
         "test/formal-implementation-conformance.test.ts"
@@ -74499,6 +74967,14 @@
         {
           "occurrences": 7,
           "path": "src/deficits.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-state-readers.ts"
         },
         {
           "occurrences": 18,
@@ -77133,22 +77609,22 @@
           "chain": [
             {
               "column": 1,
-              "file": "test/reservation-closure-shortage.test.ts",
+              "file": "test/document-reservation-index.test.ts",
               "hasBody": true,
-              "id": "test-root:test/reservation-closure-shortage.test.ts",
+              "id": "test-root:test/document-reservation-index.test.ts",
               "kind": "TestRoot",
               "line": 1,
-              "name": "test/reservation-closure-shortage.test.ts"
+              "name": "test/document-reservation-index.test.ts"
             },
             {
-              "column": 101,
-              "file": "test/reservation-closure-shortage.test.ts",
+              "column": 1,
+              "file": "src/quantity.ts",
               "hasBody": true,
-              "id": "test/reservation-closure-shortage.test.ts:1548:<anonymous@53>",
-              "kind": "ArrowFunction",
-              "line": 53,
-              "name": "<anonymous@53>",
-              "reason": "external-callback-dispatch"
+              "id": "src/quantity.ts:2102:quantity",
+              "kind": "FunctionDeclaration",
+              "line": 51,
+              "name": "quantity",
+              "reason": "resolved-call"
             },
             {
               "column": 1,
@@ -77170,16 +77646,12 @@
             "line": 44,
             "name": "unitCode"
           },
-          "test": "test/reservation-closure-shortage.test.ts"
+          "test": "test/document-reservation-index.test.ts"
         }
       ],
-      "directExecutableEntrypoints": [
-        "test/reservation-closure-shortage.test.ts"
-      ],
-      "directExecutableEvidence": [
-        "test/reservation-closure-shortage.test.ts"
-      ],
-      "evidenceMode": "direct-executable",
+      "directExecutableEntrypoints": [],
+      "directExecutableEvidence": [],
+      "evidenceMode": "indirect-call-chain",
       "executableEvidence": [
         "test/formal-implementation-refinement.test.ts",
         "test/formal-implementation-conformance.test.ts"
@@ -77526,6 +77998,10 @@
         {
           "occurrences": 5,
           "path": "src/deficits.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-state-readers.ts"
         },
         {
           "occurrences": 2,
@@ -78362,6 +78838,10 @@
           "path": "src/coordinator.ts"
         },
         {
+          "occurrences": 3,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 4,
           "path": "src/facade.ts"
         },
@@ -78550,6 +79030,10 @@
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
+        {
+          "occurrences": 15,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
         {
           "occurrences": 5,
           "path": "src/facade.ts"
@@ -79125,6 +79609,10 @@
           "path": "src/coordinator.ts"
         },
         {
+          "occurrences": 3,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 4,
           "path": "src/facade.ts"
         },
@@ -79283,6 +79771,10 @@
       "internalReferences": [
         {
           "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 2,
           "path": "src/keyed-catalog-admission.ts"
         },
         {
@@ -79338,71 +79830,51 @@
           "chain": [
             {
               "column": 1,
-              "file": "test/containers.test.ts",
+              "file": "test/catalog-publication.test.ts",
               "hasBody": true,
-              "id": "test-root:test/containers.test.ts",
+              "id": "test-root:test/catalog-publication.test.ts",
               "kind": "TestRoot",
               "line": 1,
-              "name": "test/containers.test.ts"
+              "name": "test/catalog-publication.test.ts"
             },
             {
-              "column": 176,
-              "file": "test/containers.test.ts",
+              "column": 115,
+              "file": "test/catalog-publication.test.ts",
               "hasBody": true,
-              "id": "test/containers.test.ts:1394:<anonymous@44>",
+              "id": "test/catalog-publication.test.ts:46091:<anonymous@892>",
               "kind": "ArrowFunction",
-              "line": 44,
-              "name": "<anonymous@44>",
+              "line": 892,
+              "name": "<anonymous@892>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 3,
               "file": "src/storage.ts",
-              "hasBody": true,
-              "id": "src/storage.ts:99745:commitSegmentedStockEvent",
-              "kind": "MethodDeclaration",
-              "line": 1778,
-              "name": "commitSegmentedStockEvent",
+              "hasBody": false,
+              "id": "src/storage.ts:24789:readWorld",
+              "kind": "MethodSignature",
+              "line": 484,
+              "name": "readWorld",
               "reason": "resolved-call"
             },
             {
               "column": 3,
-              "file": "src/storage.ts",
+              "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/storage.ts:168086:runStorageMutationAtomically",
+              "id": "src/document-storage/atomic-document-storage.ts:107304:readWorld",
               "kind": "MethodDeclaration",
-              "line": 3339,
-              "name": "runStorageMutationAtomically",
-              "reason": "resolved-call"
-            },
-            {
-              "column": 28,
-              "file": "src/storage.ts",
-              "hasBody": true,
-              "id": "src/storage.ts:117110:beginOperation",
-              "kind": "ArrowFunction",
-              "line": 2198,
-              "name": "beginOperation",
-              "reason": "callback-dispatch"
+              "line": 2365,
+              "name": "readWorld",
+              "reason": "interface-to-implementation"
             },
             {
               "column": 3,
-              "file": "src/storage.ts",
+              "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/storage.ts:117359:beginUnlocked",
+              "id": "src/document-storage/atomic-document-storage.ts:150558:readWorldFromHead",
               "kind": "MethodDeclaration",
-              "line": 2204,
-              "name": "beginUnlocked",
-              "reason": "resolved-call"
-            },
-            {
-              "column": 1,
-              "file": "src/storage.ts",
-              "hasBody": true,
-              "id": "src/storage.ts:179625:validateInventoryDurablePlanAgainstBase",
-              "kind": "FunctionDeclaration",
-              "line": 3644,
-              "name": "validateInventoryDurablePlanAgainstBase",
+              "line": 3350,
+              "name": "readWorldFromHead",
               "reason": "resolved-call"
             },
             {
@@ -79425,7 +79897,7 @@
             "line": 648,
             "name": "applyInventoryCountBookDelta"
           },
-          "test": "test/containers.test.ts"
+          "test": "test/catalog-publication.test.ts"
         }
       ],
       "directExecutableEntrypoints": [],
@@ -79454,6 +79926,10 @@
       ],
       "inputMapping": "Typed catalogue records, dependency keys, relationship memberships, and world/catalog/projection/reservation/count roots and deltas map to canonical abstract component identities.",
       "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
         {
           "occurrences": 2,
           "path": "src/storage.ts"
@@ -79610,6 +80086,10 @@
       "internalReferences": [
         {
           "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 2,
           "path": "src/projection.ts"
         },
         {
@@ -79665,71 +80145,51 @@
           "chain": [
             {
               "column": 1,
-              "file": "test/containers.test.ts",
+              "file": "test/catalog-publication.test.ts",
               "hasBody": true,
-              "id": "test-root:test/containers.test.ts",
+              "id": "test-root:test/catalog-publication.test.ts",
               "kind": "TestRoot",
               "line": 1,
-              "name": "test/containers.test.ts"
+              "name": "test/catalog-publication.test.ts"
             },
             {
-              "column": 176,
-              "file": "test/containers.test.ts",
+              "column": 115,
+              "file": "test/catalog-publication.test.ts",
               "hasBody": true,
-              "id": "test/containers.test.ts:1394:<anonymous@44>",
+              "id": "test/catalog-publication.test.ts:46091:<anonymous@892>",
               "kind": "ArrowFunction",
-              "line": 44,
-              "name": "<anonymous@44>",
+              "line": 892,
+              "name": "<anonymous@892>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 3,
               "file": "src/storage.ts",
-              "hasBody": true,
-              "id": "src/storage.ts:99745:commitSegmentedStockEvent",
-              "kind": "MethodDeclaration",
-              "line": 1778,
-              "name": "commitSegmentedStockEvent",
+              "hasBody": false,
+              "id": "src/storage.ts:24789:readWorld",
+              "kind": "MethodSignature",
+              "line": 484,
+              "name": "readWorld",
               "reason": "resolved-call"
             },
             {
               "column": 3,
-              "file": "src/storage.ts",
+              "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/storage.ts:168086:runStorageMutationAtomically",
+              "id": "src/document-storage/atomic-document-storage.ts:107304:readWorld",
               "kind": "MethodDeclaration",
-              "line": 3339,
-              "name": "runStorageMutationAtomically",
-              "reason": "resolved-call"
-            },
-            {
-              "column": 28,
-              "file": "src/storage.ts",
-              "hasBody": true,
-              "id": "src/storage.ts:117110:beginOperation",
-              "kind": "ArrowFunction",
-              "line": 2198,
-              "name": "beginOperation",
-              "reason": "callback-dispatch"
+              "line": 2365,
+              "name": "readWorld",
+              "reason": "interface-to-implementation"
             },
             {
               "column": 3,
-              "file": "src/storage.ts",
+              "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/storage.ts:117359:beginUnlocked",
+              "id": "src/document-storage/atomic-document-storage.ts:150558:readWorldFromHead",
               "kind": "MethodDeclaration",
-              "line": 2204,
-              "name": "beginUnlocked",
-              "reason": "resolved-call"
-            },
-            {
-              "column": 1,
-              "file": "src/storage.ts",
-              "hasBody": true,
-              "id": "src/storage.ts:179625:validateInventoryDurablePlanAgainstBase",
-              "kind": "FunctionDeclaration",
-              "line": 3644,
-              "name": "validateInventoryDurablePlanAgainstBase",
+              "line": 3350,
+              "name": "readWorldFromHead",
               "reason": "resolved-call"
             },
             {
@@ -79752,7 +80212,7 @@
             "line": 576,
             "name": "applyInventoryReservationBookDelta"
           },
-          "test": "test/containers.test.ts"
+          "test": "test/catalog-publication.test.ts"
         }
       ],
       "directExecutableEntrypoints": [],
@@ -79781,6 +80241,10 @@
       ],
       "inputMapping": "Typed catalogue records, dependency keys, relationship memberships, and world/catalog/projection/reservation/count roots and deltas map to canonical abstract component identities.",
       "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
         {
           "occurrences": 2,
           "path": "src/storage.ts"
@@ -79938,6 +80402,10 @@
       ],
       "inputMapping": "Transfer identity, source/transit/destination, exact lines, custody, receipt quantities, and immutable operation intent map to one time-separated physical transfer lifecycle.",
       "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
         {
           "occurrences": 2,
           "path": "src/projection.ts"
@@ -80114,6 +80582,10 @@
       ],
       "inputMapping": "Consume/produce lines and genealogy nodes map to an explicit atomic transformation relation; no generic conservation is inferred across different items unless declared by exact vectors.",
       "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
         {
           "occurrences": 1,
           "path": "src/scoped-transformation-admission.ts"
@@ -80858,6 +81330,10 @@
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
         {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 4,
           "path": "src/storage.ts"
         }
@@ -81010,6 +81486,14 @@
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
         {
           "occurrences": 2,
           "path": "src/scoped-reservations.ts"
@@ -81487,6 +81971,10 @@
         },
         {
           "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 2,
           "path": "src/storage.ts"
         }
       ],
@@ -81605,6 +82093,14 @@
         {
           "occurrences": 3,
           "path": "src/catalog-lookup.ts"
+        },
+        {
+          "occurrences": 5,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-state.ts"
         },
         {
           "occurrences": 11,
@@ -82203,6 +82699,10 @@
       "inputMapping": "Typed catalogue records, dependency keys, relationship memberships, and world/catalog/projection/reservation/count roots and deltas map to canonical abstract component identities.",
       "internalReferences": [
         {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 3,
           "path": "src/keyed-catalog-admission.ts"
         },
@@ -82350,6 +82850,10 @@
           "path": "src/catalog-lookup.ts"
         },
         {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
           "occurrences": 3,
           "path": "src/keyed-catalog-store.ts"
         }
@@ -82479,6 +82983,14 @@
       "inputMapping": "Typed catalogue records, dependency keys, relationship memberships, and world/catalog/projection/reservation/count roots and deltas map to canonical abstract component identities.",
       "internalReferences": [
         {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
           "occurrences": 3,
           "path": "src/keyed-catalog-store.ts"
         }
@@ -82604,6 +83116,10 @@
         {
           "occurrences": 2,
           "path": "src/coordinator.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
         },
         {
           "occurrences": 1,
@@ -82903,6 +83419,10 @@
       "internalReferences": [
         {
           "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 2,
           "path": "src/keyed-catalog-store.ts"
         }
       ],
@@ -83183,6 +83703,10 @@
       ],
       "inputMapping": "Typed catalogue records, dependency keys, relationship memberships, and world/catalog/projection/reservation/count roots and deltas map to canonical abstract component identities.",
       "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-state.ts"
+        },
         {
           "occurrences": 2,
           "path": "src/revision-transitions.ts"
@@ -84397,6 +84921,10 @@
       "internalReferences": [
         {
           "occurrences": 2,
+          "path": "src/document-storage/indexed-reservations.ts"
+        },
+        {
+          "occurrences": 2,
           "path": "src/reservation-index.ts"
         }
       ],
@@ -84547,6 +85075,14 @@
       "internalReferences": [
         {
           "occurrences": 2,
+          "path": "src/document-storage/indexed-reservation-tree.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-reservations.ts"
+        },
+        {
+          "occurrences": 2,
           "path": "src/reservation-index.ts"
         }
       ],
@@ -84668,6 +85204,10 @@
       ],
       "inputMapping": "Typed catalogue records, dependency keys, relationship memberships, and world/catalog/projection/reservation/count roots and deltas map to canonical abstract component identities.",
       "internalReferences": [
+        {
+          "occurrences": 5,
+          "path": "src/document-storage/indexed-reservations.ts"
+        },
         {
           "occurrences": 2,
           "path": "src/reservation-index.ts"
@@ -84812,6 +85352,10 @@
       ],
       "inputMapping": "Typed catalogue records, dependency keys, relationship memberships, and world/catalog/projection/reservation/count roots and deltas map to canonical abstract component identities.",
       "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-reservation-tree.ts"
+        },
         {
           "occurrences": 2,
           "path": "src/reservation-index.ts"
@@ -84961,6 +85505,10 @@
       ],
       "inputMapping": "Selector, catalogue identity/dependency, direct-placement, subtree, and time fields map to a query over one published abstract revision.",
       "internalReferences": [
+        {
+          "occurrences": 3,
+          "path": "src/document-storage/indexed-reservations.ts"
+        },
         {
           "occurrences": 2,
           "path": "src/reservation-index.ts"
@@ -85137,6 +85685,10 @@
       ],
       "inputMapping": "Typed catalogue records, dependency keys, relationship memberships, and world/catalog/projection/reservation/count roots and deltas map to canonical abstract component identities.",
       "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-state.ts"
+        },
         {
           "occurrences": 2,
           "path": "src/revision-transitions.ts"
@@ -86998,6 +87550,10 @@
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
         {
+          "occurrences": 2,
+          "path": "src/document-storage/read-snapshot.ts"
+        },
+        {
           "occurrences": 5,
           "path": "src/facade.ts"
         },
@@ -87173,6 +87729,10 @@
       ],
       "inputMapping": "Typed catalogue records, dependency keys, relationship memberships, and world/catalog/projection/reservation/count roots and deltas map to canonical abstract component identities.",
       "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-state.ts"
+        },
         {
           "occurrences": 2,
           "path": "src/revision-transitions.ts"
@@ -87458,6 +88018,10 @@
           "path": "src/coordinator.ts"
         },
         {
+          "occurrences": 10,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 5,
           "path": "src/migrations.ts"
         },
@@ -87613,7 +88177,12 @@
         }
       ],
       "inputMapping": "Typed catalogue records, dependency keys, relationship memberships, and world/catalog/projection/reservation/count roots and deltas map to canonical abstract component identities.",
-      "internalReferences": [],
+      "internalReferences": [
+        {
+          "occurrences": 3,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        }
+      ],
       "invariants": [
         "HeadReferencesCompleteWorld",
         "FenceRetainsExactPreparedPlan",
@@ -87766,7 +88335,12 @@
         }
       ],
       "inputMapping": "Typed catalogue records, dependency keys, relationship memberships, and world/catalog/projection/reservation/count roots and deltas map to canonical abstract component identities.",
-      "internalReferences": [],
+      "internalReferences": [
+        {
+          "occurrences": 3,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        }
+      ],
       "invariants": [
         "HeadReferencesCompleteWorld",
         "FenceRetainsExactPreparedPlan",
@@ -87936,6 +88510,10 @@
       ],
       "inputMapping": "Generic node identity/metadata, one direct-parent transition, or an explicit subtree-content action maps to one placement/metadata/resource event.",
       "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
         {
           "occurrences": 1,
           "path": "src/segmented-embodiment.ts"
@@ -88203,6 +88781,10 @@
         {
           "occurrences": 1,
           "path": "src/catalog-lookup.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
         },
         {
           "occurrences": 2,
@@ -88983,6 +89565,10 @@
           "path": "src/coordinator.ts"
         },
         {
+          "occurrences": 11,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 8,
           "path": "src/facade.ts"
         },
@@ -89179,7 +89765,12 @@
         }
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
-      "internalReferences": [],
+      "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        }
+      ],
       "invariants": [
         "FrozenIntentNeverChanges",
         "ApplyingHasCompletePlan",
@@ -89347,7 +89938,12 @@
         }
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
-      "internalReferences": [],
+      "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        }
+      ],
       "invariants": [
         "FrozenIntentNeverChanges",
         "ApplyingHasCompletePlan",
@@ -90657,6 +91253,10 @@
           "path": "src/corrections.ts"
         },
         {
+          "occurrences": 5,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 1,
           "path": "src/document-storage/publication-documents.ts"
         },
@@ -91008,6 +91608,26 @@
         {
           "occurrences": 1,
           "path": "src/counts.ts"
+        },
+        {
+          "occurrences": 17,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-reservations.ts"
+        },
+        {
+          "occurrences": 25,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 6,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
+          "occurrences": 7,
+          "path": "src/document-storage/record-contract.ts"
         },
         {
           "occurrences": 27,
@@ -91595,6 +92215,26 @@
           "path": "src/counts.ts"
         },
         {
+          "occurrences": 17,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-reservations.ts"
+        },
+        {
+          "occurrences": 25,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 6,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
+          "occurrences": 7,
+          "path": "src/document-storage/record-contract.ts"
+        },
+        {
           "occurrences": 27,
           "path": "src/event-query.ts"
         },
@@ -91995,6 +92635,14 @@
         {
           "occurrences": 3,
           "path": "src/composition.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 4,
+          "path": "src/document-storage/indexed-state.ts"
         },
         {
           "occurrences": 3,
@@ -92598,6 +93246,10 @@
           "path": "src/counts.ts"
         },
         {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 9,
           "path": "src/facade.ts"
         },
@@ -92912,6 +93564,22 @@
         {
           "occurrences": 3,
           "path": "src/counts.ts"
+        },
+        {
+          "occurrences": 6,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 6,
+          "path": "src/document-storage/indexed-reservation-tree.ts"
+        },
+        {
+          "occurrences": 4,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/record-contract.ts"
         },
         {
           "occurrences": 1,
@@ -93293,6 +93961,26 @@
         {
           "occurrences": 1,
           "path": "src/counts.ts"
+        },
+        {
+          "occurrences": 17,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-reservations.ts"
+        },
+        {
+          "occurrences": 25,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 6,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
+          "occurrences": 7,
+          "path": "src/document-storage/record-contract.ts"
         },
         {
           "occurrences": 27,
@@ -93772,8 +94460,20 @@
           "path": "src/counts.ts"
         },
         {
+          "occurrences": 175,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 12,
           "path": "src/document-storage/immutable-state-plan-store.ts"
+        },
+        {
+          "occurrences": 4,
+          "path": "src/document-storage/indexed-reservations.ts"
+        },
+        {
+          "occurrences": 10,
+          "path": "src/document-storage/indexed-state.ts"
         },
         {
           "occurrences": 3,
@@ -93782,6 +94482,10 @@
         {
           "occurrences": 3,
           "path": "src/document-storage/publication-repair.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/record-contract.ts"
         },
         {
           "occurrences": 15,
@@ -94379,6 +95083,18 @@
         {
           "occurrences": 3,
           "path": "src/corrections.ts"
+        },
+        {
+          "occurrences": 6,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 8,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
+          "occurrences": 4,
+          "path": "src/document-storage/record-contract.ts"
         },
         {
           "occurrences": 9,
@@ -95711,6 +96427,10 @@
           "path": "src/corrections.ts"
         },
         {
+          "occurrences": 3,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 9,
           "path": "src/facade.ts"
         },
@@ -96577,12 +97297,28 @@
           "path": "src/digest.ts"
         },
         {
+          "occurrences": 44,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 1,
           "path": "src/document-storage/immutable-blob-store.ts"
         },
         {
           "occurrences": 3,
           "path": "src/document-storage/immutable-state-plan-store.ts"
+        },
+        {
+          "occurrences": 5,
+          "path": "src/document-storage/indexed-reservations.ts"
+        },
+        {
+          "occurrences": 18,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
+          "occurrences": 9,
+          "path": "src/document-storage/record-contract.ts"
         },
         {
           "occurrences": 2,
@@ -96896,6 +97632,10 @@
           "path": "src/counts.ts"
         },
         {
+          "occurrences": 233,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 1,
           "path": "src/document-storage/immutable-blob-store.ts"
         },
@@ -96904,8 +97644,20 @@
           "path": "src/document-storage/indexed-journal.ts"
         },
         {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
           "occurrences": 11,
           "path": "src/document-storage/publication-repair.ts"
+        },
+        {
+          "occurrences": 4,
+          "path": "src/document-storage/record-contract.ts"
         },
         {
           "occurrences": 11,
@@ -97292,6 +98044,10 @@
           "path": "src/counts.ts"
         },
         {
+          "occurrences": 17,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 12,
           "path": "src/document-storage/indexed-journal.ts"
         },
@@ -97648,8 +98404,24 @@
           "path": "src/deficits.ts"
         },
         {
+          "occurrences": 10,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 2,
           "path": "src/document-storage/indexed-journal.ts"
+        },
+        {
+          "occurrences": 11,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
+          "occurrences": 4,
+          "path": "src/document-storage/record-contract.ts"
         },
         {
           "occurrences": 12,
@@ -97963,6 +98735,18 @@
         {
           "occurrences": 1,
           "path": "src/deficits.ts"
+        },
+        {
+          "occurrences": 8,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 8,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-state.ts"
         },
         {
           "occurrences": 3,
@@ -98858,6 +99642,18 @@
           "path": "src/corrections.ts"
         },
         {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 4,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
           "occurrences": 10,
           "path": "src/facade.ts"
         },
@@ -99381,8 +100177,24 @@
           "path": "src/deficits.ts"
         },
         {
-          "occurrences": 1,
+          "occurrences": 14,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 2,
           "path": "src/document-storage/document-port.ts"
+        },
+        {
+          "occurrences": 7,
+          "path": "src/document-storage/indexed-reservations.ts"
+        },
+        {
+          "occurrences": 27,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-state.ts"
         },
         {
           "occurrences": 8,
@@ -99678,12 +100490,40 @@
           "path": "src/deficits.ts"
         },
         {
+          "occurrences": 36,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 1,
           "path": "src/document-storage/immutable-state-plan-store.ts"
         },
         {
+          "occurrences": 5,
+          "path": "src/document-storage/indexed-reservation-tree.ts"
+        },
+        {
+          "occurrences": 41,
+          "path": "src/document-storage/indexed-reservations.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
+          "occurrences": 14,
+          "path": "src/document-storage/record-contract.ts"
+        },
+        {
           "occurrences": 2,
           "path": "src/document-storage/world-delta-documents.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage-api.ts"
         },
         {
           "occurrences": 98,
@@ -100116,6 +100956,26 @@
           "path": "src/deficits.ts"
         },
         {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/document-port.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 3,
+          "path": "src/document-storage/read-snapshot.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/record-contract.ts"
+        },
+        {
           "occurrences": 12,
           "path": "src/event-query.ts"
         },
@@ -100420,12 +101280,28 @@
           "path": "src/counts.ts"
         },
         {
+          "occurrences": 7,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 1,
           "path": "src/document-storage/immutable-blob-store.ts"
         },
         {
           "occurrences": 1,
           "path": "src/document-storage/indexed-journal.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
+          "occurrences": 4,
+          "path": "src/document-storage/read-snapshot.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage-api.ts"
         },
         {
           "occurrences": 2,
@@ -101224,8 +102100,24 @@
           "path": "src/coordinator.ts"
         },
         {
+          "occurrences": 94,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-reservation-tree.ts"
+        },
+        {
+          "occurrences": 26,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
           "occurrences": 6,
           "path": "src/document-storage/publication-documents.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/record-contract.ts"
         },
         {
           "occurrences": 6,
@@ -101808,6 +102700,10 @@
         {
           "occurrences": 1,
           "path": "src/deficits.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-state-readers.ts"
         },
         {
           "occurrences": 18,
@@ -102440,6 +103336,14 @@
         {
           "occurrences": 1,
           "path": "src/coordinator.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-reservations.ts"
         },
         {
           "occurrences": 3,
@@ -103310,12 +104214,28 @@
           "path": "src/digest.ts"
         },
         {
+          "occurrences": 44,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 1,
           "path": "src/document-storage/immutable-blob-store.ts"
         },
         {
           "occurrences": 3,
           "path": "src/document-storage/immutable-state-plan-store.ts"
+        },
+        {
+          "occurrences": 5,
+          "path": "src/document-storage/indexed-reservations.ts"
+        },
+        {
+          "occurrences": 18,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
+          "occurrences": 9,
+          "path": "src/document-storage/record-contract.ts"
         },
         {
           "occurrences": 2,
@@ -103612,6 +104532,10 @@
           "path": "src/counts.ts"
         },
         {
+          "occurrences": 233,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 1,
           "path": "src/document-storage/immutable-blob-store.ts"
         },
@@ -103620,8 +104544,20 @@
           "path": "src/document-storage/indexed-journal.ts"
         },
         {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
           "occurrences": 11,
           "path": "src/document-storage/publication-repair.ts"
+        },
+        {
+          "occurrences": 4,
+          "path": "src/document-storage/record-contract.ts"
         },
         {
           "occurrences": 11,
@@ -103992,6 +104928,10 @@
         {
           "occurrences": 6,
           "path": "src/counts.ts"
+        },
+        {
+          "occurrences": 17,
+          "path": "src/document-storage/atomic-document-storage.ts"
         },
         {
           "occurrences": 12,
@@ -104518,8 +105458,24 @@
           "path": "src/deficits.ts"
         },
         {
+          "occurrences": 10,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 2,
           "path": "src/document-storage/indexed-journal.ts"
+        },
+        {
+          "occurrences": 11,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
+          "occurrences": 4,
+          "path": "src/document-storage/record-contract.ts"
         },
         {
           "occurrences": 12,
@@ -104816,6 +105772,18 @@
         {
           "occurrences": 1,
           "path": "src/deficits.ts"
+        },
+        {
+          "occurrences": 8,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 8,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-state.ts"
         },
         {
           "occurrences": 3,
@@ -105656,6 +106624,18 @@
           "path": "src/corrections.ts"
         },
         {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 4,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
           "occurrences": 10,
           "path": "src/facade.ts"
         },
@@ -106148,8 +107128,24 @@
           "path": "src/deficits.ts"
         },
         {
-          "occurrences": 1,
+          "occurrences": 14,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 2,
           "path": "src/document-storage/document-port.ts"
+        },
+        {
+          "occurrences": 7,
+          "path": "src/document-storage/indexed-reservations.ts"
+        },
+        {
+          "occurrences": 27,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-state.ts"
         },
         {
           "occurrences": 8,
@@ -106438,12 +107434,40 @@
           "path": "src/deficits.ts"
         },
         {
+          "occurrences": 36,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 1,
           "path": "src/document-storage/immutable-state-plan-store.ts"
         },
         {
+          "occurrences": 5,
+          "path": "src/document-storage/indexed-reservation-tree.ts"
+        },
+        {
+          "occurrences": 41,
+          "path": "src/document-storage/indexed-reservations.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
+          "occurrences": 14,
+          "path": "src/document-storage/record-contract.ts"
+        },
+        {
           "occurrences": 2,
           "path": "src/document-storage/world-delta-documents.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage-api.ts"
         },
         {
           "occurrences": 98,
@@ -112098,6 +113122,18 @@
           "path": "src/corrections.ts"
         },
         {
+          "occurrences": 6,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 8,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
+          "occurrences": 4,
+          "path": "src/document-storage/record-contract.ts"
+        },
+        {
           "occurrences": 9,
           "path": "src/event-query.ts"
         },
@@ -113721,6 +114757,18 @@
           "path": "src/catalog-lifecycle.ts"
         },
         {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-reservation-tree.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
           "occurrences": 7,
           "path": "src/facade.ts"
         },
@@ -113882,6 +114930,14 @@
       ],
       "inputMapping": "Transfer identity, source/transit/destination, exact lines, custody, receipt quantities, and immutable operation intent map to one time-separated physical transfer lifecycle.",
       "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-reservations.ts"
+        },
         {
           "occurrences": 6,
           "path": "src/events.ts"
@@ -114261,6 +115317,14 @@
         {
           "occurrences": 1,
           "path": "src/coordinator.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-reservations.ts"
         },
         {
           "occurrences": 3,
@@ -114795,6 +115859,26 @@
         {
           "occurrences": 1,
           "path": "src/counts.ts"
+        },
+        {
+          "occurrences": 17,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-reservations.ts"
+        },
+        {
+          "occurrences": 25,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 6,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
+          "occurrences": 7,
+          "path": "src/document-storage/record-contract.ts"
         },
         {
           "occurrences": 27,
@@ -115376,8 +116460,20 @@
           "path": "src/counts.ts"
         },
         {
+          "occurrences": 175,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 12,
           "path": "src/document-storage/immutable-state-plan-store.ts"
+        },
+        {
+          "occurrences": 4,
+          "path": "src/document-storage/indexed-reservations.ts"
+        },
+        {
+          "occurrences": 10,
+          "path": "src/document-storage/indexed-state.ts"
         },
         {
           "occurrences": 3,
@@ -115386,6 +116482,10 @@
         {
           "occurrences": 3,
           "path": "src/document-storage/publication-repair.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/record-contract.ts"
         },
         {
           "occurrences": 15,
@@ -115761,6 +116861,79 @@
             "name": "abort"
           },
           "test": "test/storage-conformance.test.ts"
+        },
+        {
+          "chain": [
+            {
+              "column": 1,
+              "file": "test/storage-conformance.test.ts",
+              "hasBody": true,
+              "id": "test-root:test/storage-conformance.test.ts",
+              "kind": "TestRoot",
+              "line": 1,
+              "name": "test/storage-conformance.test.ts"
+            },
+            {
+              "column": 1,
+              "file": "test/storage-conformance-suite.ts",
+              "hasBody": true,
+              "id": "test/storage-conformance-suite.ts:28331:runInventoryDurableStorageConformanceSuite",
+              "kind": "FunctionDeclaration",
+              "line": 790,
+              "name": "runInventoryDurableStorageConformanceSuite",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 52,
+              "file": "test/storage-conformance-suite.ts",
+              "hasBody": true,
+              "id": "test/storage-conformance-suite.ts:28527:<anonymous@794>",
+              "kind": "ArrowFunction",
+              "line": 794,
+              "name": "<anonymous@794>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 68,
+              "file": "test/storage-conformance-suite.ts",
+              "hasBody": true,
+              "id": "test/storage-conformance-suite.ts:50556:<anonymous@1368>",
+              "kind": "ArrowFunction",
+              "line": 1368,
+              "name": "<anonymous@1368>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 3,
+              "file": "src/storage.ts",
+              "hasBody": false,
+              "id": "src/storage.ts:27313:abort",
+              "kind": "MethodSignature",
+              "line": 532,
+              "name": "abort",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/document-storage/atomic-document-storage.ts",
+              "hasBody": true,
+              "id": "src/document-storage/atomic-document-storage.ts:123695:abort",
+              "kind": "MethodDeclaration",
+              "line": 2734,
+              "name": "abort",
+              "reason": "interface-to-implementation"
+            }
+          ],
+          "target": {
+            "column": 3,
+            "file": "src/document-storage/atomic-document-storage.ts",
+            "hasBody": true,
+            "id": "src/document-storage/atomic-document-storage.ts:123695:abort",
+            "kind": "MethodDeclaration",
+            "line": 2734,
+            "name": "abort"
+          },
+          "test": "test/storage-conformance.test.ts"
         }
       ],
       "directExecutableEntrypoints": [],
@@ -115792,10 +116965,23 @@
           "kind": "MethodDeclaration",
           "line": 3291,
           "name": "abort"
+        },
+        {
+          "column": 3,
+          "file": "src/document-storage/atomic-document-storage.ts",
+          "hasBody": true,
+          "id": "src/document-storage/atomic-document-storage.ts:123695:abort",
+          "kind": "MethodDeclaration",
+          "line": 2734,
+          "name": "abort"
         }
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
+        {
+          "occurrences": 13,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
         {
           "occurrences": 4,
           "path": "src/document-storage/publication-documents.ts"
@@ -115940,6 +117126,79 @@
             "name": "abortMigrationManifest"
           },
           "test": "test/storage-conformance.test.ts"
+        },
+        {
+          "chain": [
+            {
+              "column": 1,
+              "file": "test/storage-conformance.test.ts",
+              "hasBody": true,
+              "id": "test-root:test/storage-conformance.test.ts",
+              "kind": "TestRoot",
+              "line": 1,
+              "name": "test/storage-conformance.test.ts"
+            },
+            {
+              "column": 1,
+              "file": "test/storage-conformance-suite.ts",
+              "hasBody": true,
+              "id": "test/storage-conformance-suite.ts:28331:runInventoryDurableStorageConformanceSuite",
+              "kind": "FunctionDeclaration",
+              "line": 790,
+              "name": "runInventoryDurableStorageConformanceSuite",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 52,
+              "file": "test/storage-conformance-suite.ts",
+              "hasBody": true,
+              "id": "test/storage-conformance-suite.ts:28527:<anonymous@794>",
+              "kind": "ArrowFunction",
+              "line": 794,
+              "name": "<anonymous@794>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 7,
+              "file": "test/storage-conformance-suite.ts",
+              "hasBody": true,
+              "id": "test/storage-conformance-suite.ts:54201:<anonymous@1464>",
+              "kind": "ArrowFunction",
+              "line": 1464,
+              "name": "<anonymous@1464>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 3,
+              "file": "src/storage.ts",
+              "hasBody": false,
+              "id": "src/storage.ts:26368:abortMigrationManifest",
+              "kind": "MethodSignature",
+              "line": 516,
+              "name": "abortMigrationManifest",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/document-storage/atomic-document-storage.ts",
+              "hasBody": true,
+              "id": "src/document-storage/atomic-document-storage.ts:136662:abortMigrationManifest",
+              "kind": "MethodDeclaration",
+              "line": 3029,
+              "name": "abortMigrationManifest",
+              "reason": "interface-to-implementation"
+            }
+          ],
+          "target": {
+            "column": 3,
+            "file": "src/document-storage/atomic-document-storage.ts",
+            "hasBody": true,
+            "id": "src/document-storage/atomic-document-storage.ts:136662:abortMigrationManifest",
+            "kind": "MethodDeclaration",
+            "line": 3029,
+            "name": "abortMigrationManifest"
+          },
+          "test": "test/storage-conformance.test.ts"
         }
       ],
       "directExecutableEntrypoints": [],
@@ -115971,10 +117230,23 @@
           "kind": "MethodDeclaration",
           "line": 2101,
           "name": "abortMigrationManifest"
+        },
+        {
+          "column": 3,
+          "file": "src/document-storage/atomic-document-storage.ts",
+          "hasBody": true,
+          "id": "src/document-storage/atomic-document-storage.ts:136662:abortMigrationManifest",
+          "kind": "MethodDeclaration",
+          "line": 3029,
+          "name": "abortMigrationManifest"
         }
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
         {
           "occurrences": 3,
           "path": "src/storage.ts"
@@ -116095,6 +117367,69 @@
             "name": "begin"
           },
           "test": "test/scoped-stock-planning.test.ts"
+        },
+        {
+          "chain": [
+            {
+              "column": 1,
+              "file": "test/reservation-closure-shortage.test.ts",
+              "hasBody": true,
+              "id": "test-root:test/reservation-closure-shortage.test.ts",
+              "kind": "TestRoot",
+              "line": 1,
+              "name": "test/reservation-closure-shortage.test.ts"
+            },
+            {
+              "column": 81,
+              "file": "test/reservation-closure-shortage.test.ts",
+              "hasBody": true,
+              "id": "test/reservation-closure-shortage.test.ts:35745:<anonymous@631>",
+              "kind": "ArrowFunction",
+              "line": 631,
+              "name": "<anonymous@631>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 1,
+              "file": "src/coordinator.ts",
+              "hasBody": true,
+              "id": "src/coordinator.ts:6273:commitInventoryOperation",
+              "kind": "FunctionDeclaration",
+              "line": 146,
+              "name": "commitInventoryOperation",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/storage.ts",
+              "hasBody": false,
+              "id": "src/storage.ts:25467:begin",
+              "kind": "MethodSignature",
+              "line": 498,
+              "name": "begin",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/document-storage/atomic-document-storage.ts",
+              "hasBody": true,
+              "id": "src/document-storage/atomic-document-storage.ts:110109:begin",
+              "kind": "MethodDeclaration",
+              "line": 2425,
+              "name": "begin",
+              "reason": "interface-to-implementation"
+            }
+          ],
+          "target": {
+            "column": 3,
+            "file": "src/document-storage/atomic-document-storage.ts",
+            "hasBody": true,
+            "id": "src/document-storage/atomic-document-storage.ts:110109:begin",
+            "kind": "MethodDeclaration",
+            "line": 2425,
+            "name": "begin"
+          },
+          "test": "test/reservation-closure-shortage.test.ts"
         }
       ],
       "directExecutableEntrypoints": [
@@ -116130,6 +117465,15 @@
           "kind": "MethodDeclaration",
           "line": 2194,
           "name": "begin"
+        },
+        {
+          "column": 3,
+          "file": "src/document-storage/atomic-document-storage.ts",
+          "hasBody": true,
+          "id": "src/document-storage/atomic-document-storage.ts:110109:begin",
+          "kind": "MethodDeclaration",
+          "line": 2425,
+          "name": "begin"
         }
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
@@ -116137,6 +117481,10 @@
         {
           "occurrences": 2,
           "path": "src/coordinator.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
         },
         {
           "occurrences": 1,
@@ -116274,6 +117622,79 @@
             "name": "beginMigrationManifest"
           },
           "test": "test/migrations.test.ts"
+        },
+        {
+          "chain": [
+            {
+              "column": 1,
+              "file": "test/containers.test.ts",
+              "hasBody": true,
+              "id": "test-root:test/containers.test.ts",
+              "kind": "TestRoot",
+              "line": 1,
+              "name": "test/containers.test.ts"
+            },
+            {
+              "column": 40,
+              "file": "test/containers.test.ts",
+              "hasBody": true,
+              "id": "test/containers.test.ts:22437:<anonymous@438>",
+              "kind": "ArrowFunction",
+              "line": 438,
+              "name": "<anonymous@438>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 81,
+              "file": "test/containers.test.ts",
+              "hasBody": true,
+              "id": "test/containers.test.ts:87119:<anonymous@1846>",
+              "kind": "ArrowFunction",
+              "line": 1846,
+              "name": "<anonymous@1846>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 1,
+              "file": "src/migrations.ts",
+              "hasBody": true,
+              "id": "src/migrations.ts:24116:applyInventoryMigrationPlan",
+              "kind": "FunctionDeclaration",
+              "line": 620,
+              "name": "applyInventoryMigrationPlan",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/storage.ts",
+              "hasBody": false,
+              "id": "src/storage.ts:25810:beginMigrationManifest",
+              "kind": "MethodSignature",
+              "line": 506,
+              "name": "beginMigrationManifest",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/document-storage/atomic-document-storage.ts",
+              "hasBody": true,
+              "id": "src/document-storage/atomic-document-storage.ts:127774:beginMigrationManifest",
+              "kind": "MethodDeclaration",
+              "line": 2831,
+              "name": "beginMigrationManifest",
+              "reason": "interface-to-implementation"
+            }
+          ],
+          "target": {
+            "column": 3,
+            "file": "src/document-storage/atomic-document-storage.ts",
+            "hasBody": true,
+            "id": "src/document-storage/atomic-document-storage.ts:127774:beginMigrationManifest",
+            "kind": "MethodDeclaration",
+            "line": 2831,
+            "name": "beginMigrationManifest"
+          },
+          "test": "test/containers.test.ts"
         }
       ],
       "directExecutableEntrypoints": [
@@ -116309,10 +117730,23 @@
           "kind": "MethodDeclaration",
           "line": 1851,
           "name": "beginMigrationManifest"
+        },
+        {
+          "column": 3,
+          "file": "src/document-storage/atomic-document-storage.ts",
+          "hasBody": true,
+          "id": "src/document-storage/atomic-document-storage.ts:127774:beginMigrationManifest",
+          "kind": "MethodDeclaration",
+          "line": 2831,
+          "name": "beginMigrationManifest"
         }
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
         {
           "occurrences": 1,
           "path": "src/migrations.ts"
@@ -116437,6 +117871,79 @@
             "name": "complete"
           },
           "test": "test/scoped-stock-planning.test.ts"
+        },
+        {
+          "chain": [
+            {
+              "column": 1,
+              "file": "test/containers.test.ts",
+              "hasBody": true,
+              "id": "test-root:test/containers.test.ts",
+              "kind": "TestRoot",
+              "line": 1,
+              "name": "test/containers.test.ts"
+            },
+            {
+              "column": 176,
+              "file": "test/containers.test.ts",
+              "hasBody": true,
+              "id": "test/containers.test.ts:1394:<anonymous@44>",
+              "kind": "ArrowFunction",
+              "line": 44,
+              "name": "<anonymous@44>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 3,
+              "file": "src/storage.ts",
+              "hasBody": true,
+              "id": "src/storage.ts:99745:commitSegmentedStockEvent",
+              "kind": "MethodDeclaration",
+              "line": 1778,
+              "name": "commitSegmentedStockEvent",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 1,
+              "file": "src/coordinator.ts",
+              "hasBody": true,
+              "id": "src/coordinator.ts:30452:resumeInventoryDurableOperation",
+              "kind": "FunctionDeclaration",
+              "line": 741,
+              "name": "resumeInventoryDurableOperation",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/storage.ts",
+              "hasBody": false,
+              "id": "src/storage.ts:27177:complete",
+              "kind": "MethodSignature",
+              "line": 530,
+              "name": "complete",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/document-storage/atomic-document-storage.ts",
+              "hasBody": true,
+              "id": "src/document-storage/atomic-document-storage.ts:114812:complete",
+              "kind": "MethodDeclaration",
+              "line": 2541,
+              "name": "complete",
+              "reason": "interface-to-implementation"
+            }
+          ],
+          "target": {
+            "column": 3,
+            "file": "src/document-storage/atomic-document-storage.ts",
+            "hasBody": true,
+            "id": "src/document-storage/atomic-document-storage.ts:114812:complete",
+            "kind": "MethodDeclaration",
+            "line": 2541,
+            "name": "complete"
+          },
+          "test": "test/containers.test.ts"
         }
       ],
       "directExecutableEntrypoints": [
@@ -116471,6 +117978,15 @@
           "id": "src/storage.ts:126498:complete",
           "kind": "MethodDeclaration",
           "line": 2420,
+          "name": "complete"
+        },
+        {
+          "column": 3,
+          "file": "src/document-storage/atomic-document-storage.ts",
+          "hasBody": true,
+          "id": "src/document-storage/atomic-document-storage.ts:114812:complete",
+          "kind": "MethodDeclaration",
+          "line": 2541,
           "name": "complete"
         }
       ],
@@ -116525,12 +118041,36 @@
           "path": "src/counts.ts"
         },
         {
+          "occurrences": 16,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
+        {
           "occurrences": 5,
           "path": "src/document-storage/immutable-state-plan-store.ts"
         },
         {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-reservation-tree.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-reservations.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-state-readers.ts"
+        },
+        {
+          "occurrences": 3,
+          "path": "src/document-storage/indexed-state.ts"
+        },
+        {
           "occurrences": 2,
           "path": "src/document-storage/publication-repair.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/record-contract.ts"
         },
         {
           "occurrences": 1,
@@ -116884,6 +118424,79 @@
             "name": "completeMigrationManifest"
           },
           "test": "test/migrations.test.ts"
+        },
+        {
+          "chain": [
+            {
+              "column": 1,
+              "file": "test/migrations.test.ts",
+              "hasBody": true,
+              "id": "test-root:test/migrations.test.ts",
+              "kind": "TestRoot",
+              "line": 1,
+              "name": "test/migrations.test.ts"
+            },
+            {
+              "column": 83,
+              "file": "test/migrations.test.ts",
+              "hasBody": true,
+              "id": "test/migrations.test.ts:5983:<anonymous@174>",
+              "kind": "ArrowFunction",
+              "line": 174,
+              "name": "<anonymous@174>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 79,
+              "file": "test/migrations.test.ts",
+              "hasBody": true,
+              "id": "test/migrations.test.ts:12310:<anonymous@322>",
+              "kind": "ArrowFunction",
+              "line": 322,
+              "name": "<anonymous@322>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 1,
+              "file": "src/migrations.ts",
+              "hasBody": true,
+              "id": "src/migrations.ts:27780:resumeInventoryMigrationManifest",
+              "kind": "FunctionDeclaration",
+              "line": 712,
+              "name": "resumeInventoryMigrationManifest",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/storage.ts",
+              "hasBody": false,
+              "id": "src/storage.ts:26192:completeMigrationManifest",
+              "kind": "MethodSignature",
+              "line": 512,
+              "name": "completeMigrationManifest",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/document-storage/atomic-document-storage.ts",
+              "hasBody": true,
+              "id": "src/document-storage/atomic-document-storage.ts:133517:completeMigrationManifest",
+              "kind": "MethodDeclaration",
+              "line": 2963,
+              "name": "completeMigrationManifest",
+              "reason": "interface-to-implementation"
+            }
+          ],
+          "target": {
+            "column": 3,
+            "file": "src/document-storage/atomic-document-storage.ts",
+            "hasBody": true,
+            "id": "src/document-storage/atomic-document-storage.ts:133517:completeMigrationManifest",
+            "kind": "MethodDeclaration",
+            "line": 2963,
+            "name": "completeMigrationManifest"
+          },
+          "test": "test/migrations.test.ts"
         }
       ],
       "directExecutableEntrypoints": [],
@@ -116915,10 +118528,23 @@
           "kind": "MethodDeclaration",
           "line": 1981,
           "name": "completeMigrationManifest"
+        },
+        {
+          "column": 3,
+          "file": "src/document-storage/atomic-document-storage.ts",
+          "hasBody": true,
+          "id": "src/document-storage/atomic-document-storage.ts:133517:completeMigrationManifest",
+          "kind": "MethodDeclaration",
+          "line": 2963,
+          "name": "completeMigrationManifest"
         }
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
         {
           "occurrences": 1,
           "path": "src/migrations.ts"
@@ -117043,6 +118669,79 @@
             "name": "listApplyingMigrationManifests"
           },
           "test": "test/segmented-state.test.ts"
+        },
+        {
+          "chain": [
+            {
+              "column": 1,
+              "file": "test/formal-implementation-refinement.test.ts",
+              "hasBody": true,
+              "id": "test-root:test/formal-implementation-refinement.test.ts",
+              "kind": "TestRoot",
+              "line": 1,
+              "name": "test/formal-implementation-refinement.test.ts"
+            },
+            {
+              "column": 59,
+              "file": "test/formal-implementation-refinement.test.ts",
+              "hasBody": true,
+              "id": "test/formal-implementation-refinement.test.ts:2954:<anonymous@94>",
+              "kind": "ArrowFunction",
+              "line": 94,
+              "name": "<anonymous@94>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 72,
+              "file": "test/formal-implementation-refinement.test.ts",
+              "hasBody": true,
+              "id": "test/formal-implementation-refinement.test.ts:25119:<anonymous@710>",
+              "kind": "ArrowFunction",
+              "line": 710,
+              "name": "<anonymous@710>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 1,
+              "file": "src/migrations.ts",
+              "hasBody": true,
+              "id": "src/migrations.ts:28958:repairInventoryMigrationManifests",
+              "kind": "FunctionDeclaration",
+              "line": 740,
+              "name": "repairInventoryMigrationManifests",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/storage.ts",
+              "hasBody": false,
+              "id": "src/storage.ts:25257:listApplyingMigrationManifests",
+              "kind": "MethodSignature",
+              "line": 494,
+              "name": "listApplyingMigrationManifests",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/document-storage/atomic-document-storage.ts",
+              "hasBody": true,
+              "id": "src/document-storage/atomic-document-storage.ts:127192:listApplyingMigrationManifests",
+              "kind": "MethodDeclaration",
+              "line": 2816,
+              "name": "listApplyingMigrationManifests",
+              "reason": "interface-to-implementation"
+            }
+          ],
+          "target": {
+            "column": 3,
+            "file": "src/document-storage/atomic-document-storage.ts",
+            "hasBody": true,
+            "id": "src/document-storage/atomic-document-storage.ts:127192:listApplyingMigrationManifests",
+            "kind": "MethodDeclaration",
+            "line": 2816,
+            "name": "listApplyingMigrationManifests"
+          },
+          "test": "test/formal-implementation-refinement.test.ts"
         }
       ],
       "directExecutableEntrypoints": [
@@ -117078,10 +118777,23 @@
           "kind": "MethodDeclaration",
           "line": 2177,
           "name": "listApplyingMigrationManifests"
+        },
+        {
+          "column": 3,
+          "file": "src/document-storage/atomic-document-storage.ts",
+          "hasBody": true,
+          "id": "src/document-storage/atomic-document-storage.ts:127192:listApplyingMigrationManifests",
+          "kind": "MethodDeclaration",
+          "line": 2816,
+          "name": "listApplyingMigrationManifests"
         }
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
         {
           "occurrences": 1,
           "path": "src/migrations.ts"
@@ -117206,6 +118918,79 @@
             "name": "listApplyingOperations"
           },
           "test": "test/indexed-catalog.test.ts"
+        },
+        {
+          "chain": [
+            {
+              "column": 1,
+              "file": "test/indexed-catalog.test.ts",
+              "hasBody": true,
+              "id": "test-root:test/indexed-catalog.test.ts",
+              "kind": "TestRoot",
+              "line": 1,
+              "name": "test/indexed-catalog.test.ts"
+            },
+            {
+              "column": 44,
+              "file": "test/indexed-catalog.test.ts",
+              "hasBody": true,
+              "id": "test/indexed-catalog.test.ts:2969:<anonymous@46>",
+              "kind": "ArrowFunction",
+              "line": 46,
+              "name": "<anonymous@46>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 94,
+              "file": "test/indexed-catalog.test.ts",
+              "hasBody": true,
+              "id": "test/indexed-catalog.test.ts:23921:<anonymous@376>",
+              "kind": "ArrowFunction",
+              "line": 376,
+              "name": "<anonymous@376>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 1,
+              "file": "src/coordinator.ts",
+              "hasBody": true,
+              "id": "src/coordinator.ts:31806:repairInventoryDurableOperations",
+              "kind": "FunctionDeclaration",
+              "line": 775,
+              "name": "repairInventoryDurableOperations",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/storage.ts",
+              "hasBody": false,
+              "id": "src/storage.ts:25053:listApplyingOperations",
+              "kind": "MethodSignature",
+              "line": 490,
+              "name": "listApplyingOperations",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/document-storage/atomic-document-storage.ts",
+              "hasBody": true,
+              "id": "src/document-storage/atomic-document-storage.ts:109502:listApplyingOperations",
+              "kind": "MethodDeclaration",
+              "line": 2408,
+              "name": "listApplyingOperations",
+              "reason": "interface-to-implementation"
+            }
+          ],
+          "target": {
+            "column": 3,
+            "file": "src/document-storage/atomic-document-storage.ts",
+            "hasBody": true,
+            "id": "src/document-storage/atomic-document-storage.ts:109502:listApplyingOperations",
+            "kind": "MethodDeclaration",
+            "line": 2408,
+            "name": "listApplyingOperations"
+          },
+          "test": "test/indexed-catalog.test.ts"
         }
       ],
       "directExecutableEntrypoints": [
@@ -117241,6 +119026,15 @@
           "kind": "MethodDeclaration",
           "line": 2160,
           "name": "listApplyingOperations"
+        },
+        {
+          "column": 3,
+          "file": "src/document-storage/atomic-document-storage.ts",
+          "hasBody": true,
+          "id": "src/document-storage/atomic-document-storage.ts:109502:listApplyingOperations",
+          "kind": "MethodDeclaration",
+          "line": 2408,
+          "name": "listApplyingOperations"
         }
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
@@ -117248,6 +119042,10 @@
         {
           "occurrences": 1,
           "path": "src/coordinator.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
         },
         {
           "occurrences": 2,
@@ -117369,6 +119167,79 @@
             "name": "readMigrationManifest"
           },
           "test": "test/authority.test.ts"
+        },
+        {
+          "chain": [
+            {
+              "column": 1,
+              "file": "test/authority-arbitrary-port.test.ts",
+              "hasBody": true,
+              "id": "test-root:test/authority-arbitrary-port.test.ts",
+              "kind": "TestRoot",
+              "line": 1,
+              "name": "test/authority-arbitrary-port.test.ts"
+            },
+            {
+              "column": 65,
+              "file": "test/authority-arbitrary-port.test.ts",
+              "hasBody": true,
+              "id": "test/authority-arbitrary-port.test.ts:8375:<anonymous@238>",
+              "kind": "ArrowFunction",
+              "line": 238,
+              "name": "<anonymous@238>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 60,
+              "file": "test/authority-arbitrary-port.test.ts",
+              "hasBody": true,
+              "id": "test/authority-arbitrary-port.test.ts:8442:<anonymous@239>",
+              "kind": "ArrowFunction",
+              "line": 239,
+              "name": "<anonymous@239>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 1,
+              "file": "src/authority-cutover.ts",
+              "hasBody": true,
+              "id": "src/authority-cutover.ts:11919:cutoverInventoryAuthority",
+              "kind": "FunctionDeclaration",
+              "line": 305,
+              "name": "cutoverInventoryAuthority",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/storage.ts",
+              "hasBody": false,
+              "id": "src/storage.ts:25627:readMigrationManifest",
+              "kind": "MethodSignature",
+              "line": 502,
+              "name": "readMigrationManifest",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/document-storage/atomic-document-storage.ts",
+              "hasBody": true,
+              "id": "src/document-storage/atomic-document-storage.ts:126593:readMigrationManifest",
+              "kind": "MethodDeclaration",
+              "line": 2801,
+              "name": "readMigrationManifest",
+              "reason": "interface-to-implementation"
+            }
+          ],
+          "target": {
+            "column": 3,
+            "file": "src/document-storage/atomic-document-storage.ts",
+            "hasBody": true,
+            "id": "src/document-storage/atomic-document-storage.ts:126593:readMigrationManifest",
+            "kind": "MethodDeclaration",
+            "line": 2801,
+            "name": "readMigrationManifest"
+          },
+          "test": "test/authority-arbitrary-port.test.ts"
         }
       ],
       "directExecutableEntrypoints": [
@@ -117404,6 +119275,15 @@
           "kind": "MethodDeclaration",
           "line": 1843,
           "name": "readMigrationManifest"
+        },
+        {
+          "column": 3,
+          "file": "src/document-storage/atomic-document-storage.ts",
+          "hasBody": true,
+          "id": "src/document-storage/atomic-document-storage.ts:126593:readMigrationManifest",
+          "kind": "MethodDeclaration",
+          "line": 2801,
+          "name": "readMigrationManifest"
         }
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
@@ -117411,6 +119291,10 @@
         {
           "occurrences": 3,
           "path": "src/authority-cutover.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/atomic-document-storage.ts"
         },
         {
           "occurrences": 2,
@@ -117526,6 +119410,59 @@
             "name": "readOperation"
           },
           "test": "test/catalog-lifecycle.test.ts"
+        },
+        {
+          "chain": [
+            {
+              "column": 1,
+              "file": "test/catalog-extension.test.ts",
+              "hasBody": true,
+              "id": "test-root:test/catalog-extension.test.ts",
+              "kind": "TestRoot",
+              "line": 1,
+              "name": "test/catalog-extension.test.ts"
+            },
+            {
+              "column": 116,
+              "file": "test/catalog-extension.test.ts",
+              "hasBody": true,
+              "id": "test/catalog-extension.test.ts:12136:<anonymous@285>",
+              "kind": "ArrowFunction",
+              "line": 285,
+              "name": "<anonymous@285>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 3,
+              "file": "src/storage.ts",
+              "hasBody": false,
+              "id": "src/storage.ts:24893:readOperation",
+              "kind": "MethodSignature",
+              "line": 486,
+              "name": "readOperation",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/document-storage/atomic-document-storage.ts",
+              "hasBody": true,
+              "id": "src/document-storage/atomic-document-storage.ts:108215:readOperation",
+              "kind": "MethodDeclaration",
+              "line": 2386,
+              "name": "readOperation",
+              "reason": "interface-to-implementation"
+            }
+          ],
+          "target": {
+            "column": 3,
+            "file": "src/document-storage/atomic-document-storage.ts",
+            "hasBody": true,
+            "id": "src/document-storage/atomic-document-storage.ts:108215:readOperation",
+            "kind": "MethodDeclaration",
+            "line": 2386,
+            "name": "readOperation"
+          },
+          "test": "test/catalog-extension.test.ts"
         }
       ],
       "directExecutableEntrypoints": [
@@ -117561,6 +119498,15 @@
           "kind": "MethodDeclaration",
           "line": 1830,
           "name": "readOperation"
+        },
+        {
+          "column": 3,
+          "file": "src/document-storage/atomic-document-storage.ts",
+          "hasBody": true,
+          "id": "src/document-storage/atomic-document-storage.ts:108215:readOperation",
+          "kind": "MethodDeclaration",
+          "line": 2386,
+          "name": "readOperation"
         }
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
@@ -117568,6 +119514,10 @@
         {
           "occurrences": 2,
           "path": "src/coordinator.ts"
+        },
+        {
+          "occurrences": 18,
+          "path": "src/document-storage/atomic-document-storage.ts"
         },
         {
           "occurrences": 11,
@@ -117699,6 +119649,59 @@
             "name": "readWorld"
           },
           "test": "test/catalog-publication.test.ts"
+        },
+        {
+          "chain": [
+            {
+              "column": 1,
+              "file": "test/catalog-publication.test.ts",
+              "hasBody": true,
+              "id": "test-root:test/catalog-publication.test.ts",
+              "kind": "TestRoot",
+              "line": 1,
+              "name": "test/catalog-publication.test.ts"
+            },
+            {
+              "column": 115,
+              "file": "test/catalog-publication.test.ts",
+              "hasBody": true,
+              "id": "test/catalog-publication.test.ts:46091:<anonymous@892>",
+              "kind": "ArrowFunction",
+              "line": 892,
+              "name": "<anonymous@892>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 3,
+              "file": "src/storage.ts",
+              "hasBody": false,
+              "id": "src/storage.ts:24789:readWorld",
+              "kind": "MethodSignature",
+              "line": 484,
+              "name": "readWorld",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/document-storage/atomic-document-storage.ts",
+              "hasBody": true,
+              "id": "src/document-storage/atomic-document-storage.ts:107304:readWorld",
+              "kind": "MethodDeclaration",
+              "line": 2365,
+              "name": "readWorld",
+              "reason": "interface-to-implementation"
+            }
+          ],
+          "target": {
+            "column": 3,
+            "file": "src/document-storage/atomic-document-storage.ts",
+            "hasBody": true,
+            "id": "src/document-storage/atomic-document-storage.ts:107304:readWorld",
+            "kind": "MethodDeclaration",
+            "line": 2365,
+            "name": "readWorld"
+          },
+          "test": "test/catalog-publication.test.ts"
         }
       ],
       "directExecutableEntrypoints": [
@@ -117734,6 +119737,15 @@
           "kind": "MethodDeclaration",
           "line": 1824,
           "name": "readWorld"
+        },
+        {
+          "column": 3,
+          "file": "src/document-storage/atomic-document-storage.ts",
+          "hasBody": true,
+          "id": "src/document-storage/atomic-document-storage.ts:107304:readWorld",
+          "kind": "MethodDeclaration",
+          "line": 2365,
+          "name": "readWorld"
         }
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
@@ -117745,6 +119757,10 @@
         {
           "occurrences": 3,
           "path": "src/coordinator.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
         },
         {
           "occurrences": 13,
@@ -117906,6 +119922,79 @@
             "name": "writeCounts"
           },
           "test": "test/containers.test.ts"
+        },
+        {
+          "chain": [
+            {
+              "column": 1,
+              "file": "test/containers.test.ts",
+              "hasBody": true,
+              "id": "test-root:test/containers.test.ts",
+              "kind": "TestRoot",
+              "line": 1,
+              "name": "test/containers.test.ts"
+            },
+            {
+              "column": 176,
+              "file": "test/containers.test.ts",
+              "hasBody": true,
+              "id": "test/containers.test.ts:1394:<anonymous@44>",
+              "kind": "ArrowFunction",
+              "line": 44,
+              "name": "<anonymous@44>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 3,
+              "file": "src/storage.ts",
+              "hasBody": true,
+              "id": "src/storage.ts:99745:commitSegmentedStockEvent",
+              "kind": "MethodDeclaration",
+              "line": 1778,
+              "name": "commitSegmentedStockEvent",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 1,
+              "file": "src/coordinator.ts",
+              "hasBody": true,
+              "id": "src/coordinator.ts:30452:resumeInventoryDurableOperation",
+              "kind": "FunctionDeclaration",
+              "line": 741,
+              "name": "resumeInventoryDurableOperation",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/storage.ts",
+              "hasBody": false,
+              "id": "src/storage.ts:26899:writeCounts",
+              "kind": "MethodSignature",
+              "line": 526,
+              "name": "writeCounts",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/document-storage/atomic-document-storage.ts",
+              "hasBody": true,
+              "id": "src/document-storage/atomic-document-storage.ts:114302:writeCounts",
+              "kind": "MethodDeclaration",
+              "line": 2527,
+              "name": "writeCounts",
+              "reason": "interface-to-implementation"
+            }
+          ],
+          "target": {
+            "column": 3,
+            "file": "src/document-storage/atomic-document-storage.ts",
+            "hasBody": true,
+            "id": "src/document-storage/atomic-document-storage.ts:114302:writeCounts",
+            "kind": "MethodDeclaration",
+            "line": 2527,
+            "name": "writeCounts"
+          },
+          "test": "test/containers.test.ts"
         }
       ],
       "directExecutableEntrypoints": [],
@@ -117937,6 +120026,15 @@
           "kind": "MethodDeclaration",
           "line": 2376,
           "name": "writeCounts"
+        },
+        {
+          "column": 3,
+          "file": "src/document-storage/atomic-document-storage.ts",
+          "hasBody": true,
+          "id": "src/document-storage/atomic-document-storage.ts:114302:writeCounts",
+          "kind": "MethodDeclaration",
+          "line": 2527,
+          "name": "writeCounts"
         }
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
@@ -117944,6 +120042,10 @@
         {
           "occurrences": 1,
           "path": "src/coordinator.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
         },
         {
           "occurrences": 3,
@@ -118065,6 +120167,79 @@
             "name": "writeEvent"
           },
           "test": "test/scoped-stock-planning.test.ts"
+        },
+        {
+          "chain": [
+            {
+              "column": 1,
+              "file": "test/containers.test.ts",
+              "hasBody": true,
+              "id": "test-root:test/containers.test.ts",
+              "kind": "TestRoot",
+              "line": 1,
+              "name": "test/containers.test.ts"
+            },
+            {
+              "column": 176,
+              "file": "test/containers.test.ts",
+              "hasBody": true,
+              "id": "test/containers.test.ts:1394:<anonymous@44>",
+              "kind": "ArrowFunction",
+              "line": 44,
+              "name": "<anonymous@44>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 3,
+              "file": "src/storage.ts",
+              "hasBody": true,
+              "id": "src/storage.ts:99745:commitSegmentedStockEvent",
+              "kind": "MethodDeclaration",
+              "line": 1778,
+              "name": "commitSegmentedStockEvent",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 1,
+              "file": "src/coordinator.ts",
+              "hasBody": true,
+              "id": "src/coordinator.ts:30452:resumeInventoryDurableOperation",
+              "kind": "FunctionDeclaration",
+              "line": 741,
+              "name": "resumeInventoryDurableOperation",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/storage.ts",
+              "hasBody": false,
+              "id": "src/storage.ts:26512:writeEvent",
+              "kind": "MethodSignature",
+              "line": 520,
+              "name": "writeEvent",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/document-storage/atomic-document-storage.ts",
+              "hasBody": true,
+              "id": "src/document-storage/atomic-document-storage.ts:113027:writeEvent",
+              "kind": "MethodDeclaration",
+              "line": 2494,
+              "name": "writeEvent",
+              "reason": "interface-to-implementation"
+            }
+          ],
+          "target": {
+            "column": 3,
+            "file": "src/document-storage/atomic-document-storage.ts",
+            "hasBody": true,
+            "id": "src/document-storage/atomic-document-storage.ts:113027:writeEvent",
+            "kind": "MethodDeclaration",
+            "line": 2494,
+            "name": "writeEvent"
+          },
+          "test": "test/containers.test.ts"
         }
       ],
       "directExecutableEntrypoints": [
@@ -118100,6 +120275,15 @@
           "kind": "MethodDeclaration",
           "line": 2282,
           "name": "writeEvent"
+        },
+        {
+          "column": 3,
+          "file": "src/document-storage/atomic-document-storage.ts",
+          "hasBody": true,
+          "id": "src/document-storage/atomic-document-storage.ts:113027:writeEvent",
+          "kind": "MethodDeclaration",
+          "line": 2494,
+          "name": "writeEvent"
         }
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
@@ -118107,6 +120291,10 @@
         {
           "occurrences": 1,
           "path": "src/coordinator.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
         },
         {
           "occurrences": 3,
@@ -118248,6 +120436,79 @@
             "name": "writeMigrationWorld"
           },
           "test": "test/migrations.test.ts"
+        },
+        {
+          "chain": [
+            {
+              "column": 1,
+              "file": "test/migrations.test.ts",
+              "hasBody": true,
+              "id": "test-root:test/migrations.test.ts",
+              "kind": "TestRoot",
+              "line": 1,
+              "name": "test/migrations.test.ts"
+            },
+            {
+              "column": 83,
+              "file": "test/migrations.test.ts",
+              "hasBody": true,
+              "id": "test/migrations.test.ts:5983:<anonymous@174>",
+              "kind": "ArrowFunction",
+              "line": 174,
+              "name": "<anonymous@174>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 79,
+              "file": "test/migrations.test.ts",
+              "hasBody": true,
+              "id": "test/migrations.test.ts:12310:<anonymous@322>",
+              "kind": "ArrowFunction",
+              "line": 322,
+              "name": "<anonymous@322>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 1,
+              "file": "src/migrations.ts",
+              "hasBody": true,
+              "id": "src/migrations.ts:27780:resumeInventoryMigrationManifest",
+              "kind": "FunctionDeclaration",
+              "line": 712,
+              "name": "resumeInventoryMigrationManifest",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/storage.ts",
+              "hasBody": false,
+              "id": "src/storage.ts:26024:writeMigrationWorld",
+              "kind": "MethodSignature",
+              "line": 510,
+              "name": "writeMigrationWorld",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/document-storage/atomic-document-storage.ts",
+              "hasBody": true,
+              "id": "src/document-storage/atomic-document-storage.ts:131022:writeMigrationWorld",
+              "kind": "MethodDeclaration",
+              "line": 2907,
+              "name": "writeMigrationWorld",
+              "reason": "interface-to-implementation"
+            }
+          ],
+          "target": {
+            "column": 3,
+            "file": "src/document-storage/atomic-document-storage.ts",
+            "hasBody": true,
+            "id": "src/document-storage/atomic-document-storage.ts:131022:writeMigrationWorld",
+            "kind": "MethodDeclaration",
+            "line": 2907,
+            "name": "writeMigrationWorld"
+          },
+          "test": "test/migrations.test.ts"
         }
       ],
       "directExecutableEntrypoints": [],
@@ -118279,10 +120540,23 @@
           "kind": "MethodDeclaration",
           "line": 1937,
           "name": "writeMigrationWorld"
+        },
+        {
+          "column": 3,
+          "file": "src/document-storage/atomic-document-storage.ts",
+          "hasBody": true,
+          "id": "src/document-storage/atomic-document-storage.ts:131022:writeMigrationWorld",
+          "kind": "MethodDeclaration",
+          "line": 2907,
+          "name": "writeMigrationWorld"
         }
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
+        },
         {
           "occurrences": 1,
           "path": "src/migrations.ts"
@@ -118427,6 +120701,79 @@
             "name": "writeProjection"
           },
           "test": "test/containers.test.ts"
+        },
+        {
+          "chain": [
+            {
+              "column": 1,
+              "file": "test/containers.test.ts",
+              "hasBody": true,
+              "id": "test-root:test/containers.test.ts",
+              "kind": "TestRoot",
+              "line": 1,
+              "name": "test/containers.test.ts"
+            },
+            {
+              "column": 176,
+              "file": "test/containers.test.ts",
+              "hasBody": true,
+              "id": "test/containers.test.ts:1394:<anonymous@44>",
+              "kind": "ArrowFunction",
+              "line": 44,
+              "name": "<anonymous@44>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 3,
+              "file": "src/storage.ts",
+              "hasBody": true,
+              "id": "src/storage.ts:99745:commitSegmentedStockEvent",
+              "kind": "MethodDeclaration",
+              "line": 1778,
+              "name": "commitSegmentedStockEvent",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 1,
+              "file": "src/coordinator.ts",
+              "hasBody": true,
+              "id": "src/coordinator.ts:30452:resumeInventoryDurableOperation",
+              "kind": "FunctionDeclaration",
+              "line": 741,
+              "name": "resumeInventoryDurableOperation",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/storage.ts",
+              "hasBody": false,
+              "id": "src/storage.ts:26635:writeProjection",
+              "kind": "MethodSignature",
+              "line": 522,
+              "name": "writeProjection",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/document-storage/atomic-document-storage.ts",
+              "hasBody": true,
+              "id": "src/document-storage/atomic-document-storage.ts:113503:writeProjection",
+              "kind": "MethodDeclaration",
+              "line": 2504,
+              "name": "writeProjection",
+              "reason": "interface-to-implementation"
+            }
+          ],
+          "target": {
+            "column": 3,
+            "file": "src/document-storage/atomic-document-storage.ts",
+            "hasBody": true,
+            "id": "src/document-storage/atomic-document-storage.ts:113503:writeProjection",
+            "kind": "MethodDeclaration",
+            "line": 2504,
+            "name": "writeProjection"
+          },
+          "test": "test/containers.test.ts"
         }
       ],
       "directExecutableEntrypoints": [],
@@ -118458,6 +120805,15 @@
           "kind": "MethodDeclaration",
           "line": 2307,
           "name": "writeProjection"
+        },
+        {
+          "column": 3,
+          "file": "src/document-storage/atomic-document-storage.ts",
+          "hasBody": true,
+          "id": "src/document-storage/atomic-document-storage.ts:113503:writeProjection",
+          "kind": "MethodDeclaration",
+          "line": 2504,
+          "name": "writeProjection"
         }
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
@@ -118465,6 +120821,10 @@
         {
           "occurrences": 1,
           "path": "src/coordinator.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
         },
         {
           "occurrences": 3,
@@ -118586,6 +120946,79 @@
             "name": "writeReceipt"
           },
           "test": "test/scoped-stock-planning.test.ts"
+        },
+        {
+          "chain": [
+            {
+              "column": 1,
+              "file": "test/containers.test.ts",
+              "hasBody": true,
+              "id": "test-root:test/containers.test.ts",
+              "kind": "TestRoot",
+              "line": 1,
+              "name": "test/containers.test.ts"
+            },
+            {
+              "column": 176,
+              "file": "test/containers.test.ts",
+              "hasBody": true,
+              "id": "test/containers.test.ts:1394:<anonymous@44>",
+              "kind": "ArrowFunction",
+              "line": 44,
+              "name": "<anonymous@44>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 3,
+              "file": "src/storage.ts",
+              "hasBody": true,
+              "id": "src/storage.ts:99745:commitSegmentedStockEvent",
+              "kind": "MethodDeclaration",
+              "line": 1778,
+              "name": "commitSegmentedStockEvent",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 1,
+              "file": "src/coordinator.ts",
+              "hasBody": true,
+              "id": "src/coordinator.ts:30452:resumeInventoryDurableOperation",
+              "kind": "FunctionDeclaration",
+              "line": 741,
+              "name": "resumeInventoryDurableOperation",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/storage.ts",
+              "hasBody": false,
+              "id": "src/storage.ts:27019:writeReceipt",
+              "kind": "MethodSignature",
+              "line": 528,
+              "name": "writeReceipt",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/document-storage/atomic-document-storage.ts",
+              "hasBody": true,
+              "id": "src/document-storage/atomic-document-storage.ts:114522:writeReceipt",
+              "kind": "MethodDeclaration",
+              "line": 2532,
+              "name": "writeReceipt",
+              "reason": "interface-to-implementation"
+            }
+          ],
+          "target": {
+            "column": 3,
+            "file": "src/document-storage/atomic-document-storage.ts",
+            "hasBody": true,
+            "id": "src/document-storage/atomic-document-storage.ts:114522:writeReceipt",
+            "kind": "MethodDeclaration",
+            "line": 2532,
+            "name": "writeReceipt"
+          },
+          "test": "test/containers.test.ts"
         }
       ],
       "directExecutableEntrypoints": [
@@ -118621,6 +121054,15 @@
           "kind": "MethodDeclaration",
           "line": 2398,
           "name": "writeReceipt"
+        },
+        {
+          "column": 3,
+          "file": "src/document-storage/atomic-document-storage.ts",
+          "hasBody": true,
+          "id": "src/document-storage/atomic-document-storage.ts:114522:writeReceipt",
+          "kind": "MethodDeclaration",
+          "line": 2532,
+          "name": "writeReceipt"
         }
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
@@ -118628,6 +121070,10 @@
         {
           "occurrences": 1,
           "path": "src/coordinator.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
         },
         {
           "occurrences": 3,
@@ -118769,6 +121215,79 @@
             "name": "writeReservations"
           },
           "test": "test/containers.test.ts"
+        },
+        {
+          "chain": [
+            {
+              "column": 1,
+              "file": "test/containers.test.ts",
+              "hasBody": true,
+              "id": "test-root:test/containers.test.ts",
+              "kind": "TestRoot",
+              "line": 1,
+              "name": "test/containers.test.ts"
+            },
+            {
+              "column": 176,
+              "file": "test/containers.test.ts",
+              "hasBody": true,
+              "id": "test/containers.test.ts:1394:<anonymous@44>",
+              "kind": "ArrowFunction",
+              "line": 44,
+              "name": "<anonymous@44>",
+              "reason": "external-callback-dispatch"
+            },
+            {
+              "column": 3,
+              "file": "src/storage.ts",
+              "hasBody": true,
+              "id": "src/storage.ts:99745:commitSegmentedStockEvent",
+              "kind": "MethodDeclaration",
+              "line": 1778,
+              "name": "commitSegmentedStockEvent",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 1,
+              "file": "src/coordinator.ts",
+              "hasBody": true,
+              "id": "src/coordinator.ts:30452:resumeInventoryDurableOperation",
+              "kind": "FunctionDeclaration",
+              "line": 741,
+              "name": "resumeInventoryDurableOperation",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/storage.ts",
+              "hasBody": false,
+              "id": "src/storage.ts:26769:writeReservations",
+              "kind": "MethodSignature",
+              "line": 524,
+              "name": "writeReservations",
+              "reason": "resolved-call"
+            },
+            {
+              "column": 3,
+              "file": "src/document-storage/atomic-document-storage.ts",
+              "hasBody": true,
+              "id": "src/document-storage/atomic-document-storage.ts:114029:writeReservations",
+              "kind": "MethodDeclaration",
+              "line": 2518,
+              "name": "writeReservations",
+              "reason": "interface-to-implementation"
+            }
+          ],
+          "target": {
+            "column": 3,
+            "file": "src/document-storage/atomic-document-storage.ts",
+            "hasBody": true,
+            "id": "src/document-storage/atomic-document-storage.ts:114029:writeReservations",
+            "kind": "MethodDeclaration",
+            "line": 2518,
+            "name": "writeReservations"
+          },
+          "test": "test/containers.test.ts"
         }
       ],
       "directExecutableEntrypoints": [],
@@ -118800,6 +121319,15 @@
           "kind": "MethodDeclaration",
           "line": 2344,
           "name": "writeReservations"
+        },
+        {
+          "column": 3,
+          "file": "src/document-storage/atomic-document-storage.ts",
+          "hasBody": true,
+          "id": "src/document-storage/atomic-document-storage.ts:114029:writeReservations",
+          "kind": "MethodDeclaration",
+          "line": 2518,
+          "name": "writeReservations"
         }
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
@@ -118807,6 +121335,10 @@
         {
           "occurrences": 1,
           "path": "src/coordinator.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/atomic-document-storage.ts"
         },
         {
           "occurrences": 3,

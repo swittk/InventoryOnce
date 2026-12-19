@@ -98,4 +98,6 @@ export { InventoryOnceIndexedReservations } from './document-storage/indexed-res
 export {
   inventoryOnceReservationNodeKey,
   inventoryOnceReservationTrees,
+  type InventoryOnceReservationTreeNode,
+  type InventoryOnceReservationTreeRoot,
 } from './document-storage/indexed-reservation-tree.js';

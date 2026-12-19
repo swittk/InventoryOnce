@@ -27,8 +27,8 @@ Surface SHA-256: `b1714dab3118affbdacf0842fbca4138d85ea0d6c0972e8a26c5a6c09cb0db
 - Explicit undefined-union fields: 11
 - Explicit nullable fields: 9
 - Public call/construct overload signatures: 733
-- Directly executed public APIs: 371
-- Public APIs exercised through tested internal call chains: 358
+- Directly executed public APIs: 369
+- Public APIs exercised through tested internal call chains: 360
 - Explicit-gap public APIs: 4
 - Unreferenced public APIs: 0
 - Explicit recursive type edges: 6
