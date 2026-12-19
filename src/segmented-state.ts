@@ -132,7 +132,8 @@ export interface InventorySegmentedStockEventCommitCapability {
    * the native scope; decline before retaining a plan so an unchanged head can use canonical
    * historical coordination. A stale head instead causes bounded replanning, and exhausting
    * those attempts remains an error rather than permission for a whole-world fallback.
-   * Other ordinary noninstrumented declines at an unchanged head are contract errors.
+   * A host projection requiring the complete world may explicitly signal onWorldProjectionRequired
+   * and decline without a write. Other ordinary noninstrumented declines at an unchanged head are contract errors.
    * Reservation consumption instead uses commitSegmentedReservationOperation so its Issue
    * event and reservation-claim delta publish atomically.
    * Explicitly historical or global operations may require canonical coordination.
@@ -140,7 +141,8 @@ export interface InventorySegmentedStockEventCommitCapability {
    * canonical repair coordination; those instrumented runs do not establish native-path coverage.
    */
   commitSegmentedStockEvent(
-    input: CommitInventorySegmentedStockEventInput
+    input: CommitInventorySegmentedStockEventInput,
+    onWorldProjectionRequired?: () => void,
   ): InventorySegmentedResult<CommitInventorySegmentedStockEventResult | undefined>;
 }
 

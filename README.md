@@ -633,7 +633,9 @@ An optional `InventoryOnceDocumentExtension` declares any host-owned record kind
 and builds their facts from a full world or a scoped, read-only publication plan.
 An extension that supplies only `projectWorld` uses full-world publication so
 its facts cannot lag behind native changes. Supply `projectEvent` to maintain
-them on native event publication as well.
+them on native event publication as well. Return one final fact or tombstone per
+`(recordKind, recordKey)` in a projection, not an ordered list of edits to a key.
+A native projector can return `undefined` to request full-world publication.
 
 The application can validate count inputs and capture idempotent projection
 evidence through `beforeStatePage`. Its predecessor reader serves only the

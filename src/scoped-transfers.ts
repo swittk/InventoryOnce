@@ -198,6 +198,7 @@ export async function commitInventoryScopedTransferOperation(
       if (!inventoryPublicationHeadsMatch(head, await storage.readSegmentedStockHead())) continue;
 
       publicationAttempted = true;
+      let needsWorldProjection = false;
       const committed = await storage.commitSegmentedStockEvent({
         operationId, intentFingerprint, recordedAtEpochMs,
         catalogRoot: head.catalogRoot,
@@ -206,7 +207,7 @@ export async function commitInventoryScopedTransferOperation(
         expectedRecordSequence: head.recordSequence,
         deficitPolicy: input.deficitPolicy,
         event,
-      });
+      }, () => { needsWorldProjection = true; });
       if (committed !== undefined) return {
         receipt: {
           operationId, eventId: committed.event.eventId,
@@ -215,6 +216,7 @@ export async function commitInventoryScopedTransferOperation(
         event: committed.event, transfer: await currentTransfer(), replayed: committed.replayed,
       };
       if (!inventoryPublicationHeadsMatch(head, await storage.readSegmentedStockHead())) continue;
+      if (needsWorldProjection) return undefined;
       // An ordinary native transfer must not silently become a whole-world operation after planning.
       throw new Error("Inventory native transfer '" + operationId + "' declined its current publication head.");
     } catch (error) {

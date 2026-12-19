@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { createInventoryOnce, defineInventoryCatalog, defineScalarInventoryItem, InventoryDeficitPolicy, parseQuantity, stockAmount } from '../src/index.js';
 import { createInventoryReceiptEvent } from '../src/kernel.js';
 import { applyInventoryMigrationPlan, defineInventoryMigration, dryRunInventoryMigration, resumeInventoryMigrationManifest } from '../src/migrations-api.js';
@@ -736,4 +736,92 @@ it('keeps a staged stock plan eligible when an unrelated abort changes only the 
   const positions = Object.values((await storage.readWorld()).projection.positions);
   expect(positions).toHaveLength(1);
   expect(positions[0]?.measurements.primary.quantity.amountMinor).toBe(1);
+});
+
+it.each(['world', 'decline', 'accept', 'race', 'refuse'] as const)('publishes transfers with a %s projection decision', async mode => {
+  const { port } = shortPagePort();
+  let advanceHead: (() => Promise<unknown>) | undefined;
+  let transferProjections = 0;
+  const extension: import('../src/document-storage-api.js').InventoryOnceDocumentExtension = {
+    factKinds: ['transfer-summary'],
+    projectWorld(world) {
+      return [inventoryOnceStateFact('transfer-summary', 'selected', world.projection.transfers.t?.status ?? 'none')];
+    },
+    ...(mode === 'world' ? {} : {
+      async projectEvent(event: import('../src/index.js').InventoryCommittedEvent) {
+        if (!event.transferLifecycle) return [];
+        transferProjections++;
+        if (mode === 'race' && transferProjections === 1) {
+          await advanceHead!();
+          return undefined;
+        }
+        return mode === 'decline' ? undefined : [inventoryOnceStateFact('transfer-summary', 'selected', 'prepared')];
+      },
+    }),
+  };
+  const storage = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId: mode, extension });
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [defineScalarInventoryItem({ itemId: 'supply', revisionId: 'v1', unit: 'piece' })],
+    activeItemRevisionIds: { supply: 'v1' },
+  });
+  const inventory = createInventoryOnce({ storage, catalog, clock: { nowEpochMs: () => 20 } });
+  const from = { itemId: 'supply', placementNodeId: 'store' };
+  await inventory.stock.receive({ operationId: 'opening', occurredAtEpochMs: 1, to: from, amount: stockAmount('2', 'piece') });
+  advanceHead = () => inventory.stock.receive({ operationId: 'peer', occurredAtEpochMs: 1, to: from, amount: stockAmount('1', 'piece') });
+  if (mode === 'accept' || mode === 'race' || mode === 'refuse')
+    vi.spyOn(storage, 'readWorld').mockRejectedValue(Error('unexpected whole-world publication'));
+  if (mode === 'refuse') vi.spyOn(storage, 'commitSegmentedStockEvent').mockResolvedValue(undefined);
+  const input = { operationId: 'prepare', transferId: 't', occurredAtEpochMs: 2, transitPlacementNodeId: 'in-transit',
+    destinationPlacementNodeId: 'other', lines: [{ lineId: 'one', from, amount: stockAmount('1', 'piece') }] };
+  if (mode === 'refuse') {
+    const before = await storage.readSegmentedStockHead();
+    await expect(inventory.transfers.prepare(input)).rejects.toThrow('declined its current publication head');
+    expect(await storage.readSegmentedStockHead()).toEqual(before);
+    return;
+  }
+  const result = await inventory.transfers.prepare(input);
+  if (mode === 'race') expect(transferProjections).toBe(2);
+  expect(result.transfer.status).toBe('prepared');
+  const facts = new InventoryOnceIndexedState(port, mode);
+  expect(await facts.value('transfer-summary', 'selected')).toBe('prepared');
+  const head = await storage.readSegmentedStockHead();
+  expect((await inventory.transfers.prepare(input)).receipt).toEqual(result.receipt);
+  expect(await storage.readSegmentedStockHead()).toEqual(head);
+});
+
+it('budgets wide frozen predecessors with ordered updates and tombstones across repair pages', async () => {
+  const { port, rows: documents } = shortPagePort();
+  const namespaceId = 'delete-wide-facts';
+  const kind = 'wide-host';
+  const keys = ['a', 'b', 'c', 'd'];
+  const text = 'ก'.repeat(180000);
+  const observed: string[] = [];
+  const storage = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId, extension: {
+    factKinds: [kind],
+    projectWorld(world) {
+      return world.revision === 0 ? keys.map(key => inventoryOnceStateFact(kind, key, text + key)) :
+        [inventoryOnceStateFact(kind, 'b', text + 'updated')];
+    },
+    beforeStatePageKinds: [kind],
+    async beforeStatePage(revision, _page, rows, previous) {
+      if (revision === 0) return;
+      for (const row of rows) {
+        if (row.recordKind !== kind) continue;
+        expect(await previous.value(kind, row.recordKey)).toBe(text + row.recordKey);
+        observed.push(row.recordKey);
+      }
+    },
+  } });
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [defineScalarInventoryItem({ itemId: 'supply', revisionId: 'v1', unit: 'piece' })],
+    activeItemRevisionIds: { supply: 'v1' },
+  });
+  const inventory = createInventoryOnce({ storage, catalog, clock: { nowEpochMs: () => 20 } });
+  await inventory.stock.receive({ operationId: 'remove', occurredAtEpochMs: 1, to: { itemId: 'supply', placementNodeId: 'store' },
+    amount: stockAmount('1', 'piece') });
+  expect(observed).toEqual(keys);
+  expect(await new InventoryOnceIndexedState(port, namespaceId).value(kind, 'b')).toBe(text + 'updated');
+  const pages = [...documents.values()].filter(row => row.kind === 'published-state-plan-page-v1');
+  expect(pages.length).toBeGreaterThan(1);
+  for (const page of pages) expect(Number(page.byteLength)).toBeLessThanOrEqual(1024 * 1024);
 });

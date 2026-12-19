@@ -14,11 +14,16 @@ export interface InventoryOnceStatePlan<Row, Roots> {
 export const INVENTORY_ONCE_STATE_PLAN_PAGE_TARGET_BYTES = 1024 * 1024;
 /** Fixed JSON braces, field name and array brackets before rows and commas are added. */
 const EMPTY_PAGE_BYTES = Buffer.byteLength('{"rows":[]}', 'utf8');
+const EMPTY_CAPTURED_PAGE_BYTES = Buffer.byteLength('{"rows":[],"previousRows":[]}', 'utf8');
+/** Read bounded groups even when thousands of tiny tombstones replace wide original rows. */
+const PREDECESSOR_READ_BATCH = 32;
 
 /** One immutable page selected by the published repair manifest. */
 export interface InventoryOnceStatePlanPageReference {
   /** Content-addressed page in the same namespace as its manifest. */
   readonly blobId: string;
+  /** Separate before-image when one replacement and its predecessor cannot share a target-sized blob. */
+  readonly previousBlobId?: string;
   /** Exact number of facts in this page, including tombstones. */
   readonly rowCount: number;
 }
@@ -41,6 +46,45 @@ export interface InventoryOnceStatePlanManifest<Roots> {
   readonly rowCount: number;
 }
 
+/** Capture only existing predecessors; each map key is its requested replacement row. */
+type CapturePrevious<Row> = (rows: readonly Row[]) => Promise<ReadonlyMap<Row, Row>>;
+
+/** Group each replacement and its predecessor together, counting the exact JSON sent to storage. */
+export async function* inventoryOnceStatePlanPages<Row>(
+  rows: readonly Row[],
+  targetBytes: number,
+  capturePrevious?: CapturePrevious<Row>,
+): AsyncGenerator<{ page: InventoryOnceStatePlanPage<Row>; bytes: number }> {
+  const emptyBytes = capturePrevious ? EMPTY_CAPTURED_PAGE_BYTES : EMPTY_PAGE_BYTES;
+  let pageRows: Row[] = [];
+  let previousRows: Row[] = [];
+  let bytes = emptyBytes;
+  const batchSize = capturePrevious ? PREDECESSOR_READ_BATCH : rows.length;
+  for (let start = 0; start < rows.length; start += batchSize) {
+    const end = Math.min(start + batchSize, rows.length);
+    const before = capturePrevious && await capturePrevious(rows.slice(start, end));
+    for (let index = start; index < end; index++) {
+      const row = rows[index]!;
+      const previous = before?.get(row);
+      const pairBytes = Buffer.byteLength(JSON.stringify(row)) +
+        (previous === undefined ? 0 : Buffer.byteLength(JSON.stringify(previous)));
+      let separators = Number(pageRows.length > 0) + Number(previous !== undefined && previousRows.length > 0);
+      if (pageRows.length && bytes + separators + pairBytes > targetBytes) {
+        yield { page: capturePrevious ? { rows: pageRows, previousRows } : { rows: pageRows }, bytes };
+        pageRows = [];
+        previousRows = [];
+        bytes = emptyBytes;
+        separators = 0;
+      }
+      bytes += pairBytes + separators;
+      pageRows.push(row);
+      if (previous !== undefined) previousRows.push(previous);
+    }
+  }
+  if (pageRows.length || !rows.length)
+    yield { page: capturePrevious ? { rows: pageRows, previousRows } : { rows: pageRows }, bytes };
+}
+
 /** Save large repair plans without creating one JSON string for all their facts. */
 export class InventoryOnceImmutableStatePlanStore<Row, Roots> {
   /** Existing namespace-isolated blob owner retains its encoding and size checks. */
@@ -49,7 +93,7 @@ export class InventoryOnceImmutableStatePlanStore<Row, Roots> {
   /** Write every bounded page before returning the immutable manifest used by the head. */
   async put(
     plan: InventoryOnceStatePlan<Row, Roots>,
-    capturePrevious?: (rows: readonly Row[]) => Promise<readonly Row[]>,
+    capturePrevious?: CapturePrevious<Row>,
   ): Promise<InventoryOnceImmutableBlobReference> {
     /** Capture input membership before any page writer can yield; row values are immutable. */
     const rows = plan.rows.slice();
@@ -59,32 +103,18 @@ export class InventoryOnceImmutableStatePlanStore<Row, Roots> {
     let rowCount = 0;
     /** Page references are appended only after their complete immutable writes succeed. */
     const pages: InventoryOnceStatePlanPageReference[] = [];
-    /** Only the current page's original row references are buffered here. */
-    let pageRows: Row[] = [];
-    /** Exact UTF-8 JSON size of this page, including its wrapper and row separators. */
-    let pageBytes = EMPTY_PAGE_BYTES;
-    for (const row of rows) {
-      // Measure one flat fact, including the extra escaping of its payloadJson string.
-      const rowBytes = Buffer.byteLength(JSON.stringify(row), 'utf8');
-      const separatorBytes = pageRows.length === 0 ? 0 : 1;
-      if (
-        pageRows.length > 0 &&
-        pageBytes + separatorBytes + rowBytes > INVENTORY_ONCE_STATE_PLAN_PAGE_TARGET_BYTES
-      ) {
-        const page = await this.putPage(pageRows, capturePrevious);
-        pages.push(page);
-        rowCount += page.rowCount;
-        pageRows = [];
-        pageBytes = EMPTY_PAGE_BYTES;
+    for await (const { page, bytes } of inventoryOnceStatePlanPages(rows, INVENTORY_ONCE_STATE_PLAN_PAGE_TARGET_BYTES, capturePrevious)) {
+      if (!page.rows.length) continue;
+      // Two independently valid wide facts need not fit the serializer together.
+      if (bytes > INVENTORY_ONCE_STATE_PLAN_PAGE_TARGET_BYTES && page.previousRows?.length) {
+        const { blobId: previousBlobId } = await this.blobs.put('published-state-plan-page-v1', { rows: page.previousRows });
+        const { blobId } = await this.blobs.put('published-state-plan-page-v1', { rows: page.rows });
+        pages.push({ blobId, previousBlobId, rowCount: page.rows.length });
+      } else {
+        const { blobId } = await this.blobs.put('published-state-plan-page-v1', page);
+        pages.push({ blobId, rowCount: page.rows.length });
       }
-      // A single wide fact gets its own page; the unchanged blob owner enforces its limit.
-      pageBytes += rowBytes + (pageRows.length === 0 ? 0 : 1);
-      pageRows.push(row);
-    }
-    if (pageRows.length > 0) {
-      const page = await this.putPage(pageRows, capturePrevious);
-      pages.push(page);
-      rowCount += page.rowCount;
+      rowCount += page.rows.length;
     }
     const manifest: InventoryOnceStatePlanManifest<Roots> = {
       roots,
@@ -120,18 +150,12 @@ export class InventoryOnceImmutableStatePlanStore<Row, Roots> {
     if (page.rows.length !== reference.rowCount) {
       throw new Error('InventoryOnce state plan page row count disagrees with its manifest.');
     }
+    if (reference.previousBlobId) {
+      const { rows: previousRows } = await this.blobs.get<InventoryOnceStatePlanPage<Row>>(
+        reference.previousBlobId, 'published-state-plan-page-v1'
+      );
+      return { rows: page.rows, previousRows };
+    }
     return page;
-  }
-
-  /** Freeze one complete page before adding its reference to the future manifest. */
-  private async putPage(
-    rows: readonly Row[],
-    capturePrevious?: (rows: readonly Row[]) => Promise<readonly Row[]>,
-  ): Promise<InventoryOnceStatePlanPageReference> {
-    const page: InventoryOnceStatePlanPage<Row> = capturePrevious
-      ? { rows, previousRows: await capturePrevious(rows) }
-      : { rows };
-    const reference = await this.blobs.put('published-state-plan-page-v1', page);
-    return { blobId: reference.blobId, rowCount: rows.length };
   }
 }

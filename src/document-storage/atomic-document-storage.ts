@@ -20,6 +20,7 @@ import {
 } from './immutable-blob-store.js';
 import {
   InventoryOnceImmutableStatePlanStore,
+  inventoryOnceStatePlanPages,
   type InventoryOnceStatePlanManifest,
   type InventoryOnceStatePlanPageReference,
 } from './immutable-state-plan-store.js';
@@ -255,13 +256,13 @@ export interface InventoryOnceDocumentExtension<CountEvidence = never> {
   readonly factKinds: readonly string[];
   /** Declare optional host-owned schemas before opening or creating the head. */
   initialize?(): Promise<void>;
-  /** Derive extension facts from a complete accepted world, before comparing its transition. */
+  /** Derive one final fact per (recordKind, recordKey) from a complete accepted world. */
   projectWorld?(world: InventoryWorldState): readonly InventoryOnceStateFact[];
   /** Prepare additional count metadata from a core-owned provisional count start. */
   prepareCountStart?(input: PrepareInventorySegmentedCountStartInput): InventoryMetadata | undefined;
   /** Validate count policy before any command write and return reversible event planning evidence. */
   validateCount?(count: InventoryCount, event?: InventoryEventDraft): CountEvidence | undefined;
-  /** Freeze exact changed host rows at planning time; undefined declines the native path. */
+  /** Return one final replacement or tombstone per changed (recordKind, recordKey); undefined declines native publication. */
   projectEvent?(
     event: InventoryCommittedEvent,
     roots: InventoryOnceStateRoots,
@@ -1087,10 +1088,14 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
 
   /** Apply eligible native stock events to exact touched positions using the public core segment reducer. */
   async commitSegmentedStockEvent(
-    input: CommitInventorySegmentedStockEventInput
+    input: CommitInventorySegmentedStockEventInput,
+    onWorldProjectionRequired?: () => void,
   ): Promise<CommitInventorySegmentedStockEventResult | undefined> {
     await this.ready;
-    if (this.worldProjectionOnly) return undefined;
+    if (this.worldProjectionOnly) {
+      onWorldProjectionRequired?.();
+      return undefined;
+    }
     if (!input.operationId.trim() || !input.intentFingerprint.trim()) return undefined;
     const earlier = await this.readOperation(input.operationId);
     if (earlier) {
@@ -1158,7 +1163,10 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       rows: [...genesis.rows, ...physical.rows],
       roots: physical.roots,
     });
-    if (!statePlan) return undefined;
+    if (!statePlan) {
+      onWorldProjectionRequired?.();
+      return undefined;
+    }
     const compact = genesis.rows.length === 0 &&
       event.kind !== InventoryEventKind.Transformation &&
       (event.lotDefinitions?.length ?? 0) === 0 && !this.failpoint
@@ -3577,39 +3585,45 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   }
 
   /** Capture only declared prior facts for the exact changed page before its publication. */
-  private async capturePagePredecessors(rows: readonly InventoryOnceStateFact[]): Promise<readonly InventoryOnceStateFact[]> {
-    const keysByKind = new Map<string, string[]>();
+  private async capturePagePredecessors(rows: readonly InventoryOnceStateFact[]): Promise<ReadonlyMap<InventoryOnceStateFact, InventoryOnceStateFact>> {
+    const rowsByKind = new Map<string, InventoryOnceStateFact[]>();
     for (const row of rows) {
       if (this.beforeStatePageKinds && !this.beforeStatePageKinds.has(row.recordKind)) continue;
-      let keys = keysByKind.get(row.recordKind);
-      if (!keys) keysByKind.set(row.recordKind, keys = []);
-      keys.push(row.recordKey);
+      let group = rowsByKind.get(row.recordKind);
+      if (!group) rowsByKind.set(row.recordKind, group = []);
+      group.push(row);
     }
-    const previous: InventoryOnceStateFact[] = [];
-    for (const [kind, keys] of keysByKind) {
-      const facts = await this.state.factsByKeys(kind, keys);
-      for (const fact of facts) if (fact) previous.push(fact);
+    const previous = new Map<InventoryOnceStateFact, InventoryOnceStateFact>();
+    for (const [kind, group] of rowsByKind) {
+      const facts = await this.state.factsByKeys(kind, group.map(row => row.recordKey));
+      for (let index = 0; index < group.length; index++) {
+        const fact = facts[index];
+        if (fact) previous.set(group[index]!, fact);
+      }
     }
     return previous;
   }
 
-  /** Use the inline append only when its entire immutable payload still fits. */
+  /** Use the inline append only when event, roots, rows and frozen predecessors all fit. */
   private async compactRepairPlan(
     event: InventoryCommittedEvent,
     plan: InventoryOnceStatePlan,
   ): Promise<InventoryOnceStatePlan | undefined> {
-    const eventLength = JSON.stringify(event).length;
-    if (eventLength + JSON.stringify(plan).length > 128000) return undefined;
-    if (!this.extension?.beforeStatePage) return plan;
-    const previousRows = await this.capturePagePredecessors(plan.rows);
-    const captured = { ...plan, previousRows };
-    return eventLength + JSON.stringify(captured).length <= 128000 ? captured : undefined;
+    const budget = 128000 - Buffer.byteLength(JSON.stringify(event)) -
+      Buffer.byteLength(',"roots":') - Buffer.byteLength(JSON.stringify(plan.roots));
+    if (budget <= 0) return undefined;
+    const capture = this.extension?.beforeStatePage ? this.capturePagePredecessors.bind(this) : undefined;
+    for await (const { page, bytes } of inventoryOnceStatePlanPages(plan.rows, budget, capture)) {
+      // The first split or indivisible wide row already rules out a compact publication.
+      if (page.rows.length !== plan.rows.length || bytes > budget) return undefined;
+      return { roots: plan.roots, ...page };
+    }
+    return undefined;
   }
 
   /** Freeze predecessors with the immutable repair pages before the head can select them. */
   private persistStatePlan(plan: InventoryOnceStatePlan) {
-    return this.statePlans.put(plan, this.extension?.beforeStatePage
-      ? /** Freeze previous facts for this page before publishing its pointer. */ (rows) => this.capturePagePredecessors(rows) : undefined);
+    return this.statePlans.put(plan, this.extension?.beforeStatePage ? this.capturePagePredecessors.bind(this) : undefined);
   }
 
   /** Replay the immutable plan and record app projection changes before overwriting their rows. */
