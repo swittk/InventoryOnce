@@ -103,7 +103,7 @@ export class InventoryOnceImmutableStatePlanStore<Row, Roots> {
     /** Capture input membership before any page writer can yield; row values are immutable. */
     const rows = plan.rows.slice();
     /** Retain the original published roots along with the selected row membership. */
-    const roots = plan.roots;
+    const roots = structuredClone(plan.roots);
     /** Count only facts committed to retained page references. */
     let rowCount = 0;
     /** Page references are appended only after their complete immutable writes succeed. */

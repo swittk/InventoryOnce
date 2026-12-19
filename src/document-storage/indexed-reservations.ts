@@ -144,9 +144,15 @@ function reservationOperationFromFact(
 /** Collect the physical key universe once for root reads and structural membership matching. */
 function reservationQueryPostingKeys(clauses: readonly InventoryReservationIndexClause[]): ReadonlySet<string> {
   const keys = new Set<string>();
-  for (const { groups } of clauses)
-    for (const { keys: alternatives } of groups)
+  // The planner reuses each ancestor-key array across lots under the same placement.
+  const seen = new Set<readonly string[]>();
+  for (const { groups } of clauses) {
+    for (const { keys: alternatives } of groups) {
+      if (seen.has(alternatives)) continue;
+      seen.add(alternatives);
       for (const key of alternatives) keys.add(key);
+    }
+  }
   return keys;
 }
 
@@ -643,14 +649,22 @@ export class InventoryOnceIndexedReservations {
   ): Promise<ReservationQueryCandidateNodes> {
     /** Keep every reached branch beside its posting without traversing that posting again for another position. */
     const clausesByPostingKey = new Map<string, Set<InventoryReservationIndexClause>>();
+    // A shared union's total is fixed by this query's captured roots.
+    const sizes = new Map<readonly string[], number>();
     for (const clause of clauses) {
       let smallest: readonly string[] | undefined;
       let count = Infinity;
-      for (const group of clause.groups) {
-        const size = group.keys.reduce(/** Fold the retained total for this bounded operation. */ (total, key) => total + (roots.get(key)?.size ?? 0), 0);
+      for (const { keys } of clause.groups) {
+        let size = sizes.get(keys);
+        if (size === undefined) {
+          size = 0;
+          for (const key of keys) size += roots.get(key)?.size ?? 0;
+          sizes.set(keys, size);
+        }
         if (size < count) {
-          smallest = group.keys;
+          smallest = keys;
           count = size;
+          if (count === 0) break;
         }
       }
       if (smallest === undefined || count === 0) continue;

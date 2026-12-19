@@ -766,6 +766,37 @@ describe('InventoryOnce physical reservation interval index', () => {
     }
   );
 
+  it('reads the shared ancestry posting keys once even for many lots with no claims', async () => {
+    const fixture = await createFixture();
+    const ancestry = Array.from({ length: 64 }, (_, index) => 'node-' + index);
+    const positions = Array.from({ length: 128 }, (_, index) => ({
+      position: { ...positionA, lotId: 'lot-' + index, placementNodeId: ancestry[0]! }, ancestry,
+    }));
+    const builder = vi.mocked(inventoryReservationIndexClauses);
+    const build = builder.getMockImplementation()!;
+    let sharedKeyReads = 0;
+    builder.mockImplementationOnce((...args) => {
+      const measured = new Map<readonly string[], readonly string[]>();
+      return build(...args).map(clause => ({ ...clause, groups: clause.groups.map(group => {
+        if (group.keys.length !== ancestry.length + 1) return group;
+        let keys = measured.get(group.keys);
+        if (!keys) {
+          const counted = group.keys.slice();
+          group.keys.forEach((key, index) => Object.defineProperty(counted, index, {
+            get() { sharedKeyReads++; return key; },
+          }));
+          keys = counted;
+          measured.set(group.keys, keys);
+        }
+        return { keys };
+      }) }));
+    });
+    const result = await fixture.index.query({ atEpochMs: 10, positions }, fixture.qualifiedDimensionIdsForRevision);
+    expect(result.operations).toEqual([]);
+    expect(sharedKeyReads).toBeGreaterThanOrEqual(ancestry.length + 1);
+    expect(sharedKeyReads).toBeLessThanOrEqual(2 * (ancestry.length + 1));
+  });
+
   it.each([[64, true], [128, true], [64, false]] as const)(
     'keeps shared shelf posting work linear for %i selected lots (eligible: %s)', async (count, eligible) => {
     const fixture = await createFixture(false);

@@ -130,16 +130,59 @@ it('keeps a retained state manifest consistent when its input array changes duri
   const rows = ['selected'];
   const plan = { roots: { root: 'stock' }, rows };
   const pending = store.put(plan);
-  await pageStarted;
-  rows.push('after-entry');
-  plan.roots = { root: 'advanced' };
-  resume();
+  try {
+    await Promise.race([pageStarted, pending.then(() => { throw new Error('Plan finished before the page write.'); })]);
+    rows.push('after-entry');
+    plan.roots.root = 'advanced';
+  } finally {
+    resume();
+  }
   const reference = await pending;
   const manifest = await store.readManifest(reference.blobId);
   expect(manifest.rowCount).toBe(1);
   expect(manifest.roots).toEqual({ root: 'stock' });
   expect(manifest.pages).toHaveLength(1);
   await expect(store.readPage(manifest.pages[0]!)).resolves.toEqual({ rows: ['selected'] });
+});
+
+it('requires a complete projector for any declared host-owned fact kind', () => {
+  type EventOnly = { readonly factKinds: readonly ['host']; projectEvent(): Promise<never[]> };
+  expectTypeOf<EventOnly>().not.toExtend<import('../src/document-storage-api.js').InventoryOnceDocumentExtension>();
+});
+
+it('uses only index columns from another typed fact', () => {
+  const prior = { ...inventoryOnceStateFact('previous', 'a', 'before', { activeThrough: 0, itemId: 'supply' }), present: false };
+  const replacement = inventoryOnceStateFact('current', 'b', 'after', prior);
+  expect(replacement).toMatchObject({ recordKind: 'current', recordKey: 'b', present: true, payloadJson: '"after"',
+    activeThrough: 0, itemId: 'supply', serialId: '' });
+});
+
+it('joins the started sibling chunk writes on failure before a retry can start', async () => {
+  const { port } = fixture();
+  let resume!: () => void;
+  const delay = new Promise<void>(resolve => { resume = resolve; });
+  const failure = Error('unavailable chunk');
+  const manifests: string[] = [];
+  let completedSiblings = 0;
+  const documents: InventoryOnceAtomicDocumentPort = { ...port,
+    async create(family, id, row) {
+      if (family === INVENTORY_ONCE_CHUNK_CLASS) {
+        if (row.chunkIndex === 0) throw failure;
+        await delay;
+        completedSiblings++;
+      } else if (family === INVENTORY_ONCE_BLOB_CLASS) manifests.push(id);
+      return port.create(family, id, row);
+    },
+  };
+  const store = createInventoryOnceImmutableBlobStore({ documents, namespaceId: 'clinic' });
+  // Two hundred KB creates two chunks; observe rejection at the caller, before any retry.
+  const outcome = store.put('world', { text: 'a'.repeat(200_000) }).then(() => undefined, error => ({
+    error, completedSiblings,
+  }));
+  await new Promise<void>(resolve => setImmediate(resolve));
+  resume();
+  expect(await outcome).toEqual({ error: failure, completedSiblings: 1 });
+  expect(manifests).toEqual([]);
 });
 
 it('reads an indexed subtree with more direct children than an invocation can spread', async () => {

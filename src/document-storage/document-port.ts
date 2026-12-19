@@ -45,7 +45,8 @@ export interface InventoryOnceJournalPostingQuery {
 export interface InventoryOnceIndexedJournalPort extends InventoryOnceImmutableDocumentPort {
   /**
    * Primary read of matching namespace/keys within both inclusive sequence bounds.
-   * Return rows in requested sequence order, with duplicates adjacent; limit counts raw postings.
+   * Return a contiguous prefix in requested sequence order, with duplicates adjacent; limit counts raw postings.
+   * A short prefix is allowed. An empty result means no matching rows remain.
    */
   readJournalPostings(input: InventoryOnceJournalPostingQuery): Promise<readonly InventoryOnceAtomicDocument[]>;
 }
@@ -83,7 +84,7 @@ export interface InventoryOnceStateRecordQuery {
   readonly genealogyFromNodeIdentity?: string;
   /** Exact catalogue relationship bucket; record keys retain revision order within the bucket. */
   readonly catalogIndexBucket?: string;
-  /** Claim activity interval containing this authority time. */
+  /** Claim activity interval containing this authority time: activeFrom inclusive, activeThrough exclusive. */
   readonly activeAt?: number;
   /** Exclusive last identity from the previous page. */
   readonly afterKey?: string;
@@ -104,6 +105,6 @@ export enum InventoryOnceAtomicCreateResult {
 /** Full native document adapter port, without tenant-specific policies or Parse dependencies. */
 export interface InventoryOnceAtomicDocumentPort
   extends InventoryOncePublicationDocumentPort, InventoryOnceIndexedJournalPort {
-  /** Read bounded present state facts in stable key order using repository indexes. */
+  /** Return a contiguous prefix of matching present rows in key order, starting with the first match after the cursor. */
   readStateRecords(input: InventoryOnceStateRecordQuery): Promise<readonly InventoryOnceAtomicDocument[]>;
 }

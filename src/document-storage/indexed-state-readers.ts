@@ -3,7 +3,6 @@ import { createInventorySparseRecord } from '../sparse-record.js';
 import type { InventoryStockPosition, InventoryStockSelector } from '../index.js';
 import {
   compareQuantity,
-  emptyInventoryPlacementState,
   InventoryOptionalIdentityConstraintKind,
   inventoryLotIdentity,
   inventorySerialIdentity,
@@ -327,6 +326,30 @@ export class InventoryOnceIndexedReaders {
     }
   }
 
+  /** Resolve the selected subtree union once per distinct placement, sharing answers on joined paths. */
+  private async placementsWithin(
+    candidates: Iterable<InventoryOnceIndexedPosition>,
+    roots: readonly string[],
+  ): Promise<ReadonlyMap<string, boolean>> {
+    const matches = new Map<string, boolean>();
+    for (const root of roots) matches.set(root, true);
+    // Every parent on a completed path has the same membership as its first known ancestor.
+    const path = new Set<string>();
+    for (const { position } of candidates) {
+      let id = position.key.placementNodeId;
+      if (id === undefined || matches.has(id)) continue;
+      while (id !== undefined && !matches.has(id)) {
+        if (path.has(id)) throw new Error('InventoryOnce indexed placement contains a cycle.');
+        path.add(id);
+        id = (await this.relation(id))?.parentNodeId;
+      }
+      const selected = id !== undefined && matches.get(id) === true;
+      for (const visited of path) matches.set(visited, selected);
+      path.clear();
+    }
+    return matches;
+  }
+
   /** Query selected item/revision/serial/placement indexes, then use the native selector predicate. */
   private async queryIndexedPositions(
     raw: InventoryStockSelector
@@ -349,6 +372,7 @@ export class InventoryOnceIndexedReaders {
     const found = new Map<string, InventoryOnceIndexedPosition>();
     /** A completed item stream already contains the rows; do not fetch them again below. */
     let selectedFromItemPages = false;
+    let selectedFromSubtreePages = false;
     if (selector.withinPlacementNodeIds && direct === undefined) {
       const itemPages = this.readPositionCandidatePages(query, serialIds);
       const subtreePages = this.readSubtreeCandidatePages(selector.withinPlacementNodeIds);
@@ -370,6 +394,7 @@ export class InventoryOnceIndexedReaders {
         const subtreePage = await subtreePages.next();
         if (subtreePage.done) {
           direct = [...descendants];
+          selectedFromSubtreePages = true;
           break;
         }
         for (const nodeId of subtreePage.value) descendants.add(nodeId);
@@ -401,15 +426,12 @@ export class InventoryOnceIndexedReaders {
         }
       }
     }
-    const placement = selector.withinPlacementNodeIds
-      ? await this.placement([
-          ...new Set(
-            [...found.values()].flatMap(/** Expand the retained rows represented by the selected p for this bounded operation. */ (p) =>
-              p.position.key.placementNodeId ? [p.position.key.placementNodeId] : []
-            )
-          ),
-        ])
-      : emptyInventoryPlacementState();
+    // Descendant-index candidates already match the subtree. For direct and item-index
+    // candidates, test the same inclusive ancestry without repeating the walk per lot.
+    const { withinPlacementNodeIds, ...residual } = selector;
+    const membership = withinPlacementNodeIds !== undefined && !selectedFromSubtreePages
+      ? await this.placementsWithin(found.values(), withinPlacementNodeIds)
+      : undefined;
     // Deficits consume capacity in position-identity order. Match the core's character order;
     // locale sorting can charge the same shortage against a different lot.
     const orderedPositions = [...found.entries()].sort(/** Keep results in stable persisted identity order. */ ([left], [right]) =>
@@ -417,10 +439,9 @@ export class InventoryOnceIndexedReaders {
     );
     const selected: InventoryOnceIndexedPosition[] = [];
     for (const [, position] of orderedPositions) {
-      if (
-        inventoryStockPositionMatchesNormalizedSelector(position.position.key, selector, placement)
-      )
-        selected.push(position);
+      const key = position.position.key;
+      if (membership && (key.placementNodeId === undefined || !membership.get(key.placementNodeId))) continue;
+      if (inventoryStockPositionMatchesNormalizedSelector(key, residual)) selected.push(position);
     }
     return selected;
   }

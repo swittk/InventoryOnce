@@ -107,7 +107,13 @@ export class InventoryOnceImmutableBlobStore {
       const through = Math.min(chunks.length, offset + INVENTORY_ONCE_BLOB_WRITE_CONCURRENCY);
       for (let index = offset; index < through; index += 1)
         pending.push(this.putChunk(blobId, index, chunks[index]!));
-      await Promise.all(pending);
+      // A caller may retry immediately after rejection; finish this batch before releasing it.
+      try {
+        await Promise.all(pending);
+      } catch (error) {
+        await Promise.allSettled(pending);
+        throw error;
+      }
     }
     const manifest: InventoryOnceAtomicDocument = {
       namespaceId: this.namespaceId,

@@ -581,6 +581,10 @@ physical workflow and claim the cutover fence only after the active writer set
 is empty. A host adapter must apply equivalent writer admission at every legacy
 write boundary, such as whole workflows, line-level mutation ledgers, and direct
 source triggers. Once the fence is claimed, further legacy source writes must fail closed.
+Before changing the writer for existing external data, stop accepting work on
+the old writer **and drain its in-flight writes**. Finish or translate staged
+operations and normalize indexed columns before opening them under the new
+writer. Merely transferring read access or recognizing old receipts is not a fence.
 
 Crashed admissions remain explicit repair work. The generic core deliberately
 does not prescribe a timeout that could erase a writer whose database outcome
@@ -630,7 +634,8 @@ host binds document schemas and atomic database operations, and keeps access
 control and external migration policy outside this adapter.
 
 An optional `InventoryOnceDocumentExtension` declares any host-owned record kinds
-and builds their facts from a full world or a scoped, read-only publication plan.
+and defines their facts in `projectWorld` so that corrections, migration and full-world
+repair rebuild the same rows. Hooks that own no facts need no projector.
 An extension that supplies only `projectWorld` uses full-world publication so
 its facts cannot lag behind native changes. Supply `projectEvent` to maintain
 them on native event publication as well. Return one final fact or tombstone per
@@ -655,4 +660,6 @@ equivalent consistency with the repaired head). Indexed pages are ordered by
 record key; a short but nonempty page is not the end. Await all reads inside
 `withInventoryReadSnapshot` and return materialized values, not a snapshot or
 its segment readers. Keep permission checks and application-owned extensions
-at the caller boundary.
+at the caller boundary. If multiple reads must agree on one revision, require
+the storage’s native `withInventoryReadSnapshot` method; the optional wrapper
+cannot provide that guarantee on hosts with only individually fenced reads.

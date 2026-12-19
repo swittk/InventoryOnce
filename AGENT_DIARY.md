@@ -4242,3 +4242,9 @@ Two sibling fixtures preserved unchanged-source failures of 256 and 1,024 retain
 When collection admission exhausts its pair-work budget, the bulk traversal now retains completed requested answers for the authored root. It reuses a child's answers only when they cover every current question. Unfinished negative answers remain unknown, the existing budget is unchanged, and retained collection closures are not flattened.
 
 Combining the existing many-item retained chain with a later same-item roll-up chain reproduced 560 definition reads against the existing bound of 256. The correction reduces that count to 64. Both strict TypeScript checks, all 36 catalogue admission cases, and both documentation checks pass with unchanged canonical definitions and publication records.
+
+## 2026-12-19 — Complete host facts and shared placement work
+
+A native receipt followed by a canonical correction changed physical stock from one to two but left an event-only host balance at one. An extension that owns facts now defines their full-world projection; native event projection is its optional fast path. A policy/repair-only extension needs neither. No old-format reader or runtime guard was added.
+
+For 64 selected lots on one deep shelf, positive and negative subtree membership now share parent results (6,208 parent-link visits to 32). For 128 lots on one 64-node path with no claims, one reservation query reads its shared ancestor-key elements 65 times rather than 16,640. The limits on pre-existing posting counters stay unchanged.

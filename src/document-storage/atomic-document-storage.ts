@@ -250,25 +250,14 @@ export type InventoryOnceDocumentPagePredecessor = Pick<
   InventoryOnceDocumentFactReader, 'fact' | 'factsByKeys' | 'value'
 >;
 
-/** Explicit scope for app-owned facts and policies; core retains authority and writes all rows. */
-export interface InventoryOnceDocumentExtension<CountEvidence = never> {
-  /** Stable additional record kinds allocated to this extension, never builtin kinds. */
-  readonly factKinds: readonly string[];
+/** Hooks for optional host policies, count evidence and incremental publication. */
+interface InventoryOnceDocumentHooks<CountEvidence> {
   /** Declare optional host-owned schemas before opening or creating the head. */
   initialize?(): Promise<void>;
-  /** Derive one final fact per (recordKind, recordKey) from a complete accepted world. */
-  projectWorld?(world: InventoryWorldState): readonly InventoryOnceStateFact[];
   /** Prepare additional count metadata from a core-owned provisional count start. */
   prepareCountStart?(input: PrepareInventorySegmentedCountStartInput): InventoryMetadata | undefined;
   /** Validate count policy before any command write and return reversible event planning evidence. */
   validateCount?(count: InventoryCount, event?: InventoryEventDraft): CountEvidence | undefined;
-  /** Return one final replacement or tombstone per changed (recordKind, recordKey); undefined requires projectWorld. */
-  projectEvent?(
-    event: InventoryCommittedEvent,
-    roots: InventoryOnceStateRoots,
-    facts: InventoryOnceDocumentFactReader,
-    countEvidence?: CountEvidence,
-  ): Promise<readonly InventoryOnceStateFact[] | undefined>;
   /** Optional fact kinds whose before-images the state-page hook consumes. Defaults to all changed kinds. */
   readonly beforeStatePageKinds?: readonly string[];
   /** Capture idempotent host evidence from the same frozen before-images on each page attempt. */
@@ -279,6 +268,31 @@ export interface InventoryOnceDocumentExtension<CountEvidence = never> {
     previous: InventoryOnceDocumentPagePredecessor,
   ): Promise<void>;
 }
+
+/** Host facts always have a complete definition, even for corrections and other full-world writes. */
+export type InventoryOnceDocumentExtension<CountEvidence = never> = InventoryOnceDocumentHooks<CountEvidence> & (
+  | {
+      /** Stable host-owned kinds, never builtin kinds. */
+      readonly factKinds: readonly string[];
+      /** Derive the full replacement set for these kinds from the accepted world. */
+      projectWorld(world: InventoryWorldState): readonly InventoryOnceStateFact[];
+      /** Return one final replacement or tombstone per changed (recordKind, recordKey); undefined requires projectWorld. */
+      projectEvent?(
+        event: InventoryCommittedEvent,
+        roots: InventoryOnceStateRoots,
+        facts: InventoryOnceDocumentFactReader,
+        countEvidence?: CountEvidence,
+      ): Promise<readonly InventoryOnceStateFact[] | undefined>;
+    }
+  | {
+      /** Hosts with only policy or repair hooks own no additional facts. */
+      readonly factKinds: readonly [];
+      /** No host state to rebuild. */
+      readonly projectWorld?: never;
+      /** No host event projection to maintain. */
+      readonly projectEvent?: never;
+    }
+);
 
 /** Inputs for durable storage over any honest atomic-document port. */
 export interface AtomicDocumentInventoryOnceDurableStorageInput<CountEvidence = never> {
@@ -919,10 +933,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     const extension = this.extension;
     if (!extension?.projectEvent) return physical;
     const facts = await extension.projectEvent(event, physical.roots, this.state, countEvidence);
-    if (facts === undefined) {
-      if (extension.projectWorld) return undefined;
-      throw new Error('InventoryOnce declining event projection requires a world projector.');
-    }
+    if (facts === undefined) return undefined; // Rebuild from this extension's complete world definition.
     this.assertExtensionFacts(facts);
     return { rows: [...physical.rows, ...facts], roots: physical.roots };
   }

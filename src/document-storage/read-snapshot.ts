@@ -4,7 +4,7 @@ import type {
 } from '../storage-api.js';
 import { inventoryStorageSupportsSegmentedStockPlanning } from '../storage-api.js';
 
-/** Pure read capabilities; the enclosing snapshot checks one real publication fence. */
+/** Read-only capabilities; only a native snapshot scope fences them together at one revision. */
 export type InventoryOnceReadSnapshot = Pick<InventoryDurableStorage, 'guarantee'> &
   Omit<InventorySegmentedStockPlanningCapability, 'commitSegmentedStockEvent'>;
 
@@ -24,7 +24,7 @@ function supportsSnapshotReads(storage: InventoryDurableStorage): storage is Inv
     typeof storage.readSegmentedDirectContents === 'function';
 }
 
-/** Use native scoped reads when available, or the complete individually fenced read subset. */
+/** Use one native scope when available. The fallback checks individual reads, not their combined revision. */
 export async function withInventoryReadSnapshot<T>(
   storage: InventoryDurableStorage,
   read: (snapshot: InventoryOnceReadSnapshot) => Promise<T>

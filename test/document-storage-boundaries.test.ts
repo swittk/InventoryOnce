@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { createInventoryOnce, defineInventoryCatalog, defineScalarInventoryItem, InventoryDeficitPolicy, parseQuantity, stockAmount } from '../src/index.js';
-import { createInventoryReceiptEvent } from '../src/kernel.js';
+import { createInventoryReceiptEvent, inventoryStockPositionIdentity } from '../src/kernel.js';
 import { applyInventoryMigrationPlan, defineInventoryMigration, dryRunInventoryMigration, resumeInventoryMigrationManifest } from '../src/migrations-api.js';
 import { INVENTORY_ONCE_HEAD_CLASS, INVENTORY_ONCE_HISTORY_CLASS } from '../src/document-storage-api.js';
 import { InventoryStorageWriteStage, type BeginInventoryDurableOperationInput } from '../src/storage.js';
@@ -16,6 +16,7 @@ import {
   InventoryOnceAtomicCreateResult,
   InventoryOnceIndexedState,
   inventoryOncePlacementFact,
+  inventoryOncePositionFact,
   inventoryOnceStateFact,
   type InventoryOnceAtomicDocument,
   type InventoryOnceAtomicDocumentPort,
@@ -52,7 +53,12 @@ function shortPagePort() {
             input.catalogIndexBucket !== undefined && row.catalogIndexBucket !== input.catalogIndexBucket ||
             input.parentNodeId !== undefined && input.parentNodeId !== row.parentNodeId ||
             input.placementNodeIds && !input.placementNodeIds.includes(String(row.placementNodeId)) ||
-            input.itemId !== undefined && input.itemId !== row.itemId) continue;
+            input.itemId !== undefined && input.itemId !== row.itemId ||
+            input.itemRevisionIds && !input.itemRevisionIds.includes(String(row.itemRevisionId)) ||
+            input.serialId !== undefined && input.serialId !== row.serialId ||
+            input.positionIds && !input.positionIds.includes(String(row.positionId)) ||
+            input.genealogyFromNodeIdentity !== undefined && input.genealogyFromNodeIdentity !== row.genealogyFromNodeIdentity ||
+            input.activeAt !== undefined && !(Number(row.activeFrom) <= input.activeAt && input.activeAt < Number(row.activeThrough))) continue;
         selected.push(row);
       }
       selected.sort((a, b) => String(a.recordKey) < String(b.recordKey) ? -1 : 1);
@@ -81,6 +87,17 @@ function shortPagePort() {
   return { rows, port, fail };
 }
 
+it('starts even a short page at the first matching revision', async () => {
+  const { port } = shortPagePort();
+  const state = new InventoryOnceIndexedState(port, 'filtered');
+  await state.apply({ roots: emptyInventoryOnceStateRoots(), rows: [
+    inventoryOnceStateFact('versions', 'a', 1, { itemId: 'item', itemRevisionId: 'first' }),
+    inventoryOnceStateFact('versions', 'b', 2, { itemId: 'item', itemRevisionId: 'second' }),
+  ] }, 1);
+  expect((await state.facts({ recordKind: 'versions', itemId: 'item', itemRevisionIds: ['second'] }))
+    .map(row => row.recordKey)).toEqual(['b']);
+});
+
 it('pages until exhaustion and applies a transferred fact under the local namespace and revision', async () => {
   const { rows, port } = shortPagePort();
   const state = new InventoryOnceIndexedState(port, 'local');
@@ -90,6 +107,39 @@ it('pages until exhaustion and applies a transferred fact under the local namesp
   expect([...rows.values()].find(row => row.recordKey === 'a')).toMatchObject({ namespaceId: 'local', revision: 1 });
   await state.apply({ roots: emptyInventoryOnceStateRoots(), rows: [inventoryOnceStateFact('host-kind', 'a', { count: 3 })] }, 2);
   expect(await state.value('host-kind', 'a')).toEqual({ count: 3 });
+});
+
+it('intersects exact placements and selected subtrees without walking the same shelf for each lot', async () => {
+  const { port } = shortPagePort();
+  const state = new InventoryOnceIndexedState(port, 'shared-shelf');
+  const roots = emptyInventoryOnceStateRoots();
+  const depth = 32;
+  const node = (i: number) => 'shelf-' + i;
+  const rows = [];
+  for (let i = 1; i <= depth; i++) rows.push(inventoryOncePlacementFact({
+    nodeId: node(i), parentNodeId: node(i - 1), createdByEventId: 'move',
+  }));
+  for (let i = 0; i < 66; i++) {
+    const placementNodeId = i < 64 ? node(depth) : i === 64 ? 'outside' : node(1);
+    const key = { itemId: 'item', itemRevisionId: 'v1', lotId: 'lot-' + i, placementNodeId };
+    rows.push(inventoryOncePositionFact(inventoryStockPositionIdentity(key), { position: {
+      key, measurements: { primary: { axisId: 'piece', quantity: parseQuantity('1', 'piece') }, independent: [] },
+    } }));
+  }
+  await state.apply({ rows, roots }, 1);
+  let parentSteps = 0;
+  class Counted extends InventoryOnceIndexedReaders {
+    override async relation(id: string) {
+      const relation = await super.relation(id);
+      return relation && { ...relation, get parentNodeId() { parentSteps++; return relation.parentNodeId; } };
+    }
+  }
+  const reader = new Counted(state, 1, roots, async () => 1);
+  const found = await reader.queryPositions({ itemId: 'item', placementNodeIds: [node(depth), 'outside'],
+    withinPlacementNodeIds: ['absent-a', 'absent-b', node(0)] });
+  expect(found).toHaveLength(64);
+  expect(found.every(position => position.key.placementNodeId === node(depth))).toBe(true);
+  expect(parentSteps).toBeLessThanOrEqual(depth + 1);
 });
 
 it('retains reserved JavaScript identifiers as actual placement identities', async () => {
@@ -508,34 +558,30 @@ it('orders durable repair facts by UTF-16 identity rather than the writer locale
     .map(row => [row.recordKind, row.recordKey])).toEqual([['z', 'z'], ['z', 'ä'], ['ä', 'one']]);
 });
 
-it('does not publish a declined event without a world projector to update host facts', async () => {
+it('keeps a host balance correct through native receipt and canonical stock correction', async () => {
   const { port } = shortPagePort();
-  const namespaceId = 'event-declined-without-world-projector';
-  let decline = false;
-  const storage = new AtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId,
-    extension: {
-      factKinds: ['test-summary'],
-      async projectEvent() {
-        return decline ? undefined : [inventoryOnceStateFact('test-summary', 'total', 1)];
-      },
+  const namespaceId = 'native-and-canonical-balance';
+  const storage = new AtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId, extension: {
+    factKinds: ['test-summary'],
+    projectWorld(world) {
+      const position = Object.values(world.projection.positions)[0];
+      return [inventoryOnceStateFact('test-summary', 'balance', position?.measurements.primary.quantity.amountMinor ?? 0)];
     },
-  });
+    async projectEvent() { return [inventoryOnceStateFact('test-summary', 'balance', 1)]; },
+  } });
   const catalog = defineInventoryCatalog({
     itemRevisions: [defineScalarInventoryItem({ itemId: 'supply', revisionId: 'v1', unit: 'piece' })],
     activeItemRevisionIds: { supply: 'v1' },
   });
   const inventory = createInventoryOnce({ storage, catalog, clock: { nowEpochMs: () => 20 } });
   const to = { itemId: 'supply', placementNodeId: 'store' };
-  await inventory.stock.receive({ operationId: 'first', occurredAtEpochMs: 1, to, amount: stockAmount('1', 'piece') });
+  const received = await inventory.stock.receive({ operationId: 'first', occurredAtEpochMs: 1, to, amount: stockAmount('1', 'piece') });
   const facts = new InventoryOnceIndexedState(port, namespaceId);
-  const before = await storage.readWorld();
-  expect(await facts.value('test-summary', 'total')).toBe(1);
-  decline = true;
-  await expect(inventory.stock.receive({ operationId: 'declined', occurredAtEpochMs: 2, to,
-    amount: stockAmount('1', 'piece') })).rejects.toThrow('requires a world projector');
-  expect((await storage.readWorld()).revision).toBe(before.revision);
-  expect(await facts.value('test-summary', 'total')).toBe(1);
-  expect(await storage.readOperation('declined')).toBeUndefined();
+  expect(await facts.value('test-summary', 'balance')).toBe(1);
+  await inventory.stock.correct({ operationId: 'corrected', occurredAtEpochMs: 3, reason: 'Correct receipt quantity',
+    correctsEventId: received.event.eventId, replaceWith: plans => plans.receive({ occurredAtEpochMs: 1, to, amount: stockAmount('2', 'piece') }) });
+  expect((await inventory.read.positions({ itemId: 'supply' }))[0]?.measurements.primary.quantity.amountMinor).toBe(2);
+  expect(await facts.value('test-summary', 'balance')).toBe(2);
 });
 
 it('keeps world-only projection facts in step with ordinary receipts', async () => {
