@@ -288,6 +288,63 @@ it('reads a nested physical pool with one parent step per node and correct lazy 
   expect(readers.relationReads).toBe(count);
 });
 
+it.each([false, true])('reads every completed subtree once for overlapping stock roots and keeps disjoint roots (inside-first: %s)', async insideFirst => {
+  const { port, rows } = fixture();
+  const namespaceId = 'overlapping-placements';
+  const count = 32;
+  const id = (index: number) => 'chain-' + String(insideFirst ? count - 1 - index : index).padStart(2, '0');
+  const scopes = Array.from({ length: count }, (_, index) => id(index));
+  const placementReads: string[] = [];
+  let openItemReads = 0;
+  let positionRows: readonly InventoryOnceAtomicDocument[] = [];
+  const children = new Map<string, InventoryOnceAtomicDocument[]>();
+  const documents: InventoryOnceAtomicDocumentPort = {
+    ...port,
+    async readStateRecords(input) {
+      if (input.recordKind === Kind.Placement) {
+        const parent = input.parentNodeId!;
+        placementReads.push(parent);
+        return (children.get(parent) ?? []).filter(row => input.afterKey === undefined || input.afterKey < String(row.recordKey)).slice(0, 1);
+      }
+      if (input.placementNodeIds === undefined) openItemReads++;
+      // The document contract allows a native short page. Return one row while the other index races it.
+      const row = positionRows.find(row =>
+        (input.afterKey === undefined || input.afterKey < String(row.recordKey)) &&
+        (input.placementNodeIds === undefined || input.placementNodeIds.includes(String(row.placementNodeId))));
+      return row === undefined ? [] : [row];
+    },
+  };
+  const state = new InventoryOnceIndexedState(documents, namespaceId);
+  const roots = emptyInventoryOnceStateRoots();
+  const facts = scopes.slice(1).map((nodeId, index) => inventoryOncePlacementFact({
+    nodeId, parentNodeId: scopes[index]!, createdByEventId: 'move-' + nodeId,
+  }));
+  facts.push(inventoryOncePlacementFact({
+    nodeId: 'independent-child', parentNodeId: 'independent', createdByEventId: 'move-independent',
+  }));
+  const positionAt = (placementNodeId: string, lotId: string) => {
+    const key: InventoryStockPositionKey = { itemId: 'item', itemRevisionId: 'v1', placementNodeId, lotId };
+    return inventoryOncePositionFact(inventoryStockPositionIdentity(key), {
+      position: { key, measurements: { primary: { axisId: 'pieces', quantity: parseQuantity('1', 'piece') }, independent: [] } },
+    });
+  };
+  facts.push(positionAt(id(count - 1), 'selected-chain'), positionAt('independent-child', 'selected-disjoint'));
+  for (let index = 0; index < count * count + count + 5; index++) facts.push(positionAt('unselected', 'lot-' + index));
+  await state.apply({ roots, rows: facts }, 1);
+  positionRows = [...rows.values()].filter(row => row.recordKind === Kind.Position).sort((left, right) =>
+    String(left.recordKey) < String(right.recordKey) ? -1 : 1);
+  for (const row of rows.values()) {
+    if (row.recordKind !== Kind.Placement) continue;
+    const parent = String(row.parentNodeId);
+    children.set(parent, [row]);
+  }
+  const reader = new InventoryOnceIndexedReaders(state, 1, roots, async () => 1);
+  const positions = await reader.queryPositions({ itemId: 'item', withinPlacementNodeIds: [...scopes, 'independent'] });
+  expect(positions.map(row => row.key.lotId).sort()).toEqual(['selected-chain', 'selected-disjoint']);
+  expect(placementReads).toHaveLength(2 * count + 2);
+  expect(openItemReads).toBe(count + 3);
+});
+
 it('loads qualified dimensions only for matching revisions in a real mixed reservation frontier', async () => {
   const a = defineScalarInventoryItem({
     itemId: 'a', revisionId: 'a-v1', unit: 'piece',

@@ -289,10 +289,13 @@ export class InventoryOnceIndexedReaders {
   private async *readSubtreeCandidatePages(
     roots: readonly string[]
   ): AsyncGenerator<readonly string[], void, void> {
+    /** Overlapping roots reuse fully read descendants, not merely queued nodes. */
+    const completed = new Set<string>();
     for (const root of roots) {
+      if (completed.has(root)) continue;
       /** A root is included even when it has no parent row or children. */
       const pending = [root];
-      /** Check repeats inside one root; overlapping requested roots are still a union. */
+      /** Check repeated edges within this traversal even when their targets are already complete. */
       const seen = new Set<string>([root]);
       yield [root];
       for (let offset = 0; offset < pending.length; offset++) {
@@ -306,17 +309,21 @@ export class InventoryOnceIndexedReaders {
             limit: 128,
           });
           if (!page.length) break;
-          const children = page.map(/** Map each selected row to its exact retained identity. */ (row) => row.recordKey);
-          for (const child of children) {
+          const children: string[] = [];
+          for (const { recordKey: child } of page) {
             if (seen.has(child))
               throw new Error('InventoryOnce indexed placement contains a repeated child.');
             seen.add(child);
+            if (completed.has(child)) continue;
             pending.push(child);
+            children.push(child);
           }
-          yield children;
+          if (children.length > 0) yield children;
           afterKey = page[page.length - 1]!.recordKey;
         }
       }
+      // All newly reached nodes are complete only after every child page has been checked.
+      for (const nodeId of pending) completed.add(nodeId);
     }
   }
 
