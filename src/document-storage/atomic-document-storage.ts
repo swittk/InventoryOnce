@@ -3595,7 +3595,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     }
     const previous = new Map<InventoryOnceStateFact, InventoryOnceStateFact>();
     for (const [kind, group] of rowsByKind) {
-      const facts = await this.state.factsByKeys(kind, group.map(row => row.recordKey));
+      const facts = await this.state.factsByKeys(kind, group.map(/** Read each requested replacement’s exact predecessor. */ row => row.recordKey));
       for (let index = 0; index < group.length; index++) {
         const fact = facts[index];
         if (fact) previous.set(group[index]!, fact);

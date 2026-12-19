@@ -161,6 +161,7 @@ function reservationClauseMatchesKeys(
 interface ReservationClauseRoute {
   /** Branches for which all groups are shared within this physical posting. */
   readonly common: InventoryReservationIndexClause[];
+  /** Branches indexed by each alternative in their selected necessary group. */
   readonly keyed: Map<string, InventoryReservationIndexClause[]>;
 }
 
@@ -220,6 +221,7 @@ function* reservationMatchingQueryClauses(
   membership: ReadonlySet<string>
 ): Generator<InventoryReservationIndexClause> {
   const visited = new Set<InventoryReservationIndexClause>();
+  /** Verify each reached branch at most once while preserving its residual predicate. */
   function* admit(clauses: Iterable<InventoryReservationIndexClause>) {
     for (const clause of clauses) {
       if (visited.has(clause)) continue;

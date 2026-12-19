@@ -54,7 +54,12 @@ export async function* inventoryOnceStatePlanPages<Row>(
   rows: readonly Row[],
   targetBytes: number,
   capturePrevious?: CapturePrevious<Row>,
-): AsyncGenerator<{ page: InventoryOnceStatePlanPage<Row>; bytes: number }> {
+): AsyncGenerator<{
+  /** Ordered replacements and the frozen values they replace. */
+  page: InventoryOnceStatePlanPage<Row>;
+  /** Actual UTF-8 size of the serialized page. */
+  bytes: number;
+}> {
   const emptyBytes = capturePrevious ? EMPTY_CAPTURED_PAGE_BYTES : EMPTY_PAGE_BYTES;
   let pageRows: Row[] = [];
   let previousRows: Row[] = [];

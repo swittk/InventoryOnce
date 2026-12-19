@@ -207,7 +207,7 @@ export async function commitInventoryScopedTransferOperation(
         expectedRecordSequence: head.recordSequence,
         deficitPolicy: input.deficitPolicy,
         event,
-      }, () => { needsWorldProjection = true; });
+      }, /** Record only an explicit request for canonical projection. */ () => { needsWorldProjection = true; });
       if (committed !== undefined) return {
         receipt: {
           operationId, eventId: committed.event.eventId,
