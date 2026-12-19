@@ -631,11 +631,16 @@ control and external migration policy outside this adapter.
 
 An optional `InventoryOnceDocumentExtension` declares any host-owned record kinds
 and builds their facts from a full world or a scoped, read-only publication plan.
+An extension that supplies only `projectWorld` uses full-world publication so
+its facts cannot lag behind native changes. Supply `projectEvent` to maintain
+them on native event publication as well.
+
 The application can validate count inputs and capture idempotent projection
-evidence before a state page is overwritten. Use the same extension for every
-writer to a namespace: a writer without it does not maintain that namespace's
-host-owned facts. Opening a different policy requires a separate namespace or
-an explicit migration of those facts.
+evidence through `beforeStatePage`. Its predecessor reader serves only the
+affected facts frozen with that repair page, even on retry. Set
+`beforeStatePageKinds` to the kinds the hook reads to avoid capturing unrelated
+before-images. Use the same extension for every writer to a namespace;
+different policies need a separate namespace or explicit migration of those facts.
 
 A port must make conditional head updates atomic across processes and preserve
 the visibility of immutable writes before head publication. Repair finishes the
