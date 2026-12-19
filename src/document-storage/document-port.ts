@@ -60,3 +60,50 @@ export interface InventoryOncePublicationDocumentPort extends InventoryOnceImmut
     replacement: InventoryOnceAtomicDocument,
   ): Promise<boolean>;
 }
+
+/** One bounded page of current native facts using exact database indexes. */
+export interface InventoryOnceStateRecordQuery {
+  /** Stable clinic inventory stream. */
+  readonly namespaceId: string;
+  /** One current fact table. */
+  readonly recordKind: string;
+  /** Exact item identity when the requested facts are item-scoped. */
+  readonly itemId?: string;
+  /** Selected retained item revisions. */
+  readonly itemRevisionIds?: readonly string[];
+  /** Selected direct placements. */
+  readonly placementNodeIds?: readonly string[];
+  /** One parent whose immediate children are requested. */
+  readonly parentNodeId?: string;
+  /** One serial within the supplied item namespace. */
+  readonly serialId?: string;
+  /** Exact held positions; an empty string selects broad claim postings. */
+  readonly positionIds?: readonly string[];
+  /** Complete core source-node identity for an outgoing genealogy lookup. */
+  readonly genealogyFromNodeIdentity?: string;
+  /** Exact catalogue relationship bucket; record keys retain revision order within the bucket. */
+  readonly catalogIndexBucket?: string;
+  /** Claim activity interval containing this authority time. */
+  readonly activeAt?: number;
+  /** Exclusive last identity from the previous page. */
+  readonly afterKey?: string;
+  /** Exclusive upper bound for an indexed record-key family. */
+  readonly beforeKey?: string;
+  /** Bound on returned rows; callers stream more pages when needed. */
+  readonly limit: number;
+}
+
+/** Result of idempotently creating one immutable deterministic document. */
+export enum InventoryOnceAtomicCreateResult {
+  /** This call created the document. */
+  Created = 'created',
+  /** A document with the same deterministic identity already existed. */
+  Existing = 'existing',
+}
+
+/** Full native document adapter port, without tenant-specific policies or Parse dependencies. */
+export interface InventoryOnceAtomicDocumentPort
+  extends InventoryOncePublicationDocumentPort, InventoryOnceIndexedJournalPort {
+  /** Read bounded present state facts in stable key order using repository indexes. */
+  readStateRecords(input: InventoryOnceStateRecordQuery): Promise<readonly InventoryOnceAtomicDocument[]>;
+}

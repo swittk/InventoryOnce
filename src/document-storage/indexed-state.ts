@@ -1,0 +1,719 @@
+import {
+  INVENTORY_ONCE_STATE_RECORD_FAMILY,
+  InventoryOnceStateRecordFields,
+  InventoryOnceStateRecordKind as Kind,
+  decodeInventoryOnceStateRecord,
+  type InventoryOnceStateRecordType,
+} from './record-contract.js';
+import type {
+  InventoryCount,
+  InventoryStockPosition,
+  InventoryTransfer,
+  InventoryWorldState,
+} from '../index.js';
+import {
+  InventoryReservationStatus,
+  InventoryTraceabilityRelationKind,
+  inventoryTraceabilityNodeIdentity,
+  inventoryTraceabilityRelationIdentity,
+  type InventoryPlacementRelation,
+  type InventoryReservation,
+  type InventoryReservationOperation,
+  type InventoryTraceabilityRelation,
+} from '../kernel.js';
+import {
+  inventoryCatalogKeyIdentity,
+  inventoryCatalogRecordIndexMemberships,
+  inventoryCatalogRecordsFromSnapshot,
+  inventoryReservationRevisionDependencyKeys,
+  inventoryCountRevisionDependencyKeys,
+  inventoryTransferRevisionDependencyKeys,
+  type InventoryCatalogRecord,
+} from '../storage-api.js';
+import {
+  InventoryOnceAtomicCreateResult,
+  type InventoryOnceAtomicDocumentPort,
+  type InventoryOnceStateRecordQuery,
+  type InventoryOnceAtomicDocument,
+} from './document-port.js';
+import { inventoryOnceDurableDigest, inventoryOnceDurableObjectId } from './immutable-blob-store.js';
+import {
+  inventoryOnceReservationNodeKey,
+  inventoryOnceReservationTrees,
+} from './indexed-reservation-tree.js';
+
+/** One exact stored stock row and its native positive-layer provenance. */
+export interface InventoryOnceIndexedPosition {
+  /** Exact signed stock value produced by InventoryOnce. */
+  readonly position: InventoryStockPosition;
+  /** Start of the uninterrupted positive layer, absent on deficits. */
+  readonly layerStartedAtEpochMs?: number;
+}
+
+/** A frozen row value; namespace and publication revision belong to the fence. */
+export type InventoryOnceStateFact = Omit<InventoryOnceStateRecordType, 'namespaceId' | 'revision'>;
+
+/** Order-independent authenticated aggregate over keyed storage facts. */
+interface StateAggregate {
+  /** Number of present facts. */
+  readonly count: number;
+  /** First domain-separated 256-bit modular sum. */
+  readonly first: string;
+  /** Independent second sum protects the storage multiset commitment. */
+  readonly second: string;
+}
+
+/** Compact authenticated roots, independent of journal size. */
+export interface InventoryOnceStateRoots {
+  /** Current exact positions, including their FIFO provenance. */
+  readonly position: StateAggregate;
+  /** Current direct-parent relations. */
+  readonly placement: StateAggregate;
+}
+
+/** Immutable repair evidence written before its head is published. */
+export interface InventoryOnceStatePlan {
+  /** Changed current rows, including revision-preserving tombstones. */
+  readonly rows: readonly InventoryOnceStateFact[];
+  /** Exact resulting aggregates for constant-size segment root reads. */
+  readonly roots: InventoryOnceStateRoots;
+}
+
+const PAGE_SIZE = 256;
+const MODULUS = 1n << 256n;
+
+/** Genesis aggregates contain no native stock or topology rows. */
+export function emptyInventoryOnceStateRoots(): InventoryOnceStateRoots {
+  return {
+    position: { count: 0, first: '0', second: '0' },
+    placement: { count: 0, first: '0', second: '0' },
+  };
+}
+
+/** Hash a constant-size storage commitment without loading its rows. */
+export function inventoryOnceStateRoot(
+  roots: InventoryOnceStateRoots,
+  kind: 'position' | 'placement'
+): string {
+  return inventoryOnceDurableDigest(JSON.stringify([kind, roots[kind]]));
+}
+
+/** Build a fact with explicit flat index values; payload remains the native core value. */
+export function inventoryOnceStateFact(
+  recordKind: string,
+  recordKey: string,
+  value: unknown,
+  indexes: Partial<
+    Pick<
+      InventoryOnceStateFact,
+      | 'itemId'
+      | 'itemRevisionId'
+      | 'placementNodeId'
+      | 'parentNodeId'
+      | 'serialId'
+      | 'positionId'
+      | 'genealogyFromNodeIdentity'
+      | 'catalogIndexBucket'
+      | 'activeFrom'
+      | 'activeThrough'
+    >
+  > = {}
+): InventoryOnceStateFact {
+  return {
+    recordKind,
+    recordKey,
+    present: true,
+    itemId: '',
+    itemRevisionId: '',
+    placementNodeId: '',
+    parentNodeId: '',
+    serialId: '',
+    positionId: '',
+    genealogyFromNodeIdentity: '',
+    catalogIndexBucket: '',
+    activeFrom: 0,
+    activeThrough: Number.MAX_SAFE_INTEGER,
+    ...indexes,
+    payloadJson: JSON.stringify(value),
+  };
+}
+
+/** Store the complete core record under its family-qualified key without changing its payload or digest. */
+export function inventoryOnceCatalogRecordFact(
+  record: InventoryCatalogRecord
+): InventoryOnceStateFact {
+  return inventoryOnceStateFact(Kind.CatalogRecord, inventoryCatalogKeyIdentity(record), record);
+}
+
+/** Keep Mongo and SQLite bucket cursors in the core's UTF-16 identity order, including non-BMP text. */
+export function inventoryOnceCatalogRevisionCursorKey(revisionId: string): string {
+  let key = '';
+  for (let index = 0; index < revisionId.length; index++)
+    key += revisionId.charCodeAt(index).toString(16).padStart(4, '0');
+  return key;
+}
+
+/** Store only memberships supplied by core; active pointers produce no revision-index rows. */
+export function inventoryOnceCatalogIndexFacts(
+  record: InventoryCatalogRecord
+): readonly InventoryOnceStateFact[] {
+  return inventoryCatalogRecordIndexMemberships(record).map(/** Map each selected membership to its exact retained identity. */ (membership) => {
+    /** The bucket uses its exact owner; the ASCII suffix keeps database sorting equal to core identity sorting. */
+    const bucket = JSON.stringify([membership.index, membership.id]);
+    return inventoryOnceStateFact(
+      Kind.CatalogIndex,
+      bucket + ':' + inventoryOnceCatalogRevisionCursorKey(record.id),
+      { kind: record.kind, id: record.id },
+      { catalogIndexBucket: bucket }
+    );
+  });
+}
+
+/** Store one core-owned current position and its exact positive-layer start. */
+export function inventoryOncePositionFact(
+  id: string,
+  value: InventoryOnceIndexedPosition
+): InventoryOnceStateFact {
+  return inventoryOnceStateFact(Kind.Position, id, value, {
+    itemId: value.position.key.itemId,
+    itemRevisionId: value.position.key.itemRevisionId,
+    placementNodeId: value.position.key.placementNodeId ?? '',
+    serialId: value.position.key.serialId ?? '',
+    positionId: id,
+  });
+}
+
+/** Store one direct edge; descendant paths are always read through parent indexes. */
+export function inventoryOncePlacementFact(
+  value: InventoryPlacementRelation
+): InventoryOnceStateFact {
+  return inventoryOnceStateFact(Kind.Placement, value.nodeId, value, {
+    placementNodeId: value.nodeId,
+    parentNodeId: value.parentNodeId,
+  });
+}
+
+/** Store core relations unchanged during full-world indexing and native transformation publication. */
+export function inventoryOnceTraceabilityFact(
+  relation: InventoryTraceabilityRelation
+): InventoryOnceStateFact {
+  return inventoryOnceStateFact(
+    Kind.TraceabilityRelation,
+    inventoryTraceabilityRelationIdentity(relation.kind, relation.from, relation.to),
+    relation,
+    {
+      /** Only genealogy edges enter this exact source-node lookup; lot identities include their item. */
+      genealogyFromNodeIdentity:
+        relation.kind === InventoryTraceabilityRelationKind.Genealogy
+          ? inventoryTraceabilityNodeIdentity(relation.from)
+          : '',
+    }
+  );
+}
+
+/** Keep one current dependency ID in the existing item-revision database index. */
+function inventoryOnceRevisionDependencyFact(
+  kind:
+    | Kind.ReservationRevisionDependency
+    | Kind.CountRevisionDependency
+    | Kind.TransferRevisionDependency,
+  itemRevisionId: string,
+  entityId: string
+): InventoryOnceStateFact {
+  return inventoryOnceStateFact(kind, JSON.stringify([itemRevisionId, entityId]), entityId, {
+    itemRevisionId,
+  });
+}
+
+/** Publish a current count and its open-revision membership together during either write route. */
+export function inventoryOnceCountFacts(count: InventoryCount): readonly InventoryOnceStateFact[] {
+  /** Core's membership result also supplies the unchanged open-count database bound. */
+  const itemRevisionIds = inventoryCountRevisionDependencyKeys(count);
+  const facts = [
+    inventoryOnceStateFact(Kind.Count, count.countId, count, {
+      /** Item whose open counts can affect stock commands. */
+      itemId: count.selector.itemId,
+      /** Frozen physical definition counted by this row. */
+      itemRevisionId: count.itemRevisionId,
+      /** Only started or observed counts remain in the open-count index. */
+      activeThrough: itemRevisionIds.length > 0 ? Number.MAX_SAFE_INTEGER : 0,
+    }),
+  ];
+  for (const itemRevisionId of itemRevisionIds) {
+    facts.push(
+      inventoryOnceRevisionDependencyFact(
+        Kind.CountRevisionDependency,
+        itemRevisionId,
+        count.countId
+      )
+    );
+  }
+  return facts;
+}
+
+/** Publish one current transfer and each distinct unfinished source-revision membership together. */
+export function inventoryOnceTransferFacts(
+  transfer: InventoryTransfer
+): readonly InventoryOnceStateFact[] {
+  const facts = [inventoryOnceStateFact(Kind.Transfer, transfer.transferId, transfer)];
+  // Core owns both unfinished status and distinct retained source-line revisions.
+  for (const itemRevisionId of inventoryTransferRevisionDependencyKeys(transfer)) {
+    facts.push(
+      inventoryOnceRevisionDependencyFact(
+        Kind.TransferRevisionDependency,
+        itemRevisionId,
+        transfer.transferId
+      )
+    );
+  }
+  return facts;
+}
+
+/** Mark a complete interval index, including an empty native genesis, in the same publication plan. */
+export function inventoryOnceReservationIndexVersionFact(): InventoryOnceStateFact {
+  return inventoryOnceStateFact(Kind.ReservationIndexVersion, 'current', 1);
+}
+
+/** Store one unchanged core lifecycle operation under its immutable retry identity. */
+export function inventoryOnceReservationOperationFact(
+  operation: InventoryReservationOperation
+): InventoryOnceStateFact {
+  return inventoryOnceStateFact(Kind.ReservationOperation, operation.operationId, operation, {
+    itemId: operation.reservationAfter.selector.itemId,
+    itemRevisionId: operation.reservationAfter.itemRevisionId,
+  });
+}
+
+/** Retain the complete current claim alongside its immutable lifecycle and temporal index evidence. */
+export function inventoryOnceReservationFacts(
+  value: InventoryReservation
+): readonly InventoryOnceStateFact[] {
+  const facts = [
+    inventoryOnceStateFact(Kind.Reservation, value.reservationId, value, {
+      itemId: value.selector.itemId,
+      itemRevisionId: value.itemRevisionId,
+      activeFrom: value.createdAtEpochMs,
+      activeThrough: Math.min(
+        value.expiresAtEpochMs ?? Number.MAX_VALUE,
+        value.status === InventoryReservationStatus.Active
+          ? Number.MAX_VALUE
+          : value.statusAtEpochMs ?? 0
+      ),
+    }),
+  ];
+  // Core retains raw-Active claims regardless of elapsed expiry.
+  for (const itemRevisionId of inventoryReservationRevisionDependencyKeys(value)) {
+    facts.push(
+      inventoryOnceRevisionDependencyFact(
+        Kind.ReservationRevisionDependency,
+        itemRevisionId,
+        value.reservationId
+      )
+    );
+  }
+  return facts;
+}
+
+/** Enumerate a deliberate canonical materialization into independent database facts. */
+function worldFacts(world: InventoryWorldState, extraFacts?: InventoryOnceExtraWorldFacts): Map<string, InventoryOnceStateFact> {
+  const facts = new Map<string, InventoryOnceStateFact>();
+  const add = /** Resolve add from the selected document evidence. */ (fact: InventoryOnceStateFact): void => {
+    facts.set(JSON.stringify([fact.recordKind, fact.recordKey]), fact);
+  };
+  // Full snapshots enter here only during explicit world indexing; normal catalogue writes use touched core records.
+  for (const record of inventoryCatalogRecordsFromSnapshot(world.catalog)) {
+    add(inventoryOnceCatalogRecordFact(record));
+    for (const membership of inventoryOnceCatalogIndexFacts(record)) add(membership);
+  }
+  for (const [id, position] of Object.entries(world.projection.positions)) {
+    const start = world.projection.positiveLayerStartedAtEpochMsByPositionId[id];
+    add(
+      inventoryOncePositionFact(id, {
+        position,
+        ...(start === undefined ? {} : { layerStartedAtEpochMs: start }),
+      })
+    );
+  }
+  for (const value of Object.values(world.projection.placement.relationByNodeId))
+    add(inventoryOncePlacementFact(value));
+  for (const [id, value] of Object.entries(world.projection.placementNodes)) {
+    add(
+      inventoryOnceStateFact(Kind.PlacementDefinition, id, value, {
+        placementNodeId: id,
+        itemId: value.definition.embodiedBy?.itemId ?? '',
+        serialId: value.definition.embodiedBy?.serialId ?? '',
+      })
+    );
+  }
+  // Lifetime metadata evidence is retained independently of whether the current placement definition is live.
+  for (const [nodeId, eventId] of Object.entries(
+    world.projection.placementNodeRootEventIdByNodeId
+  )) {
+    add(
+      inventoryOnceStateFact(Kind.PlacementDefinitionRoot, nodeId, eventId, {
+        placementNodeId: nodeId,
+      })
+    );
+  }
+  for (const [serialIdentity, nodeId] of Object.entries(
+    world.projection.placementNodeIdByEmbodiedSerialIdentity
+  )) {
+    add(
+      inventoryOnceStateFact(Kind.PlacementEmbodimentBinding, serialIdentity, nodeId, {
+        placementNodeId: nodeId,
+      })
+    );
+  }
+  // Preserve the core's current relation values so native admission needs only exact rows and outgoing edges.
+  for (const relation of Object.values(world.projection.traceability.relations))
+    add(inventoryOnceTraceabilityFact(relation));
+  for (const [id, value] of Object.entries(world.projection.lots)) {
+    add(inventoryOnceStateFact(Kind.Lot, id, value, { itemId: value.definition.itemId }));
+  }
+  // Keep the original event even when a lot no longer has a current definition.
+  for (const [id, eventId] of Object.entries(world.projection.lotRootEventIdByIdentity)) {
+    add(inventoryOnceStateFact(Kind.LotRoot, id, eventId));
+  }
+  for (const value of Object.values(world.reservations.reservations)) {
+    for (const fact of inventoryOnceReservationFacts(value)) add(fact);
+  }
+  for (const operation of Object.values(world.reservations.operations))
+    add(inventoryOnceReservationOperationFact(operation));
+  /** Resolve each immutable item revision's declared dimensions once for this deliberate full-world publication. */
+  const qualifiedDimensionIdsByRevision = new Map<string, readonly string[]>();
+  for (const item of world.catalog.itemRevisions) {
+    qualifiedDimensionIdsByRevision.set(
+      item.revisionId,
+      item.qualifiedDimensions.map(/** Map each selected dimension to its exact retained identity. */ (dimension) => dimension.dimensionId)
+    );
+  }
+  // Explicit materialization builds historical interval postings; ordinary queries never enumerate this book.
+  const reservationTrees = inventoryOnceReservationTrees(
+    Object.values(world.reservations.operations),
+    /** Resolve the selected typed input for this indexed operation. */
+    (itemRevisionId) => {
+      const dimensionIds = qualifiedDimensionIdsByRevision.get(itemRevisionId);
+      if (dimensionIds === undefined)
+        throw new Error(
+          'InventoryOnce reservation item revision is missing from the published catalogue.'
+        );
+      return dimensionIds;
+    }
+  );
+  add(inventoryOnceReservationIndexVersionFact());
+  for (const operation of reservationTrees.currentOperations) {
+    add(
+      inventoryOnceStateFact(Kind.ReservationCurrentOperation, operation.reservationId, operation)
+    );
+  }
+  for (const interval of reservationTrees.intervals) {
+    add(inventoryOnceStateFact(Kind.ReservationIndexInterval, interval.operationId, interval));
+  }
+  for (const root of reservationTrees.roots)
+    add(inventoryOnceStateFact(Kind.ReservationIndexRoot, root.indexKey, root));
+  for (const node of reservationTrees.nodes) {
+    add(
+      inventoryOnceStateFact(
+        Kind.ReservationIndexNode,
+        inventoryOnceReservationNodeKey(node.indexKey, node.operationId),
+        node
+      )
+    );
+  }
+  for (const transfer of Object.values(world.projection.transfers)) {
+    for (const fact of inventoryOnceTransferFacts(transfer)) add(fact);
+  }
+  for (const count of Object.values(world.counts.counts)) {
+    for (const fact of inventoryOnceCountFacts(count)) add(fact);
+  }
+  // Retain every lifecycle operation so an old count retry still checks its original intent.
+  for (const [id, operation] of Object.entries(world.counts.operations)) {
+    add(inventoryOnceStateFact(Kind.CountOperation, id, operation));
+  }
+  if (extraFacts) for (const fact of extraFacts(world)) add(fact);
+  return facts;
+}
+
+/** Increment/decrement keyed row commitments; this is storage hashing, not stock arithmetic. */
+function changeAggregate(
+  aggregate: StateAggregate,
+  fact: InventoryOnceStateFact,
+  sign: 1 | -1
+): StateAggregate {
+  if (!fact.present) return aggregate;
+  const leaf = JSON.stringify([fact.recordKind, fact.recordKey, fact.payloadJson]);
+  const update = /** Resolve update from the selected document evidence. */ (old: string, domain: string): string => {
+    const value =
+      BigInt(old) + BigInt(sign) * BigInt('0x' + inventoryOnceDurableDigest(domain + leaf));
+    return (((value % MODULUS) + MODULUS) % MODULUS).toString();
+  };
+  return {
+    count: aggregate.count + sign,
+    first: update(aggregate.first, 'inventory-state:first:'),
+    second: update(aggregate.second, 'inventory-state:second:'),
+  };
+}
+
+/** Freeze only changed rows and advance their authenticated storage aggregates. */
+export function inventoryOnceStatePlan(
+  before: readonly InventoryOnceStateFact[],
+  after: readonly InventoryOnceStateFact[],
+  roots: InventoryOnceStateRoots
+): InventoryOnceStatePlan {
+  const old = new Map(before.map(/** Map each selected row to its exact retained identity. */ (row) => [JSON.stringify([row.recordKind, row.recordKey]), row]));
+  const next = new Map(after.map(/** Map each selected row to its exact retained identity. */ (row) => [JSON.stringify([row.recordKind, row.recordKey]), row]));
+  const rows: InventoryOnceStateFact[] = [];
+  let position = roots.position;
+  let placement = roots.placement;
+  for (const key of new Set([...old.keys(), ...next.keys()])) {
+    const previous = old.get(key);
+    const value = next.get(key);
+    if (JSON.stringify(previous) === JSON.stringify(value)) continue;
+    const row = value ?? { ...previous!, present: false, payloadJson: '' };
+    rows.push(row);
+    if (row.recordKind === Kind.Position) {
+      if (previous) position = changeAggregate(position, previous, -1);
+      if (value) position = changeAggregate(position, value, 1);
+    }
+    if (row.recordKind === Kind.Placement) {
+      if (previous) placement = changeAggregate(placement, previous, -1);
+      if (value) placement = changeAggregate(placement, value, 1);
+    }
+  }
+  rows.sort(
+    /** Keep results in stable persisted identity order. */
+    (a, b) => a.recordKind.localeCompare(b.recordKind) || a.recordKey.localeCompare(b.recordKey)
+  );
+  return { rows, roots: { position, placement } };
+}
+
+/** Pure host facts produced from either side of a canonical world comparison. */
+export type InventoryOnceExtraWorldFacts = (world: InventoryWorldState) => readonly InventoryOnceStateFact[];
+
+/** Canonical operations already carry a full core result; persist only facts that changed. */
+export function inventoryOnceStatePlanFromWorlds(
+  before: InventoryWorldState | undefined,
+  after: InventoryWorldState,
+  roots: InventoryOnceStateRoots,
+  extraFacts?: InventoryOnceExtraWorldFacts
+): InventoryOnceStatePlan {
+  /** Canonical snapshots know interval membership, but not the current incremental AVL shape. */
+  const previous = before ? [...worldFacts(before, extraFacts).values()] : [];
+  const current = [...worldFacts(after, extraFacts).values()];
+  const plan = inventoryOnceStatePlan(previous, current, roots);
+  /** Explicit materialization rewrites indexes and new lifetime metadata even when a synthetic before world contains them. */
+  const rows = new Map(
+    plan.rows.map(/** Map each selected fact to its exact retained identity. */ (fact) => [JSON.stringify([fact.recordKind, fact.recordKey]), fact])
+  );
+  for (const fact of current) {
+    if (
+      fact.recordKind === Kind.ReservationIndexNode ||
+      fact.recordKind === Kind.ReservationIndexRoot ||
+      fact.recordKind === Kind.ReservationIndexInterval ||
+      fact.recordKind === Kind.ReservationCurrentOperation ||
+      fact.recordKind === Kind.ReservationIndexVersion ||
+      fact.recordKind === Kind.PlacementDefinitionRoot ||
+      fact.recordKind === Kind.PlacementEmbodimentBinding ||
+      fact.recordKind === Kind.Transfer ||
+      fact.recordKind === Kind.ReservationRevisionDependency ||
+      fact.recordKind === Kind.CountRevisionDependency ||
+      fact.recordKind === Kind.TransferRevisionDependency
+    ) {
+      rows.set(JSON.stringify([fact.recordKind, fact.recordKey]), fact);
+    }
+  }
+  return {
+    rows: [...rows.values()].sort(
+      /** Keep results in stable persisted identity order. */
+      (left, right) =>
+        left.recordKind.localeCompare(right.recordKind) ||
+        left.recordKey.localeCompare(right.recordKey)
+    ),
+    roots: plan.roots,
+  };
+}
+
+/** Indexed current facts repaired only after the same durable head publishes them. */
+export class InventoryOnceIndexedState {
+  /** Bind deterministic current facts to one database namespace. */
+  constructor(
+    private readonly documents: InventoryOnceAtomicDocumentPort,
+    private readonly namespaceId: string
+  ) {}
+
+  /** Register the single private current-fact class. */
+  async ensureSchema(): Promise<void> {
+    await this.documents.ensureClass(
+      INVENTORY_ONCE_STATE_RECORD_FAMILY,
+      InventoryOnceStateRecordFields
+    );
+  }
+
+  /** Derive exact identities without scans or sequence-dependent lookup. */
+  private objectId(kind: string, key: string): string {
+    return inventoryOnceDurableObjectId(
+      JSON.stringify(['inventoryonce:state', this.namespaceId, kind, key])
+    );
+  }
+
+  /** Apply the same stored identity and tombstone checks to exact single and batch reads. */
+  private factFromDocument(
+    kind: string,
+    key: string,
+    raw: InventoryOnceAtomicDocument | undefined
+  ): InventoryOnceStateFact | undefined {
+    if (!raw) return undefined;
+    const row = decodeInventoryOnceStateRecord(raw);
+    if (row.namespaceId !== this.namespaceId || row.recordKind !== kind || row.recordKey !== key) {
+      throw new Error('InventoryOnce indexed state identity mismatch.');
+    }
+    if (!row.present) return undefined;
+    const { namespaceId: _namespaceId, revision: _revision, ...fact } = row;
+    return fact;
+  }
+
+  /** Read one current fact by exact native identity. */
+  async fact(kind: string, key: string): Promise<InventoryOnceStateFact | undefined> {
+    const raw = await this.documents.read(
+      INVENTORY_ONCE_STATE_RECORD_FAMILY,
+      this.objectId(kind, key)
+    );
+    return this.factFromDocument(kind, key, raw);
+  }
+
+  /** Read exact hashed row keys in bounded batches, preserving order, duplicates and missing entries. */
+  async factsByKeys(
+    kind: string,
+    keys: readonly string[]
+  ): Promise<readonly (InventoryOnceStateFact | undefined)[]> {
+    /** Keep each requested slot even when its row is absent or has a retained deletion marker. */
+    const facts: (InventoryOnceStateFact | undefined)[] = [];
+    for (let offset = 0; offset < keys.length; offset += PAGE_SIZE) {
+      const batchKeys = keys.slice(offset, offset + PAGE_SIZE);
+      const objectIds = batchKeys.map(/** Map each selected key to its exact retained identity. */ (key) => this.objectId(kind, key));
+      const rows = await this.documents.readMany(INVENTORY_ONCE_STATE_RECORD_FAMILY, objectIds);
+      // The document port must retain missing slots so a later row cannot satisfy the wrong key.
+      if (rows.length !== batchKeys.length)
+        throw new Error('InventoryOnce indexed state batch lost requested key slots.');
+      for (let index = 0; index < batchKeys.length; index++) {
+        facts.push(this.factFromDocument(kind, batchKeys[index]!, rows[index]));
+      }
+    }
+    return facts;
+  }
+
+  /** Decode one current core value; the persisted immutable plan supplied this value. */
+  async value<T>(kind: string, key: string): Promise<T | undefined> {
+    const row = await this.fact(kind, key);
+    return row ? (JSON.parse(row.payloadJson) as T) : undefined;
+  }
+
+  /** Return one bounded indexed page, with an optional smaller caller limit. */
+  async page(
+    input: Omit<InventoryOnceStateRecordQuery, 'namespaceId' | 'limit'> & {
+      /** Maximum number of selected durable rows. */
+      readonly limit?: number;
+    }
+  ): Promise<readonly InventoryOnceStateFact[]> {
+    const rows = await this.documents.readStateRecords({
+      ...input,
+      namespaceId: this.namespaceId,
+      limit: input.limit ?? PAGE_SIZE,
+    });
+    return rows.map(/** Map each selected raw to its exact retained identity. */ (raw) => {
+      const row = decodeInventoryOnceStateRecord(raw);
+      if (
+        row.namespaceId !== this.namespaceId ||
+        row.recordKind !== input.recordKind ||
+        !row.present
+      ) {
+        throw new Error('InventoryOnce state page escaped its requested scope.');
+      }
+      const { namespaceId: _namespaceId, revision: _revision, ...fact } = row;
+      return fact;
+    });
+  }
+
+  /** Stream a selected index through bounded pages, without a world snapshot. */
+  async facts(
+    input: Omit<InventoryOnceStateRecordQuery, 'namespaceId' | 'limit' | 'afterKey'>
+  ): Promise<readonly InventoryOnceStateFact[]> {
+    const result: InventoryOnceStateFact[] = [];
+    let afterKey: string | undefined;
+    while (true) {
+      const page = await this.page({ ...input, ...(afterKey === undefined ? {} : { afterKey }) });
+      result.push(...page);
+      if (page.length < PAGE_SIZE) return result;
+      afterKey = page[page.length - 1]!.recordKey;
+    }
+  }
+
+  /** Apply a committed repair plan idempotently; old repairs never overwrite newer rows. */
+  async apply(plan: InventoryOnceStatePlan, revision: number): Promise<void> {
+    for (let offset = 0; offset < plan.rows.length; offset += 32) {
+      const batch = plan.rows.slice(offset, offset + 32);
+      const ids = batch.map(/** Map each selected row to its exact retained identity. */ (row) => this.objectId(row.recordKind, row.recordKey));
+      const existing = await this.documents.readMany(INVENTORY_ONCE_STATE_RECORD_FAMILY, ids);
+      if (existing.length !== batch.length)
+        throw new Error('InventoryOnce state repair lost exact key slots.');
+      await Promise.all(batch.map(/** Project the selected row for this bounded operation. */ (row, i) => this.write(row, revision, ids[i]!, existing[i])));
+    }
+  }
+
+  /** Replace one exact current row using its published revision as the CAS fence. */
+  private async write(
+    fact: InventoryOnceStateFact,
+    revision: number,
+    objectId: string,
+    observed: InventoryOnceAtomicDocument | undefined
+  ): Promise<void> {
+    const document: InventoryOnceStateRecordType = {
+      namespaceId: this.namespaceId,
+      revision,
+      ...fact,
+    };
+    let previousRaw = observed;
+    while (true) {
+      if (previousRaw === undefined) {
+        const created = await this.documents.create(
+          INVENTORY_ONCE_STATE_RECORD_FAMILY,
+          objectId,
+          document
+        );
+        if (created === InventoryOnceAtomicCreateResult.Created) return;
+      } else {
+        const previous = decodeInventoryOnceStateRecord(previousRaw);
+        if (
+          previous.namespaceId !== this.namespaceId ||
+          previous.recordKind !== fact.recordKind ||
+          previous.recordKey !== fact.recordKey
+        ) {
+          throw new Error('InventoryOnce state repair identity mismatch.');
+        }
+        if (previous.revision > revision) return;
+        if (previous.revision === revision) {
+          if (
+            JSON.stringify(previous) !==
+            JSON.stringify(decodeInventoryOnceStateRecord(document))
+          ) {
+            throw new Error(
+              'InventoryOnce same-revision state repair disagrees with its immutable plan.'
+            );
+          }
+          return;
+        }
+        if (
+          await this.documents.compareAndSet(
+            INVENTORY_ONCE_STATE_RECORD_FAMILY,
+            objectId,
+            { revision: previous.revision },
+            document
+          )
+        )
+          return;
+      }
+      // Only an actual competing create or CAS loss needs another point read.
+      previousRaw = await this.documents.read(INVENTORY_ONCE_STATE_RECORD_FAMILY, objectId);
+    }
+  }
+}

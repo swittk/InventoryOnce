@@ -63,3 +63,37 @@ export {
   type InventoryOnceWorldDeltaDocument,
   type InventoryOnceWorldDeltaStageInput,
 } from './document-storage/world-delta-documents.js';
+export {
+  AtomicDocumentInventoryOnceDurableStorage,
+  createAtomicDocumentInventoryOnceDurableStorage,
+  type AtomicDocumentInventoryOnceDurableStorageInput,
+  type InventoryOnceDocumentExtension,
+  type InventoryOnceDocumentFactReader,
+} from './document-storage/atomic-document-storage.js';
+export {
+  InventoryOnceAtomicCreateResult,
+  type InventoryOnceAtomicDocumentPort,
+  type InventoryOnceStateRecordQuery,
+} from './document-storage/document-port.js';
+export {
+  withInventoryReadSnapshot,
+  type InventoryOnceReadSnapshot,
+  type InventoryOnceReadSnapshotStorage,
+} from './document-storage/read-snapshot.js';
+export {
+  inventoryOnceStateFact,
+  inventoryOnceStatePlan,
+  inventoryOnceStatePlanFromWorlds,
+  emptyInventoryOnceStateRoots,
+  InventoryOnceIndexedState,
+  type InventoryOnceStateFact,
+  type InventoryOnceStatePlan as InventoryOnceIndexedStatePlan,
+  type InventoryOnceStateRoots,
+} from './document-storage/indexed-state.js';
+export { InventoryOnceStateRecordKind } from './document-storage/record-contract.js';
+export { InventoryOnceIndexedReaders } from './document-storage/indexed-state-readers.js';
+export { InventoryOnceIndexedReservations } from './document-storage/indexed-reservations.js';
+export {
+  inventoryOnceReservationNodeKey,
+  inventoryOnceReservationTrees,
+} from './document-storage/indexed-reservation-tree.js';
