@@ -4,9 +4,9 @@ import type { InventoryStockPosition, InventoryStockSelector } from '../index.js
 import {
   compareQuantity,
   emptyInventoryPlacementState,
-  inventoryEffectiveUseByFromAncestry,
   InventoryOptionalIdentityConstraintKind,
   inventoryLotIdentity,
+  inventorySerialIdentity,
   inventoryStockPositionIdentity,
   inventoryStockPositionMatchesNormalizedSelector,
   inventoryTraceabilityNodeIdentity,
@@ -40,6 +40,7 @@ import {
 } from './indexed-state.js';
 import type { InventoryOnceStateRecordQuery } from './document-port.js';
 import { InventoryOnceIndexedReservations } from './indexed-reservations.js';
+import { inventoryStockPoolRowReader } from '../stock-scope.js';
 
 /** One revision-bound indexed reader; public planners recheck its revision after reading. */
 export class InventoryOnceIndexedReaders {
@@ -168,6 +169,29 @@ export class InventoryOnceIndexedReaders {
     return result;
   }
 
+  /** Capture each related direct edge once under the enclosing optimistic read. */
+  private async capturePlacementParents(
+    anchors: Iterable<string>
+  ): Promise<ReadonlyMap<string, InventoryPlacementRelation | undefined>> {
+    /** Retain known roots as well as directed links so shared paths stop at their existing evidence. */
+    const relations = new Map<string, InventoryPlacementRelation | undefined>();
+    for (const anchor of anchors) {
+      if (relations.has(anchor)) continue;
+      /** Repeated nodes on this open path can also arise from a raced publication. */
+      const path = new Set<string>();
+      let current: string | undefined = anchor;
+      while (current !== undefined) {
+        if (path.has(current)) throw new Error('InventoryOnce indexed placement contains a cycle.');
+        if (relations.has(current)) break;
+        path.add(current);
+        const relation = await this.relation(current);
+        relations.set(current, relation);
+        current = relation?.parentNodeId;
+      }
+    }
+    return relations;
+  }
+
   /** Materialize only a topology, explicitly requested for export or a native scoped reducer. */
   async placement(nodeIds?: readonly string[]): Promise<InventoryPlacementState> {
     const relations: InventoryPlacementRelation[] = [];
@@ -175,15 +199,8 @@ export class InventoryOnceIndexedReaders {
       for (const row of await this.state.facts({ recordKind: Kind.Placement }))
         relations.push(JSON.parse(row.payloadJson) as InventoryPlacementRelation);
     } else {
-      const seen = new Set<string>();
-      for (const nodeId of nodeIds) {
-        for (const ancestor of await this.ancestry(nodeId)) {
-          if (seen.has(ancestor)) continue;
-          seen.add(ancestor);
-          const relation = await this.relation(ancestor);
-          if (relation) relations.push(relation);
-        }
-      }
+      for (const relation of (await this.capturePlacementParents(nodeIds)).values())
+        if (relation) relations.push(relation);
     }
     const relationByNodeId = createInventorySparseRecord<InventoryPlacementRelation>();
     const childNodeIdsByParentNodeId = createInventorySparseRecord<string[]>();
@@ -521,27 +538,23 @@ export class InventoryOnceIndexedReaders {
       if (key.placementNodeId) anchors.add(key.placementNodeId);
       if (key.lotId) lotIds.add(inventoryLotIdentity(key.itemId, key.lotId));
     }
-    const ancestries = new Map<string, readonly string[]>();
-    const ancestorIds = new Set<string>();
-    for (const anchor of anchors) {
-      const ancestry = await this.ancestry(anchor);
-      ancestries.set(anchor, ancestry);
-      for (const id of ancestry) ancestorIds.add(id);
-    }
-    const lots = new Map<string, InventoryProjectedLotDefinition>();
+    // Only direct links and immutable node facts are captured here. The shared
+    // core pool reader expands ancestry on demand and folds inherited expiry once.
+    const ancestors = await this.capturePlacementParents(anchors);
+    const lots = createInventorySparseRecord<InventoryProjectedLotDefinition>();
+    const placementNodes = createInventorySparseRecord<InventoryProjectedPlacementNodeDefinition>();
+    const placementNodeIdByEmbodiedSerialIdentity = createInventorySparseRecord<string>();
     const missingNodes: string[] = [];
-    for (const id of ancestorIds) if (!this.nodes.has(id)) missingNodes.push(id);
+    for (const id of ancestors.keys()) if (!this.nodes.has(id)) missingNodes.push(id);
     const lotKeys = [...lotIds];
-    // Both bounded exact-key reads are independent. Missing lot definitions
-    // remain absent, just as in the previous individual lookup path.
+    // The two bounded exact-key reads are independent and preserve missing slots.
     const [lotRows, nodeRows] = await Promise.all([
       this.state.factsByKeys(Kind.Lot, lotKeys),
       this.state.factsByKeys(Kind.PlacementDefinition, missingNodes),
     ]);
     for (let i = 0; i < lotKeys.length; i++) {
       const row = lotRows[i];
-      if (row)
-        lots.set(lotKeys[i]!, JSON.parse(row.payloadJson) as InventoryProjectedLotDefinition);
+      if (row) lots[lotKeys[i]!] = JSON.parse(row.payloadJson) as InventoryProjectedLotDefinition;
     }
     for (let i = 0; i < missingNodes.length; i++) {
       const id = missingNodes[i]!;
@@ -556,43 +569,35 @@ export class InventoryOnceIndexedReaders {
           )
         );
     }
-    const metadata = new Map<string, InventoryProjectedPlacementNodeDefinition | undefined>();
-    for (const id of ancestorIds) metadata.set(id, await this.node(id));
-    for (const retained of rows) {
-      const position = retained.position;
+    for (const id of ancestors.keys()) {
+      const definition = await this.node(id);
+      if (definition) placementNodes[id] = definition;
+    }
+    const readRow = inventoryStockPoolRowReader({
+      /** Exact current lot definitions requested by these rows. */
+      lots,
+      /** Captured ancestry definitions plus the selected live embodiment, if present. */
+      placementNodes,
+      /** Recognized serials retain the original item-scoped embodiment identity. */
+      placementNodeIdByEmbodiedSerialIdentity,
+    }, /** Resolve the previously captured direct link without another document read. */ (id) => ancestors.get(id)?.parentNodeId);
+    for (const { position, layerStartedAtEpochMs } of rows) {
       const key = position.key;
-      const ancestry = key.placementNodeId ? ancestries.get(key.placementNodeId)! : [];
-      const lot = key.lotId ? lots.get(inventoryLotIdentity(key.itemId, key.lotId)) : undefined;
-      const useBy = inventoryEffectiveUseByFromAncestry(
-        lot?.definition.expiresAtEpochMs,
-        ancestry,
-        /** Resolve the selected typed input for this indexed operation. */
-        (nodeId) => metadata.get(nodeId)?.definition.useByEpochMs
-      );
-      const embodied = key.serialId
-        ? (
-            await this.state.page({
-              recordKind: Kind.PlacementDefinition,
-              itemId: key.itemId,
-              serialId: key.serialId,
-              limit: 1,
-            })
-          )[0]
-        : undefined;
-      const definition = embodied
-        ? (JSON.parse(embodied.payloadJson) as InventoryProjectedPlacementNodeDefinition)
-        : undefined;
-      positions.push({
-        position,
-        ancestry,
-        ...(retained.layerStartedAtEpochMs === undefined
-          ? {}
-          : { layerStartedAtEpochMs: retained.layerStartedAtEpochMs }),
-        ...(useBy === undefined ? {} : { effectiveUseByEpochMs: useBy }),
-        ...(definition && !definition.retiredByEventId
-          ? { embodiedPlacementNodeId: definition.definition.nodeId }
-          : {}),
-      });
+      if (key.serialId) {
+        const row = (await this.state.page({
+          recordKind: Kind.PlacementDefinition,
+          itemId: key.itemId,
+          serialId: key.serialId,
+          limit: 1,
+        }))[0];
+        if (row) {
+          const definition = JSON.parse(row.payloadJson) as InventoryProjectedPlacementNodeDefinition;
+          const nodeId = definition.definition.nodeId;
+          placementNodes[nodeId] ??= definition;
+          placementNodeIdByEmbodiedSerialIdentity[inventorySerialIdentity(key.itemId, key.serialId)] = nodeId;
+        }
+      }
+      positions.push(readRow(position, layerStartedAtEpochMs));
     }
     return { positions, reservations: await this.claims(input, positions) };
   }

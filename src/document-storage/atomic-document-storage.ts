@@ -1473,8 +1473,11 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
           input.selection !== InventoryReservationQuerySelection.BroadRepresentatives
         ) {
           for (const positionQuery of input.positions ?? []) {
-            if (!positionQuery.deficitPool)
-              itemRevisionIds.push(positionQuery.position.itemRevisionId);
+            // The core's matching clause ignores other revisions before asking for dimensions.
+            const revisionId = positionQuery.position.itemRevisionId;
+            if (!positionQuery.deficitPool &&
+                (input.itemRevisionId === undefined || revisionId === input.itemRevisionId))
+              itemRevisionIds.push(revisionId);
           }
         }
         /** An initialized empty history needs no unpublished configured definitions; a populated index still resolves them exactly. */

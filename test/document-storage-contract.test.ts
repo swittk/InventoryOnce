@@ -1,9 +1,10 @@
-import { expect, expectTypeOf, it } from 'vitest';
+import { expect, expectTypeOf, it, vi } from 'vitest';
 import {
   createAtomicDocumentInventoryOnceDurableStorage,
   createInventoryOnceImmutableBlobStore,
   emptyInventoryOnceStateRoots,
   inventoryOncePlacementFact,
+  inventoryOncePositionFact,
   inventoryOnceStateFact,
   InventoryOnceIndexedState,
   type InventoryOnceAtomicDocument,
@@ -18,6 +19,10 @@ import { InventoryOnceIndexedReaders } from '../src/document-storage/indexed-sta
 import { withInventoryReadSnapshot } from '../src/document-storage/read-snapshot.js';
 import { applyInventoryDocumentStatePlan } from '../src/document-storage/state-plan-repair.js';
 import { createInMemoryInventoryDurableStorage, type InventoryDurableStorage } from '../src/storage.js';
+
+import { createInventoryOnce, defineInventoryCatalog, defineScalarInventoryItem, parseQuantity, stockAmount } from '../src/index.js';
+import { inventoryLotIdentity, inventoryStockPositionIdentity, type InventoryStockPositionKey } from '../src/kernel.js';
+import { InventoryOnceStateRecordKind as Kind } from '../src/document-storage/record-contract.js';
 
 /** Reopen the same flat rows through honest idempotent document operations. */
 function fixture() {
@@ -205,4 +210,124 @@ it('repairs inline rows declaring an absent page list without reading pages', as
 it('represents deliberate JSON null as a present fact', () => {
   expectTypeOf<undefined>().not.toMatchTypeOf<Parameters<typeof inventoryOnceStateFact>[2]>();
   expect(inventoryOnceStateFact('host', 'null-fact', null)).toMatchObject({ present: true, payloadJson: 'null' });
+});
+
+/** Count real parent requests, including requests that hit the existing promise cache. */
+class CountedIndexedReaders extends InventoryOnceIndexedReaders {
+  relationReads = 0;
+  override relation(nodeId: string) {
+    this.relationReads++;
+    return super.relation(nodeId);
+  }
+}
+
+it('reads a nested physical pool with one parent step per node and correct lazy expiry paths', async () => {
+  const { port, rows } = fixture();
+  const namespaceId = 'pool';
+  const count = 256;
+  const documents: InventoryOnceAtomicDocumentPort = {
+    ...port,
+    async readStateRecords(input) {
+      const selected: InventoryOnceAtomicDocument[] = [];
+      for (const row of rows.values())
+        if (row.namespaceId === input.namespaceId && row.recordKind === input.recordKind &&
+            row.present === true && typeof row.recordKey === 'string' &&
+            (input.itemId === undefined || input.itemId === row.itemId) &&
+            (input.afterKey === undefined || input.afterKey < row.recordKey)) selected.push(row);
+      selected.sort((a, b) => String(a.recordKey) < String(b.recordKey) ? -1 : 1);
+      return selected.slice(0, input.limit);
+    },
+  };
+  const state = new InventoryOnceIndexedState(documents, namespaceId);
+  const roots = emptyInventoryOnceStateRoots();
+  const facts = [];
+  const id = (index: number) => String(index).padStart(5, '0');
+  for (let index = 0; index < count; index++) {
+    const nodeId = id(index);
+    if (index > 0) facts.push(inventoryOncePlacementFact({
+      nodeId, parentNodeId: id(index - 1), createdByEventId: 'move-' + nodeId,
+    }));
+    if (index === 0 || index === count - 2) {
+      const useByEpochMs = index === 0 ? 300 : 150;
+      facts.push(inventoryOnceStateFact(Kind.PlacementDefinition, nodeId, {
+        definition: { nodeId, category: 'room', useByEpochMs, openedAtEpochMs: 1 }, rootEventId: 'node-' + nodeId,
+      }));
+    }
+    const key: InventoryStockPositionKey = {
+      itemId: 'item', itemRevisionId: 'v1', placementNodeId: nodeId,
+      lotId: index === count - 1 ? 'short' : 'long',
+    };
+    facts.push(inventoryOncePositionFact(inventoryStockPositionIdentity(key), {
+      position: { key, measurements: { primary: { axisId: 'pieces', quantity: parseQuantity('1', 'piece') }, independent: [] } },
+      layerStartedAtEpochMs: index + 10,
+    }));
+  }
+  for (const [lotId, expiresAtEpochMs] of [['long', 400], ['short', 100]] as const)
+    facts.push(inventoryOnceStateFact(Kind.Lot, inventoryLotIdentity('item', lotId), {
+      definition: { itemId: 'item', lotId, expiresAtEpochMs }, rootEventId: 'lot-' + lotId,
+    }));
+  await state.apply({ roots, rows: facts }, 1);
+  const readers = new CountedIndexedReaders(state, 1, roots, async () => 1);
+  const pool = await readers.stockPool({
+    selector: { itemId: 'item' }, itemRevisionId: 'v1', reservationAtEpochMs: 0, physicalOnly: true,
+  });
+  const byAnchor = new Map(pool.positions.map(row => [row.position.key.placementNodeId, row]));
+  const middle = byAnchor.get(id(10))!;
+  const nearLeaf = byAnchor.get(id(count - 2))!;
+  const leaf = byAnchor.get(id(count - 1))!;
+  expect(pool.positions).toHaveLength(count);
+  expect(pool.reservations).toEqual([]);
+  expect([middle.effectiveUseByEpochMs, nearLeaf.effectiveUseByEpochMs, leaf.effectiveUseByEpochMs]).toEqual([300, 150, 100]);
+  expect(leaf.layerStartedAtEpochMs).toBe(count + 9);
+  expect(readers.relationReads).toBe(count);
+  expect(Object.getOwnPropertyDescriptor(leaf, 'ancestry')?.get).toBeTypeOf('function');
+  expect(leaf.ancestry).toHaveLength(count);
+  expect(leaf.ancestry.slice(0, 2)).toEqual([id(count - 1), id(count - 2)]);
+  expect(leaf.ancestry[count - 1]).toBe(id(0));
+  expect(leaf.ancestry).toBe(leaf.ancestry);
+  expect(readers.relationReads).toBe(count);
+});
+
+it('loads qualified dimensions only for matching revisions in a real mixed reservation frontier', async () => {
+  const a = defineScalarInventoryItem({
+    itemId: 'a', revisionId: 'a-v1', unit: 'piece',
+    qualifiedDimensions: [{ dimensionId: 'grade', description: 'Quality grade' }],
+  });
+  const b = defineScalarInventoryItem({ itemId: 'b', revisionId: 'b-v1', unit: 'piece' });
+  const catalog = defineInventoryCatalog({ itemRevisions: [a, b], activeItemRevisionIds: { a: 'a-v1', b: 'b-v1' } });
+  const reference = createInMemoryInventoryDurableStorage();
+  const inventory = createInventoryOnce({ storage: reference, catalog, clock: { nowEpochMs: () => 20 } });
+  await inventory.catalog.publish({ operationId: 'catalog', occurredAtEpochMs: 1 });
+  await inventory.placement.define({
+    operationId: 'room', occurredAtEpochMs: 2, nodeId: 'room', placementNode: { category: 'room', acceptsPlacement: true },
+  });
+  await inventory.stock.receive({
+    operationId: 'receive-a', occurredAtEpochMs: 3, amount: stockAmount('2', 'piece'),
+    to: { itemId: 'a', placementNodeId: 'room' },
+  });
+  await inventory.stock.receive({
+    operationId: 'receive-b', occurredAtEpochMs: 3, amount: stockAmount('2', 'piece'),
+    to: { itemId: 'b', placementNodeId: 'room' },
+  });
+  await inventory.reservations.reserve({
+    reservationId: 'claim-a', operationId: 'claim-a', itemRevisionId: 'a-v1',
+    selector: { itemId: 'a' }, requested: parseQuantity('1', 'piece'), createdAtEpochMs: 4,
+  });
+  const initialWorld = await reference.readWorld();
+  const { port } = fixture();
+  const storage = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId: 'claims', initialWorld });
+  await storage.readSegmentedStockHead();
+  const revisions = vi.spyOn(storage, 'readInventoryCatalogRecords');
+  const positions = Object.values(initialWorld.projection.positions).map(position => ({
+    position: position.key, ancestry: ['room'],
+  }));
+  const result = await storage.querySegmentedReservations({ atEpochMs: 5, itemRevisionId: 'a-v1', positions });
+  expect(result.operations.map(operation => operation.reservationId)).toEqual(['claim-a']);
+  const definitionKeys = revisions.mock.calls.flatMap(([input]) => input.keys.map(key => key.id));
+  expect(definitionKeys).toEqual(['a-v1']);
+  revisions.mockClear();
+  await expect(storage.querySegmentedReservations({
+    atEpochMs: 5, itemRevisionId: 'a-v1', positions: positions.filter(row => row.position.itemRevisionId === 'b-v1'),
+  })).resolves.toEqual({ operations: [] });
+  expect(revisions).not.toHaveBeenCalled();
 });
