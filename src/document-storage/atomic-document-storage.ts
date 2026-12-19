@@ -818,12 +818,14 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       };
       let result: T;
       try {
-        result = await read(leaseInventorySnapshotReader(snapshot, assertOpen));
+        try {
+          result = await read(leaseInventorySnapshotReader(snapshot, assertOpen));
+        } finally {
+          open = false;
+        }
       } catch (error) {
         if ((await this.readHeadUninitialized()).revision !== head.revision) continue;
         throw error;
-      } finally {
-        open = false;
       }
       if ((await this.readHeadUninitialized()).revision === head.revision) return result;
     }
@@ -1862,35 +1864,45 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       recordedAtEpochMs: plan.receipt.recordedAtEpochMs,
       plan,
     };
-    const claimed = await this.documents.compareAndSet(
-      INVENTORY_ONCE_HEAD_CLASS,
-      this.headObjectId,
-      {
-        revision: head.revision,
-        recordSequence: head.recordSequence,
-        worldRoot: head.worldRoot,
-        catalogRoot: plan.baseCatalogRoot,
-        fenceKind: InventoryOnceFenceKind.None,
-        fenceEpoch: head.fenceEpoch,
-        stateIndexedRevision: head.revision,
-        journalIndexedThrough: head.recordSequence,
-      },
-      {
-        ...operationFenceReplacement(this.namespaceId, input, head.worldRoot, blob.blobId),
-        fenceEpoch: head.fenceEpoch + 1,
-      }
-    );
-    if (!claimed) {
+    for (let observed = head; ;) {
+      const claimed = await this.documents.compareAndSet(
+        INVENTORY_ONCE_HEAD_CLASS,
+        this.headObjectId,
+        {
+          revision: head.revision,
+          recordSequence: head.recordSequence,
+          worldRoot: head.worldRoot,
+          catalogRoot: plan.baseCatalogRoot,
+          fenceKind: InventoryOnceFenceKind.None,
+          fenceEpoch: observed.fenceEpoch,
+          stateIndexedRevision: head.revision,
+          journalIndexedThrough: head.recordSequence,
+        },
+        {
+          ...operationFenceReplacement(this.namespaceId, input, head.worldRoot, blob.blobId),
+          fenceEpoch: observed.fenceEpoch + 1,
+        }
+      );
+      if (claimed) break;
+      // Capture the epoch before checking an exact terminal receipt: a later
+      // abort invalidates our next claim rather than reopening that identity.
+      const current = await this.readHead();
       const retained = await this.readOperation(operationId);
       if (retained) {
         if (retained.intentFingerprint !== intentFingerprint)
           throw new Error('InventoryOnce operationId has a different retained intent.');
+        if (retained.state === InventoryDurableOperationState.Aborted)
+          throw new Error('Aborted inventory operation identity cannot be reused.');
         return false;
       }
-      const current = await this.readHead();
       if (current.fenceKind !== InventoryOnceFenceKind.None)
         assertHeadCanClaimOperation(current, head.revision);
-      return undefined;
+      // An unrelated begin/abort can advance only the fence, not the world
+      // against which these exact event and state rows were frozen.
+      if (current.revision !== head.revision || current.recordSequence !== head.recordSequence ||
+          current.worldRoot !== head.worldRoot || current.catalogRoot !== head.catalogRoot ||
+          current.fenceEpoch <= observed.fenceEpoch) return undefined;
+      observed = current;
     }
     await this.fire(InventoryStorageWriteStage.Begin, 'after', operationId);
     return true;

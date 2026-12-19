@@ -666,3 +666,74 @@ it('does not reacquire a staged count after seeing its retained abort', async ()
   expect(await storage.listApplyingOperations({ limit: 1 })).toEqual([]);
   expect((await storage.readWorld()).counts.counts).toEqual({});
 });
+
+it('expires the leased reader before verifying a rejected callback’s publication', async () => {
+  const { port } = shortPagePort();
+  let duringClosingHead: (() => void) | undefined;
+  const storage = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId: 'rejected-read-lease',
+    documents: { ...port, async read(family, id) {
+      if (family === INVENTORY_ONCE_HEAD_CLASS && duringClosingHead) {
+        const inspect = duringClosingHead;
+        duringClosingHead = undefined;
+        inspect();
+      }
+      return port.read(family, id);
+    } },
+  });
+  const expected = new Error('original planning rejection');
+  let expired: boolean | undefined;
+  await expect(withInventoryReadSnapshot(storage, async snapshot => {
+    const position = await snapshot.readPositionSegment();
+    duringClosingHead = () => {
+      try {
+        position.contentRoot();
+        expired = false;
+      } catch (error) {
+        expired = error instanceof Error && error.message.includes('snapshot has expired');
+      }
+    };
+    throw expected;
+  })).rejects.toBe(expected);
+  expect(expired).toBe(true);
+});
+
+it('keeps a staged stock plan eligible when an unrelated abort changes only the fence epoch', async () => {
+  const { port } = shortPagePort();
+  const namespaceId = 'staged-unrelated-abort';
+  const { storage, draft, head, catalog } = await compactInventoryFixture(namespaceId, port);
+  const peerId = 'unrelated-abort';
+  const peerEvent = createInventoryReceiptEvent({
+    catalog, operationId: peerId, occurredAtEpochMs: 4,
+    to: { itemId: 'item', placementNodeId: 'source' }, amount: stockAmount('3', 'piece'),
+  });
+  const peer = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId,
+    failpoint({ stage, timing }) {
+      if (stage === InventoryStorageWriteStage.Begin && timing === 'after')
+        throw new Error('peer stopped after begin');
+    },
+  });
+  let interrupted = false;
+  const racer = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, failpoint() {}, documents: {
+    ...port,
+    async compareAndSet(family, id, expected, replacement) {
+      if (!interrupted && family === INVENTORY_ONCE_HEAD_CLASS &&
+          replacement.fenceId === draft.operationId) {
+        interrupted = true;
+        await expect(peer.commitSegmentedStockEvent({ ...draft, operationId: peerId,
+          intentFingerprint: 'peer intent', event: peerEvent })).rejects.toThrow('peer stopped after begin');
+        await storage.abort(peerId);
+        expect((await storage.readSegmentedStockHead()).worldRevision).toBe(head.worldRevision);
+      }
+      return port.compareAndSet(family, id, expected, replacement);
+    },
+  } });
+  expect(await racer.commitSegmentedStockEvent(draft)).toMatchObject({
+    event: { eventId: draft.event.eventId }, worldRevision: head.worldRevision + 1,
+  });
+  expect(interrupted).toBe(true);
+  expect((await storage.readOperation(peerId))?.state).toBe('aborted');
+  expect((await storage.readSegmentedStockHead()).recordSequence).toBe(head.recordSequence + 1);
+  const positions = Object.values((await storage.readWorld()).projection.positions);
+  expect(positions).toHaveLength(1);
+  expect(positions[0]?.measurements.primary.quantity.amountMinor).toBe(1);
+});
