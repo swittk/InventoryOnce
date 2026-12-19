@@ -3,8 +3,8 @@
     "authorityMethods": 14,
     "callAndConstructSignatures": 733,
     "classMethods": 134,
-    "compilerCallGraphCallables": 8187,
-    "compilerCallGraphEdges": 25164,
+    "compilerCallGraphCallables": 8242,
+    "compilerCallGraphEdges": 25256,
     "compilerCallGraphTestRoots": 83,
     "compilerCallGraphUnresolvedApis": 0,
     "compilerCallGraphWitnessedApis": 733,
@@ -1611,8 +1611,28 @@
           "path": "src/deficits.ts"
         },
         {
+          "occurrences": 2,
+          "path": "src/document-storage/document-port.ts"
+        },
+        {
+          "occurrences": 3,
+          "path": "src/document-storage/immutable-blob-store.ts"
+        },
+        {
+          "occurrences": 5,
+          "path": "src/document-storage/indexed-journal.ts"
+        },
+        {
+          "occurrences": 3,
+          "path": "src/document-storage/publication-documents.ts"
+        },
+        {
           "occurrences": 1,
           "path": "src/document-storage/publication-repair.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/world-delta-documents.ts"
         },
         {
           "occurrences": 37,
@@ -7141,8 +7161,28 @@
           "path": "src/deficits.ts"
         },
         {
+          "occurrences": 2,
+          "path": "src/document-storage/document-port.ts"
+        },
+        {
+          "occurrences": 3,
+          "path": "src/document-storage/immutable-blob-store.ts"
+        },
+        {
+          "occurrences": 5,
+          "path": "src/document-storage/indexed-journal.ts"
+        },
+        {
+          "occurrences": 3,
+          "path": "src/document-storage/publication-documents.ts"
+        },
+        {
           "occurrences": 1,
           "path": "src/document-storage/publication-repair.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/world-delta-documents.ts"
         },
         {
           "occurrences": 37,
@@ -11194,6 +11234,10 @@
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
         {
+          "occurrences": 3,
+          "path": "src/document-storage/publication-documents.ts"
+        },
+        {
           "occurrences": 15,
           "path": "src/storage.ts"
         }
@@ -12764,6 +12808,10 @@
         {
           "occurrences": 9,
           "path": "src/counts.ts"
+        },
+        {
+          "occurrences": 5,
+          "path": "src/document-storage/immutable-state-plan-store.ts"
         },
         {
           "occurrences": 2,
@@ -18593,6 +18641,14 @@
         },
         {
           "occurrences": 1,
+          "path": "src/document-storage/indexed-journal.ts"
+        },
+        {
+          "occurrences": 6,
+          "path": "src/document-storage/world-delta-documents.ts"
+        },
+        {
+          "occurrences": 1,
           "path": "src/event-query.ts"
         },
         {
@@ -19180,8 +19236,20 @@
           "path": "src/counts.ts"
         },
         {
+          "occurrences": 1,
+          "path": "src/document-storage/immutable-blob-store.ts"
+        },
+        {
+          "occurrences": 64,
+          "path": "src/document-storage/indexed-journal.ts"
+        },
+        {
           "occurrences": 11,
           "path": "src/document-storage/publication-repair.ts"
+        },
+        {
+          "occurrences": 8,
+          "path": "src/document-storage/world-delta-documents.ts"
         },
         {
           "occurrences": 95,
@@ -19858,6 +19926,10 @@
         {
           "occurrences": 6,
           "path": "src/counts.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-journal.ts"
         },
         {
           "occurrences": 7,
@@ -22686,12 +22758,24 @@
           "path": "src/deficits.ts"
         },
         {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-journal.ts"
+        },
+        {
+          "occurrences": 4,
+          "path": "src/document-storage/publication-documents.ts"
+        },
+        {
           "occurrences": 10,
           "path": "src/document-storage/publication-repair.ts"
         },
         {
           "occurrences": 9,
           "path": "src/document-storage/state-plan-repair.ts"
+        },
+        {
+          "occurrences": 10,
+          "path": "src/document-storage/world-delta-documents.ts"
         },
         {
           "occurrences": 4,
@@ -23894,6 +23978,10 @@
         {
           "occurrences": 53,
           "path": "src/deficits.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/immutable-state-plan-store.ts"
         },
         {
           "occurrences": 48,
@@ -25438,12 +25526,24 @@
           "path": "src/deficits.ts"
         },
         {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-journal.ts"
+        },
+        {
+          "occurrences": 4,
+          "path": "src/document-storage/publication-documents.ts"
+        },
+        {
           "occurrences": 10,
           "path": "src/document-storage/publication-repair.ts"
         },
         {
           "occurrences": 9,
           "path": "src/document-storage/state-plan-repair.ts"
+        },
+        {
+          "occurrences": 10,
+          "path": "src/document-storage/world-delta-documents.ts"
         },
         {
           "occurrences": 4,
@@ -32031,6 +32131,10 @@
       ],
       "inputMapping": "Resource/time/kind/correction-lineage filters and a durable-sequence cursor map to one stable retained-event index query.",
       "internalReferences": [
+        {
+          "occurrences": 3,
+          "path": "src/document-storage/indexed-journal.ts"
+        },
         {
           "occurrences": 2,
           "path": "src/event-query.ts"
@@ -41772,6 +41876,10 @@
       "inputMapping": "Resource/time/kind/correction-lineage filters and a durable-sequence cursor map to one stable retained-event index query.",
       "internalReferences": [
         {
+          "occurrences": 5,
+          "path": "src/document-storage/indexed-journal.ts"
+        },
+        {
           "occurrences": 6,
           "path": "src/segmented-journal.ts"
         },
@@ -42043,6 +42151,10 @@
       ],
       "inputMapping": "Resource/time/kind/correction-lineage filters and a durable-sequence cursor map to one stable retained-event index query.",
       "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-journal.ts"
+        },
         {
           "occurrences": 2,
           "path": "src/event-query.ts"
@@ -42472,6 +42584,10 @@
       "internalReferences": [
         {
           "occurrences": 2,
+          "path": "src/document-storage/indexed-journal.ts"
+        },
+        {
+          "occurrences": 2,
           "path": "src/event-query.ts"
         },
         {
@@ -42616,6 +42732,10 @@
       "internalReferences": [
         {
           "occurrences": 2,
+          "path": "src/document-storage/indexed-journal.ts"
+        },
+        {
+          "occurrences": 2,
           "path": "src/segmented-journal.ts"
         }
       ],
@@ -42749,6 +42869,10 @@
       ],
       "inputMapping": "Resource/time/kind/correction-lineage filters and a durable-sequence cursor map to one stable retained-event index query.",
       "internalReferences": [
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-journal.ts"
+        },
         {
           "occurrences": 3,
           "path": "src/event-query.ts"
@@ -42887,6 +43011,10 @@
       ],
       "inputMapping": "Resource/time/kind/correction-lineage filters and a durable-sequence cursor map to one stable retained-event index query.",
       "internalReferences": [
+        {
+          "occurrences": 5,
+          "path": "src/document-storage/indexed-journal.ts"
+        },
         {
           "occurrences": 6,
           "path": "src/segmented-journal.ts"
@@ -52896,6 +53024,10 @@
       "internalReferences": [
         {
           "occurrences": 2,
+          "path": "src/document-storage/indexed-journal.ts"
+        },
+        {
+          "occurrences": 2,
           "path": "src/event-query.ts"
         },
         {
@@ -61140,12 +61272,32 @@
           "path": "src/commands.ts"
         },
         {
+          "occurrences": 18,
+          "path": "src/document-storage/immutable-blob-store.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/immutable-state-plan-store.ts"
+        },
+        {
+          "occurrences": 10,
+          "path": "src/document-storage/indexed-journal.ts"
+        },
+        {
+          "occurrences": 6,
+          "path": "src/document-storage/publication-documents.ts"
+        },
+        {
           "occurrences": 5,
           "path": "src/document-storage/publication-repair.ts"
         },
         {
           "occurrences": 1,
           "path": "src/document-storage/state-plan-repair.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/world-delta-documents.ts"
         },
         {
           "occurrences": 2,
@@ -83421,6 +83573,10 @@
       "inputMapping": "Resource/time/kind/correction-lineage filters and a durable-sequence cursor map to one stable retained-event index query.",
       "internalReferences": [
         {
+          "occurrences": 5,
+          "path": "src/document-storage/indexed-journal.ts"
+        },
+        {
           "occurrences": 1,
           "path": "src/event-query.ts"
         },
@@ -83553,6 +83709,10 @@
       ],
       "inputMapping": "Resource/time/kind/correction-lineage filters and a durable-sequence cursor map to one stable retained-event index query.",
       "internalReferences": [
+        {
+          "occurrences": 5,
+          "path": "src/document-storage/indexed-journal.ts"
+        },
         {
           "occurrences": 1,
           "path": "src/event-query.ts"
@@ -93608,6 +93768,14 @@
           "path": "src/counts.ts"
         },
         {
+          "occurrences": 12,
+          "path": "src/document-storage/immutable-state-plan-store.ts"
+        },
+        {
+          "occurrences": 3,
+          "path": "src/document-storage/publication-documents.ts"
+        },
+        {
           "occurrences": 3,
           "path": "src/document-storage/publication-repair.ts"
         },
@@ -93616,7 +93784,11 @@
           "path": "src/document-storage/state-plan-repair.ts"
         },
         {
-          "occurrences": 1,
+          "occurrences": 4,
+          "path": "src/document-storage/world-delta-documents.ts"
+        },
+        {
+          "occurrences": 2,
           "path": "src/document-storage-api.ts"
         },
         {
@@ -96401,6 +96573,18 @@
           "path": "src/digest.ts"
         },
         {
+          "occurrences": 1,
+          "path": "src/document-storage/immutable-blob-store.ts"
+        },
+        {
+          "occurrences": 3,
+          "path": "src/document-storage/immutable-state-plan-store.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/world-delta-documents.ts"
+        },
+        {
           "occurrences": 5,
           "path": "src/events.ts"
         },
@@ -96708,8 +96892,20 @@
           "path": "src/counts.ts"
         },
         {
+          "occurrences": 1,
+          "path": "src/document-storage/immutable-blob-store.ts"
+        },
+        {
+          "occurrences": 64,
+          "path": "src/document-storage/indexed-journal.ts"
+        },
+        {
           "occurrences": 11,
           "path": "src/document-storage/publication-repair.ts"
+        },
+        {
+          "occurrences": 8,
+          "path": "src/document-storage/world-delta-documents.ts"
         },
         {
           "occurrences": 95,
@@ -97092,8 +97288,16 @@
           "path": "src/counts.ts"
         },
         {
+          "occurrences": 12,
+          "path": "src/document-storage/indexed-journal.ts"
+        },
+        {
           "occurrences": 3,
           "path": "src/document-storage/publication-repair.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/world-delta-documents.ts"
         },
         {
           "occurrences": 14,
@@ -97438,6 +97642,10 @@
         {
           "occurrences": 2,
           "path": "src/deficits.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-journal.ts"
         },
         {
           "occurrences": 12,
@@ -99169,6 +99377,10 @@
           "path": "src/deficits.ts"
         },
         {
+          "occurrences": 1,
+          "path": "src/document-storage/document-port.ts"
+        },
+        {
           "occurrences": 8,
           "path": "src/events.ts"
         },
@@ -99460,6 +99672,14 @@
         {
           "occurrences": 1,
           "path": "src/deficits.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/immutable-state-plan-store.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/world-delta-documents.ts"
         },
         {
           "occurrences": 98,
@@ -100194,6 +100414,14 @@
         {
           "occurrences": 5,
           "path": "src/counts.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/immutable-blob-store.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/indexed-journal.ts"
         },
         {
           "occurrences": 2,
@@ -100990,6 +101218,18 @@
         {
           "occurrences": 56,
           "path": "src/coordinator.ts"
+        },
+        {
+          "occurrences": 6,
+          "path": "src/document-storage/publication-documents.ts"
+        },
+        {
+          "occurrences": 6,
+          "path": "src/document-storage/world-delta-documents.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage-api.ts"
         },
         {
           "occurrences": 4,
@@ -102199,6 +102439,10 @@
         },
         {
           "occurrences": 2,
+          "path": "src/document-storage/publication-documents.ts"
+        },
+        {
+          "occurrences": 2,
           "path": "src/events.ts"
         },
         {
@@ -103062,6 +103306,18 @@
           "path": "src/digest.ts"
         },
         {
+          "occurrences": 1,
+          "path": "src/document-storage/immutable-blob-store.ts"
+        },
+        {
+          "occurrences": 3,
+          "path": "src/document-storage/immutable-state-plan-store.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/world-delta-documents.ts"
+        },
+        {
           "occurrences": 5,
           "path": "src/events.ts"
         },
@@ -103352,8 +103608,20 @@
           "path": "src/counts.ts"
         },
         {
+          "occurrences": 1,
+          "path": "src/document-storage/immutable-blob-store.ts"
+        },
+        {
+          "occurrences": 64,
+          "path": "src/document-storage/indexed-journal.ts"
+        },
+        {
           "occurrences": 11,
           "path": "src/document-storage/publication-repair.ts"
+        },
+        {
+          "occurrences": 8,
+          "path": "src/document-storage/world-delta-documents.ts"
         },
         {
           "occurrences": 95,
@@ -103722,8 +103990,16 @@
           "path": "src/counts.ts"
         },
         {
+          "occurrences": 12,
+          "path": "src/document-storage/indexed-journal.ts"
+        },
+        {
           "occurrences": 3,
           "path": "src/document-storage/publication-repair.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/world-delta-documents.ts"
         },
         {
           "occurrences": 14,
@@ -104236,6 +104512,10 @@
         {
           "occurrences": 2,
           "path": "src/deficits.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/indexed-journal.ts"
         },
         {
           "occurrences": 12,
@@ -105864,6 +106144,10 @@
           "path": "src/deficits.ts"
         },
         {
+          "occurrences": 1,
+          "path": "src/document-storage/document-port.ts"
+        },
+        {
           "occurrences": 8,
           "path": "src/events.ts"
         },
@@ -106148,6 +106432,14 @@
         {
           "occurrences": 1,
           "path": "src/deficits.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/immutable-state-plan-store.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/world-delta-documents.ts"
         },
         {
           "occurrences": 98,
@@ -113968,6 +114260,10 @@
         },
         {
           "occurrences": 2,
+          "path": "src/document-storage/publication-documents.ts"
+        },
+        {
+          "occurrences": 2,
           "path": "src/events.ts"
         },
         {
@@ -115076,6 +115372,14 @@
           "path": "src/counts.ts"
         },
         {
+          "occurrences": 12,
+          "path": "src/document-storage/immutable-state-plan-store.ts"
+        },
+        {
+          "occurrences": 3,
+          "path": "src/document-storage/publication-documents.ts"
+        },
+        {
           "occurrences": 3,
           "path": "src/document-storage/publication-repair.ts"
         },
@@ -115084,7 +115388,11 @@
           "path": "src/document-storage/state-plan-repair.ts"
         },
         {
-          "occurrences": 1,
+          "occurrences": 4,
+          "path": "src/document-storage/world-delta-documents.ts"
+        },
+        {
+          "occurrences": 2,
           "path": "src/document-storage-api.ts"
         },
         {
@@ -115484,6 +115792,10 @@
       ],
       "inputMapping": "Base revision/root, intent fingerprint, complete next-world plan, component roots, operation ID, and failpoint stage map to applying/published/completed/aborted protocol state.",
       "internalReferences": [
+        {
+          "occurrences": 3,
+          "path": "src/document-storage/publication-documents.ts"
+        },
         {
           "occurrences": 15,
           "path": "src/storage.ts"
@@ -116207,6 +116519,10 @@
         {
           "occurrences": 9,
           "path": "src/counts.ts"
+        },
+        {
+          "occurrences": 5,
+          "path": "src/document-storage/immutable-state-plan-store.ts"
         },
         {
           "occurrences": 2,
