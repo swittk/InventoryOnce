@@ -57,7 +57,7 @@ export interface InventoryOnceDocumentTerminalHead {
 }
 
 /** Immutable terminal receipt before compaction releases its live fence. */
-export interface InventoryOnceTerminalReceiptInput {
+export interface InventoryOnceTerminalReceiptInput<Payload extends object = object> {
   /** Operation or migration receipt family within the namespace. */
   readonly kind: InventoryOnceHistoryKind;
   /** Original retry identity. */
@@ -67,7 +67,26 @@ export interface InventoryOnceTerminalReceiptInput {
   /** State supplied by the operation or migration coordinator. */
   readonly state: 'completed' | 'aborted';
   /** Exact application-constructed terminal receipt data. */
-  readonly payload: object;
+  readonly payload: Payload;
+}
+
+/** Only the owning document adapter can mint a retained-receipt proof. */
+const retainedReceipt = Symbol('inventory-once-terminal-receipt');
+
+/** Verified immutable receipt evidence required to release a terminal fence. */
+export interface InventoryOnceRetainedTerminalReceipt<Payload = object> {
+  /** Actual adapter instance that read or verified the retained row. */
+  readonly [retainedReceipt]: object;
+  /** Operation or migration namespace. */
+  readonly kind: InventoryOnceHistoryKind;
+  /** Exact operation or migration identity originally frozen by that fence. */
+  readonly entityId: string;
+  /** Original intent matched against the fence before clearing. */
+  readonly intent: string;
+  /** Result that must agree with the durable publish or abort flags. */
+  readonly state: 'completed' | 'aborted';
+  /** Original decoded receipt, available to recovery callers. */
+  readonly payload: Payload;
 }
 
 /** Own exact receipt writes and release of repaired terminal document fences. */
@@ -91,6 +110,14 @@ export class InventoryOncePublicationDocuments<Head extends InventoryOnceDocumen
     kind: InventoryOnceHistoryKind,
     entityId: string,
   ): Promise<Payload | undefined> {
+    return (await this.readTerminalReceiptEvidence<Payload>(kind, entityId))?.payload;
+  }
+
+  /** Obtain proof of an existing terminal row during fence compaction after restart. */
+  async readTerminalReceiptEvidence<Payload>(
+    kind: InventoryOnceHistoryKind,
+    entityId: string,
+  ): Promise<InventoryOnceRetainedTerminalReceipt<Payload> | undefined> {
     const document = await this.documents.read(
       INVENTORY_ONCE_HISTORY_CLASS, this.historyObjectId(kind, entityId),
     );
@@ -103,11 +130,15 @@ export class InventoryOncePublicationDocuments<Head extends InventoryOnceDocumen
       throw new Error("InventoryOnce durable field 'payload' must be a string.");
     if (document.payloadDigest !== inventoryOnceDurableDigest(payload))
       throw new Error('InventoryOnce terminal history payload digest mismatch.');
-    return JSON.parse(payload) as Payload;
+    const state = document.state;
+    const intent = document.intent;
+    if ((state !== 'completed' && state !== 'aborted') || typeof intent !== 'string')
+      throw new Error('InventoryOnce terminal history disposition is malformed.');
+    return { [retainedReceipt]: this, kind, entityId, intent, state, payload: JSON.parse(payload) as Payload };
   }
 
   /** Freeze the byte-for-byte original receipt and disallow changed terminal retries. */
-  async writeTerminalReceipt({ kind, entityId, intent, state, payload }: InventoryOnceTerminalReceiptInput): Promise<void> {
+  async writeTerminalReceipt<Payload extends object>({ kind, entityId, intent, state, payload }: InventoryOnceTerminalReceiptInput<Payload>): Promise<InventoryOnceRetainedTerminalReceipt<Payload>> {
     const objectId = this.historyObjectId(kind, entityId);
     const payloadText = JSON.stringify(payload);
     const document: InventoryOnceAtomicDocument = {
@@ -122,14 +153,24 @@ export class InventoryOncePublicationDocuments<Head extends InventoryOnceDocumen
       if (existing[key] !== value)
         throw new Error(`InventoryOnce terminal history changed immutable field '${key}'.`);
     }
+    return { [retainedReceipt]: this, kind, entityId, intent, state, payload };
   }
 
   /** Release a terminal fence without changing the published pointer, even when a peer won the clear. */
   async releaseTerminalFence(
-    kind: InventoryOnceFenceKind.Operation | InventoryOnceFenceKind.Migration,
-    id: string,
+    evidence: InventoryOnceRetainedTerminalReceipt<unknown>,
     head: Head,
   ): Promise<void> {
+    const kind = evidence.kind === InventoryOnceHistoryKind.Operation
+      ? InventoryOnceFenceKind.Operation : InventoryOnceFenceKind.Migration;
+    const id = evidence.entityId;
+    if (
+      evidence[retainedReceipt] !== this || head.namespaceId !== this.namespaceId ||
+      head.fenceKind !== kind || head.fenceId !== id || head.fenceIntent !== evidence.intent ||
+      (evidence.state === 'completed'
+        ? !head.worldPublished || head.abortClaimed
+        : head.worldPublished || !head.abortClaimed)
+    ) throw new Error('InventoryOnce terminal receipt disagrees with its live fence.');
     await this.repair(head);
     const cleared = await this.documents.compareAndSet(
       INVENTORY_ONCE_HEAD_CLASS, this.headObjectId,

@@ -43,7 +43,10 @@ export interface InventoryOnceJournalPostingQuery {
 
 /** Indexed SQL/document read seam for the portable journal. */
 export interface InventoryOnceIndexedJournalPort extends InventoryOnceImmutableDocumentPort {
-  /** Read only matching postings within the bounded sequence window. */
+  /**
+   * Primary read of matching namespace/keys within both inclusive sequence bounds.
+   * Return rows in requested sequence order, with duplicates adjacent; limit counts raw postings.
+   */
   readJournalPostings(input: InventoryOnceJournalPostingQuery): Promise<readonly InventoryOnceAtomicDocument[]>;
 }
 

@@ -141,9 +141,30 @@ export class InventoryOnceWorldDeltaDocuments {
     return JSON.stringify(retained) === JSON.stringify(this.decode(row));
   }
 
-  /** Point the singleton at staged event evidence only if the originally repaired head still matches. */
-  async publishAppend(head: InventoryOnceAppendHead, id: string, event: InventoryCommittedEvent, rootsJson: string): Promise<boolean> {
-    return this.documents.compareAndSet(
+  /** Freeze the exact event and state plan, then append their pointer against the repaired head. */
+  async publishAppend<Roots extends object>(
+    head: InventoryOnceAppendHead,
+    event: InventoryCommittedEvent,
+    statePlan: {
+      /** Complete roots for the selected repair plan. */
+      readonly roots: Roots;
+    },
+    intentFingerprint: string,
+    recordedAtEpochMs: number,
+  ): Promise<'published' | 'changed-plan' | 'contended'> {
+    const id = this.id(head.revision, event.operationId);
+    const retained = await this.stage({
+      operationId: event.operationId,
+      intentFingerprint,
+      previousDeltaId: head.worldDeltaHeadId,
+      baseRevision: head.revision,
+      nextRevision: head.revision + 1,
+      recordedAtEpochMs,
+      event,
+      statePlan,
+    });
+    if (!retained) return 'changed-plan';
+    const published = await this.documents.compareAndSet(
       INVENTORY_ONCE_HEAD_CLASS,
       this.headObjectId,
       {
@@ -159,10 +180,11 @@ export class InventoryOnceWorldDeltaDocuments {
         revision: head.revision + 1,
         recordSequence: event.recordSequence,
         worldRoot: '',
-        stateRootsJson: rootsJson,
+        stateRootsJson: JSON.stringify(statePlan.roots),
         worldDeltaHeadId: id,
         worldDeltaCount: head.worldDeltaCount + 1,
       },
     );
+    return published ? 'published' : 'contended';
   }
 }

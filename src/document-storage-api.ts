@@ -54,6 +54,7 @@ export {
   INVENTORY_ONCE_HISTORY_CLASS,
   type InventoryOnceDocumentTerminalHead,
   type InventoryOnceTerminalReceiptInput,
+  type InventoryOnceRetainedTerminalReceipt,
 } from './document-storage/publication-documents.js';
 export {
   InventoryOnceWorldDeltaDocuments,
