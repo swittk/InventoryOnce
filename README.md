@@ -604,6 +604,24 @@ Opening-snapshot migration treats the current `InventoryStock` and lot state as 
 
 ### Document-backed durable storage
 
+This is one optional adapter, not a prerequisite for using InventoryOnce.
+Keep an existing `InventoryDurableStorage` implementation, or use the in-memory
+adapter for a local session. Import document-specific helpers only at the
+composition boundary:
+
+```ts
+import { createInventoryOnce } from "@inventoryonce/core";
+import {
+  createAtomicDocumentInventoryOnceDurableStorage,
+  type InventoryOnceAtomicDocumentPort,
+} from "@inventoryonce/core/document-storage";
+
+export function openWarehouse(documents: InventoryOnceAtomicDocumentPort, namespaceId: string) {
+  const storage = createAtomicDocumentInventoryOnceDurableStorage({ documents, namespaceId });
+  return createInventoryOnce({ storage });
+}
+```
+
 Use `createAtomicDocumentInventoryOnceDurableStorage` from
 `@inventoryonce/core/document-storage` with a shared `InventoryOnceAtomicDocumentPort`
 and a stable namespace. InventoryOnce owns the publication fence, retained
@@ -623,3 +641,10 @@ A port must make conditional head updates atomic across processes and preserve
 the visibility of immutable writes before head publication. Repair finishes the
 contiguous journal first and then the corresponding current-state pages; a stale
 or interrupted process must never advance a cursor past incomplete writes.
+
+For an adapter driver, pin point, batch, and indexed reads to the primary (or
+equivalent consistency with the repaired head). Indexed pages are ordered by
+record key; a short but nonempty page is not the end. Await all reads inside
+`withInventoryReadSnapshot` and return materialized values, not a snapshot or
+its segment readers. Keep permission checks and application-owned extensions
+at the caller boundary.
