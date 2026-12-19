@@ -616,7 +616,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     this.ready = this.initialize(initialWorld);
     // Construction is synchronous; the first storage call still awaits the
     // original rejection even if setup fails before that call is made.
-    void this.ready.catch(() => {});
+    void this.ready.catch(/** Awaiting the original promise still reports setup failure to callers. */ () => {});
   }
 
   /** Read retained native facts only when an explicit whole-world materialization asks for them. */
@@ -3586,7 +3586,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   /** Freeze predecessors with the immutable repair pages before the head can select them. */
   private persistStatePlan(plan: InventoryOnceStatePlan) {
     return this.statePlans.put(plan, this.extension?.beforeStatePage
-      ? (rows) => this.capturePagePredecessors(rows) : undefined);
+      ? /** Freeze previous facts for this page before publishing its pointer. */ (rows) => this.capturePagePredecessors(rows) : undefined);
   }
 
   /** Replay the immutable plan and record app projection changes before overwriting their rows. */
@@ -4155,11 +4155,11 @@ function pagePredecessor(rows: readonly InventoryOnceStateFact[]): InventoryOnce
     if (!keys) kinds.set(row.recordKind, keys = new Map());
     keys.set(row.recordKey, row);
   }
-  const fact = (kind: string, key: string) => kinds.get(kind)?.get(key);
+  const fact = /** Read one exact retained before-image. */ (kind: string, key: string) => kinds.get(kind)?.get(key);
   return {
-    fact: async (kind, key) => fact(kind, key),
-    factsByKeys: async (kind, keys) => keys.map(key => fact(kind, key)),
-    async value<T>(kind: string, key: string): Promise<T | undefined> {
+    fact: /** Expose the prior value of this exact fact, when it existed. */ async (kind, key) => fact(kind, key),
+    factsByKeys: /** Preserve requested key order and missing slots. */ async (kind, keys) => keys.map(/** Read this exact key from the retained page. */ key => fact(kind, key)),
+    /** Decode one requested predecessor. */ async value<T>(kind: string, key: string): Promise<T | undefined> {
       const row = fact(kind, key);
       return row === undefined ? undefined : JSON.parse(row.payloadJson) as T;
     },
