@@ -320,6 +320,8 @@ interface InventoryOnceHeadState {
   readonly worldDeltaCount: number;
   /** Exclusive publication fence kind. */
   readonly fenceKind: InventoryOnceFenceKind;
+  /** Increments on every fence claim and survives its release. */
+  readonly fenceEpoch: number;
   /** Operation or migration identity owning the fence. */
   readonly fenceId: string;
   /** Intent fingerprint or migration plan digest. */
@@ -1828,10 +1830,14 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         worldRoot: head.worldRoot,
         catalogRoot: plan.baseCatalogRoot,
         fenceKind: InventoryOnceFenceKind.None,
+        fenceEpoch: head.fenceEpoch,
         stateIndexedRevision: head.revision,
         journalIndexedThrough: head.recordSequence,
       },
-      operationFenceReplacement(this.namespaceId, input, head.worldRoot, blob.blobId)
+      {
+        ...operationFenceReplacement(this.namespaceId, input, head.worldRoot, blob.blobId),
+        fenceEpoch: head.fenceEpoch + 1,
+      }
     );
     if (!claimed) {
       const retained = await this.readOperation(operationId);
@@ -2118,20 +2124,38 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     // is rejected by the same head CAS used for this compact attempt.
     if (await this.journal.findEventById(event.eventId, head.recordSequence))
       throw new Error('InventoryOnce eventId already belongs to a retained event.');
-    const publication = await this.worldDeltas.publishAppend(
-      head, event, statePlan, intentFingerprint, recordedAtEpochMs
-    );
-    if (publication === 'changed-plan') return undefined;
-    if (publication === 'contended') {
-      // A peer may have claimed Applying without advancing the revision; let core resume that exact owner.
+    let observed = head;
+    while (true) {
+      const publication = await this.worldDeltas.publishAppend(
+        observed, event, statePlan, intentFingerprint, recordedAtEpochMs
+      );
+      if (publication === 'changed-plan') return undefined;
+      if (publication !== 'contended') {
+        await this.publicationRepair.repair(await this.readHeadUninitialized());
+        this.cachedWorld = undefined;
+        return { worldRevision: head.revision + 1, ...publication, replayed: false };
+      }
       const current = await this.readHead();
+      const retained = await this.readOperationHistory(event.operationId);
+      if (retained) {
+        assertOperationHistoryIntent(retained, intentFingerprint);
+        if (retained.event)
+          return {
+            worldRevision: retained.receipt.worldRevision,
+            recordedAtEpochMs: retained.recordedAtEpochMs,
+            event: retained.event,
+            replayed: true,
+          };
+        return undefined;
+      }
       if (current.fenceKind !== InventoryOnceFenceKind.None)
-        assertHeadCanClaimOperation(current, head.revision);
-      return undefined;
+        assertHeadCanClaimOperation(current, observed.revision);
+      // A different operation can claim and abort without changing this plan's world.
+      // Retry only when the observed epoch advances on that same publication base.
+      if (current.revision !== observed.revision || current.fenceEpoch === observed.fenceEpoch)
+        return undefined;
+      observed = current;
     }
-    await this.publicationRepair.repair(await this.readHeadUninitialized());
-    this.cachedWorld = undefined;
-    return { worldRevision: head.revision + 1, recordedAtEpochMs, event, replayed: false };
   }
 
   /** Freeze exactly the catalogue records and shared relationship memberships accepted by core. */
@@ -2292,7 +2316,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     const head = await this.readHead();
     if (head.catalogRoot !== input.catalogRoot)
       throw new InventoryCatalogRevisionConflictError(input.catalogRoot, head.catalogRoot);
-    const facts = await this.state.page({
+    const facts = await this.catalogFactPage({
       recordKind: StateKind.CatalogRecord,
       catalogIndexBucket: '',
       afterKey: input.afterKey ?? prefix,
@@ -2332,7 +2356,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     const bucket = JSON.stringify([input.index, input.id]);
     // ASCII cursor keys keep both database engines in the core's UTF-16 identity order.
     const prefix = bucket + ':';
-    const memberships = await this.state.page({
+    const memberships = await this.catalogFactPage({
       recordKind: StateKind.CatalogIndex,
       catalogIndexBucket: bucket,
       ...(input.afterRevisionId === undefined
@@ -2356,6 +2380,29 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       records,
       ...(memberships.length > input.limit && last ? { nextAfterRevisionId: last.id } : {}),
     };
+  }
+
+
+  /** Fill a logical catalogue page even when a port returns short physical pages. */
+  private async catalogFactPage(
+    input: Parameters<InventoryOnceIndexedState['page']>[0] & {
+      /** Number of facts to return, including the one-row logical lookahead. */
+      readonly limit: number;
+    }
+  ): Promise<readonly InventoryOnceStateFact[]> {
+    const result: InventoryOnceStateFact[] = [];
+    let afterKey = input.afterKey;
+    while (result.length < input.limit) {
+      const page = await this.state.page({
+        ...input,
+        ...(afterKey === undefined ? {} : { afterKey }),
+        limit: input.limit - result.length,
+      });
+      if (!page.length) break;
+      for (const fact of page) result.push(fact);
+      afterKey = page[page.length - 1]!.recordKey;
+    }
+    return result;
   }
 
   /** Read the constant-size publication fence without loading catalogue definitions or retained history. */
@@ -2448,8 +2495,6 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   ): Promise<BeginInventoryDurableOperationResult> {
     await this.ready;
     validateInventoryDurableOperationBeginInput(input);
-    if (input.plan.countDelta)
-      this.extension?.validateCount?.(input.plan.countDelta.count, input.plan.event);
     await this.fire(InventoryStorageWriteStage.Begin, 'before', input.operationId);
     await this.compactTerminalFence();
     const head = await this.readHead();
@@ -2468,6 +2513,8 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       return { operation, created: false };
     }
     assertHeadCanClaimOperation(head, input.baseRevision);
+    if (input.plan.countDelta)
+      this.extension?.validateCount?.(input.plan.countDelta.count, input.plan.event);
     const baseWorld = await this.readWorldFromHead(head);
     // The admitted world already names every accepted kernel event's operation id.
     if (
@@ -2488,6 +2535,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         revision: head.revision,
         worldRoot: head.worldRoot,
         fenceKind: InventoryOnceFenceKind.None,
+        fenceEpoch: head.fenceEpoch,
       },
       {
         ...operationFenceReplacement(
@@ -2497,6 +2545,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
           planBlob.blobId
         ),
         worldRoot: inventoryWorldContentRoots(baseWorld).world,
+        fenceEpoch: head.fenceEpoch + 1,
       }
     );
     const operation = await this.readOperationAfterBeginAttempt(input);
@@ -2682,8 +2731,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   ): Promise<InventoryOperationReceipt> {
     const operationId = head.fenceId;
     await this.fire(InventoryStorageWriteStage.Complete, 'before', operationId);
-    const current = this.worldDeltas.claimedId(head.fenceBaseRevision, operationId, head.fencePlanBlobId);
-    let deltaId = current;
+    const deltaId = this.worldDeltas.claimedId(head.fenceBaseRevision, operationId, head.fencePlanBlobId);
     const staging = {
       operationId,
       intentFingerprint: head.fenceIntent,
@@ -2697,14 +2745,10 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       statePlan: plan.statePlan,
     };
     if (head.worldWritten && !head.worldPublished &&
-        !(await this.worldDeltas.matchesStage(staging, current))) {
-      const previous = this.worldDeltas.id(head.fenceBaseRevision, operationId);
-      if (!(await this.worldDeltas.matchesStage(staging, previous)))
-        throw new Error('InventoryOnce native staging lost its exact world delta.');
-      deltaId = previous;
-    }
+        !(await this.worldDeltas.matchesStage(staging, deltaId)))
+      throw new Error('InventoryOnce native staging lost its exact world delta.');
     if (!head.worldWritten) {
-      const staged = await this.worldDeltas.stage(staging, current);
+      const staged = await this.worldDeltas.stage(staging, deltaId);
       if (!staged)
         throw new Error('InventoryOnce native operation changed after its immutable plan was frozen.');
       const stateBlob = await this.statePlans.put(plan.statePlan);
@@ -2783,21 +2827,11 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         }),
         { abortClaimed: true }
       );
-      if (claimed) {
-        head = { ...head, abortClaimed: true };
-        await this.fire(InventoryStorageWriteStage.ClaimAbort, 'after', operationId);
-      } else {
-        const retained = await this.readOperationHeadOrHistory(operationId);
-        if ('history' in retained) return this.abortedOperation(retained.history);
-        const current = retained.head;
-        if (current.worldPublished) {
-          throw new Error('Completed inventory operation cannot be aborted.');
-        }
-        if (!current.abortClaimed) {
-          throw new Error('Inventory operation abort claim CAS failed.');
-        }
-        head = current;
-      }
+      if (claimed) await this.fire(InventoryStorageWriteStage.ClaimAbort, 'after', operationId);
+      // Stage writes that won before this claim belong in the terminal receipt.
+      const retained = await this.readOperationHeadOrHistory(operationId);
+      if ('history' in retained) return this.abortedOperation(retained.history);
+      head = retained.head;
     }
     if (head.worldPublished || !head.abortClaimed) {
       throw new Error('Inventory operation abort claim is inconsistent.');
@@ -2821,7 +2855,8 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     if (history !== undefined) return migrationFromHistory(history);
     const head = await this.readHead();
     if (head.fenceKind !== InventoryOnceFenceKind.Migration || head.fenceId !== migrationId) {
-      return undefined;
+      const terminal = await this.readMigrationHistory(migrationId);
+      return terminal === undefined ? undefined : migrationFromHistory(terminal);
     }
     return this.migrationFromHead(head);
   }
@@ -2879,11 +2914,13 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         revision: head.revision,
         worldRoot: head.worldRoot,
         fenceKind: InventoryOnceFenceKind.None,
+        fenceEpoch: head.fenceEpoch,
       },
       {
         ...{
           namespaceId: this.namespaceId,
           fenceKind: InventoryOnceFenceKind.Migration,
+          fenceEpoch: head.fenceEpoch + 1,
           fenceId: input.migrationId,
           fenceIntent: input.planDigest,
           fencePlanBlobId: planBlob.blobId,
@@ -3053,21 +3090,11 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         }),
         { abortClaimed: true }
       );
-      if (claimed) {
-        head = { ...head, abortClaimed: true };
-        await this.fire(InventoryStorageWriteStage.MigrationClaimAbort, 'after', migrationId);
-      } else {
-        const retained = await this.readMigrationHeadOrHistory(migrationId);
-        if ('history' in retained) return this.abortedMigration(retained.history);
-        const current = retained.head;
-        if (current.worldPublished) {
-          throw new Error('Completed inventory migration cannot be aborted.');
-        }
-        if (!current.abortClaimed) {
-          throw new Error('Inventory migration abort claim CAS failed.');
-        }
-        head = current;
-      }
+      if (claimed) await this.fire(InventoryStorageWriteStage.MigrationClaimAbort, 'after', migrationId);
+      // Stage writes that won before this claim belong in the terminal receipt.
+      const retained = await this.readMigrationHeadOrHistory(migrationId);
+      if ('history' in retained) return this.abortedMigration(retained.history);
+      head = retained.head;
     }
     if (head.worldPublished || !head.abortClaimed) {
       throw new Error('Inventory migration abort claim is inconsistent.');
@@ -3123,6 +3150,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       worldRoot: roots.world,
       worldDeltaHeadId: '',
       worldDeltaCount: 0,
+      fenceEpoch: 0,
       ...clearInventoryOnceFenceFields(),
       targetStateBlobId: stateBlob.blobId,
     };
@@ -3565,7 +3593,14 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
 
   /** Recheck only the selected migration receipt if another writer clears its fence. */
   private async readMigrationHeadOrHistory(migrationId: string): Promise<
-    { readonly head: InventoryOnceHeadState } | { readonly history: InventoryOnceMigrationHistoryPayload }
+    | {
+      /** Exact live fence selected for this migration. */
+      readonly head: InventoryOnceHeadState;
+    }
+    | {
+      /** Exact terminal migration retained by the peer that released its fence. */
+      readonly history: InventoryOnceMigrationHistoryPayload;
+    }
   > {
     const head = await this.readHead();
     if (head.fenceKind === InventoryOnceFenceKind.Migration && head.fenceId === migrationId) return { head };
@@ -3757,6 +3792,7 @@ function parseHead(document: InventoryOnceAtomicDocument): InventoryOnceHeadStat
     worldDeltaHeadId: requireString(document, 'worldDeltaHeadId'),
     worldDeltaCount: requireNonNegativeInteger(document, 'worldDeltaCount'),
     fenceKind,
+    fenceEpoch: requireNonNegativeInteger(document, 'fenceEpoch'),
     fenceId: requireString(document, 'fenceId'),
     fenceIntent: requireString(document, 'fenceIntent'),
     fencePlanBlobId: requireString(document, 'fencePlanBlobId'),

@@ -1,9 +1,11 @@
 import { expect, it } from 'vitest';
 import { createInventoryOnce, defineInventoryCatalog, defineScalarInventoryItem, InventoryDeficitPolicy, stockAmount } from '../src/index.js';
 import { createInventoryReceiptEvent } from '../src/kernel.js';
-import { INVENTORY_ONCE_HEAD_CLASS, INVENTORY_ONCE_WORLD_DELTA_FAMILY } from '../src/document-storage-api.js';
-import { inventoryOnceDurableObjectId } from '../src/document-storage/immutable-blob-store.js';
-import { InventoryStorageWriteStage } from '../src/storage.js';
+import { applyInventoryMigrationPlan, defineInventoryMigration, dryRunInventoryMigration, resumeInventoryMigrationManifest } from '../src/migrations-api.js';
+import { INVENTORY_ONCE_HEAD_CLASS, INVENTORY_ONCE_HISTORY_CLASS } from '../src/document-storage-api.js';
+import { InventoryStorageWriteStage, type BeginInventoryDurableOperationInput } from '../src/storage.js';
+import { canonicalForwardingStorage } from './test-fixtures.js';
+import { InventoryCatalogQueryIndex } from '../src/keyed-catalog-contract.js';
 import {
   createAtomicDocumentInventoryOnceDurableStorage,
   createInventoryOnceImmutableBlobStore,
@@ -43,12 +45,14 @@ function shortPagePort() {
         if (row.namespaceId !== input.namespaceId || row.recordKind !== input.recordKind ||
             row.present !== true || typeof row.recordKey !== 'string' ||
             input.afterKey !== undefined && row.recordKey <= input.afterKey ||
+            input.beforeKey !== undefined && row.recordKey >= input.beforeKey ||
+            input.catalogIndexBucket !== undefined && row.catalogIndexBucket !== input.catalogIndexBucket ||
             input.parentNodeId !== undefined && input.parentNodeId !== row.parentNodeId ||
             input.placementNodeIds && !input.placementNodeIds.includes(String(row.placementNodeId)) ||
             input.itemId !== undefined && input.itemId !== row.itemId) continue;
         selected.push(row);
       }
-      selected.sort((a, b) => String(a.recordKey).localeCompare(String(b.recordKey)));
+      selected.sort((a, b) => String(a.recordKey) < String(b.recordKey) ? -1 : 1);
       return selected.slice(0, Math.min(1, input.limit));
     },
     create: async (family, id, row) => {
@@ -144,7 +148,7 @@ it('keeps actual operation receipts apart across independent colon-containing id
 
 
 it('recovers a staged retry after a speculative append loses CAS and rejects duplicate event IDs', async () => {
-  const { rows, port, fail } = shortPagePort();
+  const { port, fail } = shortPagePort();
   const catalog = defineInventoryCatalog({
     itemRevisions: [defineScalarInventoryItem({ itemId: 'item', revisionId: 'item-v1', unit: 'piece' })],
     activeItemRevisionIds: { item: 'item-v1' },
@@ -196,19 +200,11 @@ it('recovers a staged retry after a speculative append loses CAS and rejects dup
       if (stage === InventoryStorageWriteStage.PublishWorld && timing === 'before') throw new Error('paused after staging');
     },
   });
-  const id = 'legacy-inflight';
+  const id = 'staged-inflight';
   const base = (await fast.readSegmentedStockHead()).worldRevision;
   const older = createInventoryReceiptEvent({ ...command, operationId: id, occurredAtEpochMs: 5 });
-  await expect(interrupted.commitSegmentedStockEvent({ ...draft, operationId: id, intentFingerprint: 'legacy-intent',
+  await expect(interrupted.commitSegmentedStockEvent({ ...draft, operationId: id, intentFingerprint: 'staged-intent',
     event: older, recordedAtEpochMs: 25 })).rejects.toThrow('paused after staging');
-  // A deployed version of this writer used the same frozen plan and scalar row,
-  // but its public pointer would use the earlier shared row address.
-  const stagedRow = [...rows].find(([key, row]) => JSON.parse(key)[0] === INVENTORY_ONCE_WORLD_DELTA_FAMILY && row.operationId === id);
-  expect(stagedRow).toBeDefined();
-  if (!stagedRow) throw new Error('No staged row');
-  const oldId = inventoryOnceDurableObjectId(JSON.stringify(['inventoryonce:world-delta:v1', namespaceId, base, id]));
-  rows.set(JSON.stringify([INVENTORY_ONCE_WORLD_DELTA_FAMILY, oldId]), stagedRow[1]);
-  rows.delete(stagedRow[0]);
   expect((await fast.complete(id)).worldRevision).toBe(base + 1);
   expect((await fast.readOperation(id))?.event?.eventId).toBe(older.eventId);
 
@@ -233,4 +229,197 @@ it('recovers a staged retry after a speculative append loses CAS and rejects dup
   expect(abortedWhileClaiming).toBe(true);
   expect(outcome).toEqual(await fast.abort(abortId));
   expect((await fast.readSegmentedStockHead()).worldRevision).toBe(base + 1);
+});
+
+async function compactInventoryFixture(namespaceId: string, documents: InventoryOnceAtomicDocumentPort) {
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [defineScalarInventoryItem({ itemId: 'item', revisionId: 'item-v1', unit: 'piece' })],
+    activeItemRevisionIds: { item: 'item-v1' },
+  });
+  const storage = createAtomicDocumentInventoryOnceDurableStorage({ documents, namespaceId });
+  const inventory = createInventoryOnce({ storage, catalog, clock: { nowEpochMs: () => 20 } });
+  await inventory.catalog.publish({ operationId: 'catalog', occurredAtEpochMs: 1 });
+  await inventory.placement.define({ operationId: 'location', occurredAtEpochMs: 2, nodeId: 'source',
+    placementNode: { category: 'room', acceptsPlacement: true } });
+  const head = await storage.readSegmentedStockHead();
+  const operationId = 'compact-operation';
+  const event = createInventoryReceiptEvent({ catalog, operationId, occurredAtEpochMs: 3,
+    to: { itemId: 'item', placementNodeId: 'source' }, amount: stockAmount('1', 'piece') });
+  return { storage, catalog, head, draft: {
+    catalogRoot: head.catalogRoot, operationId, intentFingerprint: 'same-intent',
+    event, recordedAtEpochMs: 21, deficitPolicy: InventoryDeficitPolicy.Reject,
+  } };
+}
+
+it('a compact retry reuses the first retained event and repair plan without an unrelated publication', async () => {
+  const { port, fail } = shortPagePort();
+  const { storage, draft, head } = await compactInventoryFixture('compact-frozen-retry', port);
+  fail.compactOnce = true;
+  expect(await storage.commitSegmentedStockEvent(draft)).toBeUndefined();
+  expect((await storage.readSegmentedStockHead()).worldRevision).toBe(head.worldRevision);
+  const retry = await storage.commitSegmentedStockEvent({ ...draft, recordedAtEpochMs: 22 });
+  expect(retry).toMatchObject({ worldRevision: head.worldRevision + 1, recordedAtEpochMs: 21,
+    event: { recordedAtEpochMs: 21, eventId: draft.event.eventId }, replayed: false });
+  expect((await storage.readSegmentedStockHead()).recordSequence).toBe(head.recordSequence + 1);
+  expect((await storage.readOperation(draft.operationId))?.event?.recordedAtEpochMs).toBe(21);
+});
+
+it('rejects an append whose exact identity aborts and releases its fence at the same revision', async () => {
+  const { port } = shortPagePort();
+  const namespaceId = 'compact-claim-abort-race';
+  const { storage, draft, head } = await compactInventoryFixture(namespaceId, port);
+  const paused = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId,
+    failpoint({ stage, timing }) {
+      if (stage === InventoryStorageWriteStage.Begin && timing === 'after')
+        throw new Error('interrupted after taking the fence');
+    },
+  });
+  let peerAborted = false;
+  const racer = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, documents: {
+    ...port,
+    async compareAndSet(family, id, expected, replacement) {
+      if (!peerAborted && family === INVENTORY_ONCE_HEAD_CLASS && typeof replacement.worldDeltaHeadId === 'string' &&
+          replacement.worldPublished === undefined) {
+        peerAborted = true;
+        await expect(paused.commitSegmentedStockEvent(draft)).rejects.toThrow('interrupted after taking the fence');
+        const aborted = await storage.abort(draft.operationId);
+        expect(aborted.state).toBe('aborted');
+        expect((await storage.readSegmentedStockHead()).worldRevision).toBe(head.worldRevision);
+      }
+      return port.compareAndSet(family, id, expected, replacement);
+    },
+  } });
+  await expect(racer.commitSegmentedStockEvent(draft)).rejects.toThrow('Aborted inventory operation identity cannot be reused');
+  expect(peerAborted).toBe(true);
+  expect((await storage.readSegmentedStockHead()).recordSequence).toBe(head.recordSequence);
+  expect((await storage.readOperation(draft.operationId))?.state).toBe('aborted');
+  expect(Object.values((await storage.readWorld()).projection.positions)).toHaveLength(0);
+});
+
+it('fills and continues a logical catalogue bucket across conforming short physical pages', async () => {
+  const { port } = shortPagePort();
+  const storage = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId: 'short-catalogue' });
+  const catalog = defineInventoryCatalog({
+    itemRevisions: ['a', 'b', 'c'].map(revisionId => defineScalarInventoryItem({ itemId: 'supply', revisionId, unit: 'piece' })),
+    activeItemRevisionIds: { supply: 'c' },
+  });
+  await createInventoryOnce({ storage, catalog, clock: { nowEpochMs: () => 20 } }).catalog.publish({
+    operationId: 'catalogue', occurredAtEpochMs: 1,
+  });
+  const catalogRoot = (await storage.readSegmentedStockHead()).catalogRoot;
+  const idx = { catalogRoot, index: InventoryCatalogQueryIndex.ItemRevisionsByItem, id: 'supply', limit: 2 };
+  const page = await storage.queryInventoryCatalogRecords(idx);
+  expect(page.records.map(row => row.id)).toEqual(['a', 'b']);
+  expect(page.nextAfterRevisionId).toBe('b');
+  const cursor = page.nextAfterRevisionId;
+  if (cursor === undefined) throw new Error('Short physical pages must retain the logical cursor.');
+  const last = await storage.queryInventoryCatalogRecords({ ...idx, afterRevisionId: cursor });
+  expect(last.records.map(row => row.id)).toEqual(['c']);
+  expect(last.nextAfterRevisionId).toBeUndefined();
+});
+
+it('retains stage flags that a peer wrote immediately before the abort claim', async () => {
+  const { port } = shortPagePort();
+  const namespaceId = 'abort-observes-stage';
+  const { storage, draft } = await compactInventoryFixture(namespaceId, port);
+  const paused = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId,
+    failpoint({ stage, timing }) {
+      if (stage === InventoryStorageWriteStage.Begin && timing === 'after') throw new Error('pause after claim');
+    },
+  });
+  await expect(paused.commitSegmentedStockEvent(draft)).rejects.toThrow('pause after claim');
+  expect((await storage.readOperation(draft.operationId))?.eventWritten).toBe(false);
+  let stageWon = false;
+  const racer = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, documents: {
+    ...port,
+    async compareAndSet(family, id, expected, replacement) {
+      if (!stageWon && family === INVENTORY_ONCE_HEAD_CLASS && replacement.abortClaimed === true) {
+        stageWon = true;
+        expect((await storage.writeEvent(draft.operationId)).eventWritten).toBe(true);
+      }
+      return port.compareAndSet(family, id, expected, replacement);
+    },
+  } });
+  expect(await racer.abort(draft.operationId)).toMatchObject({ state: 'aborted', eventWritten: true });
+  expect(stageWon).toBe(true);
+  expect((await storage.readOperation(draft.operationId))?.eventWritten).toBe(true);
+});
+
+it('resolves exact applying and terminal count retries before rerunning admission policy', async () => {
+  const { port } = shortPagePort();
+  const namespaceId = 'count-replay-admission';
+  const { storage: original, catalog, draft } = await compactInventoryFixture(namespaceId, port);
+  expect(await original.commitSegmentedStockEvent(draft)).toBeDefined();
+  let rejectAdmission = false;
+  let interrupt = true;
+  let admissions = 0;
+  const storage = createAtomicDocumentInventoryOnceDurableStorage({
+    namespaceId, documents: port,
+    extension: { factKinds: [], validateCount() {
+      admissions++;
+      if (rejectAdmission) throw new Error('current policy rejects a new count');
+      return undefined;
+    } },
+    failpoint({ operationId, stage, timing }) {
+      if (interrupt && operationId === 'count-start' && stage === InventoryStorageWriteStage.Complete && timing === 'before')
+        throw new Error('interrupted count completion');
+    },
+  });
+  let admitted: BeginInventoryDurableOperationInput | undefined;
+  const inventory = createInventoryOnce({
+    catalog, clock: { nowEpochMs: () => 30 },
+    storage: { ...canonicalForwardingStorage(storage), async begin(input) {
+      if (input.plan.countDelta) admitted = input;
+      return storage.begin(input);
+    } },
+  });
+  await expect(inventory.counts.start({
+    operationId: 'count-start', countId: 'count', startedAtEpochMs: 9,
+    selector: { itemId: 'item', withinPlacementNodeIds: ['source'] },
+  })).rejects.toThrow('interrupted count completion');
+  if (!admitted) throw new Error('Expected a real admitted canonical count.');
+  expect(admissions).toBe(1);
+  rejectAdmission = true;
+  expect(await storage.begin(admitted)).toMatchObject({ operation: { state: 'applying' }, created: false });
+  interrupt = false;
+  await storage.complete('count-start');
+  expect(await storage.begin(admitted)).toMatchObject({ operation: { state: 'completed' }, created: false });
+  expect(admissions).toBe(1);
+});
+
+it('returns terminal history if a peer releases the migration after the exact history lookup', async () => {
+  const { port } = shortPagePort();
+  const namespaceId = 'migration-history-race';
+  const { storage, catalog } = await compactInventoryFixture(namespaceId, port);
+  const migrationId = 'held-migration';
+  const plan = defineInventoryMigration({ catalog, declaration: {
+    migrationId, sourceSystem: 'validated-source', cutoverAtEpochMs: 10, openingStock: [],
+  } });
+  const dryRun = dryRunInventoryMigration({ catalog, plan, targetWorld: await storage.readWorld() });
+  const paused = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId,
+    failpoint({ stage, timing }) {
+      if (stage === InventoryStorageWriteStage.MigrationBegin && timing === 'after')
+        throw new Error('migration stopped after its initial claim');
+    },
+  });
+  await expect(applyInventoryMigrationPlan({ catalog, storage: paused, plan, dryRun, clock: { nowEpochMs: () => 30 } }))
+    .rejects.toThrow('migration stopped after its initial claim');
+  expect((await storage.readMigrationManifest(migrationId))?.state).toBe('applying');
+  let exactReads = 0;
+  let published = false;
+  const reader = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, documents: {
+    ...port,
+    async read(family, id) {
+      const before = await port.read(family, id);
+      // Recovery performs one history lookup, then the manifest read begins its own lookup.
+      if (family === INVENTORY_ONCE_HISTORY_CLASS && before === undefined && ++exactReads === 2) {
+        await resumeInventoryMigrationManifest(storage, migrationId);
+        published = true;
+      }
+      return before;
+    },
+  } });
+  expect(await reader.readMigrationManifest(migrationId)).toMatchObject({ state: 'completed' });
+  expect(published).toBe(true);
+  expect(await reader.readMigrationManifest('never-created')).toBeUndefined();
 });

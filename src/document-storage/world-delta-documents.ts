@@ -72,6 +72,8 @@ export interface InventoryOnceAppendHead {
   readonly revision: number;
   /** Base world commitment when the planner selected its work. */
   readonly worldRoot: string;
+  /** Generation of the last exclusive claimant, including an already released claimant. */
+  readonly fenceEpoch: number;
   /** Exact previously published delta chain tip. */
   readonly worldDeltaHeadId: string;
   /** Number of retained deltas since the checkpoint. */
@@ -100,7 +102,7 @@ export class InventoryOnceWorldDeltaDocuments {
     private readonly decode: (row: InventoryOnceAtomicDocument | undefined) => InventoryOnceWorldDeltaDocument,
   ) {}
 
-  /** Preserve the published identity tuple for both immediate and staged native operations. */
+  /** One compact append slot per operation and base revision. */
   id(baseRevision: number, operationId: string): string {
     return inventoryOnceDurableObjectId(
       JSON.stringify(['inventoryonce:world-delta:v1', this.namespaceId, baseRevision, operationId]),
@@ -151,7 +153,7 @@ export class InventoryOnceWorldDeltaDocuments {
     return this.matchesStageRow(row, id);
   }
 
-  /** A pre-upgrade Applying head may point at the old shared address; verify its exact evidence. */
+  /** Verify that an Applying head still has its exact frozen stage. */
   async matchesStage(input: InventoryOnceWorldDeltaStageInput, id: string): Promise<boolean> {
     return this.matchesStageRow(this.stageRow(input), id);
   }
@@ -173,9 +175,14 @@ export class InventoryOnceWorldDeltaDocuments {
     },
     intentFingerprint: string,
     recordedAtEpochMs: number,
-  ): Promise<'published' | 'changed-plan' | 'contended'> {
+  ): Promise<{
+    /** Exact committed event retained by the first valid stage. */
+    readonly event: InventoryCommittedEvent;
+    /** Original authority time associated with that event. */
+    readonly recordedAtEpochMs: number;
+  } | 'changed-plan' | 'contended'> {
     const id = this.id(head.revision, event.operationId);
-    const retained = await this.stage({
+    await this.documents.create(INVENTORY_ONCE_WORLD_DELTA_FAMILY, id, this.stageRow({
       operationId: event.operationId,
       intentFingerprint,
       previousDeltaId: head.worldDeltaHeadId,
@@ -184,8 +191,17 @@ export class InventoryOnceWorldDeltaDocuments {
       recordedAtEpochMs,
       event,
       statePlan,
-    });
-    if (!retained) return 'changed-plan';
+    }));
+    const retained = await this.readPublished(id);
+    if (retained.operationId !== event.operationId || retained.intentFingerprint !== intentFingerprint ||
+        retained.previousDeltaId !== head.worldDeltaHeadId || retained.baseRevision !== head.revision ||
+        retained.nextRevision !== head.revision + 1)
+      return 'changed-plan';
+    // The retry time is not part of the intent. Publish the immutable event and
+    // repair plan chosen by the first stage, not a newly computed replacement.
+    const frozenEvent = JSON.parse(retained.eventJson) as InventoryCommittedEvent;
+    const frozenPlan = JSON.parse(retained.stateChangesJson) as typeof statePlan;
+
     const published = await this.documents.compareAndSet(
       INVENTORY_ONCE_HEAD_CLASS,
       this.headObjectId,
@@ -193,6 +209,7 @@ export class InventoryOnceWorldDeltaDocuments {
         revision: head.revision,
         worldRoot: head.worldRoot,
         fenceKind: InventoryOnceFenceKind.None,
+        fenceEpoch: head.fenceEpoch,
         worldDeltaHeadId: head.worldDeltaHeadId,
         worldDeltaCount: head.worldDeltaCount,
         journalIndexedThrough: head.recordSequence,
@@ -200,13 +217,13 @@ export class InventoryOnceWorldDeltaDocuments {
       },
       {
         revision: head.revision + 1,
-        recordSequence: event.recordSequence,
+        recordSequence: frozenEvent.recordSequence,
         worldRoot: '',
-        stateRootsJson: JSON.stringify(statePlan.roots),
+        stateRootsJson: JSON.stringify(frozenPlan.roots),
         worldDeltaHeadId: id,
         worldDeltaCount: head.worldDeltaCount + 1,
       },
     );
-    return published ? 'published' : 'contended';
+    return published ? { event: frozenEvent, recordedAtEpochMs: retained.recordedAtEpochMs } : 'contended';
   }
 }

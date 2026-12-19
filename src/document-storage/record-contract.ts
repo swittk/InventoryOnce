@@ -71,6 +71,7 @@ export const InventoryOnceDurableHeadFields: InventoryOnceAtomicClassFields = {
   worldDeltaHeadId: "String",
   worldDeltaCount: "Number",
   fenceKind: "String",
+  fenceEpoch: "Number",
   fenceId: "String",
   fenceIntent: "String",
   fencePlanBlobId: "String",
