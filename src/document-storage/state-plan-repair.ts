@@ -2,6 +2,8 @@
 export type InventoryDocumentStateRepairPlan<Roots, Row, Page> = {
   /** Roots selected by the authority head for the entire plan. */
   readonly roots: Roots;
+  /** Frozen predecessors on an inline page; paged repairs retain them per page. */
+  readonly previousRows?: readonly Row[];
 } & (
   | {
       /** Inline rows, including deletion markers. */
@@ -29,9 +31,11 @@ export interface InventoryDocumentStateRepairInput<Roots, Row, Page> {
   readPage(reference: Page): Promise<{
     /** The facts and deletion markers stored in this verified page. */
     readonly rows: readonly Row[];
+    /** Frozen before-images for the same verified page. */
+    readonly previousRows?: readonly Row[];
   }>;
   /** Persist optional host evidence before overwriting the prior rows. Must be retry safe. */
-  beforeApply?(revision: number, pageIndex: number, rows: readonly Row[]): Promise<void>;
+  beforeApply?(revision: number, pageIndex: number, rows: readonly Row[], previousRows: readonly Row[]): Promise<void>;
   /** Apply exactly the selected rows at the published revision. Must be retry safe. */
   apply(revision: number, roots: Roots, rows: readonly Row[]): Promise<void>;
 }
@@ -51,12 +55,12 @@ export async function applyInventoryDocumentStatePlan<Roots, Row, Page>({
     let pageIndex = 0;
     for (const reference of plan.pages) {
       const page = await readPage(reference);
-      if (beforeApply) await beforeApply(revision, pageIndex, page.rows);
+      if (beforeApply) await beforeApply(revision, pageIndex, page.rows, page.previousRows ?? []);
       await apply(revision, plan.roots, page.rows);
       pageIndex += 1;
     }
     return;
   }
-  if (beforeApply) await beforeApply(revision, 0, plan.rows);
+  if (beforeApply) await beforeApply(revision, 0, plan.rows, plan.previousRows ?? []);
   await apply(revision, plan.roots, plan.rows);
 }

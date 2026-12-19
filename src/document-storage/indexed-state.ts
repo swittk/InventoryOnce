@@ -75,6 +75,8 @@ export interface InventoryOnceStateRoots {
 export interface InventoryOnceStatePlan {
   /** Changed current rows, including revision-preserving tombstones. */
   readonly rows: readonly InventoryOnceStateFact[];
+  /** Optional immutable before-images selected for an extension's inline repair page. */
+  readonly previousRows?: readonly InventoryOnceStateFact[];
   /** Exact resulting aggregates for constant-size segment root reads. */
   readonly roots: InventoryOnceStateRoots;
 }

@@ -8,6 +8,7 @@ import { canonicalForwardingStorage } from './test-fixtures.js';
 import { InventoryCatalogQueryIndex } from '../src/keyed-catalog-contract.js';
 import {
   createAtomicDocumentInventoryOnceDurableStorage,
+  AtomicDocumentInventoryOnceDurableStorage,
   createInventoryOnceImmutableBlobStore,
   InventoryOnceHistoryKind,
   InventoryOncePublicationDocuments,
@@ -422,4 +423,123 @@ it('returns terminal history if a peer releases the migration after the exact hi
   expect(await reader.readMigrationManifest(migrationId)).toMatchObject({ state: 'completed' });
   expect(published).toBe(true);
   expect(await reader.readMigrationManifest('never-created')).toBeUndefined();
+});
+
+it('does not publish a compact event when its receipt aborts before selecting the same-revision head', async () => {
+  const { port } = shortPagePort();
+  const namespaceId = 'compact-abort-before-head';
+  const { storage, draft, head } = await compactInventoryFixture(namespaceId, port);
+  const paused = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId,
+    failpoint({ stage, timing }) {
+      if (stage === InventoryStorageWriteStage.Begin && timing === 'after')
+        throw new Error('interrupted after claiming the compact operation');
+    }
+  });
+  let intervened = false;
+  const racer = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, documents: {
+    ...port,
+    async read(family, id) {
+      const before = await port.read(family, id);
+      if (!intervened && family === INVENTORY_ONCE_HISTORY_CLASS && !before) {
+        intervened = true;
+        await expect(paused.commitSegmentedStockEvent(draft)).rejects.toThrow('interrupted after claiming the compact operation');
+        expect(await storage.abort(draft.operationId)).toMatchObject({ state: 'aborted' });
+      }
+      return before;
+    },
+  } });
+  await expect(racer.commitSegmentedStockEvent(draft)).rejects.toThrow('Aborted inventory operation identity cannot be reused');
+  expect(intervened).toBe(true);
+  expect((await storage.readSegmentedStockHead()).recordSequence).toBe(head.recordSequence);
+  expect((await storage.readOperation(draft.operationId))?.state).toBe('aborted');
+  expect(Object.values((await storage.readWorld()).projection.positions)).toHaveLength(0);
+});
+
+it('keeps world-only projection facts in step with ordinary receipts', async () => {
+  class SummarizedStorage extends AtomicDocumentInventoryOnceDurableStorage {
+    summary() {
+      return this.withPublishedFacts((_, reader) => reader.value('test-summary', 'total'), 'summary changed');
+    }
+  }
+  const { port } = shortPagePort();
+  const covered = new SummarizedStorage({ documents: port, namespaceId: 'world-only-summary',
+    extension: {
+      factKinds: ['test-summary'],
+      projectWorld(world) {
+        return [inventoryOnceStateFact('test-summary', 'total', {
+          stockedPositions: Object.keys(world.projection.positions).length,
+        })];
+      },
+    },
+  });
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [defineScalarInventoryItem({ itemId: 'supply', revisionId: 'v1', unit: 'piece' })],
+    activeItemRevisionIds: { supply: 'v1' },
+  });
+  const inventory = createInventoryOnce({ storage: covered, catalog, clock: { nowEpochMs: () => 20 } });
+  expect(await covered.summary()).toEqual({ stockedPositions: 0 });
+  await inventory.stock.receive({ operationId: 'world-only-stock', occurredAtEpochMs: 1,
+    to: { itemId: 'supply', placementNodeId: 'store' }, amount: stockAmount('1', 'piece') });
+  expect(Object.values((await covered.readWorld()).projection.positions)).toHaveLength(1);
+  expect(await covered.summary()).toEqual({ stockedPositions: 1 });
+});
+
+it('reports failed asynchronous initialization through the first storage operation', async () => {
+  const { port } = shortPagePort();
+  const original = new Error('database schema is unavailable');
+  const storage = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId: 'schema-error', documents: {
+    ...port,
+    async ensureClass() { throw original; },
+  } });
+  // Construction before the consumer is scheduled is supported.
+  await new Promise<void>(resolve => setImmediate(resolve));
+  await expect(storage.readWorld()).rejects.toBe(original);
+});
+
+it.each([false, true])('keeps the predecessor after a partial indexed state write (canonical %s)', async (canonical) => {
+  const { port } = shortPagePort();
+  const observed: (string | undefined)[] = [];
+  let failAfterPosition = false;
+  const documents: InventoryOnceAtomicDocumentPort = {
+    ...port,
+    async compareAndSet(family, id, expected, replacement) {
+      const written = await port.compareAndSet(family, id, expected, replacement);
+      if (written && failAfterPosition && replacement.recordKind === 'position') {
+        failAfterPosition = false;
+        throw new Error('state writer interrupted after applying the position');
+      }
+      return written;
+    },
+  };
+  const storage = new AtomicDocumentInventoryOnceDurableStorage({
+    documents,
+    namespaceId: 'partial-predecessor-' + canonical,
+    extension: {
+      factKinds: [],
+      beforeStatePageKinds: ['position'],
+      async beforeStatePage(_revision, _page, rows, previous) {
+        const positions = rows.filter(r => r.recordKind === 'position');
+        if (!positions.length) return;
+        const prior = await previous.factsByKeys('position', positions.map(r => r.recordKey));
+        observed.push(prior[0]?.payloadJson);
+      },
+    },
+  });
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [defineScalarInventoryItem({ itemId: 'supply', revisionId: 'v1', unit: 'piece' })],
+    activeItemRevisionIds: { supply: 'v1' },
+  });
+  const inventory = createInventoryOnce({ storage: canonical ? canonicalForwardingStorage(storage) : storage,
+    catalog, clock: { nowEpochMs: () => 20 } });
+  const receipt = { occurredAtEpochMs: 1, to: { itemId: 'supply', placementNodeId: 'store' },
+    amount: stockAmount('1', 'piece') };
+  await inventory.stock.receive({ ...receipt, operationId: 'predecessor-opening' });
+  failAfterPosition = true;
+  await expect(inventory.stock.receive({ ...receipt, operationId: 'predecessor-second' }))
+    .rejects.toThrow('state writer interrupted');
+  expect(observed).toHaveLength(2);
+  expect(observed[1]).toBeDefined();
+  await storage.readSegmentedStockHead();
+  expect(observed).toHaveLength(3);
+  expect(observed[2]).toBe(observed[1]);
 });

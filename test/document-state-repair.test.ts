@@ -40,15 +40,18 @@ it('streams pages and records evidence before applying each page, stopping at th
 
 it('applies inline tombstones unchanged with no app projection hook', async () => {
   const rows = [{ key: 'issue', present: false }];
+  let appliedCalls = 0;
   await applyInventoryDocumentStatePlan({
     revision: 8,
     expectedRootsJson: JSON.stringify(plan.roots),
     plan: { roots: plan.roots, rows },
     readPage: async () => { throw Error('inline repair must not load a page'); },
     apply: async (revision, roots, applied) => {
+      appliedCalls += 1;
       expect(revision).toBe(8);
       expect(roots).toBe(plan.roots);
       expect(applied).toBe(rows);
     },
   });
+  expect(appliedCalls).toBe(1);
 });

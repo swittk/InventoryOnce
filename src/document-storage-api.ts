@@ -69,6 +69,7 @@ export {
   type AtomicDocumentInventoryOnceDurableStorageInput,
   type InventoryOnceDocumentExtension,
   type InventoryOnceDocumentFactReader,
+  type InventoryOnceDocumentPagePredecessor,
 } from './document-storage/atomic-document-storage.js';
 export {
   InventoryOnceAtomicCreateResult,

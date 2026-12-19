@@ -27,6 +27,8 @@ export interface InventoryOnceStatePlanPageReference {
 export interface InventoryOnceStatePlanPage<Row> {
   /** Original facts without rewriting their payloads, keys or presence flags. */
   readonly rows: readonly Row[];
+  /** Absent when no extension reads these before-images. */
+  readonly previousRows?: readonly Row[];
 }
 
 /** Small immutable repair manifest; its content identity binds every ordered page. */
@@ -45,7 +47,10 @@ export class InventoryOnceImmutableStatePlanStore<Row, Roots> {
   constructor(private readonly blobs: InventoryOnceImmutableBlobStore) {}
 
   /** Write every bounded page before returning the immutable manifest used by the head. */
-  async put(plan: InventoryOnceStatePlan<Row, Roots>): Promise<InventoryOnceImmutableBlobReference> {
+  async put(
+    plan: InventoryOnceStatePlan<Row, Roots>,
+    capturePrevious?: (rows: readonly Row[]) => Promise<readonly Row[]>,
+  ): Promise<InventoryOnceImmutableBlobReference> {
     /** Capture input membership before any page writer can yield; row values are immutable. */
     const rows = plan.rows.slice();
     /** Retain the original published roots along with the selected row membership. */
@@ -66,7 +71,7 @@ export class InventoryOnceImmutableStatePlanStore<Row, Roots> {
         pageRows.length > 0 &&
         pageBytes + separatorBytes + rowBytes > INVENTORY_ONCE_STATE_PLAN_PAGE_TARGET_BYTES
       ) {
-        const page = await this.putPage(pageRows);
+        const page = await this.putPage(pageRows, capturePrevious);
         pages.push(page);
         rowCount += page.rowCount;
         pageRows = [];
@@ -77,7 +82,7 @@ export class InventoryOnceImmutableStatePlanStore<Row, Roots> {
       pageRows.push(row);
     }
     if (pageRows.length > 0) {
-      const page = await this.putPage(pageRows);
+      const page = await this.putPage(pageRows, capturePrevious);
       pages.push(page);
       rowCount += page.rowCount;
     }
@@ -120,9 +125,12 @@ export class InventoryOnceImmutableStatePlanStore<Row, Roots> {
 
   /** Freeze one complete page before adding its reference to the future manifest. */
   private async putPage(
-    rows: readonly Row[]
+    rows: readonly Row[],
+    capturePrevious?: (rows: readonly Row[]) => Promise<readonly Row[]>,
   ): Promise<InventoryOnceStatePlanPageReference> {
-    const page: InventoryOnceStatePlanPage<Row> = { rows };
+    const page: InventoryOnceStatePlanPage<Row> = capturePrevious
+      ? { rows, previousRows: await capturePrevious(rows) }
+      : { rows };
     const reference = await this.blobs.put('published-state-plan-page-v1', page);
     return { blobId: reference.blobId, rowCount: rows.length };
   }
