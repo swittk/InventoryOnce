@@ -82,6 +82,8 @@ export {
 } from './document-storage/read-snapshot.js';
 export {
   inventoryOnceStateFact,
+  inventoryOncePositionFact,
+  inventoryOncePlacementFact,
   inventoryOnceStatePlan,
   inventoryOnceStatePlanFromWorlds,
   emptyInventoryOnceStateRoots,
