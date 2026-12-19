@@ -237,8 +237,6 @@ function isEligibleWorldDeltaEvent(event: InventoryCommittedEvent): boolean {
   return isEligibleWorldDeltaDraft(event);
 }
 
-export { INVENTORY_ONCE_HEAD_CLASS } from "@inventoryonce/core/document-storage";
-
 /** Read-only facts available to a host extension while planning or capturing a publication. */
 export type InventoryOnceDocumentFactReader = Pick<
   InventoryOnceIndexedState, 'fact' | 'facts' | 'factsByKeys' | 'value'
@@ -282,7 +280,7 @@ export interface AtomicDocumentInventoryOnceDurableStorageInput<CountEvidence = 
   readonly initialWorld?: InventoryWorldState;
   /** Optional deterministic before/after persistence failure injector. */
   readonly failpoint?: InventoryStorageFailpoint;
-  /** Optional declared host row and policy extension. */
+  /** Use the same declared host row and policy extension for every writer to this namespace. */
   readonly extension?: InventoryOnceDocumentExtension<CountEvidence>;
 }
 

@@ -602,17 +602,24 @@ The assurance audit includes the `/migrations` surface and every public input/ou
 
 Opening-snapshot migration treats the current `InventoryStock` and lot state as physical authority at the frozen snapshot time. Legacy pending or started workflow rows whose historical outcome is unknown are retained as typed `snapshot-superseded-do-not-replay` audit evidence rather than guessed as completed or aborted. A disposition contributes no physical event, is part of the reviewed plan digest, survives durable applying and terminal manifest compaction, rejects changed-disposition retry, and cannot later resume after the legacy writer fence. Algebraic disagreement or unresolved unit identity still blocks migration.
 
-### Document database publication repair
+### Document-backed durable storage
 
-Document-backed adapters can import `InventoryDocumentPublicationRepair` from
-`@inventoryonce/core/document-storage`. Use one instance per durable namespace.
-Pass it the authoritative head and call `repair(head)` before indexed reads or
-before publishing another revision. It completes the contiguous journal first,
-then applies current state, and re-reads the durable head after either cursor CAS.
+Use `createAtomicDocumentInventoryOnceDurableStorage` from
+`@inventoryonce/core/document-storage` with a shared `InventoryOnceAtomicDocumentPort`
+and a stable namespace. InventoryOnce owns the publication fence, retained
+journal and indexed state, reservations, snapshots, and retry/repair order. The
+host binds document schemas and atomic database operations, and keeps access
+control and external migration policy outside this adapter.
 
-The port selects only committed evidence and must make journal and state writes
-idempotent across processes. Compare-and-set must include the observed revision
-and cursor, plus the published event sequence for the journal. The caller still
-owns document schemas, keys, access controls, and any application projection
-effects. This adapter does not publish inventory, choose costing or translate
-external migration data.
+An optional `InventoryOnceDocumentExtension` declares any host-owned record kinds
+and builds their facts from a full world or a scoped, read-only publication plan.
+The application can validate count inputs and capture idempotent projection
+evidence before a state page is overwritten. Use the same extension for every
+writer to a namespace: a writer without it does not maintain that namespace's
+host-owned facts. Opening a different policy requires a separate namespace or
+an explicit migration of those facts.
+
+A port must make conditional head updates atomic across processes and preserve
+the visibility of immutable writes before head publication. Repair finishes the
+contiguous journal first and then the corresponding current-state pages; a stale
+or interrupted process must never advance a cursor past incomplete writes.
