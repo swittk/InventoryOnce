@@ -157,19 +157,95 @@ function reservationClauseMatchesKeys(
   return clause.groups.every(/** Check that every group for this bounded operation. */ (group) => group.keys.some(/** Check whether any key for this bounded operation. */ (key) => membership.has(key)));
 }
 
-/** Match only the branches reached through a lifecycle's actual posting origins. */
+/** Each branch is posted under every alternative of one necessary key group. */
+interface ReservationClauseRoute {
+  /** Branches for which all groups are shared within this physical posting. */
+  readonly common: InventoryReservationIndexClause[];
+  readonly keyed: Map<string, InventoryReservationIndexClause[]>;
+}
+
+/** Build a query-local second key only when the physical posting is shared. */
+function reservationClauseRoute(
+  posting: string,
+  clauses: ReadonlySet<InventoryReservationIndexClause>
+): ReservationClauseRoute {
+  const common: InventoryReservationIndexClause[] = [];
+  const keyed = new Map<string, InventoryReservationIndexClause[]>();
+  const frequency = new Map<string, number>();
+  const prepared = new Map<InventoryReservationIndexClause, readonly (readonly string[])[]>();
+  const seen = new Set<string>();
+  for (const clause of clauses) {
+    seen.clear();
+    const groups: (readonly string[])[] = [];
+    for (const group of clause.groups) {
+      const keys = group.keys;
+      groups.push(keys);
+      for (const key of keys) {
+        if (seen.has(key)) continue;
+        seen.add(key);
+        frequency.set(key, (frequency.get(key) ?? 0) + 1);
+      }
+    }
+    prepared.set(clause, groups);
+  }
+  for (const [clause, groups] of prepared) {
+    let chosen: readonly string[] | undefined;
+    let best = Infinity;
+    for (const keys of groups) {
+      if (keys.includes(posting)) continue; // Already proved by the physical posting.
+      let cost = 0;
+      let selective = false;
+      for (const key of keys) {
+        const count = frequency.get(key)!;
+        cost += count;
+        if (count < clauses.size) selective = true;
+      }
+      if (selective && cost < best) { best = cost; chosen = keys; }
+    }
+    if (!chosen) { common.push(clause); continue; }
+    for (const key of chosen) {
+      const reached = keyed.get(key);
+      if (reached) reached.push(clause);
+      else keyed.set(key, [clause]);
+    }
+  }
+  return { common, keyed };
+}
+
+/** Match only branches reached through the actual posting and a necessary selected key. */
 function* reservationMatchingQueryClauses(
   byPosting: ReservationQueryCandidateNodes['clausesByPostingKey'],
+  routes: Map<string, ReservationClauseRoute | null>,
   postings: readonly string[],
   membership: ReadonlySet<string>
 ): Generator<InventoryReservationIndexClause> {
-  const visited = postings.length > 1 ? new Set<InventoryReservationIndexClause>() : undefined;
-  for (const key of postings) {
-    // Traversal already checked that this origin is one of the selected trees.
-    for (const clause of byPosting.get(key)!) {
-      if (visited?.has(clause)) continue;
-      visited?.add(clause);
+  const visited = new Set<InventoryReservationIndexClause>();
+  function* admit(clauses: Iterable<InventoryReservationIndexClause>) {
+    for (const clause of clauses) {
+      if (visited.has(clause)) continue;
+      visited.add(clause);
       if (reservationClauseMatchesKeys(clause, membership)) yield clause;
+    }
+  }
+  for (const key of postings) {
+    const clauses = byPosting.get(key)!;
+    if (clauses.size === 1) { yield* admit(clauses); continue; }
+    let route = routes.get(key);
+    if (route === undefined) {
+      // The existing cursor already shares identical selected memberships.
+      // Build a second key only when another distinct membership needs it.
+      routes.set(key, null);
+      yield* admit(clauses);
+      continue;
+    }
+    if (route === null) {
+      route = reservationClauseRoute(key, clauses);
+      routes.set(key, route);
+    }
+    yield* admit(route.common);
+    for (const member of membership) {
+      const reached = route.keyed.get(member);
+      if (reached) yield* admit(reached);
     }
   }
 }
@@ -828,6 +904,7 @@ export class InventoryOnceIndexedReservations {
         latest.set(interval.reservationId, interval);
     }
     const matchesByCriteria = new Map<string, ReservationQueryClauseMatches>();
+    const routes = new Map<string, ReservationClauseRoute | null>();
     /** Verify a reached branch before reading the full operation, without expanding all alternatives. */
     const eligible: ReservationQueryEligibleInterval[] = [];
     for (const interval of latest.values()) {
@@ -844,7 +921,7 @@ export class InventoryOnceIndexedReservations {
       let matching = criteria === undefined ? undefined : matchesByCriteria.get(criteria);
       if (matching === undefined) {
         matching = new ReservationQueryClauseMatches(
-          reservationMatchingQueryClauses(selected.clausesByPostingKey, postings, new Set(membership))
+          reservationMatchingQueryClauses(selected.clausesByPostingKey, routes, postings, new Set(membership))
         );
         if (criteria !== undefined) matchesByCriteria.set(criteria, matching);
       }

@@ -807,6 +807,48 @@ describe('InventoryOnce physical reservation interval index', () => {
     expect(keyGroupReads).toBeLessThanOrEqual((eligible ? 31 : 46) * count);
   });
 
+  it.each([32, 64])('routes %i distinct lot claims within one shared shelf posting', async count => {
+    const fixture = await createFixture(false);
+    const shelf = positionA.placementNodeId!;
+    const positions = Array.from({ length: count }, (_, index) => ({
+      position: { ...positionA, lotId: 'selected-' + index },
+      ancestry: [shelf],
+    }));
+    const history = positions.map(({ position }, index) => operation({
+      id: 'target-' + index, sequence: index + 1, at: 0,
+      selector: { itemId: positionA.itemId, placementNodeIds: [shelf], lotIds: [position.lotId] },
+    }));
+    history.push(operation({
+      id: 'wildcard', sequence: count + 1, at: 0,
+      selector: { itemId: positionA.itemId, placementNodeIds: [shelf] },
+    }));
+    for (let index = 0; index < count + 1; index++) history.push(operation({
+      id: 'elsewhere-' + index, sequence: count + 2 + index, at: 0,
+      selector: { itemId: positionA.itemId, placementNodeIds: ['other-shelf'] },
+    }));
+    const world = worldFromOperations(history, history.length);
+    await fixture.state.apply(inventoryOnceStatePlanFromWorlds(undefined, world, fixture.roots), world.revision);
+    const builder = vi.mocked(inventoryReservationIndexClauses);
+    const build = builder.getMockImplementation()!;
+    let keyGroupReads = 0;
+    builder.mockImplementationOnce((...input) => build(...input).map(clause => ({
+      ...clause,
+      groups: clause.groups.map(group => ({
+        get keys() { keyGroupReads++; return group.keys; },
+      })),
+    })));
+    const matcher = vi.mocked(inventoryReservationMatchesQuery);
+    matcher.mockClear();
+    fixture.reads.clear();
+    const result = await fixture.index.query({ atEpochMs: 10, positions }, fixture.qualifiedDimensionIdsForRevision);
+    expect(result.operations.map(value => value.operationId)).toEqual(
+      history.slice(0, count + 1).map(value => value.operationId).sort()
+    );
+    expect(fixture.reads.get(Kind.ReservationIndexInterval)).toBe(count + 1);
+    expect(matcher).toHaveBeenCalledTimes(count + 1);
+    expect(keyGroupReads).toBeLessThanOrEqual(60 * count);
+  });
+
   it('keeps both matching claims when selected positions share a posting, regardless of input order', async () => {
     const fixture = await createFixture(false);
     /** Each selected lot has one matching shelf claim and one unrelated shelf claim. */
