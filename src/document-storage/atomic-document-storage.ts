@@ -486,7 +486,8 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
 {
   /** Publication is repairable across separately persisted immutable blobs/head flags. */
   readonly guarantee = InventoryStorageGuarantee.OptimisticRepairable;
-  /** Flat atomic document persistence. */
+  /** Advertise count-start enrichment only when the host actually owns that policy. */
+  readonly prepareSegmentedCountStart?: NonNullable<InventorySegmentedCountStorageCapability['prepareSegmentedCountStart']>;
   /** Optional application extension used only at its declared planning and replay boundaries. */
   private readonly extension: InventoryOnceDocumentExtension<CountEvidence> | undefined;
   /** Registered app kinds, disjoint from builtin state facts. */
@@ -546,6 +547,8 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     this.documents = documents;
     this.namespaceId = namespaceId;
     this.extension = extension;
+    if (extension?.prepareCountStart)
+      this.prepareSegmentedCountStart = extension.prepareCountStart.bind(extension);
     for (const kind of extension?.factKinds ?? []) {
       if (!kind || Object.values(StateKind).some(/** Check whether any builtin for this bounded operation. */ builtin => builtin === kind))
         throw new Error(`InventoryOnce invalid extension fact kind '${kind}'.`);
@@ -1161,13 +1164,6 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       recordedAtEpochMs: receipt.recordedAtEpochMs,
       replayed: !created,
     };
-  }
-
-  /** Prepare only adapter-owned cost metadata from the core's exact absolute-count preflight. */
-  prepareSegmentedCountStart(
-    input: PrepareInventorySegmentedCountStartInput
-  ): InventoryMetadata | undefined {
-    return this.extension?.prepareCountStart?.(input);
   }
 
   /** Publish a core-planned catalogue change or unchanged declaration through the existing operation fence. */
