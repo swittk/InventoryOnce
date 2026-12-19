@@ -76,7 +76,15 @@ interface ReservationQueryEligibleInterval {
   /** Latest eligible version of this reservation, chosen before checking any query branch. */
   readonly interval: InventoryOnceReservationInterval;
   /** Reached core clauses whose own position and ancestry still need the core matcher. */
-  readonly clauses: readonly InventoryReservationIndexClause[];
+  readonly clauses: ReservationQueryClauseMatches;
+}
+
+/** One immutable lifecycle reached through one or more selected keyed trees. */
+interface ReservationQueryCandidate {
+  /** The existing interval/node identity verifier uses the most recently visited physical node. */
+  node: InventoryOnceReservationTreeNode;
+  /** Shared posting origins, not a per-operation copy of each origin's selected positions. */
+  readonly postings: string[];
 }
 
 /** One in-order step for a bounded broad query; decoded nodes wait until their left subtree is visited. */
@@ -132,12 +140,62 @@ function reservationOperationFromFact(
   return operation;
 }
 
+/** Collect the physical key universe once for root reads and structural membership matching. */
+function reservationQueryPostingKeys(clauses: readonly InventoryReservationIndexClause[]): ReadonlySet<string> {
+  const keys = new Set<string>();
+  for (const { groups } of clauses)
+    for (const { keys: alternatives } of groups)
+      for (const key of alternatives) keys.add(key);
+  return keys;
+}
+
 /** Check one reached core branch against the keys stored on the selected lifecycle interval. */
 function reservationClauseMatchesKeys(
   clause: InventoryReservationIndexClause,
   membership: ReadonlySet<string>
 ): boolean {
   return clause.groups.every(/** Check that every group for this bounded operation. */ (group) => group.keys.some(/** Check whether any key for this bounded operation. */ (key) => membership.has(key)));
+}
+
+/** Match only the branches reached through a lifecycle's actual posting origins. */
+function* reservationMatchingQueryClauses(
+  byPosting: ReservationQueryCandidateNodes['clausesByPostingKey'],
+  postings: readonly string[],
+  membership: ReadonlySet<string>
+): Generator<InventoryReservationIndexClause> {
+  const visited = postings.length > 1 ? new Set<InventoryReservationIndexClause>() : undefined;
+  for (const key of postings) {
+    // Traversal already checked that this origin is one of the selected trees.
+    for (const clause of byPosting.get(key)!) {
+      if (visited?.has(clause)) continue;
+      visited?.add(clause);
+      if (reservationClauseMatchesKeys(clause, membership)) yield clause;
+    }
+  }
+}
+
+/** Share structural matches for equal physical criteria; exact matching still belongs to core. */
+class ReservationQueryClauseMatches {
+  /** Remember only witnesses that callers actually needed. */
+  private readonly admitted: InventoryReservationIndexClause[] = [];
+
+  /** Bind one structural cursor to this membership and its reached origins. */
+  constructor(private readonly remaining: Generator<InventoryReservationIndexClause>) {}
+
+  /** Each operation may stop at its first exact match without consuming another operation's alternatives. */
+  *entries(): Generator<InventoryReservationIndexClause> {
+    for (let index = 0; ; index++) {
+      const cached = this.admitted[index];
+      if (cached !== undefined) {
+        yield cached;
+        continue;
+      }
+      const next = this.remaining.next();
+      if (next.done) return;
+      this.admitted.push(next.value);
+      yield next.value;
+    }
+  }
 }
 
 /** One preparation-local mutation buffer; no row is written before publication. */
@@ -482,12 +540,10 @@ export class InventoryOnceIndexedReservations {
 
   /** Read core-selected roots by exact keys; missing roots mean no postings, while wrong identities are corruption. */
   private async queryRoots(
-    clauses: readonly InventoryReservationIndexClause[]
+    selectedKeys: ReadonlySet<string>
   ): Promise<ReadonlyMap<string, InventoryOnceReservationTreeRoot>> {
     /** Exact roots let every core clause choose its smallest physical OR group before following nodes. */
-    const keys = [
-      ...new Set(clauses.flatMap(/** Expand the retained rows represented by the selected clause for this bounded operation. */ (clause) => clause.groups.flatMap(/** Expand the retained rows represented by the selected group for this bounded operation. */ (group) => group.keys))),
-    ];
+    const keys = [...selectedKeys];
     const facts = await this.state.factsByKeys(Kind.ReservationIndexRoot, keys);
     const roots = new Map<string, InventoryOnceReservationTreeRoot>();
     for (let index = 0; index < keys.length; index++) {
@@ -591,7 +647,7 @@ export class InventoryOnceIndexedReservations {
       };
     const clauses = inventoryReservationIndexClauses(query, qualifiedDimensionIdsForRevision);
     const { nodes } = await this.queryCandidateNodes(
-      await this.queryRoots(clauses),
+      await this.queryRoots(reservationQueryPostingKeys(clauses)),
       clauses,
       input.atEpochMs
     );
@@ -727,7 +783,7 @@ export class InventoryOnceIndexedReservations {
       );
     });
     /** A present root may contain only old intervals; leave their time selection to the normal query. */
-    const roots = await this.queryRoots(clauses);
+    const roots = await this.queryRoots(reservationQueryPostingKeys(clauses));
     return roots.size === 0 ? { operations: [] } : undefined;
   }
 
@@ -742,23 +798,21 @@ export class InventoryOnceIndexedReservations {
         'InventoryOnce reservation query time must be safe-integer epoch milliseconds.'
       );
     const clauses = inventoryReservationIndexClauses(input, qualifiedDimensionIdsForRevision);
-    const roots = await this.queryRoots(clauses);
+    const queryKeys = reservationQueryPostingKeys(clauses);
+    const roots = await this.queryRoots(queryKeys);
     if (input.selection === InventoryReservationQuerySelection.BroadRepresentatives) {
       return this.queryBroadRepresentatives(input, roots, clauses);
     }
     const selected = await this.queryCandidateNodes(roots, clauses, input.atEpochMs);
-    /** A full-operation query hydrates each selected immutable lifecycle only once across its posting keys. */
-    const candidates = new Map<string, InventoryOnceReservationTreeNode>();
-    /** Union only the branches that reached this operation through a selected physical posting. */
-    const clausesByOperationId = new Map<string, Set<InventoryReservationIndexClause>>();
+    /** Hydrate each selected immutable lifecycle once; retain only its chosen posting keys. */
+    const candidates = new Map<string, ReservationQueryCandidate>();
     for (const node of selected.nodes.values()) {
-      candidates.set(node.operationId, node);
-      // Traversal already checked this node's identity against a posting selected from this map.
-      const postingClauses = selected.clausesByPostingKey.get(node.indexKey)!;
-      const reachedClauses =
-        clausesByOperationId.get(node.operationId) ?? new Set<InventoryReservationIndexClause>();
-      for (const clause of postingClauses) reachedClauses.add(clause);
-      clausesByOperationId.set(node.operationId, reachedClauses);
+      const candidate = candidates.get(node.operationId);
+      if (candidate === undefined) candidates.set(node.operationId, { node, postings: [node.indexKey] });
+      else {
+        candidate.node = node;
+        candidate.postings.push(node.indexKey);
+      }
     }
     const candidateIds = [...candidates.keys()];
     const intervalFacts = await this.state.factsByKeys(Kind.ReservationIndexInterval, candidateIds);
@@ -767,22 +821,34 @@ export class InventoryOnceIndexedReservations {
     for (let index = 0; index < candidateIds.length; index++) {
       const interval = reservationIntervalFromFact(
         intervalFacts[index],
-        candidates.get(candidateIds[index]!)!
+        candidates.get(candidateIds[index]!)!.node
       );
       const previous = latest.get(interval.reservationId);
       if (!previous || previous.lifecycleSequence < interval.lifecycleSequence)
         latest.set(interval.reservationId, interval);
     }
-    /** Check only reached branches after choosing the latest lifecycle, before reading its full operation. */
+    const matchesByCriteria = new Map<string, ReservationQueryClauseMatches>();
+    /** Verify a reached branch before reading the full operation, without expanding all alternatives. */
     const eligible: ReservationQueryEligibleInterval[] = [];
     for (const interval of latest.values()) {
-      // Every latest interval came from the operation candidates whose origins were collected above.
-      const reachedClauses = clausesByOperationId.get(interval.operationId)!;
-      const membership = new Set(interval.indexKeys);
-      const matchingClauses = [...reachedClauses].filter(/** Keep only matching clause for this bounded operation. */ (clause) =>
-        reservationClauseMatchesKeys(clause, membership)
-      );
-      if (matchingClauses.length > 0) eligible.push({ interval, clauses: matchingClauses });
+      const { postings } = candidates.get(interval.operationId)!;
+      // A single filter need not be interned. Wider origins share only membership that the query can see.
+      let membership = interval.indexKeys;
+      let criteria: string | undefined;
+      if (postings.length > 1 || selected.clausesByPostingKey.get(postings[0]!)!.size > 1) {
+        const relevant: string[] = [];
+        for (const key of membership) if (queryKeys.has(key)) relevant.push(key);
+        membership = relevant.sort();
+        criteria = JSON.stringify([postings.sort(), membership]);
+      }
+      let matching = criteria === undefined ? undefined : matchesByCriteria.get(criteria);
+      if (matching === undefined) {
+        matching = new ReservationQueryClauseMatches(
+          reservationMatchingQueryClauses(selected.clausesByPostingKey, postings, new Set(membership))
+        );
+        if (criteria !== undefined) matchesByCriteria.set(criteria, matching);
+      }
+      if (!matching.entries().next().done) eligible.push({ interval, clauses: matching });
     }
     const operationFacts = await this.state.factsByKeys(
       Kind.ReservationOperation,
@@ -793,15 +859,16 @@ export class InventoryOnceIndexedReservations {
     for (let index = 0; index < eligible.length; index++) {
       const candidate = eligible[index]!;
       const operation = reservationOperationFromFact(operationFacts[index], candidate.interval);
-      const matches = candidate.clauses.some(/** Check whether any clause for this bounded operation. */ (clause) => {
+      for (const clause of candidate.clauses.entries()) {
         // Position clauses retain their own ancestry and deficit-pool flag; revision-wide clauses keep the original input.
         const residualInput: QueryInventorySegmentedReservationsInput =
           clause.positionQuery === undefined
             ? input
             : { ...input, positions: [clause.positionQuery] };
-        return inventoryReservationMatchesQuery(operation, residualInput);
-      });
-      if (matches) matched.push(operation);
+        if (!inventoryReservationMatchesQuery(operation, residualInput)) continue;
+        matched.push(operation);
+        break;
+      }
     }
     matched.sort(/** Keep results in stable persisted identity order. */ (left, right) =>
       left.reservationId < right.reservationId

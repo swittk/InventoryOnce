@@ -13,6 +13,7 @@ import {
 import {
   emptyInventoryWorldState,
   inventoryCatalogRootFromSnapshot,
+  inventoryReservationIndexClauses,
   inventoryReservationMatchesQuery,
   InventoryReservationQuerySelection,
 } from '../src/storage-api.js';
@@ -49,6 +50,7 @@ vi.mock('../src/storage-api.js', async (importOriginal) => {
   return {
     ...actual,
     /** Record the supplied public inputs while running the unchanged real matcher. */
+    inventoryReservationIndexClauses: vi.fn(actual.inventoryReservationIndexClauses),
     inventoryReservationMatchesQuery: vi.fn(actual.inventoryReservationMatchesQuery),
   };
 });
@@ -763,6 +765,47 @@ describe('InventoryOnce physical reservation interval index', () => {
       expect(fixture.reads.get(Kind.ReservationIndexInterval)).toBe(positions.length);
     }
   );
+
+  it.each([[64, true], [128, true], [64, false]] as const)(
+    'keeps shared shelf posting work linear for %i selected lots (eligible: %s)', async (count, eligible) => {
+    const fixture = await createFixture(false);
+    const history: InventoryReservationOperation[] = [];
+    const positions = [];
+    for (let index = 0; index < count; index++) {
+      history.push(operation({
+        id: 'shelf-claim-' + index, sequence: index + 1, at: 0,
+        selector: { itemId: positionA.itemId, placementNodeIds: ['interval-shelf'],
+          ...(eligible ? {} : { ownerIds: ['unselected-owner-' + index] }),
+        },
+      }));
+      if (!eligible) history.push(operation({
+        id: 'other-shelf-' + index, sequence: count + index + 1, at: 0,
+        selector: { itemId: positionA.itemId, placementNodeIds: ['other-shelf'], ownerIds: [positionA.ownerId!] },
+      }));
+      positions.push({ position: { ...positionA, lotId: 'selected-lot-' + index }, ancestry: ['interval-shelf'] });
+    }
+    const world = worldFromOperations(history, history.length);
+    await fixture.state.apply(inventoryOnceStatePlanFromWorlds(undefined, world, fixture.roots), world.revision);
+    // Instrument the real core-posting groups, including their reads during routing and residual matching.
+    const builder = vi.mocked(inventoryReservationIndexClauses);
+    const build = builder.getMockImplementation()!;
+    let keyGroupReads = 0;
+    builder.mockImplementationOnce((...input) => build(...input).map(clause => ({
+      ...clause,
+      groups: clause.groups.map(group => ({
+        get keys() { keyGroupReads++; return group.keys; },
+      })),
+    })));
+    const matcher = vi.mocked(inventoryReservationMatchesQuery);
+    matcher.mockClear();
+    fixture.reads.clear();
+    const result = await fixture.index.query({ atEpochMs: 10, positions }, fixture.qualifiedDimensionIdsForRevision);
+    expect(result.operations.map(value => value.operationId)).toEqual(eligible ? history.map(value => value.operationId).sort() : []);
+    expect(fixture.reads.get(Kind.ReservationIndexInterval)).toBe(count);
+    expect(fixture.reads.get(Kind.ReservationOperation) ?? 0).toBe(eligible ? count : 0);
+    expect(matcher).toHaveBeenCalledTimes(eligible ? count : 0);
+    expect(keyGroupReads).toBeLessThanOrEqual((eligible ? 31 : 46) * count);
+  });
 
   it('keeps both matching claims when selected positions share a posting, regardless of input order', async () => {
     const fixture = await createFixture(false);
