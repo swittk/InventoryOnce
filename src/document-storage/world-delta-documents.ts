@@ -1,0 +1,168 @@
+import type { InventoryCommittedEvent } from '../index.js';
+import type { InventoryOnceAtomicDocument, InventoryOncePublicationDocumentPort } from './document-port.js';
+import { inventoryOnceDurableDigest, inventoryOnceDurableObjectId } from './immutable-blob-store.js';
+import { INVENTORY_ONCE_HEAD_CLASS, InventoryOnceFenceKind } from './publication-documents.js';
+
+/** Portable immutable world-delta document family. */
+export const INVENTORY_ONCE_WORLD_DELTA_FAMILY = 'world-delta';
+
+/** Retained payload and digests of the original native world-delta encoding. */
+export interface InventoryOnceWorldDeltaDocument {
+  /** Namespace shared by the head and delta chain. */
+  readonly namespaceId: string;
+  /** Frozen operation retry identity. */
+  readonly operationId: string;
+  /** Intent frozen by the authority for this operation. */
+  readonly intentFingerprint: string;
+  /** Previous immutable delta within this published checkpoint. */
+  readonly previousDeltaId: string;
+  /** Revision on which the planner operated. */
+  readonly baseRevision: number;
+  /** Exact revision selected when this native append commits. */
+  readonly nextRevision: number;
+  /** Original authority time used for replay. */
+  readonly recordedAtEpochMs: number;
+  /** Canonical accepted event, or literal JSON null. */
+  readonly eventJson: string;
+  /** Digest of the exact retained event JSON. */
+  readonly eventSha256: string;
+  /** Count-book delta, or literal JSON null. */
+  readonly countDeltaJson: string;
+  /** Digest of the exact retained count delta JSON. */
+  readonly countDeltaSha256: string;
+  /** Reservation-book delta, or literal JSON null. */
+  readonly reservationDeltaJson: string;
+  /** Digest of the exact retained reservation delta JSON. */
+  readonly reservationDeltaSha256: string;
+  /** Exact state plan for bounded repair of the published revision. */
+  readonly stateChangesJson: string;
+  /** Digest of the exact retained state plan JSON. */
+  readonly stateChangesSha256: string;
+}
+
+/** Frozen operation data needed to produce a native append; no costing or planner policy. */
+export interface InventoryOnceWorldDeltaStageInput {
+  /** Frozen operation retry identity. */
+  readonly operationId: string;
+  /** Intent frozen by the authority for this operation. */
+  readonly intentFingerprint: string;
+  /** Previous immutable delta within this published checkpoint. */
+  readonly previousDeltaId: string;
+  /** Revision on which the planner operated. */
+  readonly baseRevision: number;
+  /** Exact revision selected when this native append commits. */
+  readonly nextRevision: number;
+  /** Original authority time used for replay. */
+  readonly recordedAtEpochMs: number;
+  /** Selected event; eventless plans use the staged fence path. */
+  readonly event?: InventoryCommittedEvent | undefined;
+  /** Already accepted count-book changes. */
+  readonly countDelta?: object | undefined;
+  /** Already accepted reservation-book changes. */
+  readonly reservationDelta?: object | undefined;
+  /** Already accepted state repair plan. */
+  readonly statePlan: object;
+}
+
+/** Published head fields compared by the unfenced native append. */
+export interface InventoryOnceAppendHead {
+  /** Number of committed events before the append. */
+  readonly recordSequence: number;
+  /** Published revision before the append. */
+  readonly revision: number;
+  /** Base world commitment when the planner selected its work. */
+  readonly worldRoot: string;
+  /** Exact previously published delta chain tip. */
+  readonly worldDeltaHeadId: string;
+  /** Number of retained deltas since the checkpoint. */
+  readonly worldDeltaCount: number;
+}
+
+/** Own deterministic world-delta rows and their native pointer update in the document protocol. */
+export class InventoryOnceWorldDeltaDocuments {
+  /** One selected row can be shared between journal and state repair. */
+  private cachedDelta: {
+    /** Identity of the last verified immutable row. */
+    readonly id: string;
+    /** Evidence retained for the second repair pass. */
+    readonly value: InventoryOnceWorldDeltaDocument;
+  } | undefined;
+
+  /** Bind a namespace, singleton head, and selected durable row codec. */
+  constructor(
+    /** Atomic document persistence. */
+    private readonly documents: InventoryOncePublicationDocumentPort,
+    /** Namespace included in row identities. */
+    private readonly namespaceId: string,
+    /** Exact singleton head identity. */
+    private readonly headObjectId: string,
+    /** Storage-boundary decoder for the already deployed scalar layout. */
+    private readonly decode: (row: InventoryOnceAtomicDocument | undefined) => InventoryOnceWorldDeltaDocument,
+  ) {}
+
+  /** Preserve the published identity tuple for both immediate and staged native operations. */
+  id(baseRevision: number, operationId: string): string {
+    return inventoryOnceDurableObjectId(
+      JSON.stringify(['inventoryonce:world-delta:v1', this.namespaceId, baseRevision, operationId]),
+    );
+  }
+
+  /** Decode and verify the state evidence used by both published-index repair passes. */
+  async readPublished(id: string): Promise<InventoryOnceWorldDeltaDocument> {
+    if (this.cachedDelta?.id === id) return this.cachedDelta.value;
+    const value = this.decode(await this.documents.read(INVENTORY_ONCE_WORLD_DELTA_FAMILY, id));
+    if (value.namespaceId !== this.namespaceId)
+      throw new Error('InventoryOnce delta namespace mismatch.');
+    if (inventoryOnceDurableDigest(value.stateChangesJson) !== value.stateChangesSha256)
+      throw new Error('InventoryOnce state repair evidence digest mismatch.');
+    this.cachedDelta = { id, value };
+    return value;
+  }
+
+  /** Freeze one exact plan; report a competing same-id row without modifying the retained row. */
+  async stage(input: InventoryOnceWorldDeltaStageInput): Promise<boolean> {
+    const eventJson = JSON.stringify(input.event ?? null);
+    const countDeltaJson = JSON.stringify(input.countDelta ?? null);
+    const reservationDeltaJson = JSON.stringify(input.reservationDelta ?? null);
+    const stateChangesJson = JSON.stringify(input.statePlan);
+    const id = this.id(input.baseRevision, input.operationId);
+    const row = {
+      namespaceId: this.namespaceId, operationId: input.operationId,
+      intentFingerprint: input.intentFingerprint, previousDeltaId: input.previousDeltaId,
+      baseRevision: input.baseRevision, nextRevision: input.nextRevision,
+      recordedAtEpochMs: input.recordedAtEpochMs,
+      eventJson, eventSha256: inventoryOnceDurableDigest(eventJson),
+      countDeltaJson, countDeltaSha256: inventoryOnceDurableDigest(countDeltaJson),
+      reservationDeltaJson, reservationDeltaSha256: inventoryOnceDurableDigest(reservationDeltaJson),
+      stateChangesJson, stateChangesSha256: inventoryOnceDurableDigest(stateChangesJson),
+    };
+    await this.documents.create(INVENTORY_ONCE_WORLD_DELTA_FAMILY, id, row);
+    const retained = this.decode(await this.documents.read(INVENTORY_ONCE_WORLD_DELTA_FAMILY, id));
+    return JSON.stringify(retained) === JSON.stringify(this.decode(row));
+  }
+
+  /** Point the singleton at staged event evidence only if the originally repaired head still matches. */
+  async publishAppend(head: InventoryOnceAppendHead, id: string, event: InventoryCommittedEvent, rootsJson: string): Promise<boolean> {
+    return this.documents.compareAndSet(
+      INVENTORY_ONCE_HEAD_CLASS,
+      this.headObjectId,
+      {
+        revision: head.revision,
+        worldRoot: head.worldRoot,
+        fenceKind: InventoryOnceFenceKind.None,
+        worldDeltaHeadId: head.worldDeltaHeadId,
+        worldDeltaCount: head.worldDeltaCount,
+        journalIndexedThrough: head.recordSequence,
+        stateIndexedRevision: head.revision,
+      },
+      {
+        revision: head.revision + 1,
+        recordSequence: event.recordSequence,
+        worldRoot: '',
+        stateRootsJson: rootsJson,
+        worldDeltaHeadId: id,
+        worldDeltaCount: head.worldDeltaCount + 1,
+      },
+    );
+  }
+}
