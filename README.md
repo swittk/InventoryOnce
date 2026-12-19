@@ -601,3 +601,18 @@ The assurance audit includes the `/migrations` surface and every public input/ou
 ## Opening-snapshot workflow disposition
 
 Opening-snapshot migration treats the current `InventoryStock` and lot state as physical authority at the frozen snapshot time. Legacy pending or started workflow rows whose historical outcome is unknown are retained as typed `snapshot-superseded-do-not-replay` audit evidence rather than guessed as completed or aborted. A disposition contributes no physical event, is part of the reviewed plan digest, survives durable applying and terminal manifest compaction, rejects changed-disposition retry, and cannot later resume after the legacy writer fence. Algebraic disagreement or unresolved unit identity still blocks migration.
+
+### Document database publication repair
+
+Document-backed adapters can import `InventoryDocumentPublicationRepair` from
+`@inventoryonce/core/document-storage`. Use one instance per durable namespace.
+Pass it the authoritative head and call `repair(head)` before indexed reads or
+before publishing another revision. It completes the contiguous journal first,
+then applies current state, and re-reads the durable head after either cursor CAS.
+
+The port selects only committed evidence and must make journal and state writes
+idempotent across processes. Compare-and-set must include the observed revision
+and cursor, plus the published event sequence for the journal. The caller still
+owns document schemas, keys, access controls, and any application projection
+effects. This adapter does not publish inventory, choose costing or translate
+external migration data.
