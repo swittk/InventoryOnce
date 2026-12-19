@@ -3,9 +3,9 @@
     "authorityMethods": 14,
     "callAndConstructSignatures": 733,
     "classMethods": 134,
-    "compilerCallGraphCallables": 8143,
-    "compilerCallGraphEdges": 25123,
-    "compilerCallGraphTestRoots": 81,
+    "compilerCallGraphCallables": 8187,
+    "compilerCallGraphEdges": 25164,
+    "compilerCallGraphTestRoots": 83,
     "compilerCallGraphUnresolvedApis": 0,
     "compilerCallGraphWitnessedApis": 733,
     "directExecutableApis": 371,
@@ -1609,6 +1609,10 @@
         {
           "occurrences": 2,
           "path": "src/deficits.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/publication-repair.ts"
         },
         {
           "occurrences": 37,
@@ -7135,6 +7139,10 @@
         {
           "occurrences": 2,
           "path": "src/deficits.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/publication-repair.ts"
         },
         {
           "occurrences": 37,
@@ -12756,6 +12764,14 @@
         {
           "occurrences": 9,
           "path": "src/counts.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/publication-repair.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/state-plan-repair.ts"
         },
         {
           "occurrences": 5,
@@ -19164,6 +19180,10 @@
           "path": "src/counts.ts"
         },
         {
+          "occurrences": 11,
+          "path": "src/document-storage/publication-repair.ts"
+        },
+        {
           "occurrences": 95,
           "path": "src/event-query.ts"
         },
@@ -22666,6 +22686,14 @@
           "path": "src/deficits.ts"
         },
         {
+          "occurrences": 10,
+          "path": "src/document-storage/publication-repair.ts"
+        },
+        {
+          "occurrences": 9,
+          "path": "src/document-storage/state-plan-repair.ts"
+        },
+        {
           "occurrences": 4,
           "path": "src/event-query.ts"
         },
@@ -25408,6 +25436,14 @@
         {
           "occurrences": 7,
           "path": "src/deficits.ts"
+        },
+        {
+          "occurrences": 10,
+          "path": "src/document-storage/publication-repair.ts"
+        },
+        {
+          "occurrences": 9,
+          "path": "src/document-storage/state-plan-repair.ts"
         },
         {
           "occurrences": 4,
@@ -61104,6 +61140,14 @@
           "path": "src/commands.ts"
         },
         {
+          "occurrences": 5,
+          "path": "src/document-storage/publication-repair.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/state-plan-repair.ts"
+        },
+        {
           "occurrences": 2,
           "path": "src/events.ts"
         },
@@ -93564,6 +93608,18 @@
           "path": "src/counts.ts"
         },
         {
+          "occurrences": 3,
+          "path": "src/document-storage/publication-repair.ts"
+        },
+        {
+          "occurrences": 15,
+          "path": "src/document-storage/state-plan-repair.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage-api.ts"
+        },
+        {
           "occurrences": 141,
           "path": "src/facade.ts"
         },
@@ -96652,6 +96708,10 @@
           "path": "src/counts.ts"
         },
         {
+          "occurrences": 11,
+          "path": "src/document-storage/publication-repair.ts"
+        },
+        {
           "occurrences": 95,
           "path": "src/event-query.ts"
         },
@@ -97030,6 +97090,10 @@
         {
           "occurrences": 6,
           "path": "src/counts.ts"
+        },
+        {
+          "occurrences": 3,
+          "path": "src/document-storage/publication-repair.ts"
         },
         {
           "occurrences": 14,
@@ -103288,6 +103352,10 @@
           "path": "src/counts.ts"
         },
         {
+          "occurrences": 11,
+          "path": "src/document-storage/publication-repair.ts"
+        },
+        {
           "occurrences": 95,
           "path": "src/event-query.ts"
         },
@@ -103652,6 +103720,10 @@
         {
           "occurrences": 6,
           "path": "src/counts.ts"
+        },
+        {
+          "occurrences": 3,
+          "path": "src/document-storage/publication-repair.ts"
         },
         {
           "occurrences": 14,
@@ -115004,6 +115076,18 @@
           "path": "src/counts.ts"
         },
         {
+          "occurrences": 3,
+          "path": "src/document-storage/publication-repair.ts"
+        },
+        {
+          "occurrences": 15,
+          "path": "src/document-storage/state-plan-repair.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage-api.ts"
+        },
+        {
           "occurrences": 141,
           "path": "src/facade.ts"
         },
@@ -116123,6 +116207,14 @@
         {
           "occurrences": 9,
           "path": "src/counts.ts"
+        },
+        {
+          "occurrences": 2,
+          "path": "src/document-storage/publication-repair.ts"
+        },
+        {
+          "occurrences": 1,
+          "path": "src/document-storage/state-plan-repair.ts"
         },
         {
           "occurrences": 5,

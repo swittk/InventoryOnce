@@ -3,8 +3,14 @@ export type InventoryDocumentStateRepairPlan<Roots, Row, Page> = {
   /** Roots selected by the authority head for the entire plan. */
   readonly roots: Roots;
 } & (
-  | { /** Inline rows, including deletion markers. */ readonly rows: readonly Row[] }
-  | { /** In-order references bound by the retained immutable manifest. */ readonly pages: readonly Page[] }
+  | {
+      /** Inline rows, including deletion markers. */
+      readonly rows: readonly Row[];
+    }
+  | {
+      /** In-order references bound by the retained immutable manifest. */
+      readonly pages: readonly Page[];
+    }
 );
 
 /** Apply one selected state plan without collecting all of its repair rows in memory. */
@@ -16,7 +22,10 @@ export interface InventoryDocumentStateRepairInput<Roots, Row, Page> {
   /** The already selected plan from the host's immutable evidence. */
   readonly plan: InventoryDocumentStateRepairPlan<Roots, Row, Page>;
   /** Verify and load a single immutable page before any effect for that page. */
-  readPage(reference: Page): Promise<{ readonly rows: readonly Row[] }>;
+  readPage(reference: Page): Promise<{
+    /** The facts and deletion markers stored in this verified page. */
+    readonly rows: readonly Row[];
+  }>;
   /** Persist optional host evidence before overwriting the prior rows. Must be retry safe. */
   beforeApply?(revision: number, pageIndex: number, rows: readonly Row[]): Promise<void>;
   /** Apply exactly the selected rows at the published revision. Must be retry safe. */

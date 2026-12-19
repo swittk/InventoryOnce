@@ -1,3 +1,4 @@
+import * as documentStorage from "../src/document-storage-api.js";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -66,7 +67,7 @@ describe("public export boundaries", () => {
     expect(hasExport(migrations, "applyInventoryMigrationPlan")).toBe(true);
   });
 
-  it("publishes only root, kernel, storage, and migrations package entrypoints", () => {
+  it("keeps document repair in its optional package entrypoint", () => {
     // JSON.parse returns any; narrow only the manifest keys this test reads, leaving values unknown by design.
     const packageManifest = JSON.parse(
       readFileSync(path.resolve(__dirname, "../package.json"), "utf8")
@@ -74,9 +75,12 @@ describe("public export boundaries", () => {
     const entrypoints = Object.keys(packageManifest.exports ?? {}).sort();
     expect(entrypoints).toEqual([
       ".",
+      "./document-storage",
       "./kernel",
       "./migrations",
       "./storage",
     ]);
+    expect(typeof documentStorage.InventoryDocumentPublicationRepair).toBe("function");
+    expect(typeof documentStorage.applyInventoryDocumentStatePlan).toBe("function");
   });
 });
