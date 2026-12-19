@@ -807,6 +807,39 @@ describe('InventoryOnce physical reservation interval index', () => {
     expect(keyGroupReads).toBeLessThanOrEqual((eligible ? 31 : 46) * count);
   });
 
+  it.each([32, 64])('does not hydrate %i live shelf intervals for an expired required lot', async count => {
+    const fixture = await createFixture(false);
+    const shelf = positionA.placementNodeId!;
+    const lotId = 'target-lot';
+    const history: InventoryReservationOperation[] = [];
+    for (let index = 0; index < count; index++) {
+      history.push(operation({ id: 'shelf-' + index, sequence: index + 1, at: 0,
+        selector: { itemId: positionA.itemId, placementNodeIds: [shelf], lotIds: ['other-lot'] } }));
+    }
+    for (let index = 0; index <= count; index++) {
+      history.push(operation({ id: 'expired-target-' + index, sequence: count + index + 1,
+        at: 0, expiresAt: 5,
+        selector: { itemId: positionA.itemId, placementNodeIds: ['other-shelf'], lotIds: [lotId] } }));
+    }
+    const world = worldFromOperations(history, history.length);
+    await fixture.state.apply(inventoryOnceStatePlanFromWorlds(undefined, world, fixture.roots), world.revision);
+    fixture.reads.clear();
+    expect(await selected(fixture, 10, { ...positionA, lotId })).toEqual([]);
+    expect(fixture.reads.get(Kind.ReservationIndexInterval) ?? 0).toBe(0);
+    expect(fixture.reads.get(Kind.ReservationIndexNode) ?? 0).toBeLessThan(count);
+    const wildcard = operation({ id: 'live-wildcard', sequence: history.length + 1, at: 0,
+      selector: { itemId: positionA.itemId, placementNodeIds: [shelf] } });
+    await publish(fixture, wildcard);
+    expect(await selected(fixture, 10, { ...positionA, lotId })).toEqual(['live-wildcard']);
+    await publish(fixture, operation({ id: 'released-wildcard', sequence: history.length + 2, at: 8,
+      previous: wildcard, kind: InventoryReservationOperationKind.Release,
+      status: InventoryReservationStatus.Released }));
+    expect(await selected(fixture, 7, { ...positionA, lotId })).toEqual(['live-wildcard']);
+    fixture.reads.clear();
+    expect(await selected(fixture, 10, { ...positionA, lotId })).toEqual([]);
+    expect(fixture.reads.get(Kind.ReservationIndexInterval) ?? 0).toBe(0);
+  });
+
   it.each([32, 64])('routes %i distinct lot claims within one shared shelf posting', async count => {
     const fixture = await createFixture(false);
     const shelf = positionA.placementNodeId!;

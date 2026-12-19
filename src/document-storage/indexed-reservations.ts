@@ -29,6 +29,7 @@ import {
   inventoryOnceReservationInterval,
   inventoryOnceReservationLeaf,
   inventoryOnceReservationNodeKey,
+  inventoryOnceReservationTreeRoot,
   refreshInventoryOnceReservationNode,
   type InventoryOnceReservationInterval,
   type InventoryOnceReservationTreeNode,
@@ -606,19 +607,16 @@ export class InventoryOnceIndexedReservations {
       }
       if (!node) throw new Error('InventoryOnce reservation interval change has no touched root.');
       changes.put(
-        inventoryOnceStateFact(Kind.ReservationIndexRoot, key, {
-          indexKey: key,
-          operationId: node.operationId,
-          size: node.size,
-        })
+        inventoryOnceStateFact(Kind.ReservationIndexRoot, key, inventoryOnceReservationTreeRoot(node))
       );
     }
     return changes.result();
   }
 
-  /** Read core-selected roots by exact keys; missing roots mean no postings, while wrong identities are corruption. */
+  /** Read exact roots, omitting temporally exhausted postings before choosing a physical key group. */
   private async queryRoots(
-    selectedKeys: ReadonlySet<string>
+    selectedKeys: ReadonlySet<string>,
+    atEpochMs?: number,
   ): Promise<ReadonlyMap<string, InventoryOnceReservationTreeRoot>> {
     /** Exact roots let every core clause choose its smallest physical OR group before following nodes. */
     const keys = [...selectedKeys];
@@ -630,6 +628,8 @@ export class InventoryOnceIndexedReservations {
       const root = JSON.parse(fact.payloadJson) as InventoryOnceReservationTreeRoot;
       if (root.indexKey !== keys[index])
         throw new Error('InventoryOnce reservation interval root identity mismatch.');
+      if (atEpochMs !== undefined && root.latestUntil !== null && root.latestUntil <= atEpochMs)
+        continue;
       roots.set(root.indexKey, root);
     }
     return roots;
@@ -725,7 +725,7 @@ export class InventoryOnceIndexedReservations {
       };
     const clauses = inventoryReservationIndexClauses(query, qualifiedDimensionIdsForRevision);
     const { nodes } = await this.queryCandidateNodes(
-      await this.queryRoots(reservationQueryPostingKeys(clauses)),
+      await this.queryRoots(reservationQueryPostingKeys(clauses), input.atEpochMs),
       clauses,
       input.atEpochMs
     );
@@ -877,7 +877,7 @@ export class InventoryOnceIndexedReservations {
       );
     const clauses = inventoryReservationIndexClauses(input, qualifiedDimensionIdsForRevision);
     const queryKeys = reservationQueryPostingKeys(clauses);
-    const roots = await this.queryRoots(queryKeys);
+    const roots = await this.queryRoots(queryKeys, input.atEpochMs);
     if (input.selection === InventoryReservationQuerySelection.BroadRepresentatives) {
       return this.queryBroadRepresentatives(input, roots, clauses);
     }

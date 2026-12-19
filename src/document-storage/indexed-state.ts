@@ -1,3 +1,4 @@
+import { compareInventoryIdentityText } from '../ordering.js';
 import {
   INVENTORY_ONCE_STATE_RECORD_FAMILY,
   InventoryOnceStateRecordFields,
@@ -482,11 +483,14 @@ export function inventoryOnceStatePlan(
       if (value) placement = changeAggregate(placement, value, 1);
     }
   }
-  rows.sort(
-    /** Keep results in stable persisted identity order. */
-    (a, b) => a.recordKind.localeCompare(b.recordKind) || a.recordKey.localeCompare(b.recordKey)
-  );
+  rows.sort(compareStateFactIdentity);
   return { rows, roots: { position, placement } };
+}
+
+/** Compare repair keys in the same locale-independent order on every writer. */
+function compareStateFactIdentity(left: InventoryOnceStateFact, right: InventoryOnceStateFact): number {
+  return compareInventoryIdentityText(left.recordKind, right.recordKind) ||
+    compareInventoryIdentityText(left.recordKey, right.recordKey);
 }
 
 /** Pure host facts produced from either side of a canonical world comparison. */
@@ -525,12 +529,7 @@ export function inventoryOnceStatePlanFromWorlds(
     }
   }
   return {
-    rows: [...rows.values()].sort(
-      /** Keep results in stable persisted identity order. */
-      (left, right) =>
-        left.recordKind.localeCompare(right.recordKind) ||
-        left.recordKey.localeCompare(right.recordKey)
-    ),
+    rows: [...rows.values()].sort(compareStateFactIdentity),
     roots: plan.roots,
   };
 }

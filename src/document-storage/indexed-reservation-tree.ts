@@ -61,6 +61,13 @@ export interface InventoryOnceReservationTreeRoot {
   readonly operationId: string;
   /** Total nodes under this root, used only for choosing a physical access path. */
   readonly size: number;
+  /** Latest exclusive end for the entire posting; null means it contains an unbounded interval. */
+  readonly latestUntil: number | null;
+}
+
+/** Publish one authoritative posting summary, for both incremental and complete indexes. */
+export function inventoryOnceReservationTreeRoot(node: InventoryOnceReservationTreeNode): InventoryOnceReservationTreeRoot {
+  return { indexKey: node.indexKey, operationId: node.operationId, size: node.size, latestUntil: node.latestUntil };
 }
 
 /** Complete physical rows produced only when an explicit full world is indexed. */
@@ -238,7 +245,7 @@ export function inventoryOnceReservationTrees(
       return node;
     };
     const root = build(0, values.length)!;
-    roots.push({ indexKey, operationId: root.operationId, size: root.size });
+    roots.push(inventoryOnceReservationTreeRoot(root));
   }
   return {
     roots,

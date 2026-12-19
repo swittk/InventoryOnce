@@ -20,6 +20,7 @@ import {
   type InventoryOnceAtomicDocument,
   type InventoryOnceAtomicDocumentPort,
 } from '../src/document-storage-api.js';
+import { inventoryOnceStatePlan, inventoryOnceStatePlanFromWorlds } from '../src/document-storage/indexed-state.js';
 import { InventoryOnceIndexedReaders } from '../src/document-storage/indexed-state-readers.js';
 import { withInventoryReadSnapshot } from '../src/document-storage/read-snapshot.js';
 
@@ -455,6 +456,86 @@ it('does not publish a compact event when its receipt aborts before selecting th
   expect((await storage.readSegmentedStockHead()).recordSequence).toBe(head.recordSequence);
   expect((await storage.readOperation(draft.operationId))?.state).toBe('aborted');
   expect(Object.values((await storage.readWorld()).projection.positions)).toHaveLength(0);
+});
+
+it('retries a rejected host-fact read only after publication advances', async () => {
+  class ProjectionReader extends AtomicDocumentInventoryOnceDurableStorage {
+    readProjection(read: (revision: number) => Promise<number>) {
+      return this.withPublishedFacts(read, 'projection changed');
+    }
+  }
+  const { port } = shortPagePort();
+  const namespaceId = 'host-fact-revision-race';
+  const reader = new ProjectionReader({ documents: port, namespaceId });
+  const peer = new AtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId });
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [defineScalarInventoryItem({ itemId: 'supply', revisionId: 'v1', unit: 'piece' })],
+    activeItemRevisionIds: { supply: 'v1' },
+  });
+  const inventory = createInventoryOnce({ storage: peer, catalog, clock: { nowEpochMs: () => 20 } });
+  const observed: number[] = [];
+  const mismatch = new Error('host summary and detail did not agree');
+  const selected = await reader.readProjection(async revision => {
+    observed.push(revision);
+    if (observed.length === 1) {
+      await inventory.stock.receive({ operationId: 'intervening-receipt', occurredAtEpochMs: 1,
+        to: { itemId: 'supply', placementNodeId: 'store' }, amount: stockAmount('1', 'piece') });
+      throw mismatch;
+    }
+    return revision;
+  });
+  expect(observed).toHaveLength(2);
+  expect(selected).toBe(observed[0]! + 1);
+  const sameRevisionFailure = vi.fn(async () => { throw mismatch; });
+  await expect(reader.readProjection(sameRevisionFailure)).rejects.toBe(mismatch);
+  expect(sameRevisionFailure).toHaveBeenCalledTimes(1);
+});
+
+it('orders durable repair facts by UTF-16 identity rather than the writer locale', async () => {
+  const rows = [
+    inventoryOnceStateFact('ä', 'one', 1),
+    inventoryOnceStateFact('z', 'ä', 2),
+    inventoryOnceStateFact('z', 'z', 3),
+  ];
+  const roots = emptyInventoryOnceStateRoots();
+  expect(inventoryOnceStatePlan([], rows, roots).rows.map(row => [row.recordKind, row.recordKey]))
+    .toEqual([['z', 'z'], ['z', 'ä'], ['ä', 'one']]);
+  const { port } = shortPagePort();
+  const storage = new AtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId: 'unicode-order' });
+  const world = await storage.readWorld();
+  expect(inventoryOnceStatePlanFromWorlds(undefined, world, roots, () => rows).rows
+    .filter(row => row.recordKind === 'z' || row.recordKind === 'ä')
+    .map(row => [row.recordKind, row.recordKey])).toEqual([['z', 'z'], ['z', 'ä'], ['ä', 'one']]);
+});
+
+it('does not publish a declined event without a world projector to update host facts', async () => {
+  const { port } = shortPagePort();
+  const namespaceId = 'event-declined-without-world-projector';
+  let decline = false;
+  const storage = new AtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId,
+    extension: {
+      factKinds: ['test-summary'],
+      async projectEvent() {
+        return decline ? undefined : [inventoryOnceStateFact('test-summary', 'total', 1)];
+      },
+    },
+  });
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [defineScalarInventoryItem({ itemId: 'supply', revisionId: 'v1', unit: 'piece' })],
+    activeItemRevisionIds: { supply: 'v1' },
+  });
+  const inventory = createInventoryOnce({ storage, catalog, clock: { nowEpochMs: () => 20 } });
+  const to = { itemId: 'supply', placementNodeId: 'store' };
+  await inventory.stock.receive({ operationId: 'first', occurredAtEpochMs: 1, to, amount: stockAmount('1', 'piece') });
+  const facts = new InventoryOnceIndexedState(port, namespaceId);
+  const before = await storage.readWorld();
+  expect(await facts.value('test-summary', 'total')).toBe(1);
+  decline = true;
+  await expect(inventory.stock.receive({ operationId: 'declined', occurredAtEpochMs: 2, to,
+    amount: stockAmount('1', 'piece') })).rejects.toThrow('requires a world projector');
+  expect((await storage.readWorld()).revision).toBe(before.revision);
+  expect(await facts.value('test-summary', 'total')).toBe(1);
+  expect(await storage.readOperation('declined')).toBeUndefined();
 });
 
 it('keeps world-only projection facts in step with ordinary receipts', async () => {

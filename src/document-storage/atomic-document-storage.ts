@@ -262,7 +262,7 @@ export interface InventoryOnceDocumentExtension<CountEvidence = never> {
   prepareCountStart?(input: PrepareInventorySegmentedCountStartInput): InventoryMetadata | undefined;
   /** Validate count policy before any command write and return reversible event planning evidence. */
   validateCount?(count: InventoryCount, event?: InventoryEventDraft): CountEvidence | undefined;
-  /** Return one final replacement or tombstone per changed (recordKind, recordKey); undefined declines native publication. */
+  /** Return one final replacement or tombstone per changed (recordKind, recordKey); undefined requires projectWorld. */
   projectEvent?(
     event: InventoryCommittedEvent,
     roots: InventoryOnceStateRoots,
@@ -839,7 +839,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   ): Promise<InventoryScopedStockPool> {
     return this.readWithPublishedRevision(
       /** Read only the requested stock scope. */
-      (readers: InventoryOnceIndexedReaders) => readers.stockPool(input),
+      async (head) => (await this.indexedReaders(head)).stockPool(input),
       'InventoryOnce stock pool changed while reading.'
     );
   }
@@ -850,24 +850,26 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   ): Promise<InventorySegmentedDirectContents> {
     return this.readWithPublishedRevision(
       /** Read all parts of the direct-contents proof against one revision. */
-      (readers: InventoryOnceIndexedReaders) => readers.directContents(input),
+      async (head) => (await this.indexedReaders(head)).directContents(input),
       'InventoryOnce direct contents changed while reading.'
     );
   }
 
   /** A slow peer may advance publication while several mutable indexes are read. */
   private async readWithPublishedRevision<T>(
-    read: (readers: InventoryOnceIndexedReaders) => Promise<T>,
+    read: (head: InventoryOnceHeadState) => Promise<T>,
     conflict: string,
   ): Promise<T> {
     for (let attempt = 0; attempt < 8; attempt++) {
       const head = await this.readHead();
+      let value: T;
       try {
-        const value = await read(await this.indexedReaders(head));
-        if ((await this.readHead()).revision === head.revision) return value;
+        value = await read(head);
       } catch (error) {
         if ((await this.readHead()).revision === head.revision) throw error;
+        continue;
       }
+      if ((await this.readHead()).revision === head.revision) return value;
     }
     throw new Error(conflict);
   }
@@ -891,12 +893,11 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     read: (revision: number, facts: InventoryOnceDocumentFactReader) => Promise<T>,
     conflictMessage: string,
   ): Promise<T> {
-    for (let attempt = 0; attempt < 8; attempt++) {
-      const head = await this.readHead();
-      const value = await read(head.revision, this.state);
-      if ((await this.readHead()).revision === head.revision) return value;
-    }
-    throw new Error(conflictMessage);
+    return this.readWithPublishedRevision(
+      /** Host and built-in reads retry on the same publication boundary. */
+      (head) => read(head.revision, this.state),
+      conflictMessage
+    );
   }
 
   /** Read a current placement definition through its exact stored identity. */
@@ -918,7 +919,10 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     const extension = this.extension;
     if (!extension?.projectEvent) return physical;
     const facts = await extension.projectEvent(event, physical.roots, this.state, countEvidence);
-    if (facts === undefined) return undefined;
+    if (facts === undefined) {
+      if (extension.projectWorld) return undefined;
+      throw new Error('InventoryOnce declining event projection requires a world projector.');
+    }
     this.assertExtensionFacts(facts);
     return { rows: [...physical.rows, ...facts], roots: physical.roots };
   }

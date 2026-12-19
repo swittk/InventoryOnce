@@ -635,7 +635,8 @@ An extension that supplies only `projectWorld` uses full-world publication so
 its facts cannot lag behind native changes. Supply `projectEvent` to maintain
 them on native event publication as well. Return one final fact or tombstone per
 `(recordKind, recordKey)` in a projection, not an ordered list of edits to a key.
-A native projector can return `undefined` to request full-world publication.
+A native projector can return `undefined` to request full-world publication when
+`projectWorld` is configured. Use an empty list when an event changes no host facts.
 
 The application can validate count inputs and capture idempotent projection
 evidence through `beforeStatePage`. Its predecessor reader serves only the
