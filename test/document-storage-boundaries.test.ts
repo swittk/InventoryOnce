@@ -865,6 +865,64 @@ it('keeps a staged stock plan eligible when an unrelated abort changes only the 
   expect(positions[0]?.measurements.primary.quantity.amountMinor).toBe(1);
 });
 
+it('keeps a staged transfer eligible when an unrelated canonical claim materializes the same revision', async () => {
+  const { rows, port } = shortPagePort();
+  const namespaceId = 'staged-transfer-materialized-base';
+  const { storage, draft, catalog } = await compactInventoryFixture(namespaceId, port);
+  const opening = await storage.commitSegmentedStockEvent(draft);
+  expect(opening).toBeDefined();
+  const base = await storage.readSegmentedStockHead();
+  const transferId = 'transfer';
+  const operationId = 'staged-transfer';
+  const peerId = 'unrelated-canonical-receipt';
+  const pause = new Error('pause canonical claim before writing');
+  const peer = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, documents: port,
+    failpoint({ stage, timing, operationId: id }) {
+      if (id === peerId && stage === InventoryStorageWriteStage.Begin && timing === 'after') throw pause;
+    },
+  });
+  const peerInventory = createInventoryOnce({ storage: canonicalForwardingStorage(peer), catalog,
+    clock: { nowEpochMs: () => 24 },
+  });
+  const position = { itemId: 'item', placementNodeId: 'source' };
+  let intervened = false;
+  const racer = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, failpoint() {}, documents: {
+    ...port,
+    async compareAndSet(family, id, expected, replacement) {
+      if (!intervened && family === INVENTORY_ONCE_HEAD_CLASS && replacement.fenceId === operationId) {
+        intervened = true;
+        const key = JSON.stringify([family, id]);
+        expect(rows.get(key)?.worldRoot).toBe('');
+        await expect(peerInventory.stock.receive({ operationId: peerId, occurredAtEpochMs: 4,
+          to: position, amount: stockAmount('3', 'piece') })).rejects.toBe(pause);
+        await storage.abort(peerId);
+        expect(rows.get(key)?.worldRoot).not.toBe('');
+        expect(await storage.readSegmentedStockHead()).toEqual(base);
+      }
+      return port.compareAndSet(family, id, expected, replacement);
+    },
+  } });
+  // The native transfer should finish this same invocation without a whole-world retry.
+  const fullWorldRead = vi.spyOn(racer, 'readWorld').mockRejectedValue(Error('unexpected canonical transfer publication'));
+  const inventory = createInventoryOnce({ storage: racer, catalog, clock: { nowEpochMs: () => 25 } });
+  const input = { operationId, transferId, occurredAtEpochMs: 5, transitPlacementNodeId: 'transit',
+    destinationPlacementNodeId: 'destination', lines: [{ lineId: 'one', from: position, amount: stockAmount('1', 'piece') }] };
+  const prepared = await inventory.transfers.prepare(input);
+  expect(intervened).toBe(true);
+  expect(prepared.transfer.status).toBe('prepared');
+  expect(prepared.receipt).toMatchObject({ operationId, worldRevision: base.worldRevision + 1, recordedAtEpochMs: 25 });
+  expect(await storage.readOperation(peerId)).toMatchObject({ state: 'aborted' });
+  expect((await storage.readSegmentedStockHead()).recordSequence).toBe(base.recordSequence + 1);
+  expect(await inventory.transfers.prepare(input)).toMatchObject({ receipt: prepared.receipt, replayed: true });
+  expect(fullWorldRead).not.toHaveBeenCalled();
+  const world = await storage.readWorld();
+  expect(world.projection.transfers[transferId]).toMatchObject({ status: 'prepared' });
+  const positions = Object.values(world.projection.positions);
+  expect(positions).toHaveLength(1);
+  expect(positions[0]).toMatchObject({ key: { placementNodeId: 'source' },
+    measurements: { primary: { quantity: { amountMinor: 1 } } } });
+});
+
 it.each(['world', 'decline', 'accept', 'race', 'refuse'] as const)('publishes transfers with a %s projection decision', async mode => {
   const { port } = shortPagePort();
   let advanceHead: (() => Promise<unknown>) | undefined;

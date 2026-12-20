@@ -1893,7 +1893,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         {
           revision: head.revision,
           recordSequence: head.recordSequence,
-          worldRoot: head.worldRoot,
+          worldRoot: observed.worldRoot,
           catalogRoot: plan.baseCatalogRoot,
           fenceKind: InventoryOnceFenceKind.None,
           fenceEpoch: observed.fenceEpoch,
@@ -1901,7 +1901,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
           journalIndexedThrough: head.recordSequence,
         },
         {
-          ...operationFenceReplacement(this.namespaceId, input, head.worldRoot, blob.blobId),
+          ...operationFenceReplacement(this.namespaceId, input, observed.worldRoot, blob.blobId),
           fenceEpoch: observed.fenceEpoch + 1,
         }
       );
@@ -1919,10 +1919,10 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       }
       if (current.fenceKind !== InventoryOnceFenceKind.None)
         assertHeadCanClaimOperation(current, head.revision);
-      // An unrelated begin/abort can advance only the fence, not the world
-      // against which these exact event and state rows were frozen.
+      // An unrelated canonical claim can materialize this same publication.
+      // Retry with its current root in both the claim and the new fence.
       if (current.revision !== head.revision || current.recordSequence !== head.recordSequence ||
-          current.worldRoot !== head.worldRoot || current.catalogRoot !== head.catalogRoot ||
+          current.catalogRoot !== head.catalogRoot ||
           current.fenceEpoch <= observed.fenceEpoch) return undefined;
       observed = current;
     }
