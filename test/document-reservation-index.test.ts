@@ -36,6 +36,7 @@ import {
   inventoryOnceStatePlan,
   inventoryOnceStatePlanFromWorlds,
 } from '../src/document-storage/indexed-state.js';
+import { createAtomicDocumentInventoryOnceDurableStorage } from '../src/document-storage-api.js';
 import { InventoryOnceIndexedReservations } from '../src/document-storage/indexed-reservations.js';
 import type {
   InventoryOnceReservationInterval,
@@ -204,7 +205,8 @@ async function createFixture(initialize = true) {
       if (!previous || Object.entries(expected).some(([field, value]) => previous[field] !== value))
         return false;
       allowWrite();
-      documents.set(key, { ...replacement });
+      // The port applies supplied columns only; head publication updates one cursor.
+      documents.set(key, { ...previous, ...replacement });
       return true;
     },
   };
@@ -213,6 +215,7 @@ async function createFixture(initialize = true) {
   if (initialize)
     await state.apply({ rows: [inventoryOnceReservationIndexVersionFact()], roots }, 0);
   return {
+    port,
     documents,
     reads,
     readBytes,
@@ -871,12 +874,15 @@ describe('InventoryOnce physical reservation interval index', () => {
     expect(fixture.reads.get(Kind.ReservationIndexInterval) ?? 0).toBe(0);
   });
 
-  it.each([32, 64])('routes %i distinct lot claims within one shared shelf posting', async count => {
+  it.each([[32, 1], [32, 32], [64, 32], [64, 128]])(
+    'routes %i distinct lot claims on the same shelf with %i ancestors', async (count, depth) => {
     const fixture = await createFixture(false);
     const shelf = positionA.placementNodeId!;
+    // All positions share a real path; a narrow shelf posting still needs one route per distinct lot.
+    const ancestry = [shelf, ...Array.from({ length: depth - 1 }, (_, index) => 'ancestor-' + index)];
     const positions = Array.from({ length: count }, (_, index) => ({
       position: { ...positionA, lotId: 'selected-' + index },
-      ancestry: [shelf],
+      ancestry,
     }));
     const history = positions.map(({ position }, index) => operation({
       id: 'target-' + index, sequence: index + 1, at: 0,
@@ -891,26 +897,55 @@ describe('InventoryOnce physical reservation interval index', () => {
       selector: { itemId: positionA.itemId, placementNodeIds: ['other-shelf'] },
     }));
     const world = worldFromOperations(history, history.length);
-    await fixture.state.apply(inventoryOnceStatePlanFromWorlds(undefined, world, fixture.roots), world.revision);
+    const storage = createAtomicDocumentInventoryOnceDurableStorage({
+      documents: fixture.port,
+      namespaceId: 'shared-deep-reservation-routing',
+      initialWorld: world,
+    });
+    // Let the public storage complete native snapshot adoption before counting query reads.
+    await storage.querySegmentedReservations({ atEpochMs: 10, positions: [] });
     const builder = vi.mocked(inventoryReservationIndexClauses);
     const build = builder.getMockImplementation()!;
     let keyGroupReads = 0;
+    let sharedKeyReads = 0;
+    // Keep the planner's actual shared array identity while counting physical key reads.
+    const countedArrays = new Map<readonly string[], readonly string[]>();
     builder.mockImplementationOnce((...input) => build(...input).map(clause => ({
       ...clause,
-      groups: clause.groups.map(group => ({
-        get keys() { keyGroupReads++; return group.keys; },
-      })),
+      groups: clause.groups.map(group => {
+        let keys = group.keys;
+        if (depth > 3 && keys.length === depth + 1) {
+          const original = keys;
+          let counted = countedArrays.get(original);
+          if (!counted) {
+            counted = original.slice();
+            for (let index = 0; index < original.length; index++) {
+              Object.defineProperty(counted, index, {
+                get() { sharedKeyReads++; return original[index]!; },
+              });
+            }
+            countedArrays.set(original, counted);
+          }
+          keys = counted;
+        }
+        return { get keys() { keyGroupReads++; return keys; } };
+      }),
     })));
     const matcher = vi.mocked(inventoryReservationMatchesQuery);
     matcher.mockClear();
     fixture.reads.clear();
-    const result = await fixture.index.query({ atEpochMs: 10, positions }, fixture.qualifiedDimensionIdsForRevision);
+    const result = await storage.querySegmentedReservations({ atEpochMs: 10, positions });
     expect(result.operations.map(value => value.operationId)).toEqual(
       history.slice(0, count + 1).map(value => value.operationId).sort()
     );
     expect(fixture.reads.get(Kind.ReservationIndexInterval)).toBe(count + 1);
     expect(matcher).toHaveBeenCalledTimes(count + 1);
     expect(keyGroupReads).toBeLessThanOrEqual(60 * count);
+    if (depth > 3) {
+      expect(countedArrays.size).toBe(1);
+      // Allow the common postings, one route analysis, and the necessary residual checks.
+      expect(sharedKeyReads).toBeLessThanOrEqual(6 * (depth + 1) + 8 * count);
+    }
   });
 
   it('keeps both matching claims when selected positions share a posting, regardless of input order', async () => {

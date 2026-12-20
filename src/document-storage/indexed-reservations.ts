@@ -179,36 +179,69 @@ function reservationClauseRoute(
 ): ReservationClauseRoute {
   const common: InventoryReservationIndexClause[] = [];
   const keyed = new Map<string, InventoryReservationIndexClause[]>();
-  const frequency = new Map<string, number>();
+  // Many distinct clause branches can share one immutable ancestor key array.
+  const clausesByGroup = new Map<readonly string[], Set<InventoryReservationIndexClause>>();
+  // Preserve the authored group order for tie-breaking without reading the clause again.
   const prepared = new Map<InventoryReservationIndexClause, readonly (readonly string[])[]>();
-  const seen = new Set<string>();
   for (const clause of clauses) {
-    seen.clear();
     const groups: (readonly string[])[] = [];
-    for (const group of clause.groups) {
-      const keys = group.keys;
+    for (const { keys } of clause.groups) {
       groups.push(keys);
-      for (const key of keys) {
-        if (seen.has(key)) continue;
-        seen.add(key);
-        frequency.set(key, (frequency.get(key) ?? 0) + 1);
-      }
+      let groupClauses = clausesByGroup.get(keys);
+      if (!groupClauses) clausesByGroup.set(keys, groupClauses = new Set());
+      groupClauses.add(clause);
     }
     prepared.set(clause, groups);
+  }
+  // Count each clause once per key, including a key repeated in different groups.
+  const groupsByKey = new Map<string, Set<InventoryReservationIndexClause>[]>();
+  for (const [keys, groupClauses] of clausesByGroup) {
+    for (const key of keys) {
+      let contributors = groupsByKey.get(key);
+      if (!contributors) groupsByKey.set(key, contributors = []);
+      if (contributors[contributors.length - 1] !== groupClauses) contributors.push(groupClauses);
+    }
+  }
+  const frequency = new Map<string, number>();
+  const additional = new Set<InventoryReservationIndexClause>();
+  for (const [key, contributors] of groupsByKey) {
+    // Count the largest shared contribution directly and visit only the other branches.
+    let broadest = contributors[0]!;
+    for (const contributor of contributors) if (contributor.size > broadest.size) broadest = contributor;
+    if (contributors.length === 1 || broadest.size === clauses.size) {
+      frequency.set(key, broadest.size);
+      continue;
+    }
+    additional.clear();
+    for (const contributor of contributors) {
+      if (contributor === broadest) continue;
+      for (const clause of contributor) if (!broadest.has(clause)) additional.add(clause);
+    }
+    frequency.set(key, broadest.size + additional.size);
+  }
+  // Eligibility and selection cost depend on the posting and this clause population,
+  // not on which clause uses the group. Infinity marks an already-proved or shared group.
+  const costs = new Map<readonly string[], number>();
+  for (const keys of clausesByGroup.keys()) {
+    let cost = 0;
+    let selective = false;
+    for (const key of keys) {
+      if (key === posting) {
+        selective = false;
+        break; // Already proved by the physical posting.
+      }
+      const count = frequency.get(key)!;
+      cost += count;
+      if (count < clauses.size) selective = true;
+    }
+    costs.set(keys, selective ? cost : Infinity);
   }
   for (const [clause, groups] of prepared) {
     let chosen: readonly string[] | undefined;
     let best = Infinity;
     for (const keys of groups) {
-      if (keys.includes(posting)) continue; // Already proved by the physical posting.
-      let cost = 0;
-      let selective = false;
-      for (const key of keys) {
-        const count = frequency.get(key)!;
-        cost += count;
-        if (count < clauses.size) selective = true;
-      }
-      if (selective && cost < best) { best = cost; chosen = keys; }
+      const cost = costs.get(keys)!;
+      if (cost < best) { best = cost; chosen = keys; }
     }
     if (!chosen) { common.push(clause); continue; }
     for (const key of chosen) {
@@ -649,27 +682,36 @@ export class InventoryOnceIndexedReservations {
   ): Promise<ReservationQueryCandidateNodes> {
     /** Keep every reached branch beside its posting without traversing that posting again for another position. */
     const clausesByPostingKey = new Map<string, Set<InventoryReservationIndexClause>>();
-    // A shared union's total is fixed by this query's captured roots.
-    const sizes = new Map<readonly string[], number>();
+    /** A group's live keys and cost depend only on the captured physical roots. */
+    type LiveGroup = {
+      /** Keys with actual roots at the requested cut, in the original group order. */
+      readonly keys: string[];
+      /** Total physical postings visited through this OR group. */
+      readonly count: number;
+    };
+    const liveGroups = new Map<readonly string[], LiveGroup>();
     for (const clause of clauses) {
-      let smallest: readonly string[] | undefined;
-      let count = Infinity;
+      let smallest: LiveGroup | undefined;
       for (const { keys } of clause.groups) {
-        let size = sizes.get(keys);
-        if (size === undefined) {
-          size = 0;
-          for (const key of keys) size += roots.get(key)?.size ?? 0;
-          sizes.set(keys, size);
+        let group = liveGroups.get(keys);
+        if (!group) {
+          const liveKeys: string[] = [];
+          let count = 0;
+          for (const key of keys) {
+            const root = roots.get(key);
+            if (!root) continue;
+            liveKeys.push(key);
+            count += root.size;
+          }
+          liveGroups.set(keys, group = { keys: liveKeys, count });
         }
-        if (size < count) {
-          smallest = keys;
-          count = size;
-          if (count === 0) break;
+        if (!smallest || group.count < smallest.count) {
+          smallest = group;
+          if (group.count === 0) break;
         }
       }
-      if (smallest === undefined || count === 0) continue;
-      for (const key of smallest) {
-        if (!roots.has(key)) continue;
+      if (!smallest?.count) continue;
+      for (const key of smallest.keys) {
         const reachedClauses =
           clausesByPostingKey.get(key) ?? new Set<InventoryReservationIndexClause>();
         reachedClauses.add(clause);

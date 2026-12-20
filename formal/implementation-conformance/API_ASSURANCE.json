@@ -3,7 +3,7 @@
     "authorityMethods": 14,
     "callAndConstructSignatures": 733,
     "classMethods": 134,
-    "compilerCallGraphCallables": 8952,
+    "compilerCallGraphCallables": 8954,
     "compilerCallGraphEdges": 26875,
     "compilerCallGraphTestRoots": 87,
     "compilerCallGraphUnresolvedApis": 0,
@@ -85241,29 +85241,29 @@
               "column": 63,
               "file": "test/document-reservation-index.test.ts",
               "hasBody": true,
-              "id": "test/document-reservation-index.test.ts:12159:<anonymous@289>",
+              "id": "test/document-reservation-index.test.ts:12366:<anonymous@292>",
               "kind": "ArrowFunction",
-              "line": 289,
-              "name": "<anonymous@289>",
+              "line": 292,
+              "name": "<anonymous@292>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 102,
               "file": "test/document-reservation-index.test.ts",
               "hasBody": true,
-              "id": "test/document-reservation-index.test.ts:12906:<anonymous@303>",
+              "id": "test/document-reservation-index.test.ts:13113:<anonymous@306>",
               "kind": "ArrowFunction",
-              "line": 303,
-              "name": "<anonymous@303>",
+              "line": 306,
+              "name": "<anonymous@306>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 3,
               "file": "src/document-storage/indexed-reservations.ts",
               "hasBody": true,
-              "id": "src/document-storage/indexed-reservations.ts:40291:query",
+              "id": "src/document-storage/indexed-reservations.ts:42456:query",
               "kind": "MethodDeclaration",
-              "line": 883,
+              "line": 925,
               "name": "query",
               "reason": "resolved-call"
             },
@@ -97011,7 +97011,7 @@
           "path": "src/document-storage/immutable-state-plan-store.ts"
         },
         {
-          "occurrences": 9,
+          "occurrences": 12,
           "path": "src/document-storage/indexed-reservations.ts"
         },
         {
@@ -103936,7 +103936,7 @@
           "path": "src/document-storage/immutable-state-plan-store.ts"
         },
         {
-          "occurrences": 9,
+          "occurrences": 12,
           "path": "src/document-storage/indexed-reservations.ts"
         },
         {
