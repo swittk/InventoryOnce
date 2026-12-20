@@ -7168,7 +7168,7 @@
       "optional": true,
       "rationale": "Retained for audit, provenance, or explanation; it may participate in retry identity but does not alter conserved physical resources."
     },
-    "CreateInventoryDetachInput.__@historicalWhereaboutsId@3009": {
+    "CreateInventoryDetachInput.__@historicalWhereaboutsId@3046": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -8917,7 +8917,7 @@
       "optional": true,
       "rationale": "Retained for audit, provenance, or explanation; it may participate in retry identity but does not alter conserved physical resources."
     },
-    "CreateInventoryMarkMissingInput.__@historicalWhereaboutsId@3009": {
+    "CreateInventoryMarkMissingInput.__@historicalWhereaboutsId@3046": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78127,7 +78127,7 @@
       "optional": false,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "UnitCode.__@unitCodeBrand@641": {
+    "UnitCode.__@unitCodeBrand@673": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -79475,7 +79475,7 @@
       "optional": false,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/quantity.ts:10:33.__@unitCodeBrand@641": {
+    "anonymous@src/quantity.ts:10:33.__@unitCodeBrand@673": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -79673,7 +79673,7 @@
   "surfaceDiagnostics": {
     "maximumTypeDepth": 14,
     "recursiveTypeReferences": [
-      "InventoryEventDraft|src/events.ts|19076|04849f27e95c",
+      "InventoryEventDraft|src/events.ts|19105|04849f27e95c",
       "InventoryIntentFingerprintValue|src/canonical.ts|81|409e33b74f02",
       "InventoryMetadataValue|src/model.ts|1577|5d09d8b2fba1",
       "InventoryReservationIntervalNode|src/reservation-index.ts|23604|2ebce2d86baf",
@@ -79682,5 +79682,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "882f84dc8c498fed43606d098f0db6afe81f39d680ddf21a596e10eca2b0804d"
+  "surfaceSha256": "550123af21f4929078b9da1ce4cf43cf6e1ed5fc84996b7a6785e53fe56fa247"
 }
