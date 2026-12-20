@@ -3,7 +3,7 @@ import { createInventoryOnce, defineInventoryCatalog, defineScalarInventoryItem,
 import { createInventoryReceiptEvent, inventoryStockPositionIdentity } from '../src/kernel.js';
 import { applyInventoryMigrationPlan, defineInventoryMigration, dryRunInventoryMigration, resumeInventoryMigrationManifest } from '../src/migrations-api.js';
 import { INVENTORY_ONCE_HEAD_CLASS, INVENTORY_ONCE_HISTORY_CLASS } from '../src/document-storage-api.js';
-import { InventoryStorageWriteStage, type BeginInventoryDurableOperationInput } from '../src/storage.js';
+import { InventoryStorageWriteStage, InventoryWorldRevisionConflictError, type BeginInventoryDurableOperationInput } from '../src/storage.js';
 import { canonicalForwardingStorage } from './test-fixtures.js';
 import { InventoryCatalogQueryIndex } from '../src/keyed-catalog-contract.js';
 import {
@@ -923,10 +923,11 @@ it('keeps a staged transfer eligible when an unrelated canonical claim materiali
     measurements: { primary: { quantity: { amountMinor: 1 } } } });
 });
 
-it.each(['world', 'decline', 'accept', 'race', 'refuse'] as const)('publishes transfers with a %s projection decision', async mode => {
+it.each(['world', 'decline', 'accept', 'race', 'race-error', 'stable-error', 'refuse'] as const)('publishes transfers with a %s projection decision', async mode => {
   const { port } = shortPagePort();
   let advanceHead: (() => Promise<unknown>) | undefined;
   let transferProjections = 0;
+  const projectionFailure = new Error('host projector could not combine captured evidence');
   const extension: import('../src/document-storage-api.js').InventoryOnceDocumentExtension = {
     factKinds: ['transfer-summary'],
     projectWorld(world) {
@@ -936,8 +937,10 @@ it.each(['world', 'decline', 'accept', 'race', 'refuse'] as const)('publishes tr
       async projectEvent(event: import('../src/index.js').InventoryCommittedEvent) {
         if (!event.transferLifecycle) return [];
         transferProjections++;
-        if (mode === 'race' && transferProjections === 1) {
+        if (mode === 'stable-error') throw projectionFailure;
+        if ((mode === 'race' || mode === 'race-error') && transferProjections === 1) {
           await advanceHead!();
+          if (mode === 'race-error') throw projectionFailure;
           return undefined;
         }
         return mode === 'decline' ? undefined : [inventoryOnceStateFact('transfer-summary', 'selected', 'prepared')];
@@ -953,7 +956,7 @@ it.each(['world', 'decline', 'accept', 'race', 'refuse'] as const)('publishes tr
   const from = { itemId: 'supply', placementNodeId: 'store' };
   await inventory.stock.receive({ operationId: 'opening', occurredAtEpochMs: 1, to: from, amount: stockAmount('2', 'piece') });
   advanceHead = () => inventory.stock.receive({ operationId: 'peer', occurredAtEpochMs: 1, to: from, amount: stockAmount('1', 'piece') });
-  if (mode === 'accept' || mode === 'race' || mode === 'refuse')
+  if (mode === 'accept' || mode === 'race' || mode === 'race-error' || mode === 'refuse')
     vi.spyOn(storage, 'readWorld').mockRejectedValue(Error('unexpected whole-world publication'));
   if (mode === 'refuse') vi.spyOn(storage, 'commitSegmentedStockEvent').mockResolvedValue(undefined);
   const input = { operationId: 'prepare', transferId: 't', occurredAtEpochMs: 2, transitPlacementNodeId: 'in-transit',
@@ -964,8 +967,16 @@ it.each(['world', 'decline', 'accept', 'race', 'refuse'] as const)('publishes tr
     expect(await storage.readSegmentedStockHead()).toEqual(before);
     return;
   }
+  if (mode === 'stable-error') {
+    const before = await storage.readSegmentedStockHead();
+    await expect(inventory.transfers.prepare(input)).rejects.toBe(projectionFailure);
+    expect(await storage.readSegmentedStockHead()).toEqual(before);
+    expect(await storage.readOperation(input.operationId)).toBeUndefined();
+    expect(transferProjections).toBe(1);
+    return;
+  }
   const result = await inventory.transfers.prepare(input);
-  if (mode === 'race') expect(transferProjections).toBe(2);
+  if (mode === 'race' || mode === 'race-error') expect(transferProjections).toBe(2);
   expect(result.transfer.status).toBe('prepared');
   const facts = new InventoryOnceIndexedState(port, mode);
   expect(await facts.value('transfer-summary', 'selected')).toBe('prepared');
@@ -1108,4 +1119,79 @@ it.each([
     expect(await writer.read.placementAncestry('B')).toEqual(['B', 'A', 'yard']);
   }
   expect(world).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['expect-parent', 'matching'],
+  ['direct-parent', 'matching'],
+  ['expect-parent', 'different-operation'],
+  ['direct-parent', 'different-operation'],
+  ['direct-parent', 'different-intent'],
+] as const)('distinguishes a concurrent placement receipt from changed topology (%s, %s)', async (check, race) => {
+  const { port } = shortPagePort();
+  const namespaceId = 'placement-replay';
+  const active = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId });
+  const other = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId });
+  const peer = createInventoryOnce({ storage: other, clock: { nowEpochMs: () => 20 } });
+  const caller = createInventoryOnce({ storage: active, clock: { nowEpochMs: () => 30 } });
+  for (const nodeId of ['parcel', 'old', 'target']) {
+    await peer.placement.define({ operationId: nodeId + '-definition', occurredAtEpochMs: 1, nodeId,
+      placementNode: { acceptsPlacement: true } });
+  }
+  await peer.placement.move({ operationId: 'initial', occurredAtEpochMs: 2, nodeId: 'parcel', into: 'old' });
+  const authored = { operationId: 'move', occurredAtEpochMs: 3, nodeId: 'parcel', into: 'target',
+    ...(check === 'expect-parent' ? { expectedParent: 'old' } : {}) };
+  const peerInput = { ...authored, ...(race === 'different-operation' ? { operationId: 'peer-move' } : {}),
+    ...(race === 'different-intent' ? { reason: 'peer intent' } : {}) };
+  const commit = active.commitSegmentedPlacementChange.bind(active), read = active.readOperation.bind(active);
+  let entered = false, published: Awaited<ReturnType<typeof peer.placement.move>> | undefined;
+  vi.spyOn(active, 'commitSegmentedPlacementChange').mockImplementation(async input => {
+    entered = true;
+    return commit(input);
+  });
+  vi.spyOn(active, 'readOperation').mockImplementation(async id => {
+    const observed = await read(id);
+    if (entered && !published && !observed && id === authored.operationId)
+      published = await peer.placement.move(peerInput);
+    return observed;
+  });
+  const before = await active.readSegmentedStockHead();
+  const move = caller.placement.move(authored);
+  if (race === 'matching') {
+    const result = await move;
+    expect(result).toEqual({ ...published, replayed: true });
+  } else {
+    const message = race === 'different-intent' ? 'different frozen intent' :
+      check === 'expect-parent' ? 'changed from the expected authorized parent' : 'already at its requested direct parent';
+    await expect(move).rejects.toThrow(message);
+  }
+  expect(published?.replayed).toBe(false);
+  expect((await active.readSegmentedStockHead()).recordSequence).toBe(before.recordSequence + 1);
+  expect(await caller.read.placementAncestry('parcel')).toEqual(['parcel', 'target']);
+});
+
+it('does not serve cached topology after the shared publication checker reports replacement', async () => {
+  const { port } = shortPagePort();
+  const storage = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId: 'placement-expiry' });
+  const inventory = createInventoryOnce({ storage, clock: { nowEpochMs: () => 20 } });
+  await inventory.placement.move({ operationId: 'initial', occurredAtEpochMs: 1, nodeId: 'parcel', into: 'old' });
+  const captured = await storage.readProjectionSegments(), placement = captured.placement;
+  expect(await placement.revision()).toBe(captured.head.worldRevision);
+  expect(await placement.ancestry('parcel')).toEqual(['parcel', 'old']);
+  const oldRoot = await placement.contentRoot();
+  expect(await captured.positions.revision()).toBe(captured.head.worldRevision);
+  await inventory.placement.move({ operationId: 'moved', occurredAtEpochMs: 2, nodeId: 'parcel', into: 'new' });
+  const published = captured.head.worldRevision + 1;
+  expect(await captured.positions.revision()).toBe(published);
+  expect(await placement.revision()).toBe(published);
+  expect(() => placement.contentRoot()).toThrow(InventoryWorldRevisionConflictError);
+  await expect(placement.ancestry('parcel')).rejects.toBeInstanceOf(InventoryWorldRevisionConflictError);
+  await expect(placement.parentNodeId('parcel')).rejects.toBeInstanceOf(InventoryWorldRevisionConflictError);
+  await expect(placement.childNodeIds('old')).rejects.toBeInstanceOf(InventoryWorldRevisionConflictError);
+  await expect(placement.subtreeNodeIds('old')).rejects.toBeInstanceOf(InventoryWorldRevisionConflictError);
+  await expect(placement.materialize()).rejects.toBeInstanceOf(InventoryWorldRevisionConflictError);
+  const fresh = await storage.readPlacementSegment();
+  expect(await fresh.revision()).toBe(published);
+  expect(await fresh.ancestry('parcel')).toEqual(['parcel', 'new']);
+  expect(await fresh.contentRoot()).not.toBe(oldRoot);
 });

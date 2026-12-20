@@ -927,13 +927,23 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
 
   /** Fold declared host facts into the exact same durable publication plan. */
   private async extendEventPlan(
+    baseRevision: number,
     event: InventoryCommittedEvent,
     physical: InventoryOnceStatePlan,
     countEvidence?: CountEvidence,
   ): Promise<InventoryOnceStatePlan | undefined> {
     const extension = this.extension;
     if (!extension?.projectEvent) return physical;
-    const facts = await extension.projectEvent(event, physical.roots, this.state, countEvidence);
+    let facts: readonly InventoryOnceStateFact[] | undefined;
+    try {
+      facts = await extension.projectEvent(event, physical.roots, this.state, countEvidence);
+    } catch (error) {
+      // A supported projector may read multiple facts from this optimistic world.
+      const currentRevision = (await this.readHead()).revision;
+      if (currentRevision !== baseRevision)
+        throw new InventoryWorldRevisionConflictError(baseRevision, currentRevision);
+      throw error;
+    }
     if (facts === undefined) return undefined; // Rebuild from this extension's complete world definition.
     this.assertExtensionFacts(facts);
     return { rows: [...physical.rows, ...facts], roots: physical.roots };
@@ -966,8 +976,8 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   ): Promise<CommitInventorySegmentedStockEventResult | undefined> {
     await this.ready;
     if (this.worldProjectionOnly) return undefined;
-    const existing = await this.readOperation(input.operationId);
-    if (existing) {
+    /** Only the exact operation and frozen intent can own a placement replay. */
+    const replayPlacement = async (existing: InventoryDurableOperation) => {
       if (existing.intentFingerprint !== input.intentFingerprint)
         throw new Error('InventoryOnce operationId already owns a different frozen intent.');
       if (existing.segmentedPlan) await resumeInventoryDurableOperation(this, input.operationId);
@@ -980,7 +990,9 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
             replayed: true,
           }
         : undefined;
-    }
+    };
+    const existing = await this.readOperation(input.operationId);
+    if (existing) return replayPlacement(existing);
     const head = await this.readHead();
     if (head.fenceKind !== InventoryOnceFenceKind.None)
       assertHeadCanClaimOperation(head, head.revision);
@@ -1012,16 +1024,19 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       revision: head.revision,
     });
     const previousParent = segment.parentNodeId(input.nodeId);
-    if (
-      input.expectedParent !== undefined &&
-      previousParent !== (input.expectedParent ?? undefined)
-    ) {
-      throw new Error(
-        'InventoryOnce placement parent changed from the expected authorized parent.'
-      );
+    const topologyError =
+      input.expectedParent !== undefined && previousParent !== (input.expectedParent ?? undefined)
+        ? 'InventoryOnce placement parent changed from the expected authorized parent.'
+        : previousParent === input.toParentNodeId
+          ? 'InventoryOnce placement is already at its requested direct parent.'
+          : undefined;
+    if (topologyError !== undefined) {
+      // A peer may have moved this node after the initial exact operation lookup.
+      const winner = await this.readOperation(input.operationId);
+      const result = winner && await replayPlacement(winner);
+      if (result !== undefined) return result;
+      throw new Error(topologyError);
     }
-    if (previousParent === input.toParentNodeId)
-      throw new Error('InventoryOnce placement is already at its requested direct parent.');
     const draft = createInventoryPlacementEvent({
       catalog,
       operationId: input.operationId,
@@ -1056,7 +1071,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       relation ? [inventoryOncePlacementFact(relation)] : [],
       JSON.parse(head.stateRootsJson) as InventoryOnceStateRoots
     );
-    const completeState = await this.extendEventPlan(event, statePlan);
+    const completeState = await this.extendEventPlan(head.revision, event, statePlan);
     if (!completeState) return undefined;
     const compact = this.failpoint ? undefined : await this.compactRepairPlan(event, completeState);
     if (compact) {
@@ -1175,7 +1190,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     );
     if (physical === undefined) return undefined;
     // Freeze physical and financial rows once, before choosing either native publication route.
-    const statePlan = await this.extendEventPlan(event, {
+    const statePlan = await this.extendEventPlan(head.revision, event, {
       rows: [...genesis.rows, ...physical.rows],
       roots: physical.roots,
     });
@@ -1286,7 +1301,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     }
     if (this.requiresWorldProjection(input.event)) return { requiresWorldPublication: true };
     const physical = await this.catalogStatePlan(head, delta.records);
-    const statePlan = event === undefined ? physical : await this.extendEventPlan(event, physical);
+    const statePlan = event === undefined ? physical : await this.extendEventPlan(head.revision, event, physical);
     if (statePlan === undefined) return { requiresWorldPublication: true };
     const plan: InventoryOnceSegmentedOperationPlan = {
       format: 'inventoryonce-segmented-plan-v1',
@@ -1629,7 +1644,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       roots: reservationPlan.roots,
     };
     const statePlan =
-      event === undefined ? combined : await this.extendEventPlan(event, combined);
+      event === undefined ? combined : await this.extendEventPlan(head.revision, event, combined);
     if (!statePlan) return undefined;
     const plan: InventoryOnceSegmentedOperationPlan = {
       format: 'inventoryonce-segmented-plan-v1',
@@ -1779,7 +1794,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     const statePlan =
       event === undefined
         ? combined
-        : await this.extendEventPlan(event, combined, countEvidence);
+        : await this.extendEventPlan(head.revision, event, combined, countEvidence);
     if (!statePlan) return undefined;
     const plan: InventoryOnceSegmentedOperationPlan = {
       format: 'inventoryonce-segmented-plan-v1',

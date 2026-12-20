@@ -22,6 +22,7 @@ import {
 import {
   createInMemoryInventorySegmentedPositionStore,
   InventoryReservationQuerySelection,
+  InventoryWorldRevisionConflictError,
   type InventorySegmentedPlacementReader,
   type InventorySegmentedPositionReader,
   type InventoryScopedStockPool,
@@ -50,6 +51,9 @@ export class InventoryOnceIndexedReaders {
     string,
     Promise<InventoryProjectionState['placementNodes'][string] | undefined>
   >();
+
+  /** Once one shared revision check sees a replacement head, its topology cannot be reused. */
+  private replacedAtRevision?: number;
 
   /** Bind read caches to one captured publication revision and its verified roots. */
   constructor(
@@ -219,20 +223,46 @@ export class InventoryOnceIndexedReaders {
         first = false;
         return this.capturedRevision;
       }
-      return this.currentRevision();
+      const revision = await this.currentRevision();
+      if (revision !== this.capturedRevision) this.replacedAtRevision = revision;
+      return revision;
     };
+  }
+
+  /** Refuse topology after a revision check without adding storage reads to the live path. */
+  private assertCapturedPlacement(): void {
+    const revision = this.replacedAtRevision;
+    if (revision !== undefined) throw new InventoryWorldRevisionConflictError(this.capturedRevision, revision);
   }
 
   /** Database-backed placement capability with constant-size authenticated root reads. */
   placementReader(): InventorySegmentedPlacementReader {
     return {
       revision: this.revisionReader(),
-      contentRoot: /** Supply the content root required by this indexed read or write. */ () => inventoryOnceStateRoot(this.roots, 'placement'),
-      parentNodeId: /** Supply the parent node id required by this indexed read or write. */ async (id) => (await this.relation(id))?.parentNodeId,
-      childNodeIds: /** Supply the child node ids required by this indexed read or write. */ (id) => this.children(id),
-      ancestry: /** Supply the ancestry required by this indexed read or write. */ (id) => this.ancestry(id),
-      subtreeNodeIds: /** Supply the subtree node ids required by this indexed read or write. */ (id) => this.subtree(id),
-      materialize: /** Supply the materialize required by this indexed read or write. */ () => this.placement(),
+      contentRoot: /** Read the authenticated root of the captured placement. */ () => {
+        this.assertCapturedPlacement();
+        return inventoryOnceStateRoot(this.roots, 'placement');
+      },
+      parentNodeId: /** Read one exact parent from the captured placement. */ async (id) => {
+        this.assertCapturedPlacement();
+        return (await this.relation(id))?.parentNodeId;
+      },
+      childNodeIds: /** Read the captured direct children for this node. */ async (id) => {
+        this.assertCapturedPlacement();
+        return this.children(id);
+      },
+      ancestry: /** Read the captured chain for this node. */ async (id) => {
+        this.assertCapturedPlacement();
+        return this.ancestry(id);
+      },
+      subtreeNodeIds: /** Read the captured descendants for this node. */ async (id) => {
+        this.assertCapturedPlacement();
+        return this.subtree(id);
+      },
+      materialize: /** Materialize the captured topology. */ async () => {
+        this.assertCapturedPlacement();
+        return this.placement();
+      },
     };
   }
 
