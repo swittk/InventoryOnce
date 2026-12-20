@@ -50,11 +50,17 @@ export interface CommitInventorySegmentedCatalogOperationInput {
   readonly event?: InventoryEventDraft;
 }
 
+/** A valid plan that needs the full world rather than an indexed event projection. */
+export interface InventoryCatalogWorldPublication {
+  /** No native plan was retained; core should publish this declaration through the canonical path. */
+  readonly requiresWorldPublication: true;
+}
+
 /** Catalogue publication using exact records and the existing operation lifecycle. */
 export interface InventorySegmentedCatalogStorageCapability
   extends InventoryCatalogKeyedReader, Pick<InventorySegmentedStockPlanningCapability, "readSegmentedStockHead"> {
-  /** Freeze touched records, event and receipt, then publish them through the shared head and repair protocol. */
-  commitSegmentedCatalogOperation(input: CommitInventorySegmentedCatalogOperationInput): InventorySegmentedResult<InventoryCatalogPublicationResult | undefined>;
+  /** Freeze and publish the native plan; an explicit world decision differs from undefined on contention. */
+  commitSegmentedCatalogOperation(input: CommitInventorySegmentedCatalogOperationInput): InventorySegmentedResult<InventoryCatalogPublicationResult | InventoryCatalogWorldPublication | undefined>;
 }
 
 /** Discover the complete current keyed catalogue publication capability. */
@@ -271,15 +277,23 @@ export async function commitInventoryCatalogOperation(
           expectedWorldRevision: head.worldRevision, expectedRecordSequence: head.recordSequence,
           ...(event === undefined ? {} : { event }),
         });
-        if (result !== undefined) {
+        if (result === undefined) continue;
+        if (!("requiresWorldPublication" in result)) {
           if (result.replayed || preparedCatalog === undefined) return result;
           return { ...result, replayed: false, catalog: preparedCatalog.catalog };
         }
-        continue;
+        // A declared world projection is not a failed CAS. Only this decision
+        // permits materialization; ordinary contention must stay indexed.
+        remainingPublicationAttempts += 1;
+        world ??= await storage.readWorld();
+        if (world.revision !== head.worldRevision || world.catalogCommitment !== head.catalogRoot) continue;
       }
-      if (canonicalReader === undefined) throw new Error("Canonical catalogue publication has no complete source.");
-      canonicalReader.publish(catalogDelta);
-      const catalog = inventoryCatalogFromSnapshot(canonicalReader.materialize());
+      if (world === undefined) throw new Error("Canonical catalogue publication has no complete source.");
+      const worldCatalog = canonicalReader ?? new InMemoryInventoryKeyedCatalogStore({
+        snapshot: world.catalog, catalogRoot: head.catalogRoot,
+      });
+      worldCatalog.publish(catalogDelta);
+      const catalog = inventoryCatalogFromSnapshot(worldCatalog.materialize());
       const result = await commitInventoryOperation({
         storage, operationId: header.operationId, intentFingerprint,
         maxRevisionRetries: remainingPublicationAttempts,

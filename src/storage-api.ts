@@ -50,6 +50,7 @@ export type { ApplyInventoryLotDefinitionAssertionInput, InventoryProjectedLotDe
 export {
   inventoryStorageSupportsSegmentedCatalog,
   type InventorySegmentedCatalogStorageCapability,
+  type InventoryCatalogWorldPublication,
   type CommitInventorySegmentedCatalogOperationInput,
 } from "./scoped-catalog.js";
 

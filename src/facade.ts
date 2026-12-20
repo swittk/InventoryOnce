@@ -363,6 +363,7 @@ import {
   type InventoryOperationReceipt,
   type InventorySegmentedPlacementStorageCapability,
 } from "./storage.js";
+import { readInventoryPublishedSegment } from "./segment-snapshot.js";
 import type { InventorySegmentedPlacementReader } from "./segmented-placement.js";
 import {
   inventoryStorageSupportsSegmentedPositions,
@@ -11805,35 +11806,18 @@ async function findInventoryPositionsFromSegment(
   return await segment.queryPositions(selector);
 }
 
-/** One placement-index result bounded by the same adapter publication revision. */
-interface InventorySegmentedPlacementSnapshotRead<Result> {
-  /** True when the complete read observed one stable latest segment revision. */
-  readonly coherent: boolean;
-  /** Resolved read value; undefined may itself be a valid unplaced parent. */
-  readonly value?: Result;
-}
-
-/** One coherent current placement read, retried when async adapter publication interleaves. */
+/** One coherent placement read; preserve stable failures and retry mixed revisions. */
 async function readInventorySegmentedPlacementSnapshot<Result>(
   storage: InventorySegmentedPlacementStorageCapability,
-  read: (
-    segment: InventorySegmentedPlacementReader
-  ) => Result | Promise<Result>
-): Promise<InventorySegmentedPlacementSnapshotRead<Result>> {
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const segment = await storage.readPlacementSegment();
-    const before = await segment.revision();
-    const value = await read(segment);
-    const after = await segment.revision();
-    // Canonical publication can replace the entire reference segment. Recheck the
-    // adapter's current generation, not only a now-detached reader object.
-    const latest = await storage.readPlacementSegment();
-    const latestRevision = await latest.revision();
-    if (before === after && after === latestRevision) {
-      return { coherent: true, value };
-    }
-  }
-  throw new Error("Inventory placement read could not capture one published revision after 3 attempts.");
+  read: (segment: InventorySegmentedPlacementReader) => InventorySegmentedResult<Result>
+): Promise<Result> {
+  return readInventoryPublishedSegment({
+    /** Observe the adapter's current placement reader with its receiver. */
+    readSegment: () => storage.readPlacementSegment(),
+    read,
+    kind: "placement",
+    maxAttempts: 3,
+  });
 }
 
 /** Private implementation of current/history reads. */
@@ -12062,12 +12046,11 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
     inventoryPlacementNodeIdentity(nodeId);
     const internals = requireInventoryOnceInternals(this.owner);
     if (inventoryStorageSupportsSegmentedPlacement(internals.storage)) {
-      const result = await readInventorySegmentedPlacementSnapshot(
+      return readInventorySegmentedPlacementSnapshot(
         internals.storage,
         /** Read one current direct parent under the segment revision fence. */
         (segment) => segment.parentNodeId(nodeId)
       );
-      if (result.coherent) return result.value;
     }
     return inventoryPlacementParentNodeId(
       (await this.world()).projection.placement,
@@ -12080,17 +12063,11 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
     inventoryPlacementNodeIdentity(nodeId);
     const internals = requireInventoryOnceInternals(this.owner);
     if (inventoryStorageSupportsSegmentedPlacement(internals.storage)) {
-      const result = await readInventorySegmentedPlacementSnapshot(
+      return readInventorySegmentedPlacementSnapshot(
         internals.storage,
         /** Read every current direct child under the segment revision fence. */
         (segment) => segment.childNodeIds(nodeId)
       );
-      if (result.coherent) {
-        if (result.value === undefined) {
-          throw new Error("Segmented placement children reader returned no result.");
-        }
-        return result.value;
-      }
     }
     const world = await this.world();
     return (
@@ -12106,17 +12083,11 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
     inventoryPlacementNodeIdentity(nodeId);
     const internals = requireInventoryOnceInternals(this.owner);
     if (inventoryStorageSupportsSegmentedPlacement(internals.storage)) {
-      const result = await readInventorySegmentedPlacementSnapshot(
+      return readInventorySegmentedPlacementSnapshot(
         internals.storage,
         /** Read this node and its current ancestry under one segment revision. */
         (segment) => segment.ancestry(nodeId)
       );
-      if (result.coherent) {
-        if (result.value === undefined) {
-          throw new Error("Segmented placement ancestry reader returned no result.");
-        }
-        return result.value;
-      }
     }
     return inventoryPlacementAncestry(
       (await this.world()).projection.placement,

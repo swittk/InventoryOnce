@@ -952,3 +952,102 @@ it('budgets wide frozen predecessors with ordered updates and tombstones across 
   expect(pages.length).toBeGreaterThan(1);
   for (const page of pages) expect(Number(page.byteLength)).toBeLessThanOrEqual(1024 * 1024);
 });
+
+it.each(['native', 'world-only', 'event-declines'] as const)(
+  'publishes current host facts with an unchanged catalogue extension receipt (%s)',
+  async (mode) => {
+  const { port } = shortPagePort();
+  const namespaceId = 'eventless-catalogue-facts';
+  const kind = 'world-revision';
+  const item = defineScalarInventoryItem({ itemId: 'supply', revisionId: 'v1', unit: 'piece' });
+  const catalog = defineInventoryCatalog({ itemRevisions: [item], activeItemRevisionIds: { supply: 'v1' } });
+  const eventRevisions: number[] = [];
+  const fullRevisions: number[] = [];
+  const storage = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId, extension: {
+    factKinds: [kind],
+    /** The first event creates the first revision; both projections own the same host fact. */
+    ...(mode === 'world-only' ? {} : {
+      async projectEvent(event: import('../src/index.js').InventoryCommittedEvent) {
+        eventRevisions.push(event.recordSequence);
+        return mode === 'event-declines' ? undefined
+          : [inventoryOnceStateFact(kind, 'current', event.recordSequence)];
+      },
+    }),
+    /** Publish the actual accepted world revision, even when no journal event was created. */
+    projectWorld(world) {
+      fullRevisions.push(world.revision);
+      return [inventoryOnceStateFact(kind, 'current', world.revision)];
+    },
+  } });
+  const inventory = createInventoryOnce({ storage, catalog, clock: { nowEpochMs: () => 20 } });
+  await inventory.catalog.publish({ operationId: 'publish', occurredAtEpochMs: 1 });
+  const facts = new InventoryOnceIndexedState(port, namespaceId);
+  expect(await facts.value(kind, 'current')).toBe(1);
+  expect(eventRevisions).toEqual(mode === 'world-only' ? [] : [1]);
+  const unchanged = { operationId: 'no-change', occurredAtEpochMs: 2, extension: { itemRevisions: [item] } };
+  const result = await inventory.catalog.extend(unchanged);
+  expect(result).toMatchObject({ published: false, replayed: false, receipt: { worldRevision: 2 } });
+  expect(result.event).toBeUndefined();
+  expect(await facts.value(kind, 'current')).toBe(result.receipt.worldRevision);
+  expect((await storage.readSegmentedStockHead()).recordSequence).toBe(1);
+  expect(eventRevisions).toEqual(mode === 'world-only' ? [] : [1]);
+  expect(fullRevisions.filter(revision => revision === 2)).toHaveLength(1);
+  expect(await inventory.catalog.extend(unchanged)).toEqual({ ...result, replayed: true });
+  expect(fullRevisions.filter(revision => revision === 2)).toHaveLength(1);
+});
+
+it.each([
+  ['ancestry', 'publication'],
+  ['positions', 'publication'],
+  ['ancestry', 'stable-error'],
+  ['positions', 'stable-error'],
+] as const)('keeps %s reads coherent across %s', async (read, mode) => {
+  const { port } = shortPagePort();
+  const namespaceId = 'placement-snapshot';
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [defineScalarInventoryItem({ itemId: 'supply', revisionId: 'v1', unit: 'piece' })],
+    activeItemRevisionIds: { supply: 'v1' },
+  });
+  const writer = createInventoryOnce({
+    storage: createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId }),
+    catalog, clock: { nowEpochMs: () => 20 },
+  });
+  await writer.stock.receive({ operationId: 'stock', occurredAtEpochMs: 1,
+    to: { itemId: 'supply', placementNodeId: 'A' }, amount: stockAmount('1', 'piece') });
+  await writer.placement.move({ operationId: 'initial-edge', occurredAtEpochMs: 2, nodeId: 'A', into: 'B' });
+  expect(await writer.read.placementAncestry('A')).toEqual(['A', 'B']);
+  const original = new Error('placement query unavailable');
+  let aReads = 0;
+  const readerPort: InventoryOnceAtomicDocumentPort = {
+    ...port,
+    /** Pause after capturing the old edge but before the next exact parent read. */
+    async read(family, id) {
+      const row = await port.read(family, id);
+      if (row?.recordKind !== 'placement' || row.recordKey !== 'A') return row;
+      if (++aReads !== 1) return row;
+      if (mode === 'stable-error') throw original;
+      // Both legal publications leave an acyclic forest. Mixing old A→B and new B→A does not.
+      await writer.placement.move({ operationId: 'move-A-out', occurredAtEpochMs: 3, nodeId: 'A', into: 'yard' });
+      await writer.placement.move({ operationId: 'move-B-under-A', occurredAtEpochMs: 4, nodeId: 'B', into: 'A' });
+      return row;
+    },
+  };
+  const storage = createAtomicDocumentInventoryOnceDurableStorage({ documents: readerPort, namespaceId });
+  const inventory = createInventoryOnce({ storage, catalog, clock: { nowEpochMs: () => 20 } });
+  const world = vi.spyOn(storage, 'readWorld').mockRejectedValue(new Error('Indexed reads must not fall back to the whole world.'));
+  const result = read === 'ancestry'
+    ? inventory.read.placementAncestry('A')
+    : inventory.read.positions({ itemId: 'supply', withinPlacementNodeIds: ['yard'] }).then(
+      /** Use the public position's exact placement identity. */
+      positions => positions.map(position => position.key.placementNodeId)
+    );
+  if (mode === 'stable-error') {
+    await expect(result).rejects.toBe(original);
+    expect(aReads).toBe(1);
+  } else {
+    await expect(result).resolves.toEqual(read === 'ancestry' ? ['A', 'yard'] : ['A']);
+    expect(aReads).toBe(2);
+    expect(await writer.read.placementAncestry('B')).toEqual(['B', 'A', 'yard']);
+  }
+  expect(world).not.toHaveBeenCalled();
+});

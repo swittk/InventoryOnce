@@ -642,6 +642,10 @@ them on native event publication as well. Return one final fact or tombstone per
 `(recordKind, recordKey)` in a projection, not an ordered list of edits to a key.
 A native projector can return `undefined` to request full-world publication when
 `projectWorld` is configured. Use an empty list when an event changes no host facts.
+An unchanged catalogue declaration can retain a receipt without a journal event.
+The adapter requests full-world publication if the extension owns facts. Internal
+segmented catalogue adapters return `{ requiresWorldPublication: true }` for that
+decision; `undefined` still means the captured head changed.
 
 The application can validate count inputs and capture idempotent projection
 evidence through `beforeStatePage`. Its predecessor reader serves only the

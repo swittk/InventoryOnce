@@ -2374,7 +2374,7 @@
       "directions": [
         "input"
       ],
-      "discoveredType": "Pick<InventoryEventDraft, \"eventId\" | \"kind\" | \"traceabilityChanges\">",
+      "discoveredType": "Pick<InventoryEventDraft, \"kind\" | \"eventId\" | \"traceabilityChanges\">",
       "executableEvidence": [
         "test/formal-implementation-refinement.test.ts",
         "test/formal-implementation-conformance.test.ts"
@@ -7168,7 +7168,7 @@
       "optional": true,
       "rationale": "Retained for audit, provenance, or explanation; it may participate in retry identity but does not alter conserved physical resources."
     },
-    "CreateInventoryDetachInput.__@historicalWhereaboutsId@2946": {
+    "CreateInventoryDetachInput.__@historicalWhereaboutsId@3009": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -8917,7 +8917,7 @@
       "optional": true,
       "rationale": "Retained for audit, provenance, or explanation; it may participate in retry identity but does not alter conserved physical resources."
     },
-    "CreateInventoryMarkMissingInput.__@historicalWhereaboutsId@2946": {
+    "CreateInventoryMarkMissingInput.__@historicalWhereaboutsId@3009": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78127,7 +78127,7 @@
       "optional": false,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "UnitCode.__@unitCodeBrand@578": {
+    "UnitCode.__@unitCodeBrand@641": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78775,7 +78775,7 @@
       "optional": false,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/facade.ts:790:5.deficitPosition": {
+    "anonymous@src/facade.ts:791:5.deficitPosition": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78800,7 +78800,7 @@
       "optional": true,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/facade.ts:790:5.groupId": {
+    "anonymous@src/facade.ts:791:5.groupId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78824,7 +78824,7 @@
       "optional": true,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/facade.ts:790:5.requestId": {
+    "anonymous@src/facade.ts:791:5.requestId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -79475,7 +79475,7 @@
       "optional": false,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/quantity.ts:10:33.__@unitCodeBrand@578": {
+    "anonymous@src/quantity.ts:10:33.__@unitCodeBrand@641": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -79682,5 +79682,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "7b27f9f94d8282fea7d643d290e1e78e4ea23b2844fe2d6555437bd569131813"
+  "surfaceSha256": "3014adfbff23c82b74bc049e916339448c206d33bf07af38ef33bdd6d947b5b5"
 }

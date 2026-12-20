@@ -1,3 +1,4 @@
+import { readInventoryPublishedSegment } from "./segment-snapshot.js";
 import type { InventoryPlacementGenealogyRole } from "./scoped-transformation-admission.js";
 import type { InMemoryInventorySegmentedPlacementStore } from "./segmented-placement.js";
 import { candidateSubtreePositionIds } from "./stock-scope.js";
@@ -289,19 +290,13 @@ export async function readInventorySegmentedPositionSnapshot<Result>(
       "Inventory segmented snapshot maxAttempts must be a positive safe integer."
     );
   }
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    const segment = await storage.readPositionSegment();
-    const beforeRevision = await segment.revision();
-    const value = await read(segment);
-    const afterRevision = await segment.revision();
-    // A canonical publication can replace this reader without changing its detached revision.
-    const latest = await storage.readPositionSegment();
-    const latestRevision = await latest.revision();
-    if (beforeRevision === afterRevision && afterRevision === latestRevision) {
-      return value;
-    }
-  }
-  throw new Error(`Inventory position read could not capture one published revision after ${maxAttempts} attempts.`);
+  return readInventoryPublishedSegment({
+    /** Observe the adapter's current position reader with its receiver. */
+    readSegment: () => storage.readPositionSegment(),
+    read,
+    kind: "position",
+    maxAttempts,
+  });
 }
 
 /** Indexed mutable position store that database adapters can implement transactionally. */

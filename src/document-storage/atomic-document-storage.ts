@@ -55,6 +55,7 @@ import {
   type ReadInventorySegmentedEmbodimentNodeInput,
   type InventoryRevisionDependencies,
   type InventorySegmentedCatalogStorageCapability,
+  type InventoryCatalogWorldPublication,
   type CommitInventorySegmentedCatalogOperationInput,
   type InventorySegmentedCompositionStorageCapability,
   type ReadInventorySegmentedLotDefinitionInput,
@@ -1231,14 +1232,15 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     };
   }
 
+  /** Host facts need a full-world projection when a native event cannot project them. */
+  private requiresWorldProjection(event: InventoryEventDraft | undefined): boolean {
+    return this.worldProjectionOnly || (event === undefined && this.extension?.projectWorld !== undefined);
+  }
+
   /** Publish a core-planned catalogue change or unchanged declaration through the existing operation fence. */
   async commitSegmentedCatalogOperation(
     input: CommitInventorySegmentedCatalogOperationInput
-  ): Promise<InventoryCatalogPublicationResult | undefined> {
-    if (this.worldProjectionOnly) {
-      await this.ready;
-      return undefined;
-    }
+  ): Promise<InventoryCatalogPublicationResult | InventoryCatalogWorldPublication | undefined> {
     const earlier = await this.readOperation(input.operationId);
     if (earlier) {
       if (earlier.intentFingerprint !== input.intentFingerprint)
@@ -1282,9 +1284,10 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     ) {
       throw new Error('InventoryOnce catalogue event differs from its frozen declaration.');
     }
+    if (this.requiresWorldProjection(input.event)) return { requiresWorldPublication: true };
     const physical = await this.catalogStatePlan(head, delta.records);
     const statePlan = event === undefined ? physical : await this.extendEventPlan(event, physical);
-    if (!statePlan) return undefined;
+    if (statePlan === undefined) return { requiresWorldPublication: true };
     const plan: InventoryOnceSegmentedOperationPlan = {
       format: 'inventoryonce-segmented-plan-v1',
       baseCatalogRoot: head.catalogRoot,
@@ -1529,9 +1532,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   async commitSegmentedReservationOperation(
     input: CommitInventorySegmentedReservationOperationInput
   ): Promise<CommitInventoryReservationOperationResult | undefined> {
-    // An eventless change has no event for the native projector to apply.
-    // Let the world projector see the new reservation or count instead.
-    if (this.worldProjectionOnly || (input.event === undefined && this.extension?.projectWorld)) {
+    if (this.requiresWorldProjection(input.event)) {
       await this.ready;
       return undefined;
     }
@@ -1696,9 +1697,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   async commitSegmentedCountOperation(
     input: CommitInventorySegmentedCountOperationInput
   ): Promise<CommitInventoryCountOperationResult | undefined> {
-    // An eventless change has no event for the native projector to apply.
-    // Let the world projector see the new reservation or count instead.
-    if (this.worldProjectionOnly || (input.event === undefined && this.extension?.projectWorld)) {
+    if (this.requiresWorldProjection(input.event)) {
       await this.ready;
       return undefined;
     }
