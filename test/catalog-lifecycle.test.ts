@@ -1539,16 +1539,17 @@ it.each(["resume", "abort"] as const)("keeps a detached immutable reference oper
   const first = (await storage.readOperation(operationId))!;
   expect(first.state).toBe(InventoryDurableOperationState.Applying);
   const retained = first.segmentedPlan!, catalog = retained.catalogDelta!;
-  const sourceRecord = source!.catalogDelta.records[0];
+  const sourceRecord = source!.catalogDelta.records[0]!;
+  const retainedRecord = catalog.records[0]!;
   expect(Reflect.set(sourceRecord, "id", "mutated-after-admission")).toBe(true);
-  expect(catalog.records[0].id).not.toBe(sourceRecord.id);
-  expect(Reflect.set(catalog.records[0], "id", "mutated-through-a-read")).toBe(false);
+  expect(retainedRecord.id).not.toBe(sourceRecord.id);
+  expect(Reflect.set(retainedRecord, "id", "mutated-through-a-read")).toBe(false);
   expect(Reflect.set(first.receipt, "worldRevision", 99)).toBe(false);
   expect((await storage.writeEvent(operationId)).segmentedPlan).toBe(retained);
   expect((await storage.writeProjection(operationId)).segmentedPlan).toBe(retained);
   expect((await storage.writeReservations(operationId)).segmentedPlan).toBe(retained);
   expect((await storage.writeCounts(operationId)).segmentedPlan).toBe(retained);
-  expect((await storage.listApplyingOperations({ limit: 1 }))[0].segmentedPlan).toBe(retained);
+  expect((await storage.listApplyingOperations({ limit: 1 }))[0]!.segmentedPlan).toBe(retained);
   paused = false;
   if (outcome === "abort") {
     expect((await storage.abort(operationId)).state).toBe(InventoryDurableOperationState.Aborted);
