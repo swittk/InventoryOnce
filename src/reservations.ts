@@ -45,6 +45,7 @@ import {
 import {
   assertPositionInsideSelector,
   inventoryPostingKeysIntersect,
+  inventoryStockPositionMatchesNormalizedSelector,
   inventoryStockPositionMatchesSelector,
   inventoryStockSelectorIdentity,
   inventoryStockSelectorIsSubset,
@@ -672,6 +673,8 @@ function reservationCompetitionComponents(
     /** Transfer-bound and detached rows do not back ordinary claims. */
     (position) => position.transferId !== undefined || position.placementNodeId === undefined ? [] : [JSON.stringify([position.itemRevisionId, position.placementNodeId])],
   ));
+  /** Base and resulting stock may have different expiry and ancestry for the same exact key. */
+  const eligibilityByStock = new Map<InventoryReservationStockContext, ReturnType<typeof reservationEligibilityAt>>();
   /** Join the residual-matched owners of one actual capacity or negative backing pool. */
   function connectResource(
     query: InventoryReservationPositionQuery,
@@ -689,6 +692,11 @@ function reservationCompetitionComponents(
     let connected: ReservationCompetitionComponent | undefined;
     /** Ordinary edges use pre-event metadata; additional target edges retain their actual result context. */
     const stock = issue?.stock ?? projection;
+    let matchesPosition = eligibilityByStock.get(stock);
+    if (matchesPosition === undefined) {
+      matchesPosition = reservationEligibilityAt(stock, input.atEpochMs);
+      eligibilityByStock.set(stock, matchesPosition);
+    }
     const identity = inventoryStockPositionIdentity(query.position);
     /** Only reports retain positive eligibility; admissions keep their original streaming graph. */
     const eligibleClaims = input.allActiveClaims && !query.deficitPool ? new Set<InventoryReservation>() : undefined;
@@ -766,7 +774,7 @@ function reservationCompetitionComponents(
               ? scope.allocationPlacementNodes.has(query.position.placementNodeId ?? "")
               : inventoryStockPositionMatchesSelector(query.position, inventoryRecordedDeficitPoolSelector(claim.selector, claim.itemRevisionId), stock.placement)
             : (claim.allocations.length === 0 || scope.allocationPositions.has(identity)) &&
-              reservationPositionEligible(claim, stock, query.position, input.atEpochMs);
+              matchesPosition(claim, query.position);
           if (!eligible) continue;
           // Broad claims compete only when an exact storable draw fits within their request.
           // Exact measured bindings and direct-pool debt retain their existing capacity edges.
@@ -1834,30 +1842,27 @@ function assertReservationFeasibilityEdgeCount(edgeCount: number): void {
   }
 }
 
-/** Return whether one current position may back this claim at the supplied authority time. */
-function reservationPositionEligible(
-  reservation: InventoryReservation,
-  projection: InventoryReservationStockContext,
-  position: InventoryStockPositionKey,
-  atEpochMs: number
-): boolean {
-  // Detached/missing stock remains conserved truth but cannot back an ordinary claim.
-  if (position.transferId !== undefined || position.placementNodeId === undefined) {
-    return false;
-  }
-  if (
-    !inventoryStockPositionMatchesSelector(
-      position,
-      reservation.selector,
-      projection.placement
-    )
-  ) {
-    return false;
-  }
-  return (
-    reservation.allowExpiredStock === true ||
-    !projection.isExpiredAt(position, atEpochMs)
-  );
+/** Prepare claim-only selectors and position-only expiry once for one authority cut. */
+function reservationEligibilityAt(projection: InventoryReservationStockContext, atEpochMs: number) {
+  const selectors = new WeakMap<InventoryReservation, InventoryStockSelector>();
+  const expiry = new WeakMap<InventoryStockPositionKey, boolean>();
+  /** Keep only real matched stock; each overlay obtains its own independent eligibility reader. */
+  return (reservation: InventoryReservation, position: InventoryStockPositionKey): boolean => {
+    if (position.transferId !== undefined || position.placementNodeId === undefined) return false;
+    let selector = selectors.get(reservation);
+    if (selector === undefined) {
+      selector = normalizeInventoryStockSelector(reservation.selector);
+      selectors.set(reservation, selector);
+    }
+    if (!inventoryStockPositionMatchesNormalizedSelector(position, selector, projection.placement)) return false;
+    if (reservation.allowExpiredStock === true) return true;
+    let expired = expiry.get(position);
+    if (expired === undefined) {
+      expired = projection.isExpiredAt(position, atEpochMs);
+      expiry.set(position, expired);
+    }
+    return !expired;
+  };
 }
 
 /** Captured physical authority and optional indexed eligibility for one competing group. */
@@ -1887,6 +1892,7 @@ function reservationGroupFeasibility({
   if (first === undefined) {
     return { decimals: 0, requestedMinor: 0n, fulfillableMinor: 0n };
   }
+  const matchesPosition = reservationEligibilityAt(projection, atEpochMs);
   const item = catalog.itemRevision(first.itemRevisionId);
   const axis = catalog.measurementAxis(item, item.reservationAxisId);
   // Freeze each allocation list once. Exact claims do not need broad selector × position scans.
@@ -1922,7 +1928,7 @@ function reservationGroupFeasibility({
       const position = projection.positions[identity];
       if (
         capturedEligibility === undefined && position !== undefined &&
-        reservationPositionEligible(reservation, projection, position.key, atEpochMs)
+        matchesPosition(reservation, position.key)
       ) {
         let claims = exactEligibility.get(identity);
         if (claims === undefined) exactEligibility.set(identity, claims = new Set());
@@ -1980,23 +1986,13 @@ function reservationGroupFeasibility({
       if (allocations === undefined) continue;
       if (preparedEligibility !== undefined || (
         allocations.length === 0
-          ? reservationPositionEligible(
-              reservation,
-              projection,
-              position.key,
-              atEpochMs
-            )
+          ? matchesPosition(reservation, position.key)
           : allocations.some(
               /** Exact claims can use only their retained allocation positions. */
               (allocation) =>
                 inventoryStockPositionIdentity(allocation.position) ===
                   identity &&
-                reservationPositionEligible(
-                  reservation,
-                  projection,
-                  position.key,
-                  atEpochMs
-                )
+                matchesPosition(reservation, position.key)
             )
       )) {
         issueRestrictions ??= createIndivisibleReservationIncrement(catalog, position, axis.axisId, capacity, true);
@@ -2169,7 +2165,7 @@ function reservationGroupFeasibility({
       const allocated = allocatedByPositionByReservation[reservationIndex];
       const requested = requestedByReservation[reservationIndex] ?? 0n;
       const eligible = capturedEligibility !== undefined ||
-        reservationPositionEligible(reservation, projection, candidate.position, atEpochMs);
+        matchesPosition(reservation, candidate.position);
       const edgeCapacity = !eligible ? 0n : allocated === undefined
         ? candidate.frozenWeightOnly === true ? 0n : requested
         : allocated.get(candidate.identity) ?? 0n;
@@ -2762,6 +2758,7 @@ function exactReservationGroupFeasibility({
   decimals,
   visitAssignmentState,
 }: ExactReservationGroupFeasibilityInput): ReservationGroupFeasibility {
+  const matchesPosition = reservationEligibilityAt(projection, atEpochMs);
   const stockByIdentity = new Map<string, {
     /** Available shared-scale quantity after deficit burden. */
     readonly capacity: bigint;
@@ -2802,12 +2799,7 @@ function exactReservationGroupFeasibility({
       const stock = stockByIdentity.get(identity);
       if (
         stock === undefined ||
-        !reservationPositionEligible(
-          reservation,
-          projection,
-          allocation.position,
-          atEpochMs
-        )
+        !matchesPosition(reservation, allocation.position)
       ) {
         continue;
       }
