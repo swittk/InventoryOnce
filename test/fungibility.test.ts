@@ -41,6 +41,7 @@ import {
   createInMemoryInventoryDurableStorage,
   type InventoryDurableStorage,
 } from "../src/storage-api.js";
+import * as allocation from "../src/allocation.js";
 import { InventoryExactAllocationLimitError } from "../src/allocation.js";
 import { canonicalForwardingStorage, clockAt, time0, time1, time2, time3 } from "./test-fixtures.js";
 
@@ -1504,6 +1505,24 @@ describe("derived pool summaries and exact member movements", () => {
     }
   );
 
+  it("does not misdescribe a half-unit serial debt as a whole-transfer increment blockage", async () => {
+    const inventory = createInventoryOnce({ catalog: fungibilityCatalog(), clock: clockAt(time3),
+      storage: createInMemoryInventoryDurableStorage(), deficitPolicy: InventoryDeficitPolicy.Record });
+    await inventory.stock.issue({ operationId: "debt", occurredAtEpochMs: time0,
+      from: { itemId: "old-brand", placementNodeId: "destination", serialId: "S" },
+      amount: stockAmount("0.5", "piece") });
+    await inventory.stock.receive({ operationId: "older", occurredAtEpochMs: time0 + 1,
+      to: { itemId: "old-brand", placementNodeId: "store", serialId: "S" }, amount: stockAmount("1", "piece") });
+    await inventory.stock.receive({ operationId: "loose", occurredAtEpochMs: time0 + 2,
+      to: { itemId: "new-brand", placementNodeId: "store" }, amount: stockAmount("1", "piece") });
+    const preview = await inventory.fungibility.plan({ requested: parseQuantity("1", "dose-equivalent"),
+      fungibilityRevisionId: "brand-pool-v1", method: InventoryAllocationMethod.Fifo,
+      scope: { placementNodeIds: ["store"] }, atEpochMs: time2,
+      reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Transfer, toPlacementNodeId: "destination" } });
+    expect(preview.lines.map(({ position }) => position.itemId)).toEqual(["new-brand"]);
+    expect(preview.incrementBlockedStock).toBe(false);
+  });
+
   it.each([false, true])("keeps serial increments in transfer shortfall advice (canonical=%s)", async (canonical) => {
     const backing = createInMemoryInventoryDurableStorage();
     const inventory = createInventoryOnce({ catalog: fungibilityCatalog(), storage: canonical ? canonicalForwardingStorage(backing) : backing,
@@ -2664,10 +2683,20 @@ describe("derived pool summaries and exact member movements", () => {
           fungibilityRevisionId: "brand-pool-v1", requested: parseQuantity("1", "dose-equivalent"),
           method: InventoryAllocationMethod.Fifo, scope: { placementNodeIds: ["source"] },
         };
+        let tested = 0;
+        const allocate = allocation.allocateWorkingInventory;
+        const probe = vi.spyOn(allocation, "allocateWorkingInventory").mockImplementation(input => {
+          const accept = input.acceptAllocations;
+          if (accept === undefined) return allocate(input);
+          return allocate({ ...input, acceptAllocations(picks) { tested++; return accept(picks); } });
+        });
         const preview = await inventory.fungibility.plan({
           ...request, atEpochMs: time2, reservationAtEpochMs: time3,
           reservationEffect: { kind: InventoryFungibilityReservationEffectKind.Transfer, toPlacementNodeId: "destination" },
-        });
+        }).finally(() => probe.mockRestore());
+        expect(tested).toBeGreaterThan(0);
+        // Two real serial rows do not admit a search over the decimal grid.
+        expect(tested).toBeLessThanOrEqual(8);
         const expected = firstIsLegal ? "old-brand" : "new-brand";
         expect(preview.lines.map(({ position }) => position.itemId)).toEqual([expected]);
         expect(preview.shortfall).toEqual(parseQuantity("0", "dose-equivalent"));
