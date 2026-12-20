@@ -1148,6 +1148,8 @@ it.each([
 it.each([
   ['expect-parent', 'matching'],
   ['direct-parent', 'matching'],
+  ['direct-parent', 'matching-after-move'],
+  ['direct-parent', 'different-intent-after-move'],
   ['expect-parent', 'different-operation'],
   ['direct-parent', 'different-operation'],
   ['direct-parent', 'different-intent'],
@@ -1158,7 +1160,7 @@ it.each([
   const other = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId });
   const peer = createInventoryOnce({ storage: other, clock: { nowEpochMs: () => 20 } });
   const caller = createInventoryOnce({ storage: active, clock: { nowEpochMs: () => 30 } });
-  for (const nodeId of ['parcel', 'old', 'target']) {
+  for (const nodeId of ['parcel', 'old', 'target', 'later']) {
     await peer.placement.define({ operationId: nodeId + '-definition', occurredAtEpochMs: 1, nodeId,
       placementNode: { acceptsPlacement: true } });
   }
@@ -1166,7 +1168,7 @@ it.each([
   const authored = { operationId: 'move', occurredAtEpochMs: 3, nodeId: 'parcel', into: 'target',
     ...(check === 'expect-parent' ? { expectedParent: 'old' } : {}) };
   const peerInput = { ...authored, ...(race === 'different-operation' ? { operationId: 'peer-move' } : {}),
-    ...(race === 'different-intent' ? { reason: 'peer intent' } : {}) };
+    ...(race === 'different-intent' || race === 'different-intent-after-move' ? { reason: 'peer intent' } : {}) };
   const commit = active.commitSegmentedPlacementChange.bind(active), read = active.readOperation.bind(active);
   let entered = false, published: Awaited<ReturnType<typeof peer.placement.move>> | undefined;
   vi.spyOn(active, 'commitSegmentedPlacementChange').mockImplementation(async input => {
@@ -1175,23 +1177,28 @@ it.each([
   });
   vi.spyOn(active, 'readOperation').mockImplementation(async id => {
     const observed = await read(id);
-    if (entered && !published && !observed && id === authored.operationId)
+    if (entered && !published && !observed && id === authored.operationId) {
       published = await peer.placement.move(peerInput);
+      if (race === 'matching-after-move' || race === 'different-intent-after-move')
+        await peer.placement.move({ operationId: 'later-move', occurredAtEpochMs: 4, nodeId: 'parcel', into: 'later' });
+    }
     return observed;
   });
   const before = await active.readSegmentedStockHead();
   const move = caller.placement.move(authored);
-  if (race === 'matching') {
+  if (race === 'matching' || race === 'matching-after-move') {
     const result = await move;
     expect(result).toEqual({ ...published, replayed: true });
   } else {
-    const message = race === 'different-intent' ? 'different frozen intent' :
+    const message = race === 'different-intent-after-move' ? 'retried with changed intent' :
+      race === 'different-intent' ? 'different frozen intent' :
       check === 'expect-parent' ? 'changed from the expected authorized parent' : 'already at its requested direct parent';
     await expect(move).rejects.toThrow(message);
   }
   expect(published?.replayed).toBe(false);
-  expect((await active.readSegmentedStockHead()).recordSequence).toBe(before.recordSequence + 1);
-  expect(await caller.read.placementAncestry('parcel')).toEqual(['parcel', 'target']);
+  const movedAgain = race === 'matching-after-move' || race === 'different-intent-after-move';
+  expect((await active.readSegmentedStockHead()).recordSequence).toBe(before.recordSequence + (movedAgain ? 2 : 1));
+  expect(await caller.read.placementAncestry('parcel')).toEqual(['parcel', movedAgain ? 'later' : 'target']);
 });
 
 it('does not serve cached topology after the shared publication checker reports replacement', async () => {

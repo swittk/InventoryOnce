@@ -2239,10 +2239,6 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     readonly recordedAtEpochMs: number;
   }): Promise<CommitInventorySegmentedStockEventResult | undefined> {
     const { head, event, statePlan, intentFingerprint, recordedAtEpochMs } = input;
-    // The bounded lookup observes only the captured prefix; a later publication
-    // is rejected by the same head CAS used for this compact attempt.
-    if (await this.journal.findEventById(event.eventId, head.recordSequence))
-      throw new Error('InventoryOnce eventId already belongs to a retained event.');
     let previous: InventoryOnceHeadState | undefined;
     for (let observed = head; ; previous = observed, observed = await this.readHead()) {
       // The head capture must precede the terminal receipt lookup. A same-world
@@ -2265,6 +2261,10 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         // Different work can take and release a fence without changing this plan.
         if (observed.revision !== previous.revision || observed.fenceEpoch === previous.fenceEpoch)
           return undefined;
+      } else if (await this.journal.findEventById(event.eventId, head.recordSequence)) {
+        // Check the captured prefix only after resolving exact operation
+        // ownership. The same head CAS still excludes later publications.
+        throw new Error('InventoryOnce eventId already belongs to a retained event.');
       }
       const publication = await this.worldDeltas.publishAppend(
         observed, event, statePlan, intentFingerprint, recordedAtEpochMs
