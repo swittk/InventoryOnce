@@ -1511,6 +1511,60 @@ it.each([false, true])("keeps normalized factory item and package meaning stable
   expect(backing.readSegmentedStockHead()).toEqual(peerHead);
 });
 
+it.each(["resume", "abort"] as const)("keeps a detached immutable reference operation through %s", async (outcome) => {
+  const operationId = "immutable-operation";
+  const failure = new Error("pause at the retained receipt");
+  let paused = true;
+  const storage = createInMemoryInventoryDurableStorage({
+    /** Stop after durable event/projection/other stage writes have retained the original plan. */
+    failpoint({ stage, timing, operationId: id }) {
+      if (paused && stage === InventoryStorageWriteStage.Receipt && timing === "before" && id === operationId)
+        throw failure;
+    },
+  });
+  const original = storage.commitSegmentedCatalogOperation.bind(storage);
+  let source: Parameters<typeof original>[0] | undefined;
+  vi.spyOn(storage, "commitSegmentedCatalogOperation").mockImplementation(input => {
+    source = structuredClone(input);
+    return original(source);
+  });
+  const template = defineRevision({ itemId: "owned", primaryUnit: "piece",
+    packageLevels: [{ unit: "box", primaryQuantity: "20" }] });
+  const inventory = createInventoryOnce({ storage, clock: { nowEpochMs: () => time2 } });
+  const command = { operationId, occurredAtEpochMs: time1, extension: {
+    itemRevisions: [template.item], packagingRevisions: template.packaging,
+    activeItemRevisionIds: { owned: template.item.revisionId },
+  } };
+  await expect(inventory.catalog.extend(command)).rejects.toBe(failure);
+  const first = (await storage.readOperation(operationId))!;
+  expect(first.state).toBe(InventoryDurableOperationState.Applying);
+  const retained = first.segmentedPlan!, catalog = retained.catalogDelta!;
+  const sourceRecord = source!.catalogDelta.records[0];
+  expect(Reflect.set(sourceRecord, "id", "mutated-after-admission")).toBe(true);
+  expect(catalog.records[0].id).not.toBe(sourceRecord.id);
+  expect(Reflect.set(catalog.records[0], "id", "mutated-through-a-read")).toBe(false);
+  expect(Reflect.set(first.receipt, "worldRevision", 99)).toBe(false);
+  expect((await storage.writeEvent(operationId)).segmentedPlan).toBe(retained);
+  expect((await storage.writeProjection(operationId)).segmentedPlan).toBe(retained);
+  expect((await storage.writeReservations(operationId)).segmentedPlan).toBe(retained);
+  expect((await storage.writeCounts(operationId)).segmentedPlan).toBe(retained);
+  expect((await storage.listApplyingOperations({ limit: 1 }))[0].segmentedPlan).toBe(retained);
+  paused = false;
+  if (outcome === "abort") {
+    expect((await storage.abort(operationId)).state).toBe(InventoryDurableOperationState.Aborted);
+    expect(storage.readSegmentedStockHead().worldRevision).toBe(0);
+    expect(await inventory.read.packagingRevisions({ itemId: "owned" })).toEqual([]);
+    await expect(inventory.catalog.extend(command)).rejects.toThrow("Aborted");
+  } else {
+    expect((await inventory.catalog.extend(command)).replayed).toBe(true);
+    expect((await storage.readOperation(operationId))?.segmentedPlan).toBeUndefined();
+    expect(storage.readSegmentedStockHead().worldRevision).toBe(1);
+    expect(await inventory.read.packagingRevisions({ itemId: "owned" })).toEqual(template.packaging);
+  }
+  expect(first.state).toBe(InventoryDurableOperationState.Applying);
+  expect(first.receipt.worldRevision).toBe(1);
+});
+
 it("prepares one admitted scalar package bucket above the argument-count limit", async () => {
   const storage = createInMemoryInventoryDurableStorage();
   /** One legitimate item family exceeds the engine's function-argument limit without adding unrelated stock or history. */

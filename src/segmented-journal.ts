@@ -9,6 +9,7 @@ import {
 import {
   cloneInventoryRetainedData,
   createInventorySparseRecord,
+  inventoryObjectIsKnownDeeplyImmutable,
   setInventorySparseRecordValue,
 } from "./sparse-record.js";
 import {
@@ -473,7 +474,10 @@ export class InMemoryInventorySegmentedEventJournal
 
   /** Append one exact committed event and update only its touched indexes/root leaves. */
   append(event: InventoryCommittedEvent): void {
-    const prepared = this.prepareAppend(event);
+    // An admitted reference-adapter event already owns its immutable graph.
+    // Standalone callers still get a detached journal copy before publication.
+    const prepared = this.prepareAppend(inventoryObjectIsKnownDeeplyImmutable(event)
+      ? event : cloneInventoryRetainedData(event));
     const retained = prepared.retained;
     const correction = retained.correction;
 
@@ -533,9 +537,8 @@ export class InMemoryInventorySegmentedEventJournal
 
   /** Compute every fallible append decision before any journal mutation occurs. */
   private prepareAppend(
-    event: InventoryCommittedEvent
+    retained: InventoryCommittedEvent
   ): InventoryPreparedJournalAppend {
-    const retained = cloneInventoryRetainedData(event);
     if (
       !Number.isSafeInteger(retained.recordSequence) ||
       retained.recordSequence <= 0
