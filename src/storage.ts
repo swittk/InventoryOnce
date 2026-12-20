@@ -97,7 +97,8 @@ import {
   inventoryObjectIsKnownDeeplyImmutable,
   inventorySparseRecordValue,
   inventorySparseRecordHas,
-  markInventoryObjectDeeplyImmutable,
+  freezeInventoryOwnedValue,
+  snapshotInventoryOwnedValue,
 } from "./sparse-record.js";
 
 /** Decline related historical graph reconstruction before any native operation is frozen. */
@@ -175,26 +176,6 @@ function cloneInventoryPublishedWorld(world: InventoryWorldState): InventoryWorl
     },
   };
   return result;
-}
-
-/** Deep-freeze owned storage data while skipping already-proved immutable subgraphs. */
-function freezeInventoryOwnedValue<T extends object>(value: T): T {
-  /** Pending newly-created objects whose children and own properties still need freezing. */
-  const pending: object[] = [value];
-  /** Shared/cyclic object identities are visited once during this publication. */
-  const visited = new WeakSet<object>();
-  while (pending.length > 0) {
-    const current = pending.pop();
-    if (current === undefined || visited.has(current)) continue;
-    visited.add(current);
-    if (inventoryObjectIsKnownDeeplyImmutable(current)) continue;
-    for (const value of Object.values(current)) {
-      if (value !== null && typeof value === "object") pending.push(value);
-    }
-    if (!Object.isFrozen(current)) Object.freeze(current);
-    markInventoryObjectDeeplyImmutable(current);
-  }
-  return value;
 }
 
 /** Async execution context used only to reject same-adapter mutation re-entry from failpoints. */
@@ -3357,8 +3338,8 @@ export class InMemoryInventoryDurableStorage
   ): InventoryDurableOperation {
     // Take ownership of the command graph once. Later stages replace the
     // operation row and reuse its immutable facts instead of recopying them.
-    const value = freezeInventoryOwnedValue(this.operations.has(operationId)
-      ? stored.value : structuredClone(stored.value));
+    const value = this.operations.has(operationId) ? freezeInventoryOwnedValue(stored.value) :
+      snapshotInventoryOwnedValue(stored.value);
     stored = { ...stored, value };
     this.operations.set(operationId, stored);
     if (stored.value.state === InventoryDurableOperationState.Applying) {
