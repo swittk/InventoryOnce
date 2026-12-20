@@ -2648,36 +2648,18 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     }
     materializeInventoryDurableOperationWorld(baseWorld, input.plan);
     const planBlob = await this.blobs.put('operation-plan-v1', input.plan);
-    const claimed = await this.documents.compareAndSet(
-      INVENTORY_ONCE_HEAD_CLASS,
-      this.headObjectId,
-      {
-        revision: head.revision,
-        worldRoot: head.worldRoot,
-        fenceKind: InventoryOnceFenceKind.None,
-        fenceEpoch: head.fenceEpoch,
-      },
-      {
-        ...operationFenceReplacement(
-          this.namespaceId,
-          input,
-          inventoryWorldContentRoots(baseWorld).world,
-          planBlob.blobId
-        ),
-        worldRoot: inventoryWorldContentRoots(baseWorld).world,
-        fenceEpoch: head.fenceEpoch + 1,
-      }
+    const baseWorldRoot = inventoryWorldContentRoots(baseWorld).world;
+    const { owner: operation, created } = await this.claimCanonicalHead(
+      head,
+      { ...operationFenceReplacement(this.namespaceId, input, baseWorldRoot, planBlob.blobId), worldRoot: baseWorldRoot },
+      /** Look for this exact operation and its original intent after every claim. */
+      () => this.readOperationAfterBeginAttempt(input),
+      /** Never reuse the frozen plan against a changed revision or a live fence. */
+      current => assertHeadCanClaimOperation(current, input.baseRevision),
+      'InventoryOnce operation head CAS finished without durable ownership evidence.'
     );
-    const operation = await this.readOperationAfterBeginAttempt(input);
-    if (operation === undefined) {
-      const current = await this.readHead();
-      if (!claimed) assertHeadCanClaimOperation(current, input.baseRevision);
-      throw new Error(
-        'InventoryOnce operation head CAS finished without durable ownership evidence.'
-      );
-    }
     await this.fire(InventoryStorageWriteStage.Begin, 'after', input.operationId);
-    return { operation, created: claimed };
+    return { operation, created };
   }
 
   /** Stage the immutable event component. */
@@ -3023,57 +3005,45 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     }
     assertHeadCanClaimMigration(head, input);
     const baseWorld = await this.readWorldFromHead(head);
-    if (inventoryWorldContentRoots(baseWorld).world !== input.baseWorldRoot)
+    const baseWorldRoot = inventoryWorldContentRoots(baseWorld).world;
+    if (baseWorldRoot !== input.baseWorldRoot)
       throw new Error(
         'InventoryOnce migration base root disagrees with its materialized native history.'
       );
     materializeInventoryDurableMigrationWorld(baseWorld, input.plan);
     const planBlob = await this.blobs.put('migration-plan-v1', input.plan);
-    const claimed = await this.documents.compareAndSet(
-      INVENTORY_ONCE_HEAD_CLASS,
-      this.headObjectId,
+    const { owner: manifest, created } = await this.claimCanonicalHead(
+      head,
       {
-        revision: head.revision,
-        worldRoot: head.worldRoot,
-        fenceKind: InventoryOnceFenceKind.None,
-        fenceEpoch: head.fenceEpoch,
+        namespaceId: this.namespaceId,
+        fenceKind: InventoryOnceFenceKind.Migration,
+        fenceId: input.migrationId,
+        fenceIntent: input.planDigest,
+        fencePlanBlobId: planBlob.blobId,
+        fenceBaseRevision: input.baseRevision,
+        fenceBaseWorldRoot: input.baseWorldRoot,
+        fenceRecordedAt: 0,
+        eventWritten: false,
+        projectionWritten: false,
+        reservationsWritten: false,
+        countsWritten: false,
+        receiptWritten: false,
+        worldWritten: false,
+        worldPublished: false,
+        abortClaimed: false,
+        targetWorldBlobId: '',
+        targetStateBlobId: '',
+        targetWorldRoot: '',
+        worldRoot: baseWorldRoot,
       },
-      {
-        ...{
-          namespaceId: this.namespaceId,
-          fenceKind: InventoryOnceFenceKind.Migration,
-          fenceEpoch: head.fenceEpoch + 1,
-          fenceId: input.migrationId,
-          fenceIntent: input.planDigest,
-          fencePlanBlobId: planBlob.blobId,
-          fenceBaseRevision: input.baseRevision,
-          fenceBaseWorldRoot: input.baseWorldRoot,
-          fenceRecordedAt: 0,
-          eventWritten: false,
-          projectionWritten: false,
-          reservationsWritten: false,
-          countsWritten: false,
-          receiptWritten: false,
-          worldWritten: false,
-          worldPublished: false,
-          abortClaimed: false,
-          targetWorldBlobId: '',
-          targetStateBlobId: '',
-          targetWorldRoot: '',
-        },
-        worldRoot: inventoryWorldContentRoots(baseWorld).world,
-      }
+      /** Look for this exact migration and its frozen plan after every claim. */
+      () => this.readMigrationAfterBeginAttempt(input),
+      /** Keep the migration's original base and fence requirements. */
+      current => assertHeadCanClaimMigration(current, input),
+      'InventoryOnce migration head CAS finished without durable ownership evidence.'
     );
-    const manifest = await this.readMigrationAfterBeginAttempt(input);
-    if (manifest === undefined) {
-      const current = await this.readHead();
-      if (!claimed) assertHeadCanClaimMigration(current, input);
-      throw new Error(
-        'InventoryOnce migration head CAS finished without durable ownership evidence.'
-      );
-    }
     await this.fire(InventoryStorageWriteStage.MigrationBegin, 'after', input.migrationId);
-    return { manifest, created: claimed };
+    return { manifest, created };
   }
 
   /** Materialize and stage one complete migration target world while still invisible. */
@@ -3304,6 +3274,49 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     if (secondHistory === undefined) return undefined;
     assertOperationHistoryIntent(secondHistory, input.intentFingerprint);
     return operationFromHistory(secondHistory);
+  }
+
+  /** Claim a validated canonical plan, retrying only real fence progress on the same publication. */
+  private async claimCanonicalHead<Owner>(
+    head: InventoryOnceHeadState,
+    replacement: InventoryOnceAtomicDocument,
+    readOwnership: () => Promise<Owner | undefined>,
+    assertClaimable: (head: InventoryOnceHeadState) => void,
+    missingEvidence: string
+  ): Promise<{
+    /** The exact applying or retained operation or migration. */
+    owner: Owner;
+    /** This call, rather than a peer, won the fence. */
+    created: boolean;
+  }> {
+    /** The newest head against which the unchanged frozen plan can be claimed. */
+    let observed = head;
+    for (;;) {
+      const created = await this.documents.compareAndSet(
+        INVENTORY_ONCE_HEAD_CLASS,
+        this.headObjectId,
+        {
+          revision: observed.revision,
+          worldRoot: observed.worldRoot,
+          fenceKind: InventoryOnceFenceKind.None,
+          fenceEpoch: observed.fenceEpoch,
+        },
+        { ...replacement, fenceEpoch: observed.fenceEpoch + 1 }
+      );
+      const owner = await readOwnership();
+      if (owner !== undefined) return { owner, created };
+      if (created) break;
+      const current = await this.readHead();
+      assertClaimable(current);
+      // A peer abort can materialize this same world without changing the publication.
+      if (current.recordSequence !== head.recordSequence || current.catalogRoot !== head.catalogRoot ||
+          (current.worldRoot && current.worldRoot !== replacement.worldRoot) ||
+          current.fenceEpoch < observed.fenceEpoch ||
+          (current.fenceEpoch === observed.fenceEpoch &&
+            (observed.worldRoot !== '' || current.worldRoot !== replacement.worldRoot))) break;
+      observed = current;
+    }
+    throw new Error(missingEvidence);
   }
 
   /** Find one raced migration Begin in either its live fence or compact history. */

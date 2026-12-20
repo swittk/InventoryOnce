@@ -1396,3 +1396,58 @@ it('retains both index columns across initial-world indexing, native writes and 
     recordKind: 'position', present: true, genealogyFromNodeIdentity: '', catalogIndexBucket: '',
   }));
 });
+
+it.each(['operation', 'migration'] as const)('retries a canonical %s after an unrelated claim only advances the fence epoch', async (kind) => {
+  const { rows, port } = shortPagePort();
+  const namespaceId = 'canonical-unrelated-abort-' + kind;
+  const { storage, catalog, draft } = await compactInventoryFixture(namespaceId, port);
+  expect(await storage.commitSegmentedStockEvent(draft)).toBeDefined();
+  const base = await storage.readSegmentedStockHead();
+  const operationId = 'canonical-target';
+  const peerId = 'canonical-peer';
+  const pause = new Error('pause unrelated canonical claim before writing');
+  const peerStorage = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, documents: port,
+    failpoint({ stage, timing, operationId: id }) {
+      if (id === peerId && stage === InventoryStorageWriteStage.Begin && timing === 'after') throw pause;
+    },
+  });
+  const peer = createInventoryOnce({ storage: canonicalForwardingStorage(peerStorage), catalog,
+    clock: { nowEpochMs: () => 24 },
+  });
+  const position = { itemId: 'item', placementNodeId: 'source' };
+  const attempts: unknown[] = [];
+  const target = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, documents: {
+    ...port,
+    async compareAndSet(family, id, expected, replacement) {
+      if (family === INVENTORY_ONCE_HEAD_CLASS && replacement.fenceId === operationId) {
+        attempts.push(expected.fenceEpoch);
+        if (attempts.length === 1) {
+          expect(rows.get(JSON.stringify([family, id]))?.worldRoot).toBe('');
+          await expect(peer.stock.receive({ operationId: peerId, occurredAtEpochMs: 4,
+            to: position, amount: stockAmount('3', 'piece') })).rejects.toBe(pause);
+          await storage.abort(peerId);
+          expect(rows.get(JSON.stringify([family, id]))?.worldRoot).not.toBe('');
+          expect(await storage.readSegmentedStockHead()).toEqual(base);
+        }
+      }
+      return port.compareAndSet(family, id, expected, replacement);
+    },
+  } });
+  if (kind === 'operation') {
+    const inventory = createInventoryOnce({ catalog, storage: canonicalForwardingStorage(target),
+      clock: { nowEpochMs: () => 25 } });
+    await inventory.stock.receive({ operationId, occurredAtEpochMs: 5, to: position, amount: stockAmount('2', 'piece') });
+    expect(await storage.readOperation(operationId)).toMatchObject({ state: 'completed' });
+  } else {
+    const plan = defineInventoryMigration({ catalog, declaration: {
+      migrationId: operationId, sourceSystem: 'validated-source', cutoverAtEpochMs: 10, openingStock: [],
+    } });
+    const dryRun = dryRunInventoryMigration({ catalog, plan, targetWorld: await storage.readWorld() });
+    await applyInventoryMigrationPlan({ catalog, storage: target, plan, dryRun, clock: { nowEpochMs: () => 25 } });
+    expect(await storage.readMigrationManifest(operationId)).toMatchObject({ state: 'completed' });
+  }
+  expect(attempts).toHaveLength(2);
+  expect(Number(attempts[1])).toBeGreaterThan(Number(attempts[0]));
+  expect(await storage.readOperation(peerId)).toMatchObject({ state: 'aborted' });
+  expect((await storage.readSegmentedStockHead()).worldRevision).toBe(base.worldRevision + 1);
+});
