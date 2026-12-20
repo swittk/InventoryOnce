@@ -52,7 +52,7 @@ export class InventoryOnceIndexedReaders {
     Promise<InventoryProjectionState['placementNodes'][string] | undefined>
   >();
 
-  /** Once one shared revision check sees a replacement head, its topology cannot be reused. */
+  /** Once either view sees a replacement head, neither view may serve the captured publication. */
   private replacedAtRevision?: number;
 
   /** Bind read caches to one captured publication revision and its verified roots. */
@@ -218,7 +218,7 @@ export class InventoryOnceIndexedReaders {
   /** Capture one initial revision, then expose fresh publication checks to the core reader. */
   private revisionReader(): () => Promise<number> {
     let first = true;
-    return /** Resolve the selected typed input for this indexed operation. */ async () => {
+    return /** The first read establishes the capture; later reads inspect the live publication. */ async () => {
       if (first) {
         first = false;
         return this.capturedRevision;
@@ -229,40 +229,65 @@ export class InventoryOnceIndexedReaders {
     };
   }
 
-  /** Refuse topology after a revision check without adding storage reads to the live path. */
-  private assertCapturedPlacement(): void {
+  /** Refuse an observed replacement without adding any storage reads. */
+  private assertCapturedRevision(): void {
     const revision = this.replacedAtRevision;
-    if (revision !== undefined) throw new InventoryWorldRevisionConflictError(this.capturedRevision, revision);
+    if (revision !== undefined)
+      throw new InventoryWorldRevisionConflictError(this.capturedRevision, revision);
+  }
+
+  /** Fence both siblings, including operations already in flight when one observes replacement. */
+  private async readCaptured<T>(read: () => Promise<T>): Promise<T> {
+    this.assertCapturedRevision();
+    try {
+      return await read();
+    } finally {
+      this.assertCapturedRevision();
+    }
+  }
+
+  /** Share the same capture and verified root boundary across both public views. */
+  private capturedSegment(kind: 'placement' | 'position') {
+    return {
+      /** Expose capture followed by fresh revision checks. */
+      revision: this.revisionReader(),
+      /** Read the root only while this captured publication is still eligible. */
+      contentRoot: () => {
+        this.assertCapturedRevision();
+        return inventoryOnceStateRoot(this.roots, kind);
+      },
+    };
   }
 
   /** Database-backed placement capability with constant-size authenticated root reads. */
   placementReader(): InventorySegmentedPlacementReader {
     return {
-      revision: this.revisionReader(),
-      contentRoot: /** Read the authenticated root of the captured placement. */ () => {
-        this.assertCapturedPlacement();
-        return inventoryOnceStateRoot(this.roots, 'placement');
-      },
-      parentNodeId: /** Read one exact parent from the captured placement. */ async (id) => {
-        this.assertCapturedPlacement();
-        return (await this.relation(id))?.parentNodeId;
-      },
-      childNodeIds: /** Read the captured direct children for this node. */ async (id) => {
-        this.assertCapturedPlacement();
-        return this.children(id);
-      },
-      ancestry: /** Read the captured chain for this node. */ async (id) => {
-        this.assertCapturedPlacement();
-        return this.ancestry(id);
-      },
-      subtreeNodeIds: /** Read the captured descendants for this node. */ async (id) => {
-        this.assertCapturedPlacement();
-        return this.subtree(id);
-      },
-      materialize: /** Materialize the captured topology. */ async () => {
-        this.assertCapturedPlacement();
-        return this.placement();
-      },
+      ...this.capturedSegment('placement'),
+      /** Read one exact parent from the captured placement. */
+      parentNodeId: (id) => this.readCaptured(
+        /** Resolve just the parent's key from the indexed edge. */
+        async () => (await this.relation(id))?.parentNodeId
+      ),
+      /** Read the captured direct children for this node. */
+      childNodeIds: (id) => this.readCaptured(
+        /** Read one parent-index range. */
+        () => this.children(id)
+      ),
+      /** Read the captured chain for this node. */
+      ancestry: (id) => this.readCaptured(
+        /** Follow the cached direct parents under the capture. */
+        () => this.ancestry(id)
+      ),
+      /** Read the captured descendants for this node. */
+      subtreeNodeIds: (id) => this.readCaptured(
+        /** Enumerate just this captured subtree. */
+        () => this.subtree(id)
+      ),
+      /** Materialize the captured topology. */
+      materialize: () => this.readCaptured(
+        /** Read every edge only for this explicit topology export. */
+        () => this.placement()
+      ),
     };
   }
 
@@ -493,27 +518,50 @@ export class InventoryOnceIndexedReaders {
   /** Database-backed position capability; whole materialization remains an explicit export. */
   positionReader(): InventorySegmentedPositionReader {
     return {
-      revision: this.revisionReader(),
-      contentRoot: /** Supply the content root required by this indexed read or write. */ () => inventoryOnceStateRoot(this.roots, 'position'),
-      position: /** Supply the position required by this indexed read or write. */ async (id) =>
-        (await this.state.value<InventoryOnceIndexedPosition>(Kind.Position, id))?.position,
-      positivePositionBySerial: /** Supply the positive position by serial required by this indexed read or write. */ (itemId, serialId) => this.positiveSerial(itemId, serialId),
-      positionsByItem: /** Supply the positions by item required by this indexed read or write. */ async (itemId) =>
-        this.positions(await this.state.facts({ recordKind: Kind.Position, itemId })),
-      positionsByItemRevision: /** Supply the positions by item revision required by this indexed read or write. */ async (itemRevisionId) =>
-        this.positions(
+      ...this.capturedSegment('position'),
+      /** Read one position at its exact key. */
+      position: (id) => this.readCaptured(
+        /** Fetch one row and unwrap its retained position. */
+        async () => (await this.state.value<InventoryOnceIndexedPosition>(Kind.Position, id))?.position
+      ),
+      /** Read one positive position at its item-qualified serial index. */
+      positivePositionBySerial: (itemId, serialId) =>
+        this.readCaptured(
+          /** Apply the positive-stock check to the exact serial index. */
+          () => this.positiveSerial(itemId, serialId)
+        ),
+      /** Read positions on the requested item. */
+      positionsByItem: (itemId) => this.readCaptured(
+        /** Decode the item's indexed position page range. */
+        async () => this.positions(await this.state.facts({ recordKind: Kind.Position, itemId }))
+      ),
+      /** Read positions on the requested revision. */
+      positionsByItemRevision: (itemRevisionId) => this.readCaptured(
+        /** Decode only positions matching this immutable item revision. */
+        async () => this.positions(
           await this.state.facts({ recordKind: Kind.Position, itemRevisionIds: [itemRevisionId] })
-        ),
-      positionsByPlacement: /** Supply the positions by placement required by this indexed read or write. */ async (placementNodeId) =>
-        this.positions(
+        )
+      ),
+      /** Read positions directly in the requested placement. */
+      positionsByPlacement: (placementNodeId) => this.readCaptured(
+        /** Decode only rows at this exact placement key. */
+        async () => this.positions(
           await this.state.facts({ recordKind: Kind.Position, placementNodeIds: [placementNodeId] })
-        ),
-      queryPositions: /** Supply the query positions required by this indexed read or write. */ (selector) => this.queryPositions(selector),
-      materialize: /** Supply the materialize required by this indexed read or write. */ async () =>
-        createInMemoryInventorySegmentedPositionStore({
+        )
+      ),
+      /** Read positions using the native selector and this publication's ancestry. */
+      queryPositions: (selector) => this.readCaptured(
+        /** Evaluate the normal selector against the captured rows and ancestry. */
+        () => this.queryPositions(selector)
+      ),
+      /** Materialize only positions in this captured publication. */
+      materialize: () => this.readCaptured(
+        /** Read all position rows only for this explicit export. */
+        async () => createInMemoryInventorySegmentedPositionStore({
           positions: this.positions(await this.state.facts({ recordKind: Kind.Position })),
           revision: this.capturedRevision,
-        }).materialize(),
+        }).materialize()
+      ),
     };
   }
 
@@ -563,26 +611,30 @@ export class InventoryOnceIndexedReaders {
     return result;
   }
 
-  /** Exact lot metadata for already-selected positions; reuse the indexed key batch. */
-  async lotExpiryEvidence(
+  /** Read these positions' exact lot expiry under the same optimistic projection capture. */
+  lotExpiryEvidence(
     positions: readonly InventoryStockPosition[]
   ): Promise<readonly (number | undefined)[]> {
-    const ids = new Set<string>();
-    for (const { key } of positions)
-      if (key.lotId) ids.add(inventoryLotIdentity(key.itemId, key.lotId));
-    const keys = [...ids];
-    const facts = await this.state.factsByKeys(Kind.Lot, keys);
-    const expiry = new Map<string, number>();
-    for (let i = 0; i < keys.length; i++) {
-      const row = facts[i];
-      if (!row) continue;
-      const lot = JSON.parse(row.payloadJson) as InventoryProjectedLotDefinition;
-      if (lot.definition.expiresAtEpochMs !== undefined)
-        expiry.set(keys[i]!, lot.definition.expiresAtEpochMs);
-    }
-    return positions.map(/** Map each selected entries to its exact retained identity. */ ({ key }) =>
-      key.lotId ? expiry.get(inventoryLotIdentity(key.itemId, key.lotId)) : undefined
-    );
+    return this.readCaptured(/** Resolve the selected lot IDs before reading registry evidence. */ async () => {
+      /** Hold each item-qualified lot once even when multiple positions use it. */
+      const ids = new Set<string>();
+      for (const { key } of positions)
+        if (key.lotId) ids.add(inventoryLotIdentity(key.itemId, key.lotId));
+      const keys = [...ids];
+      const facts = await this.state.factsByKeys(Kind.Lot, keys);
+      /** Reattach the exact expiry values in the original position order. */
+      const expiry = new Map<string, number>();
+      for (let i = 0; i < keys.length; i++) {
+        const row = facts[i];
+        if (!row) continue;
+        const lot = JSON.parse(row.payloadJson) as InventoryProjectedLotDefinition;
+        if (lot.definition.expiresAtEpochMs !== undefined)
+          expiry.set(keys[i]!, lot.definition.expiresAtEpochMs);
+      }
+      return positions.map(/** Map each selected entries to its exact retained identity. */ ({ key }) =>
+        key.lotId ? expiry.get(inventoryLotIdentity(key.itemId, key.lotId)) : undefined
+      );
+    });
   }
 
   /** Build only requested signed rows, real ancestry, lot/use-by metadata and claim evidence. */

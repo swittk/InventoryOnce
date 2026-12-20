@@ -241,11 +241,6 @@ function readStoredBoolean(document: InventoryOnceAtomicDocument, field: string)
   return value;
 }
 
-/** Read one string column that is allowed to be absent, which means empty. */
-function readStoredStringOrEmpty(document: InventoryOnceAtomicDocument, field: string): string {
-  return document[field] === undefined ? "" : readStoredString(document, field);
-}
-
 /** Decode one stored state-record document into its typed columns. */
 export function decodeInventoryOnceStateRecord(
   document: InventoryOnceAtomicDocument | undefined
@@ -263,8 +258,8 @@ export function decodeInventoryOnceStateRecord(
     parentNodeId: readStoredString(raw, "parentNodeId"),
     serialId: readStoredString(raw, "serialId"),
     positionId: readStoredString(raw, "positionId"),
-    genealogyFromNodeIdentity: readStoredStringOrEmpty(raw, "genealogyFromNodeIdentity"),
-    catalogIndexBucket: readStoredStringOrEmpty(raw, "catalogIndexBucket"),
+    genealogyFromNodeIdentity: readStoredString(raw, "genealogyFromNodeIdentity"),
+    catalogIndexBucket: readStoredString(raw, "catalogIndexBucket"),
     activeFrom: readStoredNumber(raw, "activeFrom"),
     activeThrough: readStoredNumber(raw, "activeThrough"),
     payloadJson: readStoredString(raw, "payloadJson"),

@@ -1,10 +1,10 @@
 import { expect, it, vi } from 'vitest';
-import { createInventoryOnce, defineInventoryCatalog, defineScalarInventoryItem, InventoryDeficitPolicy, parseQuantity, stockAmount } from '../src/index.js';
+import { createInventoryOnce, defineInventoryCatalog, defineScalarInventoryItem, InventoryDeficitPolicy, InventoryTraceabilityNodeKind, parseQuantity, stockAmount } from '../src/index.js';
 import { createInventoryReceiptEvent, inventoryStockPositionIdentity } from '../src/kernel.js';
 import { applyInventoryMigrationPlan, defineInventoryMigration, dryRunInventoryMigration, resumeInventoryMigrationManifest } from '../src/migrations-api.js';
 import { INVENTORY_ONCE_HEAD_CLASS, INVENTORY_ONCE_HISTORY_CLASS } from '../src/document-storage-api.js';
 import { InventoryStorageWriteStage, InventoryWorldRevisionConflictError, type BeginInventoryDurableOperationInput } from '../src/storage.js';
-import { canonicalForwardingStorage } from './test-fixtures.js';
+import { canonicalForwardingStorage, createTabletCatalog, createTestInventory, loosePosition, time0, time1 } from './test-fixtures.js';
 import { InventoryCatalogQueryIndex } from '../src/keyed-catalog-contract.js';
 import {
   createAtomicDocumentInventoryOnceDurableStorage,
@@ -129,6 +129,7 @@ it('intersects exact placements and selected subtrees without walking the same s
   await state.apply({ rows, roots }, 1);
   let parentSteps = 0;
   class Counted extends InventoryOnceIndexedReaders {
+    /** Count every ancestor edge inspected by the public selector. */
     override async relation(id: string) {
       const relation = await super.relation(id);
       return relation && { ...relation, get parentNodeId() { parentSteps++; return relation.parentNodeId; } };
@@ -157,11 +158,13 @@ it('retains reserved JavaScript identifiers as actual placement identities', asy
 
 it('invokes extension methods with their receiver and expires escaped snapshot readers', async () => {
   const { port } = shortPagePort();
+  const extension = {
+    factKinds: ['host-kind'] as const,
+    /** Read the receiver's exact declared kind to prove the hook retains its receiver. */
+    projectWorld() { return [inventoryOnceStateFact(this.factKinds[0], 'configuration', { enabled: true })]; },
+  };
   const storage = createAtomicDocumentInventoryOnceDurableStorage({
-    documents: port, namespaceId: 'extension', extension: {
-      factKinds: ['host-kind'],
-      projectWorld() { return [inventoryOnceStateFact(this.factKinds[0]!, 'configuration', { enabled: true })]; },
-    },
+    documents: port, namespaceId: 'extension', extension,
   });
   const escaped = await withInventoryReadSnapshot(storage, async snapshot => ({
     snapshot, position: await snapshot.readPositionSegment(), placement: await snapshot.readPlacementSegment(),
@@ -510,6 +513,7 @@ it('does not publish a compact event when its receipt aborts before selecting th
 
 it('retries a rejected host-fact read only after publication advances', async () => {
   class ProjectionReader extends AtomicDocumentInventoryOnceDurableStorage {
+    /** Exercise the same publication boundary available to a host projection. */
     readProjection(read: (revision: number) => Promise<number>) {
       return this.withPublishedFacts(read, 'projection changed');
     }
@@ -523,7 +527,9 @@ it('retries a rejected host-fact read only after publication advances', async ()
     activeItemRevisionIds: { supply: 'v1' },
   });
   const inventory = createInventoryOnce({ storage: peer, catalog, clock: { nowEpochMs: () => 20 } });
+  /** Record both attempted publication revisions. */
   const observed: number[] = [];
+  const openingRevision = (await peer.readSegmentedStockHead()).worldRevision;
   const mismatch = new Error('host summary and detail did not agree');
   const selected = await reader.readProjection(async revision => {
     observed.push(revision);
@@ -534,8 +540,8 @@ it('retries a rejected host-fact read only after publication advances', async ()
     }
     return revision;
   });
-  expect(observed).toHaveLength(2);
-  expect(selected).toBe(observed[0]! + 1);
+  expect(observed).toEqual([openingRevision, openingRevision + 1]);
+  expect(selected).toBe(openingRevision + 1);
   const sameRevisionFailure = vi.fn(async () => { throw mismatch; });
   await expect(reader.readProjection(sameRevisionFailure)).rejects.toBe(mismatch);
   expect(sameRevisionFailure).toHaveBeenCalledTimes(1);
@@ -586,6 +592,7 @@ it('keeps a host balance correct through native receipt and canonical stock corr
 
 it('keeps world-only projection facts in step with ordinary receipts', async () => {
   class SummarizedStorage extends AtomicDocumentInventoryOnceDurableStorage {
+    /** Read the sample host summary at a coherent publication revision. */
     summary() {
       return this.withPublishedFacts((_, reader) => reader.value('test-summary', 'total'), 'summary changed');
     }
@@ -679,8 +686,9 @@ it.each([false, true])('keeps the predecessor after a partial indexed state writ
       beforeStatePageKinds: ['position'],
       async beforeStatePage(_revision, _page, rows, previous) {
         const positions = rows.filter(r => r.recordKind === 'position');
-        if (!positions.length) return;
-        positionKey = positions[0]!.recordKey;
+        const [first] = positions;
+        if (!first) return;
+        positionKey = first.recordKey;
         const prior = await previous.factsByKeys('position', positions.map(r => r.recordKey));
         observed.push(prior[0]?.payloadJson);
       },
@@ -697,7 +705,8 @@ it.each([false, true])('keeps the predecessor after a partial indexed state writ
   await inventory.stock.receive({ ...receipt, operationId: 'predecessor-opening' });
   expect(observed).toEqual([undefined]);
   const state = new InventoryOnceIndexedState(documents, 'partial-predecessor-' + canonical);
-  const original = (await state.fact('position', positionKey!))?.payloadJson;
+  if (positionKey === undefined) throw new Error('The original receipt did not project a position.');
+  const original = (await state.fact('position', positionKey))?.payloadJson;
   expect(original).toBeDefined();
   failAfterPosition = true;
   await expect(inventory.stock.receive({ ...receipt, operationId: 'predecessor-second' }))
@@ -718,17 +727,21 @@ it('keeps the namespace writable when a peer aborts the same migration during be
     migrationId, sourceSystem: 'validated-source', cutoverAtEpochMs: 10, openingStock: [],
   } });
   const dryRun = dryRunInventoryMigration({ catalog, plan, targetWorld: await storage.readWorld() });
+  /** Capture the exact typed argument made by the public migration planner. */
   type Begin = Parameters<typeof storage.beginMigrationManifest>[0];
-  let exact: Begin | undefined;
+  /** The fixture aborts the first actual planning call before publishing. */
+  const exact: Begin[] = [];
   class Capture extends AtomicDocumentInventoryOnceDurableStorage {
+    /** Intercept one real migration plan instead of constructing a protocol fixture. */
     override async beginMigrationManifest(input: Begin): ReturnType<typeof storage.beginMigrationManifest> {
-      exact = input;
+      exact.push(input);
       throw new Error('capture the normal begin input');
     }
   }
   await expect(applyInventoryMigrationPlan({ catalog, storage: new Capture({ namespaceId, documents: port }),
     plan, dryRun, clock: { nowEpochMs: () => 30 } })).rejects.toThrow('capture the normal begin input');
-  const input = exact!;
+  const [input] = exact;
+  if (!input) throw new Error('The fixture did not capture the migration plan.');
   let raced = false;
   const waiter = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, documents: {
     ...port,
@@ -758,11 +771,14 @@ it('does not reacquire a staged count after seeing its retained abort', async ()
   const namespaceId = 'abort-segmented-count-before-claim';
   const { storage, catalog, draft } = await compactInventoryFixture(namespaceId, port);
   expect(await storage.commitSegmentedStockEvent(draft)).toBeDefined();
+  /** Capture the exact typed count command produced by the public planner. */
   type CountInput = Parameters<typeof storage.commitSegmentedCountOperation>[0];
-  let exact: CountInput | undefined;
+  /** Hold the real planning call without inventing a low-level operation. */
+  const exact: CountInput[] = [];
   class Capture extends AtomicDocumentInventoryOnceDurableStorage {
+    /** Intercept the current native count command before it acquires a fence. */
     override async commitSegmentedCountOperation(input: CountInput): ReturnType<typeof storage.commitSegmentedCountOperation> {
-      exact = input;
+      exact.push(input);
       throw new Error('capture the normal segmented count');
     }
   }
@@ -771,7 +787,10 @@ it('does not reacquire a staged count after seeing its retained abort', async ()
     catalog, clock: { nowEpochMs: () => 30 } });
   await expect(inventory.counts.start({ operationId, countId: 'staged', startedAtEpochMs: 9,
     selector: { itemId: 'item', withinPlacementNodeIds: ['source'] } })).rejects.toThrow('capture the normal segmented count');
-  const input = exact!;
+  const [capturedCount] = exact;
+  if (!capturedCount) throw new Error('The fixture did not capture the staged count.');
+  /** The later Waiter method owns the exact retained, typed count command. */
+  const input = capturedCount;
   const peer = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId,
     failpoint({ stage, timing }) {
       if (stage === InventoryStorageWriteStage.Begin && timing === 'after') throw new Error('stop after claim');
@@ -779,6 +798,7 @@ it('does not reacquire a staged count after seeing its retained abort', async ()
   });
   let reads = 0;
   class Waiter extends AtomicDocumentInventoryOnceDurableStorage {
+    /** Let the peer claim and abort during the caller’s second operation lookup. */
     override async readOperation(id: string): ReturnType<typeof storage.readOperation> {
       if (id === operationId && ++reads === 2) {
         await expect(peer.commitSegmentedCountOperation(input)).rejects.toThrow('stop after claim');
@@ -925,7 +945,8 @@ it('keeps a staged transfer eligible when an unrelated canonical claim materiali
 
 it.each(['world', 'decline', 'accept', 'race', 'race-error', 'stable-error', 'refuse'] as const)('publishes transfers with a %s projection decision', async mode => {
   const { port } = shortPagePort();
-  let advanceHead: (() => Promise<unknown>) | undefined;
+  /** Publish a valid peer event only when the chosen projection scenario calls for it. */
+  let advanceHead: (() => Promise<void>) | undefined;
   let transferProjections = 0;
   const projectionFailure = new Error('host projector could not combine captured evidence');
   const extension: import('../src/document-storage-api.js').InventoryOnceDocumentExtension = {
@@ -939,7 +960,8 @@ it.each(['world', 'decline', 'accept', 'race', 'race-error', 'stable-error', 're
         transferProjections++;
         if (mode === 'stable-error') throw projectionFailure;
         if ((mode === 'race' || mode === 'race-error') && transferProjections === 1) {
-          await advanceHead!();
+          if (!advanceHead) throw new Error('The publication race fixture is not ready.');
+          await advanceHead();
           if (mode === 'race-error') throw projectionFailure;
           return undefined;
         }
@@ -955,7 +977,9 @@ it.each(['world', 'decline', 'accept', 'race', 'race-error', 'stable-error', 're
   const inventory = createInventoryOnce({ storage, catalog, clock: { nowEpochMs: () => 20 } });
   const from = { itemId: 'supply', placementNodeId: 'store' };
   await inventory.stock.receive({ operationId: 'opening', occurredAtEpochMs: 1, to: from, amount: stockAmount('2', 'piece') });
-  advanceHead = () => inventory.stock.receive({ operationId: 'peer', occurredAtEpochMs: 1, to: from, amount: stockAmount('1', 'piece') });
+  advanceHead = async () => {
+    await inventory.stock.receive({ operationId: 'peer', occurredAtEpochMs: 1, to: from, amount: stockAmount('1', 'piece') });
+  };
   if (mode === 'accept' || mode === 'race' || mode === 'race-error' || mode === 'refuse')
     vi.spyOn(storage, 'readWorld').mockRejectedValue(Error('unexpected whole-world publication'));
   if (mode === 'refuse') vi.spyOn(storage, 'commitSegmentedStockEvent').mockResolvedValue(undefined);
@@ -1194,4 +1218,174 @@ it('does not serve cached topology after the shared publication checker reports 
   expect(await fresh.revision()).toBe(published);
   expect(await fresh.ancestry('parcel')).toEqual(['parcel', 'new']);
   expect(await fresh.contentRoot()).not.toBe(oldRoot);
+});
+
+it.each(['concurrent-publication', 'stable-read-error'] as const)(
+  'plans a real placement move across %s without changing the publication contract',
+  async mode => {
+    const { port } = shortPagePort();
+    const namespaceId = 'placement-planning-attempt';
+    const peer = createInventoryOnce({
+      storage: createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId }),
+      clock: { nowEpochMs: () => 20 },
+    });
+    for (const nodeId of ['X', 'A', 'B', 'Y'])
+      await peer.placement.define({ operationId: nodeId + '-definition', occurredAtEpochMs: 1, nodeId,
+        placementNode: { acceptsPlacement: true } });
+    await peer.placement.move({ operationId: 'x-to-a', occurredAtEpochMs: 2, nodeId: 'X', into: 'A' });
+    await peer.placement.move({ operationId: 'a-to-b', occurredAtEpochMs: 3, nodeId: 'A', into: 'B' });
+    const original = new Error('stable parent read failed');
+    /** Count the original A edge and the first read of A in the retry. */
+    let parentReads = 0;
+    const readerPort: InventoryOnceAtomicDocumentPort = {
+      ...port,
+      /** Keep the old A edge while the peer independently publishes valid ancestry. */
+      async read(family, id) {
+        const row = await port.read(family, id);
+        if (row?.recordKind !== 'placement' || row.recordKey !== 'A' || ++parentReads !== 1) return row;
+        if (mode === 'stable-read-error') throw original;
+        await peer.placement.unplace({ operationId: 'unplace-a', occurredAtEpochMs: 4, nodeId: 'A' });
+        await peer.placement.move({ operationId: 'b-to-a', occurredAtEpochMs: 5, nodeId: 'B', into: 'A' });
+        return row;
+      },
+    };
+    const storage = createAtomicDocumentInventoryOnceDurableStorage({ documents: readerPort, namespaceId });
+    const caller = createInventoryOnce({ storage, clock: { nowEpochMs: () => 30 } });
+    const before = await storage.readSegmentedStockHead();
+    const result = caller.placement.move({ operationId: 'x-to-y', occurredAtEpochMs: 6, nodeId: 'X', into: 'Y' });
+    if (mode === 'stable-read-error') {
+      await expect(result).rejects.toBe(original);
+      expect(await storage.readOperation('x-to-y')).toBeUndefined();
+      expect((await storage.readSegmentedStockHead()).recordSequence).toBe(before.recordSequence);
+      expect(parentReads).toBe(1);
+    } else {
+      await expect(result).resolves.toMatchObject({ replayed: false });
+      expect((await storage.readSegmentedStockHead()).recordSequence).toBe(before.recordSequence + 3);
+      expect(await caller.read.placementAncestry('X')).toEqual(['X', 'Y']);
+      expect(await peer.read.placementAncestry('B')).toEqual(['B', 'A']);
+      expect(parentReads).toBeGreaterThanOrEqual(2);
+    }
+  }
+);
+
+it('retires the position view once a sibling checks the replacement publication', async () => {
+  const { port } = shortPagePort();
+  const storage = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId: 'position-expiry' });
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [defineScalarInventoryItem({ itemId: 'supply', revisionId: 'v1', unit: 'piece' })],
+    activeItemRevisionIds: { supply: 'v1' },
+  });
+  const inventory = createInventoryOnce({ storage, catalog, clock: { nowEpochMs: () => 20 } });
+  await inventory.stock.receive({ operationId: 'stock', occurredAtEpochMs: 1,
+    to: { itemId: 'supply', placementNodeId: 'parcel' }, amount: stockAmount('1', 'piece') });
+  await inventory.placement.move({ operationId: 'placement', occurredAtEpochMs: 2, nodeId: 'parcel', into: 'old' });
+  const captured = await storage.readProjectionSegments();
+  const selector = { itemId: 'supply', withinPlacementNodeIds: ['old'] };
+  expect(await captured.positions.revision()).toBe(captured.head.worldRevision);
+  const originalPositions = await captured.positions.queryPositions(selector);
+  if (!originalPositions) throw new Error('The adapter did not read the supported scoped selector.');
+  expect(originalPositions).toMatchObject([{ key: { placementNodeId: 'parcel' } }]);
+  const positionRoot = await captured.positions.contentRoot();
+  expect(await captured.placement.revision()).toBe(captured.head.worldRevision);
+  await inventory.placement.move({ operationId: 'replace-parent', occurredAtEpochMs: 3, nodeId: 'parcel', into: 'new' });
+  expect(await captured.placement.revision()).toBe(captured.head.worldRevision + 1);
+  await expect(captured.positions.queryPositions(selector)).rejects.toBeInstanceOf(InventoryWorldRevisionConflictError);
+  expect(() => captured.positions.contentRoot()).toThrow(InventoryWorldRevisionConflictError);
+  await expect(captured.lotExpiryEvidence(originalPositions)).rejects.toBeInstanceOf(InventoryWorldRevisionConflictError);
+  const fresh = await storage.readPositionSegment();
+  // A placement-only change can invalidate ancestry selection without changing the position root.
+  expect(await fresh.contentRoot()).toBe(positionRoot);
+  expect(await fresh.queryPositions(selector)).toEqual([]);
+  expect(await fresh.queryPositions({ ...selector, withinPlacementNodeIds: ['new'] }))
+    .toMatchObject([{ key: { placementNodeId: 'parcel' } }]);
+});
+
+it('does not return an in-flight selector after a sibling observes replacement', async () => {
+  const { port } = shortPagePort();
+  const namespaceId = 'position-in-flight-expiry';
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [defineScalarInventoryItem({ itemId: 'supply', revisionId: 'v1', unit: 'piece' })],
+    activeItemRevisionIds: { supply: 'v1' },
+  });
+  const peer = createInventoryOnce({
+    storage: createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId }),
+    catalog, clock: { nowEpochMs: () => 20 },
+  });
+  await peer.stock.receive({ operationId: 'stock', occurredAtEpochMs: 1,
+    to: { itemId: 'supply', placementNodeId: 'parcel' }, amount: stockAmount('1', 'piece') });
+  await peer.placement.move({ operationId: 'placement', occurredAtEpochMs: 2, nodeId: 'parcel', into: 'old' });
+  /** Observe the replacement from the sibling capability while the query is waiting on its parent row. */
+  let observeReplacement: (() => Promise<void>) | undefined;
+  const readerPort: InventoryOnceAtomicDocumentPort = {
+    ...port,
+    /** Capture the previously published edge before the peer changes it. */
+    async read(family, id) {
+      const row = await port.read(family, id);
+      if (row?.recordKind === 'placement' && row.recordKey === 'parcel' && observeReplacement) {
+        const observe = observeReplacement;
+        observeReplacement = undefined;
+        await observe();
+      }
+      return row;
+    },
+  };
+  const storage = createAtomicDocumentInventoryOnceDurableStorage({ documents: readerPort, namespaceId });
+  const captured = await storage.readProjectionSegments();
+  expect(await captured.placement.revision()).toBe(captured.head.worldRevision);
+  /** Let the sibling observe the new revision before the earlier parent read returns. */
+  observeReplacement = async () => {
+    await peer.placement.move({ operationId: 'replace-parent', occurredAtEpochMs: 3, nodeId: 'parcel', into: 'new' });
+    expect(await captured.placement.revision()).toBe(captured.head.worldRevision + 1);
+  };
+  await expect(captured.positions.queryPositions({ itemId: 'supply', withinPlacementNodeIds: ['old'] }))
+    .rejects.toBeInstanceOf(InventoryWorldRevisionConflictError);
+  expect(observeReplacement).toBeUndefined();
+});
+
+it('retains both index columns across initial-world indexing, native writes and reopening', async () => {
+  const { port, rows } = shortPagePort();
+  const namespaceId = 'current-indexed-columns';
+  const catalog = createTabletCatalog();
+  const seed = createTestInventory(undefined, catalog);
+  const original = loosePosition('work', { serialId: 'initial-input' });
+  const transformed = loosePosition('work', { serialId: 'initial-output' });
+  const amount = stockAmount('1', 'piece');
+  await seed.stock.receive({ operationId: 'seed-serial', occurredAtEpochMs: time0, to: original, amount });
+  await seed.stock.transform({ operationId: 'seed-transform', occurredAtEpochMs: time1,
+    consume: [{ position: original, amount }], produce: [{ position: transformed, amount }] });
+  const initial = createAtomicDocumentInventoryOnceDurableStorage({
+    documents: port, namespaceId, initialWorld: await seed.read.world(),
+  });
+  const inventory = createTestInventory(initial, catalog);
+  const initialPackages = await inventory.read.packagingRevisions({ itemId: 'item-a' });
+  expect(initialPackages).toHaveLength(2);
+  const next = loosePosition('work', { serialId: 'native-output' });
+  await inventory.stock.transform({ operationId: 'native-transform', occurredAtEpochMs: time1,
+    consume: [{ position: transformed, amount }], produce: [{ position: next, amount }] });
+
+  const reopened = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId });
+  const current = createTestInventory(reopened, catalog);
+  expect(await current.read.packagingRevisions({ itemId: 'item-a' })).toEqual(initialPackages);
+  expect(await current.read.positions({ itemId: 'item-a' })).toMatchObject([{ key: { serialId: 'native-output' } }]);
+
+  /** Check the physical columns using the same exact-index adapter code as native planners. */
+  const state = new InventoryOnceIndexedState(port, namespaceId);
+  const head = await reopened.readSegmentedStockHead();
+  const reader = new InventoryOnceIndexedReaders(state, head.worldRevision, emptyInventoryOnceStateRoots(),
+    /** No revision advances during this exact fixture read. */
+    async () => head.worldRevision);
+  expect(await reader.outgoingGenealogy({ kind: InventoryTraceabilityNodeKind.Serial, id: 'initial-input' }))
+    .toMatchObject([{ to: { id: 'initial-output' } }]);
+  expect(await reader.outgoingGenealogy({ kind: InventoryTraceabilityNodeKind.Serial, id: 'initial-output' }))
+    .toMatchObject([{ to: { id: 'native-output' } }]);
+
+  const stored = [...rows.values()].filter(row => row.namespaceId === namespaceId && row.recordKind !== undefined);
+  expect(stored.length).toBeGreaterThan(0);
+  for (const row of stored) {
+    expect(typeof row.genealogyFromNodeIdentity).toBe('string');
+    expect(typeof row.catalogIndexBucket).toBe('string');
+  }
+  expect(stored).toContainEqual(expect.objectContaining({
+    recordKind: 'position', present: true, genealogyFromNodeIdentity: '', catalogIndexBucket: '',
+  }));
 });

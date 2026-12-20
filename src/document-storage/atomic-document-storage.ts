@@ -925,6 +925,23 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     throw new Error('InventoryOnce placement definition changed while reading.');
   }
 
+  /** Check whether a planning failure still belongs to the world that was read. */
+  private async assertPlanningRevision(baseRevision: number): Promise<void> {
+    const currentRevision = (await this.readHead()).revision;
+    if (currentRevision !== baseRevision)
+      throw new InventoryWorldRevisionConflictError(baseRevision, currentRevision);
+  }
+
+  /** Let the existing commit retry discard mixed-publication reads; retain errors from a stable head. */
+  private async readEventPlan<T>(baseRevision: number, plan: () => Promise<T>): Promise<T> {
+    try {
+      return await plan();
+    } catch (error) {
+      await this.assertPlanningRevision(baseRevision);
+      throw error;
+    }
+  }
+
   /** Fold declared host facts into the exact same durable publication plan. */
   private async extendEventPlan(
     baseRevision: number,
@@ -932,18 +949,13 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     physical: InventoryOnceStatePlan,
     countEvidence?: CountEvidence,
   ): Promise<InventoryOnceStatePlan | undefined> {
-    const extension = this.extension;
-    if (!extension?.projectEvent) return physical;
-    let facts: readonly InventoryOnceStateFact[] | undefined;
-    try {
-      facts = await extension.projectEvent(event, physical.roots, this.state, countEvidence);
-    } catch (error) {
-      // A supported projector may read multiple facts from this optimistic world.
-      const currentRevision = (await this.readHead()).revision;
-      if (currentRevision !== baseRevision)
-        throw new InventoryWorldRevisionConflictError(baseRevision, currentRevision);
-      throw error;
-    }
+    const project = this.extension?.projectEvent;
+    if (!project) return physical;
+    const facts = await this.readEventPlan(
+      baseRevision,
+      /** Project host facts under the same optimistic read boundary as the core plan. */
+      () => project.call(this.extension, event, physical.roots, this.state, countEvidence)
+    );
     if (facts === undefined) return undefined; // Rebuild from this extension's complete world definition.
     this.assertExtensionFacts(facts);
     return { rows: [...physical.rows, ...facts], roots: physical.roots };
@@ -970,34 +982,11 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     }));
   }
 
-  /** Publish an independent direct-parent move from indexed edge and metadata reads. */
-  async commitSegmentedPlacementChange(
-    input: CommitInventorySegmentedPlacementInput
-  ): Promise<CommitInventorySegmentedStockEventResult | undefined> {
-    await this.ready;
-    if (this.worldProjectionOnly) return undefined;
-    /** Only the exact operation and frozen intent can own a placement replay. */
-    const replayPlacement = async (existing: InventoryDurableOperation) => {
-      if (existing.intentFingerprint !== input.intentFingerprint)
-        throw new Error('InventoryOnce operationId already owns a different frozen intent.');
-      if (existing.segmentedPlan) await resumeInventoryDurableOperation(this, input.operationId);
-      const retained = await this.readOperation(input.operationId);
-      return retained?.event && retained.state === InventoryDurableOperationState.Completed
-        ? {
-            worldRevision: retained.receipt.worldRevision,
-            recordedAtEpochMs: retained.recordedAtEpochMs,
-            event: retained.event,
-            replayed: true,
-          }
-        : undefined;
-    };
-    const existing = await this.readOperation(input.operationId);
-    if (existing) return replayPlacement(existing);
-    const head = await this.readHead();
-    if (head.fenceKind !== InventoryOnceFenceKind.None)
-      assertHeadCanClaimOperation(head, head.revision);
-    if (input.catalogRoot !== head.catalogRoot)
-      throw new InventoryCatalogRevisionConflictError(input.catalogRoot, head.catalogRoot);
+  /** Build a placement change from the captured head without publishing or replaying it. */
+  private async prepareSegmentedPlacementChange(
+    input: CommitInventorySegmentedPlacementInput,
+    head: InventoryOnceHeadState
+  ) {
     // A pure parent move preserves counts and claims; it needs no catalogue definitions.
     const catalog = await prepareInventoryCatalogLookup({
       reader: this,
@@ -1030,13 +1019,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         : previousParent === input.toParentNodeId
           ? 'InventoryOnce placement is already at its requested direct parent.'
           : undefined;
-    if (topologyError !== undefined) {
-      // A peer may have moved this node after the initial exact operation lookup.
-      const winner = await this.readOperation(input.operationId);
-      const result = winner && await replayPlacement(winner);
-      if (result !== undefined) return result;
-      throw new Error(topologyError);
-    }
+    if (topologyError !== undefined) return { topologyError };
     const draft = createInventoryPlacementEvent({
       catalog,
       operationId: input.operationId,
@@ -1071,6 +1054,52 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       relation ? [inventoryOncePlacementFact(relation)] : [],
       JSON.parse(head.stateRootsJson) as InventoryOnceStateRoots
     );
+    return { event, statePlan };
+  }
+
+  /** Publish an independent direct-parent move from indexed edge and metadata reads. */
+  async commitSegmentedPlacementChange(
+    input: CommitInventorySegmentedPlacementInput
+  ): Promise<CommitInventorySegmentedStockEventResult | undefined> {
+    await this.ready;
+    if (this.worldProjectionOnly) return undefined;
+    /** Only the exact operation and frozen intent can own a placement replay. */
+    const replayPlacement = async (existing: InventoryDurableOperation) => {
+      if (existing.intentFingerprint !== input.intentFingerprint)
+        throw new Error('InventoryOnce operationId already owns a different frozen intent.');
+      if (existing.segmentedPlan) await resumeInventoryDurableOperation(this, input.operationId);
+      const retained = await this.readOperation(input.operationId);
+      return retained?.event && retained.state === InventoryDurableOperationState.Completed
+        ? {
+            worldRevision: retained.receipt.worldRevision,
+            recordedAtEpochMs: retained.recordedAtEpochMs,
+            event: retained.event,
+            replayed: true,
+          }
+        : undefined;
+    };
+    const existing = await this.readOperation(input.operationId);
+    if (existing) return replayPlacement(existing);
+    const head = await this.readHead();
+    if (head.fenceKind !== InventoryOnceFenceKind.None)
+      assertHeadCanClaimOperation(head, head.revision);
+    if (input.catalogRoot !== head.catalogRoot)
+      throw new InventoryCatalogRevisionConflictError(input.catalogRoot, head.catalogRoot);
+    const planned = await this.readEventPlan(
+      head.revision,
+      /** Prepare from live indexes; only the final commit can claim the observed revision. */
+      () => this.prepareSegmentedPlacementChange(input, head)
+    );
+    if (planned === undefined) return undefined;
+    if (planned.topologyError !== undefined) {
+      // A peer may have moved this node after the initial exact operation lookup.
+      const winner = await this.readOperation(input.operationId);
+      const result = winner && await replayPlacement(winner);
+      if (result !== undefined) return result;
+      await this.assertPlanningRevision(head.revision);
+      throw new Error(planned.topologyError);
+    }
+    const { event, statePlan } = planned;
     const completeState = await this.extendEventPlan(head.revision, event, statePlan);
     if (!completeState) return undefined;
     const compact = this.failpoint ? undefined : await this.compactRepairPlan(event, completeState);
