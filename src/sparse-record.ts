@@ -308,7 +308,12 @@ export function snapshotInventoryOwnedValue<T extends object>(value: T): T {
   /** Each new reachable object has one replacement, including shared references. */
   const copies = new WeakMap<object, Container>();
   /** Complete each replacement before returning any part of the snapshot. */
-  const pending: { source: object; destination: Container }[] = [];
+  const pending: {
+    /** Caller-owned container whose enumerable properties remain to be copied. */
+    source: object;
+    /** Owned replacement for this exact graph node. */
+    destination: Container;
+  }[] = [];
   /** Allocate a matching empty record or array; inventory facts contain only these JSON containers. */
   const allocate = (source: object): Container => {
     const destination = (Array.isArray(source) ? new Array(source.length) :

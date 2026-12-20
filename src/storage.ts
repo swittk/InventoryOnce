@@ -94,7 +94,6 @@ import {
   createInventorySparseRecord,
   deleteInventorySparseRecordValue,
   setInventorySparseRecordValue,
-  inventoryObjectIsKnownDeeplyImmutable,
   inventorySparseRecordValue,
   inventorySparseRecordHas,
   freezeInventoryOwnedValue,
