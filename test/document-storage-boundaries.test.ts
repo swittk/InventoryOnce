@@ -1451,3 +1451,71 @@ it.each(['operation', 'migration'] as const)('retries a canonical %s after an un
   expect(await storage.readOperation(peerId)).toMatchObject({ state: 'aborted' });
   expect((await storage.readSegmentedStockHead()).worldRevision).toBe(base.worldRevision + 1);
 });
+
+it.each(['operation', 'migration'] as const)('never reclaims an aborted canonical %s during an epoch retry', async kind => {
+  const { port } = shortPagePort();
+  const namespaceId = 'canonical-abort-during-retry-' + kind;
+  const { storage, catalog } = await compactInventoryFixture(namespaceId, port);
+  const base = await storage.readSegmentedStockHead();
+  const targetId = 'target';
+  const clock = { nowEpochMs: () => 25 };
+  const receipt = {
+    occurredAtEpochMs: 5, to: { itemId: 'item', placementNodeId: 'source' }, amount: stockAmount('2', 'piece'),
+  };
+  const plan = defineInventoryMigration({ catalog, declaration: {
+    migrationId: targetId, sourceSystem: 'validated-source', cutoverAtEpochMs: 10, openingStock: [],
+  } });
+  const dryRun = dryRunInventoryMigration({ catalog, plan, targetWorld: await storage.readWorld() });
+  /** Use the real planners for both contenders, including the same frozen intent. */
+  function submit(writer: typeof storage) {
+    if (kind === 'migration') return applyInventoryMigrationPlan({ catalog, storage: writer, plan, dryRun, clock });
+    return createInventoryOnce({ storage: canonicalForwardingStorage(writer), catalog, clock })
+      .stock.receive({ ...receipt, operationId: targetId });
+  }
+  const pause = new Error('peer stopped after acquiring the fence');
+  const peer = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, documents: port,
+    /** Leave a real applying plan for the other adapter to abort. */
+    failpoint({ stage, timing }) {
+      if (timing === 'after' &&
+          (stage === InventoryStorageWriteStage.Begin || stage === InventoryStorageWriteStage.MigrationBegin)) throw pause;
+    },
+  });
+  const peerInventory = createInventoryOnce({ storage: canonicalForwardingStorage(peer), catalog, clock });
+  /** Schedule an exact abort only after a genuine epoch loss and an empty receipt read. */
+  let phase: 'initial' | 'lost' | 'observed' | 'aborted' = 'initial';
+  const contender = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, documents: {
+    ...port,
+    /** Make the original CAS lose to a different identity without advancing the revision. */
+    async compareAndSet(family, id, expected, replacement) {
+      if (phase === 'initial' && family === INVENTORY_ONCE_HEAD_CLASS && replacement.fenceId === targetId) {
+        await expect(peerInventory.stock.receive({ ...receipt, operationId: 'unrelated' })).rejects.toBe(pause);
+        await storage.abort('unrelated');
+        phase = 'lost';
+      }
+      return port.compareAndSet(family, id, expected, replacement);
+    },
+    /** Return the captured result even if another caller finishes before this read resumes. */
+    async read(family, id) {
+      const row = await port.read(family, id);
+      if (phase === 'lost' && family === INVENTORY_ONCE_HEAD_CLASS) phase = 'observed';
+      if (phase === 'observed' && family === INVENTORY_ONCE_HISTORY_CLASS && !row) {
+        await expect(submit(peer)).rejects.toBe(pause);
+        if (kind === 'migration') await storage.abortMigrationManifest(targetId);
+        else await storage.abort(targetId);
+        phase = 'aborted';
+      }
+      return row;
+    },
+  } });
+  await expect(submit(contender)).rejects.toThrow(/aborted/i);
+  expect(phase).toBe('aborted');
+  // Rejection alone is insufficient. A new applying fence over the abort strands every later writer.
+  const reopened = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, documents: port });
+  expect(await reopened.readSegmentedStockHead()).toEqual(base);
+  const inventory = createInventoryOnce({ storage: reopened, catalog, clock });
+  await inventory.stock.receive({ ...receipt, operationId: 'independent' });
+  expect(await reopened.readSegmentedStockHead()).toMatchObject({
+    worldRevision: base.worldRevision + 1, recordSequence: base.recordSequence + 1,
+  });
+  await expect(submit(reopened)).rejects.toThrow(/aborted/i);
+});

@@ -2618,19 +2618,10 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     await this.fire(InventoryStorageWriteStage.Begin, 'before', input.operationId);
     await this.compactTerminalFence();
     const head = await this.readHead();
-    const history = await this.readOperationHistory(input.operationId);
-    if (history !== undefined) {
-      assertOperationHistoryIntent(history, input.intentFingerprint);
-      const operation = operationFromHistory(history);
+    const retained = await this.readOperationOwner(head, input);
+    if (retained !== undefined) {
       await this.fire(InventoryStorageWriteStage.Begin, 'after', input.operationId);
-      return { operation, created: false };
-    }
-    if (head.fenceKind === InventoryOnceFenceKind.Operation && head.fenceId === input.operationId) {
-      assertFenceIntent(head, input.intentFingerprint);
-      const operation = await this.operationFromHead(head);
-      assertApplyingOperationMatchesBegin(operation, input);
-      await this.fire(InventoryStorageWriteStage.Begin, 'after', input.operationId);
-      return { operation, created: false };
+      return { operation: retained, created: false };
     }
     assertHeadCanClaimOperation(head, input.baseRevision);
     if (input.plan.countDelta)
@@ -2653,7 +2644,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       head,
       { ...operationFenceReplacement(this.namespaceId, input, baseWorldRoot, planBlob.blobId), worldRoot: baseWorldRoot },
       /** Look for this exact operation and its original intent after every claim. */
-      () => this.readOperationAfterBeginAttempt(input),
+      current => this.readOperationOwner(current, input),
       /** Never reuse the frozen plan against a changed revision or a live fence. */
       current => assertHeadCanClaimOperation(current, input.baseRevision),
       'InventoryOnce operation head CAS finished without durable ownership evidence.'
@@ -2989,19 +2980,10 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     // Capture the epoch before the exact receipt so a peer that aborts
     // and releases this identity cannot leave us holding a new stale claim.
     const head = await this.readHead();
-    const history = await this.readMigrationHistory(input.migrationId);
-    if (history !== undefined) {
-      assertMigrationHistoryMatchesBegin(history, input);
-      const manifest = migrationFromHistory(history);
+    const retained = await this.readMigrationOwner(head, input);
+    if (retained !== undefined) {
       await this.fire(InventoryStorageWriteStage.MigrationBegin, 'after', input.migrationId);
-      return { manifest, created: false };
-    }
-    if (head.fenceKind === InventoryOnceFenceKind.Migration && head.fenceId === input.migrationId) {
-      assertFenceIntent(head, input.planDigest);
-      const manifest = await this.migrationFromHead(head);
-      assertApplyingMigrationMatchesBegin(manifest, input);
-      await this.fire(InventoryStorageWriteStage.MigrationBegin, 'after', input.migrationId);
-      return { manifest, created: false };
+      return { manifest: retained, created: false };
     }
     assertHeadCanClaimMigration(head, input);
     const baseWorld = await this.readWorldFromHead(head);
@@ -3037,7 +3019,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         worldRoot: baseWorldRoot,
       },
       /** Look for this exact migration and its frozen plan after every claim. */
-      () => this.readMigrationAfterBeginAttempt(input),
+      current => this.readMigrationOwner(current, input),
       /** Keep the migration's original base and fence requirements. */
       current => assertHeadCanClaimMigration(current, input),
       'InventoryOnce migration head CAS finished without durable ownership evidence.'
@@ -3251,36 +3233,29 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     assertHeadNamespace(head, this.namespaceId);
   }
 
-  /**
-   * After a raced Begin CAS, find the exact operation in either live fence or compact history.
-   * The second history read covers a winner that compacted between our first history/head reads.
-   */
-  private async readOperationAfterBeginAttempt(
+  /** Resolve an exact operation from history or the same head used for the next claim. */
+  private async readOperationOwner(
+    head: InventoryOnceHeadState,
     input: BeginInventoryDurableOperationInput
   ): Promise<InventoryDurableOperation | undefined> {
-    const firstHistory = await this.readOperationHistory(input.operationId);
-    if (firstHistory !== undefined) {
-      assertOperationHistoryIntent(firstHistory, input.intentFingerprint);
-      return operationFromHistory(firstHistory);
+    const history = await this.readOperationHistory(input.operationId);
+    if (history !== undefined) {
+      assertOperationHistoryIntent(history, input.intentFingerprint);
+      return operationFromHistory(history);
     }
-    const head = await this.readHead();
-    if (head.fenceKind === InventoryOnceFenceKind.Operation && head.fenceId === input.operationId) {
-      assertFenceIntent(head, input.intentFingerprint);
-      const operation = await this.operationFromHead(head);
-      assertApplyingOperationMatchesBegin(operation, input);
-      return operation;
-    }
-    const secondHistory = await this.readOperationHistory(input.operationId);
-    if (secondHistory === undefined) return undefined;
-    assertOperationHistoryIntent(secondHistory, input.intentFingerprint);
-    return operationFromHistory(secondHistory);
+    if (head.fenceKind !== InventoryOnceFenceKind.Operation || head.fenceId !== input.operationId)
+      return undefined;
+    assertFenceIntent(head, input.intentFingerprint);
+    const operation = await this.operationFromHead(head);
+    assertApplyingOperationMatchesBegin(operation, input);
+    return operation;
   }
 
   /** Claim a validated canonical plan, retrying only real fence progress on the same publication. */
   private async claimCanonicalHead<Owner>(
     head: InventoryOnceHeadState,
     replacement: InventoryOnceAtomicDocument,
-    readOwnership: () => Promise<Owner | undefined>,
+    readOwnership: (head: InventoryOnceHeadState) => Promise<Owner | undefined>,
     assertClaimable: (head: InventoryOnceHeadState) => void,
     missingEvidence: string
   ): Promise<{
@@ -3303,10 +3278,12 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         },
         { ...replacement, fenceEpoch: observed.fenceEpoch + 1 }
       );
-      const owner = await readOwnership();
+      // Capture the retry epoch before checking the exact receipt. An earlier abort is
+      // visible in history and a later claim invalidates this epoch at the next CAS.
+      const current = await this.readHead();
+      const owner = await readOwnership(current);
       if (owner !== undefined) return { owner, created };
       if (created) break;
-      const current = await this.readHead();
       assertClaimable(current);
       // A peer abort can materialize this same world without changing the publication.
       if (current.recordSequence !== head.recordSequence || current.catalogRoot !== head.catalogRoot ||
@@ -3319,26 +3296,22 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     throw new Error(missingEvidence);
   }
 
-  /** Find one raced migration Begin in either its live fence or compact history. */
-  private async readMigrationAfterBeginAttempt(
+  /** Resolve an exact migration from history or the same head used for the next claim. */
+  private async readMigrationOwner(
+    head: InventoryOnceHeadState,
     input: BeginInventoryMigrationManifestInput
   ): Promise<InventoryMigrationManifest | undefined> {
-    const firstHistory = await this.readMigrationHistory(input.migrationId);
-    if (firstHistory !== undefined) {
-      assertMigrationHistoryMatchesBegin(firstHistory, input);
-      return migrationFromHistory(firstHistory);
+    const history = await this.readMigrationHistory(input.migrationId);
+    if (history !== undefined) {
+      assertMigrationHistoryMatchesBegin(history, input);
+      return migrationFromHistory(history);
     }
-    const head = await this.readHead();
-    if (head.fenceKind === InventoryOnceFenceKind.Migration && head.fenceId === input.migrationId) {
-      assertFenceIntent(head, input.planDigest);
-      const manifest = await this.migrationFromHead(head);
-      assertApplyingMigrationMatchesBegin(manifest, input);
-      return manifest;
-    }
-    const secondHistory = await this.readMigrationHistory(input.migrationId);
-    if (secondHistory === undefined) return undefined;
-    assertMigrationHistoryMatchesBegin(secondHistory, input);
-    return migrationFromHistory(secondHistory);
+    if (head.fenceKind !== InventoryOnceFenceKind.Migration || head.fenceId !== input.migrationId)
+      return undefined;
+    assertFenceIntent(head, input.planDigest);
+    const manifest = await this.migrationFromHead(head);
+    assertApplyingMigrationMatchesBegin(manifest, input);
+    return manifest;
   }
 
   /** Write one operation staged flag monotonically. */
