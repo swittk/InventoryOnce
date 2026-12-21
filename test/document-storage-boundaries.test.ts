@@ -1,16 +1,24 @@
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createInventoryOnce, defineInventoryCatalog, defineScalarInventoryItem, InventoryDeficitPolicy, InventoryTraceabilityNodeKind, parseQuantity, stockAmount } from '../src/index.js';
 import { createInventoryReceiptEvent, inventoryStockPositionIdentity } from '../src/kernel.js';
 import { applyInventoryMigrationPlan, defineInventoryMigration, dryRunInventoryMigration, resumeInventoryMigrationManifest } from '../src/migrations-api.js';
 import { INVENTORY_ONCE_HEAD_CLASS, INVENTORY_ONCE_HISTORY_CLASS } from '../src/document-storage-api.js';
-import { InventoryStorageWriteStage, InventoryWorldRevisionConflictError, type BeginInventoryDurableOperationInput } from '../src/storage.js';
-import { canonicalForwardingStorage, createTabletCatalog, createTestInventory, loosePosition, time0, time1 } from './test-fixtures.js';
-import { InventoryCatalogQueryIndex } from '../src/keyed-catalog-contract.js';
+import { canonicalForwardingStorage, clockAt, createTabletCatalog, createTestInventory, loosePosition, time0, time1 } from './test-fixtures.js';
+import {
+  INVENTORY_EMPTY_CATALOG_ROOT,
+  InventoryCatalogQueryIndex,
+  InventoryCatalogRevisionConflictError,
+  InventoryStorageWriteStage,
+  InventoryWorldRevisionConflictError,
+  resumeInventoryDurableOperation,
+  type BeginInventoryDurableOperationInput,
+} from '../src/storage-api.js';
 import {
   createAtomicDocumentInventoryOnceDurableStorage,
   AtomicDocumentInventoryOnceDurableStorage,
   createInventoryOnceImmutableBlobStore,
   InventoryOnceHistoryKind,
+  InventoryOnceStateRecordKind,
   InventoryOncePublicationDocuments,
   emptyInventoryOnceStateRoots,
   InventoryOnceAtomicCreateResult,
@@ -27,12 +35,21 @@ import { withInventoryReadSnapshot } from '../src/document-storage/read-snapshot
 
 /** Port returning one persisted row per page, with an optional first compact CAS miss. */
 function shortPagePort() {
+  /** Persist rows by family and id across independent adapters and cold reopens. */
   const rows = new Map<string, InventoryOnceAtomicDocument>();
-  const fail = { compactOnce: false };
+  const fail = {
+    /** Lose the next compact append after its immutable row has been staged. */
+    compactOnce: false,
+  };
+  /** Share the same primary rows for exact reads, indexed pages and conditional writes. */
   const port: InventoryOnceAtomicDocumentPort = {
+    /** The in-memory map needs no physical schema setup. */
     ensureClass: async () => {},
+    /** Look up one exact document, including unpublished immutable evidence. */
     read: async (family, id) => rows.get(JSON.stringify([family, id])),
+    /** Preserve input order and missing slots across a batch. */
     readMany: async (family, ids) => ids.map(id => rows.get(JSON.stringify([family, id]))),
+    /** Select the requested resource postings in inclusive journal sequence order. */
     readJournalPostings: async (query) => {
       const selected = [];
       for (const row of rows.values()) {
@@ -43,6 +60,7 @@ function shortPagePort() {
       selected.sort((a, b) => query.direction * (Number(a.recordSequence) - Number(b.recordSequence)));
       return selected.slice(0, query.limit);
     },
+    /** Filter before taking one row so a short page never skips a matching identity. */
     readStateRecords: async (input) => {
       const selected = [];
       for (const row of rows.values()) {
@@ -64,17 +82,20 @@ function shortPagePort() {
       selected.sort((a, b) => String(a.recordKey) < String(b.recordKey) ? -1 : 1);
       return selected.slice(0, Math.min(1, input.limit));
     },
+    /** Keep the first immutable value when a peer creates the same key. */
     create: async (family, id, row) => {
       const key = JSON.stringify([family, id]);
       if (rows.has(key)) return InventoryOnceAtomicCreateResult.Existing;
       rows.set(key, { ...row });
       return InventoryOnceAtomicCreateResult.Created;
     },
+    /** Replace only the supplied columns if every captured value still matches. */
     compareAndSet: async (family, id, expected, replacement) => {
       const key = JSON.stringify([family, id]);
       const old = rows.get(key);
       if (!old) return false;
       for (const [field, value] of Object.entries(expected)) if (old[field] !== value) return false;
+      // Drop just the unfenced append. A staged publication also sets worldPublished.
       if (fail.compactOnce && family === INVENTORY_ONCE_HEAD_CLASS &&
           typeof replacement.worldDeltaHeadId === 'string' && replacement.worldPublished === undefined) {
         fail.compactOnce = false;
@@ -159,6 +180,7 @@ it('retains reserved JavaScript identifiers as actual placement identities', asy
 it('invokes extension methods with their receiver and expires escaped snapshot readers', async () => {
   const { port } = shortPagePort();
   const extension = {
+    /** The projector looks up its kind through its receiver. */
     factKinds: ['host-kind'] as const,
     /** Read the receiver's exact declared kind to prove the hook retains its receiver. */
     projectWorld() { return [inventoryOnceStateFact(this.factKinds[0], 'configuration', { enabled: true })]; },
@@ -412,11 +434,16 @@ it('resolves exact applying and terminal count retries before rerunning admissio
   let admissions = 0;
   const storage = createAtomicDocumentInventoryOnceDurableStorage({
     namespaceId, documents: port,
-    extension: { factKinds: [], validateCount() {
-      admissions++;
-      if (rejectAdmission) throw new Error('current policy rejects a new count');
-      return undefined;
-    } },
+    extension: {
+      /** Count admission owns no additional state. */
+      factKinds: [],
+      /** Reject new admissions after the original plan has been frozen. */
+      validateCount() {
+        admissions++;
+        if (rejectAdmission) throw new Error('current policy rejects a new count');
+        return undefined;
+      },
+    },
     failpoint({ operationId, stage, timing }) {
       if (interrupt && operationId === 'count-start' && stage === InventoryStorageWriteStage.Complete && timing === 'before')
         throw new Error('interrupted count completion');
@@ -568,11 +595,14 @@ it('keeps a host balance correct through native receipt and canonical stock corr
   const { port } = shortPagePort();
   const namespaceId = 'native-and-canonical-balance';
   const storage = new AtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId, extension: {
+    /** Both publication paths update one balance fact. */
     factKinds: ['test-summary'],
+    /** Rebuild the balance from the corrected position. */
     projectWorld(world) {
       const position = Object.values(world.projection.positions)[0];
       return [inventoryOnceStateFact('test-summary', 'balance', position?.measurements.primary.quantity.amountMinor ?? 0)];
     },
+    /** The only native stock event in this fixture receives one piece. */
     async projectEvent() { return [inventoryOnceStateFact('test-summary', 'balance', 1)]; },
   } });
   const catalog = defineInventoryCatalog({
@@ -600,7 +630,9 @@ it('keeps world-only projection facts in step with ordinary receipts', async () 
   const { port } = shortPagePort();
   const covered = new SummarizedStorage({ documents: port, namespaceId: 'world-only-summary',
     extension: {
+      /** This summary has only a world projector. */
       factKinds: ['test-summary'],
+      /** Count positions in the accepted projection. */
       projectWorld(world) {
         return [inventoryOnceStateFact('test-summary', 'total', {
           stockedPositions: Object.keys(world.projection.positions).length,
@@ -624,8 +656,11 @@ it('refreshes world projections after eventless counts and reservations', async 
   const { port } = shortPagePort();
   const namespaceId = 'eventless-world-projector';
   const storage = new AtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId, extension: {
+    /** Track the two books that can change without a stock event. */
     factKinds: ['test-summary'],
+    /** The opening receipt leaves both books unchanged. */
     async projectEvent() { return []; },
+    /** Include eventless count and reservation changes. */
     projectWorld(world) {
       return [inventoryOnceStateFact('test-summary', 'total', {
         counts: Object.keys(world.counts.counts).length,
@@ -682,8 +717,11 @@ it.each([false, true])('keeps the predecessor after a partial indexed state writ
     documents,
     namespaceId: 'partial-predecessor-' + canonical,
     extension: {
+      /** Capture evidence without publishing host facts. */
       factKinds: [],
+      /** Freeze predecessors only for the position rows being inspected. */
       beforeStatePageKinds: ['position'],
+      /** Observe the same position before-image after an interrupted write. */
       async beforeStatePage(_revision, _page, rows, previous) {
         const positions = rows.filter(r => r.recordKind === 'position');
         const [first] = positions;
@@ -950,11 +988,14 @@ it.each(['world', 'decline', 'accept', 'race', 'race-error', 'stable-error', 're
   let transferProjections = 0;
   const projectionFailure = new Error('host projector could not combine captured evidence');
   const extension: import('../src/document-storage-api.js').InventoryOnceDocumentExtension = {
+    /** Both projectors report the status of the same transfer. */
     factKinds: ['transfer-summary'],
+    /** Derive status from the accepted world when native planning declines. */
     projectWorld(world) {
       return [inventoryOnceStateFact('transfer-summary', 'selected', world.projection.transfers.t?.status ?? 'none')];
     },
     ...(mode === 'world' ? {} : {
+      /** Exercise the selected transfer decision at the captured revision. */
       async projectEvent(event: import('../src/index.js').InventoryCommittedEvent) {
         if (!event.transferLifecycle) return [];
         transferProjections++;
@@ -1017,12 +1058,16 @@ it('budgets wide frozen predecessors with ordered updates and tombstones across 
   const text = 'ก'.repeat(180000);
   const observed: string[] = [];
   const storage = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId, extension: {
+    /** Use one host kind whose values are large enough to require several pages. */
     factKinds: [kind],
+    /** Replace the initial four rows with one update and three deletions. */
     projectWorld(world) {
       return world.revision === 0 ? keys.map(key => inventoryOnceStateFact(kind, key, text + key)) :
         [inventoryOnceStateFact(kind, 'b', text + 'updated')];
     },
+    /** Budget the original wide values along with each repair page. */
     beforeStatePageKinds: [kind],
+    /** Check the prior value for both updates and tombstones. */
     async beforeStatePage(revision, _page, rows, previous) {
       if (revision === 0) return;
       for (const row of rows) {
@@ -1057,9 +1102,10 @@ it.each(['native', 'world-only', 'event-declines'] as const)(
   const eventRevisions: number[] = [];
   const fullRevisions: number[] = [];
   const storage = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId, extension: {
+    /** Both projections maintain the same revision fact. */
     factKinds: [kind],
-    /** The first event creates the first revision; both projections own the same host fact. */
     ...(mode === 'world-only' ? {} : {
+      /** Accept or decline the initial publication, the only journal event here. */
       async projectEvent(event: import('../src/index.js').InventoryCommittedEvent) {
         eventRevisions.push(event.recordSequence);
         return mode === 'event-declines' ? undefined
@@ -1415,9 +1461,11 @@ it.each(['operation', 'migration'] as const)('retries a canonical %s after an un
     clock: { nowEpochMs: () => 24 },
   });
   const position = { itemId: 'item', placementNodeId: 'source' };
-  const attempts: unknown[] = [];
+  /** Keep the exact CAS column values until both observed epochs can be checked. */
+  const attempts: Array<InventoryOnceAtomicDocument[string] | undefined> = [];
   const target = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, documents: {
     ...port,
+    /** Interrupt only the first target claim with an unrelated abort. */
     async compareAndSet(family, id, expected, replacement) {
       if (family === INVENTORY_ONCE_HEAD_CLASS && replacement.fenceId === operationId) {
         attempts.push(expected.fenceEpoch);
@@ -1447,7 +1495,10 @@ it.each(['operation', 'migration'] as const)('retries a canonical %s after an un
     expect(await storage.readMigrationManifest(operationId)).toMatchObject({ state: 'completed' });
   }
   expect(attempts).toHaveLength(2);
-  expect(Number(attempts[1])).toBeGreaterThan(Number(attempts[0]));
+  const [firstEpoch, retryEpoch] = attempts;
+  if (typeof firstEpoch !== 'number' || typeof retryEpoch !== 'number')
+    throw new Error('Both canonical claims must compare a numeric fence epoch.');
+  expect(retryEpoch).toBeGreaterThan(firstEpoch);
   expect(await storage.readOperation(peerId)).toMatchObject({ state: 'aborted' });
   expect((await storage.readSegmentedStockHead()).worldRevision).toBe(base.worldRevision + 1);
 });
@@ -1518,4 +1569,125 @@ it.each(['operation', 'migration'] as const)('never reclaims an aborted canonica
     worldRevision: base.worldRevision + 1, recordSequence: base.recordSequence + 1,
   });
   await expect(submit(reopened)).rejects.toThrow(/aborted/i);
+});
+
+describe.each(['operation', 'migration'] as const)('cold %s resume during catalogue materialization', kind => {
+  it.each(['completed', 'aborted', 'no receipt', 'read error'] as const)('handles %s', async outcome => {
+    const { port } = shortPagePort();
+    const namespaceId = 'cold-resume-' + kind + '-' + outcome;
+    const { storage, catalog, head } = await compactInventoryFixture(namespaceId, port);
+    const id = 'interrupted';
+    const clock = clockAt(30);
+    const pause = new Error('stop after the canonical claim');
+    const paused = createAtomicDocumentInventoryOnceDurableStorage({
+      /** Use the native catalogue already published in this namespace. */
+      namespaceId,
+      /** Keep the original checkpoint and its native deltas across reopens. */
+      documents: port,
+      /** Leave the complete plan on the head before either worker starts staging it. */
+      failpoint({ stage, timing }) {
+        if (timing === 'after' &&
+            (stage === InventoryStorageWriteStage.Begin || stage === InventoryStorageWriteStage.MigrationBegin)) throw pause;
+      },
+    });
+    if (kind === 'operation') {
+      const inventory = createInventoryOnce({ storage: canonicalForwardingStorage(paused), catalog, clock });
+      await expect(inventory.stock.receive({
+        /** Both callers resume this receipt. */
+        operationId: id,
+        /** The receipt follows the source definition. */
+        occurredAtEpochMs: 3,
+        /** Use the published item and placement. */
+        to: { itemId: 'item', placementNodeId: 'source' },
+        /** A second publication would double this quantity. */
+        amount: stockAmount('2', 'piece'),
+      })).rejects.toBe(pause);
+    } else {
+      const plan = defineInventoryMigration({ catalog, declaration: {
+        /** Both callers resume this manifest. */
+        migrationId: id,
+        /** External source for the empty opening snapshot. */
+        sourceSystem: 'validated-source',
+        /** The cutover precedes the later catalogue publication. */
+        cutoverAtEpochMs: 10,
+        /** Isolate manifest publication from new journal events. */
+        openingStock: [],
+      } });
+      const dryRun = dryRunInventoryMigration({ catalog, plan, targetWorld: await storage.readWorld() });
+      await expect(applyInventoryMigrationPlan({ catalog, storage: paused, plan, dryRun, clock })).rejects.toBe(pause);
+    }
+
+    /** Resume the exact frozen identity without running either command planner again. */
+    function resume(writer: typeof storage) {
+      return kind === 'operation'
+        ? resumeInventoryDurableOperation(writer, id)
+        : resumeInventoryMigrationManifest(writer, id);
+    }
+    /** Inject failures at the port without altering the stored world or inventing history. */
+    const fault = outcome === 'no receipt'
+      ? new InventoryCatalogRevisionConflictError(INVENTORY_EMPTY_CATALOG_ROOT, head.catalogRoot)
+      : new Error('catalogue page unavailable');
+    /** Keep the peer's original result for an exact comparison after the next publication. */
+    let completed: Awaited<ReturnType<typeof resume>> | undefined;
+    /** Interrupt the first catalogue page on a fresh adapter with no cached base world. */
+    let interrupted = false;
+    const cold = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, documents: {
+      ...port,
+      /** Let the peer release the fence after the old catalogue was selected. */
+      async readStateRecords(input) {
+        const page = await port.readStateRecords(input);
+        if (interrupted || input.recordKind !== InventoryOnceStateRecordKind.CatalogRecord) return page;
+        interrupted = true;
+        // No peer has released the fence. Propagate the conflict and keep the plan repairable.
+        if (outcome === 'no receipt') throw fault;
+        if (outcome === 'aborted') {
+          const aborted = kind === 'operation' ? await storage.abort(id) : await storage.abortMigrationManifest(id);
+          expect(aborted.state).toBe('aborted');
+        } else {
+          completed = await resume(storage);
+        }
+        const next = defineScalarInventoryItem({ itemId: 'other', revisionId: 'other-v1', unit: 'piece' });
+        await createInventoryOnce({ storage, clock }).catalog.extend({
+          /** Give the newer publication a distinct receipt. */
+          operationId: 'new-catalogue',
+          /** Publish after the interrupted work. */
+          occurredAtEpochMs: 15,
+          /** Add an unrelated item so the old catalogue root becomes unavailable. */
+          extension: { itemRevisions: [next], activeItemRevisionIds: { other: next.revisionId } },
+        });
+        expect((await storage.readSegmentedStockHead()).catalogRoot).not.toBe(head.catalogRoot);
+        if (outcome === 'read error') throw fault;
+        return page;
+      },
+    } });
+
+    // Migration resume also calls complete, so check the stage result before that call can mask it.
+    const stage = vi.spyOn(cold, 'writeMigrationWorld');
+    const result = resume(cold);
+    if (outcome === 'completed') {
+      const retained = await result;
+      expect(completed).toBeDefined();
+      expect(retained).toEqual(completed);
+      if (kind === 'migration') expect(stage).toHaveResolvedWith(completed);
+    } else if (outcome === 'aborted') {
+      await expect(result).rejects.toThrow(kind === 'operation'
+        ? 'Aborted inventory operation cannot complete.' : 'Aborted inventory migration cannot be staged.');
+    } else {
+      await expect(result).rejects.toBe(fault);
+    }
+    expect(interrupted).toBe(true);
+    if (outcome === 'no receipt') {
+      expect(await storage.readSegmentedStockHead()).toEqual(head);
+      await resume(storage);
+    }
+    // A completed empty migration advances the world without appending a journal event.
+    const targetPublished = outcome !== 'aborted';
+    const catalogueEvents = outcome === 'no receipt' ? 0 : 1;
+    expect(await storage.readSegmentedStockHead()).toMatchObject({
+      /** Each successful publication advances the world once. */
+      worldRevision: head.worldRevision + catalogueEvents + (targetPublished ? 1 : 0),
+      /** Only the receipt and the later catalogue contribute events. */
+      recordSequence: head.recordSequence + catalogueEvents + (kind === 'operation' && targetPublished ? 1 : 0),
+    });
+  });
 });

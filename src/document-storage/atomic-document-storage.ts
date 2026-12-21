@@ -2739,7 +2739,9 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       return this.completeSegmentedOperation(head, plan);
     await this.fire(InventoryStorageWriteStage.Complete, 'before', operationId);
     if (!head.worldWritten) {
-      const baseWorld = await this.readWorldFromHead(head);
+      const base = await this.readStagingBaseOrHistory(head, this.readOperationHistory.bind(this));
+      if ('history' in base) return this.completedOperationReceipt(base.history);
+      const { baseWorld } = base;
       const target = materializeInventoryDurableOperationWorld(baseWorld, plan);
       const statePlan = this.planWorldState(
         baseWorld,
@@ -3039,7 +3041,9 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     }
     if (head.worldWritten) return this.migrationFromHead(head);
     const plan = await this.requireMigrationPlan(head);
-    const baseWorld = await this.readWorldFromHead(head);
+    const base = await this.readStagingBaseOrHistory(head, this.readMigrationHistory.bind(this));
+    if ('history' in base) return this.completedMigration(base.history, 'stage');
+    const { baseWorld } = base;
     const target = materializeInventoryDurableMigrationWorld(baseWorld, plan);
     await this.fire(InventoryStorageWriteStage.MigrationWorld, 'before', migrationId);
     const statePlan = this.planWorldState(
@@ -3463,6 +3467,32 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       head.fencePlanBlobId,
       'migration-plan-v1'
     );
+  }
+
+  /** Recover the captured claimant's terminal result if its base catalogue is no longer current. */
+  private async readStagingBaseOrHistory<History>(
+    head: InventoryOnceHeadState,
+    readHistory: (id: string) => Promise<History | undefined>
+  ): Promise<
+    | {
+      /** Original published world on which the frozen plan can be staged. */
+      readonly baseWorld: InventoryWorldState;
+    }
+    | {
+      /** Completion or abort retained by the peer that released this fence. */
+      readonly history: History;
+    }
+  > {
+    try {
+      return { baseWorld: await this.readWorldFromHead(head) };
+    } catch (error) {
+      // A peer can finish this plan and publish a new catalogue during a cold read.
+      // Never stage the frozen plan on that newer world or hide an unrelated failure.
+      if (!(error instanceof InventoryCatalogRevisionConflictError)) throw error;
+      const history = await readHistory(head.fenceId);
+      if (history === undefined) throw error;
+      return { history };
+    }
   }
 
   /**
