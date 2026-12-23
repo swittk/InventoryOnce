@@ -1996,6 +1996,11 @@ it('keeps replay evidence on natively committed events so a reseeded world still
   await expect(reseeded.placement.move(move)).resolves.toMatchObject({ replayed: true, receipt: moved.receipt });
 });
 
+/** Reject snapshot reads during eventless publication, repair and replay. */
+function rejectWorldRead(row: InventoryOnceAtomicDocument | undefined) {
+  if (row?.kind === 'published-world-v1') throw new Error('eventless work loaded a world');
+}
+
 it.each(['with an event projector', 'with only a world projector'])(
   'publishes eventless work %s from indexed rows at any journal length when facts follow events',
   async (mode) => {
@@ -2012,13 +2017,15 @@ it.each(['with an event projector', 'with only a world projector'])(
           const row = await port.read(family, id);
           if (guarded) {
             reads++;
-            if (row?.kind === 'published-world-v1') throw new Error('eventless work loaded a world');
+            rejectWorldRead(row);
           }
           return row;
         },
         readMany: async (family, ids) => {
           if (guarded) reads += ids.length;
-          return port.readMany(family, ids);
+          const rows = await port.readMany(family, ids);
+          if (guarded) rows.forEach(rejectWorldRead);
+          return rows;
         },
         readJournalPostings: async (query) => {
           if (guarded) reads++;
@@ -2109,14 +2116,20 @@ it.each(['with an event projector', 'with only a world projector'])(
 it('repairs an interrupted eventless publication from indexed rows and replays its receipt', async () => {
   const { port } = shortPagePort();
   const namespaceId = 'events-only-repair';
+  let guarded = false;
   let interrupt = false;
   /** Lose the first current-row write after the count head is published, and refuse world snapshots. */
   const observed: InventoryOnceAtomicDocumentPort = {
     ...port,
     read: async (family, id) => {
       const row = await port.read(family, id);
-      if (interrupt && row?.kind === 'published-world-v1') throw new Error('eventless work loaded a world');
+      if (guarded) rejectWorldRead(row);
       return row;
+    },
+    readMany: async (family, ids) => {
+      const rows = await port.readMany(family, ids);
+      if (guarded) rows.forEach(rejectWorldRead);
+      return rows;
     },
     create: async (family, id, row) => {
       if (interrupt && row.recordKind === InventoryOnceStateRecordKind.Count) {
@@ -2143,6 +2156,8 @@ it('repairs an interrupted eventless publication from indexed rows and replays i
     to: { itemId: 'supply', placementNodeId: 'store' }, amount: stockAmount('5', 'piece') });
   const start = { operationId: 'start', countId: 'count', startedAtEpochMs: 2,
     selector: { itemId: 'supply', withinPlacementNodeIds: ['store'] } };
+  // Keep guarding the cold retry after the one-shot failure fires.
+  guarded = true;
   interrupt = true;
   await expect(inventory.counts.start(start)).rejects.toThrow('lost count row');
   const cold = open();
