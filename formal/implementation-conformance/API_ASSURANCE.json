@@ -3,8 +3,8 @@
     "authorityMethods": 14,
     "callAndConstructSignatures": 733,
     "classMethods": 134,
-    "compilerCallGraphCallables": 9047,
-    "compilerCallGraphEdges": 27185,
+    "compilerCallGraphCallables": 9051,
+    "compilerCallGraphEdges": 27200,
     "compilerCallGraphTestRoots": 87,
     "compilerCallGraphUnresolvedApis": 0,
     "compilerCallGraphWitnessedApis": 733,
@@ -94008,7 +94008,7 @@
           "path": "src/counts.ts"
         },
         {
-          "occurrences": 195,
+          "occurrences": 197,
           "path": "src/document-storage/atomic-document-storage.ts"
         },
         {
@@ -116036,7 +116036,7 @@
           "path": "src/counts.ts"
         },
         {
-          "occurrences": 195,
+          "occurrences": 197,
           "path": "src/document-storage/atomic-document-storage.ts"
         },
         {

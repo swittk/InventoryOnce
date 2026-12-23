@@ -1822,3 +1822,47 @@ it.each(['completed', 'aborted during the claim'] as const)('rejects a migration
   expect(published.revision).toBe(head.worldRevision + 1);
   expect(await applyInventoryMigrationPlan({ catalog, storage: target, plan: valid, dryRun: validRun, clock })).toEqual(published);
 });
+
+it.each(['same', 'changed'] as const)('handles a native owner claiming the %s command before canonical begin', async command => {
+  const { port } = shortPagePort();
+  const namespaceId = 'native-owner-' + command;
+  const { storage, catalog, head } = await compactInventoryFixture(namespaceId, port);
+  const clock = clockAt(30);
+  const extension = (itemId: string) => ({
+    operationId: 'extend', occurredAtEpochMs: 5,
+    extension: {
+      itemRevisions: [defineScalarInventoryItem({ itemId, revisionId: itemId + '-v1', unit: 'piece' })],
+      activeItemRevisionIds: { [itemId]: itemId + '-v1' },
+    },
+  });
+  const pause = new Error('native writer stopped after acquiring the fence');
+  const native = createInventoryOnce({ clock, storage: createAtomicDocumentInventoryOnceDurableStorage({
+    namespaceId, documents: port,
+    /** Leave the native plan applying on the shared head. */
+    failpoint({ stage, timing }) {
+      if (stage === InventoryStorageWriteStage.Begin && timing === 'after') throw pause;
+    },
+  }) });
+  const canonical = canonicalForwardingStorage(createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, documents: port }));
+  /** Let the native writer claim only after the canonical planner found no retained operation. */
+  let claimed = false;
+  const contender = createInventoryOnce({ catalog, clock, storage: {
+    ...canonical,
+    async begin(input) {
+      if (!claimed) {
+        claimed = true;
+        await expect(native.catalog.extend(extension('other'))).rejects.toBe(pause);
+      }
+      return canonical.begin(input);
+    },
+  } });
+  const result = contender.catalog.extend(extension(command === 'same' ? 'other' : 'different'));
+  if (command === 'same') {
+    await expect(result).resolves.toMatchObject({ replayed: true });
+    expect(await storage.readSegmentedStockHead()).toMatchObject({ worldRevision: head.worldRevision + 1 });
+  } else {
+    await expect(result).rejects.toThrow('changed intent');
+    expect((await storage.readOperation('extend'))?.state).toBe('applying');
+  }
+  expect(claimed).toBe(true);
+});

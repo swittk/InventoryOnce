@@ -4096,6 +4096,9 @@ function assertApplyingOperationMatchesBegin(
   operation: InventoryDurableOperation,
   input: BeginInventoryDurableOperationInput
 ): void {
+  // A native owner has no canonical plan to compare. Its fence intent already matched,
+  // and the coordinator resumes its frozen native plan.
+  if (operation.segmentedPlan !== undefined) return;
   if (
     operation.baseRevision !== input.baseRevision ||
     operation.recordedAtEpochMs !== input.recordedAtEpochMs ||

@@ -4300,3 +4300,9 @@ Both canonical begin methods now read their base through the existing planning-r
 Inline 5027483546 on eb74a61 reproduced through the public migration producer. An opening could reuse an operation id owned by an eventless catalogue receipt, because that receipt is absent from the world projection. The migration published while the original receipt stayed retained. An operation aborted at the same revision during the claim's epoch retry had the same result.
 
 Every document migration claim now checks its opening ids against operation receipts after capturing the head, in bounded batches. This matches the reference adapter's shared operation namespace. A later claim changes the epoch and defeats the CAS. Exact manifest replay still returns before this check. Both cases failed before the change.
+
+## 2026-12-23 — Resume a native applying owner from a canonical begin
+
+Inline 5031049217 on d6e3f64 reproduced through the public catalogue extension. A native writer can claim an operation after the canonical planner found no retained row. Canonical begin then compared its plan digest with the native owner, which has no canonical plan, and rejected the same command as changed intent. The reference adapter matches a retained operation by intent alone.
+
+A native applying owner now returns after its fence intent matches, and the coordinator resumes its frozen plan. Canonical owners keep the base, time and plan comparison. A changed command is still rejected. The same-command case failed before the change.
