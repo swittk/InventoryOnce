@@ -1,4 +1,5 @@
 import { InMemoryInventoryReservationIndex } from "./reservation-index.js";
+import { retainedInventoryOperation } from "./operation-replay.js";
 import type { CommitInventoryReservationOperationResult, CommitInventorySegmentedReservationOperationInput, InventorySegmentedReservationStorageCapability, ReadInventorySegmentedReservationStateInput, InventorySegmentedReservationState, QueryInventorySegmentedReservationsInput, InventorySegmentedReservationQueryResult } from "./reservation-storage.js";
 import { InventoryReservationStatus, type InventoryReservation, type InventoryReservationOperation } from "./reservations.js";
 import type { InventoryProjectedPlacementNodeDefinition } from "./projection.js";
@@ -3428,34 +3429,6 @@ function assertInventoryEventlessOperationHasNoKernelFact(
   if (event === undefined && retainedEvent !== undefined) {
     throw new Error("Inventory operationId was retried with changed intent.");
   }
-}
-
-/** Restore the exact original receipt from the journal when reopening a published world. */
-function retainedInventoryOperation(
-  event: InventoryCommittedEvent | undefined
-): InventoryDurableOperation | undefined {
-  if (event?.operationReplay === undefined) return undefined;
-  const { intentFingerprint, worldRevision, reservationId, countId } = event.operationReplay;
-  const { operationId, eventId, recordedAtEpochMs } = event;
-  return {
-    operationId,
-    intentFingerprint,
-    baseRevision: worldRevision - 1,
-    recordedAtEpochMs,
-    state: InventoryDurableOperationState.Completed,
-    receipt: {
-      operationId, eventId, recordedAtEpochMs, worldRevision,
-      ...(reservationId === undefined ? {} : { reservationId }),
-      ...(countId === undefined ? {} : { countId }),
-    },
-    event,
-    eventWritten: true,
-    projectionWritten: true,
-    reservationsWritten: true,
-    countsWritten: true,
-    receiptWritten: true,
-    worldPublished: true,
-  };
 }
 
 /** Resolve the serialized mutation barrier after either a successful or failed adapter mutation. */

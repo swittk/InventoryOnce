@@ -1,4 +1,5 @@
 import type { InventoryEventDraft } from '../events.js';
+import { retainedInventoryOperation } from '../operation-replay.js';
 import { InventoryDocumentPublicationRepair } from './publication-repair.js';
 import { applyInventoryDocumentStatePlan } from './state-plan-repair.js';
 import { InventoryOnceIndexedJournal } from './indexed-journal.js';
@@ -261,7 +262,10 @@ interface InventoryOnceDocumentHooks<CountEvidence> {
   validateCount?(count: InventoryCount, event?: InventoryEventDraft): CountEvidence | undefined;
   /** Optional fact kinds whose before-images the state-page hook consumes. Defaults to all changed kinds. */
   readonly beforeStatePageKinds?: readonly string[];
-  /** Capture idempotent host evidence from the same frozen before-images on each page attempt. */
+  /**
+   * Capture idempotent host evidence from the same frozen before-images on each page attempt.
+   * Read only through `previous`: a call back into this storage waits on the repair running the hook.
+   */
   beforeStatePage?(
     revision: number,
     page: number,
@@ -3683,6 +3687,12 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
             /** Keep results in stable persisted identity order. */
             (a, b) => a.recordSequence - b.recordSequence
           );
+          // A seeded event's replay evidence is its only receipt; retain it like any published one.
+          for (const event of events) {
+            const operation = retainedInventoryOperation(event);
+            if (operation)
+              await this.writeOperationHistory({ ...operation, state: InventoryDurableOperationState.Completed });
+          }
         }
         break;
     }

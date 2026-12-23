@@ -4311,3 +4311,8 @@ A native applying owner now returns after its fence intent matches, and the coor
 
 - A native transfer that found its own command already applying through canonical publication returned "declined" without resuming it. Native stock replay now resumes any applying owner with the same intent. Placement already completes through its existing caller and is unchanged.
 - The active-recipe page could report a missing definition while a newer catalogue was still being repaired. All three keyed catalogue readers now share one root fence that reports the retired root before any read error.
+
+## Replay receipts for seeded initial-world events
+
+- The document adapter indexed a configured initial world's events but kept no operation history, so a retry of a seeded command was not replayed (the reference adapter restores it from the event). Genesis indexing now writes one receipt per replay-bearing event, so ordinary lookups pay nothing extra.
+- Documented that the state-page hook must read through its supplied predecessor reader.

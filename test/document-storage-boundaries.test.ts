@@ -1949,3 +1949,26 @@ it.each(['retired root', 'unchanged root'] as const)('reports a failed recipe pa
   else await expect(result).rejects.toBeInstanceOf(InventoryCatalogRevisionConflictError);
   expect(raced).toBe(true);
 });
+
+it('replays a command retained only by an event in the configured initial world', async () => {
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [defineScalarInventoryItem({ itemId: 'item', revisionId: 'item-v1', unit: 'piece' })],
+    activeItemRevisionIds: { item: 'item-v1' },
+  });
+  const clock = clockAt(30);
+  const command = { operationId: 'seeded', occurredAtEpochMs: 1,
+    to: { itemId: 'item', placementNodeId: 'source' }, amount: stockAmount('2', 'piece') };
+  const seed = createTestInventory(undefined, catalog);
+  const original = await seed.stock.receive(command);
+  const { port } = shortPagePort();
+  const storage = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId: 'seeded-replay',
+    initialWorld: await seed.read.world() });
+
+  expect(await storage.readOperation(command.operationId)).toMatchObject({
+    state: 'completed', receipt: original.receipt,
+  });
+  await expect(createInventoryOnce({ storage, catalog, clock }).stock.receive(command))
+    .resolves.toMatchObject({ replayed: true, receipt: original.receipt });
+  await expect(createInventoryOnce({ storage, catalog, clock }).stock.receive({ ...command, amount: stockAmount('3', 'piece') }))
+    .rejects.toThrow('changed intent');
+});
