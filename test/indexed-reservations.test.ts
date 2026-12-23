@@ -8,6 +8,7 @@ import { inventoryReservationCompetitionBookForPositions, inventoryReservationsA
 import * as availabilityRules from "../src/availability.js";
 import * as measurementRules from "../src/measurements.js";
 import * as canonicalRules from "../src/canonical.js";
+import * as selectorRules from "../src/selectors.js";
 import * as stockScopeRules from "../src/stock-scope.js";
 import { InventoryReservationFeasibilityLimitError } from "../src/reservation-feasibility-limit.js";
 import { planInventoryReservationBindingInPool, resolveAllocationItemAndSelector } from "../src/picking.js";
@@ -1129,30 +1130,39 @@ describe("indexed ordinary reservation lifecycle", () => {
       });
       /** Exact union membership expected from every matching position query. */
       const expectedIds: string[] = [];
-      for (let index = 0; index < size; index += 1) {
-        /** Preserve each distinct claim identity across the query's overlapping clauses. */
-        const reservationId = "broad-" + index;
-        expectedIds.push(reservationId);
-        await inventory.reservations.reserve({
-          /** Every broad claim is admitted through an ordinary public lifecycle operation. */
-          operationId: "reserve-" + reservationId,
-          /** Keep this claim distinct from all other one-piece demands. */
-          reservationId,
-          /** The fixture's active scalar definition owns every received lot. */
-          itemRevisionId: "item-a-v2",
-          /** No lot constraint means each claim matches all real selected lot variants. */
-          selector: {
-            /** All claims belong to the publicly received item. */
-            itemId: "item-a",
-            /** Keep the shared direct-placement eligibility constant across positions. */
-            placementNodeIds: ["store"],
-          },
-          /** Total admitted demand equals the real N-piece supply. */
-          requested: parseQuantity("1", "piece"),
-          /** All retained intervals start at this one public occurrence cut. */
-          createdAtEpochMs: time1,
-        });
-      }
+      const normalize = vi.spyOn(selectorRules, "normalizeInventoryStockSelector");
+      /** Count selector normalizations performed by the measured query. */
+      let normalized = 0;
+      try {
+        for (let index = 0; index < size; index += 1) {
+          /** Preserve each distinct claim identity across the query's overlapping clauses. */
+          const reservationId = "broad-" + index;
+          expectedIds.push(reservationId);
+          await inventory.reservations.reserve({
+            /** Every broad claim is admitted through an ordinary public lifecycle operation. */
+            operationId: "reserve-" + reservationId,
+            /** Keep this claim distinct from all other one-piece demands. */
+            reservationId,
+            /** The fixture's active scalar definition owns every received lot. */
+            itemRevisionId: "item-a-v2",
+            /** No lot constraint means each claim matches all real selected lot variants. */
+            selector: {
+              /** All claims belong to the publicly received item. */
+              itemId: "item-a",
+              /** Keep the shared direct-placement eligibility constant across positions. */
+              placementNodeIds: ["store"],
+            },
+            /** Total admitted demand equals the real N-piece supply. */
+            requested: parseQuantity("1", "piece"),
+            /** All retained intervals start at this one public occurrence cut. */
+            createdAtEpochMs: time1,
+          });
+        }
+        normalized = normalize.mock.calls.length;
+      } finally { normalize.mockRestore(); }
+      // Eligibility preparation depends on the claims in each admission, not all claim/lot pairs.
+      expect(normalized).toBeGreaterThan(0);
+      expect(normalized).toBeLessThanOrEqual(5 * size * size);
       expectedIds.sort();
       /** Explicit snapshot adoption reads actual public history once outside the measured query. */
       const world = await storage.readWorld();

@@ -1,4 +1,5 @@
 import { InMemoryInventoryReservationIndex } from "./reservation-index.js";
+import { retainedInventoryOperation } from "./operation-replay.js";
 import type { CommitInventoryReservationOperationResult, CommitInventorySegmentedReservationOperationInput, InventorySegmentedReservationStorageCapability, ReadInventorySegmentedReservationStateInput, InventorySegmentedReservationState, QueryInventorySegmentedReservationsInput, InventorySegmentedReservationQueryResult } from "./reservation-storage.js";
 import { InventoryReservationStatus, type InventoryReservation, type InventoryReservationOperation } from "./reservations.js";
 import type { InventoryProjectedPlacementNodeDefinition } from "./projection.js";
@@ -94,10 +95,10 @@ import {
   createInventorySparseRecord,
   deleteInventorySparseRecordValue,
   setInventorySparseRecordValue,
-  inventoryObjectIsKnownDeeplyImmutable,
   inventorySparseRecordValue,
   inventorySparseRecordHas,
-  markInventoryObjectDeeplyImmutable,
+  freezeInventoryOwnedValue,
+  snapshotInventoryOwnedValue,
 } from "./sparse-record.js";
 
 /** Decline related historical graph reconstruction before any native operation is frozen. */
@@ -175,28 +176,6 @@ function cloneInventoryPublishedWorld(world: InventoryWorldState): InventoryWorl
     },
   };
   return result;
-}
-
-/** Deep-freeze one published world while skipping already-frozen shared subgraphs. */
-function freezeInventoryPublishedWorld(
-  world: InventoryWorldState
-): InventoryWorldState {
-  /** Pending newly-created objects whose children and own properties still need freezing. */
-  const pending: object[] = [world];
-  /** Shared/cyclic object identities are visited once during this publication. */
-  const visited = new WeakSet<object>();
-  while (pending.length > 0) {
-    const current = pending.pop();
-    if (current === undefined || visited.has(current)) continue;
-    visited.add(current);
-    if (inventoryObjectIsKnownDeeplyImmutable(current)) continue;
-    for (const value of Object.values(current)) {
-      if (value !== null && typeof value === "object") pending.push(value);
-    }
-    if (!Object.isFrozen(current)) Object.freeze(current);
-    markInventoryObjectDeeplyImmutable(current);
-  }
-  return world;
 }
 
 /** Async execution context used only to reject same-adapter mutation re-entry from failpoints. */
@@ -322,7 +301,7 @@ export interface InventoryDurableOperationPlan {
   readonly planDigest: string;
 }
 
-/** Durable operation row visible to generic repair code. */
+/** Readonly durable operation snapshot visible to generic repair code. */
 export interface InventoryDurableOperation {
   /** Stable operation/idempotency identity. */
   readonly operationId: string;
@@ -932,7 +911,7 @@ export class InMemoryInventoryDurableStorage
   constructor(input: InMemoryInventoryDurableStorageInput = {}) {
     this.guarantee =
       input.guarantee ?? InventoryStorageGuarantee.OptimisticRepairable;
-    this.world = freezeInventoryPublishedWorld(
+    this.world = freezeInventoryOwnedValue(
       cloneInventoryPublishedWorld(
         input.initialWorld ?? emptyInventoryWorldState()
       )
@@ -1826,17 +1805,17 @@ export class InMemoryInventoryDurableStorage
     return this.world;
   }
 
-  /** Read one public operation row without exposing private staged snapshots. */
+  /** Read a detached immutable operation row without copying its retained plan again. */
   async readOperation(
     operationId: string
   ): Promise<InventoryDurableOperation | undefined> {
     const stored = this.operations.get(operationId);
-    if (stored?.value.event !== undefined) return structuredClone(stored.value);
+    if (stored?.value.event !== undefined) return stored.value;
     const event = this.eventJournal.eventByOperation(operationId);
     if (stored === undefined) return retainedInventoryOperation(event);
     return event === undefined
-      ? structuredClone(stored.value)
-      : structuredClone({ ...stored.value, event });
+      ? stored.value
+      : freezeInventoryOwnedValue({ ...stored.value, event });
   }
 
   /** Read one whole-migration manifest without exposing the stored object alias. */
@@ -2025,7 +2004,7 @@ export class InMemoryInventoryDurableStorage
         targetWorldRoot: inventoryWorldContentRoots(nextWorld).world,
         targetWorldRevision: nextWorld.revision,
       };
-      const publishedWorld = freezeInventoryPublishedWorld(nextWorld);
+      const publishedWorld = freezeInventoryOwnedValue(nextWorld);
       this.world = publishedWorld;
       this.refreshPlacementMetadata(publishedWorld);
       if (this.catalogStore.root() !== publishedWorld.catalogCommitment) this.catalogStore = new InMemoryInventoryKeyedCatalogStore({ snapshot: publishedWorld.catalog, catalogRoot: publishedWorld.catalogCommitment });
@@ -2166,7 +2145,7 @@ export class InMemoryInventoryDurableStorage
     const rows: InventoryDurableOperation[] = [];
     for (const stored of this.applyingOperations.values()) {
       if (stored.value.state === InventoryDurableOperationState.Applying) {
-        rows.push(structuredClone(stored.value));
+        rows.push(stored.value);
       }
     }
     rows.sort(compareDurableOperationId);
@@ -2225,7 +2204,7 @@ export class InMemoryInventoryDurableStorage
         "after",
         input.operationId
       );
-      return { operation: structuredClone(existingOperation), created: false };
+      return { operation: existingOperation, created: false };
     }
     assertInventoryEventlessOperationHasNoKernelFact(input.plan.event, retainedEvent);
     for (const stored of this.applyingOperations.values()) {
@@ -2242,7 +2221,7 @@ export class InMemoryInventoryDurableStorage
       );
     }
     this.assertNoApplyingMigrationFence();
-    const validatedNextWorld = freezeInventoryPublishedWorld(
+    const validatedNextWorld = freezeInventoryOwnedValue(
       validateInventoryDurablePlanAgainstBase(this.world, input.plan)
     );
     const validatedRoots = inventoryWorldContentRoots(validatedNextWorld);
@@ -2257,11 +2236,11 @@ export class InMemoryInventoryDurableStorage
       baseRevision: input.baseRevision,
       recordedAtEpochMs: input.recordedAtEpochMs,
       state: InventoryDurableOperationState.Applying,
-      plan: structuredClone(input.plan),
-      receipt: structuredClone(input.plan.receipt),
+      plan: input.plan,
+      receipt: input.plan.receipt,
       ...(input.plan.event === undefined
         ? {}
-        : { event: structuredClone(input.plan.event) }),
+        : { event: input.plan.event }),
       eventWritten: input.plan.event === undefined,
       projectionWritten: input.plan.event === undefined,
       reservationsWritten: false,
@@ -2269,13 +2248,13 @@ export class InMemoryInventoryDurableStorage
       receiptWritten: false,
       worldPublished: false,
     };
-    this.storeOperation(input.operationId, { value, validatedNextWorld });
+    const retained = this.storeOperation(input.operationId, { value, validatedNextWorld });
     await this.fire(
       InventoryStorageWriteStage.Begin,
       "after",
       input.operationId
     );
-    return { operation: structuredClone(value), created: true };
+    return { operation: retained, created: true };
   }
 
   /** Stage the optional immutable event from the frozen plan exactly once. */
@@ -2291,16 +2270,16 @@ export class InMemoryInventoryDurableStorage
     operationId: string
   ): Promise<InventoryDurableOperation> {
     const stored = this.requireWritableOperation(operationId);
-    if (stored.value.eventWritten) return structuredClone(stored.value);
+    if (stored.value.eventWritten) return stored.value;
     const plan = requireInventoryOperationRepairPlan(stored.value);
     if (plan.event === undefined) {
       throw new Error("Inventory operation plan has no event to write.");
     }
     await this.fire(InventoryStorageWriteStage.Event, "before", operationId);
     const value = { ...stored.value, eventWritten: true };
-    this.storeOperation(operationId, { ...stored, value });
+    const retained = this.storeOperation(operationId, { ...stored, value });
     await this.fire(InventoryStorageWriteStage.Event, "after", operationId);
-    return structuredClone(value);
+    return retained;
   }
 
   /** Stage the optional event-derived projection delta from the frozen plan. */
@@ -2318,7 +2297,7 @@ export class InMemoryInventoryDurableStorage
     operationId: string
   ): Promise<InventoryDurableOperation> {
     const stored = this.requireWritableOperation(operationId);
-    if (stored.value.projectionWritten) return structuredClone(stored.value);
+    if (stored.value.projectionWritten) return stored.value;
     const plan = requireInventoryOperationRepairPlan(stored.value);
     if (plan.event === undefined) {
       throw new Error(
@@ -2331,13 +2310,13 @@ export class InMemoryInventoryDurableStorage
       operationId
     );
     const value = { ...stored.value, projectionWritten: true };
-    this.storeOperation(operationId, { ...stored, value });
+    const retained = this.storeOperation(operationId, { ...stored, value });
     await this.fire(
       InventoryStorageWriteStage.Projection,
       "after",
       operationId
     );
-    return structuredClone(value);
+    return retained;
   }
 
   /** Stage the compact reservation lifecycle delta from the frozen plan. */
@@ -2355,7 +2334,7 @@ export class InMemoryInventoryDurableStorage
     operationId: string
   ): Promise<InventoryDurableOperation> {
     const stored = this.requireWritableOperation(operationId);
-    if (stored.value.reservationsWritten) return structuredClone(stored.value);
+    if (stored.value.reservationsWritten) return stored.value;
     requireInventoryOperationRepairPlan(stored.value);
     await this.fire(
       InventoryStorageWriteStage.Reservations,
@@ -2363,13 +2342,13 @@ export class InMemoryInventoryDurableStorage
       operationId
     );
     const value = { ...stored.value, reservationsWritten: true };
-    this.storeOperation(operationId, { ...stored, value });
+    const retained = this.storeOperation(operationId, { ...stored, value });
     await this.fire(
       InventoryStorageWriteStage.Reservations,
       "after",
       operationId
     );
-    return structuredClone(value);
+    return retained;
   }
 
   /** Stage the compact count lifecycle delta from the frozen plan. */
@@ -2385,13 +2364,13 @@ export class InMemoryInventoryDurableStorage
     operationId: string
   ): Promise<InventoryDurableOperation> {
     const stored = this.requireWritableOperation(operationId);
-    if (stored.value.countsWritten) return structuredClone(stored.value);
+    if (stored.value.countsWritten) return stored.value;
     requireInventoryOperationRepairPlan(stored.value);
     await this.fire(InventoryStorageWriteStage.Counts, "before", operationId);
     const value = { ...stored.value, countsWritten: true };
-    this.storeOperation(operationId, { ...stored, value });
+    const retained = this.storeOperation(operationId, { ...stored, value });
     await this.fire(InventoryStorageWriteStage.Counts, "after", operationId);
-    return structuredClone(value);
+    return retained;
   }
 
   /** Stage the final replay receipt from the frozen plan. */
@@ -2407,13 +2386,13 @@ export class InMemoryInventoryDurableStorage
     operationId: string
   ): Promise<InventoryDurableOperation> {
     const stored = this.requireWritableOperation(operationId);
-    if (stored.value.receiptWritten) return structuredClone(stored.value);
+    if (stored.value.receiptWritten) return stored.value;
     requireInventoryOperationRepairPlan(stored.value);
     await this.fire(InventoryStorageWriteStage.Receipt, "before", operationId);
     const value = { ...stored.value, receiptWritten: true };
-    this.storeOperation(operationId, { ...stored, value });
+    const retained = this.storeOperation(operationId, { ...stored, value });
     await this.fire(InventoryStorageWriteStage.Receipt, "after", operationId);
-    return structuredClone(value);
+    return retained;
   }
 
   /** Publish the staged compact plan, then compact its applying row as two repairable writes. */
@@ -2466,7 +2445,7 @@ export class InMemoryInventoryDurableStorage
       if (appendEvent !== undefined) {
         this.eventJournal.validateAppend(appendEvent);
       }
-      const publishedWorld = freezeInventoryPublishedWorld(nextWorld);
+      const publishedWorld = freezeInventoryOwnedValue(nextWorld);
       const baseWorld = this.world;
       this.publishPositionSegment(publishedWorld, plan.event);
       if (
@@ -3271,7 +3250,7 @@ export class InMemoryInventoryDurableStorage
       }
       reservations = { reservations: rows, operations };
     }
-    this.world = freezeInventoryPublishedWorld({
+    this.world = freezeInventoryOwnedValue({
       revision: this.positionSegment.revision(),
       catalog: catalogSnapshot,
       catalogCommitment: this.catalogStore.root(),
@@ -3304,7 +3283,7 @@ export class InMemoryInventoryDurableStorage
       throw new Error("Completed inventory operation cannot be aborted.");
     }
     if (stored.value.state === InventoryDurableOperationState.Aborted) {
-      return structuredClone(stored.value);
+      return stored.value;
     }
     if (stored.value.worldPublished) {
       throw new Error(
@@ -3324,7 +3303,7 @@ export class InMemoryInventoryDurableStorage
       ...operationWithoutFullPlan,
       state: InventoryDurableOperationState.Aborted,
     };
-    this.storeOperation(operationId, { value });
+    const retained = this.storeOperation(operationId, { value });
     await this.fire(
       InventoryStorageWriteStage.ClaimAbort,
       "after",
@@ -3332,7 +3311,7 @@ export class InMemoryInventoryDurableStorage
     );
     await this.fire(InventoryStorageWriteStage.Abort, "before", operationId);
     await this.fire(InventoryStorageWriteStage.Abort, "after", operationId);
-    return structuredClone(value);
+    return retained;
   }
 
   /** Serialize one reference-adapter mutation and release the chain after success or failure. */
@@ -3356,13 +3335,19 @@ export class InMemoryInventoryDurableStorage
   private storeOperation(
     operationId: string,
     stored: StoredInventoryOperation
-  ): void {
+  ): InventoryDurableOperation {
+    // Take ownership of the command graph once. Later stages replace the
+    // operation row and reuse its immutable facts instead of recopying them.
+    const value = this.operations.has(operationId) ? freezeInventoryOwnedValue(stored.value) :
+      snapshotInventoryOwnedValue(stored.value);
+    stored = { ...stored, value };
     this.operations.set(operationId, stored);
     if (stored.value.state === InventoryDurableOperationState.Applying) {
       this.applyingOperations.set(operationId, stored);
     } else {
       this.applyingOperations.delete(operationId);
     }
+    return stored.value;
   }
 
   /** Publish one migration row and maintain the exact Applying-only repair/fence index. */
@@ -3444,34 +3429,6 @@ function assertInventoryEventlessOperationHasNoKernelFact(
   if (event === undefined && retainedEvent !== undefined) {
     throw new Error("Inventory operationId was retried with changed intent.");
   }
-}
-
-/** Restore the exact original receipt from the journal when reopening a published world. */
-function retainedInventoryOperation(
-  event: InventoryCommittedEvent | undefined
-): InventoryDurableOperation | undefined {
-  if (event?.operationReplay === undefined) return undefined;
-  const { intentFingerprint, worldRevision, reservationId, countId } = event.operationReplay;
-  const { operationId, eventId, recordedAtEpochMs } = event;
-  return {
-    operationId,
-    intentFingerprint,
-    baseRevision: worldRevision - 1,
-    recordedAtEpochMs,
-    state: InventoryDurableOperationState.Completed,
-    receipt: {
-      operationId, eventId, recordedAtEpochMs, worldRevision,
-      ...(reservationId === undefined ? {} : { reservationId }),
-      ...(countId === undefined ? {} : { countId }),
-    },
-    event,
-    eventWritten: true,
-    projectionWritten: true,
-    reservationsWritten: true,
-    countsWritten: true,
-    receiptWritten: true,
-    worldPublished: true,
-  };
 }
 
 /** Resolve the serialized mutation barrier after either a successful or failed adapter mutation. */

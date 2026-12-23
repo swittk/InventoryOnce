@@ -416,7 +416,7 @@ describe("segmented inventory position store", () => {
 
 
   it.each(["completed-changed", "completed-exact", "applying-exact"])(
-    "reads one exact retained operation before comparing original retry intent (%s)",
+    "compares original retry intent without cloning the retained event (%s)",
     async (retry) => {
       /** A real interrupted facade command supplies the Applying record without hand-built storage state. */
       let interrupt = retry === "applying-exact";
@@ -477,8 +477,7 @@ describe("segmented inventory position store", () => {
       }
       expect(await storage.readWorld()).toEqual(before);
       console.log(JSON.stringify({ retry, retainedEventCopies, retainedEffects: operation.event.stockEffects.length }));
-      if (retry === "applying-exact") expect(retainedEventCopies).toBe(0);
-      else expect(retainedEventCopies).toBe(1);
+      expect(retainedEventCopies).toBe(0);
       if (retry === "applying-exact") {
         expect((await storage.readOperation(command.operationId))?.state).toBe(InventoryDurableOperationState.Applying);
         await inventory.stock.receiveMany(command);

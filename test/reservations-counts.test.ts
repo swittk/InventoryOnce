@@ -24,6 +24,8 @@ import {
   createInMemoryInventoryDurableStorage,
   InventoryStorageWriteStage,
 } from "../src/storage-api.js";
+import * as placementDigest from "../src/digest.js";
+import { createInMemoryInventorySegmentedPlacementStore } from "../src/segmented-placement.js";
 import { inventoryReservationsAt } from "../src/reservations.js";
 import { allocateInventoryReservation } from "../src/kernel.js";
 import { inventoryStockPositionIdentity } from "../src/model.js";
@@ -4564,4 +4566,32 @@ describe("snapshot, observation, and movement-safe count reconciliation", () => 
     expect(result.count.status).toBe(InventoryCountStatus.Completed);
   });
 
+});
+
+it("reuses only unchanged immutable placement edges when rebuilding canonical stock snapshots", async () => {
+  const backing = createInMemoryInventoryDurableStorage();
+  const inventory = createTestInventory(canonicalForwardingStorage(backing));
+  for (let index = 0; index < 16; index++) {
+    await inventory.placement.move({ operationId: "unchanged-edge-" + index, occurredAtEpochMs: time0,
+      nodeId: "child-" + index, into: "root" });
+  }
+  const previous = backing.readPlacementSegment();
+  const digest = placementDigest.inventorySha256;
+  /** Count placement leaf digests recomputed by the single edge move. */
+  let leaves = 0;
+  const spy = vi.spyOn(placementDigest, "inventorySha256").mockImplementation(value => {
+    if (typeof value === "string" && value.includes("inventory-placement-segment-leaf-")) leaves++;
+    return digest(value);
+  });
+  try {
+    await inventory.placement.move({ operationId: "changed-edge", occurredAtEpochMs: time1, nodeId: "child-0", into: "other" });
+  } finally { spy.mockRestore(); }
+  expect(leaves).toBe(2);
+  const latest = backing.readPlacementSegment(), world = await backing.readWorld();
+  const fromDetached = createInMemoryInventorySegmentedPlacementStore({
+    placement: structuredClone(world.projection.placement), revision: world.revision,
+  });
+  expect(await latest.contentRoot()).toBe(fromDetached.contentRoot());
+  expect(await latest.parentNodeId("child-0")).toBe("other");
+  expect(await previous.parentNodeId("child-0")).toBe("root");
 });

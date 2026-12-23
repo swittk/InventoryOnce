@@ -1,6 +1,6 @@
 import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import type { InventoryCatalogDelta } from "./keyed-catalog-contract.js";
-import { cloneInventoryRetainedData } from "./sparse-record.js";
+import { cloneInventoryRetainedData, snapshotInventoryOwnedValue } from "./sparse-record.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import {
   addInventoryMeasurementTotals,
@@ -920,7 +920,7 @@ export function defineInventoryEvent({
     placementNodeDefinitions
   );
   // Snapshot the complete validated intent, not a hand-maintained subset of optional fact fields.
-  return cloneInventoryRetainedData({
+  return snapshotInventoryEvent({
     ...event,
     stockEffects,
     ...(unwitnessed === undefined ? {} : { unwitnessedStockMovements: unwitnessed.movements }),
@@ -937,6 +937,12 @@ export function defineInventoryEvent({
     ...(historicalRepair === undefined ? {} : { historicalRepair }),
     ...(historicalImpact === undefined ? {} : { historicalImpact }),
   });
+}
+
+/** Retain the admitted catalogue graph without recopying its immutable definition delta. */
+function snapshotInventoryEvent<T extends InventoryEventDraft>(event: T): T {
+  return event.catalogDelta === undefined ? cloneInventoryRetainedData(event) :
+    snapshotInventoryOwnedValue(event);
 }
 
 /** Assign durable record time/order after storage has won the operation commit. */
@@ -982,7 +988,7 @@ export function commitInventoryEvent(
   if (!Number.isSafeInteger(recordSequence) || recordSequence <= 0) {
     throw new Error("recordSequence must be a positive safe integer.");
   }
-  return cloneInventoryRetainedData({ ...event, recordedAtEpochMs, recordSequence });
+  return snapshotInventoryEvent({ ...event, recordedAtEpochMs, recordSequence });
 }
 
 /** Stable deterministic fingerprint for exact idempotency comparison. */

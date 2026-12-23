@@ -9,6 +9,7 @@ import {
 } from "./placement.js";
 import {
   createInventorySparseRecord,
+  inventoryObjectIsKnownDeeplyImmutable,
   setInventorySparseRecordValue,
 } from "./sparse-record.js";
 import { inventoryPlacementDestinationWithinSource } from "./segmented-placement-admission.js";
@@ -141,7 +142,8 @@ export class InMemoryInventorySegmentedPlacementStore
       if (relation.nodeId === relation.parentNodeId) {
         throw new Error("A placement node cannot be its own direct parent.");
       }
-      this.relationByNodeId.set(relation.nodeId, { ...relation });
+      this.relationByNodeId.set(relation.nodeId, inventoryObjectIsKnownDeeplyImmutable(relation)
+        ? relation : { ...relation });
       addPlacementChild(
         this.childNodeIdsByParentNodeId,
         relation.parentNodeId,
@@ -518,6 +520,10 @@ function removePlacementChild(
 /** 256-bit modular field used by the placement segment root. */
 const inventoryPlacementRootModulus = 1n << 256n;
 
+/** Previously authenticated leaves of the same immutable canonical edge, released with that edge. */
+const inventoryImmutablePlacementLeaves = new WeakMap<InventoryPlacementRelation,
+  ReturnType<typeof inventoryPlacementRelationLeaf>>();
+
 /** Bind one exact relation to two independent leaf hashes. */
 function inventoryPlacementRelationLeaf(
   relation: InventoryPlacementRelation
@@ -527,12 +533,17 @@ function inventoryPlacementRelationLeaf(
   /** Independent secondary authenticated leaf component. */
   readonly secondary: bigint;
 } {
+  const immutable = inventoryObjectIsKnownDeeplyImmutable(relation);
+  if (immutable) {
+    const retained = inventoryImmutablePlacementLeaves.get(relation);
+    if (retained !== undefined) return retained;
+  }
   const tuple = [
     relation.nodeId,
     relation.parentNodeId,
     relation.createdByEventId,
   ] as const;
-  return {
+  const leaf = {
     primary: BigInt(
       "0x" +
         inventorySha256(
@@ -552,6 +563,8 @@ function inventoryPlacementRelationLeaf(
         )
     ),
   };
+  if (immutable) inventoryImmutablePlacementLeaves.set(relation, leaf);
+  return leaf;
 }
 
 /** Normalize one signed placement aggregate into the unsigned 256-bit domain. */

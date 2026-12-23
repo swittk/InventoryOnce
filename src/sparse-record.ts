@@ -280,6 +280,68 @@ export function inventorySparseRecordLineage<T>(
 }
 
 
+/** Deep-freeze detached inventory facts while skipping already-proved immutable subgraphs. */
+export function freezeInventoryOwnedValue<T extends object>(value: T): T {
+  /** Pending newly-created objects whose children and own properties still need freezing. */
+  const pending: object[] = [value];
+  /** Shared/cyclic object identities are visited once during this publication. */
+  const visited = new WeakSet<object>();
+  while (pending.length > 0) {
+    const current = pending.pop();
+    if (current === undefined || visited.has(current)) continue;
+    visited.add(current);
+    if (inventoryObjectIsKnownDeeplyImmutable(current)) continue;
+    for (const value of Object.values(current)) {
+      if (value !== null && typeof value === "object") pending.push(value);
+    }
+    if (!Object.isFrozen(current)) Object.freeze(current);
+    markInventoryObjectDeeplyImmutable(current);
+  }
+  return value;
+}
+
+/** Retain a detached immutable inventory value, reusing only proved immutable descendants. */
+export function snapshotInventoryOwnedValue<T extends object>(value: T): T {
+  if (inventoryObjectIsKnownDeeplyImmutable(value)) return value;
+  /** Copy the typed JSON containers without inheriting writable properties from caller-owned objects. */
+  type Container = Record<string, unknown>;
+  /** Each new reachable object has one replacement, including shared references. */
+  const copies = new WeakMap<object, Container>();
+  /** Complete each replacement before returning any part of the snapshot. */
+  const pending: {
+    /** Caller-owned container whose enumerable properties remain to be copied. */
+    source: object;
+    /** Owned replacement for this exact graph node. */
+    destination: Container;
+  }[] = [];
+  /** Allocate a matching empty record or array; inventory facts contain only these JSON containers. */
+  const allocate = (source: object): Container => {
+    const destination = (Array.isArray(source) ? new Array(source.length) :
+      Object.getPrototypeOf(source) === null ? createInventorySparseRecord() : {}) as Container;
+    copies.set(source, destination);
+    pending.push({ source, destination });
+    return destination;
+  };
+  const root = allocate(value);
+  while (pending.length > 0) {
+    const { source, destination } = pending.pop()!;
+    for (const key of Object.keys(source)) {
+      const part: unknown = Reflect.get(source, key);
+      const retained = part !== null && typeof part === "object" && !inventoryObjectIsKnownDeeplyImmutable(part)
+        ? copies.get(part) ?? allocate(part) : part;
+      // A reserved spelling in application metadata remains an ordinary own property.
+      if (key === "__proto__") Object.defineProperty(destination, key, {
+        value: retained, enumerable: true, writable: true, configurable: true,
+      });
+      else destination[key] = retained;
+    }
+    Object.freeze(destination);
+    markInventoryObjectDeeplyImmutable(destination);
+  }
+  // The copy preserves the input's exact typed JSON shape and own properties.
+  return root as T;
+}
+
 /** Detach one JSON-friendly retained fact without losing own-only dictionary prototypes. */
 export function cloneInventoryRetainedData<T>(value: T): T {
   const cloned = structuredClone(value);

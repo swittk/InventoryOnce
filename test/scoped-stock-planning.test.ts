@@ -7212,12 +7212,12 @@ it("bounds a newly connected claim group before expanding every claim over revis
   const reservation = { operationId: "connect-components", reservationId: "connected-new", itemRevisionId: "item-a-v2",
     selector: { itemId: "item-a", placementNodeIds: ["component-store"] },
     requested: parseQuantity("1", "piece"), createdAtEpochMs: time2 };
-  const originalMatches = selectorRules.inventoryStockPositionMatchesSelector;
+  const originalMatches = selectorRules.inventoryStockPositionMatchesNormalizedSelector;
   /** Count exact selector checks independently of interval-index membership instrumentation. */
   let selectorVisits = 0;
   /** A valid narrow creation proves that the shared semantic matcher spy actually observes planner work. */
   let positiveSelectorVisits = 0;
-  const matches = vi.spyOn(selectorRules, "inventoryStockPositionMatchesSelector").mockImplementation((...args) => {
+  const matches = vi.spyOn(selectorRules, "inventoryStockPositionMatchesNormalizedSelector").mockImplementation((...args) => {
     selectorVisits += 1;
     return originalMatches(...args);
   });

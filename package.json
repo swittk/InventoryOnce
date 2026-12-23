@@ -21,6 +21,10 @@
     "./migrations": {
       "types": "./dist/migrations-api.d.ts",
       "import": "./dist/migrations-api.js"
+    },
+    "./document-storage": {
+      "types": "./dist/document-storage-api.d.ts",
+      "import": "./dist/document-storage-api.js"
     }
   },
   "files": [
@@ -72,6 +76,9 @@
       ],
       "migrations": [
         "dist/migrations-api.d.ts"
+      ],
+      "document-storage": [
+        "dist/document-storage-api.d.ts"
       ]
     }
   }

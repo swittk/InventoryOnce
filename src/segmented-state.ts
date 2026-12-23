@@ -1,3 +1,4 @@
+import { readInventoryPublishedSegment } from "./segment-snapshot.js";
 import type { InventoryPlacementGenealogyRole } from "./scoped-transformation-admission.js";
 import type { InMemoryInventorySegmentedPlacementStore } from "./segmented-placement.js";
 import { candidateSubtreePositionIds } from "./stock-scope.js";
@@ -132,7 +133,8 @@ export interface InventorySegmentedStockEventCommitCapability {
    * the native scope; decline before retaining a plan so an unchanged head can use canonical
    * historical coordination. A stale head instead causes bounded replanning, and exhausting
    * those attempts remains an error rather than permission for a whole-world fallback.
-   * Other ordinary noninstrumented declines at an unchanged head are contract errors.
+   * A host projection requiring the complete world may explicitly signal onWorldProjectionRequired
+   * and decline without a write. Other ordinary noninstrumented declines at an unchanged head are contract errors.
    * Reservation consumption instead uses commitSegmentedReservationOperation so its Issue
    * event and reservation-claim delta publish atomically.
    * Explicitly historical or global operations may require canonical coordination.
@@ -140,7 +142,8 @@ export interface InventorySegmentedStockEventCommitCapability {
    * canonical repair coordination; those instrumented runs do not establish native-path coverage.
    */
   commitSegmentedStockEvent(
-    input: CommitInventorySegmentedStockEventInput
+    input: CommitInventorySegmentedStockEventInput,
+    onWorldProjectionRequired?: () => void,
   ): InventorySegmentedResult<CommitInventorySegmentedStockEventResult | undefined>;
 }
 
@@ -287,19 +290,13 @@ export async function readInventorySegmentedPositionSnapshot<Result>(
       "Inventory segmented snapshot maxAttempts must be a positive safe integer."
     );
   }
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    const segment = await storage.readPositionSegment();
-    const beforeRevision = await segment.revision();
-    const value = await read(segment);
-    const afterRevision = await segment.revision();
-    // A canonical publication can replace this reader without changing its detached revision.
-    const latest = await storage.readPositionSegment();
-    const latestRevision = await latest.revision();
-    if (beforeRevision === afterRevision && afterRevision === latestRevision) {
-      return value;
-    }
-  }
-  throw new Error(`Inventory position read could not capture one published revision after ${maxAttempts} attempts.`);
+  return readInventoryPublishedSegment({
+    /** Observe the adapter's current position reader with its receiver. */
+    readSegment: () => storage.readPositionSegment(),
+    read,
+    kind: "position",
+    maxAttempts,
+  });
 }
 
 /** Indexed mutable position store that database adapters can implement transactionally. */

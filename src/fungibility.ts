@@ -88,6 +88,7 @@ import {
   convertQuantityByReferenceExact,
   integerAtDecimals,
   MAXIMUM_QUANTITY_DECIMALS,
+  negateQuantity,
   positiveQuantity,
   quantity,
   quantityIsWholeMultipleOf,
@@ -115,6 +116,7 @@ import {
 import type { InventoryScopedStockPosition, InventorySubtreeStockPostings } from "./stock-scope.js";
 import { inventoryEffectiveUseByFromAncestry } from "./usability.js";
 import type { InventoryWorldState } from "./world.js";
+import { inventoryConservedArrivalCanSettleDeficit } from "./stock-age.js";
 
 /** Common position dimensions applied independently to every exact pool member item. */
 export type InventoryFungibilityScope = Omit<
@@ -746,14 +748,30 @@ function planInventoryFungibilityAllocationWithHolds({
         throw error;
       }
     };
-  /** A package protected for a live claim stays intact in the advisory trial too. */
-  const canRelaxPhysicalIncrement = (position: InventoryStockPositionKey): boolean => {
-    if (!preservesClaims || position.packagingRevisionId === undefined) return true;
-    const claims = claimsByRevision.get(position.itemRevisionId);
-    return claims === undefined || !fungibilityClaimsTouchPosition(
-      claims, position, inventoryStockPositionIdentity(position),
-      transferDestinationPositionKey(position, reservationEffect), context.stock.placement,
-    );
+  /** Retain only the physical capacity that can participate in this advisory split. */
+  const relaxedPhysicalCapacity = (source: InventoryWorkingAllocationCandidate): InventoryWorkingQuantity | undefined => {
+    const { position } = source;
+    const destinationKey = transferDestinationPositionKey(position, reservationEffect);
+    let capacity = source.available;
+    if (position.serialId !== undefined && destinationKey !== undefined) {
+      // The only legal positive serial balance is one full resource. A partial
+      // credit can fit only if it settles an unembodied destination's debt.
+      const destination = context.stock.positions[inventoryStockPositionIdentity(destinationKey)];
+      const balance = destination?.measurements.primary.quantity;
+      const embodied = context.boundNodeId(inventorySerialIdentity(position.itemId, position.serialId)) !== undefined;
+      if (balance === undefined || balance.amountMinor >= 0 || !inventoryConservedArrivalCanSettleDeficit(
+        { kind: InventoryEventKind.Transfer }, position.serialId, embodied
+      )) return undefined;
+      const debt = negateQuantity(balance);
+      if (compareWorkingQuantities(debt, capacity) < 0) capacity = debt;
+    }
+    if (preservesClaims && position.packagingRevisionId !== undefined) {
+      const claims = claimsByRevision.get(position.itemRevisionId);
+      if (claims !== undefined && fungibilityClaimsTouchPosition(
+        claims, position, inventoryStockPositionIdentity(position), destinationKey, context.stock.placement,
+      )) return undefined;
+    }
+    return capacity;
   };
   const acceptAllocations = createAcceptAllocations(false);
   const allocated = allocateWorkingInventory({
@@ -823,7 +841,7 @@ function planInventoryFungibilityAllocationWithHolds({
       ((incrementBlockedStock || anIndivisibleSourceCouldDisplace) && relaxedCapacityImprovesFungibilityPlan({
         ...completedDiagnostic,
         acceptAllocations: createAcceptAllocations(true),
-        canRelaxPhysicalIncrement,
+        relaxedPhysicalCapacity,
         requireUnusedWholeCapacity: !incrementBlockedStock,
       }));
   }
@@ -864,8 +882,8 @@ interface FungibilityIncrementDiagnosticInput {
   readonly allocations: readonly InventoryAllocation[];
   /** Trial predicate preserving every constraint except the one this counterfactual relaxes. */
   readonly acceptAllocations: (allocations: readonly InventoryAllocation[]) => boolean;
-  /** Which rows may relax physical increments without invalidating claim evidence. */
-  readonly canRelaxPhysicalIncrement?: (position: InventoryStockPositionKey) => boolean;
+  /** Exact upper bound when relaxing physical increments without changing the other constraints. */
+  readonly relaxedPhysicalCapacity?: (source: InventoryWorkingAllocationCandidate) => InventoryWorkingQuantity | undefined;
   /** Require unused legal capacity before testing whole-row displacement. */
   readonly requireUnusedWholeCapacity?: boolean;
 }
@@ -873,7 +891,7 @@ interface FungibilityIncrementDiagnosticInput {
 /** Check whether relaxing increments improves an already complete policy pick. */
 function relaxedCapacityImprovesFungibilityPlan({
   requested, method, atEpochMs, memberStock, candidates, allocations, acceptAllocations,
-  canRelaxPhysicalIncrement, requireUnusedWholeCapacity = false,
+  relaxedPhysicalCapacity, requireUnusedWholeCapacity = false,
 }: FungibilityIncrementDiagnosticInput): boolean {
   const last = allocations.at(-1);
   if (last === undefined) return false;
@@ -897,17 +915,17 @@ function relaxedCapacityImprovesFungibilityPlan({
       const picked = pickedQuantities?.get(source.position);
       if (pickedQuantities !== undefined &&
           (legal === undefined || source.allocationIncrement === undefined)) continue;
-      // Keep the legal choice without enumerating fractions the existing claim trial cannot use.
-      if (canRelaxPhysicalIncrement !== undefined && !canRelaxPhysicalIncrement(source.position)) continue;
-      const relaxPhysicalIncrement = canRelaxPhysicalIncrement !== undefined;
-      const raw = representableFungibilityDiagnosticCandidate(source, member, relaxPhysicalIncrement);
+      // Keep the legal choice without enumerating fractions no accepted trial can use.
+      const available = relaxedPhysicalCapacity?.(source);
+      if (relaxedPhysicalCapacity !== undefined && available === undefined) continue;
+      const raw = representableFungibilityDiagnosticCandidate(source, member, available);
       if (raw === undefined) continue;
       rawByPosition.set(source.position, raw);
       // Fully used rows can supply a smaller complement, but cannot justify a displacement trial alone.
       if ((picked === undefined || (legal !== undefined && compareWorkingQuantities(picked, legal.available) < 0)) &&
           compareWorkingAllocationCandidates(raw, lastCandidate, method) <= 0 &&
           (legal === undefined || compareWorkingQuantities(raw.available, legal.available) > 0 ||
-           (relaxPhysicalIncrement && source.allocationIncrement !== undefined))) capacityRelaxed = true;
+           (available !== undefined && source.allocationIncrement !== undefined))) capacityRelaxed = true;
     }
   }
   if (!capacityRelaxed) return false;
@@ -944,20 +962,18 @@ function relaxedCapacityImprovesFungibilityPlan({
 function representableFungibilityDiagnosticCandidate(
   source: InventoryWorkingAllocationCandidate,
   { memberQuantity, poolQuantity }: InventoryFungibilityMemberDefinition,
-  relaxPhysicalIncrements: boolean
+  relaxedCapacity: InventoryWorkingQuantity | undefined
 ): InventoryWorkingAllocationCandidate | undefined {
   const decimals = Math.max(MAXIMUM_QUANTITY_DECIMALS, source.allocationIncrement?.decimals ?? 0);
   const memberReference = integerAtDecimals(memberQuantity, decimals);
   const poolReference = integerAtDecimals(poolQuantity, decimals);
   const divisor = quantityGreatestCommonDivisor(memberReference, poolReference);
   const memberStep = memberReference / divisor;
-  const physicalStep = relaxPhysicalIncrements || source.allocationIncrement === undefined
+  const physicalStep = relaxedCapacity !== undefined || source.allocationIncrement === undefined
     ? 1n : workingQuantityAtDecimals(source.allocationIncrement, decimals);
   // A native pick must be a multiple of the conversion grid (and its physical increment unless testing increment blockage).
   const nativeStep = (memberStep / quantityGreatestCommonDivisor(memberStep, physicalStep)) * physicalStep;
-  const capacity = relaxPhysicalIncrements
-    ? source.available
-    : inventoryAllocationCandidateCapacity(source).quantity;
+  const capacity = relaxedCapacity ?? inventoryAllocationCandidateCapacity(source).quantity;
   const availableSteps = workingQuantityAtDecimals(capacity, decimals) / nativeStep;
   if (availableSteps === 0n) return undefined;
   const poolStep = (nativeStep / memberStep) * (poolReference / divisor);

@@ -1956,7 +1956,7 @@ it.each([
   const world = vi.spyOn(storage, "readWorld");
   if (!canonical) world.mockRejectedValue(new Error("Connected native report requested the complete world."));
   /** Observe actual selector work without replacing the shared matcher or its return values. */
-  const matches = vi.spyOn(selectorRules, "inventoryStockPositionMatchesSelector");
+  const matches = vi.spyOn(selectorRules, "inventoryStockPositionMatchesNormalizedSelector");
   try {
     await inventory.stock.receive({
       /** This is physical work, not a new admission or claim mutation. */

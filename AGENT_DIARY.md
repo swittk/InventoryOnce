@@ -4242,3 +4242,82 @@ Two sibling fixtures preserved unchanged-source failures of 256 and 1,024 retain
 When collection admission exhausts its pair-work budget, the bulk traversal now retains completed requested answers for the authored root. It reuses a child's answers only when they cover every current question. Unfinished negative answers remain unknown, the existing budget is unchanged, and retained collection closures are not flattened.
 
 Combining the existing many-item retained chain with a later same-item roll-up chain reproduced 560 definition reads against the existing bound of 256. The correction reduces that count to 64. Both strict TypeScript checks, all 36 catalogue admission cases, and both documentation checks pass with unchanged canonical definitions and publication records.
+
+## 2026-12-19 — Complete host facts and shared placement work
+
+A native receipt followed by a canonical correction changed physical stock from one to two but left an event-only host balance at one. An extension that owns facts now defines their full-world projection; native event projection is its optional fast path. A policy/repair-only extension needs neither. No old-format reader or runtime guard was added.
+
+For 64 selected lots on one deep shelf, positive and negative subtree membership now share parent results (6,208 parent-link visits to 32). For 128 lots on one 64-node path with no claims, one reservation query reads its shared ancestor-key elements 65 times rather than 16,640. The limits on pre-existing posting counters stay unchanged.
+
+## 2026-12-20 — Recheck rejected segment cuts and retain catalogue host facts
+
+Two legal published forests can produce a cycle only in an interrupted reader: the reader keeps the old A→B edge while a peer attaches B beneath A after moving A away. The position and placement readers now share one revision fence for both results and errors. Errors retain their original identity when the revision is stable; the existing retry budget and unsupported-selector behavior are unchanged. Tests interleave real peer publications at the document-port edge and forbid whole-world reads.
+
+An old unchanged catalogue receipt advanced the published revision without refreshing host facts when both projectors existed. Simply declining native publication caused eight identical attempts because the catalogue API used undefined for lost publication heads. The storage result now explicitly distinguishes world publication from contention. The core uses its existing durable whole-world path for the explicit decision, keeping keyed admission, exact retry identity, and eventless receipts; ordinary indexed contention never asks for the complete world. World-only extensions and event projectors that explicitly decline follow this same route.
+
+## 2026-12-20 — Reuse a frozen native plan after a peer materializes its revision
+
+A native transfer Prepare could lose its staged-head claim when an unrelated canonical receipt claimed then aborted the same revision. The canonical claim fills the published world root, not a new world. The staged retry now uses the newly observed root for both its compare-and-set and the fence's base root, while still checking the original published revision, journal sequence, catalogue and retained operation identity. The real public transfer test reproduces the old rejection and verifies success, unchanged stock, an identical replay receipt, and no whole-world fallback after the correction.
+
+## 2026-12-20 — Keep one retained publication graph, then share actual eligibility work
+
+Review 6428575052 reproduced a same-intent placement winning between operation lookup and topology capture, a placement reader serving stale cached edges after observing a new revision, and a projector failure from an invalidated read. Same-intent operations return the retained result; changed intent and stable errors still fail. The before-state hook remains limited to frozen affected predecessors as documented.
+
+The 200,000-package reproducer spent about 49 seconds in reference storage repair, not catalogue listing. Stable immutable operation snapshots now reuse the detached repair plan; journal validation does not copy the event merely to validate. The ordinary stress test passed unchanged at 42.15 seconds by itself. Reservation admission prepares the selector per claim and expiry per physical row at each authority cut, native or canonical. Serial transfer advisory respects actual destination credit bounds before evaluating the decimal grid, and canonical placement rebuilds reuse only previously authenticated immutable edges. These are independent of a host migration, version, or persisted format.
+
+The 42-second catalogue candidate still took 68.4 seconds during the first package-wide run. Admission now owns one detached immutable catalogue delta that its event, plan, and journal share, while caller-owned records remain detached. The original 200,000-package test completed in 16.91 seconds under concurrent host work, with peak process RSS about 873 MiB.
+
+## 2026-12-20 — Use one published-revision boundary for the placement plan and both segment views
+
+Review 6428840506 reproduced a valid A→B then B→A ancestry rewrite interrupted between the caller's edge reads. The move now uses the same stale-planning-error decision as a host event projector; a changed head goes through the existing retry, while a stable failure keeps its identity. Same-operation replay stays outside the optimistic planner.
+
+An already-observed replacement now retires both captured views and their lot evidence, even if a read was in flight. The shared latch adds no live storage check or retry budget. A placement-only revision can invalidate a scoped position result although the position root is unchanged, so the retry follows the world revision rather than comparing roots. Initial world indexing, valid native writes, and reopening all retain the two required physical index strings, including empty strings for unrelated rows; the old missing-column decoder was removed.
+
+## 2026-12-21 — Couple the retry epoch to the terminal receipt lookup
+
+On 25da432, a canonical claim could lose to an unrelated abort and miss its own terminal receipt just before a peer claimed and aborted the target. The retry then selected the peer's newer epoch and acquired a live fence over the terminal abort. Both public stock receipt and migration apply correctly rejected the target, but after reopening, an independent stock receipt failed while trying to release that inconsistent fence.
+
+Initial claims and retries now resolve the exact operation or migration against one captured head followed by its history lookup. A completed abort before that head is visible in history. A later claim changes the epoch and defeats the next CAS. The same-publication checks still allow unrelated aborts. Both new tests failed before the change, then passed alongside the existing epoch controls. The document adapter also passed all 233 reusable cases through the canonical storage forwarder.
+
+The read-only ShineBright view at dd70c8d27 pins an earlier core and omits the current numeric fenceEpoch in its Parse head schema. With this build, its actual runtime rejects that schema before recording stock. Its cost and projection hooks recovered a published receipt on the document test port. The host owns the schema binding. No compatibility reader or migration gate belongs in the package.
+
+Checkpoint for the local PR 9 review on base 25da432f9968b192805b2ebd220abd47e6e3d3d7. The build, strict checks, regenerated assurance manifests, documentation guard and one package suite passed (3 Node test files and 3,071 Vitest cases in 87 files). The sandbox needed file-backed subprocess I/O for the compiler audit. Formal passed with 29 cached models, 27 cached mutation checks and 9 live witnesses using the pinned TLC jar with its unused RMI listener disabled. The consumer type probe had the same ten unrelated errors on the host pin and this build. No package blocker remains. Root owns verification, push and further review. The read-only consumer needs its own schema alignment before database qualification.
+
+## 2026-12-21 — Resolve cold canonical staging from the exact retained result
+
+Review 6434653459 on 25da432 repeated the aborted identity race already fixed in 2fb5a70. The existing two abort regressions and two unrelated-epoch controls passed on that commit. Inline 4996816432 identified a separate lost catalogue root. A fresh adapter reconstructing an applying plan's base can be interrupted while reading a native catalogue newer than the checkpoint. A peer can finish or abort that exact work and extend the catalogue before the reader returns. Both public resume functions then reported the catalogue conflict, masking four real terminal outcomes.
+
+Canonical operation completion and migration staging now resolve only a catalogue conflict during that base read against the exact operation or migration history. They use the original completion and abort rules. A missing receipt preserves the conflict and an unrelated read failure still reaches the caller. The frozen plan is never rebased. All eight cold-resume cases pass with the new helper. The short-page fixture now documents its failure injection and hooks, and the epoch test narrows the actual CAS columns before comparing them.
+
+## 2026-12-23 — Report a publication during a cold canonical begin as a stale base
+
+Inline 4997245113 on fd15d36 reproduced through public stock receipt and migration apply. An unrelated claim and abort can materialize the world root without advancing the revision, which retires the planner's cached world. Begin then reloads the native catalogue, and a catalogue publication during that read escaped as a catalogue conflict that the coordinator does not retry.
+
+Both canonical begin methods now read their base through the existing planning-revision check. The operation replans on the new revision and the migration reports its stale reviewed base. A read failure on an unchanged revision keeps its identity. The two race cases failed before the change and the two read-error controls passed on both sides. No retry budget, durable field or successful-path read was added.
+
+## 2026-12-23 — Check migration openings against retained operation receipts
+
+Inline 5027483546 on eb74a61 reproduced through the public migration producer. An opening could reuse an operation id owned by an eventless catalogue receipt, because that receipt is absent from the world projection. The migration published while the original receipt stayed retained. An operation aborted at the same revision during the claim's epoch retry had the same result.
+
+Every document migration claim now checks its opening ids against operation receipts after capturing the head, in bounded batches. This matches the reference adapter's shared operation namespace. A later claim changes the epoch and defeats the CAS. Exact manifest replay still returns before this check. Both cases failed before the change.
+
+## 2026-12-23 — Resume a native applying owner from a canonical begin
+
+Inline 5031049217 on d6e3f64 reproduced through the public catalogue extension. A native writer can claim an operation after the canonical planner found no retained row. Canonical begin then compared its plan digest with the native owner, which has no canonical plan, and rejected the same command as changed intent. The reference adapter matches a retained operation by intent alone.
+
+A native applying owner now returns after its fence intent matches, and the coordinator resumes its frozen plan. Canonical owners keep the base, time and plan comparison. A changed command is still rejected. The same-command case failed before the change.
+
+## Native transfer replay under a canonical owner; recipe page under a retired catalogue
+
+- A native transfer that found its own command already applying through canonical publication returned "declined" without resuming it. Native stock replay now resumes any applying owner with the same intent. Placement already completes through its existing caller and is unchanged.
+- The active-recipe page could report a missing definition while a newer catalogue was still being repaired. All three keyed catalogue readers now share one root fence that reports the retired root before any read error.
+
+## Replay receipts for seeded initial-world events
+
+- The document adapter indexed a configured initial world's events but kept no operation history, so a retry of a seeded command was not replayed (the reference adapter restores it from the event). Genesis indexing now writes one receipt per replay-bearing event, so ordinary lookups pay nothing extra.
+- Documented that the state-page hook must read through its supplied predecessor reader.
+
+## Native document events carry replay evidence
+
+- The document adapter's native placement, stock, catalogue, reservation and count events omitted the replay stamp the reference adapter writes, so a world materialized from them could not replay those commands when reseeded. All five routes now stamp through one helper.
+- Documented that batch reads must include the immutable rows single reads already return.

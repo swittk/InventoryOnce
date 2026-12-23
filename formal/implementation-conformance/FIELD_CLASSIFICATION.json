@@ -2374,7 +2374,7 @@
       "directions": [
         "input"
       ],
-      "discoveredType": "Pick<InventoryEventDraft, \"eventId\" | \"kind\" | \"traceabilityChanges\">",
+      "discoveredType": "Pick<InventoryEventDraft, \"kind\" | \"eventId\" | \"traceabilityChanges\">",
       "executableEvidence": [
         "test/formal-implementation-refinement.test.ts",
         "test/formal-implementation-conformance.test.ts"
@@ -7168,7 +7168,7 @@
       "optional": true,
       "rationale": "Retained for audit, provenance, or explanation; it may participate in retry identity but does not alter conserved physical resources."
     },
-    "CreateInventoryDetachInput.__@historicalWhereaboutsId@2946": {
+    "CreateInventoryDetachInput.__@historicalWhereaboutsId@3046": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -8917,7 +8917,7 @@
       "optional": true,
       "rationale": "Retained for audit, provenance, or explanation; it may participate in retry identity but does not alter conserved physical resources."
     },
-    "CreateInventoryMarkMissingInput.__@historicalWhereaboutsId@2946": {
+    "CreateInventoryMarkMissingInput.__@historicalWhereaboutsId@3046": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78127,7 +78127,7 @@
       "optional": false,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "UnitCode.__@unitCodeBrand@578": {
+    "UnitCode.__@unitCodeBrand@673": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78775,7 +78775,7 @@
       "optional": false,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/facade.ts:790:5.deficitPosition": {
+    "anonymous@src/facade.ts:791:5.deficitPosition": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78800,7 +78800,7 @@
       "optional": true,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/facade.ts:790:5.groupId": {
+    "anonymous@src/facade.ts:791:5.groupId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -78824,7 +78824,7 @@
       "optional": true,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/facade.ts:790:5.requestId": {
+    "anonymous@src/facade.ts:791:5.requestId": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -79475,7 +79475,7 @@
       "optional": false,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
-    "anonymous@src/quantity.ts:10:33.__@unitCodeBrand@578": {
+    "anonymous@src/quantity.ts:10:33.__@unitCodeBrand@673": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -79673,7 +79673,7 @@
   "surfaceDiagnostics": {
     "maximumTypeDepth": 14,
     "recursiveTypeReferences": [
-      "InventoryEventDraft|src/events.ts|19076|04849f27e95c",
+      "InventoryEventDraft|src/events.ts|19105|04849f27e95c",
       "InventoryIntentFingerprintValue|src/canonical.ts|81|409e33b74f02",
       "InventoryMetadataValue|src/model.ts|1577|5d09d8b2fba1",
       "InventoryReservationIntervalNode|src/reservation-index.ts|23604|2ebce2d86baf",
@@ -79682,5 +79682,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "b1714dab3118affbdacf0842fbca4138d85ea0d6c0972e8a26c5a6c09cb0dbd7"
+  "surfaceSha256": "e65500daa580c1f16697bb5d392564170b8700a3d24a878197617a094ad1a0dd"
 }

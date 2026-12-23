@@ -1,3 +1,4 @@
+import { snapshotInventoryOwnedValue } from "./sparse-record.js";
 import {
   InventoryCollectionMemberKind,
   InventoryCompositionOutputAmountKind,
@@ -556,10 +557,10 @@ export async function prepareInventoryCatalogDelta({
     }
   );
   records.sort(compareInventoryCatalogKeys);
-  return {
+  return snapshotInventoryOwnedValue<InventoryCatalogDelta>({
     format: "inventoryonce-catalog-delta-v1",
     baseCatalogRoot: catalogRoot,
     catalogRoot: advanceInventoryCatalogRoot({ catalogRoot, records }),
     records,
-  };
+  });
 }
