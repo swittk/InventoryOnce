@@ -1691,3 +1691,74 @@ describe.each(['operation', 'migration'] as const)('cold %s resume during catalo
     });
   });
 });
+
+describe.each(['operation', 'migration'] as const)('cold %s begin after a peer retires the cached world', kind => {
+  it.each(['new publication', 'read error'] as const)('handles %s', async outcome => {
+    const { port } = shortPagePort();
+    const namespaceId = 'cold-begin-' + kind + '-' + outcome;
+    const { storage, catalog, head } = await compactInventoryFixture(namespaceId, port);
+    const clock = clockAt(30);
+    const receipt = {
+      occurredAtEpochMs: 5, to: { itemId: 'item', placementNodeId: 'source' }, amount: stockAmount('2', 'piece'),
+    };
+    const pause = new Error('peer stopped after acquiring the fence');
+    const peer = createInventoryOnce({ catalog, clock, storage: canonicalForwardingStorage(
+      createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, documents: port,
+        /** Leave an unrelated canonical claim for the other adapter to abort. */
+        failpoint({ stage, timing }) {
+          if (stage === InventoryStorageWriteStage.Begin && timing === 'after') throw pause;
+        },
+      })) });
+    const fault = new Error('catalogue page unavailable');
+    /** Interrupt only the catalogue read that begin performs after its cached world is retired. */
+    let phase: 'planning' | 'retired' | 'interrupted' = 'planning';
+    const target = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, documents: {
+      ...port,
+      /** Publish another definition, or fail, while begin is reloading its base. */
+      async readStateRecords(input) {
+        const page = await port.readStateRecords(input);
+        if (phase !== 'retired' || input.recordKind !== InventoryOnceStateRecordKind.CatalogRecord) return page;
+        phase = 'interrupted';
+        if (outcome === 'read error') throw fault;
+        const next = defineScalarInventoryItem({ itemId: 'other', revisionId: 'other-v1', unit: 'piece' });
+        await createInventoryOnce({ storage, clock }).catalog.extend({
+          operationId: 'new-catalogue', occurredAtEpochMs: 15,
+          extension: { itemRevisions: [next], activeItemRevisionIds: { other: next.revisionId } },
+        });
+        return page;
+      },
+    },
+      /** Materialize the same revision's world root after planning and before begin captures its head. */
+      async failpoint({ stage, timing }) {
+        if (phase !== 'planning' || timing !== 'before' ||
+            (stage !== InventoryStorageWriteStage.Begin && stage !== InventoryStorageWriteStage.MigrationBegin)) return;
+        await expect(peer.stock.receive({ ...receipt, operationId: 'unrelated' })).rejects.toBe(pause);
+        await storage.abort('unrelated');
+        expect(await storage.readSegmentedStockHead()).toEqual(head);
+        phase = 'retired';
+      },
+    });
+
+    let result: Promise<unknown>;
+    if (kind === 'operation') {
+      result = createInventoryOnce({ storage: canonicalForwardingStorage(target), clock })
+        .stock.receive({ ...receipt, operationId: 'target' });
+    } else {
+      const plan = defineInventoryMigration({ catalog, declaration: {
+        migrationId: 'target', sourceSystem: 'validated-source', cutoverAtEpochMs: 10, openingStock: [],
+      } });
+      const dryRun = dryRunInventoryMigration({ catalog, plan, targetWorld: await storage.readWorld() });
+      result = applyInventoryMigrationPlan({ catalog, storage: target, plan, dryRun, clock });
+    }
+    // An operation can plan again. A migration must be reviewed against the new base.
+    if (outcome === 'read error') await expect(result).rejects.toBe(fault);
+    else if (kind === 'migration') await expect(result).rejects.toBeInstanceOf(InventoryWorldRevisionConflictError);
+    else await result;
+    expect(phase).toBe('interrupted');
+    /** The catalogue publication and a retried receipt each append one event. */
+    const published = outcome === 'read error' ? 0 : kind === 'operation' ? 2 : 1;
+    expect(await storage.readSegmentedStockHead()).toMatchObject({
+      worldRevision: head.worldRevision + published, recordSequence: head.recordSequence + published,
+    });
+  });
+});

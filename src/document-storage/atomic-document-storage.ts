@@ -932,7 +932,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       throw new InventoryWorldRevisionConflictError(baseRevision, currentRevision);
   }
 
-  /** Let the existing commit retry discard mixed-publication reads; retain errors from a stable head. */
+  /** Report reads interrupted by a publication as a stale base; retain errors from a stable head. */
   private async readEventPlan<T>(baseRevision: number, plan: () => Promise<T>): Promise<T> {
     try {
       return await plan();
@@ -2626,7 +2626,11 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     assertHeadCanClaimOperation(head, input.baseRevision);
     if (input.plan.countDelta)
       this.extension?.validateCount?.(input.plan.countDelta.count, input.plan.event);
-    const baseWorld = await this.readWorldFromHead(head);
+    const baseWorld = await this.readEventPlan(
+      head.revision,
+      /** A publication during a cold base read makes this frozen plan stale. */
+      () => this.readWorldFromHead(head)
+    );
     // The admitted world already names every accepted kernel event's operation id.
     if (
       input.plan.event === undefined &&
@@ -2988,7 +2992,11 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       return { manifest: retained, created: false };
     }
     assertHeadCanClaimMigration(head, input);
-    const baseWorld = await this.readWorldFromHead(head);
+    const baseWorld = await this.readEventPlan(
+      head.revision,
+      /** A publication during a cold base read makes this frozen plan stale. */
+      () => this.readWorldFromHead(head)
+    );
     const baseWorldRoot = inventoryWorldContentRoots(baseWorld).world;
     if (baseWorldRoot !== input.baseWorldRoot)
       throw new Error(
