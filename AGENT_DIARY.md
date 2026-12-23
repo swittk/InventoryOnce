@@ -4306,3 +4306,8 @@ Every document migration claim now checks its opening ids against operation rece
 Inline 5031049217 on d6e3f64 reproduced through the public catalogue extension. A native writer can claim an operation after the canonical planner found no retained row. Canonical begin then compared its plan digest with the native owner, which has no canonical plan, and rejected the same command as changed intent. The reference adapter matches a retained operation by intent alone.
 
 A native applying owner now returns after its fence intent matches, and the coordinator resumes its frozen plan. Canonical owners keep the base, time and plan comparison. A changed command is still rejected. The same-command case failed before the change.
+
+## Native transfer replay under a canonical owner; recipe page under a retired catalogue
+
+- A native transfer that found its own command already applying through canonical publication returned "declined" without resuming it. Native stock replay now resumes any applying owner with the same intent. Placement already completes through its existing caller and is unchanged.
+- The active-recipe page could report a missing definition while a newer catalogue was still being repaired. All three keyed catalogue readers now share one root fence that reports the retired root before any read error.

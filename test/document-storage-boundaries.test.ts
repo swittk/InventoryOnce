@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createInventoryOnce, defineInventoryCatalog, defineScalarInventoryItem, InventoryDeficitPolicy, InventoryTraceabilityNodeKind, parseQuantity, stockAmount } from '../src/index.js';
+import { createInventoryOnce, defineInventoryCatalog, defineInventoryTransformation, defineScalarInventoryItem, InventoryDeficitPolicy, InventoryTraceabilityNodeKind, parseQuantity, stockAmount } from '../src/index.js';
 import { createInventoryReceiptEvent, inventoryStockPositionIdentity } from '../src/kernel.js';
 import { applyInventoryMigrationPlan, defineInventoryMigration, dryRunInventoryMigration, resumeInventoryMigrationManifest } from '../src/migrations-api.js';
 import { INVENTORY_ONCE_HEAD_CLASS, INVENTORY_ONCE_HISTORY_CLASS } from '../src/document-storage-api.js';
@@ -1865,4 +1865,87 @@ it.each(['same', 'changed'] as const)('handles a native owner claiming the %s co
     expect((await storage.readOperation('extend'))?.state).toBe('applying');
   }
   expect(claimed).toBe(true);
+});
+
+it('resumes a transfer whose peer claims canonical publication before the native attempt', async () => {
+  const { port } = shortPagePort();
+  const namespaceId = 'canonical-transfer-owner';
+  /** A host that cannot project the event natively sends every transfer through canonical publication. */
+  const extension: import('../src/document-storage-api.js').InventoryOnceDocumentExtension = {
+    factKinds: ['transfer-summary'],
+    projectWorld: () => [inventoryOnceStateFact('transfer-summary', 'selected', 'prepared')],
+    async projectEvent(event) { return event.transferLifecycle ? undefined : []; },
+  };
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [defineScalarInventoryItem({ itemId: 'supply', revisionId: 'v1', unit: 'piece' })],
+    activeItemRevisionIds: { supply: 'v1' },
+  });
+  const clock = clockAt(30);
+  const native = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, documents: port, extension });
+  const inventory = createInventoryOnce({ storage: native, catalog, clock });
+  const from = { itemId: 'supply', placementNodeId: 'store' };
+  await inventory.stock.receive({ operationId: 'opening', occurredAtEpochMs: 1, to: from, amount: stockAmount('2', 'piece') });
+  const input = { operationId: 'prepare', transferId: 't', occurredAtEpochMs: 2, transitPlacementNodeId: 'in-transit',
+    destinationPlacementNodeId: 'other', lines: [{ lineId: 'one', from, amount: stockAmount('1', 'piece') }] };
+  const pause = new Error('peer stopped after acquiring the fence');
+  const peer = createInventoryOnce({ catalog, clock, storage: createAtomicDocumentInventoryOnceDurableStorage({
+    namespaceId, documents: port, extension,
+    /** Leave the peer's canonical plan applying on the shared head. */
+    failpoint({ stage, timing }) {
+      if (stage === InventoryStorageWriteStage.Begin && timing === 'after') throw pause;
+    },
+  }) });
+  const commit = native.commitSegmentedStockEvent.bind(native);
+  const nativeCommit = vi.spyOn(native, 'commitSegmentedStockEvent').mockImplementationOnce(async (plan, onProjection) => {
+    await expect(peer.transfers.prepare(input)).rejects.toBe(pause);
+    return commit(plan, onProjection);
+  });
+
+  await expect(inventory.transfers.prepare(input)).resolves.toMatchObject({ replayed: true, transfer: { status: 'prepared' } });
+  expect(nativeCommit).toHaveBeenCalled();
+  expect((await native.readOperation(input.operationId))?.state).toBe('completed');
+});
+
+it.each(['retired root', 'unchanged root'] as const)('reports a failed recipe page read under a %s', async outcome => {
+  const { port } = shortPagePort();
+  const namespaceId = 'recipe-page-' + outcome;
+  const { storage, head } = await compactInventoryFixture(namespaceId, port);
+  const amount = { primary: { axisId: 'primary', quantity: parseQuantity('1', 'piece') }, independent: [] };
+  const item = defineScalarInventoryItem({ itemId: 'item', revisionId: 'item-v1', unit: 'piece' });
+  const recipe = defineInventoryTransformation({
+    definition: { transformationId: 'recipe', revisionId: 'recipe-v1',
+      inputs: [{ lineId: 'in', itemRevisionId: 'item-v1', amount }],
+      outputs: [{ lineId: 'out', itemRevisionId: 'item-v1', amount }] },
+    itemRevisions: [item],
+  });
+  const fault = new Error('recipe page unavailable');
+  /** The peer publishes its pointer but stops before the definition row is durable. */
+  const interrupted = new Error('peer stopped before writing the definition');
+  let raced = false;
+  const reader = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, documents: {
+    ...port,
+    async readStateRecords(input) {
+      if (input.recordKind !== InventoryOnceStateRecordKind.CatalogRecord || raced) return port.readStateRecords(input);
+      raced = true;
+      if (outcome === 'unchanged root') throw fault;
+      const peer = createInventoryOnce({ clock: clockAt(30), storage: createAtomicDocumentInventoryOnceDurableStorage({
+        namespaceId, documents: {
+          ...port,
+          async create(family, id, row) {
+            if (String(row.recordKey).includes('TransformationRevision","recipe-v1') ||
+                String(row.recordKey).includes('transformation-revision","recipe-v1')) throw interrupted;
+            return port.create(family, id, row);
+          },
+        },
+      }) });
+      await expect(peer.catalog.extend({ operationId: 'add-recipe', occurredAtEpochMs: 6, extension: {
+        transformationRevisions: [recipe], activeTransformationRevisionIds: { recipe: 'recipe-v1' },
+      } })).rejects.toBe(interrupted);
+      return port.readStateRecords(input);
+    },
+  } });
+  const result = reader.readActiveTransformationPage({ catalogRoot: head.catalogRoot, limit: 5 });
+  if (outcome === 'unchanged root') await expect(result).rejects.toBe(fault);
+  else await expect(result).rejects.toBeInstanceOf(InventoryCatalogRevisionConflictError);
+  expect(raced).toBe(true);
 });

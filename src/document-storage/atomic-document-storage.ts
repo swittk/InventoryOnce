@@ -1161,7 +1161,9 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     if (earlier) {
       if (earlier.intentFingerprint !== input.intentFingerprint)
         throw new Error('InventoryOnce stock operationId has a different retained intent.');
-      if (earlier.segmentedPlan) await resumeInventoryDurableOperation(this, input.operationId);
+      // Either publication route can own this exact applying operation.
+      if (earlier.state === InventoryDurableOperationState.Applying)
+        await resumeInventoryDurableOperation(this, input.operationId);
       const retained = await this.readOperation(input.operationId);
       return retained?.event && retained.state === InventoryDurableOperationState.Completed
         ? {
@@ -2378,36 +2380,46 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   async readInventoryCatalogRecords(
     input: ReadInventoryCatalogRecordsInput
   ): Promise<readonly (InventoryCatalogRecord | undefined)[]> {
-    const before = await this.readHead();
-    if (before.catalogRoot !== input.catalogRoot)
-      throw new InventoryCatalogRevisionConflictError(input.catalogRoot, before.catalogRoot);
-    const records = await this.catalogRecordsByKeys(input.keys);
-    const after = await this.readHead();
-    if (after.catalogRoot !== input.catalogRoot)
-      throw new InventoryCatalogRevisionConflictError(input.catalogRoot, after.catalogRoot);
-    return records;
+    return this.readUnderCatalogRoot(
+      input.catalogRoot,
+      /** Resolve the requested keys inside one accepted root. */ () => this.catalogRecordsByKeys(input.keys)
+    );
+  }
+
+  /**
+   * Accept a catalogue read only while its root stays published. A concurrent publication can
+   * expose pointers before their rows, so a failed read reports the retired root first.
+   */
+  private async readUnderCatalogRoot<Result>(
+    catalogRoot: string,
+    read: () => Promise<Result>
+  ): Promise<Result> {
+    /** Fail with the typed conflict once another catalogue is published. */
+    const assertCurrentRoot = async (): Promise<void> => {
+      const head = await this.readHead();
+      if (head.catalogRoot !== catalogRoot)
+        throw new InventoryCatalogRevisionConflictError(catalogRoot, head.catalogRoot);
+    };
+    await assertCurrentRoot();
+    let result: Result;
+    try {
+      result = await read();
+    } catch (error) {
+      await assertCurrentRoot();
+      throw error;
+    }
+    await assertCurrentRoot();
+    return result;
   }
 
   /** Read one indexed catalogue relationship bucket and hydrate only its bounded page of revision keys. */
   async queryInventoryCatalogRecords(
     input: QueryInventoryCatalogRecordsInput
   ): Promise<InventoryCatalogRecordPage> {
-    const before = await this.readHead();
-    if (before.catalogRoot !== input.catalogRoot)
-      throw new InventoryCatalogRevisionConflictError(input.catalogRoot, before.catalogRoot);
-    let page: InventoryCatalogRecordPage;
-    try {
-      page = await this.catalogRecordPage(input);
-    } catch (error) {
-      const after = await this.readHead();
-      if (after.catalogRoot !== input.catalogRoot)
-        throw new InventoryCatalogRevisionConflictError(input.catalogRoot, after.catalogRoot);
-      throw error;
-    }
-    const after = await this.readHead();
-    if (after.catalogRoot !== input.catalogRoot)
-      throw new InventoryCatalogRevisionConflictError(input.catalogRoot, after.catalogRoot);
-    return page;
+    return this.readUnderCatalogRoot(
+      input.catalogRoot,
+      /** Page one relationship bucket inside one accepted root. */ () => this.catalogRecordPage(input)
+    );
   }
 
   /**
@@ -2433,36 +2445,32 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       JSON.stringify([InventoryCatalogRecordKind.ActiveTransformation]).slice(0, -1) + ',';
     if (input.afterKey !== undefined && !input.afterKey.startsWith(prefix))
       throw new Error('Invalid recipe catalogue cursor.');
-    const head = await this.readHead();
-    if (head.catalogRoot !== input.catalogRoot)
-      throw new InventoryCatalogRevisionConflictError(input.catalogRoot, head.catalogRoot);
-    const facts = await this.catalogFactPage({
-      recordKind: StateKind.CatalogRecord,
-      catalogIndexBucket: '',
-      afterKey: input.afterKey ?? prefix,
-      beforeKey: prefix.slice(0, -1) + '-',
-      limit: input.limit + 1,
+    return this.readUnderCatalogRoot(input.catalogRoot, /** Page and hydrate one accepted root. */ async () => {
+      const facts = await this.catalogFactPage({
+        recordKind: StateKind.CatalogRecord,
+        catalogIndexBucket: '',
+        afterKey: input.afterKey ?? prefix,
+        beforeKey: prefix.slice(0, -1) + '-',
+        limit: input.limit + 1,
+      });
+      const selected = facts.slice(0, input.limit);
+      const keys = selected.map(/** Map each selected fact to its exact retained identity. */ (fact) => {
+        const record = this.catalogRecordFromFact(fact);
+        if (record.kind !== InventoryCatalogRecordKind.ActiveTransformation)
+          throw new Error('Unexpected recipe catalogue record.');
+        return { kind: InventoryCatalogRecordKind.TransformationRevision, id: record.revisionId };
+      });
+      const rows = await this.catalogRecordsByKeys(keys);
+      const definitions = rows.map(/** Project the selected record for this bounded operation. */ (record) => {
+        if (!record || record.kind !== InventoryCatalogRecordKind.TransformationRevision)
+          throw new Error('Missing active transformation definition.');
+        return record.definition;
+      });
+      return {
+        definitions,
+        ...(facts.length > input.limit ? { nextAfterKey: selected.at(-1)!.recordKey } : {}),
+      };
     });
-    const selected = facts.slice(0, input.limit);
-    const keys = selected.map(/** Map each selected fact to its exact retained identity. */ (fact) => {
-      const record = this.catalogRecordFromFact(fact);
-      if (record.kind !== InventoryCatalogRecordKind.ActiveTransformation)
-        throw new Error('Unexpected recipe catalogue record.');
-      return { kind: InventoryCatalogRecordKind.TransformationRevision, id: record.revisionId };
-    });
-    const rows = await this.catalogRecordsByKeys(keys);
-    const definitions = rows.map(/** Project the selected record for this bounded operation. */ (record) => {
-      if (!record || record.kind !== InventoryCatalogRecordKind.TransformationRevision)
-        throw new Error('Missing active transformation definition.');
-      return record.definition;
-    });
-    const after = await this.readHead();
-    if (after.catalogRoot !== input.catalogRoot)
-      throw new InventoryCatalogRevisionConflictError(input.catalogRoot, after.catalogRoot);
-    return {
-      definitions,
-      ...(facts.length > input.limit ? { nextAfterKey: selected.at(-1)!.recordKey } : {}),
-    };
   }
 
   /** One bounded catalogue membership page, whose caller owns the outer root fence. */
