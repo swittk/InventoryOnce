@@ -4577,6 +4577,7 @@ it("reuses only unchanged immutable placement edges when rebuilding canonical st
   }
   const previous = backing.readPlacementSegment();
   const digest = placementDigest.inventorySha256;
+  /** Count placement leaf digests recomputed by the single edge move. */
   let leaves = 0;
   const spy = vi.spyOn(placementDigest, "inventorySha256").mockImplementation(value => {
     if (typeof value === "string" && value.includes("inventory-placement-segment-leaf-")) leaves++;

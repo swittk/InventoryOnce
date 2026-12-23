@@ -2683,6 +2683,7 @@ describe("derived pool summaries and exact member movements", () => {
           fungibilityRevisionId: "brand-pool-v1", requested: parseQuantity("1", "dose-equivalent"),
           method: InventoryAllocationMethod.Fifo, scope: { placementNodeIds: ["source"] },
         };
+        /** Count allocation previews that reach the claim-acceptance check. */
         let tested = 0;
         const allocate = allocation.allocateWorkingInventory;
         const probe = vi.spyOn(allocation, "allocateWorkingInventory").mockImplementation(input => {

@@ -1514,6 +1514,7 @@ it.each([false, true])("keeps normalized factory item and package meaning stable
 it.each(["resume", "abort"] as const)("keeps a detached immutable reference operation through %s", async (outcome) => {
   const operationId = "immutable-operation";
   const failure = new Error("pause at the retained receipt");
+  /** Fail the receipt stage until the retained plan has been inspected. */
   let paused = true;
   const storage = createInMemoryInventoryDurableStorage({
     /** Stop after durable event/projection/other stage writes have retained the original plan. */
@@ -1523,6 +1524,7 @@ it.each(["resume", "abort"] as const)("keeps a detached immutable reference oper
     },
   });
   const original = storage.commitSegmentedCatalogOperation.bind(storage);
+  /** Caller-side copy of the admitted input, mutated later to prove detachment. */
   let source: Parameters<typeof original>[0] | undefined;
   vi.spyOn(storage, "commitSegmentedCatalogOperation").mockImplementation(input => {
     source = structuredClone(input);
@@ -1536,11 +1538,15 @@ it.each(["resume", "abort"] as const)("keeps a detached immutable reference oper
     activeItemRevisionIds: { owned: template.item.revisionId },
   } };
   await expect(inventory.catalog.extend(command)).rejects.toBe(failure);
-  const first = (await storage.readOperation(operationId))!;
+  const first = await storage.readOperation(operationId);
+  if (first === undefined) throw new Error("Expected the applying operation.");
   expect(first.state).toBe(InventoryDurableOperationState.Applying);
-  const retained = first.segmentedPlan!, catalog = retained.catalogDelta!;
-  const sourceRecord = source!.catalogDelta.records[0]!;
-  const retainedRecord = catalog.records[0]!;
+  const retained = first.segmentedPlan;
+  const catalog = retained?.catalogDelta;
+  const sourceRecord = source?.catalogDelta.records[0];
+  const retainedRecord = catalog?.records[0];
+  if (retained === undefined || sourceRecord === undefined || retainedRecord === undefined)
+    throw new Error("Expected the retained catalogue plan and its source record.");
   expect(Reflect.set(sourceRecord, "id", "mutated-after-admission")).toBe(true);
   expect(retainedRecord.id).not.toBe(sourceRecord.id);
   expect(Reflect.set(retainedRecord, "id", "mutated-through-a-read")).toBe(false);
@@ -1549,7 +1555,7 @@ it.each(["resume", "abort"] as const)("keeps a detached immutable reference oper
   expect((await storage.writeProjection(operationId)).segmentedPlan).toBe(retained);
   expect((await storage.writeReservations(operationId)).segmentedPlan).toBe(retained);
   expect((await storage.writeCounts(operationId)).segmentedPlan).toBe(retained);
-  expect((await storage.listApplyingOperations({ limit: 1 }))[0]!.segmentedPlan).toBe(retained);
+  expect((await storage.listApplyingOperations({ limit: 1 }))[0]?.segmentedPlan).toBe(retained);
   paused = false;
   if (outcome === "abort") {
     expect((await storage.abort(operationId)).state).toBe(InventoryDurableOperationState.Aborted);

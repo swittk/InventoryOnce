@@ -1131,6 +1131,7 @@ describe("indexed ordinary reservation lifecycle", () => {
       /** Exact union membership expected from every matching position query. */
       const expectedIds: string[] = [];
       const normalize = vi.spyOn(selectorRules, "normalizeInventoryStockSelector");
+      /** Count selector normalizations performed by the measured query. */
       let normalized = 0;
       try {
         for (let index = 0; index < size; index += 1) {

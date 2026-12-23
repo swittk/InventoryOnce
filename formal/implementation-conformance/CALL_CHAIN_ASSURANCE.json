@@ -6116,10 +6116,10 @@
                 "column": 3,
                 "file": "test/indexed-reservations.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-reservations.test.ts:92159:<anonymous@1478>",
+                "id": "test/indexed-reservations.test.ts:92235:<anonymous@1479>",
                 "kind": "ArrowFunction",
-                "line": 1478,
-                "name": "<anonymous@1478>",
+                "line": 1479,
+                "name": "<anonymous@1479>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -6431,10 +6431,10 @@
                 "column": 98,
                 "file": "test/catalog-lifecycle.test.ts",
                 "hasBody": true,
-                "id": "test/catalog-lifecycle.test.ts:89077:<anonymous@1675>",
+                "id": "test/catalog-lifecycle.test.ts:89496:<anonymous@1681>",
                 "kind": "ArrowFunction",
-                "line": 1675,
-                "name": "<anonymous@1675>",
+                "line": 1681,
+                "name": "<anonymous@1681>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -6898,10 +6898,10 @@
                 "column": 67,
                 "file": "test/indexed-reservations.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-reservations.test.ts:151635:<anonymous@2495>",
+                "id": "test/indexed-reservations.test.ts:151711:<anonymous@2496>",
                 "kind": "ArrowFunction",
-                "line": 2495,
-                "name": "<anonymous@2495>",
+                "line": 2496,
+                "name": "<anonymous@2496>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -7091,10 +7091,10 @@
                 "column": 128,
                 "file": "test/indexed-reservations.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-reservations.test.ts:104601:<anonymous@1737>",
+                "id": "test/indexed-reservations.test.ts:104677:<anonymous@1738>",
                 "kind": "ArrowFunction",
-                "line": 1737,
-                "name": "<anonymous@1737>",
+                "line": 1738,
+                "name": "<anonymous@1738>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -9789,10 +9789,10 @@
                 "column": 98,
                 "file": "test/catalog-lifecycle.test.ts",
                 "hasBody": true,
-                "id": "test/catalog-lifecycle.test.ts:89077:<anonymous@1675>",
+                "id": "test/catalog-lifecycle.test.ts:89496:<anonymous@1681>",
                 "kind": "ArrowFunction",
-                "line": 1675,
-                "name": "<anonymous@1675>",
+                "line": 1681,
+                "name": "<anonymous@1681>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -9911,10 +9911,10 @@
                 "column": 128,
                 "file": "test/indexed-reservations.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-reservations.test.ts:104601:<anonymous@1737>",
+                "id": "test/indexed-reservations.test.ts:104677:<anonymous@1738>",
                 "kind": "ArrowFunction",
-                "line": 1737,
-                "name": "<anonymous@1737>",
+                "line": 1738,
+                "name": "<anonymous@1738>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -12738,10 +12738,10 @@
                 "column": 87,
                 "file": "test/fungibility.test.ts",
                 "hasBody": true,
-                "id": "test/fungibility.test.ts:172345:<anonymous@3464>",
+                "id": "test/fungibility.test.ts:172425:<anonymous@3465>",
                 "kind": "ArrowFunction",
-                "line": 3464,
-                "name": "<anonymous@3464>",
+                "line": 3465,
+                "name": "<anonymous@3465>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -17393,10 +17393,10 @@
                 "column": 87,
                 "file": "test/fungibility.test.ts",
                 "hasBody": true,
-                "id": "test/fungibility.test.ts:172345:<anonymous@3464>",
+                "id": "test/fungibility.test.ts:172425:<anonymous@3465>",
                 "kind": "ArrowFunction",
-                "line": 3464,
-                "name": "<anonymous@3464>",
+                "line": 3465,
+                "name": "<anonymous@3465>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -20736,19 +20736,19 @@
                 "column": 87,
                 "file": "test/fungibility.test.ts",
                 "hasBody": true,
-                "id": "test/fungibility.test.ts:172345:<anonymous@3464>",
+                "id": "test/fungibility.test.ts:172425:<anonymous@3465>",
                 "kind": "ArrowFunction",
-                "line": 3464,
-                "name": "<anonymous@3464>",
+                "line": 3465,
+                "name": "<anonymous@3465>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 3,
                 "file": "test/fungibility.test.ts",
                 "hasBody": true,
-                "id": "test/fungibility.test.ts:173404:captureContext",
+                "id": "test/fungibility.test.ts:173484:captureContext",
                 "kind": "FunctionDeclaration",
-                "line": 3485,
+                "line": 3486,
                 "name": "captureContext",
                 "reason": "resolved-call"
               },
@@ -21597,10 +21597,10 @@
                 "column": 87,
                 "file": "test/fungibility.test.ts",
                 "hasBody": true,
-                "id": "test/fungibility.test.ts:172345:<anonymous@3464>",
+                "id": "test/fungibility.test.ts:172425:<anonymous@3465>",
                 "kind": "ArrowFunction",
-                "line": 3464,
-                "name": "<anonymous@3464>",
+                "line": 3465,
+                "name": "<anonymous@3465>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -21678,10 +21678,10 @@
                 "column": 83,
                 "file": "test/indexed-reservations.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-reservations.test.ts:113530:<anonymous@1915>",
+                "id": "test/indexed-reservations.test.ts:113606:<anonymous@1916>",
                 "kind": "ArrowFunction",
-                "line": 1915,
-                "name": "<anonymous@1915>",
+                "line": 1916,
+                "name": "<anonymous@1916>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -23999,10 +23999,10 @@
                 "column": 87,
                 "file": "test/fungibility.test.ts",
                 "hasBody": true,
-                "id": "test/fungibility.test.ts:172345:<anonymous@3464>",
+                "id": "test/fungibility.test.ts:172425:<anonymous@3465>",
                 "kind": "ArrowFunction",
-                "line": 3464,
-                "name": "<anonymous@3464>",
+                "line": 3465,
+                "name": "<anonymous@3465>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -29069,10 +29069,10 @@
                 "column": 87,
                 "file": "test/fungibility.test.ts",
                 "hasBody": true,
-                "id": "test/fungibility.test.ts:172345:<anonymous@3464>",
+                "id": "test/fungibility.test.ts:172425:<anonymous@3465>",
                 "kind": "ArrowFunction",
-                "line": 3464,
-                "name": "<anonymous@3464>",
+                "line": 3465,
+                "name": "<anonymous@3465>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -30744,10 +30744,10 @@
                 "column": 87,
                 "file": "test/fungibility.test.ts",
                 "hasBody": true,
-                "id": "test/fungibility.test.ts:172345:<anonymous@3464>",
+                "id": "test/fungibility.test.ts:172425:<anonymous@3465>",
                 "kind": "ArrowFunction",
-                "line": 3464,
-                "name": "<anonymous@3464>",
+                "line": 3465,
+                "name": "<anonymous@3465>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -33916,10 +33916,10 @@
                 "column": 87,
                 "file": "test/fungibility.test.ts",
                 "hasBody": true,
-                "id": "test/fungibility.test.ts:172345:<anonymous@3464>",
+                "id": "test/fungibility.test.ts:172425:<anonymous@3465>",
                 "kind": "ArrowFunction",
-                "line": 3464,
-                "name": "<anonymous@3464>",
+                "line": 3465,
+                "name": "<anonymous@3465>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -40434,10 +40434,10 @@
                 "column": 79,
                 "file": "test/indexed-reservations.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-reservations.test.ts:78818:<anonymous@1281>",
+                "id": "test/indexed-reservations.test.ts:78894:<anonymous@1282>",
                 "kind": "ArrowFunction",
-                "line": 1281,
-                "name": "<anonymous@1281>",
+                "line": 1282,
+                "name": "<anonymous@1282>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -44630,10 +44630,10 @@
                 "column": 77,
                 "file": "test/indexed-reservations.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-reservations.test.ts:118954:<anonymous@1991>",
+                "id": "test/indexed-reservations.test.ts:119030:<anonymous@1992>",
                 "kind": "ArrowFunction",
-                "line": 1991,
-                "name": "<anonymous@1991>",
+                "line": 1992,
+                "name": "<anonymous@1992>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -45765,10 +45765,10 @@
                 "column": 74,
                 "file": "test/indexed-reservations.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-reservations.test.ts:128707:<anonymous@2127>",
+                "id": "test/indexed-reservations.test.ts:128783:<anonymous@2128>",
                 "kind": "ArrowFunction",
-                "line": 2127,
-                "name": "<anonymous@2127>",
+                "line": 2128,
+                "name": "<anonymous@2128>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -46677,10 +46677,10 @@
                 "column": 83,
                 "file": "test/indexed-reservations.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-reservations.test.ts:113530:<anonymous@1915>",
+                "id": "test/indexed-reservations.test.ts:113606:<anonymous@1916>",
                 "kind": "ArrowFunction",
-                "line": 1915,
-                "name": "<anonymous@1915>",
+                "line": 1916,
+                "name": "<anonymous@1916>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -46748,10 +46748,10 @@
                 "column": 3,
                 "file": "test/indexed-reservations.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-reservations.test.ts:92159:<anonymous@1478>",
+                "id": "test/indexed-reservations.test.ts:92235:<anonymous@1479>",
                 "kind": "ArrowFunction",
-                "line": 1478,
-                "name": "<anonymous@1478>",
+                "line": 1479,
+                "name": "<anonymous@1479>",
                 "reason": "external-callback-dispatch"
               },
               {
