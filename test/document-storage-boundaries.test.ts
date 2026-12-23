@@ -28,6 +28,7 @@ import {
   inventoryOnceStateFact,
   type InventoryOnceAtomicDocument,
   type InventoryOnceAtomicDocumentPort,
+  type InventoryOnceDocumentExtension,
 } from '../src/document-storage-api.js';
 import { inventoryOnceStatePlan, inventoryOnceStatePlanFromWorlds } from '../src/document-storage/indexed-state.js';
 import { InventoryOnceIndexedReaders } from '../src/document-storage/indexed-state-readers.js';
@@ -2008,11 +2009,14 @@ it.each(['with an event projector', 'with only a world projector'])(
     const run = async (unrelatedReceipts: number) => {
       const { port } = shortPagePort();
       const namespaceId = 'events-only-facts';
+      /** On only while eventless commands and their replays run. */
       let guarded = false;
+      /** Rows and index pages requested by the current guarded command. */
       let reads = 0;
       /** Refuse whole-world snapshots and count every row the guarded commands ask the database for. */
       const observed: InventoryOnceAtomicDocumentPort = {
         ...port,
+        /** Count one exact lookup and reject a snapshot row. */
         read: async (family, id) => {
           const row = await port.read(family, id);
           if (guarded) {
@@ -2021,20 +2025,24 @@ it.each(['with an event projector', 'with only a world projector'])(
           }
           return row;
         },
+        /** Count every requested id and reject snapshot rows. */
         readMany: async (family, ids) => {
           if (guarded) reads += ids.length;
           const rows = await port.readMany(family, ids);
           if (guarded) rows.forEach(rejectWorldRead);
           return rows;
         },
+        /** Count one journal index page. */
         readJournalPostings: async (query) => {
           if (guarded) reads++;
           return port.readJournalPostings(query);
         },
+        /** Count one current-row index page. */
         readStateRecords: async (query) => {
           if (guarded) reads++;
           return port.readStateRecords(query);
         },
+        /** Refuse to persist a new snapshot. */
         create: async (family, id, row) => {
           if (guarded && row.kind === 'published-world-v1') throw new Error('eventless work wrote a world');
           return port.create(family, id, row);
@@ -2044,19 +2052,24 @@ it.each(['with an event projector', 'with only a world projector'])(
         itemRevisions: ['supply', 'unrelated'].map(itemId => defineScalarInventoryItem({ itemId, revisionId: itemId + '-v1', unit: 'piece' })),
         activeItemRevisionIds: { supply: 'supply-v1', unrelated: 'unrelated-v1' },
       });
-      /** The only host fact is the number of journal events, so only an event can change it. */
-      const extension = {
-        factKinds: ['event-count'],
-        factsChangeOnlyWithEvents: true,
-        projectWorld: (world: { readonly projection: { readonly events: object } }) =>
-          [inventoryOnceStateFact('event-count', 'all', Object.keys(world.projection.events).length)],
-        ...(mode === 'with only a world projector' ? {} : {
-          /** Advance the count by the one event being published. */
-          async projectEvent(_event: unknown, _roots: unknown, facts: { value<T>(kind: string, key: string): Promise<T | undefined> }) {
-            return [inventoryOnceStateFact('event-count', 'all', (await facts.value<number>('event-count', 'all'))! + 1)];
-          },
-        }),
+      /** Advance the count by the one event being published. */
+      const advanceCount: NonNullable<InventoryOnceDocumentExtension['projectEvent']> = async (_event, _roots, facts) => {
+        const published = await facts.value<number>('event-count', 'all');
+        if (published === undefined) throw new Error('event count row is missing');
+        return [inventoryOnceStateFact('event-count', 'all', published + 1)];
       };
+      /** The only host fact is the number of journal events, so only an event can change it. */
+      const extension: InventoryOnceDocumentExtension = {
+        /** The single host row kind. */
+        factKinds: ['event-count'],
+        /** Count and catalogue work without an event cannot change the count. */
+        factsChangeOnlyWithEvents: true,
+        /** Rebuild the count from a whole world. */
+        projectWorld: world =>
+          [inventoryOnceStateFact('event-count', 'all', Object.keys(world.projection.events).length)],
+        ...(mode === 'with only a world projector' ? {} : { projectEvent: advanceCount }),
+      };
+      /** Open a cold or warm adapter over the same rows. */
       const open = () => createAtomicDocumentInventoryOnceDurableStorage({ documents: observed, namespaceId, extension });
       const storage = open();
       const inventory = createInventoryOnce({ storage, catalog, clock: { nowEpochMs: () => 100 } });
@@ -2072,6 +2085,7 @@ it.each(['with an event projector', 'with only a world projector'])(
         itemRevisions: [...Object.values(catalog.itemRevisions)],
         activeItemRevisionIds: { supply: 'supply-v1' },
       } };
+      /** The same eventless commands, run first to publish and then to replay. */
       const commands = (client: typeof inventory) => [
         () => client.counts.start(count),
         () => client.counts.observe({ operationId: 'count-observe', countId: 'count', observedAtEpochMs: 4,
@@ -2116,21 +2130,26 @@ it.each(['with an event projector', 'with only a world projector'])(
 it('repairs an interrupted eventless publication from indexed rows and replays its receipt', async () => {
   const { port } = shortPagePort();
   const namespaceId = 'events-only-repair';
+  /** On from the interrupted publication through its cold retry. */
   let guarded = false;
+  /** Armed once to fail the first write of the current count row. */
   let interrupt = false;
   /** Lose the first current-row write after the count head is published, and refuse world snapshots. */
   const observed: InventoryOnceAtomicDocumentPort = {
     ...port,
+    /** Reject a snapshot row. */
     read: async (family, id) => {
       const row = await port.read(family, id);
       if (guarded) rejectWorldRead(row);
       return row;
     },
+    /** Reject snapshot rows. */
     readMany: async (family, ids) => {
       const rows = await port.readMany(family, ids);
       if (guarded) rows.forEach(rejectWorldRead);
       return rows;
     },
+    /** Fail the armed count row write once. */
     create: async (family, id, row) => {
       if (interrupt && row.recordKind === InventoryOnceStateRecordKind.Count) {
         interrupt = false;
@@ -2143,11 +2162,15 @@ it('repairs an interrupted eventless publication from indexed rows and replays i
     itemRevisions: [defineScalarInventoryItem({ itemId: 'supply', revisionId: 'v1', unit: 'piece' })],
     activeItemRevisionIds: { supply: 'v1' },
   });
-  const extension = {
+  const extension: InventoryOnceDocumentExtension = {
+    /** The single host row kind. */
     factKinds: ['host-kind'],
+    /** The fixed value cannot change without an event. */
     factsChangeOnlyWithEvents: true,
+    /** Publish a constant row that repair must keep. */
     projectWorld: () => [inventoryOnceStateFact('host-kind', 'all', 'events')],
   };
+  /** Open a client with a cold adapter over the same rows. */
   const open = () => createInventoryOnce({ catalog, clock: { nowEpochMs: () => 100 },
     storage: createAtomicDocumentInventoryOnceDurableStorage({ documents: observed, namespaceId, extension }) });
   const inventory = open();
@@ -2164,4 +2187,5 @@ it('repairs an interrupted eventless publication from indexed rows and replays i
   expect(await cold.counts.start(start)).toMatchObject({ replayed: true, count: { countId: 'count' } });
   const facts = new InventoryOnceIndexedState(port, namespaceId);
   expect(await facts.value(InventoryOnceStateRecordKind.Count, 'count')).toMatchObject({ countId: 'count' });
+  expect(await facts.value('host-kind', 'all')).toBe('events');
 });
