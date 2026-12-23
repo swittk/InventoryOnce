@@ -3,8 +3,8 @@
     "authorityMethods": 14,
     "callAndConstructSignatures": 733,
     "classMethods": 134,
-    "compilerCallGraphCallables": 9041,
-    "compilerCallGraphEdges": 27160,
+    "compilerCallGraphCallables": 9047,
+    "compilerCallGraphEdges": 27185,
     "compilerCallGraphTestRoots": 87,
     "compilerCallGraphUnresolvedApis": 0,
     "compilerCallGraphWitnessedApis": 733,
@@ -1611,7 +1611,7 @@
           "path": "src/deficits.ts"
         },
         {
-          "occurrences": 45,
+          "occurrences": 46,
           "path": "src/document-storage/atomic-document-storage.ts"
         },
         {
@@ -7187,7 +7187,7 @@
           "path": "src/deficits.ts"
         },
         {
-          "occurrences": 45,
+          "occurrences": 46,
           "path": "src/document-storage/atomic-document-storage.ts"
         },
         {
@@ -78529,9 +78529,9 @@
               "column": 1,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:183344:assertHeadCanClaimOperation",
+              "id": "src/document-storage/atomic-document-storage.ts:184122:assertHeadCanClaimOperation",
               "kind": "FunctionDeclaration",
-              "line": 4035,
+              "line": 4050,
               "name": "assertHeadCanClaimOperation",
               "reason": "resolved-call"
             },
@@ -79260,9 +79260,9 @@
               "column": 1,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:183344:assertHeadCanClaimOperation",
+              "id": "src/document-storage/atomic-document-storage.ts:184122:assertHeadCanClaimOperation",
               "kind": "FunctionDeclaration",
-              "line": 4035,
+              "line": 4050,
               "name": "assertHeadCanClaimOperation",
               "reason": "resolved-call"
             },
@@ -79583,9 +79583,9 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:159837:readWorldFromHead",
+              "id": "src/document-storage/atomic-document-storage.ts:160615:readWorldFromHead",
               "kind": "MethodDeclaration",
-              "line": 3513,
+              "line": 3528,
               "name": "readWorldFromHead",
               "reason": "resolved-call"
             },
@@ -79878,9 +79878,9 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:159837:readWorldFromHead",
+              "id": "src/document-storage/atomic-document-storage.ts:160615:readWorldFromHead",
               "kind": "MethodDeclaration",
-              "line": 3513,
+              "line": 3528,
               "name": "readWorldFromHead",
               "reason": "resolved-call"
             },
@@ -101664,7 +101664,7 @@
           "path": "src/coordinator.ts"
         },
         {
-          "occurrences": 102,
+          "occurrences": 103,
           "path": "src/document-storage/atomic-document-storage.ts"
         },
         {
@@ -116704,7 +116704,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:144527:abortMigrationManifest",
+              "id": "src/document-storage/atomic-document-storage.ts:144553:abortMigrationManifest",
               "kind": "MethodDeclaration",
               "line": 3157,
               "name": "abortMigrationManifest",
@@ -116715,7 +116715,7 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:144527:abortMigrationManifest",
+            "id": "src/document-storage/atomic-document-storage.ts:144553:abortMigrationManifest",
             "kind": "MethodDeclaration",
             "line": 3157,
             "name": "abortMigrationManifest"
@@ -116757,7 +116757,7 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:144527:abortMigrationManifest",
+          "id": "src/document-storage/atomic-document-storage.ts:144553:abortMigrationManifest",
           "kind": "MethodDeclaration",
           "line": 3157,
           "name": "abortMigrationManifest"
@@ -117932,7 +117932,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:141451:completeMigrationManifest",
+              "id": "src/document-storage/atomic-document-storage.ts:141477:completeMigrationManifest",
               "kind": "MethodDeclaration",
               "line": 3094,
               "name": "completeMigrationManifest",
@@ -117943,7 +117943,7 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:141451:completeMigrationManifest",
+            "id": "src/document-storage/atomic-document-storage.ts:141477:completeMigrationManifest",
             "kind": "MethodDeclaration",
             "line": 3094,
             "name": "completeMigrationManifest"
@@ -117985,7 +117985,7 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:141451:completeMigrationManifest",
+          "id": "src/document-storage/atomic-document-storage.ts:141477:completeMigrationManifest",
           "kind": "MethodDeclaration",
           "line": 3094,
           "name": "completeMigrationManifest"
@@ -119798,7 +119798,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:139088:writeMigrationWorld",
+              "id": "src/document-storage/atomic-document-storage.ts:139114:writeMigrationWorld",
               "kind": "MethodDeclaration",
               "line": 3042,
               "name": "writeMigrationWorld",
@@ -119809,7 +119809,7 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:139088:writeMigrationWorld",
+            "id": "src/document-storage/atomic-document-storage.ts:139114:writeMigrationWorld",
             "kind": "MethodDeclaration",
             "line": 3042,
             "name": "writeMigrationWorld"
@@ -119851,7 +119851,7 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:139088:writeMigrationWorld",
+          "id": "src/document-storage/atomic-document-storage.ts:139114:writeMigrationWorld",
           "kind": "MethodDeclaration",
           "line": 3042,
           "name": "writeMigrationWorld"

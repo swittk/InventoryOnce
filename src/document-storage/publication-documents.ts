@@ -5,6 +5,8 @@ import { inventoryOnceDurableDigest, inventoryOnceDurableObjectId } from './immu
 export const INVENTORY_ONCE_HEAD_CLASS = 'head';
 /** Portable immutable terminal-receipt family, indexed by exact entity identity. */
 export const INVENTORY_ONCE_HISTORY_CLASS = 'history';
+/** Maximum exact receipt addresses requested from the port at once. */
+const RECEIPT_READ_BATCH = 256;
 
 /** Discriminator for the one exclusive publication fence. */
 export enum InventoryOnceFenceKind {
@@ -133,6 +135,22 @@ export class InventoryOncePublicationDocuments<Head extends InventoryOnceDocumen
     if ((state !== 'completed' && state !== 'aborted') || typeof intent !== 'string')
       throw new Error('InventoryOnce terminal history disposition is malformed.');
     return { [retainedReceipt]: this, kind, entityId, intent, state, payload: JSON.parse(payload) as Payload };
+  }
+
+  /** Find the first identity with a terminal receipt, using bounded reads in input order. */
+  async findRetainedIdentity(
+    kind: InventoryOnceHistoryKind,
+    entityIds: readonly string[],
+  ): Promise<string | undefined> {
+    for (let offset = 0; offset < entityIds.length; offset += RECEIPT_READ_BATCH) {
+      const objectIds: string[] = [];
+      for (const entityId of entityIds.slice(offset, offset + RECEIPT_READ_BATCH))
+        objectIds.push(this.terminalId(kind, entityId));
+      const rows = await this.documents.readMany(INVENTORY_ONCE_HISTORY_CLASS, objectIds);
+      for (let index = 0; index < rows.length; index++)
+        if (rows[index] !== undefined) return entityIds[offset + index];
+    }
+    return undefined;
   }
 
   /** Freeze the byte-for-byte original receipt and disallow changed terminal retries. */

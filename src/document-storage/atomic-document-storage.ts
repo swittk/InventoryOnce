@@ -2991,7 +2991,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       await this.fire(InventoryStorageWriteStage.MigrationBegin, 'after', input.migrationId);
       return { manifest: retained, created: false };
     }
-    assertHeadCanClaimMigration(head, input);
+    await this.assertMigrationClaimable(head, input);
     const baseWorld = await this.readEventPlan(
       head.revision,
       /** A publication during a cold base read makes this frozen plan stale. */
@@ -3030,8 +3030,8 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       },
       /** Look for this exact migration and its frozen plan after every claim. */
       current => this.readMigrationOwner(current, input),
-      /** Keep the migration's original base and fence requirements. */
-      current => assertHeadCanClaimMigration(current, input),
+      /** Keep the original base and exclude openings retained since the last claim. */
+      current => this.assertMigrationClaimable(current, input),
       'InventoryOnce migration head CAS finished without durable ownership evidence.'
     );
     await this.fire(InventoryStorageWriteStage.MigrationBegin, 'after', input.migrationId);
@@ -3268,7 +3268,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     head: InventoryOnceHeadState,
     replacement: InventoryOnceAtomicDocument,
     readOwnership: (head: InventoryOnceHeadState) => Promise<Owner | undefined>,
-    assertClaimable: (head: InventoryOnceHeadState) => void,
+    assertClaimable: (head: InventoryOnceHeadState) => void | Promise<void>,
     missingEvidence: string
   ): Promise<{
     /** The exact applying or retained operation or migration. */
@@ -3296,7 +3296,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       const owner = await readOwnership(current);
       if (owner !== undefined) return { owner, created };
       if (created) break;
-      assertClaimable(current);
+      await assertClaimable(current);
       // A peer abort can materialize this same world without changing the publication.
       if (current.recordSequence !== head.recordSequence || current.catalogRoot !== head.catalogRoot ||
           (current.worldRoot && current.worldRoot !== replacement.worldRoot) ||
@@ -3324,6 +3324,21 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     const manifest = await this.migrationFromHead(head);
     assertApplyingMigrationMatchesBegin(manifest, input);
     return manifest;
+  }
+
+  /** Require the reviewed base and unused opening operations before each migration claim. */
+  private async assertMigrationClaimable(
+    head: InventoryOnceHeadState,
+    input: BeginInventoryMigrationManifestInput
+  ): Promise<void> {
+    assertHeadCanClaimMigration(head, input);
+    // Eventless and aborted operations keep receipts outside the world. The captured
+    // head precedes this read, so a later claim changes its epoch and defeats the CAS.
+    const retained = await this.publicationDocuments.findRetainedIdentity(
+      InventoryOnceHistoryKind.Operation, input.operationIds
+    );
+    if (retained !== undefined)
+      throw new Error(`Inventory migration operation '${retained}' is already retained.`);
   }
 
   /** Write one operation staged flag monotonically. */

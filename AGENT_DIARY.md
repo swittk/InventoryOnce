@@ -4294,3 +4294,9 @@ Canonical operation completion and migration staging now resolve only a catalogu
 Inline 4997245113 on fd15d36 reproduced through public stock receipt and migration apply. An unrelated claim and abort can materialize the world root without advancing the revision, which retires the planner's cached world. Begin then reloads the native catalogue, and a catalogue publication during that read escaped as a catalogue conflict that the coordinator does not retry.
 
 Both canonical begin methods now read their base through the existing planning-revision check. The operation replans on the new revision and the migration reports its stale reviewed base. A read failure on an unchanged revision keeps its identity. The two race cases failed before the change and the two read-error controls passed on both sides. No retry budget, durable field or successful-path read was added.
+
+## 2026-12-23 — Check migration openings against retained operation receipts
+
+Inline 5027483546 on eb74a61 reproduced through the public migration producer. An opening could reuse an operation id owned by an eventless catalogue receipt, because that receipt is absent from the world projection. The migration published while the original receipt stayed retained. An operation aborted at the same revision during the claim's epoch retry had the same result.
+
+Every document migration claim now checks its opening ids against operation receipts after capturing the head, in bounded batches. This matches the reference adapter's shared operation namespace. A later claim changes the epoch and defeats the CAS. Exact manifest replay still returns before this check. Both cases failed before the change.

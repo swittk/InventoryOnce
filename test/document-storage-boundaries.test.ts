@@ -1762,3 +1762,63 @@ describe.each(['operation', 'migration'] as const)('cold %s begin after a peer r
     });
   });
 });
+
+it.each(['completed', 'aborted during the claim'] as const)('rejects a migration opening whose operation is already %s', async outcome => {
+  const { port } = shortPagePort();
+  const namespaceId = 'migration-operation-' + outcome;
+  const { storage, catalog } = await compactInventoryFixture(namespaceId, port);
+  const clock = clockAt(30);
+  /** Compile an ordinary opening through the public migration producer. */
+  const compile = (migrationId: string) => defineInventoryMigration({ catalog, declaration: {
+    migrationId, sourceSystem: 'validated-source', cutoverAtEpochMs: 10,
+    openingStock: [{ openingId: 'opening', position: { itemId: 'item', placementNodeId: 'source' },
+      amount: stockAmount('2', 'piece'), itemRevisionId: 'item-v1', source: { sourceType: 'stock', sourceId: 'opening' } }],
+  } });
+  const plan = compile('colliding');
+  const operationId = plan.events[0]!.operationId;
+  const inventory = createInventoryOnce({ storage, catalog, clock });
+  if (outcome === 'completed') {
+    const receipt = await inventory.catalog.extend({ operationId, occurredAtEpochMs: 5, extension: {} });
+    expect(receipt.event).toBeUndefined();
+  }
+  const pause = new Error('peer stopped after acquiring the fence');
+  const peer = createInventoryOnce({ catalog, clock, storage: canonicalForwardingStorage(
+    createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, documents: port,
+      /** Leave the opening's operation applying until the other adapter aborts it. */
+      failpoint({ stage, timing }) {
+        if (stage === InventoryStorageWriteStage.Begin && timing === 'after') throw pause;
+      },
+    })) });
+  /** Count migration claims that reach the shared head. */
+  let claims = 0;
+  const target = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, documents: {
+    ...port,
+    /** Retain an aborted receipt at the same revision after the first ownership check. */
+    async compareAndSet(family, id, expected, replacement) {
+      if (family === INVENTORY_ONCE_HEAD_CLASS && replacement.fenceId === 'colliding') {
+        claims++;
+        if (outcome !== 'completed' && claims === 1) {
+          await expect(peer.stock.receive({ operationId, occurredAtEpochMs: 5,
+            to: { itemId: 'item', placementNodeId: 'source' }, amount: stockAmount('1', 'piece') })).rejects.toBe(pause);
+          await storage.abort(operationId);
+        }
+      }
+      return port.compareAndSet(family, id, expected, replacement);
+    },
+  } });
+  const targetWorld = await storage.readWorld();
+  const head = await storage.readSegmentedStockHead();
+  const dryRun = dryRunInventoryMigration({ catalog, plan, targetWorld });
+  await expect(applyInventoryMigrationPlan({ catalog, storage: target, plan, dryRun, clock })).rejects.toThrow('already retained');
+  expect(claims).toBe(outcome === 'completed' ? 0 : 1);
+  expect(await storage.readMigrationManifest('colliding')).toBeUndefined();
+  expect(await storage.readSegmentedStockHead()).toEqual(head);
+  expect((await storage.readOperation(operationId))?.state).toBe(outcome === 'completed' ? 'completed' : 'aborted');
+
+  // A different opening identity publishes once and replays its original manifest.
+  const valid = compile('available');
+  const validRun = dryRunInventoryMigration({ catalog, plan: valid, targetWorld });
+  const published = await applyInventoryMigrationPlan({ catalog, storage: target, plan: valid, dryRun: validRun, clock });
+  expect(published.revision).toBe(head.worldRevision + 1);
+  expect(await applyInventoryMigrationPlan({ catalog, storage: target, plan: valid, dryRun: validRun, clock })).toEqual(published);
+});
