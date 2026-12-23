@@ -192,3 +192,17 @@ The selected positions and retained event pages must share one published head. T
 ## Scalar catalogue selection
 
 `ensureInventoryScalarCatalogRevision` resolves one scalar declaration through the existing selected item inspection and catalogue extension owners. Its result contains a lookup for that item, its retained revisions and exact packages, together with the selected revision and publication flags. Each call selects current retained meaning; an unchanged selection is a read without a durable operation, and required publication delegates exact intent and replay checks to the shared catalogue owner.
+
+### Regression baseline for eventless document operations
+
+In 0.1.4, registering both a whole-world projector and an event projector
+can force a full inventory load for count and reservation changes without
+stock events, and for unchanged catalogue declarations. The
+SQLite count-history probe read 22 historical deltas with 8 unrelated
+receipts and 112 with 64. Its indexed path previously read zero.
+
+For projections determined solely by stock events, verify that these
+operations load no world and read no unrelated history as the journal grows.
+Check the retained receipt and replay as well as the stored projection.
+An extension that derives facts from counts or reservations themselves
+must still update those facts even when no stock event is emitted.
