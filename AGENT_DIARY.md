@@ -4316,3 +4316,8 @@ A native applying owner now returns after its fence intent matches, and the coor
 
 - The document adapter indexed a configured initial world's events but kept no operation history, so a retry of a seeded command was not replayed (the reference adapter restores it from the event). Genesis indexing now writes one receipt per replay-bearing event, so ordinary lookups pay nothing extra.
 - Documented that the state-page hook must read through its supplied predecessor reader.
+
+## Native document events carry replay evidence
+
+- The document adapter's native placement, stock, catalogue, reservation and count events omitted the replay stamp the reference adapter writes, so a world materialized from them could not replay those commands when reseeded. All five routes now stamp through one helper.
+- Documented that batch reads must include the immutable rows single reads already return.

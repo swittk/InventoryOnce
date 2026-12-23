@@ -1,5 +1,5 @@
 import type { InventoryEventDraft } from '../events.js';
-import { retainedInventoryOperation } from '../operation-replay.js';
+import { retainedInventoryOperation, stampInventoryOperationReplay } from '../operation-replay.js';
 import { InventoryDocumentPublicationRepair } from './publication-repair.js';
 import { applyInventoryDocumentStatePlan } from './state-plan-repair.js';
 import { InventoryOnceIndexedJournal } from './indexed-journal.js';
@@ -1040,7 +1040,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       ...(input.sourceReference === undefined ? {} : { sourceReference: input.sourceReference }),
       ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
     });
-    const event = commitInventoryEvent(draft, input.recordedAtEpochMs, head.recordSequence + 1);
+    const event = commitNativeInventoryEvent(input, draft, head);
     segment.applyChange({
       expectedRevision: head.revision,
       nextRevision: head.revision + 1,
@@ -1209,11 +1209,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       input.initialCatalog
     );
     // Core already validated this draft against its captured scoped catalogue lookup.
-    const event = commitInventoryEvent(
-      input.event,
-      input.recordedAtEpochMs,
-      head.recordSequence + 1
-    );
+    const event = commitNativeInventoryEvent(input, input.event, head);
     if (!isEligibleWorldDeltaEvent(event)) return undefined;
     // Counts reconcile their observation-time evidence. Neither open counts nor claims
     // veto recording an otherwise valid ordinary physical movement.
@@ -1325,7 +1321,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     const event =
       input.event === undefined
         ? undefined
-        : commitInventoryEvent(input.event, input.recordedAtEpochMs, head.recordSequence + 1);
+        : commitNativeInventoryEvent(input, input.event, head);
     if (
       delta.records.length > 0 !== (event !== undefined) ||
       (event !== undefined &&
@@ -1626,7 +1622,9 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     const event =
       input.event === undefined
         ? undefined
-        : commitInventoryEvent(input.event, input.recordedAtEpochMs, head.recordSequence + 1);
+        : commitNativeInventoryEvent(input, input.event, head, {
+          reservationId: delta.reservation.reservationId,
+        });
     if (
       event &&
       (event.kind !== InventoryEventKind.Issue ||
@@ -1785,7 +1783,9 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     const event =
       input.event === undefined
         ? undefined
-        : commitInventoryEvent(input.event, input.recordedAtEpochMs, head.recordSequence + 1);
+        : commitNativeInventoryEvent(input, input.event, head, {
+          countId: input.countDelta.count.countId,
+        });
     if (
       event &&
       (event.kind !== InventoryEventKind.CountAdjustment || !isEligibleWorldDeltaEvent(event))
@@ -4175,6 +4175,38 @@ function operationHistoryFromHead(
     receiptWritten: head.receiptWritten,
     worldPublished: head.worldPublished,
   };
+}
+
+/** Commit one natively planned event with the replay evidence a reseeded world restores it from. */
+function commitNativeInventoryEvent(
+  command: {
+    /** Exact command identity owning the publication. */
+    readonly operationId: string;
+    /** Frozen intent a same-operation retry must repeat. */
+    readonly intentFingerprint: string;
+    /** Authority time shared by the event and its receipt. */
+    readonly recordedAtEpochMs: number;
+  },
+  draft: InventoryEventDraft,
+  head: InventoryOnceHeadState,
+  record?: {
+    /** Reservation the same publication advances. */
+    readonly reservationId?: string;
+    /** Count the same publication advances. */
+    readonly countId?: string;
+  }
+): InventoryCommittedEvent {
+  const { operationId, intentFingerprint, recordedAtEpochMs } = command;
+  return commitInventoryEvent(
+    stampInventoryOperationReplay(draft, intentFingerprint, {
+      operationId,
+      recordedAtEpochMs,
+      worldRevision: head.revision + 1,
+      ...record,
+    }),
+    recordedAtEpochMs,
+    head.recordSequence + 1
+  );
 }
 
 /** Build compact terminal migration evidence from the live head and frozen plan. */

@@ -16,7 +16,10 @@ export interface InventoryOnceImmutableDocumentPort {
   ensureClass(family: string, fields: InventoryOnceAtomicClassFields): Promise<void>;
   /** Read a deterministic row from primary storage. */
   read(family: string, id: string): Promise<InventoryOnceAtomicDocument | undefined>;
-  /** Read from primary or with equivalent repaired-head visibility, in input order including missing slots. */
+  /**
+   * Read from primary or with equivalent repaired-head visibility, in input order including missing slots.
+   * Include every immutable row `read` already returns: a plan manifest and its chunks are read separately.
+   */
   readMany(
     family: string,
     ids: readonly string[],

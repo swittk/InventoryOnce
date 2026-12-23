@@ -1972,3 +1972,26 @@ it('replays a command retained only by an event in the configured initial world'
   await expect(createInventoryOnce({ storage, catalog, clock }).stock.receive({ ...command, amount: stockAmount('3', 'piece') }))
     .rejects.toThrow('changed intent');
 });
+
+it('keeps replay evidence on natively committed events so a reseeded world still replays them', async () => {
+  const clock = clockAt(30);
+  const { port } = shortPagePort();
+  const { catalog } = await compactInventoryFixture('native-replay-source', port);
+  const source = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId: 'native-replay-source', documents: port });
+  const inventory = createInventoryOnce({ storage: source, catalog, clock });
+  const position = { itemId: 'item', placementNodeId: 'source' };
+  const receive = { operationId: 'receive', occurredAtEpochMs: 4, to: position, amount: stockAmount('3', 'piece') };
+  const original = await inventory.stock.receive(receive);
+  await inventory.placement.define({ operationId: 'parcel', occurredAtEpochMs: 5, nodeId: 'parcel',
+    placementNode: { acceptsPlacement: true } });
+  const move = { operationId: 'shelve', occurredAtEpochMs: 6, nodeId: 'parcel', into: 'source' };
+  const moved = await inventory.placement.move(move);
+
+  const world = await inventory.read.world();
+  for (const event of Object.values(world.projection.events))
+    expect(event.operationReplay, event.operationId).toBeDefined();
+  const reseeded = createInventoryOnce({ catalog, clock, storage: createAtomicDocumentInventoryOnceDurableStorage({
+    namespaceId: 'native-replay-target', documents: shortPagePort().port, initialWorld: world }) });
+  await expect(reseeded.stock.receive(receive)).resolves.toMatchObject({ replayed: true, receipt: original.receipt });
+  await expect(reseeded.placement.move(move)).resolves.toMatchObject({ replayed: true, receipt: moved.receipt });
+});
