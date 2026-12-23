@@ -201,8 +201,8 @@ stock events, and for unchanged catalogue declarations. The
 SQLite count-history probe read 22 historical deltas with 8 unrelated
 receipts and 112 with 64. Its indexed path previously read zero.
 
-For projections determined solely by stock events, verify that these
-operations load no world and read no unrelated history as the journal grows.
-Check the retained receipt and replay as well as the stored projection.
-An extension that derives facts from counts or reservations themselves
-must still update those facts even when no stock event is emitted.
+An extension whose projection is determined solely by journal events declares
+`factsChangeOnlyWithEvents`. These operations then load no world and read no
+unrelated history as the journal grows, including on exact retry. An extension
+that derives facts from counts or reservations themselves leaves it unset and
+still updates those facts when no stock event is emitted.

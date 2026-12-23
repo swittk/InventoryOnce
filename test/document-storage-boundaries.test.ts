@@ -1995,3 +1995,158 @@ it('keeps replay evidence on natively committed events so a reseeded world still
   await expect(reseeded.stock.receive(receive)).resolves.toMatchObject({ replayed: true, receipt: original.receipt });
   await expect(reseeded.placement.move(move)).resolves.toMatchObject({ replayed: true, receipt: moved.receipt });
 });
+
+it.each(['with an event projector', 'with only a world projector'])(
+  'publishes eventless work %s from indexed rows at any journal length when facts follow events',
+  async (mode) => {
+    /** Run the same eventless commands after the given amount of unrelated history; return their read counts. */
+    const run = async (unrelatedReceipts: number) => {
+      const { port } = shortPagePort();
+      const namespaceId = 'events-only-facts';
+      let guarded = false;
+      let reads = 0;
+      /** Refuse whole-world snapshots and count every row the guarded commands ask the database for. */
+      const observed: InventoryOnceAtomicDocumentPort = {
+        ...port,
+        read: async (family, id) => {
+          const row = await port.read(family, id);
+          if (guarded) {
+            reads++;
+            if (row?.kind === 'published-world-v1') throw new Error('eventless work loaded a world');
+          }
+          return row;
+        },
+        readMany: async (family, ids) => {
+          if (guarded) reads += ids.length;
+          return port.readMany(family, ids);
+        },
+        readJournalPostings: async (query) => {
+          if (guarded) reads++;
+          return port.readJournalPostings(query);
+        },
+        readStateRecords: async (query) => {
+          if (guarded) reads++;
+          return port.readStateRecords(query);
+        },
+        create: async (family, id, row) => {
+          if (guarded && row.kind === 'published-world-v1') throw new Error('eventless work wrote a world');
+          return port.create(family, id, row);
+        },
+      };
+      const catalog = defineInventoryCatalog({
+        itemRevisions: ['supply', 'unrelated'].map(itemId => defineScalarInventoryItem({ itemId, revisionId: itemId + '-v1', unit: 'piece' })),
+        activeItemRevisionIds: { supply: 'supply-v1', unrelated: 'unrelated-v1' },
+      });
+      /** The only host fact is the number of journal events, so only an event can change it. */
+      const extension = {
+        factKinds: ['event-count'],
+        factsChangeOnlyWithEvents: true,
+        projectWorld: (world: { readonly projection: { readonly events: object } }) =>
+          [inventoryOnceStateFact('event-count', 'all', Object.keys(world.projection.events).length)],
+        ...(mode === 'with only a world projector' ? {} : {
+          /** Advance the count by the one event being published. */
+          async projectEvent(_event: unknown, _roots: unknown, facts: { value<T>(kind: string, key: string): Promise<T | undefined> }) {
+            return [inventoryOnceStateFact('event-count', 'all', (await facts.value<number>('event-count', 'all'))! + 1)];
+          },
+        }),
+      };
+      const open = () => createAtomicDocumentInventoryOnceDurableStorage({ documents: observed, namespaceId, extension });
+      const storage = open();
+      const inventory = createInventoryOnce({ storage, catalog, clock: { nowEpochMs: () => 100 } });
+      await inventory.stock.receive({ operationId: 'stock', occurredAtEpochMs: 1,
+        to: { itemId: 'supply', placementNodeId: 'store' }, amount: stockAmount('5', 'piece') });
+      for (let index = 0; index < unrelatedReceipts; index++)
+        await inventory.stock.receive({ operationId: 'unrelated-' + index, occurredAtEpochMs: 2,
+          to: { itemId: 'unrelated', placementNodeId: 'elsewhere' }, amount: stockAmount('1', 'piece') });
+      const selector = { itemId: 'supply', withinPlacementNodeIds: ['store'] };
+      const count = { operationId: 'count-start', countId: 'count', startedAtEpochMs: 3, selector };
+      const position = (await inventory.read.positions({ itemId: 'supply' }))[0]!;
+      const extend = { operationId: 'unchanged-catalog', occurredAtEpochMs: 4, extension: {
+        itemRevisions: [...Object.values(catalog.itemRevisions)],
+        activeItemRevisionIds: { supply: 'supply-v1' },
+      } };
+      const commands = (client: typeof inventory) => [
+        () => client.counts.start(count),
+        () => client.counts.observe({ operationId: 'count-observe', countId: 'count', observedAtEpochMs: 4,
+          observations: [{ position: position.key, measurements: position.measurements }] }),
+        () => client.counts.reconcile({ operationId: 'count-reconcile', countId: 'count', completedAtEpochMs: 5 }),
+        () => client.counts.start({ ...count, operationId: 'second-start', countId: 'second' }),
+        () => client.counts.abandon({ operationId: 'count-abandon', countId: 'second', occurredAtEpochMs: 5, reason: 'Not needed.' }),
+        () => client.reservations.reserve({ operationId: 'reserve', reservationId: 'hold', itemRevisionId: 'supply-v1',
+          selector: { itemId: 'supply' }, requested: parseQuantity('1', 'piece'), createdAtEpochMs: 6 }),
+        () => client.reservations.release({ operationId: 'release', reservationId: 'hold', occurredAtEpochMs: 7 }),
+        () => client.catalog.extend(extend),
+      ];
+      const facts = new InventoryOnceIndexedState(port, namespaceId);
+      const events = unrelatedReceipts + 1;
+      const perCommand: number[] = [];
+      guarded = true;
+      for (const command of commands(inventory)) {
+        reads = 0;
+        expect(await command()).toMatchObject({ replayed: false });
+        perCommand.push(reads);
+        expect(await facts.value('event-count', 'all')).toBe(events);
+      }
+      const head = await storage.readSegmentedStockHead();
+      expect(head.recordSequence).toBe(events);
+      // A cold adapter returns the retained receipts without publishing or loading anything.
+      const cold = createInventoryOnce({ storage: open(), catalog, clock: { nowEpochMs: () => 200 } });
+      for (const command of commands(cold)) {
+        reads = 0;
+        expect(await command()).toMatchObject({ replayed: true });
+        perCommand.push(reads);
+      }
+      expect(await storage.readSegmentedStockHead()).toEqual(head);
+      return perCommand;
+    };
+    const short = await run(8);
+    expect(await run(64)).toEqual(short);
+    expect(await run(256)).toEqual(short);
+  },
+  60_000,
+);
+
+it('repairs an interrupted eventless publication from indexed rows and replays its receipt', async () => {
+  const { port } = shortPagePort();
+  const namespaceId = 'events-only-repair';
+  let interrupt = false;
+  /** Lose the first current-row write after the count head is published, and refuse world snapshots. */
+  const observed: InventoryOnceAtomicDocumentPort = {
+    ...port,
+    read: async (family, id) => {
+      const row = await port.read(family, id);
+      if (interrupt && row?.kind === 'published-world-v1') throw new Error('eventless work loaded a world');
+      return row;
+    },
+    create: async (family, id, row) => {
+      if (interrupt && row.recordKind === InventoryOnceStateRecordKind.Count) {
+        interrupt = false;
+        throw new Error('lost count row');
+      }
+      return port.create(family, id, row);
+    },
+  };
+  const catalog = defineInventoryCatalog({
+    itemRevisions: [defineScalarInventoryItem({ itemId: 'supply', revisionId: 'v1', unit: 'piece' })],
+    activeItemRevisionIds: { supply: 'v1' },
+  });
+  const extension = {
+    factKinds: ['host-kind'],
+    factsChangeOnlyWithEvents: true,
+    projectWorld: () => [inventoryOnceStateFact('host-kind', 'all', 'events')],
+  };
+  const open = () => createInventoryOnce({ catalog, clock: { nowEpochMs: () => 100 },
+    storage: createAtomicDocumentInventoryOnceDurableStorage({ documents: observed, namespaceId, extension }) });
+  const inventory = open();
+  // With only a world projector the receipt itself needs a world, so interruption starts afterwards.
+  await inventory.stock.receive({ operationId: 'stock', occurredAtEpochMs: 1,
+    to: { itemId: 'supply', placementNodeId: 'store' }, amount: stockAmount('5', 'piece') });
+  const start = { operationId: 'start', countId: 'count', startedAtEpochMs: 2,
+    selector: { itemId: 'supply', withinPlacementNodeIds: ['store'] } };
+  interrupt = true;
+  await expect(inventory.counts.start(start)).rejects.toThrow('lost count row');
+  const cold = open();
+  expect(await cold.counts.start(start)).toMatchObject({ replayed: true, count: { countId: 'count' } });
+  const facts = new InventoryOnceIndexedState(port, namespaceId);
+  expect(await facts.value(InventoryOnceStateRecordKind.Count, 'count')).toMatchObject({ countId: 'count' });
+});
