@@ -206,3 +206,7 @@ An extension whose projection is determined solely by journal events declares
 unrelated history as the journal grows, including on exact retry. An extension
 that derives facts from counts or reservations themselves leaves it unset and
 still updates those facts when no stock event is emitted.
+
+Like every indexed publication, these append one world delta and write no new
+checkpoint. The next whole-world read or full-world publication replays the
+deltas accumulated since the last one.

@@ -535,7 +535,11 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   private readonly beforeStatePageKinds?: ReadonlySet<string>;
   /** A full-world projection cannot be advanced by a native event without an incremental projection. */
   private readonly worldProjectionOnly: boolean;
-  /** Publications without a journal event must rebuild host facts from the whole world. */
+  /**
+   * Publications without a journal event rebuild host facts from the whole world, unless the extension declares
+   * that its facts change only with events. Those publish from indexed rows and, like every indexed publication,
+   * append a world delta that the next whole-world read replays.
+   */
   private readonly eventlessNeedsWorldProjection: boolean;
   /** Atomic row storage for the selected document namespace. */
   private readonly documents: InventoryOnceAtomicDocumentPort;
