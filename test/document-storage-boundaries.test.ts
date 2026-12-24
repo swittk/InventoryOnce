@@ -2124,6 +2124,10 @@ it.each(['with an event projector', 'with only a world projector'])(
       expect(world.counts.counts.count).toMatchObject({ status: InventoryCountStatus.Completed });
       expect(world.counts.counts.second).toMatchObject({ status: InventoryCountStatus.Abandoned });
       expect(world.reservations.reservations.hold).toMatchObject({ status: InventoryReservationStatus.Released });
+      // Replay retains each lifecycle operation beside the row it changed.
+      expect(Object.keys(world.counts.operations).sort()).toEqual(
+        ['count-abandon', 'count-observe', 'count-reconcile', 'count-start', 'second-start']);
+      expect(Object.keys(world.reservations.operations).sort()).toEqual(['release', 'reserve']);
       return perCommand;
     };
     const short = await run(8);

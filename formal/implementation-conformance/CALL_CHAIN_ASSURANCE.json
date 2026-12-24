@@ -46687,10 +46687,10 @@
                 "column": 3,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:125075:<anonymous@2201>",
+                "id": "test/document-storage-boundaries.test.ts:125410:<anonymous@2205>",
                 "kind": "ArrowFunction",
-                "line": 2201,
-                "name": "<anonymous@2201>",
+                "line": 2205,
+                "name": "<anonymous@2205>",
                 "reason": "external-callback-dispatch"
               },
               {
