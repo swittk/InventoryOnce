@@ -1,7 +1,7 @@
 {
   "counts": {
-    "callables": 9097,
-    "edges": 27311,
+    "callables": 9102,
+    "edges": 27329,
     "publicEntries": 733,
     "publicEntriesWithTargets": 733,
     "publicEntriesWithWitnesses": 733,
@@ -11046,9 +11046,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:53228:commitSegmentedStockEvent",
+                "id": "src/document-storage/atomic-document-storage.ts:54068:commitSegmentedStockEvent",
                 "kind": "MethodDeclaration",
-                "line": 1169,
+                "line": 1185,
                 "name": "commitSegmentedStockEvent",
                 "reason": "resolved-call"
               },
@@ -11056,9 +11056,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:90217:stockEventStatePlan",
+                "id": "src/document-storage/atomic-document-storage.ts:91057:stockEventStatePlan",
                 "kind": "MethodDeclaration",
-                "line": 1999,
+                "line": 2015,
                 "name": "stockEventStatePlan",
                 "reason": "resolved-call"
               },
@@ -36360,9 +36360,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:53228:commitSegmentedStockEvent",
+                "id": "src/document-storage/atomic-document-storage.ts:54068:commitSegmentedStockEvent",
                 "kind": "MethodDeclaration",
-                "line": 1169,
+                "line": 1185,
                 "name": "commitSegmentedStockEvent",
                 "reason": "resolved-call"
               },
@@ -36370,9 +36370,9 @@
                 "column": 1,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:185605:assertHeadCanClaimOperation",
+                "id": "src/document-storage/atomic-document-storage.ts:186433:assertHeadCanClaimOperation",
                 "kind": "FunctionDeclaration",
-                "line": 4083,
+                "line": 4099,
                 "name": "assertHeadCanClaimOperation",
                 "reason": "resolved-call"
               },
@@ -36684,9 +36684,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:53228:commitSegmentedStockEvent",
+                "id": "src/document-storage/atomic-document-storage.ts:54068:commitSegmentedStockEvent",
                 "kind": "MethodDeclaration",
-                "line": 1169,
+                "line": 1185,
                 "name": "commitSegmentedStockEvent",
                 "reason": "resolved-call"
               },
@@ -36694,9 +36694,9 @@
                 "column": 1,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:185605:assertHeadCanClaimOperation",
+                "id": "src/document-storage/atomic-document-storage.ts:186433:assertHeadCanClaimOperation",
                 "kind": "FunctionDeclaration",
-                "line": 4083,
+                "line": 4099,
                 "name": "assertHeadCanClaimOperation",
                 "reason": "resolved-call"
               },
@@ -36836,9 +36836,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:117957:readWorld",
+                "id": "src/document-storage/atomic-document-storage.ts:118797:readWorld",
                 "kind": "MethodDeclaration",
-                "line": 2580,
+                "line": 2596,
                 "name": "readWorld",
                 "reason": "resolved-call"
               },
@@ -36846,9 +36846,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:161738:readWorldFromHead",
+                "id": "src/document-storage/atomic-document-storage.ts:162578:readWorldFromHead",
                 "kind": "MethodDeclaration",
-                "line": 3555,
+                "line": 3571,
                 "name": "readWorldFromHead",
                 "reason": "resolved-call"
               },
@@ -36917,9 +36917,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:53228:commitSegmentedStockEvent",
+                "id": "src/document-storage/atomic-document-storage.ts:54068:commitSegmentedStockEvent",
                 "kind": "MethodDeclaration",
-                "line": 1169,
+                "line": 1185,
                 "name": "commitSegmentedStockEvent",
                 "reason": "resolved-call"
               },
@@ -36927,9 +36927,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:90217:stockEventStatePlan",
+                "id": "src/document-storage/atomic-document-storage.ts:91057:stockEventStatePlan",
                 "kind": "MethodDeclaration",
-                "line": 1999,
+                "line": 2015,
                 "name": "stockEventStatePlan",
                 "reason": "resolved-call"
               },
@@ -36998,20 +36998,30 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:117957:readWorld",
+                "id": "src/document-storage/atomic-document-storage.ts:125713:complete",
                 "kind": "MethodDeclaration",
-                "line": 2580,
-                "name": "readWorld",
+                "line": 2751,
+                "name": "complete",
                 "reason": "resolved-call"
               },
               {
-                "column": 3,
-                "file": "src/document-storage/atomic-document-storage.ts",
+                "column": 1,
+                "file": "src/storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:161738:readWorldFromHead",
-                "kind": "MethodDeclaration",
-                "line": 3555,
-                "name": "readWorldFromHead",
+                "id": "src/storage.ts:173359:materializeInventoryDurableOperationWorld",
+                "kind": "FunctionDeclaration",
+                "line": 3471,
+                "name": "materializeInventoryDurableOperationWorld",
+                "reason": "resolved-call"
+              },
+              {
+                "column": 1,
+                "file": "src/storage.ts",
+                "hasBody": true,
+                "id": "src/storage.ts:177960:validateInventoryDurablePlanAgainstBase",
+                "kind": "FunctionDeclaration",
+                "line": 3601,
+                "name": "validateInventoryDurablePlanAgainstBase",
                 "reason": "resolved-call"
               },
               {
@@ -37079,9 +37089,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:53228:commitSegmentedStockEvent",
+                "id": "src/document-storage/atomic-document-storage.ts:54068:commitSegmentedStockEvent",
                 "kind": "MethodDeclaration",
-                "line": 1169,
+                "line": 1185,
                 "name": "commitSegmentedStockEvent",
                 "reason": "resolved-call"
               },
@@ -37089,9 +37099,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:90217:stockEventStatePlan",
+                "id": "src/document-storage/atomic-document-storage.ts:91057:stockEventStatePlan",
                 "kind": "MethodDeclaration",
-                "line": 1999,
+                "line": 2015,
                 "name": "stockEventStatePlan",
                 "reason": "resolved-call"
               },
@@ -38681,9 +38691,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:79645:commitSegmentedCountOperation",
+                "id": "src/document-storage/atomic-document-storage.ts:80485:commitSegmentedCountOperation",
                 "kind": "MethodDeclaration",
-                "line": 1760,
+                "line": 1776,
                 "name": "commitSegmentedCountOperation",
                 "reason": "resolved-call"
               },
@@ -40677,9 +40687,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:53228:commitSegmentedStockEvent",
+                "id": "src/document-storage/atomic-document-storage.ts:54068:commitSegmentedStockEvent",
                 "kind": "MethodDeclaration",
-                "line": 1169,
+                "line": 1185,
                 "name": "commitSegmentedStockEvent",
                 "reason": "resolved-call"
               },
@@ -40687,9 +40697,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:90217:stockEventStatePlan",
+                "id": "src/document-storage/atomic-document-storage.ts:91057:stockEventStatePlan",
                 "kind": "MethodDeclaration",
-                "line": 1999,
+                "line": 2015,
                 "name": "stockEventStatePlan",
                 "reason": "resolved-call"
               },
@@ -40920,9 +40930,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:137397:beginMigrationManifest",
+                "id": "src/document-storage/atomic-document-storage.ts:138237:beginMigrationManifest",
                 "kind": "MethodDeclaration",
-                "line": 3006,
+                "line": 3022,
                 "name": "beginMigrationManifest",
                 "reason": "resolved-call"
               },
@@ -40991,9 +41001,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:124873:complete",
+                "id": "src/document-storage/atomic-document-storage.ts:125713:complete",
                 "kind": "MethodDeclaration",
-                "line": 2735,
+                "line": 2751,
                 "name": "complete",
                 "reason": "resolved-call"
               },
@@ -41062,9 +41072,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:53228:commitSegmentedStockEvent",
+                "id": "src/document-storage/atomic-document-storage.ts:54068:commitSegmentedStockEvent",
                 "kind": "MethodDeclaration",
-                "line": 1169,
+                "line": 1185,
                 "name": "commitSegmentedStockEvent",
                 "reason": "resolved-call"
               },
@@ -41072,9 +41082,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:90217:stockEventStatePlan",
+                "id": "src/document-storage/atomic-document-storage.ts:91057:stockEventStatePlan",
                 "kind": "MethodDeclaration",
-                "line": 1999,
+                "line": 2015,
                 "name": "stockEventStatePlan",
                 "reason": "resolved-call"
               },
@@ -41610,9 +41620,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:120762:begin",
+                "id": "src/document-storage/atomic-document-storage.ts:121602:begin",
                 "kind": "MethodDeclaration",
-                "line": 2640,
+                "line": 2656,
                 "name": "begin",
                 "reason": "resolved-call"
               },
@@ -41681,9 +41691,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:137397:beginMigrationManifest",
+                "id": "src/document-storage/atomic-document-storage.ts:138237:beginMigrationManifest",
                 "kind": "MethodDeclaration",
-                "line": 3006,
+                "line": 3022,
                 "name": "beginMigrationManifest",
                 "reason": "resolved-call"
               },
@@ -46666,21 +46676,21 @@
             "chain": [
               {
                 "column": 1,
-                "file": "test/indexed-reservations.test.ts",
+                "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test-root:test/indexed-reservations.test.ts",
+                "id": "test-root:test/document-storage-boundaries.test.ts",
                 "kind": "TestRoot",
                 "line": 1,
-                "name": "test/indexed-reservations.test.ts"
+                "name": "test/document-storage-boundaries.test.ts"
               },
               {
-                "column": 83,
-                "file": "test/indexed-reservations.test.ts",
+                "column": 3,
+                "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/indexed-reservations.test.ts:113606:<anonymous@1916>",
+                "id": "test/document-storage-boundaries.test.ts:124556:<anonymous@2195>",
                 "kind": "ArrowFunction",
-                "line": 1916,
-                "name": "<anonymous@1916>",
+                "line": 2195,
+                "name": "<anonymous@2195>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -46704,7 +46714,7 @@
                 "reason": "interface-to-implementation"
               }
             ],
-            "test": "test/indexed-reservations.test.ts"
+            "test": "test/document-storage-boundaries.test.ts"
           }
         }
       ]
@@ -52720,9 +52730,9 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:134163:abort",
+          "id": "src/document-storage/atomic-document-storage.ts:135003:abort",
           "kind": "MethodDeclaration",
-          "line": 2934,
+          "line": 2950,
           "name": "abort"
         }
       ],
@@ -52778,9 +52788,9 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:134163:abort",
+            "id": "src/document-storage/atomic-document-storage.ts:135003:abort",
             "kind": "MethodDeclaration",
-            "line": 2934,
+            "line": 2950,
             "name": "abort"
           },
           "witness": {
@@ -52808,9 +52818,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:134163:abort",
+                "id": "src/document-storage/atomic-document-storage.ts:135003:abort",
                 "kind": "MethodDeclaration",
-                "line": 2934,
+                "line": 2950,
                 "name": "abort",
                 "reason": "resolved-call"
               }
@@ -52835,9 +52845,9 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:145676:abortMigrationManifest",
+          "id": "src/document-storage/atomic-document-storage.ts:146516:abortMigrationManifest",
           "kind": "MethodDeclaration",
-          "line": 3184,
+          "line": 3200,
           "name": "abortMigrationManifest"
         }
       ],
@@ -52923,9 +52933,9 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:145676:abortMigrationManifest",
+            "id": "src/document-storage/atomic-document-storage.ts:146516:abortMigrationManifest",
             "kind": "MethodDeclaration",
-            "line": 3184,
+            "line": 3200,
             "name": "abortMigrationManifest"
           },
           "witness": {
@@ -52983,9 +52993,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:145676:abortMigrationManifest",
+                "id": "src/document-storage/atomic-document-storage.ts:146516:abortMigrationManifest",
                 "kind": "MethodDeclaration",
-                "line": 3184,
+                "line": 3200,
                 "name": "abortMigrationManifest",
                 "reason": "interface-to-implementation"
               }
@@ -53010,9 +53020,9 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:120762:begin",
+          "id": "src/document-storage/atomic-document-storage.ts:121602:begin",
           "kind": "MethodDeclaration",
-          "line": 2640,
+          "line": 2656,
           "name": "begin"
         }
       ],
@@ -53078,9 +53088,9 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:120762:begin",
+            "id": "src/document-storage/atomic-document-storage.ts:121602:begin",
             "kind": "MethodDeclaration",
-            "line": 2640,
+            "line": 2656,
             "name": "begin"
           },
           "witness": {
@@ -53108,9 +53118,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:120762:begin",
+                "id": "src/document-storage/atomic-document-storage.ts:121602:begin",
                 "kind": "MethodDeclaration",
-                "line": 2640,
+                "line": 2656,
                 "name": "begin",
                 "reason": "resolved-call"
               }
@@ -53135,9 +53145,9 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:137397:beginMigrationManifest",
+          "id": "src/document-storage/atomic-document-storage.ts:138237:beginMigrationManifest",
           "kind": "MethodDeclaration",
-          "line": 3006,
+          "line": 3022,
           "name": "beginMigrationManifest"
         }
       ],
@@ -53203,9 +53213,9 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:137397:beginMigrationManifest",
+            "id": "src/document-storage/atomic-document-storage.ts:138237:beginMigrationManifest",
             "kind": "MethodDeclaration",
-            "line": 3006,
+            "line": 3022,
             "name": "beginMigrationManifest"
           },
           "witness": {
@@ -53233,9 +53243,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:137397:beginMigrationManifest",
+                "id": "src/document-storage/atomic-document-storage.ts:138237:beginMigrationManifest",
                 "kind": "MethodDeclaration",
-                "line": 3006,
+                "line": 3022,
                 "name": "beginMigrationManifest",
                 "reason": "resolved-call"
               }
@@ -53260,9 +53270,9 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:124873:complete",
+          "id": "src/document-storage/atomic-document-storage.ts:125713:complete",
           "kind": "MethodDeclaration",
-          "line": 2735,
+          "line": 2751,
           "name": "complete"
         }
       ],
@@ -53328,9 +53338,9 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:124873:complete",
+            "id": "src/document-storage/atomic-document-storage.ts:125713:complete",
             "kind": "MethodDeclaration",
-            "line": 2735,
+            "line": 2751,
             "name": "complete"
           },
           "witness": {
@@ -53358,9 +53368,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:124873:complete",
+                "id": "src/document-storage/atomic-document-storage.ts:125713:complete",
                 "kind": "MethodDeclaration",
-                "line": 2735,
+                "line": 2751,
                 "name": "complete",
                 "reason": "resolved-call"
               }
@@ -53385,9 +53395,9 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:142600:completeMigrationManifest",
+          "id": "src/document-storage/atomic-document-storage.ts:143440:completeMigrationManifest",
           "kind": "MethodDeclaration",
-          "line": 3121,
+          "line": 3137,
           "name": "completeMigrationManifest"
         }
       ],
@@ -53473,9 +53483,9 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:142600:completeMigrationManifest",
+            "id": "src/document-storage/atomic-document-storage.ts:143440:completeMigrationManifest",
             "kind": "MethodDeclaration",
-            "line": 3121,
+            "line": 3137,
             "name": "completeMigrationManifest"
           },
           "witness": {
@@ -53533,9 +53543,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:142600:completeMigrationManifest",
+                "id": "src/document-storage/atomic-document-storage.ts:143440:completeMigrationManifest",
                 "kind": "MethodDeclaration",
-                "line": 3121,
+                "line": 3137,
                 "name": "completeMigrationManifest",
                 "reason": "interface-to-implementation"
               }
@@ -53560,9 +53570,9 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:136815:listApplyingMigrationManifests",
+          "id": "src/document-storage/atomic-document-storage.ts:137655:listApplyingMigrationManifests",
           "kind": "MethodDeclaration",
-          "line": 2991,
+          "line": 3007,
           "name": "listApplyingMigrationManifests"
         }
       ],
@@ -53628,9 +53638,9 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:136815:listApplyingMigrationManifests",
+            "id": "src/document-storage/atomic-document-storage.ts:137655:listApplyingMigrationManifests",
             "kind": "MethodDeclaration",
-            "line": 2991,
+            "line": 3007,
             "name": "listApplyingMigrationManifests"
           },
           "witness": {
@@ -53658,9 +53668,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:136815:listApplyingMigrationManifests",
+                "id": "src/document-storage/atomic-document-storage.ts:137655:listApplyingMigrationManifests",
                 "kind": "MethodDeclaration",
-                "line": 2991,
+                "line": 3007,
                 "name": "listApplyingMigrationManifests",
                 "reason": "resolved-call"
               }
@@ -53685,9 +53695,9 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:120155:listApplyingOperations",
+          "id": "src/document-storage/atomic-document-storage.ts:120995:listApplyingOperations",
           "kind": "MethodDeclaration",
-          "line": 2623,
+          "line": 2639,
           "name": "listApplyingOperations"
         }
       ],
@@ -53743,9 +53753,9 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:120155:listApplyingOperations",
+            "id": "src/document-storage/atomic-document-storage.ts:120995:listApplyingOperations",
             "kind": "MethodDeclaration",
-            "line": 2623,
+            "line": 2639,
             "name": "listApplyingOperations"
           },
           "witness": {
@@ -53773,9 +53783,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:120155:listApplyingOperations",
+                "id": "src/document-storage/atomic-document-storage.ts:120995:listApplyingOperations",
                 "kind": "MethodDeclaration",
-                "line": 2623,
+                "line": 2639,
                 "name": "listApplyingOperations",
                 "reason": "resolved-call"
               }
@@ -53800,9 +53810,9 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:136089:readMigrationManifest",
+          "id": "src/document-storage/atomic-document-storage.ts:136929:readMigrationManifest",
           "kind": "MethodDeclaration",
-          "line": 2975,
+          "line": 2991,
           "name": "readMigrationManifest"
         }
       ],
@@ -53868,9 +53878,9 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:136089:readMigrationManifest",
+            "id": "src/document-storage/atomic-document-storage.ts:136929:readMigrationManifest",
             "kind": "MethodDeclaration",
-            "line": 2975,
+            "line": 2991,
             "name": "readMigrationManifest"
           },
           "witness": {
@@ -53898,9 +53908,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:136089:readMigrationManifest",
+                "id": "src/document-storage/atomic-document-storage.ts:136929:readMigrationManifest",
                 "kind": "MethodDeclaration",
-                "line": 2975,
+                "line": 2991,
                 "name": "readMigrationManifest",
                 "reason": "resolved-call"
               }
@@ -53925,9 +53935,9 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:118868:readOperation",
+          "id": "src/document-storage/atomic-document-storage.ts:119708:readOperation",
           "kind": "MethodDeclaration",
-          "line": 2601,
+          "line": 2617,
           "name": "readOperation"
         }
       ],
@@ -53983,9 +53993,9 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:118868:readOperation",
+            "id": "src/document-storage/atomic-document-storage.ts:119708:readOperation",
             "kind": "MethodDeclaration",
-            "line": 2601,
+            "line": 2617,
             "name": "readOperation"
           },
           "witness": {
@@ -54013,9 +54023,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:118868:readOperation",
+                "id": "src/document-storage/atomic-document-storage.ts:119708:readOperation",
                 "kind": "MethodDeclaration",
-                "line": 2601,
+                "line": 2617,
                 "name": "readOperation",
                 "reason": "resolved-call"
               }
@@ -54040,9 +54050,9 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:117957:readWorld",
+          "id": "src/document-storage/atomic-document-storage.ts:118797:readWorld",
           "kind": "MethodDeclaration",
-          "line": 2580,
+          "line": 2596,
           "name": "readWorld"
         }
       ],
@@ -54098,9 +54108,9 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:117957:readWorld",
+            "id": "src/document-storage/atomic-document-storage.ts:118797:readWorld",
             "kind": "MethodDeclaration",
-            "line": 2580,
+            "line": 2596,
             "name": "readWorld"
           },
           "witness": {
@@ -54128,9 +54138,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:117957:readWorld",
+                "id": "src/document-storage/atomic-document-storage.ts:118797:readWorld",
                 "kind": "MethodDeclaration",
-                "line": 2580,
+                "line": 2596,
                 "name": "readWorld",
                 "reason": "resolved-call"
               }
@@ -54155,9 +54165,9 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:124363:writeCounts",
+          "id": "src/document-storage/atomic-document-storage.ts:125203:writeCounts",
           "kind": "MethodDeclaration",
-          "line": 2721,
+          "line": 2737,
           "name": "writeCounts"
         }
       ],
@@ -54213,9 +54223,9 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:124363:writeCounts",
+            "id": "src/document-storage/atomic-document-storage.ts:125203:writeCounts",
             "kind": "MethodDeclaration",
-            "line": 2721,
+            "line": 2737,
             "name": "writeCounts"
           },
           "witness": {
@@ -54273,9 +54283,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:124363:writeCounts",
+                "id": "src/document-storage/atomic-document-storage.ts:125203:writeCounts",
                 "kind": "MethodDeclaration",
-                "line": 2721,
+                "line": 2737,
                 "name": "writeCounts",
                 "reason": "interface-to-implementation"
               }
@@ -54300,9 +54310,9 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:123088:writeEvent",
+          "id": "src/document-storage/atomic-document-storage.ts:123928:writeEvent",
           "kind": "MethodDeclaration",
-          "line": 2688,
+          "line": 2704,
           "name": "writeEvent"
         }
       ],
@@ -54358,9 +54368,9 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:123088:writeEvent",
+            "id": "src/document-storage/atomic-document-storage.ts:123928:writeEvent",
             "kind": "MethodDeclaration",
-            "line": 2688,
+            "line": 2704,
             "name": "writeEvent"
           },
           "witness": {
@@ -54418,9 +54428,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:123088:writeEvent",
+                "id": "src/document-storage/atomic-document-storage.ts:123928:writeEvent",
                 "kind": "MethodDeclaration",
-                "line": 2688,
+                "line": 2704,
                 "name": "writeEvent",
                 "reason": "interface-to-implementation"
               }
@@ -54445,9 +54455,9 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:140237:writeMigrationWorld",
+          "id": "src/document-storage/atomic-document-storage.ts:141077:writeMigrationWorld",
           "kind": "MethodDeclaration",
-          "line": 3069,
+          "line": 3085,
           "name": "writeMigrationWorld"
         }
       ],
@@ -54533,9 +54543,9 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:140237:writeMigrationWorld",
+            "id": "src/document-storage/atomic-document-storage.ts:141077:writeMigrationWorld",
             "kind": "MethodDeclaration",
-            "line": 3069,
+            "line": 3085,
             "name": "writeMigrationWorld"
           },
           "witness": {
@@ -54593,9 +54603,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:140237:writeMigrationWorld",
+                "id": "src/document-storage/atomic-document-storage.ts:141077:writeMigrationWorld",
                 "kind": "MethodDeclaration",
-                "line": 3069,
+                "line": 3085,
                 "name": "writeMigrationWorld",
                 "reason": "interface-to-implementation"
               }
@@ -54620,9 +54630,9 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:123564:writeProjection",
+          "id": "src/document-storage/atomic-document-storage.ts:124404:writeProjection",
           "kind": "MethodDeclaration",
-          "line": 2698,
+          "line": 2714,
           "name": "writeProjection"
         }
       ],
@@ -54678,9 +54688,9 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:123564:writeProjection",
+            "id": "src/document-storage/atomic-document-storage.ts:124404:writeProjection",
             "kind": "MethodDeclaration",
-            "line": 2698,
+            "line": 2714,
             "name": "writeProjection"
           },
           "witness": {
@@ -54738,9 +54748,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:123564:writeProjection",
+                "id": "src/document-storage/atomic-document-storage.ts:124404:writeProjection",
                 "kind": "MethodDeclaration",
-                "line": 2698,
+                "line": 2714,
                 "name": "writeProjection",
                 "reason": "interface-to-implementation"
               }
@@ -54765,9 +54775,9 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:124583:writeReceipt",
+          "id": "src/document-storage/atomic-document-storage.ts:125423:writeReceipt",
           "kind": "MethodDeclaration",
-          "line": 2726,
+          "line": 2742,
           "name": "writeReceipt"
         }
       ],
@@ -54833,9 +54843,9 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:124583:writeReceipt",
+            "id": "src/document-storage/atomic-document-storage.ts:125423:writeReceipt",
             "kind": "MethodDeclaration",
-            "line": 2726,
+            "line": 2742,
             "name": "writeReceipt"
           },
           "witness": {
@@ -54893,9 +54903,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:124583:writeReceipt",
+                "id": "src/document-storage/atomic-document-storage.ts:125423:writeReceipt",
                 "kind": "MethodDeclaration",
-                "line": 2726,
+                "line": 2742,
                 "name": "writeReceipt",
                 "reason": "interface-to-implementation"
               }
@@ -54920,9 +54930,9 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:124090:writeReservations",
+          "id": "src/document-storage/atomic-document-storage.ts:124930:writeReservations",
           "kind": "MethodDeclaration",
-          "line": 2712,
+          "line": 2728,
           "name": "writeReservations"
         }
       ],
@@ -54978,9 +54988,9 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:124090:writeReservations",
+            "id": "src/document-storage/atomic-document-storage.ts:124930:writeReservations",
             "kind": "MethodDeclaration",
-            "line": 2712,
+            "line": 2728,
             "name": "writeReservations"
           },
           "witness": {
@@ -55038,9 +55048,9 @@
                 "column": 3,
                 "file": "src/document-storage/atomic-document-storage.ts",
                 "hasBody": true,
-                "id": "src/document-storage/atomic-document-storage.ts:124090:writeReservations",
+                "id": "src/document-storage/atomic-document-storage.ts:124930:writeReservations",
                 "kind": "MethodDeclaration",
-                "line": 2712,
+                "line": 2728,
                 "name": "writeReservations",
                 "reason": "interface-to-implementation"
               }

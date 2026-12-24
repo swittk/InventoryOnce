@@ -2189,3 +2189,42 @@ it('repairs an interrupted eventless publication from indexed rows and replays i
   expect(await facts.value(InventoryOnceStateRecordKind.Count, 'count')).toMatchObject({ countId: 'count' });
   expect(await facts.value('host-kind', 'all')).toBe('events');
 });
+
+it.each(['with no extension', 'with an opted-in world projector'])(
+  'materializes a reservation narrowed to a descendant location %s, after that location moves away',
+  async (mode) => {
+    const { port } = shortPagePort();
+    const namespaceId = 'narrowed-replay';
+    const catalog = defineInventoryCatalog({
+      itemRevisions: [defineScalarInventoryItem({ itemId: 'supply', revisionId: 'v1', unit: 'piece' })],
+      activeItemRevisionIds: { supply: 'v1' },
+    });
+    const extension: InventoryOnceDocumentExtension | undefined = mode === 'with no extension' ? undefined : {
+      /** The single host row kind. */
+      factKinds: ['host-kind'],
+      /** The fixed value cannot change without an event. */
+      factsChangeOnlyWithEvents: true,
+      /** Publish a constant row. */
+      projectWorld: () => [inventoryOnceStateFact('host-kind', 'all', 'events')],
+    };
+    /** Open a client with a cold adapter over the same rows. */
+    const open = () => createInventoryOnce({ catalog, clock: { nowEpochMs: () => 100 },
+      storage: createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId,
+        ...(extension ? { extension } : {}) }) });
+    const inventory = open();
+    await inventory.placement.define({ operationId: 'define-shelf', occurredAtEpochMs: 1, nodeId: 'shelf',
+      placementNode: { acceptsPlacement: true } });
+    await inventory.placement.move({ operationId: 'shelve', occurredAtEpochMs: 2, nodeId: 'shelf', into: 'store' });
+    await inventory.stock.receive({ operationId: 'stock', occurredAtEpochMs: 3,
+      to: { itemId: 'supply', placementNodeId: 'shelf' }, amount: stockAmount('5', 'piece') });
+    await inventory.reservations.reserve({ operationId: 'reserve', reservationId: 'hold', itemRevisionId: 'v1',
+      selector: { itemId: 'supply', withinPlacementNodeIds: ['store'] }, requested: parseQuantity('1', 'piece'),
+      createdAtEpochMs: 4 });
+    await inventory.reservations.refine({ operationId: 'refine', reservationId: 'hold', occurredAtEpochMs: 5,
+      selector: { itemId: 'supply', placementNodeIds: ['shelf'] } });
+    // Containment held when the refinement was accepted, not in the final topology.
+    await inventory.placement.move({ operationId: 'unshelve', occurredAtEpochMs: 6, nodeId: 'shelf', into: 'yard' });
+    const world = await open().read.world();
+    expect(world.reservations.reservations.hold!.selector.placementNodeIds).toEqual(['shelf']);
+  },
+);

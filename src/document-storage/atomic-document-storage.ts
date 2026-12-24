@@ -1,4 +1,6 @@
 import type { InventoryEventDraft } from '../events.js';
+import type { InventoryReservationBook } from '../reservations.js';
+import { cloneInventorySparseRecord, setInventorySparseRecordValue } from '../sparse-record.js';
 import { retainedInventoryOperation, stampInventoryOperationReplay } from '../operation-replay.js';
 import { InventoryDocumentPublicationRepair } from './publication-repair.js';
 import { applyInventoryDocumentStatePlan } from './state-plan-repair.js';
@@ -47,7 +49,6 @@ import {
   materializeInventoryDurableMigrationWorld,
   materializeInventoryDurableOperationWorld,
   applyInventoryCountBookDelta,
-  applyInventoryReservationBookDelta,
   applyInventoryLotDefinitionAssertion,
   resumeInventoryDurableOperation,
   assertInventoryScopedTransformationAdmission,
@@ -326,6 +327,21 @@ export function createAtomicDocumentInventoryOnceDurableStorage<CountEvidence = 
   input: AtomicDocumentInventoryOnceDurableStorageInput<CountEvidence>
 ): AtomicDocumentInventoryOnceDurableStorage<CountEvidence> {
   return new AtomicDocumentInventoryOnceDurableStorage(input);
+}
+
+/**
+ * Retain one published reservation change. Admission checked it against the placement topology of its own
+ * revision, which later moves can change, so replay must not judge selector containment again.
+ */
+function replayReservationDelta(
+  base: InventoryReservationBook,
+  { reservation, operation }: InventoryReservationBookDelta,
+): InventoryReservationBook {
+  const reservations = cloneInventorySparseRecord(base.reservations);
+  setInventorySparseRecordValue(reservations, reservation.reservationId, reservation);
+  const operations = cloneInventorySparseRecord(base.operations);
+  setInventorySparseRecordValue(operations, operation.operationId, operation);
+  return { reservations, operations };
 }
 
 /** Parsed singleton head state. */
@@ -3578,7 +3594,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       for (const { countDelta, reservationDelta } of facts) {
         if (countDelta) counts = applyInventoryCountBookDelta(counts, countDelta);
         if (reservationDelta)
-          reservations = applyInventoryReservationBookDelta(reservations, reservationDelta);
+          reservations = replayReservationDelta(reservations, reservationDelta);
       }
       const catalogSnapshot =
         world.catalogCommitment === head.catalogRoot

@@ -4328,3 +4328,4 @@ A native applying owner now returns after its fence intent matches, and the coor
 - The adapter cannot know what a projector reads. `factsChangeOnlyWithEvents` is the host's explicit promise; the default stays full-world. Do not infer it from the presence of `projectEvent`.
 - One decision point, `requiresWorldProjection`, serves the catalogue, reservation and count publishers. Events still need a world only when the host has no event projector or it declines one.
 - Full-world publication diffs projected facts between the previous and next world. It does not repair a row left stale by a false promise; do not document it as recovery.
+- Whole-world replay of published deltas must not revalidate reservation refinements: containment depends on the topology of the admitting revision. Retain the digest-verified rows. The old replay failed after a descendant refinement, with or without an extension.
