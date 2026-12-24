@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createInventoryOnce, defineInventoryCatalog, defineInventoryTransformation, defineScalarInventoryItem, InventoryDeficitPolicy, InventoryTraceabilityNodeKind, parseQuantity, stockAmount } from '../src/index.js';
+import { createInventoryOnce, defineInventoryCatalog, defineInventoryTransformation, defineScalarInventoryItem, InventoryCountStatus, InventoryDeficitPolicy, InventoryReservationStatus, InventoryTraceabilityNodeKind, parseQuantity, stockAmount } from '../src/index.js';
 import { createInventoryReceiptEvent, inventoryStockPositionIdentity } from '../src/kernel.js';
 import { applyInventoryMigrationPlan, defineInventoryMigration, dryRunInventoryMigration, resumeInventoryMigrationManifest } from '../src/migrations-api.js';
 import { INVENTORY_ONCE_HEAD_CLASS, INVENTORY_ONCE_HISTORY_CLASS } from '../src/document-storage-api.js';
@@ -2118,6 +2118,12 @@ it.each(['with an event projector', 'with only a world projector'])(
         perCommand.push(reads);
       }
       expect(await storage.readSegmentedStockHead()).toEqual(head);
+      // The retained lifecycle deltas also materialize into the same terminal states.
+      guarded = false;
+      const world = await cold.read.world();
+      expect(world.counts.counts.count).toMatchObject({ status: InventoryCountStatus.Completed });
+      expect(world.counts.counts.second).toMatchObject({ status: InventoryCountStatus.Abandoned });
+      expect(world.reservations.reservations.hold).toMatchObject({ status: InventoryReservationStatus.Released });
       return perCommand;
     };
     const short = await run(8);
