@@ -648,10 +648,12 @@ state, so by default an extension with `projectWorld` uses full-world publicatio
 for them. Set `factsChangeOnlyWithEvents: true` when every fact comes from journal
 events, or from state that only changes together with one. Those operations then
 publish from indexed rows, at a cost that does not grow with the journal, and
-leave the host facts as they are. The adapter does not verify the promise; a false
-one leaves facts stale until a later full-world publication. Internal segmented
-catalogue adapters return `{ requiresWorldPublication: true }` when a full world is
-needed; `undefined` still means the captured head changed.
+leave the host facts as they are. The adapter does not verify the promise, and a
+false one leaves facts stale. Unsetting the option later does not repair them:
+full-world publication writes only the facts whose projected value the publication
+itself changes. Internal segmented catalogue adapters return
+`{ requiresWorldPublication: true }` when a full world is needed; `undefined` still
+means the captured head changed.
 
 The application can validate count inputs and capture idempotent projection
 evidence through `beforeStatePage`. Its predecessor reader serves only the

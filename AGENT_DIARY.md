@@ -4327,3 +4327,4 @@ A native applying owner now returns after its fence intent matches, and the coor
 - 0.1.4 sent every eventless count, reservation and unchanged catalogue declaration to full-world publication whenever an extension had `projectWorld`. The world load then replayed older deltas, so cost grew with the journal.
 - The adapter cannot know what a projector reads. `factsChangeOnlyWithEvents` is the host's explicit promise; the default stays full-world. Do not infer it from the presence of `projectEvent`.
 - One decision point, `requiresWorldProjection`, serves the catalogue, reservation and count publishers. Events still need a world only when the host has no event projector or it declines one.
+- Full-world publication diffs projected facts between the previous and next world. It does not repair a row left stale by a false promise; do not document it as recovery.
