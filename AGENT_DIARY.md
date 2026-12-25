@@ -4321,3 +4321,11 @@ A native applying owner now returns after its fence intent matches, and the coor
 
 - The document adapter's native placement, stock, catalogue, reservation and count events omitted the replay stamp the reference adapter writes, so a world materialized from them could not replay those commands when reseeded. All five routes now stamp through one helper.
 - Documented that batch reads must include the immutable rows single reads already return.
+
+## Eventless publications and event-derived host facts
+
+- 0.1.4 sent every eventless count, reservation and unchanged catalogue declaration to full-world publication whenever an extension had `projectWorld`. The world load then replayed older deltas, so cost grew with the journal.
+- The adapter cannot know what a projector reads. `factsChangeOnlyWithEvents` is the host's explicit promise; the default stays full-world. Do not infer it from the presence of `projectEvent`.
+- One decision point, `requiresWorldProjection`, serves the catalogue, reservation and count publishers. Events still need a world only when the host has no event projector or it declines one.
+- Full-world publication diffs projected facts between the previous and next world. It does not repair a row left stale by a false promise; do not document it as recovery.
+- Whole-world replay of published deltas must not revalidate reservation refinements: containment depends on the topology of the admitting revision. Retain the digest-verified rows. The old replay failed after a descendant refinement, with or without an extension.

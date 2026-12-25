@@ -1,4 +1,6 @@
 import type { InventoryEventDraft } from '../events.js';
+import type { InventoryReservationBook } from '../reservations.js';
+import { cloneInventorySparseRecord, setInventorySparseRecordValue } from '../sparse-record.js';
 import { retainedInventoryOperation, stampInventoryOperationReplay } from '../operation-replay.js';
 import { InventoryDocumentPublicationRepair } from './publication-repair.js';
 import { applyInventoryDocumentStatePlan } from './state-plan-repair.js';
@@ -47,7 +49,6 @@ import {
   materializeInventoryDurableMigrationWorld,
   materializeInventoryDurableOperationWorld,
   applyInventoryCountBookDelta,
-  applyInventoryReservationBookDelta,
   applyInventoryLotDefinitionAssertion,
   resumeInventoryDurableOperation,
   assertInventoryScopedTransformationAdmission,
@@ -281,6 +282,12 @@ export type InventoryOnceDocumentExtension<CountEvidence = never> = InventoryOnc
       readonly factKinds: readonly string[];
       /** Derive the full replacement set for these kinds from the accepted world. */
       projectWorld(world: InventoryWorldState): readonly InventoryOnceStateFact[];
+      /**
+       * Promise that `projectWorld` gives the same facts before and after any publication without a journal
+       * event: count or reservation lifecycle changes and unchanged catalogue declarations. Those then
+       * publish from indexed rows. Leave unset when any fact reads state that can change without an event.
+       */
+      readonly factsChangeOnlyWithEvents?: boolean;
       /** Return one final replacement or tombstone per changed (recordKind, recordKey); undefined requires projectWorld. */
       projectEvent?(
         event: InventoryCommittedEvent,
@@ -294,6 +301,8 @@ export type InventoryOnceDocumentExtension<CountEvidence = never> = InventoryOnc
       readonly factKinds: readonly [];
       /** No host state to rebuild. */
       readonly projectWorld?: never;
+      /** No facts whose changes need a promise. */
+      readonly factsChangeOnlyWithEvents?: never;
       /** No host event projection to maintain. */
       readonly projectEvent?: never;
     }
@@ -318,6 +327,21 @@ export function createAtomicDocumentInventoryOnceDurableStorage<CountEvidence = 
   input: AtomicDocumentInventoryOnceDurableStorageInput<CountEvidence>
 ): AtomicDocumentInventoryOnceDurableStorage<CountEvidence> {
   return new AtomicDocumentInventoryOnceDurableStorage(input);
+}
+
+/**
+ * Retain one published reservation change. Admission checked it against the placement topology of its own
+ * revision, which later moves can change, so replay must not judge selector containment again.
+ */
+function replayReservationDelta(
+  base: InventoryReservationBook,
+  { reservation, operation }: InventoryReservationBookDelta,
+): InventoryReservationBook {
+  const reservations = cloneInventorySparseRecord(base.reservations);
+  setInventorySparseRecordValue(reservations, reservation.reservationId, reservation);
+  const operations = cloneInventorySparseRecord(base.operations);
+  setInventorySparseRecordValue(operations, operation.operationId, operation);
+  return { reservations, operations };
 }
 
 /** Parsed singleton head state. */
@@ -527,6 +551,12 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   private readonly beforeStatePageKinds?: ReadonlySet<string>;
   /** A full-world projection cannot be advanced by a native event without an incremental projection. */
   private readonly worldProjectionOnly: boolean;
+  /**
+   * Publications without a journal event rebuild host facts from the whole world, unless the extension declares
+   * that its facts change only with events. Those publish from indexed rows and, like every indexed publication,
+   * append a world delta that the next whole-world read replays.
+   */
+  private readonly eventlessNeedsWorldProjection: boolean;
   /** Atomic row storage for the selected document namespace. */
   private readonly documents: InventoryOnceAtomicDocumentPort;
   /** Immutable chunked plan/world storage. */
@@ -584,6 +614,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     this.extension = extension;
     if (extension?.beforeStatePageKinds) this.beforeStatePageKinds = new Set(extension.beforeStatePageKinds);
     this.worldProjectionOnly = Boolean(extension?.projectWorld && !extension.projectEvent);
+    this.eventlessNeedsWorldProjection = Boolean(extension?.projectWorld && !extension.factsChangeOnlyWithEvents);
     if (extension?.prepareCountStart)
       this.prepareSegmentedCountStart = extension.prepareCountStart.bind(extension);
     for (const kind of extension?.factKinds ?? []) {
@@ -1278,9 +1309,9 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     };
   }
 
-  /** Host facts need a full-world projection when a native event cannot project them. */
+  /** Events need a world only without an event projector; eventless work needs one unless the host ruled it out. */
   private requiresWorldProjection(event: InventoryEventDraft | undefined): boolean {
-    return this.worldProjectionOnly || (event === undefined && this.extension?.projectWorld !== undefined);
+    return event === undefined ? this.eventlessNeedsWorldProjection : this.worldProjectionOnly;
   }
 
   /** Publish a core-planned catalogue change or unchanged declaration through the existing operation fence. */
@@ -3563,7 +3594,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       for (const { countDelta, reservationDelta } of facts) {
         if (countDelta) counts = applyInventoryCountBookDelta(counts, countDelta);
         if (reservationDelta)
-          reservations = applyInventoryReservationBookDelta(reservations, reservationDelta);
+          reservations = replayReservationDelta(reservations, reservationDelta);
       }
       const catalogSnapshot =
         world.catalogCommitment === head.catalogRoot
