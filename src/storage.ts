@@ -455,8 +455,27 @@ export interface ListApplyingInventoryOperationsInput {
   readonly limit: number;
 }
 
+/** Retained count sheets and reservations for one item, including closed work. */
+export interface InventoryOnceItemWork {
+  /** Count sheets in every lifecycle state. */
+  readonly counts: readonly InventoryCount[];
+  /** Active and closed reservations. */
+  readonly reservations: readonly InventoryReservation[];
+}
+
+/** Read-only stock capabilities fenced by one native publication, with optional report indexes. */
+export type InventoryOnceReadSnapshot = Pick<InventoryDurableStorage, "guarantee"> &
+  Omit<InventorySegmentedStockPlanningCapability, "commitSegmentedStockEvent"> & {
+  /** Signed balances with inherited lot and placement expiry, excluding claims. */
+  readStockOverviewRows?(itemIds: ReadonlySet<string>): Promise<readonly InventoryScopedStockPosition[]>;
+  /** Complete lifecycle rows selected by item identity. */
+  readItemWork?(itemId: string): Promise<InventoryOnceItemWork>;
+};
+
 /** Generic durable adapter contract; inventory semantics stay outside the adapter. */
 export interface InventoryDurableStorage {
+  /** Retry the callback if the publication changes before its reads finish. */
+  withInventoryReadSnapshot?<T>(read: (snapshot: InventoryOnceReadSnapshot) => Promise<T>): Promise<T>;
   /** Adapter's real transaction/publication guarantee. */
   readonly guarantee: InventoryStorageGuarantee;
   /** Read the latest fully published world; staged plans are invisible. */

@@ -95,7 +95,8 @@ export {
   type InventoryOnceStateRoots,
 } from './document-storage/indexed-state.js';
 export { InventoryOnceStateRecordKind } from './document-storage/record-contract.js';
-export { InventoryOnceIndexedReaders, type InventoryOncePhysicalStock } from './document-storage/indexed-state-readers.js';
+export type { InventoryOncePhysicalStock } from "./inventory-reports.js";
+export { InventoryOnceIndexedReaders } from './document-storage/indexed-state-readers.js';
 export { InventoryOnceIndexedReservations } from './document-storage/indexed-reservations.js';
 export {
   inventoryOnceReservationNodeKey,

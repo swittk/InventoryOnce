@@ -488,6 +488,22 @@ touched by the atomic event. The indexes are included in content-root/conformanc
 from the immutable event stream in replay tests, so they remain cache/projection truth rather than a
 second mutable authority.
 
+Use `inventory.read.stockOverview(itemIds, atEpochMs)` for physical totals and expiry by item,
+including items with no balance. Use `inventory.read.itemWork(itemId)` for retained counts and
+reservations, including closed work. Both are also available on a frozen snapshot. The document
+adapter reads current rows and keyed definitions. Storage without those indexes uses the published world.
+
+For a report and related reads at the same revision, await all reads in a read-only callback.
+InventoryOnce retries the callback if another writer publishes before it finishes.
+
+```ts
+const result = await inventory.read.withRevision(async reports => ({
+  revision: reports.worldRevision,
+  overview: await reports.stockOverview(itemIds, atEpochMs),
+  latest: await inventory.read.events({ limit: 8, direction: InventoryEventQueryDirection.Descending }),
+}));
+```
+
 Sorting and flow/search work still scales with the selected candidate/claim set. Exact reservation and
 fungibility search retain deterministic safety ceilings and fail closed on adversarially large constrained
 assignments rather than hiding an unbounded operation behind a convenient API. For deliberate full-world

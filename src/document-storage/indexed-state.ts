@@ -82,7 +82,8 @@ export interface InventoryOnceStatePlan {
   readonly roots: InventoryOnceStateRoots;
 }
 
-const PAGE_SIZE = 256;
+/** Default page width used to compare a full state walk with selected item lookups. */
+export const INVENTORY_STATE_PAGE_SIZE = 256;
 const MODULUS = 1n << 256n;
 
 /** Genesis aggregates contain no native stock or topology rows. */
@@ -588,8 +589,8 @@ export class InventoryOnceIndexedState {
   ): Promise<readonly (InventoryOnceStateFact | undefined)[]> {
     /** Keep each requested slot even when its row is absent or has a retained deletion marker. */
     const facts: (InventoryOnceStateFact | undefined)[] = [];
-    for (let offset = 0; offset < keys.length; offset += PAGE_SIZE) {
-      const batchKeys = keys.slice(offset, offset + PAGE_SIZE);
+    for (let offset = 0; offset < keys.length; offset += INVENTORY_STATE_PAGE_SIZE) {
+      const batchKeys = keys.slice(offset, offset + INVENTORY_STATE_PAGE_SIZE);
       const objectIds = batchKeys.map(/** Map each selected key to its exact retained identity. */ (key) => this.objectId(kind, key));
       const rows = await this.documents.readMany(INVENTORY_ONCE_STATE_RECORD_FAMILY, objectIds);
       // The document port must retain missing slots so a later row cannot satisfy the wrong key.
@@ -618,7 +619,7 @@ export class InventoryOnceIndexedState {
     const rows = await this.documents.readStateRecords({
       ...input,
       namespaceId: this.namespaceId,
-      limit: input.limit ?? PAGE_SIZE,
+      limit: input.limit ?? INVENTORY_STATE_PAGE_SIZE,
     });
     return rows.map(/** Map each selected raw to its exact retained identity. */ (raw) => {
       const row = decodeInventoryOnceStateRecord(raw);

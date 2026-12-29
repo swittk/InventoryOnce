@@ -877,8 +877,8 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       };
       const snapshot: InventoryOnceDocumentReadSnapshot = {
         guarantee: this.guarantee,
-        readStockOverview: /** Bind totals and expiry to this publication's catalogue and current stock. */ async (itemIds, atEpochMs) =>
-          readers.stockOverview(inventoryCatalogFromSnapshot(await this.readInventoryCatalogSnapshot(head.catalogRoot)), itemIds, atEpochMs),
+        readStockOverviewRows: /** Bind current balances and inherited expiry to this publication. */ (itemIds) =>
+          readers.stockOverviewRows(itemIds),
         readItemWork: /** Decode each indexed lifecycle fact once without per-row head or operation reads. */ async (itemId) => {
           const [counts, reservations] = await Promise.all([
             this.state.facts({ recordKind: StateKind.Count, itemId }),

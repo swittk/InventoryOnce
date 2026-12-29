@@ -677,7 +677,7 @@ it.each([8, 128])('bounds journal hydration with %i receipts on one balance', as
   const clock = clockAt(30);
   const writer = createInventoryOnce({ storage, catalog, clock });
   const selector = { itemId: 'item' };
-  const empty = await storage.withInventoryReadSnapshot(snapshot => snapshot.readStockOverview(['item'], 30));
+  const empty = await writer.read.stockOverview(['item'], 30);
   expect(empty.get('item')?.summary).toEqual(await writer.read.summary(selector));
   for (let index = 0; index < depth; index++) {
     await writer.stock.receive({ operationId: 'receipt-' + index, occurredAtEpochMs: 4,
@@ -693,8 +693,8 @@ it.each([8, 128])('bounds journal hydration with %i receipts on one balance', as
   const postings = vi.spyOn(port, 'readJournalPostings');
   const plan = await reader.counts.planReconciliation({ countId, operationId: 'review', completedAtEpochMs: 25 });
   expect(plan.event?.stockEffects[0]?.measurementsDelta.primary.quantity.amountMinor).toBe(-depth);
-  const overview = await cold.withInventoryReadSnapshot(snapshot => snapshot.readStockOverview(['item'], 30));
-  const work = await cold.withInventoryReadSnapshot(snapshot => snapshot.readItemWork('item'));
+  const overview = await reader.read.stockOverview(['item'], 30);
+  const work = await reader.read.itemWork('item');
   expect(work.counts.map(count => count.countId)).toEqual([countId]);
   expect(overview.get('item')?.summary).toEqual(await writer.read.summary(selector));
   expect(overview.get('item')?.positions).toHaveLength(1);

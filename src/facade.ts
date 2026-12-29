@@ -1,3 +1,7 @@
+import { inventoryIndexedStockOverview, inventoryWorldStockOverview, type InventoryOnceReports, type InventoryOnceStockOverview } from "./inventory-reports.js";
+import type { InventoryOnceItemWork } from "./storage.js";
+export type { InventoryOnceReports, InventoryOnceStockOverview, InventoryOncePhysicalStock } from "./inventory-reports.js";
+export type { InventoryOnceItemWork } from "./storage.js";
 import { InventoryPlacementGenealogyRole } from "./scoped-transformation-admission.js";
 import { planInventoryTransformationPreview, readInventoryScopedTransformationPlan } from "./scoped-transformation-preview.js";
 import { readInventoryScopedCollectionSummary, readInventoryScopedFungibilitySummary, readInventoryScopedStockSummary } from "./scoped-summaries.js";
@@ -1973,6 +1977,12 @@ export interface InventoryOnceWhereaboutsQuery {
 export interface InventoryOnceReadSnapshotApi {
   /** Exact published world revision backing every method on this snapshot. */
   readonly worldRevision: number;
+  /** Last retained record in this frozen journal. */
+  readonly recordSequence: number;
+  /** Physical totals and expiry at this publication, including zero balances. */
+  stockOverview(itemIds: readonly string[], atEpochMs?: number): InventoryOnceStockOverview;
+  /** Retained count sheets and reservations from this publication. */
+  itemWork(itemId: string): InventoryOnceItemWork;
   /** Read current positions matching one broad selector. */
   positions(
     selector: InventoryStockSelector
@@ -2044,7 +2054,9 @@ export interface InventoryOnceReadSnapshotApi {
 }
 
 /** Read-only current/history query surface. */
-export interface InventoryOnceReadApi {
+export interface InventoryOnceReadApi extends Pick<InventoryOnceReports, "stockOverview" | "itemWork"> {
+  /** Retry a read-only callback if the publication changes. Await all reads inside the callback. */
+  withRevision<T>(read: (reports: InventoryOnceReports) => Promise<T>): Promise<T>;
   /** Freeze one coherent public read surface from exactly one published world. */
   snapshot(): Promise<InventoryOnceReadSnapshotApi>;
   /** Read the latest fully published world revision. */
@@ -11567,6 +11579,8 @@ class InventoryOnceReadSnapshotImplementation
 {
   /** Exact published world revision backing this object. */
   readonly worldRevision: number;
+  /** Last retained journal record in the same published world. */
+  readonly recordSequence: number;
   /** Fully published world frozen for every method. */
   private readonly world: InventoryWorldState;
   /** Exact retained catalogue from the same published world. */
@@ -11584,6 +11598,25 @@ class InventoryOnceReadSnapshotImplementation
     this.catalog = catalog;
     this.defaultAtEpochMs = defaultAtEpochMs;
     this.worldRevision = world.revision;
+    this.recordSequence = world.projection.lastRecordSequence;
+  }
+
+  /** Resolve the requested physical balances and expiry from this frozen projection. */
+  stockOverview(itemIds: readonly string[], atEpochMs = this.defaultAtEpochMs): InventoryOnceStockOverview {
+    return inventoryWorldStockOverview(this.world, this.catalog, itemIds, atEpochMs);
+  }
+
+  /** Select lifecycle rows without copying the retained records. */
+  itemWork(itemId: string): InventoryOnceItemWork {
+    const counts: InventoryCount[] = [];
+    const reservations: InventoryReservation[] = [];
+    for (const count of Object.values(this.world.counts.counts)) {
+      if (count.selector.itemId === itemId) counts.push(count);
+    }
+    for (const reservation of Object.values(this.world.reservations.reservations)) {
+      if (reservation.selector.itemId === itemId) reservations.push(reservation);
+    }
+    return { counts, reservations };
   }
 
   /** Read current positions matching one broad selector. */
@@ -11849,6 +11882,69 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
   async world(): Promise<InventoryWorldState> {
     const internals = requireInventoryOnceInternals(this.owner);
     return internals.storage.readWorld();
+  }
+
+  /** Keep report evidence and any accompanying façade reads on one published revision. */
+  async withRevision<T>(read: (reports: InventoryOnceReports) => Promise<T>): Promise<T> {
+    const { storage, clock, configuredCatalog } = requireInventoryOnceInternals(this.owner);
+    if (storage.withInventoryReadSnapshot) {
+      return storage.withInventoryReadSnapshot(/** Rebuild the report view on each native retry. */ async (snapshot) => {
+        const head = await snapshot.readSegmentedStockHead();
+        const now = clock.nowEpochMs();
+        let fallback: Promise<InventoryOnceReadSnapshotApi> | undefined;
+        return read({
+          worldRevision: head.worldRevision,
+          recordSequence: head.recordSequence,
+          /** Use active pointers even when the item has no current balance. */
+          stockOverview: async (itemIds, atEpochMs = now) => {
+            assertInventoryEpochMilliseconds(atEpochMs, "atEpochMs");
+            if (!snapshot.readStockOverviewRows) return (await (fallback ??= this.snapshot())).stockOverview(itemIds, atEpochMs);
+            const ids = new Set(itemIds);
+            const rows = await snapshot.readStockOverviewRows(ids);
+            return inventoryIndexedStockOverview(snapshot, head, rows, ids, atEpochMs, configuredCatalog);
+          },
+          /** The publication fence covers the lifecycle books and the caller's follow-up reads. */
+          itemWork: async (itemId) => snapshot.readItemWork
+            ? snapshot.readItemWork(itemId)
+            : (await (fallback ??= this.snapshot())).itemWork(itemId),
+        });
+      });
+    }
+    // The callback can also issue independent reads, so confirm the revision even on errors.
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const snapshot = await this.snapshot();
+      const { worldRevision } = snapshot;
+      try {
+        const result = await read({
+          worldRevision,
+          recordSequence: snapshot.recordSequence,
+          /** Reuse this attempt's immutable catalogue and balances. */
+          stockOverview: async (ids, at) => snapshot.stockOverview(ids, at),
+          /** Select work from the same publication as the balances. */
+          itemWork: async (id) => snapshot.itemWork(id),
+        });
+        if ((await storage.readWorld()).revision === worldRevision) return result;
+      } catch (error) {
+        if ((await storage.readWorld()).revision === worldRevision) throw error;
+      }
+    }
+    throw new Error("Inventory reads could not capture a stable publication.");
+  }
+
+  /** Read physical balances in one batch without opening a caller-managed scope. */
+  async stockOverview(itemIds: readonly string[], atEpochMs?: number): Promise<InventoryOnceStockOverview> {
+    if (!requireInventoryOnceInternals(this.owner).storage.withInventoryReadSnapshot) {
+      return (await this.snapshot()).stockOverview(itemIds, atEpochMs);
+    }
+    return this.withRevision(/** Select just this published overview. */ (reports) => reports.stockOverview(itemIds, atEpochMs));
+  }
+
+  /** Read a single item's retained count and reservation books. */
+  async itemWork(itemId: string): Promise<InventoryOnceItemWork> {
+    if (!requireInventoryOnceInternals(this.owner).storage.withInventoryReadSnapshot) {
+      return (await this.snapshot()).itemWork(itemId);
+    }
+    return this.withRevision(/** Select just this item's work. */ (reports) => reports.itemWork(itemId));
   }
 
   /** Read matching positions from one coherent publication; reject after three unstable indexed attempts. */

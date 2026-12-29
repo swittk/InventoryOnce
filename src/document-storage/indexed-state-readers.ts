@@ -32,6 +32,7 @@ import {
   type InventorySegmentedDirectContents,
 } from '../storage-api.js';
 import {
+  INVENTORY_STATE_PAGE_SIZE,
   InventoryOnceIndexedState,
   inventoryOnceStateRoot,
   type InventoryOnceIndexedPosition,
@@ -40,26 +41,7 @@ import {
 } from './indexed-state.js';
 import type { InventoryOnceStateRecordQuery } from './document-port.js';
 import { InventoryOnceIndexedReservations } from './indexed-reservations.js';
-import { inventoryPositionIsDeficit } from '../deficits.js';
-import { assertInventoryEpochMilliseconds } from '../events.js';
-import type { InventoryCatalog } from '../catalog.js';
-import { summarizeInventoryStockPositions, type InventoryStockSummary } from '../read-model.js';
 import { inventoryStockPoolRowReader } from '../stock-scope.js';
-
-/** Physical signed stock with inherited expiry, independent of reservation feasibility. */
-export interface InventoryOncePhysicalStock {
-  /** Revision totals include the active revision even with no current balance. */
-  readonly summary: InventoryStockSummary;
-  /** Current rows with their physical expiry at the requested time. */
-  readonly positions: readonly {
-    /** Signed balance at one exact position. */
-    readonly position: InventoryStockPosition;
-    /** Earliest expiry inherited from the lot and containing placements. */
-    readonly effectiveUseByEpochMs?: number;
-    /** Deficits never represent expired physical stock. */
-    readonly expired: boolean;
-  }[];
-}
 
 /** One revision-bound indexed reader; public planners recheck its revision after reading. */
 export class InventoryOnceIndexedReaders {
@@ -683,34 +665,23 @@ export class InventoryOnceIndexedReaders {
     return { positions, reservations: await this.claims(input, positions) };
   }
 
-  /** Group all current balances once for whole-catalogue reporting without replaying history or claims. */
-  async stockOverview(
-    catalog: InventoryCatalog, itemIds: readonly string[], atEpochMs: number
-  ): Promise<ReadonlyMap<string, InventoryOncePhysicalStock>> {
-    assertInventoryEpochMilliseconds(atEpochMs, 'atEpochMs');
-    const byItem = new Map<string, InventoryOncePhysicalStock['positions'][number][]>();
-    for (const itemId of itemIds) byItem.set(itemId, []);
+  /** Fetch only current physical rows. A catalogue report needs one pass, not one query per item. */
+  async stockOverviewRows(itemIds: ReadonlySet<string>): Promise<InventoryScopedStockPool['positions']> {
+    if (!itemIds.size || !this.roots.position.count) return [];
     const rows: InventoryOnceIndexedPosition[] = [];
-    for (const row of await this.state.facts({ recordKind: Kind.Position })) {
-      const value = JSON.parse(row.payloadJson) as InventoryOnceIndexedPosition;
-      if (byItem.has(value.position.key.itemId)) rows.push(value);
+    // Prefer exact item postings when they cost fewer requests than paging all current balances.
+    if (itemIds.size === 1 || itemIds.size * INVENTORY_STATE_PAGE_SIZE < this.roots.position.count) {
+      for (const itemId of itemIds) {
+        for (const row of await this.state.facts({ recordKind: Kind.Position, itemId })) {
+          rows.push(JSON.parse(row.payloadJson) as InventoryOnceIndexedPosition);
+        }
+      }
+    } else {
+      for (const row of await this.state.facts({ recordKind: Kind.Position })) {
+        if (row.itemId !== undefined && itemIds.has(row.itemId)) rows.push(JSON.parse(row.payloadJson) as InventoryOnceIndexedPosition);
+      }
     }
-    for (const { position, effectiveUseByEpochMs } of await this.stockRows(rows, false)) {
-      byItem.get(position.key.itemId)!.push({
-        position,
-        ...(effectiveUseByEpochMs === undefined ? {} : { effectiveUseByEpochMs }),
-        expired: !inventoryPositionIsDeficit(position) && effectiveUseByEpochMs !== undefined && effectiveUseByEpochMs <= atEpochMs,
-      });
-    }
-    const result = new Map<string, InventoryOncePhysicalStock>();
-    for (const [itemId, positions] of byItem) {
-      const summary = summarizeInventoryStockPositions({
-        catalog, selector: { itemId },
-        positions: positions.map(/** Retain the signed stock rows for revision totals. */ (row) => row.position),
-      });
-      result.set(itemId, { summary, positions });
-    }
-    return result;
+    return this.stockRows(rows, false);
   }
 
   /** Resolve inherited metadata once per selected pool. Only planners need embodiment lookup. */
