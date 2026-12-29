@@ -4,11 +4,11 @@ This file is generated from the exact TypeScript surface plus the checked API, f
 
 Use the repository `.nvmrc` when one exists; otherwise run the assurance command with a Node version permitted by `package.json#engines`. Edit only checked source/manifests, run `pnpm assurance:generate` when generated evidence must change, then run `pnpm assurance --write-report`.
 
-Surface SHA-256: `e65500daa580c1f16697bb5d392564170b8700a3d24a878197617a094ad1a0dd`
+Surface SHA-256: `2c2262ac9fadd1deeec3e9f51032d4738460560a14f73ade1cea112b684f9cbd`
 
 ## Mechanically covered surface
 
-- Grouped façade/read methods: 142
+- Grouped façade/read methods: 143
 - Authority-port methods: 14
 - Durable-storage-port methods: 17
 - Public exported class methods: 134
@@ -16,19 +16,19 @@ Surface SHA-256: `e65500daa580c1f16697bb5d392564170b8700a3d24a878197617a094ad1a0
 - Storage callable exports: 76
 - Migration callable exports: 15
 - Kernel callable exports: 221
-- Reachable public data types: 579
-- Classified public fields: 3307
+- Reachable public data types: 580
+- Classified public fields: 3310
 - Input-reachable fields: 2643
-- Output-reachable fields: 1368
+- Output-reachable fields: 1371
 - Callback-argument-reachable fields: 539
 - Callback-result-reachable fields: 496
 - Callable-field overload signatures: 25
-- Optional fields: 1264
+- Optional fields: 1265
 - Explicit undefined-union fields: 11
 - Explicit nullable fields: 9
-- Public call/construct overload signatures: 733
+- Public call/construct overload signatures: 734
 - Directly executed public APIs: 367
-- Public APIs exercised through tested internal call chains: 362
+- Public APIs exercised through tested internal call chains: 363
 - Explicit-gap public APIs: 4
 - Unreferenced public APIs: 0
 - Explicit recursive type edges: 6
@@ -50,7 +50,7 @@ Any added/removed method, callable export, class method, type field, field type,
 | composition-open | 3 | CompositionRevision, PackagingIdentity, ReclassificationConservation, DualMeasure, TraceabilityGraph, InventoryOperation | covered | — |
 | composition-read | 4 | CompositionRevision, PublishedHeadCAS | covered | — |
 | correction | 4 | CorrectionHistory, InventoryOperation, PublishedHeadCAS | covered | GAP-COUNT-CORRECTION-HISTORY-REPLAY |
-| count | 11 | PhysicalCount, InventoryOperation, PublishedHeadCAS, ResourceDimensions | covered | GAP-COUNT-CORRECTION-HISTORY-REPLAY |
+| count | 12 | PhysicalCount, InventoryOperation, PublishedHeadCAS, ResourceDimensions | covered | GAP-COUNT-CORRECTION-HISTORY-REPLAY |
 | dimension-reclassification | 31 | ResourceDimensions, ReclassificationConservation, InventoryOperation, PlacementGraph | covered | — |
 | durable-protocol | 124 | InventoryOperation, PublishedHeadCAS, RepairLiveness, DurableTransferRefinement, SnapshotSupersededWorkflow | covered | GAP-DB-IMPLEMENTATION-UNBOUNDED, GAP-PRODUCTION-STORAGE-SCALE-GC, GAP-HASH-COLLISION-ASSUMPTION |
 | external-plugin-boundary | 4 | CatalogPublication | explicit-gap | GAP-EXTERNAL-MIGRATION-CALLBACKS, GAP-LEGACY-SOURCE-INTERPRETATION |
@@ -88,9 +88,9 @@ Any added/removed method, callable export, class method, type field, field type,
 
 | Classification | Fields |
 |---|---:|
-| abstract-semantic | 1670 |
+| abstract-semantic | 1672 |
 | application decoration | 14 |
-| identity/retry-semantic | 987 |
+| identity/retry-semantic | 988 |
 | observational/audit-only | 619 |
 | unsupported/unmodelled | 17 |
 

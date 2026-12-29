@@ -195,7 +195,7 @@ The façade groups are:
 - `lots`: define and append-only correct item-scoped lot metadata.
 - `transfers`: prepare, dispatch, partially/fully receive, or release one time-separated physical transfer.
 - `reservations`: reserve, refine, allocate, release, expire, and consume.
-- `counts`: replace one exact absolute bucket or use the longer start/observe/reconcile/abandon lifecycle.
+- `counts` supports both single-position replacement and count sessions. After observing a sheet, call `counts.planReconciliation(input)` with a fresh reconciliation command. It returns the observed `count`, the `basedOnWorldRevision` and an optional adjustment `event`. A matching sheet has no adjustment. Preview uses the same indexed history selection and physical observation time as `counts.reconcile(input)`. It leaves the operation ID available. Reconciliation plans again against current stock. Callers requiring approval of an exact revision must compare the returned revision at publication.
 - `traceability`: associate and disassociate; transformation genealogy comes from `stock.transform`.
 - `read`: scoped physical availability, summaries, allocation previews, positions, whereabouts/history, placement topology, catalogue revisions, events, reservations, counts, global availability/feasibility, and coherent whole-world snapshots.
 

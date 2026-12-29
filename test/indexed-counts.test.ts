@@ -898,10 +898,44 @@ describe("indexed physical count lifecycle", () => {
     await inventory.stock.issue({ operationId: "later", occurredAtEpochMs: time2, from: loosePosition("store"), amount: stockAmount("3", "piece") });
     await inventory.stock.issue({ operationId: "late-record", occurredAtEpochMs: time1, from: loosePosition("store"), amount: stockAmount("1", "piece") });
     const world = vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("Reconciliation requested the complete world."));
-    const result = await inventory.counts.reconcile({ operationId: "reconcile", countId: "count", completedAtEpochMs: time3 });
+    const command = { operationId: "reconcile", countId: "count", completedAtEpochMs: time3 };
+    const head = storage.readSegmentedStockHead();
+    const preview = await inventory.counts.planReconciliation(command);
+    expect(preview.basedOnWorldRevision).toBe(head.worldRevision);
+    expect(preview.count.status).toBe(InventoryCountStatus.Observed);
+    expect(preview.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("-1", "piece"));
+    expect(await storage.readOperation(command.operationId)).toBeUndefined();
+    expect(storage.readSegmentedStockHead()).toEqual(head);
+    const result = await inventory.counts.reconcile(command);
+    expect(result.event?.stockEffects).toEqual(preview.event?.stockEffects);
     expect(result.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("-1", "piece"));
     expect((await inventory.read.positions({ itemId: "item-a" }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("5", "piece"));
     expect(world).not.toHaveBeenCalled();
+  });
+
+  it.each(["indexed", "canonical"] as const)("previews a matching %s count without issuing a receipt or consuming an identity", async route => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(route === "indexed" ? storage : canonicalForwardingStorage(storage));
+    const countId = "match";
+    const command = { operationId: "finish", countId, completedAtEpochMs: time3 };
+    await inventory.stock.receive({ operationId: "supply", occurredAtEpochMs: time0, to: loosePosition("store"), amount: stockAmount("4", "piece") });
+    await inventory.counts.start({ operationId: "start", countId, selector: { itemId: "item-a", placementNodeIds: ["store"] }, startedAtEpochMs: time1 });
+    await expect(inventory.counts.planReconciliation(command)).rejects.toThrow(/observed/i);
+    const [row] = await inventory.read.positions({ itemId: "item-a" });
+    if (!row) throw new Error("Missing count fixture.");
+    await inventory.counts.observe({ operationId: "observe", countId, observedAtEpochMs: time2,
+      observations: [{ position: row.key, measurements: observed("4") }] });
+    const before = storage.readSegmentedStockHead();
+    const preview = await inventory.counts.planReconciliation(command);
+    expect(preview.event).toBeUndefined();
+    expect(await inventory.counts.planReconciliation(command)).toEqual(preview);
+    expect(await storage.readOperation(command.operationId)).toBeUndefined();
+    expect(storage.readSegmentedStockHead()).toEqual(before);
+    const result = await inventory.counts.reconcile(command);
+    expect(result.count.status).toBe(InventoryCountStatus.Completed);
+    expect(result.event).toBeUndefined();
+    await expect(inventory.counts.planReconciliation(command)).rejects.toThrow(/unused operationId/);
+    expect((await inventory.counts.reconcile(command)).replayed).toBe(true);
   });
 
   it("publishes a matching count as three eventless lifecycle receipts", async () => {
@@ -963,6 +997,8 @@ describe("indexed physical count lifecycle", () => {
     armed = true;
     const command = { operationId: "reconcile", countId: "count", completedAtEpochMs: time2 };
     await expect(inventory.counts.reconcile(command)).rejects.toThrow("Interrupted count.");
+    // A read-only preview must not resume a command left applying at any publication cut.
+    await expect(inventory.counts.planReconciliation(command)).rejects.toThrow(/unused operationId/);
     const applying = await storage.readOperation(command.operationId);
     expect(applying?.state).toBe(InventoryDurableOperationState.Applying);
     /** The retained native plan owns the complete event before any repair can publish it. */

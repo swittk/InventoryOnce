@@ -193,8 +193,36 @@ export function inventorySegmentedCountBook(state: InventorySegmentedCountState)
   return book;
 }
 
-/** Commit the existing count state machine using indexed facts, with an explicit canonical fallback. */
-export async function commitInventoryCountOperation(input: CommitInventoryCountOperationInput): Promise<CommitInventoryCountOperationResult> {
+/** The observed sheet and proposed adjustment at one accepted publication. */
+export interface InventoryCountReconciliationPreview {
+  /** Compare this revision with the approval revision before publishing. */
+  readonly basedOnWorldRevision: number;
+  /** Sheet as observed, before any proposed completion. */
+  readonly count: InventoryCount;
+  /** Proposed signed effects, absent when the sheet already matches. */
+  readonly event?: InventoryEventDraft;
+}
+
+/** Return the original observed count without publishing the proposed terminal row. */
+function reconciliationPreview(
+  book: InventoryCountBook,
+  logical: InventoryCountOperationPlan,
+  basedOnWorldRevision: number
+): InventoryCountReconciliationPreview {
+  const count = inventorySparseRecordValue(book.counts, logical.countId);
+  if (count === undefined) throw new Error("Unknown inventory count.");
+  return { basedOnWorldRevision, count, ...(logical.event === undefined ? {} : { event: logical.event }) };
+}
+
+/** Plan a new reconciliation without claiming a retry identity or resuming an existing write. */
+export function runInventoryCountOperation(input: CommitInventoryCountOperationInput, mode: "preview"): Promise<InventoryCountReconciliationPreview>;
+/** Publish a count command, including ordinary replay and repair of retained intent. */
+export function runInventoryCountOperation(input: CommitInventoryCountOperationInput, mode?: "commit"): Promise<CommitInventoryCountOperationResult>;
+/** Capture the same definitions and occurrence-time evidence for review and publication. */
+export async function runInventoryCountOperation(
+  input: CommitInventoryCountOperationInput,
+  mode: "preview" | "commit" = "commit"
+): Promise<CommitInventoryCountOperationResult | InventoryCountReconciliationPreview> {
   const { storage, operationId, countId, intentFingerprint, clock, deficitPolicy, plan } = input;
   /** Stop stale native or canonical preparation before repricing an already frozen start. */
   const prepareStartMetadata = async (preparation: PrepareInventorySegmentedCountStartInput): Promise<InventoryMetadata | undefined> => {
@@ -207,6 +235,7 @@ export async function commitInventoryCountOperation(input: CommitInventoryCountO
     /** Resolve exact retries before consulting current physical quantities or the clock. */
     const replay = async (retained: InventoryDurableOperation | undefined): Promise<CommitInventoryCountOperationResult | undefined> => {
       if (retained === undefined) return undefined;
+      if (mode === "preview") throw new Error("Count preview requires an unused operationId.");
       if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
       const receipt = await resumeInventoryDurableOperation(storage, operationId);
       const state = await storage.readSegmentedCountState({ countId, operationId });
@@ -311,6 +340,8 @@ export async function commitInventoryCountOperation(input: CommitInventoryCountO
         });
         const currentHead = await storage.readSegmentedStockHead();
         if (currentHead.worldRevision !== head.worldRevision || currentHead.recordSequence !== head.recordSequence) continue;
+        // A preview stops after the same closing head check as a real write.
+        if (mode === "preview") return reconciliationPreview(book, logical, head.worldRevision);
         const delta = createInventoryCountBookDelta(book, logical.countResult.book, operationId, countId);
         if (delta === undefined) throw new Error("A count lifecycle operation must retain its count delta.");
         publicationAttempted = true;
@@ -336,7 +367,7 @@ export async function commitInventoryCountOperation(input: CommitInventoryCountO
         }
         const winner = await replay(concurrent);
         if (winner !== undefined) return winner;
-        if (error instanceof InventoryApplyingOperationConflictError) {
+        if (mode === "commit" && error instanceof InventoryApplyingOperationConflictError) {
           await resumeInventoryDurableOperation(storage, error.applyingOperationId);
           continue;
         }
@@ -361,39 +392,48 @@ export async function commitInventoryCountOperation(input: CommitInventoryCountO
   /** Resolve definitions from each accepted world, retaining explicit genesis configuration. */
   const catalogForWorld = (world: InventoryWorldState): InventoryCatalog =>
     inventoryCatalogBootstrapIsAvailable(world.catalogCommitment, world.projection.lastRecordSequence) && input.catalog !== undefined ? input.catalog : inventoryCatalogFromSnapshot(world.catalog);
+  /** Unsupported indexed scopes and canonical-only stores share one complete, coherent input. */
+  const planFromWorld = (world: InventoryWorldState, recordedAtEpochMs: number) => {
+    const catalog = catalogForWorld(world);
+    return plan({
+      catalog,
+      /** Canonical planning already owns every published definition. */
+      catalogForPositions: async () => catalog,
+      /** Historical events share the same complete canonical catalogue. */
+      catalogForEvents: async () => catalog,
+      recordedAtEpochMs, recordSequence: world.projection.lastRecordSequence, book: world.counts,
+      /** Canonical ancestry uses the same accepted world as its selected positions. */
+      placementAncestry: async (nodeId) => inventoryPlacementAncestry(world.projection.placement, nodeId),
+      /** Canonical fallback uses the same pure pricing hook before retaining the start. */
+      prepareStartMetadata: (count, preflightEvent) => prepareStartMetadata({
+        /** Price only the count proposed from this accepted canonical world. */
+        count,
+        /** Eventless matches carry no discrepancy into adapter preparation. */
+        ...(preflightEvent === undefined ? {} : { preflightEvent }),
+        /** Keep canonical preparation on the same captured publication revision. */
+        expectedWorldRevision: world.revision,
+        /** Preserve the accepted canonical journal cut. */
+        expectedRecordSequence: world.projection.lastRecordSequence,
+        /** Retain the same durable time as the surrounding canonical plan. */
+        recordedAtEpochMs,
+      }),
+      /** Select real canonical positions for unsupported indexed scopes. */
+      positions: async (selector) => findInventoryPositions(world.projection, selector),
+      /** Read complete canonical evidence through its durable sequence index. */
+      events: async () => inventoryCommittedEventsInSequence(world.projection),
+    });
+  };
+  if (mode === "preview") {
+    if (await storage.readOperation(operationId) !== undefined) throw new Error("Count preview requires an unused operationId.");
+    const world = await storage.readWorld();
+    const recordedAtEpochMs = clock.nowEpochMs();
+    assertInventoryEpochMilliseconds(recordedAtEpochMs, "inventory durable record time");
+    return reconciliationPreview(world.counts, await planFromWorld(world, recordedAtEpochMs), world.revision);
+  }
   const result = await commitInventoryOperation({
     catalog: catalogForWorld, storage, operationId, intentFingerprint, clock, deficitPolicy,
-    /** Canonical storage supplies its real published world to the same count planner. */
-    plan: ({ world, recordedAtEpochMs }) => {
-      const catalog = catalogForWorld(world);
-      return plan({
-        catalog,
-        /** Canonical planning already owns every published definition. */
-        catalogForPositions: async () => catalog,
-        /** Historical events share the same complete canonical catalogue. */
-        catalogForEvents: async () => catalog,
-        recordedAtEpochMs, recordSequence: world.projection.lastRecordSequence, book: world.counts,
-        /** Canonical ancestry uses the same accepted world as its selected positions. */
-        placementAncestry: async (nodeId) => inventoryPlacementAncestry(world.projection.placement, nodeId),
-        /** Canonical fallback uses the same pure pricing hook before retaining the start. */
-        prepareStartMetadata: (count, preflightEvent) => prepareStartMetadata({
-          /** Price only the count proposed from this accepted canonical world. */
-          count,
-          /** Eventless matches carry no discrepancy into adapter preparation. */
-          ...(preflightEvent === undefined ? {} : { preflightEvent }),
-          /** Keep canonical preparation on the same captured publication revision. */
-          expectedWorldRevision: world.revision,
-          /** Preserve the accepted canonical journal cut. */
-          expectedRecordSequence: world.projection.lastRecordSequence,
-          /** Retain the same durable time as the surrounding canonical plan. */
-          recordedAtEpochMs,
-        }),
-        /** Select real canonical positions for unsupported indexed scopes. */
-        positions: async (selector) => findInventoryPositions(world.projection, selector),
-        /** Read complete canonical evidence through its durable sequence index. */
-        events: async () => inventoryCommittedEventsInSequence(world.projection),
-      });
-    },
+    /** Commit against the coordinator's accepted world and clock. */
+    plan: ({ world, recordedAtEpochMs }) => planFromWorld(world, recordedAtEpochMs),
   });
   const count = inventorySparseRecordValue(result.world.counts.counts, countId);
   if (count === undefined) throw new Error("Inventory count receipt references missing count.");

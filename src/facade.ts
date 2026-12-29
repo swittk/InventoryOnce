@@ -19,7 +19,8 @@ import { prepareInventoryCompositionOpen, inventoryStorageSupportsSegmentedCompo
 export type { InventoryCompositionOpenPreview } from "./scoped-compositions.js";
 import { commitInventoryCatalogOperation, inventoryCatalogExtensionIntentFingerprint, inventoryStorageSupportsSegmentedCatalog, type InventoryCatalogPublicationResult } from "./scoped-catalog.js";
 export type { InventoryCatalogPublicationResult } from "./scoped-catalog.js";
-import { commitInventoryCountOperation, inventoryStorageSupportsSegmentedCounts } from "./scoped-counts.js";
+import { runInventoryCountOperation, inventoryStorageSupportsSegmentedCounts, type CommitInventoryCountOperationInput, type InventoryCountReconciliationPreview } from "./scoped-counts.js";
+export type { InventoryCountReconciliationPreview } from "./scoped-counts.js";
 import { readInventoryScopedAvailability, type InventoryOnceScopedReadInput, type InventoryOnceScopedReadResult } from "./scoped-availability.js";
 import { readInventoryScopedWhereabouts } from "./scoped-whereabouts.js";
 import type { InventoryWhereaboutsPositionReadState, InventoryWhereaboutsReadState } from "./whereabouts.js";
@@ -1922,6 +1923,8 @@ export interface InventoryOnceCountsApi {
   observe(
     input: InventoryOnceObserveCountInput
   ): Promise<InventoryOnceCountResult>;
+  /** Preview the observed discrepancy using a fresh reconciliation intent. Nothing is reserved or written. */
+  planReconciliation(input: InventoryOnceReconcileCountInput): Promise<InventoryCountReconciliationPreview>;
   /** Reconcile only the discrepancy that existed at observation time. */
   reconcile(
     input: InventoryOnceReconcileCountInput
@@ -10467,7 +10470,7 @@ class InventoryOnceCountsImplementation implements InventoryOnceCountsApi {
       input.sourceReference ?? null,
       inventoryMetadataFingerprint(input.metadata),
     ]);
-    const result = await commitInventoryCountOperation({
+    const result = await runInventoryCountOperation({
       ...(internals.configuredCatalog === undefined ? {} : { catalog: internals.configuredCatalog }),
       storage: internals.storage,
       catalogKeys: [...inventoryCatalogKeysForSelector(selector), ...(input.itemRevisionId === undefined ? [] : [{ kind: InventoryCatalogRecordKind.ItemRevision, id: input.itemRevisionId }])],
@@ -10521,7 +10524,7 @@ class InventoryOnceCountsImplementation implements InventoryOnceCountsApi {
       input.observedAtEpochMs,
       observations.map(countObservationFingerprint),
     ]);
-    const result = await commitInventoryCountOperation({
+    const result = await runInventoryCountOperation({
       ...(internals.configuredCatalog === undefined ? {} : { catalog: internals.configuredCatalog }),
       storage: internals.storage,
       catalogKeys: inventoryCatalogKeysForStockLines(observations.map(/** Pin observed stock to its exact counted revision. */ ({ position }) => ({ position, itemRevisionId: position.itemRevisionId }))),
@@ -10555,10 +10558,20 @@ class InventoryOnceCountsImplementation implements InventoryOnceCountsApi {
     return result;
   }
 
+  /** Review the same command against a coherent publication without completing the sheet. */
+  async planReconciliation(input: InventoryOnceReconcileCountInput): Promise<InventoryCountReconciliationPreview> {
+    return runInventoryCountOperation(this.reconciliationCommand(input), "preview");
+  }
+
   /** Reconcile only the discrepancy that existed at physical observation time. */
   async reconcile(
     input: InventoryOnceReconcileCountInput
   ): Promise<InventoryOnceCountResult> {
+    return runInventoryCountOperation(this.reconciliationCommand(input));
+  }
+
+  /** Share timing, exact scope, historical replay and prepared-discrepancy checks across both paths. */
+  private reconciliationCommand(input: InventoryOnceReconcileCountInput): CommitInventoryCountOperationInput {
     const internals = requireInventoryOnceInternals(this.owner);
     const fingerprint = inventoryIntentFingerprint([
       "count-reconcile",
@@ -10567,7 +10580,7 @@ class InventoryOnceCountsImplementation implements InventoryOnceCountsApi {
       input.actorId ?? null,
       input.reason ?? null,
     ]);
-    const result = await commitInventoryCountOperation({
+    return {
       ...(internals.configuredCatalog === undefined ? {} : { catalog: internals.configuredCatalog }),
       storage: internals.storage,
       countId: input.countId,
@@ -10620,8 +10633,7 @@ class InventoryOnceCountsImplementation implements InventoryOnceCountsApi {
           countId: input.countId,
         };
       },
-    });
-    return result;
+    };
   }
 
   /** Abandon one non-terminal count without changing physical stock. */
@@ -10635,7 +10647,7 @@ class InventoryOnceCountsImplementation implements InventoryOnceCountsApi {
       input.occurredAtEpochMs,
       input.reason,
     ]);
-    const result = await commitInventoryCountOperation({
+    const result = await runInventoryCountOperation({
       ...(internals.configuredCatalog === undefined ? {} : { catalog: internals.configuredCatalog }),
       storage: internals.storage,
       countId: input.countId,
@@ -10687,7 +10699,7 @@ async function commitAbsoluteCountStart({
   intentFingerprint,
 }: CommitAbsoluteCountStartInput): Promise<InventoryOnceCountResult> {
   const startOperationId = input.operationId;
-  const result = await commitInventoryCountOperation({
+  const result = await runInventoryCountOperation({
     ...(internals.configuredCatalog === undefined ? {} : { catalog: internals.configuredCatalog }),
     storage: internals.storage,
     catalogKeys: [...inventoryCatalogKeysForSelector(requestedSelector),
