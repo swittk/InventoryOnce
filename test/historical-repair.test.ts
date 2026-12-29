@@ -1650,6 +1650,56 @@ describe("late historical repair", () => {
       .toEqual(parseQuantity("1", "piece"));
   });
 
+  /** Dependency reads belong to the same retained-operation recovery as planning. */
+  it.each([
+    ["historical", true], ["historical", false], ["correction", true], ["correction", false],
+  ] as const)("recovers only a published peer when dependency lookup fails (%s, published=%s)", async (kind, published) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    const original = await inventory.stock.receive({
+      operationId: "lookup-receipt", occurredAtEpochMs: time0,
+      to: loosePosition("lookup-store"), amount: stockAmount("5", "piece"),
+    });
+    /** Repeat the same durable intent for the caller, its peer and the later exact retry. */
+    const execute = () => kind === "historical"
+      ? inventory.stock.recordHistorical({
+          operationId: "lookup-command", occurredAtEpochMs: time2, reason: "Record a missed issue.",
+          assertions: [{ assertionId: "lookup-issue", assert: (plan) => plan.issue({
+            occurredAtEpochMs: time1, from: loosePosition("lookup-store"), amount: stockAmount("1", "piece"),
+          }) }],
+        })
+      : inventory.stock.correct({
+          operationId: "lookup-command", occurredAtEpochMs: time2, reason: "Correct the received amount.",
+          correctsEventId: original.event.eventId,
+          replaceWith: (plan) => plan.receive({
+            occurredAtEpochMs: time0, to: loosePosition("lookup-store"), amount: stockAmount("4", "piece"),
+          }),
+        });
+    const lookupError = new Error("Journal lookup unavailable.");
+    /** The peer's receipt exists only when it completed during the failed read. */
+    let peer: Awaited<ReturnType<typeof execute>> | undefined;
+    const lookup = vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementationOnce(async () => {
+      if (published) peer = await execute();
+      throw lookupError;
+    });
+    try {
+      if (published) {
+        const recovered = await execute();
+        expect(peer?.replayed).toBe(false);
+        expect(recovered).toEqual({ ...peer, replayed: true });
+      } else {
+        await expect(execute()).rejects.toBe(lookupError);
+        expect(await storage.readOperation("lookup-command")).toBeUndefined();
+        expect((await execute()).replayed).toBe(false);
+      }
+      expect(lookup).toHaveBeenCalled();
+    } finally {
+      lookup.mockRestore();
+    }
+    expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["lookup-store"] }))[0]?.measurements.primary.quantity)
+      .toEqual(parseQuantity("4", "piece"));
+  });
+
   it.each([
     [false, "none"], [true, "none"],
     [false, "receipt"], [true, "receipt"],

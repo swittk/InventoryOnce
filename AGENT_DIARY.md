@@ -4364,3 +4364,9 @@ A native applying owner now returns after its fence intent matches, and the coor
 - A single matching receipt among 100,000 took 0.32 ms median to review in memory. With 5,000 relevant receipts at one position, in-memory preview dropped from 1,123 ms to 174 ms. The dense SQLite probe still took about 451 ms. A 48-operation SQLite comparison with full-world storage matched through six cold reopens, corrections, additions and omissions.
 - Passed pnpm build, test type checking, pnpm assurance:generate, pnpm assurance --write-report, pnpm check, pnpm formal, the documentation guard, and pnpm test --maxWorkers=4 --testTimeout=120000 (all script self-tests and 3,109 tests in 87 files). The linked consumer passed pnpm check including 37 tests and build.
 - Next step is draft review on master. After an approved release, InventoryStory can use the published preview with its existing authorization and revision checks. No consumer version or release changes here.
+
+### 2026-12-29 Retained-operation recovery around dependency reads
+
+- Review of 4bb9faf found that the native historical commit prepared its journal component outside the guarded planning block. Before the indexed rewrite those dependency queries ran inside it. A failed query could therefore hide a matching operation that a peer had just completed. Preparation is back inside the guard, and the original error still surfaces when no operation was retained.
+- Repair and correction tests publish a peer during a failed journal query, and separately check that an unpublished failure leaves nothing behind and can be retried. The two peer cases fail on 4bb9faf.
+- Passed build, source and test type checks, assurance generation, report and audit, formal, and all 39 script self-tests. The sharded full run passed 3,112 of 3,113 cases. The connected-claim-group reservation test hit its own 20-second limit on a loaded machine and then passed three separate reruns within that limit. No timeout changes.

@@ -2395,17 +2395,21 @@ async function commitInventorySegmentedHistoricalEventIfEligible(
   ) {
     return undefined;
   }
-  const context = await prepareInventoryHistoricalReplay(internals, dependencies);
-  const { head, catalog } = context;
-  const recordedAtEpochMs = internals.clock.nowEpochMs();
+  /** Definitions and history captured at the exact head fencing this publication. */
+  let context: InventoryHistoricalPlanningContext;
+  /** One recording time shared by the planned event and its publication. */
+  let recordedAtEpochMs: number;
   let event: InventoryEventDraft;
   try {
+    context = await prepareInventoryHistoricalReplay(internals, dependencies);
+    recordedAtEpochMs = internals.clock.nowEpochMs();
     event = planEvent(context, recordedAtEpochMs);
   } catch (error) {
-    // The matching operation may publish before either newer catalogue or assertion evidence is read.
+    // The matching operation may publish while its catalogue or journal evidence is being read or replayed.
     if (await internals.storage.readOperation(operationId) !== undefined) return undefined;
     throw error;
   }
+  const { head, catalog } = context;
   const committed = await internals.storage.commitSegmentedStockEvent({
     catalogRoot: head.catalogRoot,
     ...(inventoryCatalogBootstrapIsAvailable(head.catalogRoot, head.recordSequence) ? { initialCatalog: inventoryCatalogSnapshot(catalog) } : {}),
