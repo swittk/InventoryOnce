@@ -27,7 +27,7 @@ import {
   type InventoryOnceStatePlanManifest,
   type InventoryOnceStatePlanPageReference,
 } from './immutable-state-plan-store.js';
-import type { InventoryOnceReadSnapshot } from './read-snapshot.js';
+import type { InventoryOnceDocumentReadSnapshot } from './read-snapshot.js';
 import { leaseInventorySnapshotReader } from './read-snapshot.js';
 import {
   InventoryOnceStateRecordKind as StateKind,
@@ -835,7 +835,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
    * computations when the real closing head differs from the opening head.
    */
   async withInventoryReadSnapshot<T>(
-    read: (snapshot: InventoryOnceReadSnapshot) => Promise<T>
+    read: (snapshot: InventoryOnceDocumentReadSnapshot) => Promise<T>
   ): Promise<T> {
     for (let attempt = 0; attempt < 8; attempt++) {
       const head = await this.readHead();
@@ -875,8 +875,20 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       const assertOpen = () => {
         if (!open) throw new Error('InventoryOnce read snapshot has expired.');
       };
-      const snapshot: InventoryOnceReadSnapshot = {
+      const snapshot: InventoryOnceDocumentReadSnapshot = {
         guarantee: this.guarantee,
+        readStockOverview: /** Bind totals and expiry to this publication's catalogue and current stock. */ async (itemIds, atEpochMs) =>
+          readers.stockOverview(inventoryCatalogFromSnapshot(await this.readInventoryCatalogSnapshot(head.catalogRoot)), itemIds, atEpochMs),
+        readItemWork: /** Decode each indexed lifecycle fact once without per-row head or operation reads. */ async (itemId) => {
+          const [counts, reservations] = await Promise.all([
+            this.state.facts({ recordKind: StateKind.Count, itemId }),
+            this.state.facts({ recordKind: StateKind.Reservation, itemId }),
+          ]);
+          return {
+            counts: counts.map(/** Decode one retained count. */ (row) => JSON.parse(row.payloadJson) as InventoryCount),
+            reservations: reservations.map(/** Decode one retained reservation. */ (row) => JSON.parse(row.payloadJson) as InventoryReservation),
+          };
+        },
         readSegmentedStockHead: /** Supply the read segmented stock head required by this indexed read or write. */ () => stockHead,
         readInventoryCatalogRecords: /** Supply the read inventory catalog records required by this indexed read or write. */ (input) => {
           assertRoot(input.catalogRoot);

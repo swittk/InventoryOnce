@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createInventoryOnce, defineInventoryCatalog, defineInventoryTransformation, defineScalarInventoryItem, InventoryCountStatus, InventoryDeficitPolicy, InventoryReservationStatus, InventoryTraceabilityNodeKind, parseQuantity, stockAmount } from '../src/index.js';
+import { createInventoryOnce, defineInventoryCatalog, defineInventoryTransformation, defineScalarInventoryItem, InventoryEventQueryDirection, InventoryCountStatus, InventoryDeficitPolicy, InventoryReservationStatus, InventoryTraceabilityNodeKind, parseQuantity, stockAmount } from '../src/index.js';
 import { createInventoryReceiptEvent, inventoryStockPositionIdentity } from '../src/kernel.js';
 import { applyInventoryMigrationPlan, defineInventoryMigration, dryRunInventoryMigration, resumeInventoryMigrationManifest } from '../src/migrations-api.js';
 import { INVENTORY_ONCE_HEAD_CLASS, INVENTORY_ONCE_HISTORY_CLASS } from '../src/document-storage-api.js';
@@ -668,6 +668,46 @@ it('orders durable repair facts by UTF-16 identity rather than the writer locale
   expect(inventoryOnceStatePlanFromWorlds(undefined, world, roots, () => rows).rows
     .filter(row => row.recordKind === 'z' || row.recordKind === 'ä')
     .map(row => [row.recordKind, row.recordKey])).toEqual([['z', 'z'], ['z', 'ä'], ['ä', 'one']]);
+});
+
+it.each([8, 128])('bounds journal hydration with %i receipts on one balance', async (depth) => {
+  const { port } = shortPagePort();
+  const namespaceId = 'dense-' + depth;
+  const { storage, catalog } = await compactInventoryFixture(namespaceId, port);
+  const clock = clockAt(30);
+  const writer = createInventoryOnce({ storage, catalog, clock });
+  const selector = { itemId: 'item' };
+  const empty = await storage.withInventoryReadSnapshot(snapshot => snapshot.readStockOverview(['item'], 30));
+  expect(empty.get('item')?.summary).toEqual(await writer.read.summary(selector));
+  for (let index = 0; index < depth; index++) {
+    await writer.stock.receive({ operationId: 'receipt-' + index, occurredAtEpochMs: 4,
+      to: { itemId: 'item', placementNodeId: 'source' }, amount: stockAmount('1', 'piece') });
+  }
+  const countId = 'sheet';
+  await writer.counts.start({ countId, operationId: 'open', selector, startedAtEpochMs: 5 });
+  await writer.counts.observe({ countId, operationId: 'observe', observedAtEpochMs: 6, observations: [] });
+  const cold = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId });
+  const reader = createInventoryOnce({ storage: cold, clock });
+  const world = vi.spyOn(cold, 'readWorld').mockRejectedValue(new Error('Report loaded the complete world.'));
+  const batches = vi.spyOn(port, 'readMany');
+  const postings = vi.spyOn(port, 'readJournalPostings');
+  const plan = await reader.counts.planReconciliation({ countId, operationId: 'review', completedAtEpochMs: 25 });
+  expect(plan.event?.stockEffects[0]?.measurementsDelta.primary.quantity.amountMinor).toBe(-depth);
+  const overview = await cold.withInventoryReadSnapshot(snapshot => snapshot.readStockOverview(['item'], 30));
+  const work = await cold.withInventoryReadSnapshot(snapshot => snapshot.readItemWork('item'));
+  expect(work.counts.map(count => count.countId)).toEqual([countId]);
+  expect(overview.get('item')?.summary).toEqual(await writer.read.summary(selector));
+  expect(overview.get('item')?.positions).toHaveLength(1);
+  expect(postings.mock.calls.map(([query]) => query.limit)).toEqual([2]);
+  expect(batches.mock.calls.filter(([family]) => family === 'journal-event')).toHaveLength(0);
+  for (const itemIds of [undefined, ['item']]) {
+    batches.mockClear();
+    const page = await reader.read.events({ ...(itemIds ? { itemIds } : {}), direction: InventoryEventQueryDirection.Descending, limit: 3 });
+    expect(page.events).toHaveLength(3);
+    expect(page.nextCursor).toBeDefined();
+    expect(batches.mock.calls.filter(([family]) => family === 'journal-event').map(([, ids]) => ids.length)).toEqual([4]);
+  }
+  expect(world).not.toHaveBeenCalled();
 });
 
 it('reviews a cold direct count without reading its receipt history and retries a raced position read', async () => {

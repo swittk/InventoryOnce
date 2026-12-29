@@ -79,6 +79,7 @@ export {
 export {
   withInventoryReadSnapshot,
   type InventoryOnceReadSnapshot,
+  type InventoryOnceDocumentReadSnapshot,
   type InventoryOnceReadSnapshotStorage,
 } from './document-storage/read-snapshot.js';
 export {
@@ -94,7 +95,7 @@ export {
   type InventoryOnceStateRoots,
 } from './document-storage/indexed-state.js';
 export { InventoryOnceStateRecordKind } from './document-storage/record-contract.js';
-export { InventoryOnceIndexedReaders } from './document-storage/indexed-state-readers.js';
+export { InventoryOnceIndexedReaders, type InventoryOncePhysicalStock } from './document-storage/indexed-state-readers.js';
 export { InventoryOnceIndexedReservations } from './document-storage/indexed-reservations.js';
 export {
   inventoryOnceReservationNodeKey,

@@ -963,6 +963,7 @@ describe("indexed physical count lifecycle", () => {
         await inventory.counts.start({ countId: "sheet", operationId: "open", selector: { itemId: "item-a" }, startedAtEpochMs: time1 });
         await inventory.counts.observe({ countId: "sheet", operationId: "observe", observedAtEpochMs: time1,
           observations: [{ position: { ...to, itemRevisionId: "item-a-v2" }, measurements: observed("1") }] });
+        if (!canonical) vi.spyOn(storage, "readWorld").mockRejectedValue(new Error("A rewritten direct count loaded unrelated history."));
         // A later movement selects the reversible suffix instead of the current balance.
         if (later) await inventory.stock.receive({ operationId: "later", occurredAtEpochMs: time2, to, amount: stockAmount("2", "piece") });
         const command = { countId: "sheet", operationId: "close", completedAtEpochMs: time3 };

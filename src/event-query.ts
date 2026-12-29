@@ -9,6 +9,7 @@ import {
   type InventoryEventDraft,
 } from "./events.js";
 import {
+  InventoryTraceabilityNodeKind,
   assertInventoryIdentity,
   inventoryLotIdentity,
   inventorySerialIdentity,
@@ -622,11 +623,15 @@ function collectOneEventResourceKeys(
       keys.add("relation:" + inventoryTraceabilityRelationIdentity(change.kind, change.from, change.to));
       keys.add("trace-node:" + JSON.stringify([change.from.kind, change.from.id]));
       keys.add("trace-node:" + JSON.stringify([change.to.kind, change.to.id]));
+      if (change.from.kind === InventoryTraceabilityNodeKind.Lot && change.from.itemId !== undefined) keys.add(inventoryOutgoingLotEventKey(change.from.itemId));
       if (change.kind === InventoryTraceabilityRelationKind.Genealogy) keys.add(inventoryOutgoingGenealogyEventKey(change.from));
     }
     if (event.correction !== undefined) keys.add("event:" + event.correction.correctsEventId);
   }
 }
+
+/** Retained outgoing links for all lots of one item, including removed links. */
+export const inventoryOutgoingLotEventKey = (itemId: string): string => "trace-lot-item:" + itemId;
 
 /** Index only the corrections and repairs that rewrite facts of one immutable item revision. */
 export function inventoryRewrittenRevisionEventKey(itemRevisionId: string): string {

@@ -1,3 +1,5 @@
+import type { InventoryCount, InventoryReservation } from '../index.js';
+import type { InventoryOncePhysicalStock } from './indexed-state-readers.js';
 import type {
   InventoryDurableStorage,
   InventorySegmentedStockPlanningCapability,
@@ -7,6 +9,19 @@ import { inventoryStorageSupportsSegmentedStockPlanning } from '../storage-api.j
 /** Read-only capabilities; only a native snapshot scope fences them together at one revision. */
 export type InventoryOnceReadSnapshot = Pick<InventoryDurableStorage, 'guarantee'> &
   Omit<InventorySegmentedStockPlanningCapability, 'commitSegmentedStockEvent'>;
+
+/** Additional rollups available inside an atomic document publication. */
+export interface InventoryOnceDocumentReadSnapshot extends InventoryOnceReadSnapshot {
+  /** Whole-catalogue report over current positions. Use a scoped stock pool for individual items. */
+  readStockOverview(itemIds: readonly string[], atEpochMs: number): Promise<ReadonlyMap<string, InventoryOncePhysicalStock>>;
+  /** All retained lifecycle rows for one item, including completed work. */
+  readItemWork(itemId: string): Promise<{
+    /** Count sheets, including observations not yet reconciled. */
+    readonly counts: readonly InventoryCount[];
+    /** Active and closed reservations. */
+    readonly reservations: readonly InventoryReservation[];
+  }>;
+}
 
 /** Storage that can fence multiple native reads against one publication revision. */
 export interface InventoryOnceReadSnapshotStorage {

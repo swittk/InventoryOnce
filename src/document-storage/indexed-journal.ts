@@ -314,8 +314,11 @@ export class InventoryOnceIndexedJournal {
   /** Yield bounded pages of exact retained event rows; postings identify only relevant sequences. */
   private async *pages(
     window: JournalWindow,
+    limit: number,
     resourceKeys?: readonly string[]
   ): AsyncGenerator<readonly InventoryCommittedEvent[]> {
+    // Fetch the requested window plus the cursor witness. Grow only when filtering is sparse.
+    let pageSize = Math.min(JOURNAL_PAGE_SIZE, limit + 1);
     let first = window.first;
     while (window.step === 1 ? first <= window.last : first >= window.last) {
       const sequences: number[] = [];
@@ -326,7 +329,7 @@ export class InventoryOnceIndexedJournal {
           from: Math.min(first, window.last),
           through: Math.max(first, window.last),
           direction: window.step,
-          limit: JOURNAL_PAGE_SIZE,
+          limit: pageSize,
         });
         for (const document of postings) {
           const row = readJournalPosting(document);
@@ -340,7 +343,7 @@ export class InventoryOnceIndexedJournal {
       } else {
         for (
           let sequence = first;
-          sequences.length < JOURNAL_PAGE_SIZE &&
+          sequences.length < pageSize &&
           (window.step === 1 ? sequence <= window.last : sequence >= window.last);
           sequence += window.step
         ) {
@@ -355,6 +358,7 @@ export class InventoryOnceIndexedJournal {
       for (let index = 0; index < sequences.length; index++)
         events.push(this.decode(rows[index], sequences[index]!));
       yield events;
+      pageSize = Math.min(JOURNAL_PAGE_SIZE, pageSize * 2);
       first = sequences[sequences.length - 1]! + window.step;
     }
   }
@@ -402,6 +406,7 @@ export class InventoryOnceIndexedJournal {
         last: window.lastRecordSequence,
         step: window.step,
       },
+      query.limit,
       keys
     )) {
       for (const event of page) {
@@ -439,7 +444,7 @@ export class InventoryOnceIndexedJournal {
       throw new Error('Invalid InventoryOnce resource event query.');
     const keys = [...new Set(input.resourceKeys)];
     const events: InventoryCommittedEvent[] = [];
-    for await (const page of this.pages({ first: after + 1, last: through, step: 1 }, keys)) {
+    for await (const page of this.pages({ first: after + 1, last: through, step: 1 }, limit, keys)) {
       for (const event of page) {
         if (events.length === limit) {
           return {

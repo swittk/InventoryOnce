@@ -114,6 +114,8 @@ export interface LoadInventoryHistoricalDependenciesInput {
   readonly projection: Pick<InventoryProjectionState, "lastRecordSequence">;
   /** Proposed/root assertions whose touched resources seed the closure. */
   readonly seedEvents: readonly InventoryEventDraft[];
+  /** Known retained posting lists when a reader starts from a scope instead of a proposed event. */
+  readonly resourceKeys?: readonly string[];
   /** Omitted assertion identities whose envelopes and reverse anchors seed the closure. */
   readonly assertionIds?: readonly string[];
   /** Proposed assertion identities whose active use must be checked across stock pools. */
@@ -133,6 +135,7 @@ export async function loadInventoryHistoricalDependencies({
   storage,
   projection,
   seedEvents,
+  resourceKeys,
   assertionIds = [],
   proposedAssertionIds = [],
   afterEventIds = [],
@@ -142,7 +145,7 @@ export async function loadInventoryHistoricalDependencies({
 > {
   if (!inventoryStorageSupportsEventQuery(storage)) return undefined;
   /** Dependency keys waiting for a scoped journal query. */
-  const pendingKeys = new Set<string>();
+  const pendingKeys = new Set<string>(resourceKeys);
   /** Retained assertions being removed, whose anchored dependents also need replay. */
   const omittedAssertionIds = new Set<string>(assertionIds);
   /** Changed event identities whose reverse anchor edges extend the closure. */

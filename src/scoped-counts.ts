@@ -5,6 +5,7 @@ import { inventoryCatalogFromSnapshot, type InventoryCatalog } from "./catalog.j
 import { commitInventoryOperation, resumeInventoryDurableOperation, type InventoryClock } from "./coordinator.js";
 import { directCountBalances, emptyInventoryCountBook, independentCountMovements, type InventoryCountEvidence, type InventoryCount, type InventoryCountBook, type InventoryCountBookResult, type InventoryCountOperation } from "./counts.js";
 import { assertInventoryEpochMilliseconds, InventoryEventKind, InventoryTraceabilityRelationAction, InventoryTraceabilityRelationKind, type InventoryCommittedEvent, type InventoryEventDraft } from "./events.js";
+import { loadInventoryHistoricalDependencies } from "./historical-dependencies.js";
 import { inventoryRevisionEventKey, inventoryRewrittenRevisionEventKey, type InventoryEventQuery } from "./event-query.js";
 import { createInventoryCountBookDelta, type InventoryCountBookDelta } from "./integrity.js";
 import { inventorySerialIdentity, inventoryStockPositionIdentity, type InventoryMetadata, type InventoryStockPosition, type InventoryStockPositionKey } from "./model.js";
@@ -429,7 +430,7 @@ export async function runInventoryCountOperation(
 
 /** Prefer the existing position index only when every fact in the observed prefix was already physical. */
 async function readCountEvidence(
-  storage: InventorySegmentedCountStorageCapability,
+  storage: InventoryDurableStorage & InventorySegmentedCountStorageCapability,
   context: InventoryScopedCatalogContext,
   count: InventoryCount
 ): Promise<InventoryCountEvidence> {
@@ -456,7 +457,20 @@ async function readCountEvidence(
       }
     }
   }
-  const events = await readScopedCountEvents({ storage, selector, recordSequence, exactPosition });
+  let events: readonly InventoryCommittedEvent[];
+  try {
+    events = await readScopedCountEvents({ storage, selector, recordSequence, exactPosition });
+  } catch (error) {
+    // An edit can erase its entire delta or replace the original precision. Load the
+    // connected envelopes, including removed assertions, before applying the observation cut.
+    if (!(error instanceof InventoryCountScopeUnavailableError) || selector.withinPlacementNodeIds !== undefined) throw error;
+    const component = await loadInventoryHistoricalDependencies({
+      storage, projection: { lastRecordSequence: recordSequence }, seedEvents: [],
+      resourceKeys: [inventoryRevisionEventKey(count.itemRevisionId), inventoryRewrittenRevisionEventKey(count.itemRevisionId)],
+    });
+    if (component === undefined) throw new InventoryCountScopeChangedError();
+    events = component;
+  }
   return { catalog: await context.catalogForKeys(inventoryCatalogKeysForEvents(events)), events };
 }
 

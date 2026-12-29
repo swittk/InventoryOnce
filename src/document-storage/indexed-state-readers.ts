@@ -40,7 +40,26 @@ import {
 } from './indexed-state.js';
 import type { InventoryOnceStateRecordQuery } from './document-port.js';
 import { InventoryOnceIndexedReservations } from './indexed-reservations.js';
+import { inventoryPositionIsDeficit } from '../deficits.js';
+import { assertInventoryEpochMilliseconds } from '../events.js';
+import type { InventoryCatalog } from '../catalog.js';
+import { summarizeInventoryStockPositions, type InventoryStockSummary } from '../read-model.js';
 import { inventoryStockPoolRowReader } from '../stock-scope.js';
+
+/** Physical signed stock with inherited expiry, independent of reservation feasibility. */
+export interface InventoryOncePhysicalStock {
+  /** Revision totals include the active revision even with no current balance. */
+  readonly summary: InventoryStockSummary;
+  /** Current rows with their physical expiry at the requested time. */
+  readonly positions: readonly {
+    /** Signed balance at one exact position. */
+    readonly position: InventoryStockPosition;
+    /** Earliest expiry inherited from the lot and containing placements. */
+    readonly effectiveUseByEpochMs?: number;
+    /** Deficits never represent expired physical stock. */
+    readonly expired: boolean;
+  }[];
+}
 
 /** One revision-bound indexed reader; public planners recheck its revision after reading. */
 export class InventoryOnceIndexedReaders {
@@ -178,19 +197,40 @@ export class InventoryOnceIndexedReaders {
   ): Promise<ReadonlyMap<string, InventoryPlacementRelation | undefined>> {
     /** Retain known roots as well as directed links so shared paths stop at their existing evidence. */
     const relations = new Map<string, InventoryPlacementRelation | undefined>();
-    for (const anchor of anchors) {
-      if (relations.has(anchor)) continue;
-      /** Repeated nodes on this open path can also arise from a raced publication. */
+    // Fetch siblings in batches, then follow each captured link only once.
+    let frontier = new Set(anchors);
+    while (frontier.size) {
+      const missing: string[] = [];
+      for (const id of frontier) if (!this.parents.has(id)) missing.push(id);
+      if (missing.length > 1) {
+        const facts = await this.state.factsByKeys(Kind.Placement, missing);
+        for (let index = 0; index < missing.length; index++) {
+          const row = facts[index];
+          this.parents.set(missing[index]!, Promise.resolve(row ? JSON.parse(row.payloadJson) as InventoryPlacementRelation : undefined));
+        }
+      }
+      const next = new Set<string>();
+      for (const id of frontier) {
+        const relation = await this.relation(id);
+        relations.set(id, relation);
+        const parent = relation?.parentNodeId;
+        if (parent !== undefined && !frontier.has(parent) && !relations.has(parent)) next.add(parent);
+      }
+      frontier = next;
+    }
+    // A concurrent move may expose a cycle. Validate the captured graph without
+    // another document lookup or repeating shared ancestor paths.
+    const checked = new Set<string>();
+    for (const anchor of relations.keys()) {
+      if (checked.has(anchor)) continue;
       const path = new Set<string>();
       let current: string | undefined = anchor;
-      while (current !== undefined) {
+      while (current !== undefined && !checked.has(current)) {
         if (path.has(current)) throw new Error('InventoryOnce indexed placement contains a cycle.');
-        if (relations.has(current)) break;
         path.add(current);
-        const relation = await this.relation(current);
-        relations.set(current, relation);
-        current = relation?.parentNodeId;
+        current = relations.get(current)?.parentNodeId;
       }
+      for (const id of path) checked.add(id);
     }
     return relations;
   }
@@ -639,7 +679,44 @@ export class InventoryOnceIndexedReaders {
 
   /** Build only requested signed rows, real ancestry, lot/use-by metadata and claim evidence. */
   async stockPool(input: ReadInventorySegmentedStockPoolInput): Promise<InventoryScopedStockPool> {
-    const rows = await this.queryIndexedPositions(input.selector);
+    const positions = await this.stockRows(await this.queryIndexedPositions(input.selector), true);
+    return { positions, reservations: await this.claims(input, positions) };
+  }
+
+  /** Group all current balances once for whole-catalogue reporting without replaying history or claims. */
+  async stockOverview(
+    catalog: InventoryCatalog, itemIds: readonly string[], atEpochMs: number
+  ): Promise<ReadonlyMap<string, InventoryOncePhysicalStock>> {
+    assertInventoryEpochMilliseconds(atEpochMs, 'atEpochMs');
+    const byItem = new Map<string, InventoryOncePhysicalStock['positions'][number][]>();
+    for (const itemId of itemIds) byItem.set(itemId, []);
+    const rows: InventoryOnceIndexedPosition[] = [];
+    for (const row of await this.state.facts({ recordKind: Kind.Position })) {
+      const value = JSON.parse(row.payloadJson) as InventoryOnceIndexedPosition;
+      if (byItem.has(value.position.key.itemId)) rows.push(value);
+    }
+    for (const { position, effectiveUseByEpochMs } of await this.stockRows(rows, false)) {
+      byItem.get(position.key.itemId)!.push({
+        position,
+        ...(effectiveUseByEpochMs === undefined ? {} : { effectiveUseByEpochMs }),
+        expired: !inventoryPositionIsDeficit(position) && effectiveUseByEpochMs !== undefined && effectiveUseByEpochMs <= atEpochMs,
+      });
+    }
+    const result = new Map<string, InventoryOncePhysicalStock>();
+    for (const [itemId, positions] of byItem) {
+      const summary = summarizeInventoryStockPositions({
+        catalog, selector: { itemId },
+        positions: positions.map(/** Retain the signed stock rows for revision totals. */ (row) => row.position),
+      });
+      result.set(itemId, { summary, positions });
+    }
+    return result;
+  }
+
+  /** Resolve inherited metadata once per selected pool. Only planners need embodiment lookup. */
+  private async stockRows(
+    rows: readonly InventoryOnceIndexedPosition[], includeEmbodiments: boolean
+  ): Promise<InventoryScopedStockPool['positions']> {
     const positions: InventoryScopedStockPool['positions'][number][] = [];
     const lotIds = new Set<string>();
     const anchors = new Set<string>();
@@ -693,7 +770,7 @@ export class InventoryOnceIndexedReaders {
     }, /** Resolve the previously captured direct link without another document read. */ (id) => ancestors.get(id)?.parentNodeId);
     for (const { position, layerStartedAtEpochMs } of rows) {
       const key = position.key;
-      if (key.serialId) {
+      if (includeEmbodiments && key.serialId) {
         const row = (await this.state.page({
           recordKind: Kind.PlacementDefinition,
           itemId: key.itemId,
@@ -709,7 +786,7 @@ export class InventoryOnceIndexedReaders {
       }
       positions.push(readRow(position, layerStartedAtEpochMs));
     }
-    return { positions, reservations: await this.claims(input, positions) };
+    return positions;
   }
 
   /** Read direct-contents planning evidence through source, parent and serial indexes. */
