@@ -11003,9 +11003,9 @@
           "column": 1,
           "file": "src/reservations.ts",
           "hasBody": true,
-          "id": "src/reservations.ts:61553:allocateInventoryReservation",
+          "id": "src/reservations.ts:61906:allocateInventoryReservation",
           "kind": "FunctionDeclaration",
-          "line": 1249,
+          "line": 1254,
           "name": "allocateInventoryReservation"
         }
       ],
@@ -11016,9 +11016,9 @@
             "column": 1,
             "file": "src/reservations.ts",
             "hasBody": true,
-            "id": "src/reservations.ts:61553:allocateInventoryReservation",
+            "id": "src/reservations.ts:61906:allocateInventoryReservation",
             "kind": "FunctionDeclaration",
-            "line": 1249,
+            "line": 1254,
             "name": "allocateInventoryReservation"
           },
           "witness": {
@@ -11056,9 +11056,9 @@
                 "column": 1,
                 "file": "src/reservations.ts",
                 "hasBody": true,
-                "id": "src/reservations.ts:61553:allocateInventoryReservation",
+                "id": "src/reservations.ts:61906:allocateInventoryReservation",
                 "kind": "FunctionDeclaration",
-                "line": 1249,
+                "line": 1254,
                 "name": "allocateInventoryReservation",
                 "reason": "resolved-call"
               }
@@ -12090,9 +12090,9 @@
                 "column": 1,
                 "file": "src/reservations.ts",
                 "hasBody": true,
-                "id": "src/reservations.ts:61553:allocateInventoryReservation",
+                "id": "src/reservations.ts:61906:allocateInventoryReservation",
                 "kind": "FunctionDeclaration",
-                "line": 1249,
+                "line": 1254,
                 "name": "allocateInventoryReservation",
                 "reason": "resolved-call"
               },
@@ -17046,9 +17046,9 @@
           "column": 1,
           "file": "src/reservations.ts",
           "hasBody": true,
-          "id": "src/reservations.ts:66054:expireInventoryReservation",
+          "id": "src/reservations.ts:66407:expireInventoryReservation",
           "kind": "FunctionDeclaration",
-          "line": 1362,
+          "line": 1367,
           "name": "expireInventoryReservation"
         }
       ],
@@ -17059,9 +17059,9 @@
             "column": 1,
             "file": "src/reservations.ts",
             "hasBody": true,
-            "id": "src/reservations.ts:66054:expireInventoryReservation",
+            "id": "src/reservations.ts:66407:expireInventoryReservation",
             "kind": "FunctionDeclaration",
-            "line": 1362,
+            "line": 1367,
             "name": "expireInventoryReservation"
           },
           "witness": {
@@ -17119,9 +17119,9 @@
                 "column": 1,
                 "file": "src/reservations.ts",
                 "hasBody": true,
-                "id": "src/reservations.ts:66054:expireInventoryReservation",
+                "id": "src/reservations.ts:66407:expireInventoryReservation",
                 "kind": "FunctionDeclaration",
-                "line": 1362,
+                "line": 1367,
                 "name": "expireInventoryReservation",
                 "reason": "resolved-call"
               }
@@ -17421,9 +17421,9 @@
           "column": 1,
           "file": "src/reservations.ts",
           "hasBody": true,
-          "id": "src/reservations.ts:46508:inspectInventoryReservationFeasibility",
+          "id": "src/reservations.ts:46861:inspectInventoryReservationFeasibility",
           "kind": "FunctionDeclaration",
-          "line": 914,
+          "line": 919,
           "name": "inspectInventoryReservationFeasibility"
         }
       ],
@@ -17434,9 +17434,9 @@
             "column": 1,
             "file": "src/reservations.ts",
             "hasBody": true,
-            "id": "src/reservations.ts:46508:inspectInventoryReservationFeasibility",
+            "id": "src/reservations.ts:46861:inspectInventoryReservationFeasibility",
             "kind": "FunctionDeclaration",
-            "line": 914,
+            "line": 919,
             "name": "inspectInventoryReservationFeasibility"
           },
           "witness": {
@@ -17474,9 +17474,9 @@
                 "column": 1,
                 "file": "src/reservations.ts",
                 "hasBody": true,
-                "id": "src/reservations.ts:46508:inspectInventoryReservationFeasibility",
+                "id": "src/reservations.ts:46861:inspectInventoryReservationFeasibility",
                 "kind": "FunctionDeclaration",
-                "line": 914,
+                "line": 919,
                 "name": "inspectInventoryReservationFeasibility",
                 "reason": "resolved-call"
               }
@@ -21868,9 +21868,9 @@
           "column": 1,
           "file": "src/reservations.ts",
           "hasBody": true,
-          "id": "src/reservations.ts:56678:inventoryReservationIsActiveAt",
+          "id": "src/reservations.ts:57031:inventoryReservationIsActiveAt",
           "kind": "FunctionDeclaration",
-          "line": 1128,
+          "line": 1133,
           "name": "inventoryReservationIsActiveAt"
         }
       ],
@@ -21881,9 +21881,9 @@
             "column": 1,
             "file": "src/reservations.ts",
             "hasBody": true,
-            "id": "src/reservations.ts:56678:inventoryReservationIsActiveAt",
+            "id": "src/reservations.ts:57031:inventoryReservationIsActiveAt",
             "kind": "FunctionDeclaration",
-            "line": 1128,
+            "line": 1133,
             "name": "inventoryReservationIsActiveAt"
           },
           "witness": {
@@ -21931,9 +21931,9 @@
                 "column": 1,
                 "file": "src/reservations.ts",
                 "hasBody": true,
-                "id": "src/reservations.ts:56678:inventoryReservationIsActiveAt",
+                "id": "src/reservations.ts:57031:inventoryReservationIsActiveAt",
                 "kind": "FunctionDeclaration",
-                "line": 1128,
+                "line": 1133,
                 "name": "inventoryReservationIsActiveAt",
                 "reason": "resolved-call"
               }
@@ -21949,9 +21949,9 @@
           "column": 1,
           "file": "src/reservations.ts",
           "hasBody": true,
-          "id": "src/reservations.ts:54862:inventoryReservationsAt",
+          "id": "src/reservations.ts:55215:inventoryReservationsAt",
           "kind": "FunctionDeclaration",
-          "line": 1081,
+          "line": 1086,
           "name": "inventoryReservationsAt"
         }
       ],
@@ -21962,9 +21962,9 @@
             "column": 1,
             "file": "src/reservations.ts",
             "hasBody": true,
-            "id": "src/reservations.ts:54862:inventoryReservationsAt",
+            "id": "src/reservations.ts:55215:inventoryReservationsAt",
             "kind": "FunctionDeclaration",
-            "line": 1081,
+            "line": 1086,
             "name": "inventoryReservationsAt"
           },
           "witness": {
@@ -21992,9 +21992,9 @@
                 "column": 1,
                 "file": "src/reservations.ts",
                 "hasBody": true,
-                "id": "src/reservations.ts:54862:inventoryReservationsAt",
+                "id": "src/reservations.ts:55215:inventoryReservationsAt",
                 "kind": "FunctionDeclaration",
-                "line": 1081,
+                "line": 1086,
                 "name": "inventoryReservationsAt",
                 "reason": "resolved-call"
               }
@@ -23530,9 +23530,9 @@
           "column": 1,
           "file": "src/reservations.ts",
           "hasBody": true,
-          "id": "src/reservations.ts:68491:markInventoryReservationConsumed",
+          "id": "src/reservations.ts:68844:markInventoryReservationConsumed",
           "kind": "FunctionDeclaration",
-          "line": 1424,
+          "line": 1429,
           "name": "markInventoryReservationConsumed"
         }
       ],
@@ -23543,9 +23543,9 @@
             "column": 1,
             "file": "src/reservations.ts",
             "hasBody": true,
-            "id": "src/reservations.ts:68491:markInventoryReservationConsumed",
+            "id": "src/reservations.ts:68844:markInventoryReservationConsumed",
             "kind": "FunctionDeclaration",
-            "line": 1424,
+            "line": 1429,
             "name": "markInventoryReservationConsumed"
           },
           "witness": {
@@ -23583,9 +23583,9 @@
                 "column": 1,
                 "file": "src/reservations.ts",
                 "hasBody": true,
-                "id": "src/reservations.ts:68491:markInventoryReservationConsumed",
+                "id": "src/reservations.ts:68844:markInventoryReservationConsumed",
                 "kind": "FunctionDeclaration",
-                "line": 1424,
+                "line": 1429,
                 "name": "markInventoryReservationConsumed",
                 "reason": "resolved-call"
               }
@@ -25811,9 +25811,9 @@
           "column": 1,
           "file": "src/reservations.ts",
           "hasBody": true,
-          "id": "src/reservations.ts:58627:refineInventoryReservation",
+          "id": "src/reservations.ts:58980:refineInventoryReservation",
           "kind": "FunctionDeclaration",
-          "line": 1163,
+          "line": 1168,
           "name": "refineInventoryReservation"
         }
       ],
@@ -25824,9 +25824,9 @@
             "column": 1,
             "file": "src/reservations.ts",
             "hasBody": true,
-            "id": "src/reservations.ts:58627:refineInventoryReservation",
+            "id": "src/reservations.ts:58980:refineInventoryReservation",
             "kind": "FunctionDeclaration",
-            "line": 1163,
+            "line": 1168,
             "name": "refineInventoryReservation"
           },
           "witness": {
@@ -25864,9 +25864,9 @@
                 "column": 1,
                 "file": "src/reservations.ts",
                 "hasBody": true,
-                "id": "src/reservations.ts:58627:refineInventoryReservation",
+                "id": "src/reservations.ts:58980:refineInventoryReservation",
                 "kind": "FunctionDeclaration",
-                "line": 1163,
+                "line": 1168,
                 "name": "refineInventoryReservation",
                 "reason": "resolved-call"
               }
@@ -25882,9 +25882,9 @@
           "column": 1,
           "file": "src/reservations.ts",
           "hasBody": true,
-          "id": "src/reservations.ts:64749:releaseInventoryReservation",
+          "id": "src/reservations.ts:65102:releaseInventoryReservation",
           "kind": "FunctionDeclaration",
-          "line": 1322,
+          "line": 1327,
           "name": "releaseInventoryReservation"
         }
       ],
@@ -25895,9 +25895,9 @@
             "column": 1,
             "file": "src/reservations.ts",
             "hasBody": true,
-            "id": "src/reservations.ts:64749:releaseInventoryReservation",
+            "id": "src/reservations.ts:65102:releaseInventoryReservation",
             "kind": "FunctionDeclaration",
-            "line": 1322,
+            "line": 1327,
             "name": "releaseInventoryReservation"
           },
           "witness": {
@@ -25935,9 +25935,9 @@
                 "column": 1,
                 "file": "src/reservations.ts",
                 "hasBody": true,
-                "id": "src/reservations.ts:64749:releaseInventoryReservation",
+                "id": "src/reservations.ts:65102:releaseInventoryReservation",
                 "kind": "FunctionDeclaration",
-                "line": 1322,
+                "line": 1327,
                 "name": "releaseInventoryReservation",
                 "reason": "resolved-call"
               }
@@ -55794,5 +55794,5 @@
     }
   },
   "schemaVersion": 1,
-  "surfaceSha256": "91bb3626ea404953fbe23066138263a210565e37dd97e71400b062411ebc6eac"
+  "surfaceSha256": "29d87eb48be2576cc5893fc5f590fc2c405120253377c29dcf1018826a8f11af"
 }

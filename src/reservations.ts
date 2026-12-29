@@ -589,6 +589,11 @@ function reservationCompetitionComponents(
   }
   for (const claim of claims.values()) addScope(claim);
   if (input.previousReservation !== undefined) addScope(input.previousReservation);
+  // A changed claim already owns its entire component when there is no peer.
+  // The solver still checks its backing. Reports and physical seeds need the edges.
+  if (!input.allActiveClaims && input.reservationId !== undefined && input.positions === undefined &&
+      components.size === 1 && components.has(input.reservationId)) return components;
+
   /** Prepared key alternatives and their immutable physical-posting cardinality. */
   interface PreparedCompetitionKeyGroup {
     /** Original ordered alternatives still determine which postings are traversed. */
