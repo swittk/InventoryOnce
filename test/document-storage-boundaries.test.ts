@@ -691,7 +691,9 @@ it('reviews a cold direct count without reading its receipt history and retries 
   const world = vi.spyOn(cold, 'readWorld').mockRejectedValue(new Error('Direct count requested the world.'));
   const first = await reader.counts.planReconciliation(command);
   expect(first.event?.stockEffects[0]?.measurementsDelta.primary.quantity.amountMinor).toBe(-12);
-  expect(pages).not.toHaveBeenCalled();
+  // One exact lookup rules out rewritten history without touching any receipt posting.
+  expect(pages).toHaveBeenCalledTimes(1);
+  expect(pages.mock.calls[0]?.[0].resourceKeys).toEqual(['dep:rewritten-revision:' + first.event?.stockEffects[0]?.itemRevisionId]);
   // Force a different writer to append after the reader has already captured the stock cut.
   const read = cold.readPositionSegment.bind(cold);
   vi.spyOn(cold, 'readPositionSegment').mockImplementationOnce(async () => {

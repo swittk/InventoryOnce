@@ -129,6 +129,8 @@ A direct count needs the physical balance at observation time. The reference and
 
 When the bound fits the observation time, the planner reads just the selected signed positions. Absolute counts read one exact bucket. If the bound fit only when the observation was saved, the planner checks for historical edits and selects the subsequent movements of that revision. It can undo later independent movements while preserving earlier ones learned late. The reverse calculation requires whole scalar units and enough room to rule out zero crossings and loss of decimal precision in any ordering. The final revision and sequence checks still cover every read and publication.
 
+Stored positions keep the decimal digits of facts that were later corrected or repaired. Replay takes digits from the replacements. One `dep:rewritten-revision` lookup tells the planner whether the counted revision has such edits, and any match uses replay. Edits to other revisions do not affect the shortcut.
+
 Subtree counts, uncertain cuts, historical edits across the cut, dependent movements and suffixes beyond one page use occurrence-time replay. The indexed reader follows real serial, transfer, placement and funding dependencies. Relevant correction or repair envelopes and unsupported dependencies can require canonical replay. Repeated head races retry the indexed plan and eventually report contention.
 
 An optional pure `prepareSegmentedCountStart` hook receives the exact absolute-count preflight discrepancy and accepted head before the first durable stage. It can reject missing valuation input or return derived metadata to freeze in the start row. Original caller declarations remain the command intent.

@@ -628,6 +628,11 @@ function collectOneEventResourceKeys(
   }
 }
 
+/** Index only the corrections and repairs that rewrite facts of one immutable item revision. */
+export function inventoryRewrittenRevisionEventKey(itemRevisionId: string): string {
+  return "dep:rewritten-revision:" + itemRevisionId;
+}
+
 /** Narrow keys requested while expanding one historical dependency closure. */
 export function inventoryEventDependencyKeys(
   event: InventoryEventDraft
@@ -674,8 +679,11 @@ function inventoryEventDependencyKeysForMode(
       keys.add("dep:whereabouts:" + whereaboutsId);
     }
   }
+  /** Edits stay discoverable by revision even when their numeric stock effect is empty. */
+  const rewritesHistory = mode === "index" && (event.correction !== undefined || event.historicalRepair !== undefined);
   for (const assertion of inventoryEventEffectiveAssertions(event)) {
     for (const effect of assertion.stockEffects) {
+      if (rewritesHistory) keys.add(inventoryRewrittenRevisionEventKey(effect.itemRevisionId));
       addInventoryStockPositionDependencyKeys(
         keys,
         effect.itemRevisionId,

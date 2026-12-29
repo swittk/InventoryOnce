@@ -813,6 +813,7 @@
         "entrypoint.kernel.inventoryOutgoingGenealogyEventKey",
         "entrypoint.kernel.inventoryPlacementEventKey",
         "entrypoint.kernel.inventoryRevisionEventKey",
+        "entrypoint.kernel.inventoryRewrittenRevisionEventKey",
         "entrypoint.kernel.inventorySerialEventKey",
         "entrypoint.kernel.inventoryWhereaboutsEventKey",
         "entrypoint.kernel.inventoryWhereaboutsItemEventKey",

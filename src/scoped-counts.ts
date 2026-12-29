@@ -5,7 +5,7 @@ import { inventoryCatalogFromSnapshot, type InventoryCatalog } from "./catalog.j
 import { commitInventoryOperation, resumeInventoryDurableOperation, type InventoryClock } from "./coordinator.js";
 import { directCountBalances, emptyInventoryCountBook, independentCountMovements, type InventoryCountEvidence, type InventoryCount, type InventoryCountBook, type InventoryCountBookResult, type InventoryCountOperation } from "./counts.js";
 import { assertInventoryEpochMilliseconds, InventoryEventKind, InventoryTraceabilityRelationAction, InventoryTraceabilityRelationKind, type InventoryCommittedEvent, type InventoryEventDraft } from "./events.js";
-import { inventoryRevisionEventKey, type InventoryEventQuery } from "./event-query.js";
+import { inventoryRevisionEventKey, inventoryRewrittenRevisionEventKey, type InventoryEventQuery } from "./event-query.js";
 import { createInventoryCountBookDelta, type InventoryCountBookDelta } from "./integrity.js";
 import { inventorySerialIdentity, inventoryStockPositionIdentity, type InventoryMetadata, type InventoryStockPosition, type InventoryStockPositionKey } from "./model.js";
 import { inventoryPlacementAncestry } from "./placement.js";
@@ -470,11 +470,22 @@ async function independentCountSuffix(
   if (selector.withinPlacementNodeIds !== undefined || observedAtEpochMs === undefined || through === undefined ||
       storage.readInventoryOccurrenceBound === undefined) return undefined;
   const latest = await storage.readInventoryOccurrenceBound(recordSequence);
-  if (latest !== undefined && latest <= observedAtEpochMs) return [];
-  if (through >= recordSequence) return undefined;
-  // Only the indexed suffix can be reversed. An earlier out-of-order fact requires historical replay.
-  const prefix = await storage.readInventoryOccurrenceBound(through);
-  if (prefix === undefined || prefix > observedAtEpochMs) return undefined;
+  /** Every retained fact already happened by the observation, so no suffix needs reversing. */
+  const current = latest !== undefined && latest <= observedAtEpochMs;
+  if (!current) {
+    if (through >= recordSequence) return undefined;
+    // Only the indexed suffix can be reversed. An earlier out-of-order fact requires historical replay.
+    const prefix = await storage.readInventoryOccurrenceBound(through);
+    if (prefix === undefined || prefix > observedAtEpochMs) return undefined;
+  }
+  // Stored rows keep the digits of superseded facts. Replay takes them from the replacements,
+  // so even an edit with no numeric effect can leave a different decimal scale at the same head.
+  const rewritten = await storage.queryInventoryEventsByResourceKeys({
+    resourceKeys: [inventoryRewrittenRevisionEventKey(itemRevisionId)], limit: 1,
+  });
+  if (rewritten.throughRecordSequence !== recordSequence) throw new InventoryCountScopeChangedError();
+  if (rewritten.events.length) return undefined;
+  if (current) return [];
   // A correction in another item can move the time of an explicitly anchored assertion.
   const edits = await storage.queryInventoryEvents({
     recordSequenceFrom: through + 1, kinds: [InventoryEventKind.Correction, InventoryEventKind.HistoricalRepair], limit: 1,

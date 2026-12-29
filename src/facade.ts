@@ -2406,7 +2406,7 @@ async function commitInventorySegmentedHistoricalEventIfEligible(
     event = planEvent(context, recordedAtEpochMs);
   } catch (error) {
     // The matching operation may publish while its catalogue or journal evidence is being read or replayed.
-    if (await internals.storage.readOperation(operationId) !== undefined) return undefined;
+    if (await readConcurrentInventoryOperation(internals.storage, operationId, error) !== undefined) return undefined;
     throw error;
   }
   const { head, catalog } = context;
@@ -6955,6 +6955,20 @@ function inventoryRetainedOperationEvent(operation: InventoryDurableOperation): 
   return operation.event ?? operation.plan?.event ?? operation.segmentedPlan?.event;
 }
 
+/** Look for a peer that retained this operation while planning failed, without hiding the original failure. */
+async function readConcurrentInventoryOperation(
+  storage: InventoryDurableStorage,
+  operationId: string,
+  planningError: unknown,
+): Promise<InventoryDurableOperation | undefined> {
+  try {
+    return await storage.readOperation(operationId);
+  } catch {
+    // A failed diagnostic lookup cannot establish a retained winner or replace the planning error.
+    throw planningError;
+  }
+}
+
 /** Capture callback intent before mutable planning; a racing retained publication remains authoritative for retry. */
 async function prepareInventoryHistoricalCallback<T>(
   internals: InventoryOnceInternals,
@@ -6967,13 +6981,7 @@ async function prepareInventoryHistoricalCallback<T>(
     const { catalog } = await captureInventoryHistoricalContext(internals);
     return build({ catalog });
   } catch (error) {
-    /** A failed diagnostic lookup cannot establish a retained winner or replace the planning error. */
-    let concurrent: InventoryDurableOperation | undefined;
-    try {
-      concurrent = await internals.storage.readOperation(operationId);
-    } catch {
-      throw error;
-    }
+    const concurrent = await readConcurrentInventoryOperation(internals.storage, operationId, error);
     if (concurrent !== undefined) return build({ retained: inventoryRetainedOperationEvent(concurrent) });
     throw error;
   }

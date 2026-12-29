@@ -1690,6 +1690,13 @@ describe("late historical repair", () => {
       } else {
         await expect(execute()).rejects.toBe(lookupError);
         expect(await storage.readOperation("lookup-command")).toBeUndefined();
+        /** The callback and native admission reads succeed. Only the recovery lookup fails as well. */
+        const operation = vi.spyOn(storage, "readOperation").mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined)
+          .mockRejectedValue(new Error("Concurrent operation lookup unavailable."));
+        lookup.mockImplementationOnce(() => { throw lookupError; });
+        await expect(execute()).rejects.toBe(lookupError);
+        expect(operation).toHaveBeenCalledTimes(3);
+        operation.mockRestore();
         expect((await execute()).replayed).toBe(false);
       }
       expect(lookup).toHaveBeenCalled();
