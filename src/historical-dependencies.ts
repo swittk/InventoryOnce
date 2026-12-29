@@ -1,3 +1,13 @@
+import { inventoryCatalogFromSnapshot, type InventoryCatalog } from "./catalog.js";
+import { InventoryCatalogRevisionConflictError } from "./keyed-catalog-contract.js";
+import {
+  inventoryCatalogBootstrapIsAvailable,
+  inventoryCatalogForCapturedWorld,
+  inventoryPublicationHeadsMatch,
+  inventoryStorageSupportsKeyedCatalog,
+} from "./scoped-catalog-context.js";
+import type { InventoryHistoricalSource } from "./historical-replay.js";
+import type { InventoryWorldState } from "./world.js";
 import type { InventoryEventDraft, InventoryCommittedEvent } from "./events.js";
 import {
   inventoryEventDependencyKeys,
@@ -6,14 +16,102 @@ import type { InventoryProjectionState } from "./projection.js";
 import {
   inventoryStorageSupportsEventQuery,
   type InventoryDurableStorage,
+  type InventorySegmentedStockHead,
 } from "./storage.js";
+
+/** The same application configuration supplies both indexed and complete history. */
+interface InventoryHistoricalReader {
+  /** Publication and immutable journal owner. */
+  readonly storage: InventoryDurableStorage;
+  /** Only an empty publication may use application-provided bootstrap definitions. */
+  readonly configuredCatalog?: InventoryCatalog;
+}
+
+/** Definitions used by the synchronous authoring callback and their exact publication. */
+interface InventoryHistoricalContext {
+  /** Stock revision, journal sequence and catalogue root captured together. */
+  readonly head: InventorySegmentedStockHead;
+  /** Complete definitions permit arbitrary typed authoring choices in one callback. */
+  readonly catalog: InventoryCatalog;
+  /** Present when a coordinator or a canonical adapter already supplied the complete world. */
+  readonly projection?: InventoryProjectionState;
+}
+
+/** History and definitions that may be used together for one preview or fenced publication. */
+export interface InventoryHistoricalPlanningContext extends Omit<InventoryHistoricalContext, "projection"> {
+  /** Either the complete published history or its transitive indexed component. */
+  readonly history: InventoryHistoricalSource;
+}
+
+/** Journal keys for the same declaration on preview, native commit and coordinator retry. */
+export type InventoryHistoricalDependencies = Omit<LoadInventoryHistoricalDependenciesInput, "storage" | "projection">;
+
+/** Retain at most one complete immutable catalogue per adapter across stock-only revisions. */
+const historicalCatalogs = new WeakMap<InventoryDurableStorage, Pick<InventoryHistoricalContext, "head" | "catalog">>();
+
+/** Preserve the coordinator's exact world through every step of a canonical planning attempt. */
+export function inventoryHistoricalContextFromWorld(
+  reader: InventoryHistoricalReader,
+  world: InventoryWorldState
+): InventoryHistoricalContext {
+  return {
+    head: { worldRevision: world.revision, recordSequence: world.projection.lastRecordSequence, catalogRoot: world.catalogCommitment },
+    catalog: inventoryCatalogForCapturedWorld(world, reader.configuredCatalog),
+    projection: world.projection,
+  };
+}
+
+/** Resolve synchronous callback definitions without replaying unrelated journal or stock rows. */
+export async function captureInventoryHistoricalContext(reader: InventoryHistoricalReader): Promise<InventoryHistoricalContext> {
+  const { storage, configuredCatalog } = reader;
+  if (storage.readInventoryCatalogSnapshot !== undefined && inventoryStorageSupportsKeyedCatalog(storage) &&
+      inventoryStorageSupportsEventQuery(storage)) {
+    const head = await storage.readSegmentedStockHead();
+    if (configuredCatalog !== undefined && inventoryCatalogBootstrapIsAvailable(head.catalogRoot, head.recordSequence)) {
+      return { head, catalog: configuredCatalog };
+    }
+    const cached = historicalCatalogs.get(storage);
+    if (cached?.head.catalogRoot === head.catalogRoot) return { head, catalog: cached.catalog };
+    try {
+      const catalog = inventoryCatalogFromSnapshot(await storage.readInventoryCatalogSnapshot(head.catalogRoot));
+      historicalCatalogs.set(storage, { head, catalog });
+      return { head, catalog };
+    } catch (error) {
+      // Resolve a racing publication once through the complete reader before invoking application code.
+      if (!(error instanceof InventoryCatalogRevisionConflictError)) throw error;
+    }
+  }
+  return inventoryHistoricalContextFromWorld(reader, await storage.readWorld());
+}
+
+/** Fetch the connected journal component, falling back to one real snapshot on a publication race. */
+export async function prepareInventoryHistoricalReplay(
+  reader: InventoryHistoricalReader,
+  dependencies: InventoryHistoricalDependencies,
+  captured?: InventoryHistoricalContext
+): Promise<InventoryHistoricalPlanningContext> {
+  const { storage } = reader;
+  const { head, catalog, projection } = captured ?? await captureInventoryHistoricalContext(reader);
+  const retainedEvents = await loadInventoryHistoricalDependencies({
+    storage, projection: { lastRecordSequence: head.recordSequence }, ...dependencies,
+  });
+  // An already captured canonical world remains authoritative even if the adapter has moved on.
+  if (retainedEvents !== undefined && (projection !== undefined ||
+      (inventoryStorageSupportsKeyedCatalog(storage) && inventoryPublicationHeadsMatch(head, await storage.readSegmentedStockHead())))) {
+    return { head, catalog, history: { projection: { lastRecordSequence: head.recordSequence }, historyEvents: retainedEvents } };
+  }
+  if (projection !== undefined) return { head, catalog, history: { projection } };
+  const world = await storage.readWorld();
+  const current = inventoryHistoricalContextFromWorld(reader, world);
+  return { head: current.head, catalog: current.catalog, history: { projection: world.projection } };
+}
 
 /** Inputs for loading one transitive event/resource component from an indexed adapter. */
 export interface LoadInventoryHistoricalDependenciesInput {
   /** Durable adapter, optionally exposing internal resource event indexes. */
   readonly storage: InventoryDurableStorage;
   /** Published projection/head the returned component must match. */
-  readonly projection: InventoryProjectionState;
+  readonly projection: Pick<InventoryProjectionState, "lastRecordSequence">;
   /** Proposed/root assertions whose touched resources seed the closure. */
   readonly seedEvents: readonly InventoryEventDraft[];
   /** Omitted assertion identities whose envelopes and reverse anchors seed the closure. */
@@ -66,6 +164,8 @@ export async function loadInventoryHistoricalDependencies({
     pendingKeys.add("dep:event:" + afterEventId);
   }
   for (const eventId of reverseAnchorEventIds) {
+    // Read the retained root and all corrections even when the replacement moves to another pool.
+    pendingKeys.add("dep:event:" + eventId);
     pendingKeys.add("dep:anchored-to:" + eventId);
   }
   if (pendingKeys.size === 0) return [];

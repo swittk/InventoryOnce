@@ -26,6 +26,7 @@ import {
   type InventoryStockEffect,
 } from "./events.js";
 import {
+  addInventoryMeasurements,
   inventoryMeasurementsAreZero,
   inventoryMeasurementsFingerprint,
   nonNegativeInventoryMeasurements,
@@ -36,6 +37,7 @@ import {
 import {
   inventoryStockPositionIdentity,
   type InventoryMetadata,
+  type InventoryStockPosition,
   type InventoryStockPositionKey,
   type PartyId,
 } from "./model.js";
@@ -48,6 +50,7 @@ import {
 } from "./projection.js";
 import {
   assertPositionInsideSelector,
+  inventoryStockPositionMatchesNormalizedSelector,
   inventoryStockSelectorIdentity,
   normalizeInventoryStockSelector,
   type InventoryStockSelector,
@@ -414,37 +417,16 @@ export function createInventoryCountReconciliationPlan(
       "Count reconciliation cannot happen before the observation."
     );
   }
-  // Record order alone is wrong when an earlier physical movement arrives after the observation row.
-  const expectedProjection = projectInventoryEventsAtOrBefore(
-    input.catalog,
-    input.events,
-    input.deficitPolicy,
-    count.observedAtEpochMs,
-    count.selector
-  );
-  /** Absolute counts retain one exact bucket; ordinary counts continue covering their complete selector. */
-  const exactPositionId = count.absolutePosition === undefined
-    ? undefined : inventoryStockPositionIdentity(count.absolutePosition);
+  // Late records still participate when the physical movement preceded the observation.
+  const { expectedByPosition, placement } = countBalancesAtObservation(input, count, count.observedAtEpochMs);
   if (count.absolutePosition !== undefined) {
-    assertPositionInsideSelector(count.absolutePosition, count.selector, expectedProjection.placement);
-  }
-  const exactExpectedPosition = exactPositionId === undefined
-    ? undefined : inventorySparseRecordValue(expectedProjection.positions, exactPositionId);
-  const expectedPositions = exactPositionId === undefined
-    ? findInventoryPositions(expectedProjection, count.selector)
-    : exactExpectedPosition === undefined ? [] : [exactExpectedPosition];
-  const expectedByPosition = new Map<string, InventoryMeasurementVector>();
-  for (const position of expectedPositions) {
-    expectedByPosition.set(
-      inventoryStockPositionIdentity(position.key),
-      position.measurements
-    );
+    assertPositionInsideSelector(count.absolutePosition, count.selector, placement);
   }
   const observedByPosition = new Map<string, InventoryCountObservationLine>();
   for (const observation of count.observations) {
     // Placement can change after the count, and a movement can be durably recorded later.
     if (count.selector.withinPlacementNodeIds !== undefined) {
-      assertPositionInsideSelector(observation.position, count.selector, expectedProjection.placement);
+      assertPositionInsideSelector(observation.position, count.selector, placement);
     }
     observedByPosition.set(
       inventoryStockPositionIdentity(observation.position),
@@ -460,8 +442,10 @@ export function createInventoryCountReconciliationPlan(
   const stockEffects: InventoryStockEffect[] = [];
   for (const positionId of orderedPositionIds) {
     const observation = observedByPosition.get(positionId);
-    const expected = expectedByPosition.get(positionId);
-    if (observation === undefined && expected === undefined) continue;
+    const row = expectedByPosition.get(positionId);
+    const expected = row?.measurements;
+    const position = observation?.position ?? row?.key;
+    if (position === undefined) continue;
     const schema = observation?.measurements ?? expected;
     if (schema === undefined) continue;
     const observed =
@@ -472,9 +456,6 @@ export function createInventoryCountReconciliationPlan(
       expectedAtObservation
     );
     if (inventoryMeasurementsAreZero(delta)) continue;
-    const position =
-      observation?.position ??
-      findExpectedPosition(expectedPositions, positionId);
     stockEffects.push({
       itemRevisionId: count.itemRevisionId,
       position,
@@ -524,21 +505,59 @@ export function createInventoryCountReconciliationPlan(
   };
 }
 
-/** Replay facts whose physical time and explicit prerequisites fall within the observation cut. */
-function projectInventoryEventsAtOrBefore(
-  catalog: InventoryCatalogLookup,
-  events: readonly InventoryCommittedEvent[],
-  deficitPolicy: InventoryDeficitPolicy,
-  observedAtEpochMs: number,
-  selector: InventoryStockSelector
-): InventoryProjectionState {
+/** Stock and, for subtree counts, the forest in which the observation was made. */
+interface InventoryCountBalances {
+  /** Index by full identity so unobserved positions also produce discrepancies in constant time per row. */
+  readonly expectedByPosition: ReadonlyMap<string, InventoryStockPosition>;
+  /** Only subtree selectors need topology to validate observation membership. */
+  readonly placement?: InventoryProjectionState["placement"];
+}
+
+/** Direct non-serialized flows have no carrier, transfer or FIFO edges to resolve at the cut. */
+function independentCountMovements(event: InventoryCommittedEvent): boolean {
+  if (event.kind !== InventoryEventKind.Opening && event.kind !== InventoryEventKind.Receipt &&
+      event.kind !== InventoryEventKind.Issue && event.kind !== InventoryEventKind.Scrap &&
+      event.kind !== InventoryEventKind.CountAdjustment) return false;
+  if (event.transferLifecycle !== undefined || event.traceabilityChanges.length !== 0 ||
+      (event.placementChanges?.length ?? 0) !== 0 || (event.placementNodeDefinitions?.length ?? 0) !== 0 ||
+      (event.lotDefinitions?.length ?? 0) !== 0 || (event.positiveLayerProvenanceOverrides?.length ?? 0) !== 0 ||
+      (event.positiveLayerProvenanceTransfers?.length ?? 0) !== 0) return false;
+  for (const effect of event.stockEffects) if (effect.position.serialId !== undefined) return false;
+  return true;
+}
+
+/** Reconstruct only what a physical count consumes at the same effective occurrence boundary. */
+function countBalancesAtObservation(
+  { catalog, events, deficitPolicy }: CreateInventoryCountReconciliationPlanInput,
+  { selector, absolutePosition }: InventoryCount,
+  observedAtEpochMs: number
+): InventoryCountBalances {
+  const expectedByPosition = new Map<string, InventoryStockPosition>();
+  const exactId = absolutePosition === undefined ? undefined : inventoryStockPositionIdentity(absolutePosition);
   /** Reuse the replay owner's explicit-anchor boundaries without rewriting retained timestamps. */
   const occurrenceByEventId = new Map<string, number>();
-  const ordered = expandInventoryCountHistory(inventoryEventsInRecordSequence(events), occurrenceByEventId);
+  const retained = inventoryEventsInRecordSequence(events);
+  const ordered = expandInventoryCountHistory(retained, occurrenceByEventId);
   const occurrenceCut = ordered.filter(
     /** Corrected roots and their dependents share the same effective physical boundary. */
     (event) => (occurrenceByEventId.get(event.eventId) ?? event.occurredAtEpochMs) <= observedAtEpochMs
   );
+  if (selector.withinPlacementNodeIds === undefined && ordered === retained && occurrenceCut.every(independentCountMovements)) {
+    // The occurrence-cut reducer keeps signed axes, even when a later physical receipt funded an earlier issue.
+    // Immutable independent facts need only exact addition in durable order, with no secondary indexes.
+    for (const event of occurrenceCut) {
+      for (const { position, measurementsDelta } of event.stockEffects) {
+        if (!inventoryStockPositionMatchesNormalizedSelector(position, selector)) continue;
+        const identity = inventoryStockPositionIdentity(position);
+        if (exactId !== undefined && exactId !== identity) continue;
+        const current = expectedByPosition.get(identity)?.measurements ?? zeroInventoryMeasurements(measurementsDelta);
+        const measurements = addInventoryMeasurements(current, measurementsDelta);
+        if (inventoryMeasurementsAreZero(measurements)) expectedByPosition.delete(identity);
+        else expectedByPosition.set(identity, { key: position, measurements });
+      }
+    }
+    return { expectedByPosition };
+  }
   // The cut can retain a movement while excluding the receipt that gave its source a FIFO age.
   const replay = {
     /** Frozen item schemas for the retained count facts. */
@@ -552,7 +571,16 @@ function projectInventoryEventsAtOrBefore(
     /** Limit replay dependencies to this count's stock scope. */
     [replayCountScope]: selector,
   };
-  return projectInventoryEvents(replay);
+  const projection = projectInventoryEvents(replay);
+  if (exactId !== undefined) {
+    const row = inventorySparseRecordValue(projection.positions, exactId);
+    if (row !== undefined) expectedByPosition.set(exactId, row);
+  } else {
+    for (const row of findInventoryPositions(projection, selector)) {
+      expectedByPosition.set(inventoryStockPositionIdentity(row.key), row);
+    }
+  }
+  return { expectedByPosition, placement: projection.placement };
 }
 
 /** Inputs for atomically marking one reconciliation plan completed. */
@@ -757,23 +785,6 @@ function countCompletionFingerprint(
     input.reason ?? null,
     ...(count.absolutePosition === undefined ? [] : [inventoryStockPositionIdentity(count.absolutePosition)]),
   ]);
-}
-
-/** Find an expected projected position by deterministic identity or fail closed. */
-function findExpectedPosition(
-  positions: readonly {
-    /** Exact projected position key. */
-    readonly key: InventoryStockPositionKey;
-  }[],
-  identity: string
-): InventoryStockPositionKey {
-  for (const position of positions) {
-    if (inventoryStockPositionIdentity(position.key) === identity)
-      return position.key;
-  }
-  throw new Error(
-    `Expected count position '${identity}' disappeared during reconciliation planning.`
-  );
 }
 
 /** Return an exact operation replay or reject changed count intent. */

@@ -61,9 +61,11 @@ function requiredReplaySequence(sequences: ReadonlyMap<string, number>, identity
 
 describe("late historical repair", () => {
 
-  it.each(["historical", "correction"])("preserves the historical planning error when replay lookup fails (%s)", async (kind) => {
+  it.each([
+    ["historical", true], ["historical", false], ["correction", true], ["correction", false],
+  ] as const)("preserves the historical planning error when replay lookup fails (%s, canonical=%s)", async (kind, canonical) => {
     const storage = createInMemoryInventoryDurableStorage();
-    const inventory = createTestInventory(storage);
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage);
     const original = await inventory.stock.receive({
       operationId: "diagnostic-receipt", occurredAtEpochMs: time0,
       to: loosePosition("diagnostic-store"), amount: stockAmount("5", "piece"),
@@ -73,7 +75,9 @@ describe("late historical repair", () => {
     const probeError = new Error("Concurrent operation lookup unavailable.");
     /** The first lookup is absent; only the recovery lookup fails. */
     const operation = vi.spyOn(storage, "readOperation").mockResolvedValueOnce(undefined).mockRejectedValue(probeError);
-    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(planningError);
+    /** Fail whichever source supplies the definitions, before authoring or replay. */
+    const definitions = canonical ? vi.spyOn(storage, "readWorld").mockRejectedValue(planningError)
+      : vi.spyOn(storage, "readInventoryCatalogSnapshot").mockImplementation(() => { throw planningError; });
     /** A failed definition capture cannot invoke either application callback. */
     let callbacks = 0;
     try {
@@ -98,10 +102,10 @@ describe("late historical repair", () => {
         });
       await expect(result).rejects.toBe(planningError);
       expect(operation).toHaveBeenCalledTimes(2);
-      expect(world).toHaveBeenCalledTimes(1);
+      expect(definitions).toHaveBeenCalledTimes(1);
       expect(callbacks).toBe(0);
     } finally {
-      operation.mockRestore(); world.mockRestore();
+      operation.mockRestore(); definitions.mockRestore();
     }
     expect(await storage.readWorld()).toEqual(before);
   });
@@ -352,7 +356,7 @@ describe("late historical repair", () => {
       /** The public plan must pass its accepted indexed component to the replay owner. */
       const plannedInput = planner.mock.lastCall?.[0];
       expect(plannedInput?.operationId).toBe(input.operationId);
-      const historyEvents = plannedInput?.historyEvents;
+      const historyEvents = plannedInput && "historyEvents" in plannedInput ? plannedInput.historyEvents : undefined;
       if (historyEvents === undefined) throw new Error("Repair planner discarded the indexed history component.");
       const plannedEventIds = historyEvents.map((event) => event.eventId);
       expect(plannedEventIds).toContain(creator.event.eventId);

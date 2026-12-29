@@ -18,6 +18,7 @@ import {
   type InventoryOnceReplacementPlan,
 } from "../src/index.js";
 import { projectInventoryEvents } from "../src/kernel.js";
+import type { InventorySegmentedStockPlanningCapability } from "../src/storage.js";
 import { createInMemoryInventoryDurableStorage, InventoryDurableOperationState, InventoryStorageWriteStage } from "../src/storage-api.js";
 import {
   canonicalForwardingStorage,
@@ -728,7 +729,7 @@ for (const canonical of [false, true]) {
             to: position, amount: stockAmount("10", "piece") });
           /** Count caller callback invocations independently of internal replanning. */
           let callbackCalls = 0;
-          /** Arm the world-read interleave after the callback returns its genuine selected plan. */
+          /** Arm the publication interleave after the callback returns its genuine selected plan. */
           let callbackCaptured = false;
           /** Prevent the peer's own reads from entering this race again. */
           let interleaved = false;
@@ -740,19 +741,26 @@ for (const canonical of [false, true]) {
               extension: { activeItemRevisionIds: { [first.itemId]: second.revisionId } } });
             peerHead = backing.readSegmentedStockHead();
           };
-          const readWorld = backing.readWorld.bind(backing);
-          const worldRead = vi.spyOn(backing, "readWorld").mockImplementation(async () => {
-            if (!callbackCaptured || interleaved) return readWorld();
+          /** Interleave at the actual publication read for this route, leaving peer reads synchronous. */
+          const interleave = async <T>(read: () => T | Promise<T>): Promise<T> => {
             interleaved = true;
             if (window === "captured-head") {
-              /** Return the real earlier snapshot so publication must retry its losing fence. */
-              const captured = await readWorld();
+              /** The earlier publication must lose its fence to the newly active definition. */
+              const captured = await read();
               await activatePeer();
               return captured;
             }
             await activatePeer();
-            return readWorld();
-          });
+            return read();
+          };
+          const readWorld = backing.readWorld.bind(backing);
+          const readHead = backing.readSegmentedStockHead.bind(backing);
+          const reader: InventorySegmentedStockPlanningCapability = backing;
+          const publicationRead = canonical
+            ? vi.spyOn(backing, "readWorld").mockImplementation(() =>
+                callbackCaptured && !interleaved ? interleave(readWorld) : readWorld())
+            : vi.spyOn(reader, "readSegmentedStockHead").mockImplementation(() =>
+                callbackCaptured && !interleaved ? interleave(readHead) : readHead());
           /** Keep callback invocation separate from internal replanning of the selected declaration. */
           const selectPlan = (plans: Pick<Parameters<InventoryOnceCorrectInput["replaceWith"]>[0], "receive">): InventoryOnceReplacementPlan => {
             callbackCalls += 1;
@@ -804,7 +812,7 @@ for (const canonical of [false, true]) {
               });
             }
           } finally {
-            worldRead.mockRestore();
+            publicationRead.mockRestore();
           }
         });
       }

@@ -10,7 +10,7 @@ import { inventoryReservationRevisionDependencyKeys, inventoryCountRevisionDepen
 import { prepareInventoryCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
 import { inventoryCatalogBootstrapIsAvailable, inventoryCatalogKeysForEvent, inventoryStorageSupportsKeyedCatalog } from "./scoped-catalog-context.js";
 import { InMemoryInventoryKeyedCatalogStore, inventoryCatalogRootFromSnapshot } from "./keyed-catalog-store.js";
-import { InventoryCatalogRecordKind, type InventoryCatalogKeyedReader, type ReadInventoryCatalogRecordsInput, type QueryInventoryCatalogRecordsInput, type InventoryCatalogRecord, type InventoryCatalogRecordPage } from "./keyed-catalog-contract.js";
+import { InventoryCatalogRevisionConflictError, InventoryCatalogRecordKind, type InventoryCatalogKeyedReader, type ReadInventoryCatalogRecordsInput, type QueryInventoryCatalogRecordsInput, type InventoryCatalogRecord, type InventoryCatalogRecordPage } from "./keyed-catalog-contract.js";
 import { assertInventoryScopedTransformationAdmission, type InventoryScopedTransformationRelationDelta } from "./scoped-transformation-admission.js";
 import { inventoryTraceabilityRelationIdentity, type InventoryTraceabilityRelation } from "./traceability.js";
 import { inventoryTraceabilityNodeIdentity, type InventoryTraceabilityNodeRef } from "./model.js";
@@ -461,6 +461,8 @@ export interface InventoryDurableStorage {
   readonly guarantee: InventoryStorageGuarantee;
   /** Read the latest fully published world; staged plans are invisible. */
   readWorld(): Promise<InventoryWorldState>;
+  /** Read complete definitions for synchronous historical callbacks without projecting the journal. */
+  readInventoryCatalogSnapshot?(catalogRoot: string): InventorySegmentedResult<InventoryCatalogSnapshot>;
   /** Read one durable operation row for replay/repair. */
   readOperation(
     operationId: string
@@ -973,6 +975,13 @@ export class InMemoryInventoryDurableStorage
   /** Read the published indexed segment without exposing its mutable store. */
   readPositionSegment(): InMemoryInventoryPublishedPositionReader {
     return this.publishedPositionReader;
+  }
+
+  /** Resolve a complete catalogue at the requested publication without flushing pending stock. */
+  readInventoryCatalogSnapshot(catalogRoot: string): InventoryCatalogSnapshot {
+    const current = this.catalogStore.root();
+    if (current !== catalogRoot) throw new InventoryCatalogRevisionConflictError(catalogRoot, current);
+    return this.world.catalogCommitment === current ? this.world.catalog : this.catalogStore.materialize();
   }
 
   /** Read exact committed catalogue rows through the captured root fence. */

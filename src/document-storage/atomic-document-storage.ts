@@ -184,17 +184,36 @@ import { InventoryOnceIndexedReaders } from './indexed-state-readers.js';
 import { InventoryOnceIndexedReservations } from './indexed-reservations.js';
 import { InventoryOnceIndexedRevisionDependencies } from './indexed-revision-dependencies.js';
 
-/** Select ordinary events whose exact stock, metadata and lifecycle rows share one publication. */
+/** Historical publication can update exact fungible positions, including age-only changes. */
+function changesOnlyHistoricalStock(event: InventoryEventDraft): boolean {
+  if (event.transferLifecycle !== undefined || event.traceabilityChanges.length !== 0 ||
+      (event.lotDefinitions?.length ?? 0) !== 0 || (event.placementNodeDefinitions?.length ?? 0) !== 0 ||
+      (event.placementChanges?.length ?? 0) !== 0) return false;
+  // An unchanged final quantity does not prove that an embedded serial lifetime stayed unchanged.
+  for (const { position } of event.stockEffects) {
+    if (position.serialId !== undefined || position.transferId !== undefined) return false;
+  }
+  for (const { position } of event.positiveLayerProvenanceOverrides ?? []) {
+    if (position.serialId !== undefined || position.transferId !== undefined) return false;
+  }
+  return true;
+}
+
+/** Select facts whose exact stock, metadata and lifecycle rows share one publication. */
 function isEligibleWorldDeltaDraft(
   event: CommitInventorySegmentedStockEventInput['event']
 ): boolean {
-  // Corrections and historical repair keep their explicit full-history owner.
-  if (
-    event.correction !== undefined ||
-    event.historicalRepair !== undefined ||
-    (event.positiveLayerProvenanceOverrides?.length ?? 0) > 0
-  )
-    return false;
+  if (event.correction !== undefined || event.historicalRepair !== undefined) {
+    if (!changesOnlyHistoricalStock(event)) return false;
+    if (event.correctionReplacement && !changesOnlyHistoricalStock(event.correctionReplacement)) return false;
+    // Removed assertions can own metadata or an embodied retirement outside the resulting delta.
+    if (event.historicalRepair?.omittedAssertionIds.length) return false;
+    for (const assertion of event.historicalRepair?.assertions ?? []) {
+      if (!changesOnlyHistoricalStock(assertion.event)) return false;
+    }
+    return true;
+  }
+  if ((event.positiveLayerProvenanceOverrides?.length ?? 0) > 0) return false;
   if (
     event.catalogDigest !== undefined ||
     event.catalogSnapshot !== undefined ||
@@ -586,17 +605,19 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   private readonly publicationDocuments: InventoryOncePublicationDocuments<InventoryOnceHeadState>;
   /** Immutable delta evidence and the native append pointer CAS. */
   private readonly worldDeltas: InventoryOnceWorldDeltaDocuments;
-  /** One explicit world materialization cached at its verified revision and root. */
+  /** Keep only the newest verified immutable world, including its checkpoint and delta tip. */
   private cachedWorld:
     | {
-        /** Publication revision at which this data was verified. */
-        readonly revision: number;
-        /** Root commitment associated with the cached world. */
-        readonly root: string;
-        /** Retained value from the verified world checkpoint. */
+        /** Published content identity, independent of repair progress and writer fences. */
+        readonly key: string;
+        /** Head whose delta chain has already passed root verification. */
+        readonly head: InventoryOnceHeadState;
+        /** Frozen world shared by callers and later append-only materializations. */
         readonly value: InventoryWorldState;
       }
     | undefined;
+  /** Readers at the same immutable publication share decoding, replay and root verification. */
+  private readonly pendingWorlds = new Map<string, Promise<InventoryWorldState>>();
 
   /** Create one namespace-isolated durable store. */
   constructor({
@@ -672,7 +693,8 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
 
   /** Read retained native facts only when an explicit whole-world materialization asks for them. */
   private async worldDeltaChain(
-    head: InventoryOnceHeadState
+    head: InventoryOnceHeadState,
+    prefix?: InventoryOnceHeadState
   ): Promise<InventoryOnceWorldDeltaType[]> {
     if (head.worldDeltaCount === 0) {
       if (head.worldDeltaHeadId !== '') {
@@ -686,7 +708,9 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     const reversed: InventoryOnceWorldDeltaType[] = [];
     let deltaId = head.worldDeltaHeadId;
     let nextRevision = head.revision;
-    for (let index = 0; index < head.worldDeltaCount; index++) {
+    // The suffix must end at the exact previously verified delta, even across other writers.
+    const remaining = head.worldDeltaCount - (prefix?.worldDeltaCount ?? 0);
+    for (let index = 0; index < remaining; index++) {
       const raw = await this.documents.read(INVENTORY_ONCE_WORLD_DELTA_FAMILY, deltaId);
       if (!raw) throw new Error('Published InventoryOnce world delta is missing.');
       const row = decodeInventoryOnceWorldDelta(raw);
@@ -701,7 +725,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       deltaId = row.previousDeltaId;
       nextRevision = row.baseRevision;
     }
-    if (deltaId !== '') {
+    if (deltaId !== (prefix?.worldDeltaHeadId ?? '')) {
       throw new Error('InventoryOnce bounded world delta chain has an unexpected predecessor.');
     }
     return reversed;
@@ -1220,6 +1244,11 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       input.expectedRecordSequence !== head.recordSequence
     )
       return undefined;
+    // Historical impact belongs to one exact published cut. Host summaries must be rebuilt by
+    // their complete projector because an older assertion can change their entire interpretation.
+    if ((input.event.correction !== undefined || input.event.historicalRepair !== undefined) &&
+        (input.expectedWorldRevision === undefined || input.expectedRecordSequence === undefined ||
+         this.extension?.projectWorld !== undefined)) return undefined;
     // The core lifecycle reducer needs both captured fences for its exact pre-event sources.
     if (
       input.event.transferLifecycle !== undefined &&
@@ -2025,10 +2054,26 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       /** Selected pre-event stock keeps source capacity and positive-layer age for shared core rules. */
       const positions: InventoryOnceIndexedPosition[] = [];
       const starts: Record<string, number> = {};
+      // A correction can omit a master without naming it in the new event. Check both prior owners
+      // and share these journal reads with the placement planner at the same captured sequence.
+      const correctionSources = event.correction === undefined ? undefined : new Map<string, InventoryCommittedEvent>();
+      if (event.correction && correctionSources) {
+        for (const id of [event.correction.correctsEventId, event.correction.supersedesCorrectionEventId]) {
+          if (id === undefined) continue;
+          const source = await this.journal.findEventById(id, head.recordSequence);
+          if (!source || !changesOnlyHistoricalStock(source) ||
+              (source.correctionReplacement && !changesOnlyHistoricalStock(source.correctionReplacement))) return undefined;
+          correctionSources.set(id, source);
+        }
+      }
       // Include each serial's existing positive owner in the same public stock-rule trial.
       const positionIds = new Set(
         event.stockEffects.map(/** Map each selected effect to its exact retained identity. */ (effect) => inventoryStockPositionIdentity(effect.position))
       );
+      // A change to the first receipt time can move FIFO priority with no stock effect.
+      for (const override of event.positiveLayerProvenanceOverrides ?? []) {
+        positionIds.add(inventoryStockPositionIdentity(override.position));
+      }
       /** A touched serial with no final positive row must not fall back to its old owner. */
       const serials = new Set<string>();
       /** Retained serial bindings also control whether a conserved arrival may settle destination debt. */
@@ -2135,7 +2180,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
           /** Immediate child membership is read through the existing parent index. */
           childNodeIds: (nodeId) => placementReader.childNodeIds(nodeId),
           /** Historical authority is limited to the accepted immutable journal prefix. */
-          retainedEvent: (eventId) => this.journal.findEventById(eventId, head.recordSequence),
+          retainedEvent: async (eventId) => correctionSources?.get(eventId) ?? this.journal.findEventById(eventId, head.recordSequence),
         },
       });
       // Persist only core-produced final metadata and edge changes. Repair reuses these frozen rows.
@@ -2309,7 +2354,6 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       if (publication === 'changed-plan') return undefined;
       if (publication !== 'contended') {
         await this.publicationRepair.repair(await this.readHeadUninitialized());
-        this.cachedWorld = undefined;
         return { worldRevision: head.revision + 1, ...publication, replayed: false };
       }
     }
@@ -2387,7 +2431,19 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     return record;
   }
 
-  /** Rebuild a complete catalogue only for explicit world materialization at a captured root. */
+  /** Historical callbacks can reuse verified definitions while only stock has advanced. */
+  async readInventoryCatalogSnapshot(catalogRoot: string): Promise<InventoryCatalogSnapshot> {
+    const verified = this.cachedWorld?.value;
+    if (verified?.catalogCommitment === catalogRoot) {
+      const current = await this.readHead();
+      if (current.catalogRoot !== catalogRoot)
+        throw new InventoryCatalogRevisionConflictError(catalogRoot, current.catalogRoot);
+      return verified.catalog;
+    }
+    return this.materializeCatalog(catalogRoot);
+  }
+
+  /** A cold checkpoint read must establish the catalogue fence again after a peer retires its root. */
   private async materializeCatalog(catalogRoot: string): Promise<InventoryCatalogSnapshot> {
     const before = await this.readHead();
     if (before.catalogRoot !== catalogRoot)
@@ -2935,7 +2991,6 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       head = retained.head;
       if (!published && !head.worldPublished)
         throw new Error('InventoryOnce native published-head CAS failed.');
-      this.cachedWorld = undefined;
       await this.fire(InventoryStorageWriteStage.PublishWorld, 'after', operationId);
     }
     await this.fire(InventoryStorageWriteStage.CompactOperation, 'before', operationId);
@@ -3561,26 +3616,46 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     }
   }
 
-  /**
-   * Explicitly materialize a published checkpoint plus its retained native events.
-   *
-   * A hot cart move publishes one immutable small delta and one head CAS.
-   * Canonical stock/correction operations still read an exact native world,
-   * and the next canonical publication checkpoints the accumulated deltas.
-   */
+  /** Share a single materialization only after each reader has captured its own published head. */
   private async readWorldFromHead(head: InventoryOnceHeadState): Promise<InventoryWorldState> {
-    const cached = this.cachedWorld;
-    if (cached && cached.revision === head.revision && cached.root === head.worldRoot) {
-      return cached.value;
+    const key = JSON.stringify([
+      head.revision, head.recordSequence, head.worldBlobId, head.worldRoot, head.worldDeltaHeadId,
+      head.worldDeltaCount, head.catalogRoot, head.stateRootsJson,
+    ]);
+    if (this.cachedWorld?.key === key) return this.cachedWorld.value;
+    const pending = this.pendingWorlds.get(key);
+    if (pending !== undefined) return pending;
+    const read = this.materializeWorld(head);
+    this.pendingWorlds.set(key, read);
+    try {
+      const value = await read;
+      // A slower prior reader still receives its own world without evicting a newer one.
+      if (this.cachedWorld === undefined || this.cachedWorld.head.revision <= head.revision) {
+        this.cachedWorld = { key, head, value };
+      }
+      return value;
+    } finally {
+      // A transient read failure must never poison the next attempt at this same publication.
+      this.pendingWorlds.delete(key);
     }
-    let world = await this.blobs.get<InventoryWorldState>(head.worldBlobId, 'published-world-v1');
+  }
+
+  /** Replay only new native appends when the verified world shares this checkpoint and chain. */
+  private async materializeWorld(head: InventoryOnceHeadState): Promise<InventoryWorldState> {
+    const cached = this.cachedWorld;
+    const prefix = cached !== undefined && cached.head.worldBlobId === head.worldBlobId &&
+      cached.head.worldDeltaCount < head.worldDeltaCount &&
+      cached.head.revision - cached.head.worldDeltaCount === head.revision - head.worldDeltaCount
+      ? cached : undefined;
+    let world = prefix?.value ??
+      await this.blobs.get<InventoryWorldState>(head.worldBlobId, 'published-world-v1');
     if (head.worldDeltaCount > 0) {
       if (!head.worldDeltaHeadId) {
         throw new Error(
           'InventoryOnce world delta overlay exceeds its published bounded contract.'
         );
       }
-      const reversed = await this.worldDeltaChain(head);
+      const reversed = await this.worldDeltaChain(head, prefix?.head);
       if (world.revision !== head.revision - reversed.length) {
         throw new Error(
           'InventoryOnce world delta overlay is not rooted in its canonical checkpoint.'
@@ -3630,7 +3705,6 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       if (world.catalogCommitment !== head.catalogRoot) {
         throw new Error('InventoryOnce published catalogue commitment differs from durable head.');
       }
-      const root = inventoryWorldContentRoots(world).world;
       if (!head.worldRoot) {
         const roots = inventoryOnceStatePlanFromWorlds(
           undefined,
@@ -3642,7 +3716,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
             'InventoryOnce replayed state disagrees with its indexed publication roots.'
           );
       }
-      if (head.worldRoot && root !== head.worldRoot) {
+      if (head.worldRoot && inventoryWorldContentRoots(world).world !== head.worldRoot) {
         throw new Error('InventoryOnce published world root differs from durable head.');
       }
     }
@@ -3663,7 +3737,6 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       }
       freeze(world);
     }
-    this.cachedWorld = { revision: head.revision, root: head.worldRoot, value: world };
     return world;
   }
 

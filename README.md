@@ -217,6 +217,10 @@ On indexed storage, moving direct contents reads the source's exact rows and imm
 
 Normal applications keep using the existing verbs. Historical capabilities are additive and do not run on ordinary current reads/writes.
 
+On an indexed adapter, previews and eligible native writes read the events connected to the proposed changes. That includes earlier corrections, dependent assertions and graph evidence. Synchronous authoring callbacks can choose any item, so their first use at a new catalogue root may load all definitions. The stock journal remains scoped. A heavily connected history can still require substantial replay.
+
+An adapter can implement `readInventoryCatalogSnapshot(catalogRoot)` alongside the keyed catalogue, published head and resource event readers. Return the complete definitions for that root or signal a catalogue revision conflict. The planner can use a complete published world when capabilities are missing or a concurrent publication changes the captured head. An eligible native write checks the world revision and journal sequence again at publication.
+
 ```ts
 const correction = await inventory.stock.planCorrection({
   operationId: "correct-receipt",
@@ -607,6 +611,9 @@ The assurance audit includes the `/migrations` surface and every public input/ou
 Opening-snapshot migration treats the current `InventoryStock` and lot state as physical authority at the frozen snapshot time. Legacy pending or started workflow rows whose historical outcome is unknown are retained as typed `snapshot-superseded-do-not-replay` audit evidence rather than guessed as completed or aborted. A disposition contributes no physical event, is part of the reviewed plan digest, survives durable applying and terminal manifest compaction, rejects changed-disposition retry, and cannot later resume after the legacy writer fence. Algebraic disagreement or unresolved unit identity still blocks migration.
 
 ### Document-backed durable storage
+
+Concurrent full-world reads on one adapter share a reconstruction only when they capture the same publication. A later read can extend its last verified checkpoint with the new immutable journal suffix. A cold open still reads the checkpoint and its entire suffix. Verification of indexed state roots also depends on the size of the published state.
+
 
 This is one optional adapter, not a prerequisite for using InventoryOnce.
 Keep an existing `InventoryDurableStorage` implementation, or use the in-memory

@@ -1,5 +1,5 @@
 import type { InventoryCatalogLookup } from "./catalog-lookup.js";
-import { inventoryCatalogBootstrapIsAvailable, prepareInventoryScopedCatalog, inventoryCatalogKeysForStockLines, inventoryCatalogKeysForEvent, type InventoryScopedCatalogContext } from "./scoped-catalog-context.js";
+import { inventoryCatalogBootstrapIsAvailable, prepareInventoryScopedCatalog, inventoryCatalogKeysForStockLines, inventoryCatalogKeysForEvents, type InventoryScopedCatalogContext } from "./scoped-catalog-context.js";
 import { InventoryCatalogRecordKind, InventoryCatalogRevisionConflictError, type InventoryCatalogKey } from "./keyed-catalog-contract.js";
 import { inventoryCatalogFromSnapshot, type InventoryCatalog } from "./catalog.js";
 import { commitInventoryOperation, resumeInventoryDurableOperation, type InventoryClock } from "./coordinator.js";
@@ -299,7 +299,7 @@ export async function runInventoryCountOperation(
           /** Extend the lookup with newly discovered exact stock positions. */
           catalogForPositions: (positions) => context.catalogForKeys(inventoryCatalogKeysForStockLines(positions.map(/** Load exact definitions used by these counted positions. */ (position) => ({ position, itemRevisionId: position.itemRevisionId })))),
           /** Include retained history dependencies needed by reconciliation. */
-          catalogForEvents: (events) => context.catalogForKeys(events.flatMap(inventoryCatalogKeysForEvent)),
+          catalogForEvents: (events) => context.catalogForKeys(inventoryCatalogKeysForEvents(events)),
           recordedAtEpochMs, recordSequence: head.recordSequence, book,
           /** Exact ancestry also validates an empty fallback position without materializing the forest. */
           placementAncestry: async (nodeId) => {

@@ -9,7 +9,6 @@ import {
   InventoryEventKind,
   InventoryTraceabilityRelationAction,
   defineInventoryEvent,
-  type InventoryCommittedEvent,
   type InventoryEventDraft,
   type InventoryPositiveLayerProvenanceOverride,
   type InventoryStockEffect,
@@ -39,21 +38,17 @@ import {
   type InventoryTraceabilityState,
 } from "./traceability.js";
 import { inventorySparseRecordValue } from "./sparse-record.js";
-import { replayInventoryHistoricalScenario } from "./historical-replay.js";
+import { replayInventoryHistoricalScenario, type InventoryHistoricalSource } from "./historical-replay.js";
 
 /** Inputs for replacing one retained event assertion without deleting/revising history. */
-export interface CreateInventoryCorrectionInput extends InventoryCommandHeader {
+export type CreateInventoryCorrectionInput = InventoryCommandHeader & InventoryHistoricalSource & {
   /** Frozen catalogue used to validate original replacement semantics. */
   readonly catalog: InventoryCatalog;
-  /** Current projection containing the retained event being corrected. */
-  readonly projection: InventoryProjectionState;
   /** Earlier committed event whose current meaning is wrong/incomplete. */
   readonly correctsEventId: string;
   /** Fully declarative replacement event, or omission when the root assertion never happened. */
   readonly replacement?: InventoryEventDraft;
-  /** Optional indexed transitive event component; omission replays complete retained history. */
-  readonly historyEvents?: readonly InventoryCommittedEvent[];
-}
+};
 
 /**
  * Create one append-only correction delta.
@@ -67,7 +62,12 @@ export function createInventoryCorrectionEvent(
   if (correctionReason === undefined || correctionReason.trim().length === 0) {
     throw new Error("Inventory correction needs an explicit reason.");
   }
-  const original = inventorySparseRecordValue(input.projection.events, input.correctsEventId);
+  const original = "historyEvents" in input
+    ? input.historyEvents.find(
+        /** Embedded assertion identities are never independent correction roots. */
+        (event) => event.eventId === input.correctsEventId
+      )
+    : inventorySparseRecordValue(input.projection.events, input.correctsEventId);
   if (original === undefined) {
     throw new Error(
       `Correction target event '${input.correctsEventId}' does not exist.`
@@ -98,11 +98,21 @@ export function createInventoryCorrectionEvent(
       "Inventory correction cannot occur before the retained root event."
     );
   }
-  const currentCorrectionEventId =
-    inventorySparseRecordValue(
-    input.projection.correctionEventIdByCorrectedEventId,
-    input.correctsEventId
-  );
+  /** Every correction is indexed under its root, including zero-delta supersessions. */
+  let currentCorrectionEventId: string | undefined;
+  if ("historyEvents" in input) {
+    let latestSequence = 0;
+    for (const event of input.historyEvents) {
+      if (event.correction?.correctsEventId === input.correctsEventId && event.recordSequence > latestSequence) {
+        latestSequence = event.recordSequence;
+        currentCorrectionEventId = event.eventId;
+      }
+    }
+  } else {
+    currentCorrectionEventId = inventorySparseRecordValue(
+      input.projection.correctionEventIdByCorrectedEventId, input.correctsEventId
+    );
+  }
   if (input.replacement?.kind === InventoryEventKind.Correction) {
     throw new Error(
       "Correction replacement must be a normal event assertion, not another correction."
@@ -137,15 +147,14 @@ export function createInventoryCorrectionEvent(
   }
   const replay = replayInventoryHistoricalScenario({
     catalog: input.catalog,
-    projection: input.projection,
     deficitPolicy,
     rootReplacement: {
       rootEventId: original.eventId,
       ...(replacement === undefined ? {} : { replacement }),
     },
-    ...(input.historyEvents === undefined
-      ? {}
-      : { sourceEvents: input.historyEvents }),
+    ...("historyEvents" in input
+      ? { projection: input.projection, sourceEvents: input.historyEvents }
+      : { projection: input.projection }),
   });
   const delta = createInventoryProjectionDelta(
     replay.actualProjection,

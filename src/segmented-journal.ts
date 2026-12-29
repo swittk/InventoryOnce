@@ -328,7 +328,8 @@ export class InMemoryInventorySegmentedEventJournal
         hasMore = true;
         return true;
       }
-      events.push(cloneInventoryRetainedData(event));
+      // createInventoryEventPage detaches the whole selected page before it reaches a caller.
+      events.push(event);
       return false;
     };
 

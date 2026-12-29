@@ -273,6 +273,11 @@ export function inventoryCatalogKeysForStockLines(lines: readonly InventoryCatal
 
 /** Collect immutable references needed to validate a built physical event at the current catalogue root. */
 export function inventoryCatalogKeysForEvent(event: InventoryEventDraft): readonly InventoryCatalogKey[] {
+  return inventoryCatalogKeysForEvents([event]);
+}
+
+/** Collect one set of definition keys across a complete selected history, including embedded facts. */
+export function inventoryCatalogKeysForEvents(events: readonly InventoryEventDraft[]): readonly InventoryCatalogKey[] {
   /** Deduplicate exact dependencies while preserving their original first-seen order. */
   const keys = new Map<string, InventoryCatalogKey>();
   /** Every retained physical position names its exact item and optional package definitions. */
@@ -281,7 +286,7 @@ export function inventoryCatalogKeysForEvent(event: InventoryEventDraft): readon
     if (position.packagingRevisionId !== undefined) addCatalogKey(keys, InventoryCatalogRecordKind.PackagingRevision, position.packagingRevisionId);
   }
   /** Embedded historical assertions carry the same exact dependencies as ordinary events. */
-  const pending = [event];
+  const pending = [...events];
   for (const current of pending) {
     // Evidence package references precede physical keys in the existing first-seen dependency order.
     for (const effect of current.stockEffects) {
@@ -328,8 +333,8 @@ export function inventoryCatalogKeysForSelector(selector: InventoryStockSelector
 
 /** Retain one exact namespace-aware catalogue requirement once. */
 function addCatalogKey(keys: Map<string, InventoryCatalogKey>, kind: InventoryCatalogRecordKind, id: string): void {
-  const key = { kind, id };
-  keys.set(JSON.stringify([kind, id]), key);
+  const identity = JSON.stringify([kind, id]);
+  if (!keys.has(identity)) keys.set(identity, { kind, id });
 }
 
 /** Compare every authority component before accepting reads from one published state. */

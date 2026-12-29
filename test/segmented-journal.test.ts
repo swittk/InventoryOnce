@@ -102,6 +102,19 @@ function benchmarkJournalAppend(
 }
 
 describe("segmented inventory event journal", () => {
+  it("isolates nested event values across retained history and repeated page reads", () => {
+    const journal = createInMemoryInventorySegmentedEventJournal();
+    const fact = committedEvent(1, { whereaboutsId: "batch" });
+    journal.append(fact);
+    const first = journal.queryEvents({});
+    const returned = first.events[0]?.stockEffects[0]?.position;
+    if (returned === undefined) throw new Error("Expected the detached stock position.");
+    Reflect.set(returned, "whereaboutsId", "changed-by-reader");
+    expect(journal.queryEvents({}).events).toEqual([fact]);
+    expect(journal.event(fact.eventId)).toEqual(fact);
+  });
+
+
   /** Intersect selected resource dimensions before loading their retained event bodies. */
   it("rejects disjoint posting groups without hydrating events and preserves matching pages", async () => {
     /** Two real item namespaces make each filter common while their conjunction is empty. */

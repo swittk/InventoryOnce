@@ -91,23 +91,38 @@ export interface InventoryHistoricalRootReplacement {
   readonly replacement?: InventoryEventDraft;
 }
 
+/** A complete projection supplies its own history. A sparse cut must supply its entire dependency closure. */
+export type InventoryHistoricalSource = {
+  /** Published current state and its event indexes. */
+  readonly projection: InventoryProjectionState;
+} | {
+  /** Global durable order remains authoritative even for a sparse component. */
+  readonly projection: Pick<InventoryProjectionState, "lastRecordSequence">;
+  /** All transitive dependencies, including superseded assertions. */
+  readonly historyEvents: readonly InventoryCommittedEvent[];
+};
+
 /** Inputs for deriving one effective historical scenario without mutating published state. */
-export interface ReplayInventoryHistoricalScenarioInput {
+export type ReplayInventoryHistoricalScenarioInput = {
   /** Frozen catalogue validating all retained and embedded assertions. */
   readonly catalog: InventoryCatalog;
-  /** Current published projection/event authority. */
-  readonly projection: InventoryProjectionState;
   /** Configured policy governing whether fungible deficits may become current truth. */
   readonly deficitPolicy: InventoryDeficitPolicy;
   /** Optional current root replacement used by correction planning. */
   readonly rootReplacement?: InventoryHistoricalRootReplacement;
-  /** Optional resource-scoped retained event component; omission uses the complete projection. */
-  readonly sourceEvents?: readonly InventoryCommittedEvent[];
   /** New late assertions introduced by a proposed historical repair. */
   readonly assertions?: readonly InventoryPendingHistoricalAssertion[];
   /** Earlier embedded assertion identities removed by a proposed repair. */
   readonly omittedAssertionIds?: readonly string[];
-}
+} & ({
+  /** Complete event and traceability authority when no component was selected. */
+  readonly projection: InventoryProjectionState;
+} | {
+  /** Head captured before loading the indexed closure. */
+  readonly projection: Pick<InventoryProjectionState, "lastRecordSequence">;
+  /** Durable closure supplying both replay facts and original graph creators. */
+  readonly sourceEvents: readonly InventoryCommittedEvent[];
+});
 
 /** Complete result of one deterministic corrected/late historical replay. */
 export interface InventoryHistoricalReplayResult {
@@ -138,21 +153,16 @@ function projectEffectiveInventoryEvents(
 }
 
 /** Build and validate one proposed effective history, preserving published history unchanged. */
-export function replayInventoryHistoricalScenario({
-  catalog,
-  projection,
-  deficitPolicy,
-  rootReplacement,
-  sourceEvents,
-  assertions = [],
-  omittedAssertionIds = [],
-}: ReplayInventoryHistoricalScenarioInput): InventoryHistoricalReplayResult {
-  const ordered = sourceEvents === undefined
-    ? orderedProjectionEvents(projection)
-    : [...sourceEvents].sort(
+export function replayInventoryHistoricalScenario(
+  input: ReplayInventoryHistoricalScenarioInput
+): InventoryHistoricalReplayResult {
+  const { catalog, deficitPolicy, rootReplacement, assertions = [], omittedAssertionIds = [] } = input;
+  const ordered = "sourceEvents" in input
+    ? [...input.sourceEvents].sort(
         /** Replay one indexed component in exact durable order. */
         (left, right) => left.recordSequence - right.recordSequence
-      );
+      )
+    : orderedProjectionEvents(input.projection);
   /** Original operation identities for embedded events aliased in the actual replay. */
   const actualOperationIds = new Map<string, string>();
   /** Original operation identities for embedded events aliased in the proposed replay. */
@@ -215,7 +225,8 @@ export function replayInventoryHistoricalScenario({
     }
     actualProjection = projectEffectiveInventoryEvents(catalog, actualEvents);
     // Reuse complete published authority; selected components reconstruct only their durable graph.
-    actualTraceability = sourceEvents === undefined ? projection.traceability : projectInventoryTraceabilityEvents(ordered);
+    actualTraceability = "sourceEvents" in input
+      ? projectInventoryTraceabilityEvents(ordered) : input.projection.traceability;
     desired = projectEffectiveInventoryEvents(catalog, effectiveEvents);
   } catch (error) {
     if (error instanceof InventoryHistoricalReplayConflictError) throw error;

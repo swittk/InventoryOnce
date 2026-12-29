@@ -913,6 +913,32 @@ describe("indexed physical count lifecycle", () => {
     expect(world).not.toHaveBeenCalled();
   });
 
+  it("matches subtree replay for dense direct receipts, zero balances and unobserved lots", async () => {
+    const inventory = createTestInventory();
+    const store = loosePosition("store");
+    for (let index = 0; index < 48; index += 1) {
+      await inventory.stock.receive({ operationId: "receipt-" + index, occurredAtEpochMs: time0,
+        to: { ...store, lotId: "lot-" + (index % 8) }, amount: stockAmount("2", "piece") });
+    }
+    await inventory.stock.issue({ operationId: "empty", occurredAtEpochMs: time1,
+      from: { ...store, lotId: "lot-0" }, amount: stockAmount("12", "piece") });
+    const [position] = await inventory.read.positions({ itemId: "item-a", lotIds: ["lot-1"] });
+    if (!position) throw new Error("Expected an observed lot.");
+    const results = [];
+    for (const countId of ["direct", "subtree"]) {
+      const selector = countId === "direct" ? { itemId: "item-a", placementNodeIds: ["store"] }
+        : { itemId: "item-a", withinPlacementNodeIds: ["store"] };
+      await inventory.counts.start({ countId, operationId: countId + "-open", selector, startedAtEpochMs: time1 });
+      await inventory.counts.observe({ countId, operationId: countId + "-observe", observedAtEpochMs: time2,
+        observations: [{ position: position.key, measurements: observed("13") }] });
+      const preview = await inventory.counts.planReconciliation({ countId, operationId: countId + "-plan", completedAtEpochMs: time3 });
+      results.push(preview.event?.stockEffects.map(({ position, measurementsDelta }) => [position.lotId, measurementsDelta.primary.quantity.amountMinor]));
+    }
+    expect(results[0]).toEqual(results[1]);
+    expect(results[0]).toEqual([["lot-1", 1], ["lot-2", -12], ["lot-3", -12], ["lot-4", -12],
+      ["lot-5", -12], ["lot-6", -12], ["lot-7", -12]]);
+  });
+
   it.each(["indexed", "canonical"] as const)("previews a matching %s count without issuing a receipt or consuming an identity", async route => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(route === "indexed" ? storage : canonicalForwardingStorage(storage));

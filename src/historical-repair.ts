@@ -17,6 +17,7 @@ import {
 import {
   replayInventoryHistoricalScenario,
   type InventoryHistoricalReplayResult,
+  type InventoryHistoricalSource,
 } from "./historical-replay.js";
 import {
   inventorySerialIdentity,
@@ -27,20 +28,16 @@ import { InventoryDeficitPolicy, type InventoryProjectionState } from "./project
 import { inventorySparseRecordValue } from "./sparse-record.js";
 
 /** Inputs for one append-only atomic late-history repair envelope. */
-export interface CreateInventoryHistoricalRepairInput extends InventoryCommandHeader {
+export type CreateInventoryHistoricalRepairInput = InventoryCommandHeader & InventoryHistoricalSource & {
   /** Frozen catalogue used to validate every embedded ordinary assertion. */
   readonly catalog: InventoryCatalog;
-  /** Current published projection whose effective history is being repaired. */
-  readonly projection: InventoryProjectionState;
   /** Durable time this system learns the embedded earlier assertions. */
   readonly recordedAtEpochMs: number;
   /** New ordinary historical assertions with stable identities and optional anchors. */
   readonly assertions: readonly InventoryHistoricalAssertion[];
   /** Earlier embedded assertion identities removed from latest effective history. */
   readonly omittedAssertionIds?: readonly string[];
-  /** Optional indexed transitive event component; omission replays complete retained history. */
-  readonly historyEvents?: readonly import("./events.js").InventoryCommittedEvent[];
-}
+};
 
 /** Complete uncommitted repair event plus the desired replay used to derive it. */
 export interface InventoryHistoricalRepairEventPlan {
@@ -78,7 +75,6 @@ export function createInventoryHistoricalRepairEvent(
   }
   const replay = replayInventoryHistoricalScenario({
     catalog: input.catalog,
-    projection: input.projection,
     deficitPolicy,
     assertions: input.assertions.map(
       /** Bind assertion order and the proposed next durable envelope sequence. */
@@ -90,9 +86,9 @@ export function createInventoryHistoricalRepairEvent(
       })
     ),
     omittedAssertionIds: input.omittedAssertionIds ?? [],
-    ...(input.historyEvents === undefined
-      ? {}
-      : { sourceEvents: input.historyEvents }),
+    ...("historyEvents" in input
+      ? { projection: input.projection, sourceEvents: input.historyEvents }
+      : { projection: input.projection }),
   });
   assertHistoricalRepairMetadataIsAdditive(
     replay.actualProjection,

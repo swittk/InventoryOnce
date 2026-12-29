@@ -32,6 +32,7 @@ import {
 } from '../src/document-storage-api.js';
 import { inventoryOnceStatePlan, inventoryOnceStatePlanFromWorlds } from '../src/document-storage/indexed-state.js';
 import { InventoryOnceIndexedReaders } from '../src/document-storage/indexed-state-readers.js';
+import { INVENTORY_ONCE_WORLD_DELTA_FAMILY } from '../src/document-storage/world-delta-documents.js';
 import { withInventoryReadSnapshot } from '../src/document-storage/read-snapshot.js';
 
 /** Port returning one persisted row per page, with an optional first compact CAS miss. */
@@ -331,6 +332,83 @@ async function compactInventoryFixture(namespaceId: string, documents: Inventory
   } };
 }
 
+it('shares exact world reads, retries transient failures and checks only the new immutable suffix', async () => {
+  const { port } = shortPagePort();
+  const namespaceId = 'shared-world';
+  const { storage, draft, head } = await compactInventoryFixture(namespaceId, port);
+  const failure = new Error('delta temporarily unavailable');
+  /** Count physical delta loads independently of the publisher and the cold verifier. */
+  const reads: string[] = [];
+  let fail = true;
+  const reader = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, documents: {
+    ...port,
+    /** Fail the first materialization before any partial result can be cached. */
+    async read(family, id) {
+      if (family === INVENTORY_ONCE_WORLD_DELTA_FAMILY) {
+        reads.push(id);
+        if (fail) throw failure;
+      }
+      return port.read(family, id);
+    },
+  } });
+  await reader.readSegmentedStockHead();
+  await expect(reader.readWorld()).rejects.toBe(failure);
+  fail = false;
+  reads.length = 0;
+  const [before, same] = await Promise.all([reader.readWorld(), reader.readWorld()]);
+  expect(before).toBe(same);
+  expect(before.revision).toBe(head.worldRevision);
+  expect(reads.length).toBeGreaterThan(0);
+  expect(new Set(reads).size).toBe(reads.length);
+  const prefix = new Set(reads);
+  reads.length = 0;
+  expect(await storage.commitSegmentedStockEvent(draft)).toBeDefined();
+  const [after, duplicate] = await Promise.all([reader.readWorld(), reader.readWorld()]);
+  expect(after).toBe(duplicate);
+  expect(after.revision).toBe(before.revision + 1);
+  expect(reads).toHaveLength(1);
+  expect(prefix.has(reads[0]!)).toBe(false);
+  expect(before.projection.events[draft.event.eventId]).toBeUndefined();
+  expect(after).toEqual(await createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, documents: port }).readWorld());
+});
+
+it('keeps an earlier reader isolated while a newer revision finishes first', async () => {
+  const { port } = shortPagePort();
+  const namespaceId = 'overlapping-worlds';
+  const { storage, draft, head } = await compactInventoryFixture(namespaceId, port);
+  let unblock!: () => void;
+  const waiting = new Promise<void>(resolve => { unblock = resolve; });
+  let reached!: () => void;
+  const captured = new Promise<void>(resolve => { reached = resolve; });
+  /** Suspend only the first read of the old revision after its published head is fixed. */
+  let pause = true;
+  const reader = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, documents: {
+    ...port,
+    /** Let a second reader finish at the peer's later head. */
+    async read(family, id) {
+      if (family === INVENTORY_ONCE_WORLD_DELTA_FAMILY && pause) {
+        pause = false;
+        reached();
+        await waiting;
+      }
+      return port.read(family, id);
+    },
+  } });
+  await reader.readSegmentedStockHead();
+  const earlier = reader.readWorld();
+  try {
+    await captured;
+    expect(await storage.commitSegmentedStockEvent(draft)).toBeDefined();
+    const later = await reader.readWorld();
+    expect(later.revision).toBe(head.worldRevision + 1);
+    unblock();
+    expect((await earlier).revision).toBe(head.worldRevision);
+    expect(await reader.readWorld()).toBe(later);
+  } finally {
+    unblock();
+  }
+});
+
 it('a compact retry reuses the first retained event and repair plan without an unrelated publication', async () => {
   const { port, fail } = shortPagePort();
   const { storage, draft, head } = await compactInventoryFixture('compact-frozen-retry', port);
@@ -590,6 +668,81 @@ it('orders durable repair facts by UTF-16 identity rather than the writer locale
   expect(inventoryOnceStatePlanFromWorlds(undefined, world, roots, () => rows).rows
     .filter(row => row.recordKind === 'z' || row.recordKind === 'ä')
     .map(row => [row.recordKind, row.recordKey])).toEqual([['z', 'z'], ['z', 'ä'], ['ä', 'one']]);
+});
+
+it('publishes fenced stock history with FIFO overrides, open counts and cold replay parity', async () => {
+  const { port } = shortPagePort();
+  const namespaceId = 'indexed-history';
+  const { storage, catalog } = await compactInventoryFixture(namespaceId, port);
+  const clock = clockAt(30);
+  const inventory = createInventoryOnce({ storage, catalog, clock });
+  const to = { itemId: 'item', placementNodeId: 'source' };
+  const received = await inventory.stock.receive({ operationId: 'original', occurredAtEpochMs: 5,
+    to, amount: stockAmount('3', 'piece') });
+  const selector = { itemId: 'item', placementNodeIds: ['source'] };
+  const countId = 'open-sheet';
+  await inventory.counts.start({ countId, operationId: 'start', selector, startedAtEpochMs: 10 });
+  const [position] = await inventory.read.positions(selector);
+  if (!position) throw new Error('Missing starting inventory.');
+  await inventory.counts.observe({ countId, operationId: 'observe', observedAtEpochMs: 12,
+    observations: [{ position: position.key, measurements: position.measurements }] });
+  const prior = await storage.readWorld();
+  const world = vi.spyOn(storage, 'readWorld').mockRejectedValue(new Error('Unexpected full history.'));
+  const begin = vi.spyOn(storage, 'begin').mockRejectedValue(new Error('Unexpected canonical publication.'));
+  const correction: Parameters<typeof inventory.stock.correct>[0] = {
+    operationId: 'age-only', correctsEventId: received.event.eventId, occurredAtEpochMs: 15, reason: 'Earlier receipt',
+    replaceWith: plans => plans.receive({ occurredAtEpochMs: 4, to, amount: stockAmount('3', 'piece') }),
+  };
+  const repair: Parameters<typeof inventory.stock.recordHistorical>[0] = {
+    operationId: 'backfill', occurredAtEpochMs: 16, reason: 'Earlier receipt discovered',
+    assertions: [{ assertionId: 'late-entry', assert: plans => plans.receive({
+      occurredAtEpochMs: 7, to, amount: stockAmount('2', 'piece'),
+    }) }],
+  };
+  try {
+    const age = await inventory.stock.correct(correction);
+    expect(age.event.stockEffects).toHaveLength(0);
+    expect(age.event.positiveLayerProvenanceOverrides?.[0]?.startedAtEpochMs).toBe(4);
+    const updated = await inventory.stock.correct({ ...correction, operationId: 'change-quantity',
+      replaceWith: plans => plans.receive({ occurredAtEpochMs: 4, to, amount: stockAmount('4', 'piece') }) });
+    expect(updated.event.correction?.supersedesCorrectionEventId).toBe(age.event.eventId);
+    const late = await inventory.stock.recordHistorical(repair);
+    expect(late.event.stockEffects[0]?.measurementsDelta.primary.quantity.amountMinor).toBe(2);
+    expect((await inventory.stock.recordHistorical(repair)).replayed).toBe(true);
+    expect((await inventory.stock.correct(correction)).replayed).toBe(true);
+    await expect(inventory.stock.correct({ ...correction, reason: 'changed' })).rejects.toThrow(/intent/);
+    expect((await inventory.read.positions(selector))[0]?.measurements.primary.quantity.amountMinor).toBe(6);
+    expect(world).not.toHaveBeenCalled();
+    expect(begin).not.toHaveBeenCalled();
+  } finally {
+    world.mockRestore();
+    begin.mockRestore();
+  }
+  const cold = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId, documents: port });
+  const rebuilt = await cold.readWorld();
+  expect(rebuilt).toEqual(await storage.readWorld());
+  expect(rebuilt.revision).toBe(prior.revision + 3);
+  expect(rebuilt.projection.positiveLayerStartedAtEpochMsByPositionId[inventoryStockPositionIdentity(position.key)]).toBe(4);
+  const reopened = createInventoryOnce({ storage: cold, clock });
+  const command = { countId, operationId: 'reconcile', completedAtEpochMs: 20 };
+  const preview = await reopened.counts.planReconciliation(command);
+  expect(preview.event?.stockEffects[0]?.measurementsDelta.primary.quantity.amountMinor).toBe(-3);
+  expect((await reopened.counts.reconcile(command)).event?.stockEffects).toEqual(preview.event?.stockEffects);
+});
+
+it('retains canonical publication when a stock replacement omits a lot master', async () => {
+  const { port } = shortPagePort();
+  const { storage, catalog } = await compactInventoryFixture('history-lot-master', port);
+  const inventory = createInventoryOnce({ storage, catalog, clock: clockAt(30) });
+  const to = { itemId: 'item', placementNodeId: 'source', lotId: 'lot' };
+  const received = await inventory.stock.receive({ operationId: 'receive-with-lot', occurredAtEpochMs: 4,
+    to, amount: stockAmount('2', 'piece'), lot: { expiresAtEpochMs: 500 } });
+  const begin = vi.spyOn(storage, 'begin');
+  await inventory.stock.correct({ operationId: 'remove-definition', correctsEventId: received.event.eventId,
+    occurredAtEpochMs: 7, reason: 'Lot evidence retracted',
+    replaceWith: plans => plans.receive({ occurredAtEpochMs: 4, to, amount: stockAmount('2', 'piece') }) });
+  expect(begin).toHaveBeenCalledTimes(1);
+  expect(Object.values((await storage.readWorld()).projection.lots)).toHaveLength(0);
 });
 
 it('keeps a host balance correct through native receipt and canonical stock correction', async () => {
