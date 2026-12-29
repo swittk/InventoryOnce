@@ -84,13 +84,14 @@ export class InventoryOnceIndexedJournal {
   /** Even negative epoch timestamps are valid. Sequence zero has no limiting occurrence. */
   private occurrenceBound = Number.MIN_SAFE_INTEGER;
 
-  /** Resolve one immutable prefix after a reopen or a peer append. Missing evidence never proves a cut. */
-  async occurrenceBoundThrough(sequence: number): Promise<number | undefined> {
+  /** Resolve one immutable prefix after a reopen or a peer append. Every committed row carries its prefix bound. */
+  async occurrenceBoundThrough(sequence: number): Promise<number> {
     if (sequence === 0) return Number.MIN_SAFE_INTEGER;
     if (sequence === this.indexedThrough) return this.occurrenceBound;
     const row = await this.documents.read(INVENTORY_ONCE_JOURNAL_EVENT_FAMILY, this.eventId(sequence));
     if (row?.namespaceId !== this.namespaceId || row.recordSequence !== sequence ||
-        typeof row.occurrenceBound !== 'number' || !Number.isSafeInteger(row.occurrenceBound)) return undefined;
+        typeof row.occurrenceBound !== 'number' || !Number.isSafeInteger(row.occurrenceBound))
+      throw new Error('InventoryOnce journal occurrence bound is unavailable at the published sequence.');
     return row.occurrenceBound;
   }
 
@@ -277,19 +278,17 @@ export class InventoryOnceIndexedJournal {
     }
     // Never infer the entire prefix from the last event. A late receipt can predate any earlier row.
     const previous = await this.occurrenceBoundThrough(event.recordSequence - 1);
-    const occurrenceBound = previous === undefined ? undefined : extendInventoryOccurrenceBound(previous, event);
+    const occurrenceBound = extendInventoryOccurrenceBound(previous, event);
     const eventJson = JSON.stringify(event);
     await this.createRow(INVENTORY_ONCE_JOURNAL_EVENT_FAMILY, this.eventId(event.recordSequence), {
       namespaceId: this.namespaceId,
       recordSequence: event.recordSequence,
       eventJson,
       eventDigest: inventoryOnceDurableDigest(eventJson),
-      ...(occurrenceBound === undefined ? {} : { occurrenceBound }),
+      occurrenceBound,
     });
-    if (occurrenceBound !== undefined) {
-      this.indexedThrough = event.recordSequence;
-      this.occurrenceBound = occurrenceBound;
-    }
+    this.indexedThrough = event.recordSequence;
+    this.occurrenceBound = occurrenceBound;
     // Keep bounded parallel writes for independent postings from the same event.
     const postings: Promise<void>[] = [];
     for (const key of keys) {

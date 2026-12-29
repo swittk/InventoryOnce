@@ -1791,7 +1791,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   }
 
   /** The count planner supplies a published immutable sequence from its fenced head. */
-  readInventoryOccurrenceBound(sequence: number): Promise<number | undefined> {
+  readInventoryOccurrenceBound(sequence: number): Promise<number> {
     return this.journal.occurrenceBoundThrough(sequence);
   }
 
