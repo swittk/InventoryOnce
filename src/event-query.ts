@@ -17,7 +17,6 @@ import {
   type InventoryStockPositionKey,
   type InventoryTraceabilityNodeRef,
 } from "./model.js";
-import { cloneInventoryRetainedData } from "./sparse-record.js";
 import { inventoryTraceabilityRelationIdentity } from "./traceability.js";
 import type { InventoryProjectionState } from "./projection.js";
 
@@ -335,7 +334,7 @@ export function inventoryEventQuerySequenceWindow(
   };
 }
 
-/** Build one immutable public page and bind its continuation to this snapshot. */
+/** Borrow the selected immutable facts and bind the continuation to this publication. */
 export function createInventoryEventPage(
   query: NormalizedInventoryEventQuery,
   currentRecordSequence: number,
@@ -344,7 +343,7 @@ export function createInventoryEventPage(
 ): InventoryEventPage {
   const window = inventoryEventQuerySequenceWindow(query, currentRecordSequence);
   const last = events[events.length - 1];
-  return cloneInventoryRetainedData({
+  return {
     throughRecordSequence: window.throughRecordSequence,
     events,
     ...(hasMore && last !== undefined
@@ -358,7 +357,7 @@ export function createInventoryEventPage(
           }),
         }
       : {}),
-  });
+  };
 }
 
 /** Query one canonical projection without depending on object insertion order. */

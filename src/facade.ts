@@ -95,7 +95,7 @@ import {
 import {
   abandonInventoryCount,
   completeInventoryCount,
-  createInventoryCountReconciliationPlan,
+  planInventoryCountReconciliation,
   observeInventoryCount,
   startInventoryCount,
   type AbandonInventoryCountInput,
@@ -10581,7 +10581,7 @@ class InventoryOnceCountsImplementation implements InventoryOnceCountsApi {
       clock: internals.clock,
       deficitPolicy: internals.deficitPolicy,
       /** Derive and freeze the observation-time discrepancy plus terminal count row together. */
-      plan: async ({ catalogForEvents, book, events, recordedAtEpochMs }) => {
+      plan: async ({ reconciliationEvidence, book, recordedAtEpochMs }) => {
         assertInventoryLifecycleTimeWasRecorded(
           input.completedAtEpochMs,
           recordedAtEpochMs,
@@ -10589,13 +10589,8 @@ class InventoryOnceCountsImplementation implements InventoryOnceCountsApi {
         );
         const count = inventorySparseRecordValue(book.counts, input.countId);
         if (count === undefined) throw new Error("Unknown inventory count.");
-        /** Published count state owns exact scope even when an eventless start receipt is no longer retained. */
-        const exactPosition = count.absolutePosition;
-        const relevantEvents = await events(count.selector, exactPosition);
-        const catalog = await catalogForEvents(relevantEvents);
-        const plan = createInventoryCountReconciliationPlan({
-          catalog,
-          events: relevantEvents,
+        const plan = planInventoryCountReconciliation({
+          ...await reconciliationEvidence(count),
           deficitPolicy: internals.deficitPolicy,
           book,
           operationId: input.operationId,
@@ -10707,7 +10702,7 @@ async function commitAbsoluteCountStart({
     clock: internals.clock,
     deficitPolicy: internals.deficitPolicy,
     /** Resolve the exact bucket against the same world revision the count start publishes from. */
-    plan: async ({ catalog, catalogForPositions, catalogForEvents, book, recordSequence, placementAncestry, positions, events, prepareStartMetadata, recordedAtEpochMs }) => {
+    plan: async ({ catalog, catalogForPositions, reconciliationEvidence, book, recordSequence, placementAncestry, positions, prepareStartMetadata, recordedAtEpochMs }) => {
       assertInventoryLifecycleTimeWasRecorded(
         input.occurredAtEpochMs,
         recordedAtEpochMs,
@@ -10812,11 +10807,8 @@ async function commitAbsoluteCountStart({
         input.operationId,
         "reconcile"
       );
-      const relevantEvents = await events(exactSelector, observedPosition);
-      catalog = await catalogForEvents(relevantEvents);
-      const reconciliation = createInventoryCountReconciliationPlan({
-        catalog,
-        events: relevantEvents,
+      const reconciliation = planInventoryCountReconciliation({
+        ...await reconciliationEvidence(observed.count),
         deficitPolicy: internals.deficitPolicy,
         book: observed.book,
         operationId: reconcileOperationId,

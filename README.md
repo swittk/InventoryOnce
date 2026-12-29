@@ -199,6 +199,8 @@ The façade groups are:
 - `traceability`: associate and disassociate; transformation genealogy comes from `stock.transform`.
 - `read`: scoped physical availability, summaries, allocation previews, positions, whereabouts/history, placement topology, catalogue revisions, events, reservations, counts, global availability/feasibility, and coherent whole-world snapshots.
 
+Treat journal events and stock positions as read-only. Readers may share immutable records across pages and snapshots. Make a copy only if your application needs to edit a result.
+
 The same `operationId` always freezes the same complete intent. An exact retry returns the earlier result. A changed retry fails before planning or writing.
 
 ### Placement and whereabouts semantics

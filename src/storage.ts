@@ -933,7 +933,7 @@ export class InMemoryInventoryDurableStorage
       revision: () => this.positionSegment.revision(),
       /** Read the authenticated root of current exact positions. */
       contentRoot: () => this.positionSegment.contentRoot(),
-      /** Read one defensive copy by exact identity. */
+      /** Borrow the published position by exact identity. */
       position: (positionId: string) =>
         this.positionSegment.position(positionId),
       /** Read one positive serialized row through the exact serial index. */
@@ -951,7 +951,7 @@ export class InMemoryInventoryDurableStorage
       /** Query one indexed direct-position selector. */
       queryPositions: (selector: InventoryStockSelector) =>
         this.positionSegment.queryPositions(selector, this.placementSegment),
-      /** Explicitly clone the complete canonical position/index view. */
+      /** Materialize the complete index with the same published positions. */
       materialize: () => this.positionSegment.materialize(),
     });
     this.placementSegment = createInMemoryInventorySegmentedPlacementStore({
@@ -1224,6 +1224,11 @@ export class InMemoryInventoryDurableStorage
     };
   }
 
+
+  /** A direct count can use current stock when the entire observed prefix fits its physical cut. */
+  readInventoryOccurrenceBound(sequence: number): number | undefined {
+    return this.eventJournal.occurrenceBoundThrough(sequence);
+  }
 
   /** Read one published count and one immutable lifecycle operation without traversing count history. */
   readSegmentedCountState(input: ReadInventorySegmentedCountStateInput): InventorySegmentedCountState {
@@ -2424,7 +2429,7 @@ export class InMemoryInventoryDurableStorage
       return completed.receipt;
     }
     if (stored.value.state === InventoryDurableOperationState.Completed) {
-      return structuredClone(stored.value.receipt);
+      return stored.value.receipt;
     }
     if (stored.value.state === InventoryDurableOperationState.Aborted) {
       throw new Error("Aborted inventory operation cannot complete.");
@@ -2523,7 +2528,7 @@ export class InMemoryInventoryDurableStorage
       operationId
     );
     await this.fire(InventoryStorageWriteStage.Complete, "after", operationId);
-    return structuredClone(plan.receipt);
+    return plan.receipt;
   }
 
   /** Publish only event-touched stock rows into the indexed hot-state position segment. */
@@ -2575,9 +2580,8 @@ export class InMemoryInventoryDurableStorage
     if (operation === undefined) return retainedEvent === undefined ? undefined : null;
     assertSameInventoryOperationIntent(operation, intentFingerprint);
     if (operation.state !== InventoryDurableOperationState.Completed) return null;
-    /** A completed exact retry needs a defensive payload copy; changed or applying retries do not. */
-    const event = stored === undefined ? retainedEvent
-      : stored.event === undefined ? this.eventJournal.eventByOperation(operationId) : structuredClone(stored.event);
+    /** A compact operation can leave the immutable event in the journal alone. */
+    const event = stored === undefined ? retainedEvent : stored.event ?? this.eventJournal.eventByOperation(operationId);
     if (event === undefined) return null;
     return {
       worldRevision: operation.receipt.worldRevision,
@@ -2765,7 +2769,7 @@ export class InMemoryInventoryDurableStorage
     return {
       worldRevision: receipt.worldRevision,
       recordedAtEpochMs: input.recordedAtEpochMs,
-      event: structuredClone(event),
+      event,
       replayed: false,
     };
   }
@@ -2923,7 +2927,7 @@ export class InMemoryInventoryDurableStorage
     return {
       worldRevision: receipt.worldRevision,
       recordedAtEpochMs: input.recordedAtEpochMs,
-      event: structuredClone(event),
+      event,
       replayed: false,
     };
   }

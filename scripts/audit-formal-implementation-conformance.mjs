@@ -82,23 +82,7 @@ function canonicalJson(value) {
   return JSON.stringify(value);
 }
 
-/** Discover the real TypeScript surface using the package compiler program. */
-function discoverSurface() {
-  return JSON.parse(
-    execFileSync(
-      process.execPath,
-      [resolve(packageRoot, "scripts/formal-implementation-surface.cjs")],
-      {
-        cwd: packageRoot,
-        encoding: "utf8",
-        env: process.env,
-        maxBuffer: 32 * 1024 * 1024,
-      }
-    )
-  );
-}
-
-/** Discover compiler-resolved tested call chains to exact implementation bodies. */
+/** Discover the public surface and the tested call chains resolved from that same surface. */
 function discoverCompilerCallGraph() {
   return JSON.parse(
     execFileSync(
@@ -852,8 +836,8 @@ function coverageReport(apiManifest, fieldManifest, gaps) {
   return `${lines.join("\n")}\n`;
 }
 
-const surface = discoverSurface();
 const callGraph = discoverCompilerCallGraph();
+const surface = callGraph.surface;
 const apiManifest = readJson("API_ASSURANCE.json");
 const fieldManifest = readJson("FIELD_CLASSIFICATION.json");
 const callGraphManifest = readJson("CALL_CHAIN_ASSURANCE.json");

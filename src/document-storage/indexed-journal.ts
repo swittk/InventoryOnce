@@ -1,3 +1,4 @@
+import { extendInventoryOccurrenceBound } from '../stock-age.js';
 import type {
   InventoryCommittedEvent,
   InventoryEventPage,
@@ -32,6 +33,7 @@ export const INVENTORY_ONCE_JOURNAL_POSTING_FAMILY = 'journal-posting';
 /** Fields of the original committed-event document encoding. */
 const eventFields: InventoryOnceAtomicClassFields = {
   namespaceId: 'String', recordSequence: 'Number', eventJson: 'String', eventDigest: 'String',
+  occurrenceBound: 'Number',
 };
 /** Fields of the original journal posting document encoding. */
 const postingFields: InventoryOnceAtomicClassFields = {
@@ -77,6 +79,21 @@ interface JournalWindow {
 
 /** Persist only committed events. The publication head fences visibility of all journal pages. */
 export class InventoryOnceIndexedJournal {
+  /** Remember only the last successfully stored prefix so sequential appends require no extra read. */
+  private indexedThrough = 0;
+  /** Even negative epoch timestamps are valid. Sequence zero has no limiting occurrence. */
+  private occurrenceBound = Number.MIN_SAFE_INTEGER;
+
+  /** Resolve one immutable prefix after a reopen or a peer append. Missing evidence never proves a cut. */
+  async occurrenceBoundThrough(sequence: number): Promise<number | undefined> {
+    if (sequence === 0) return Number.MIN_SAFE_INTEGER;
+    if (sequence === this.indexedThrough) return this.occurrenceBound;
+    const row = await this.documents.read(INVENTORY_ONCE_JOURNAL_EVENT_FAMILY, this.eventId(sequence));
+    if (row?.namespaceId !== this.namespaceId || row.recordSequence !== sequence ||
+        typeof row.occurrenceBound !== 'number' || !Number.isSafeInteger(row.occurrenceBound)) return undefined;
+    return row.occurrenceBound;
+  }
+
   /** Bind the posting index to one portable document namespace. */
   constructor(
     /** Portable row storage with bounded posting reads. */
@@ -258,13 +275,21 @@ export class InventoryOnceIndexedJournal {
       for (const key of inventoryEventResourceKeys(assertion.event)) keys.add(key);
       for (const key of inventoryEventDependencyIndexKeys(assertion.event)) keys.add(key);
     }
+    // Never infer the entire prefix from the last event. A late receipt can predate any earlier row.
+    const previous = await this.occurrenceBoundThrough(event.recordSequence - 1);
+    const occurrenceBound = previous === undefined ? undefined : extendInventoryOccurrenceBound(previous, event);
     const eventJson = JSON.stringify(event);
     await this.createRow(INVENTORY_ONCE_JOURNAL_EVENT_FAMILY, this.eventId(event.recordSequence), {
       namespaceId: this.namespaceId,
       recordSequence: event.recordSequence,
       eventJson,
       eventDigest: inventoryOnceDurableDigest(eventJson),
+      ...(occurrenceBound === undefined ? {} : { occurrenceBound }),
     });
+    if (occurrenceBound !== undefined) {
+      this.indexedThrough = event.recordSequence;
+      this.occurrenceBound = occurrenceBound;
+    }
     // Keep bounded parallel writes for independent postings from the same event.
     const postings: Promise<void>[] = [];
     for (const key of keys) {

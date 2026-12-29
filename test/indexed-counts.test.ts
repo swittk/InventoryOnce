@@ -587,6 +587,8 @@ describe("indexed physical count lifecycle", () => {
 
   it.each(["populated", "empty"] as const)("replaces a %s subtree bucket through selected ancestry", async (scope) => {
     const storage = createInMemoryInventoryDurableStorage();
+    // Exercise the dependency reader on an indexed store without a physical time bound.
+    vi.spyOn(storage, "readInventoryOccurrenceBound").mockReturnValue(undefined);
     const inventory = createTestInventory(storage);
     await inventory.placement.move({ operationId: "place-branch", occurredAtEpochMs: time0, nodeId: "branch", into: "root" });
     await inventory.placement.move({ operationId: "place-child", occurredAtEpochMs: time0, nodeId: "child", into: "branch" });
@@ -719,6 +721,8 @@ describe("indexed physical count lifecycle", () => {
 
   it("reconciles an unpacked row through the retained package and loose funding history", async () => {
     const storage = createInMemoryInventoryDurableStorage();
+    // Exercise the dependency reader on an indexed store without a physical time bound.
+    vi.spyOn(storage, "readInventoryOccurrenceBound").mockReturnValue(undefined);
     const inventory = createTestInventory(storage);
     // Reuse the ordinary immutable-package fixture from catalog-stock.test.ts.
     const receipt = await inventory.stock.receive({
@@ -765,6 +769,8 @@ describe("indexed physical count lifecycle", () => {
     /** New schema representing ten physical pieces as one box. */
     const second = defineScalarInventoryItem({ itemId: "box", revisionId: "box-count-v2", axisId: "count", unit: "box" });
     const storage = createInMemoryInventoryDurableStorage();
+    // Exercise the dependency reader on an indexed store without a physical time bound.
+    vi.spyOn(storage, "readInventoryOccurrenceBound").mockReturnValue(undefined);
     const inventory = createTestInventory(storage, defineInventoryCatalog({
       itemRevisions: [first], activeItemRevisionIds: { box: first.revisionId },
     }));
@@ -911,6 +917,40 @@ describe("indexed physical count lifecycle", () => {
     expect(result.event?.stockEffects[0]?.measurementsDelta.primary.quantity).toEqual(parseQuantity("-1", "piece"));
     expect((await inventory.read.positions({ itemId: "item-a" }))[0]?.measurements.primary.quantity).toEqual(parseQuantity("5", "piece"));
     expect(world).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["3", "2.50", "-2"],
+    ["3.00", "-3", "-2.00"],
+  ] as const)("retains the original digits when %s is followed by %s", async (received, movement, expected) => {
+    const inventory = createTestInventory();
+    const to = loosePosition("store");
+    await inventory.stock.receive({ operationId: "in", occurredAtEpochMs: time0, to, amount: stockAmount(received, "piece") });
+    await inventory.counts.start({ countId: "sheet", operationId: "open", selector: { itemId: "item-a" }, startedAtEpochMs: time1 });
+    await inventory.counts.observe({ countId: "sheet", operationId: "observe", observedAtEpochMs: time1,
+      observations: [{ position: { ...to, itemRevisionId: "item-a-v2" }, measurements: observed("1") }] });
+    if (movement.startsWith("-")) {
+      await inventory.stock.issue({ operationId: "later", occurredAtEpochMs: time2, from: to, amount: stockAmount(movement.slice(1), "piece") });
+    } else {
+      await inventory.stock.receive({ operationId: "later", occurredAtEpochMs: time2, to, amount: stockAmount(movement, "piece") });
+    }
+    const preview = await inventory.counts.planReconciliation({ countId: "sheet", operationId: "close", completedAtEpochMs: time3 });
+    expect(preview.event?.stockEffects[0]?.measurementsDelta).toEqual(observed(expected));
+  });
+
+  it("avoids an unrepresentable intermediate balance when later movements cancel before a late receipt", async () => {
+    const inventory = createTestInventory();
+    const to = loosePosition("store");
+    const amount = stockAmount(String(Number.MAX_SAFE_INTEGER), "piece");
+    await inventory.counts.start({ countId: "sheet", operationId: "open", selector: { itemId: "item-a" }, startedAtEpochMs: time1 });
+    await inventory.counts.observe({ countId: "sheet", operationId: "observe", observedAtEpochMs: time1, observations: [] });
+    await inventory.stock.receive({ operationId: "in", occurredAtEpochMs: time2, to, amount });
+    await inventory.stock.issue({ operationId: "out", occurredAtEpochMs: time2, from: to, amount });
+    await inventory.stock.receive({ operationId: "late", occurredAtEpochMs: time1, to, amount });
+    const command = { countId: "sheet", operationId: "close", completedAtEpochMs: time3 };
+    const preview = await inventory.counts.planReconciliation(command);
+    expect(preview.event?.stockEffects[0]?.measurementsDelta).toEqual(observed(String(-Number.MAX_SAFE_INTEGER)));
+    expect((await inventory.counts.reconcile(command)).event?.stockEffects).toEqual(preview.event?.stockEffects);
   });
 
   it("matches subtree replay for dense direct receipts, zero balances and unobserved lots", async () => {
@@ -1354,6 +1394,8 @@ describe("indexed physical count lifecycle", () => {
     /** Doubling a modest chain distinguishes repeated traversal from selected linear work. */
     for (const [chainLength, unrelated] of [[12, 0], [24, 0], [24, 200]] as const) {
       const storage = createInMemoryInventoryDurableStorage();
+      // Exercise the dependency reader on an indexed store without a physical time bound.
+      vi.spyOn(storage, "readInventoryOccurrenceBound").mockReturnValue(undefined);
       const inventory = createTestInventory(storage);
       await inventory.stock.receive({ operationId: "source-a", occurredAtEpochMs: time0, to: loosePosition("a0"), amount: stockAmount("4", "piece") });
       await inventory.stock.receive({ operationId: "source-b", occurredAtEpochMs: time0, to: loosePosition("b0"), amount: stockAmount("6", "piece") });
@@ -2351,8 +2393,8 @@ describe("indexed physical count lifecycle", () => {
     };
     /** Delegate every operation read to the original durable adapter. */
     const readOperation = storage.readOperation.bind(storage);
-    /** Delegate the exact public resource query used by start-stage preflight. */
-    const readEvents = storage.queryInventoryEventsByResourceKeys.bind(storage);
+    /** Observe the actual physical-time check used by start-stage preflight. */
+    const readBound = storage.readInventoryOccurrenceBound.bind(storage);
     /** The next operation read after real history selection is the preparation admission read. */
     let preflightReached = false;
     /** Pause only the first caller; the peer must retain through the same public protocol. */
@@ -2371,15 +2413,11 @@ describe("indexed physical count lifecycle", () => {
       /** Retain a release callback that also prevents a stranded caller on failure. */
       (resolve) => { releaseRead = resolve; },
     );
-    /** Observe preflight progress without replacing its selected history. */
-    const events = vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementation(
-      /** Return the original page before arming the following operation read. */
-      async (input) => {
-        const page = await readEvents(input);
-        preflightReached = true;
-        return page;
-      },
-    );
+    /** Arm the next operation read only after preflight checks the real prefix. */
+    const bounds = vi.spyOn(storage, "readInventoryOccurrenceBound").mockImplementation((sequence) => {
+      preflightReached = true;
+      return readBound(sequence);
+    });
     /** A conforming asynchronous read may return its captured value after a concurrent publication. */
     const operations = vi.spyOn(storage, "readOperation").mockImplementation(
       /** Preserve the actual read's linearization point and immutable result. */
@@ -2473,7 +2511,7 @@ describe("indexed physical count lifecycle", () => {
       world.mockRestore();
       peerObserve.mockRestore();
       operations.mockRestore();
-      events.mockRestore();
+      bounds.mockRestore();
     }
   });
 
@@ -2533,8 +2571,8 @@ describe("indexed physical count lifecycle", () => {
       await inventory.stock.receive({
         /** Each ordinary receipt contributes one distinct durable event. */
         operationId: "paged-count-receipt-" + index,
-        /** Every receipt precedes the count observation. */
-        occurredAtEpochMs: time0,
+        /** The first receipt is physically later than the count. Checking only the newest row would miss it. */
+        occurredAtEpochMs: index === 0 ? time2 : time0,
         /** Repeated receipts accumulate in the same physical bucket. */
         to: loosePosition("paged-count-store"),
         /** One piece per event gives an exact independently known final quantity. */
@@ -2561,7 +2599,7 @@ describe("indexed physical count lifecycle", () => {
       operationId: "paged-count-observe",
       /** Associate the observation with the genuine public count start. */
       countId: "paged-count",
-      /** The observation cut includes every receipt and no later adjustment. */
+      /** The observation includes every receipt except the first. */
       observedAtEpochMs: time1,
       /** Match the independently known accumulated stock exactly. */
       observations: [{
@@ -2575,7 +2613,7 @@ describe("indexed physical count lifecycle", () => {
           placementNodeId: "paged-count-store",
         },
         /** Full exact quantity expected from the public receipt count. */
-        measurements: observed(String(eventCount)),
+        measurements: observed(String(eventCount - 1)),
       }],
     });
     /** Eventless count state changes must not change the selected journal cut. */

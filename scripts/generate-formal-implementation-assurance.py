@@ -10,16 +10,7 @@ repo = pkg
 # Nested pnpm must not inherit CI=true because repository validation semantics require normal pnpm behavior.
 child_env = os.environ.copy()
 child_env.pop('CI', None)
-# Cached discovered public surface reused by all later assurance-expansion steps.
-surface = json.loads(
-    subprocess.check_output(
-        ["pnpm", "exec", "node", "scripts/formal-implementation-surface.cjs"],
-        cwd=pkg,
-        text=True,
-        env=child_env,
-    )
-)
-# Cached compiler call graph reused by later witness and traceability checks.
+# The graph already resolves its targets from the public surface. Use that same discovery for the manifests.
 call_graph = json.loads(
     subprocess.check_output(
         ["pnpm", "exec", "node", "scripts/formal-implementation-callgraph.cjs"],
@@ -28,6 +19,8 @@ call_graph = json.loads(
         env=child_env,
     )
 )
+surface = call_graph.pop("surface")
+
 # Build one assurance-family declaration with exact model, behavior, and evidence mappings.
 def create_assurance_family(models,invariants,input_mapping,state_projection,result_mapping,retry_relation,rejection_relation,evidence,adapters,status='covered',gaps=()):
  return {'models':models,'invariants':invariants,'inputMapping':input_mapping,'stateProjection':state_projection,'resultMapping':result_mapping,'retryRelation':retry_relation,'rejectionRelation':rejection_relation,'executableEvidence':evidence,'adapterCoverage':adapters,'status':status,'gaps':list(gaps)}
@@ -265,7 +258,11 @@ def kernel_family(name,decl):
  if decl in {'src/canonical.ts','src/model.ts','src/selectors.ts'}: return 'identity-normalization'
  if decl == 'src/catalog.ts': return 'catalog-definition'
  if decl in {'src/allocation.ts','src/picking.ts'}: return 'allocation-helper'
- if decl == 'src/counts.ts': return 'count'
+ # The kernel exposes the count lifecycle and keeps planner evidence private.
+ if decl == 'src/counts.ts' or (decl == 'src/kernel.ts' and name in {
+  'emptyInventoryCountBook', 'startInventoryCount', 'observeInventoryCount',
+  'createInventoryCountReconciliationPlan', 'completeInventoryCount', 'abandonInventoryCount',
+ }): return 'count'
  if decl == 'src/corrections.ts': return 'correction'
  # The kernel explicitly keeps its reservation API separate from working-digit helpers.
  if decl == 'src/reservations.ts' or (decl == 'src/kernel.ts' and name in {

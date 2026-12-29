@@ -1,3 +1,4 @@
+import { extendInventoryOccurrenceBound } from "./stock-age.js";
 import { inventoryEventWhereaboutsMembership } from "./whereabouts-membership.js";
 import { inventoryIntentFingerprint } from "./canonical.js";
 import { inventorySha256 } from "./digest.js";
@@ -7,9 +8,8 @@ import {
   type InventoryCommittedEvent,
 } from "./events.js";
 import {
-  cloneInventoryRetainedData,
+  snapshotInventoryOwnedValue,
   createInventorySparseRecord,
-  inventoryObjectIsKnownDeeplyImmutable,
   setInventorySparseRecordValue,
 } from "./sparse-record.js";
 import {
@@ -186,6 +186,8 @@ export class InMemoryInventorySegmentedEventJournal
   >();
   /** Highest appended sequence. */
   private lastSequence = 0;
+  /** Upper physical time bound for each contiguous prefix, including the empty prefix. */
+  private readonly occurrenceBounds: number[] = [Number.MIN_SAFE_INTEGER];
   /** Order-independent primary 256-bit event aggregate. */
   private primaryRootSum = 0n;
   /** Independent secondary 256-bit event aggregate. */
@@ -206,6 +208,11 @@ export class InMemoryInventorySegmentedEventJournal
     return this.lastSequence;
   }
 
+  /** Read the time bound at the requested cut even when newer facts have been appended. */
+  occurrenceBoundThrough(sequence: number): number | undefined {
+    return this.occurrenceBounds[sequence];
+  }
+
   /** Return one constant-size authenticated root over exact retained events. */
   contentRoot(): string {
     return inventorySha256(
@@ -221,8 +228,7 @@ export class InMemoryInventorySegmentedEventJournal
 
   /** Read one exact retained event. */
   event(eventId: string): InventoryCommittedEvent | undefined {
-    const event = this.eventsById.get(eventId);
-    return event === undefined ? undefined : cloneInventoryRetainedData(event);
+    return this.eventsById.get(eventId);
   }
 
   /** Read one exact event through its operation/idempotency index. */
@@ -328,7 +334,6 @@ export class InMemoryInventorySegmentedEventJournal
         hasMore = true;
         return true;
       }
-      // createInventoryEventPage detaches the whole selected page before it reaches a caller.
       events.push(event);
       return false;
     };
@@ -454,7 +459,7 @@ export class InMemoryInventorySegmentedEventJournal
           `Segmented resource index disagrees at recordSequence ${sequence}.`
         );
       }
-      events.push(cloneInventoryRetainedData(event));
+      events.push(event);
     }
     return {
       throughRecordSequence: this.lastSequence,
@@ -475,10 +480,8 @@ export class InMemoryInventorySegmentedEventJournal
 
   /** Append one exact committed event and update only its touched indexes/root leaves. */
   append(event: InventoryCommittedEvent): void {
-    // An admitted reference-adapter event already owns its immutable graph.
-    // Standalone callers still get a detached journal copy before publication.
-    const prepared = this.prepareAppend(inventoryObjectIsKnownDeeplyImmutable(event)
-      ? event : cloneInventoryRetainedData(event));
+    // Establish ownership once on append. Admitted immutable graphs pass through unchanged.
+    const prepared = this.prepareAppend(snapshotInventoryOwnedValue(event));
     const retained = prepared.retained;
     const correction = retained.correction;
 
@@ -533,6 +536,7 @@ export class InMemoryInventorySegmentedEventJournal
     this.secondaryRootSum = inventoryNormalizeJournalRootSum(
       this.secondaryRootSum + prepared.leaf.secondary
     );
+    this.occurrenceBounds.push(extendInventoryOccurrenceBound(this.occurrenceBounds[this.lastSequence]!, retained));
     this.lastSequence = retained.recordSequence;
   }
 
@@ -689,7 +693,7 @@ export class InMemoryInventorySegmentedEventJournal
         setInventorySparseRecordValue(
           events,
           eventId,
-          cloneInventoryRetainedData(event)
+          event
         );
       }
     }

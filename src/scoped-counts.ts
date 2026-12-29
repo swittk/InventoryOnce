@@ -3,9 +3,9 @@ import { inventoryCatalogBootstrapIsAvailable, prepareInventoryScopedCatalog, in
 import { InventoryCatalogRecordKind, InventoryCatalogRevisionConflictError, type InventoryCatalogKey } from "./keyed-catalog-contract.js";
 import { inventoryCatalogFromSnapshot, type InventoryCatalog } from "./catalog.js";
 import { commitInventoryOperation, resumeInventoryDurableOperation, type InventoryClock } from "./coordinator.js";
-import { emptyInventoryCountBook, type InventoryCount, type InventoryCountBook, type InventoryCountBookResult, type InventoryCountOperation } from "./counts.js";
+import { directCountBalances, emptyInventoryCountBook, independentCountMovements, type InventoryCountEvidence, type InventoryCount, type InventoryCountBook, type InventoryCountBookResult, type InventoryCountOperation } from "./counts.js";
 import { assertInventoryEpochMilliseconds, InventoryEventKind, InventoryTraceabilityRelationAction, InventoryTraceabilityRelationKind, type InventoryCommittedEvent, type InventoryEventDraft } from "./events.js";
-import type { InventoryEventQuery } from "./event-query.js";
+import { inventoryRevisionEventKey, type InventoryEventQuery } from "./event-query.js";
 import { createInventoryCountBookDelta, type InventoryCountBookDelta } from "./integrity.js";
 import { inventorySerialIdentity, inventoryStockPositionIdentity, type InventoryMetadata, type InventoryStockPosition, type InventoryStockPositionKey } from "./model.js";
 import { inventoryPlacementAncestry } from "./placement.js";
@@ -98,6 +98,8 @@ export interface InventorySegmentedCountStorageCapability extends InventorySegme
    * This side-effect-free preparation does not promise at-most-once invocation across overlapping callers.
    */
   prepareSegmentedCountStart?(input: PrepareInventorySegmentedCountStartInput): InventorySegmentedResult<InventoryMetadata | undefined>;
+  /** Upper bound for all effective physical times through this published sequence. Omit when unindexed. */
+  readInventoryOccurrenceBound?(sequence: number): InventorySegmentedResult<number | undefined>;
   /** Read only one count row and one lifecycle operation, never all counts. */
   readSegmentedCountState(input: ReadInventorySegmentedCountStateInput): InventorySegmentedResult<InventorySegmentedCountState>;
   /**
@@ -124,8 +126,6 @@ export interface InventoryCountOperationPlanningContext {
   readonly catalog: InventoryCatalogLookup;
   /** Add immutable definitions discovered in selected physical positions. */
   readonly catalogForPositions: (positions: readonly InventoryStockPositionKey[]) => Promise<InventoryCatalogLookup>;
-  /** Add exact definitions required to replay selected occurrence-cut evidence. */
-  readonly catalogForEvents: (events: readonly InventoryCommittedEvent[]) => Promise<InventoryCatalogLookup>;
   /** Durable record time for this planning attempt. */
   readonly recordedAtEpochMs: number;
   /** Published sequence used by count start and observation. */
@@ -141,8 +141,8 @@ export interface InventoryCountOperationPlanningContext {
   readonly prepareStartMetadata: (count: InventoryCount, preflightEvent?: InventoryEventDraft) => Promise<InventoryMetadata | undefined>;
   /** Read current exact stock matching the supplied selector. */
   readonly positions: (selector: InventoryStockSelector) => Promise<readonly InventoryStockPosition[]>;
-  /** Read complete relevant occurrence-cut evidence, including later-recorded physical facts. */
-  readonly events: (selector: InventoryStockSelector, exactPosition?: InventoryStockPositionKey) => Promise<readonly InventoryCommittedEvent[]>;
+  /** Select the direct baseline or replay evidence and all its definitions at this publication. */
+  readonly reconciliationEvidence: (count: InventoryCount) => Promise<InventoryCountEvidence>;
 }
 
 /** Result of one pure count lifecycle planner. */
@@ -298,8 +298,6 @@ export async function runInventoryCountOperation(
           catalog: context.catalog,
           /** Extend the lookup with newly discovered exact stock positions. */
           catalogForPositions: (positions) => context.catalogForKeys(inventoryCatalogKeysForStockLines(positions.map(/** Load exact definitions used by these counted positions. */ (position) => ({ position, itemRevisionId: position.itemRevisionId })))),
-          /** Include retained history dependencies needed by reconciliation. */
-          catalogForEvents: (events) => context.catalogForKeys(inventoryCatalogKeysForEvents(events)),
           recordedAtEpochMs, recordSequence: head.recordSequence, book,
           /** Exact ancestry also validates an empty fallback position without materializing the forest. */
           placementAncestry: async (nodeId) => {
@@ -326,17 +324,8 @@ export async function runInventoryCountOperation(
             if (positions === undefined) throw new InventoryCountScopeUnavailableError();
             return positions;
           },
-          /** Reuse the count reducer with only its indexed stock and provenance dependencies. */
-          events: (selector, exactPosition) => readScopedCountEvents({
-            /** Read through the accepted native count adapter. */
-            storage,
-            /** Retain the reducer's physical selector without widening it. */
-            selector,
-            /** Bound every history page to the captured journal publication. */
-            recordSequence: head.recordSequence,
-            /** Preserve exact-row requests separately from selector-wide dependencies. */
-            exactPosition,
-          }),
+          /** Reconciliation and absolute preflight use the same revision and sequence fences. */
+          reconciliationEvidence: (count) => readCountEvidence(storage, context, count),
         });
         const currentHead = await storage.readSegmentedStockHead();
         if (currentHead.worldRevision !== head.worldRevision || currentHead.recordSequence !== head.recordSequence) continue;
@@ -399,8 +388,6 @@ export async function runInventoryCountOperation(
       catalog,
       /** Canonical planning already owns every published definition. */
       catalogForPositions: async () => catalog,
-      /** Historical events share the same complete canonical catalogue. */
-      catalogForEvents: async () => catalog,
       recordedAtEpochMs, recordSequence: world.projection.lastRecordSequence, book: world.counts,
       /** Canonical ancestry uses the same accepted world as its selected positions. */
       placementAncestry: async (nodeId) => inventoryPlacementAncestry(world.projection.placement, nodeId),
@@ -420,7 +407,7 @@ export async function runInventoryCountOperation(
       /** Select real canonical positions for unsupported indexed scopes. */
       positions: async (selector) => findInventoryPositions(world.projection, selector),
       /** Read complete canonical evidence through its durable sequence index. */
-      events: async () => inventoryCommittedEventsInSequence(world.projection),
+      reconciliationEvidence: async () => ({ catalog, events: inventoryCommittedEventsInSequence(world.projection) }),
     });
   };
   if (mode === "preview") {
@@ -438,6 +425,68 @@ export async function runInventoryCountOperation(
   const count = inventorySparseRecordValue(result.world.counts.counts, countId);
   if (count === undefined) throw new Error("Inventory count receipt references missing count.");
   return { receipt: result.receipt, count, ...(result.event === undefined ? {} : { event: result.event }), replayed: result.replayed };
+}
+
+/** Prefer the existing position index only when every fact in the observed prefix was already physical. */
+async function readCountEvidence(
+  storage: InventorySegmentedCountStorageCapability,
+  context: InventoryScopedCatalogContext,
+  count: InventoryCount
+): Promise<InventoryCountEvidence> {
+  const { selector, absolutePosition: exactPosition } = count;
+  const { recordSequence } = context.head;
+  const suffix = await independentCountSuffix(storage, count, recordSequence);
+  if (suffix !== undefined) {
+    const segment = await storage.readPositionSegment();
+    let positions: readonly InventoryStockPosition[] | undefined;
+    if (exactPosition === undefined) {
+      positions = await segment.queryPositions(selector);
+    } else {
+      const row = await segment.position(inventoryStockPositionIdentity(exactPosition));
+      positions = row === undefined ? [] : [row];
+    }
+    if (positions !== undefined) {
+      const expectedByPosition = directCountBalances(count, positions, suffix);
+      if (expectedByPosition !== undefined) {
+        const keys = inventoryCatalogKeysForStockLines(positions.map(
+          /** Retain the exact schema of every signed position, including unobserved lots. */
+          ({ key }) => ({ position: key, itemRevisionId: key.itemRevisionId })
+        ));
+        return { catalog: await context.catalogForKeys(keys), expectedByPosition };
+      }
+    }
+  }
+  const events = await readScopedCountEvents({ storage, selector, recordSequence, exactPosition });
+  return { catalog: await context.catalogForKeys(inventoryCatalogKeysForEvents(events)), events };
+}
+
+/** An empty suffix proves current stock is exact. Undefined requests the ordinary historical projection. */
+async function independentCountSuffix(
+  storage: InventorySegmentedCountStorageCapability,
+  count: InventoryCount,
+  recordSequence: number
+): Promise<readonly InventoryCommittedEvent[] | undefined> {
+  const { selector, itemRevisionId, observedAtEpochMs, observedThroughRecordSequence: through } = count;
+  if (selector.withinPlacementNodeIds !== undefined || observedAtEpochMs === undefined || through === undefined ||
+      storage.readInventoryOccurrenceBound === undefined) return undefined;
+  const latest = await storage.readInventoryOccurrenceBound(recordSequence);
+  if (latest !== undefined && latest <= observedAtEpochMs) return [];
+  if (through >= recordSequence) return undefined;
+  // Only the indexed suffix can be reversed. An earlier out-of-order fact requires historical replay.
+  const prefix = await storage.readInventoryOccurrenceBound(through);
+  if (prefix === undefined || prefix > observedAtEpochMs) return undefined;
+  // A correction in another item can move the time of an explicitly anchored assertion.
+  const edits = await storage.queryInventoryEvents({
+    recordSequenceFrom: through + 1, kinds: [InventoryEventKind.Correction, InventoryEventKind.HistoricalRepair], limit: 1,
+  });
+  if (edits.throughRecordSequence !== recordSequence) throw new InventoryCountScopeChangedError();
+  if (edits.events.length) return undefined;
+  const page = await storage.queryInventoryEventsByResourceKeys({
+    resourceKeys: [inventoryRevisionEventKey(itemRevisionId)], afterRecordSequence: through, limit: 1_000,
+  });
+  if (page.throughRecordSequence !== recordSequence) throw new InventoryCountScopeChangedError();
+  // Long or dependent histories keep the indexed occurrence replay instead of buffering a second journal.
+  return page.nextAfterRecordSequence === undefined && page.events.every(independentCountMovements) ? page.events : undefined;
 }
 
 /** Accepted count-history scope and journal boundary for one dependency traversal. */

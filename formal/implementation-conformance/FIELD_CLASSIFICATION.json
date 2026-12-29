@@ -4,11 +4,11 @@
     "callableFields": 25,
     "callbackArgumentFields": 539,
     "callbackResultFields": 496,
-    "fields": 3333,
+    "fields": 3334,
     "inputFields": 2666,
     "nullableFields": 9,
     "optionalFields": 1273,
-    "outputFields": 1371,
+    "outputFields": 1372,
     "recursiveTypeReferences": 6,
     "truncatedTypes": 0,
     "types": 589,
@@ -7147,7 +7147,7 @@
       "optional": true,
       "rationale": "Retained for audit, provenance, or explanation; it may participate in retry identity but does not alter conserved physical resources."
     },
-    "CreateInventoryDetachInput.__@historicalWhereaboutsId@3046": {
+    "CreateInventoryDetachInput.__@historicalWhereaboutsId@3045": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -8871,7 +8871,7 @@
       "optional": true,
       "rationale": "Retained for audit, provenance, or explanation; it may participate in retry identity but does not alter conserved physical resources."
     },
-    "CreateInventoryMarkMissingInput.__@historicalWhereaboutsId@3046": {
+    "CreateInventoryMarkMissingInput.__@historicalWhereaboutsId@3045": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -18963,6 +18963,31 @@
       "gaps": [],
       "optional": false,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
+    },
+    "InMemoryInventorySegmentedEventJournal.occurrenceBounds": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "abstract-semantic",
+      "declaration": "src/segmented-journal.ts",
+      "directions": [
+        "output"
+      ],
+      "discoveredType": "number[]",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "InventoryOperation",
+        "PublishedHeadCAS",
+        "ResourceDimensions",
+        "HistoricalRepair"
+      ],
+      "gaps": [],
+      "optional": false,
+      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
     "InMemoryInventorySegmentedEventJournal.primaryRootSum": {
       "allowsNull": false,
@@ -80307,7 +80332,7 @@
   "surfaceDiagnostics": {
     "maximumTypeDepth": 14,
     "recursiveTypeReferences": [
-      "InventoryEventDraft|src/events.ts|19105|04849f27e95c",
+      "InventoryEventDraft|src/events.ts|19077|04849f27e95c",
       "InventoryIntentFingerprintValue|src/canonical.ts|81|409e33b74f02",
       "InventoryMetadataValue|src/model.ts|1577|5d09d8b2fba1",
       "InventoryReservationIntervalNode|src/reservation-index.ts|23604|2ebce2d86baf",
@@ -80316,5 +80341,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "28d7506e8dc74de99ec38a9204da5167b83c3c31e798a783d25e196aa122d1d5"
+  "surfaceSha256": "1cbdc29fc07c8fd3a45624a401c55cdb4e8ea9af8617fe70c11cae8fe4554a2d"
 }

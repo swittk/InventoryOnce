@@ -670,6 +670,66 @@ it('orders durable repair facts by UTF-16 identity rather than the writer locale
     .map(row => [row.recordKind, row.recordKey])).toEqual([['z', 'z'], ['z', 'ä'], ['ä', 'one']]);
 });
 
+it('reviews a cold direct count without reading its receipt history and retries a raced position read', async () => {
+  const { port } = shortPagePort();
+  const namespaceId = 'count-cut';
+  const { storage, catalog } = await compactInventoryFixture(namespaceId, port);
+  const clock = clockAt(30);
+  const writer = createInventoryOnce({ storage, catalog, clock });
+  const to = { itemId: 'item', placementNodeId: 'source' };
+  for (let index = 0; index < 12; index++) {
+    await writer.stock.receive({ operationId: 'receipt-' + index, occurredAtEpochMs: 4, to, amount: stockAmount('1', 'piece') });
+  }
+  const countId = 'sheet';
+  const selector = { itemId: 'item', placementNodeIds: ['source'] };
+  await writer.counts.start({ countId, operationId: 'open', selector, startedAtEpochMs: 5 });
+  await writer.counts.observe({ countId, operationId: 'observe', observedAtEpochMs: 6, observations: [] });
+  const cold = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId });
+  const reader = createInventoryOnce({ storage: cold, clock });
+  const command = { countId, operationId: 'close', completedAtEpochMs: 25 };
+  const pages = vi.spyOn(port, 'readJournalPostings');
+  const world = vi.spyOn(cold, 'readWorld').mockRejectedValue(new Error('Direct count requested the world.'));
+  const first = await reader.counts.planReconciliation(command);
+  expect(first.event?.stockEffects[0]?.measurementsDelta.primary.quantity.amountMinor).toBe(-12);
+  expect(pages).not.toHaveBeenCalled();
+  // Force a different writer to append after the reader has already captured the stock cut.
+  const read = cold.readPositionSegment.bind(cold);
+  vi.spyOn(cold, 'readPositionSegment').mockImplementationOnce(async () => {
+    const captured = await read();
+    await writer.stock.receive({ operationId: 'physical-later', occurredAtEpochMs: 9, to, amount: stockAmount('8', 'piece') });
+    await writer.stock.receive({ operationId: 'recorded-late', occurredAtEpochMs: 6, to, amount: stockAmount('2', 'piece') });
+    return captured;
+  });
+  const preview = await reader.counts.planReconciliation(command);
+  expect(preview.basedOnWorldRevision).toBe(first.basedOnWorldRevision + 2);
+  expect(preview.event?.stockEffects[0]?.measurementsDelta.primary.quantity.amountMinor).toBe(-14);
+  const result = await reader.counts.reconcile(command);
+  expect(result.event?.stockEffects).toEqual(preview.event?.stockEffects);
+  expect((await reader.read.positions(selector))[0]?.measurements.primary.quantity.amountMinor).toBe(8);
+  expect(world).not.toHaveBeenCalled();
+});
+
+it('keeps the highest physical time across writers, reopens and out-of-order receipts', async () => {
+  const { port } = shortPagePort();
+  const namespaceId = 'count-backdated';
+  const { storage, catalog } = await compactInventoryFixture(namespaceId, port);
+  const clock = clockAt(30);
+  const first = createInventoryOnce({ storage, catalog, clock });
+  const to = { itemId: 'item', placementNodeId: 'source' };
+  await first.stock.receive({ operationId: 'physically-later', occurredAtEpochMs: 20, to, amount: stockAmount('8', 'piece') });
+  const second = createInventoryOnce({ storage: createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId }), clock });
+  await second.stock.receive({ operationId: 'earlier', occurredAtEpochMs: 3, to, amount: stockAmount('2', 'piece') });
+  const countId = 'sheet';
+  await first.counts.start({ countId, operationId: 'open', selector: { itemId: 'item' }, startedAtEpochMs: 5 });
+  await first.counts.observe({ countId, operationId: 'observe', observedAtEpochMs: 6, observations: [] });
+  const review = createInventoryOnce({ storage: createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId }), clock });
+  const command = { countId, operationId: 'close', completedAtEpochMs: 25 };
+  const preview = await review.counts.planReconciliation(command);
+  expect(preview.event?.stockEffects[0]?.measurementsDelta.primary.quantity.amountMinor).toBe(-2);
+  expect((await review.counts.reconcile(command)).event?.stockEffects).toEqual(preview.event?.stockEffects);
+  expect((await review.read.positions({ itemId: 'item' }))[0]?.measurements.primary.quantity.amountMinor).toBe(8);
+});
+
 it('publishes fenced stock history with FIFO overrides, open counts and cold replay parity', async () => {
   const { port } = shortPagePort();
   const namespaceId = 'indexed-history';

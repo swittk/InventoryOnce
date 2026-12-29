@@ -1778,6 +1778,11 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     };
   }
 
+  /** The count planner supplies a published immutable sequence from its fenced head. */
+  readInventoryOccurrenceBound(sequence: number): Promise<number | undefined> {
+    return this.journal.occurrenceBoundThrough(sequence);
+  }
+
   /** Read one count and lifecycle identity under one accepted publication revision. */
   async readSegmentedCountState(
     input: ReadInventorySegmentedCountStateInput
