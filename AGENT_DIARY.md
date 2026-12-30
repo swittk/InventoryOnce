@@ -4448,3 +4448,8 @@ A native applying owner now returns after its fence intent matches, and the coor
 - ACTIVE /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 98a3c96fd9bded60af3369680a01c6782dfac944. Keep stock index projection private to the current document writer.
 
 - RELEASED /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 98a3c96fd9bded60af3369680a01c6782dfac944. Secondary key derivation stays private to current state writes. Build, formal, regenerated assurance, check and full tests passed. No blockers. Next step is full review.
+
+### 2026-12-30 Describe journal key helpers in assurance
+
+- Five storage exports that only build journal index keys were recorded with the event-page contract. They now have their own family in the assurance generator. No source, API or stored format change.
+- Passed build, check, formal, regenerated assurance, 39 script checks and 3136 of 3136 Vitest cases.

@@ -84617,8 +84617,7 @@
     },
     "entrypoint.storage.inventoryEventDependencyIndexKeys": {
       "adapterCoverage": [
-        "memory",
-        "segmented-memory"
+        "memory"
       ],
       "callChainWitnesses": [
         {
@@ -84685,9 +84684,9 @@
       "executableEvidence": [
         "test/formal-implementation-refinement.test.ts",
         "test/event-query.test.ts",
-        "test/historical-repair-scale.test.ts"
+        "test/segmented-journal.test.ts"
       ],
-      "family": "read-history",
+      "family": "journal-index-key",
       "gaps": [],
       "implementationTargets": [
         {
@@ -84700,7 +84699,7 @@
           "name": "inventoryEventDependencyIndexKeys"
         }
       ],
-      "inputMapping": "Resource/time/kind/correction-lineage filters and a durable-sequence cursor map to one stable retained-event index query.",
+      "inputMapping": "Item, traceability node, or retained event facts map to the journal keys that select matching history.",
       "internalReferences": [
         {
           "occurrences": 5,
@@ -84717,17 +84716,15 @@
       ],
       "invariants": [
         "OriginalHistoryIsNeverErased",
-        "HistoricalRepairIsAtomic",
-        "HeadReferencesCompleteWorld"
+        "HistoricalRepairIsAtomic"
       ],
       "models": [
         "HistoricalRepair",
-        "CorrectionHistory",
-        "PublishedHeadCAS"
+        "CorrectionHistory"
       ],
-      "rejectionRelation": "Empty/invalid filters, reversed ranges, malformed cursor/limit, corrupt index, or incoherent adapter head rejects/falls back without state change.",
-      "resultMapping": "Result is one ascending durable event page from one published head, including matching embedded historical assertions without rewriting event envelopes.",
-      "retryRelation": "Read-only query; repeated calls against one head and cursor are equal.",
+      "rejectionRelation": "Total over typed inputs; it reads and writes no state.",
+      "resultMapping": "Result is one deterministic journal index key, or the distinct keys of one event including its embedded assertions.",
+      "retryRelation": "Pure helper; equal inputs return equal keys.",
       "signature": {
         "callSignatures": [
           {
@@ -84754,8 +84751,7 @@
     },
     "entrypoint.storage.inventoryEventResourceKeys": {
       "adapterCoverage": [
-        "memory",
-        "segmented-memory"
+        "memory"
       ],
       "callChainWitnesses": [
         {
@@ -84822,9 +84818,9 @@
       "executableEvidence": [
         "test/formal-implementation-refinement.test.ts",
         "test/event-query.test.ts",
-        "test/historical-repair-scale.test.ts"
+        "test/segmented-journal.test.ts"
       ],
-      "family": "read-history",
+      "family": "journal-index-key",
       "gaps": [],
       "implementationTargets": [
         {
@@ -84837,7 +84833,7 @@
           "name": "inventoryEventResourceKeys"
         }
       ],
-      "inputMapping": "Resource/time/kind/correction-lineage filters and a durable-sequence cursor map to one stable retained-event index query.",
+      "inputMapping": "Item, traceability node, or retained event facts map to the journal keys that select matching history.",
       "internalReferences": [
         {
           "occurrences": 5,
@@ -84854,17 +84850,15 @@
       ],
       "invariants": [
         "OriginalHistoryIsNeverErased",
-        "HistoricalRepairIsAtomic",
-        "HeadReferencesCompleteWorld"
+        "HistoricalRepairIsAtomic"
       ],
       "models": [
         "HistoricalRepair",
-        "CorrectionHistory",
-        "PublishedHeadCAS"
+        "CorrectionHistory"
       ],
-      "rejectionRelation": "Empty/invalid filters, reversed ranges, malformed cursor/limit, corrupt index, or incoherent adapter head rejects/falls back without state change.",
-      "resultMapping": "Result is one ascending durable event page from one published head, including matching embedded historical assertions without rewriting event envelopes.",
-      "retryRelation": "Read-only query; repeated calls against one head and cursor are equal.",
+      "rejectionRelation": "Total over typed inputs; it reads and writes no state.",
+      "resultMapping": "Result is one deterministic journal index key, or the distinct keys of one event including its embedded assertions.",
+      "retryRelation": "Pure helper; equal inputs return equal keys.",
       "signature": {
         "callSignatures": [
           {
@@ -84891,8 +84885,7 @@
     },
     "entrypoint.storage.inventoryOutgoingGenealogyEventKey": {
       "adapterCoverage": [
-        "memory",
-        "segmented-memory"
+        "memory"
       ],
       "callChainWitnesses": [
         {
@@ -84959,9 +84952,9 @@
       "executableEvidence": [
         "test/formal-implementation-refinement.test.ts",
         "test/event-query.test.ts",
-        "test/historical-repair-scale.test.ts"
+        "test/segmented-journal.test.ts"
       ],
-      "family": "read-history",
+      "family": "journal-index-key",
       "gaps": [],
       "implementationTargets": [
         {
@@ -84974,7 +84967,7 @@
           "name": "inventoryOutgoingGenealogyEventKey"
         }
       ],
-      "inputMapping": "Resource/time/kind/correction-lineage filters and a durable-sequence cursor map to one stable retained-event index query.",
+      "inputMapping": "Item, traceability node, or retained event facts map to the journal keys that select matching history.",
       "internalReferences": [
         {
           "occurrences": 2,
@@ -84987,17 +84980,15 @@
       ],
       "invariants": [
         "OriginalHistoryIsNeverErased",
-        "HistoricalRepairIsAtomic",
-        "HeadReferencesCompleteWorld"
+        "HistoricalRepairIsAtomic"
       ],
       "models": [
         "HistoricalRepair",
-        "CorrectionHistory",
-        "PublishedHeadCAS"
+        "CorrectionHistory"
       ],
-      "rejectionRelation": "Empty/invalid filters, reversed ranges, malformed cursor/limit, corrupt index, or incoherent adapter head rejects/falls back without state change.",
-      "resultMapping": "Result is one ascending durable event page from one published head, including matching embedded historical assertions without rewriting event envelopes.",
-      "retryRelation": "Read-only query; repeated calls against one head and cursor are equal.",
+      "rejectionRelation": "Total over typed inputs; it reads and writes no state.",
+      "resultMapping": "Result is one deterministic journal index key, or the distinct keys of one event including its embedded assertions.",
+      "retryRelation": "Pure helper; equal inputs return equal keys.",
       "signature": {
         "callSignatures": [
           {
@@ -85024,8 +85015,7 @@
     },
     "entrypoint.storage.inventoryOutgoingLotEventKey": {
       "adapterCoverage": [
-        "memory",
-        "segmented-memory"
+        "memory"
       ],
       "callChainWitnesses": [
         {
@@ -85108,9 +85098,9 @@
       "executableEvidence": [
         "test/formal-implementation-refinement.test.ts",
         "test/event-query.test.ts",
-        "test/historical-repair-scale.test.ts"
+        "test/segmented-journal.test.ts"
       ],
-      "family": "read-history",
+      "family": "journal-index-key",
       "gaps": [],
       "implementationTargets": [
         {
@@ -85123,7 +85113,7 @@
           "name": "inventoryOutgoingLotEventKey"
         }
       ],
-      "inputMapping": "Resource/time/kind/correction-lineage filters and a durable-sequence cursor map to one stable retained-event index query.",
+      "inputMapping": "Item, traceability node, or retained event facts map to the journal keys that select matching history.",
       "internalReferences": [
         {
           "occurrences": 2,
@@ -85132,17 +85122,15 @@
       ],
       "invariants": [
         "OriginalHistoryIsNeverErased",
-        "HistoricalRepairIsAtomic",
-        "HeadReferencesCompleteWorld"
+        "HistoricalRepairIsAtomic"
       ],
       "models": [
         "HistoricalRepair",
-        "CorrectionHistory",
-        "PublishedHeadCAS"
+        "CorrectionHistory"
       ],
-      "rejectionRelation": "Empty/invalid filters, reversed ranges, malformed cursor/limit, corrupt index, or incoherent adapter head rejects/falls back without state change.",
-      "resultMapping": "Result is one ascending durable event page from one published head, including matching embedded historical assertions without rewriting event envelopes.",
-      "retryRelation": "Read-only query; repeated calls against one head and cursor are equal.",
+      "rejectionRelation": "Total over typed inputs; it reads and writes no state.",
+      "resultMapping": "Result is one deterministic journal index key, or the distinct keys of one event including its embedded assertions.",
+      "retryRelation": "Pure helper; equal inputs return equal keys.",
       "signature": {
         "callSignatures": [
           {
@@ -88538,8 +88526,7 @@
     },
     "entrypoint.storage.inventoryWhereaboutsItemEventKey": {
       "adapterCoverage": [
-        "memory",
-        "segmented-memory"
+        "memory"
       ],
       "callChainWitnesses": [
         {
@@ -88612,9 +88599,9 @@
       "executableEvidence": [
         "test/formal-implementation-refinement.test.ts",
         "test/event-query.test.ts",
-        "test/historical-repair-scale.test.ts"
+        "test/segmented-journal.test.ts"
       ],
-      "family": "read-history",
+      "family": "journal-index-key",
       "gaps": [],
       "implementationTargets": [
         {
@@ -88627,7 +88614,7 @@
           "name": "inventoryWhereaboutsItemEventKey"
         }
       ],
-      "inputMapping": "Resource/time/kind/correction-lineage filters and a durable-sequence cursor map to one stable retained-event index query.",
+      "inputMapping": "Item, traceability node, or retained event facts map to the journal keys that select matching history.",
       "internalReferences": [
         {
           "occurrences": 2,
@@ -88640,17 +88627,15 @@
       ],
       "invariants": [
         "OriginalHistoryIsNeverErased",
-        "HistoricalRepairIsAtomic",
-        "HeadReferencesCompleteWorld"
+        "HistoricalRepairIsAtomic"
       ],
       "models": [
         "HistoricalRepair",
-        "CorrectionHistory",
-        "PublishedHeadCAS"
+        "CorrectionHistory"
       ],
-      "rejectionRelation": "Empty/invalid filters, reversed ranges, malformed cursor/limit, corrupt index, or incoherent adapter head rejects/falls back without state change.",
-      "resultMapping": "Result is one ascending durable event page from one published head, including matching embedded historical assertions without rewriting event envelopes.",
-      "retryRelation": "Read-only query; repeated calls against one head and cursor are equal.",
+      "rejectionRelation": "Total over typed inputs; it reads and writes no state.",
+      "resultMapping": "Result is one deterministic journal index key, or the distinct keys of one event including its embedded assertions.",
+      "retryRelation": "Pure helper; equal inputs return equal keys.",
       "signature": {
         "callSignatures": [
           {
@@ -124216,6 +124201,33 @@
       "stateProjection": [
         "abstractInventoryState",
         "abstractTraceabilityState"
+      ],
+      "status": "covered"
+    },
+    "journal-index-key": {
+      "adapterCoverage": [
+        "memory"
+      ],
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/event-query.test.ts",
+        "test/segmented-journal.test.ts"
+      ],
+      "gaps": [],
+      "inputMapping": "Item, traceability node, or retained event facts map to the journal keys that select matching history.",
+      "invariants": [
+        "OriginalHistoryIsNeverErased",
+        "HistoricalRepairIsAtomic"
+      ],
+      "models": [
+        "HistoricalRepair",
+        "CorrectionHistory"
+      ],
+      "rejectionRelation": "Total over typed inputs; it reads and writes no state.",
+      "resultMapping": "Result is one deterministic journal index key, or the distinct keys of one event including its embedded assertions.",
+      "retryRelation": "Pure helper; equal inputs return equal keys.",
+      "stateProjection": [
+        "abstractInventoryState"
       ],
       "status": "covered"
     },
