@@ -1138,6 +1138,25 @@ it('expires the leased reader before verifying a rejected callback’s publicati
   expect(expired).toBe(true);
 });
 
+it.each(['document', 'canonical'] as const)('keeps a rejected report error when the %s closing read fails', async route => {
+  const { port } = shortPagePort();
+  let failHead = false;
+  const storage = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId: 'rejected-report', documents: {
+    ...port,
+    async read(family, id) {
+      if (failHead && family === INVENTORY_ONCE_HEAD_CLASS) throw new Error('closing read failed');
+      return port.read(family, id);
+    },
+  } });
+  const inventory = createInventoryOnce({ clock: clockAt(time0),
+    storage: route === 'document' ? storage : canonicalForwardingStorage(storage) });
+  const expected = new Error('report rejected');
+  await expect(inventory.read.withRevision(async () => {
+    failHead = true;
+    throw expected;
+  })).rejects.toBe(expected);
+});
+
 it('keeps a staged stock plan eligible when an unrelated abort changes only the fence epoch', async () => {
   const { port } = shortPagePort();
   const namespaceId = 'staged-unrelated-abort';

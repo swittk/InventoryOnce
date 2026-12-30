@@ -4418,3 +4418,9 @@ A native applying owner now returns after its fence intent matches, and the coor
 - A count preview now rejects when a peer finishes the same operation between the first lookup and the count book read. The planner reports that completion as a replay, and the shared preview helper refuses it on the indexed and canonical routes. A committing call still returns the retained result.
 - Historical replay, correction and repair choose a sparse history only when one is supplied. The complete-projection input types declare the field as optional undefined, so an explicit undefined means the same as leaving it out.
 - Two count cases and three existing historical calls cover this. All four affected tests fail on the 58f9b09 source. Build, check, formal, regenerated assurance, 39 script checks and 3133 of 3133 Vitest cases passed.
+
+### 2026-12-30 Keep the original read error when the closing check fails
+
+- `read.withRevision` rereads the publication after a callback error to decide whether to retry. If that reread also failed, its error replaced the caller's. The document adapter had the same flaw in its snapshot scope, indexed reads, planners and catalogue reads. They now share one helper that keeps the original error. Retries and typed conflicts after a real publication change are unchanged.
+- The scoped planners already followed this rule, so they are untouched. One parameterized case covers the document and canonical `withRevision` routes. Both variants fail on the 1b7e05a source.
+- Passed build, check, formal, regenerated assurance, 39 script checks and 3135 of 3135 Vitest cases.

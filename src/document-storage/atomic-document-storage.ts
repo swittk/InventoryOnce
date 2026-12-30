@@ -29,6 +29,7 @@ import {
 } from './immutable-state-plan-store.js';
 import type { InventoryOnceDocumentReadSnapshot } from './read-snapshot.js';
 import { leaseInventorySnapshotReader } from './read-snapshot.js';
+import { readAfterInventoryFailure } from '../read-after-failure.js';
 import {
   InventoryOnceStateRecordKind as StateKind,
   InventoryOnceWorldDeltaFields,
@@ -911,7 +912,8 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
           open = false;
         }
       } catch (error) {
-        if ((await this.readHeadUninitialized()).revision !== head.revision) continue;
+        const current = await readAfterInventoryFailure(error, /** Recheck the head without repairing it. */ () => this.readHeadUninitialized());
+        if (current.revision !== head.revision) continue;
         throw error;
       }
       if ((await this.readHeadUninitialized()).revision === head.revision) return result;
@@ -941,6 +943,11 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     );
   }
 
+  /** Reread the repaired head after a failure, keeping that failure if the head is also unreadable. */
+  private readHeadAfterFailure(error: unknown): Promise<InventoryOnceHeadState> {
+    return readAfterInventoryFailure(error, /** Recheck the repaired head. */ () => this.readHead());
+  }
+
   /** A slow peer may advance publication while several mutable indexes are read. */
   private async readWithPublishedRevision<T>(
     read: (head: InventoryOnceHeadState) => Promise<T>,
@@ -952,7 +959,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       try {
         value = await read(head);
       } catch (error) {
-        if ((await this.readHead()).revision === head.revision) throw error;
+        if ((await this.readHeadAfterFailure(error)).revision === head.revision) throw error;
         continue;
       }
       if ((await this.readHead()).revision === head.revision) return value;
@@ -996,11 +1003,12 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     throw new Error('InventoryOnce placement definition changed while reading.');
   }
 
-  /** Check whether a planning failure still belongs to the world that was read. */
-  private async assertPlanningRevision(baseRevision: number): Promise<void> {
-    const currentRevision = (await this.readHead()).revision;
+  /** Report a planning failure as a stale base if publication moved; otherwise throw it unchanged. */
+  private async throwPlanningFailure(baseRevision: number, error: unknown): Promise<never> {
+    const currentRevision = (await this.readHeadAfterFailure(error)).revision;
     if (currentRevision !== baseRevision)
       throw new InventoryWorldRevisionConflictError(baseRevision, currentRevision);
+    throw error;
   }
 
   /** Report reads interrupted by a publication as a stale base; retain errors from a stable head. */
@@ -1008,8 +1016,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     try {
       return await plan();
     } catch (error) {
-      await this.assertPlanningRevision(baseRevision);
-      throw error;
+      return this.throwPlanningFailure(baseRevision, error);
     }
   }
 
@@ -1167,8 +1174,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       const winner = await this.readOperation(input.operationId);
       const result = winner && await replayPlacement(winner);
       if (result !== undefined) return result;
-      await this.assertPlanningRevision(head.revision);
-      throw new Error(planned.topologyError);
+      return this.throwPlanningFailure(head.revision, new Error(planned.topologyError));
     }
     const { event, statePlan } = planned;
     const completeState = await this.extendEventPlan(head.revision, event, statePlan);
@@ -1515,7 +1521,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         if ((await this.readHead()).revision === head.revision) return dependencies;
       } catch (error) {
         // A concurrent lifecycle close can invalidate a posting before exact current-row hydration.
-        if ((await this.readHead()).revision === head.revision) throw error;
+        if ((await this.readHeadAfterFailure(error)).revision === head.revision) throw error;
       }
     }
     throw new Error('InventoryOnce revision dependencies changed while reading.');
@@ -1640,7 +1646,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         if ((await this.readHead()).revision === head.revision) return result;
       } catch (error) {
         // A committed rotation can replace several rows while this older attempt is reading.
-        if ((await this.readHead()).revision === head.revision) throw error;
+        if ((await this.readHeadAfterFailure(error)).revision === head.revision) throw error;
       }
     }
     throw new Error('InventoryOnce reservation query changed while reading.');
@@ -1741,7 +1747,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       reservationPlan = inventoryOnceStatePlan(changes.before, changes.after, physical.roots);
     } catch (error) {
       // A changed publication invalidates this optimistic tree path; stable corruption still fails.
-      if ((await this.readHead()).revision !== head.revision) return undefined;
+      if ((await this.readHeadAfterFailure(error)).revision !== head.revision) return undefined;
       throw error;
     }
     const combined = {
@@ -2319,7 +2325,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       return (await this.readHead()).revision === head.revision ? plan : undefined;
     } catch (error) {
       // Concurrent publication can invalidate selected parents or stock before admission finishes.
-      if ((await this.readHead()).revision !== head.revision) return undefined;
+      if ((await this.readHeadAfterFailure(error)).revision !== head.revision) return undefined;
       throw error;
     }
   }
@@ -2503,20 +2509,19 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     read: () => Promise<Result>
   ): Promise<Result> {
     /** Fail with the typed conflict once another catalogue is published. */
-    const assertCurrentRoot = async (): Promise<void> => {
-      const head = await this.readHead();
+    const assertCurrentRoot = (head: InventoryOnceHeadState): void => {
       if (head.catalogRoot !== catalogRoot)
         throw new InventoryCatalogRevisionConflictError(catalogRoot, head.catalogRoot);
     };
-    await assertCurrentRoot();
+    assertCurrentRoot(await this.readHead());
     let result: Result;
     try {
       result = await read();
     } catch (error) {
-      await assertCurrentRoot();
+      assertCurrentRoot(await this.readHeadAfterFailure(error));
       throw error;
     }
-    await assertCurrentRoot();
+    assertCurrentRoot(await this.readHead());
     return result;
   }
 

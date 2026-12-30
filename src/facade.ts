@@ -312,6 +312,7 @@ import {
   type InventoryStockSummary,
   type ListInventoryPackagingRevisionsInput,
 } from "./read-model.js";
+import { readAfterInventoryFailure } from "./read-after-failure.js";
 import {
   createInventorySparseRecord,
   inventorySparseRecordValue,
@@ -11925,7 +11926,8 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
         });
         if ((await storage.readWorld()).revision === worldRevision) return result;
       } catch (error) {
-        if ((await storage.readWorld()).revision === worldRevision) throw error;
+        const current = await readAfterInventoryFailure(error, /** Recheck the published world. */ () => storage.readWorld());
+        if (current.revision === worldRevision) throw error;
       }
     }
     throw new Error("Inventory reads could not capture a stable publication.");
