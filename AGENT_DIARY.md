@@ -4442,3 +4442,9 @@ A native applying owner now returns after its fence intent matches, and the coor
 - ACTIVE /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 433f883631e0fd9016ac0961c36f0621bfbb94d1. Replace report sampling and page heuristics with indexed selection and skip unused groupings.
 
 - RELEASED /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 433f883631e0fd9016ac0961c36f0621bfbb94d1. Read selected item unions and dated lot or placement postings from the current index. Derive secondary keys from published payloads without changing repair plans or roots. Stock overview exposes signed revisionTotals. Keep detailed buckets on read.summary. Build, formal, regenerated assurance, check, 39 script checks and 3,136 Vitest cases passed. Next step is review of the new head.
+
+### 2026-12-30 Current document contract only
+
+- ACTIVE /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 98a3c96fd9bded60af3369680a01c6782dfac944. Keep stock index projection private to the current document writer.
+
+- RELEASED /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 98a3c96fd9bded60af3369680a01c6782dfac944. Secondary key derivation stays private to current state writes. Build, formal, regenerated assurance, check and full tests passed. No blockers. Next step is full review.

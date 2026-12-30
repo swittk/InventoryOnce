@@ -709,10 +709,8 @@ The document writer also derives two searchable columns from the current payload
 Index `hasUseBy` on lot and placement definitions and `lotIdentity` on balances.
 A dated placement selects descendants through current parent links. A move never
 requires copying the inherited use-by to each balance. These columns stay outside
-journal entries, repair plans and stock roots. When installing indexes over
-existing current facts, derive the columns with `inventoryOnceStockIndexFields`
-before serving reads. Empty identity lists match nothing. Apply all filters
-before limiting the page.
+journal entries, repair plans and stock roots. Empty identity lists match
+nothing. Apply all filters before limiting the page.
 
 For an adapter driver, pin point, batch, and indexed reads to the primary (or
 equivalent consistency with the repaired head). Indexed pages are ordered by

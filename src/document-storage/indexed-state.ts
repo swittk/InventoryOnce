@@ -46,8 +46,8 @@ import {
   inventoryOnceReservationTrees,
 } from './indexed-reservation-tree.js';
 
-/** Derive secondary search columns from the same published payload during repair or index creation. */
-export function inventoryOnceStockIndexFields(recordKind: string, payloadJson: string) {
+/** Derive secondary search columns when publishing a current state row. */
+function inventoryOnceStockIndexFields({ recordKind, payloadJson }: InventoryOnceStateFact) {
   // Deletion markers have no payload. Only the owning record kind defines its payload shape.
   let lotIdentity = '';
   let hasUseBy = false;
@@ -691,7 +691,7 @@ export class InventoryOnceIndexedState {
   ): Promise<void> {
     const document = {
       ...fact,
-      ...inventoryOnceStockIndexFields(fact.recordKind, fact.payloadJson),
+      ...inventoryOnceStockIndexFields(fact),
       namespaceId: this.namespaceId,
       revision,
     };
