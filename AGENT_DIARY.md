@@ -4424,3 +4424,9 @@ A native applying owner now returns after its fence intent matches, and the coor
 - `read.withRevision` rereads the publication after a callback error to decide whether to retry. If that reread also failed, its error replaced the caller's. The document adapter had the same flaw in its snapshot scope, indexed reads, planners and catalogue reads. They now share one helper that keeps the original error. Retries and typed conflicts after a real publication change are unchanged.
 - The scoped planners already followed this rule, so they are untouched. One parameterized case covers the document and canonical `withRevision` routes. Both variants fail on the 1b7e05a source.
 - Passed build, check, formal, regenerated assurance, 39 script checks and 3135 of 3135 Vitest cases.
+
+### 2026-12-30 Incremental report and count I/O
+
+- ACTIVE /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 405442e47d9463ad9e25b502e56de0ffd307eca7. Optimize report refresh and count plan reads.
+
+- RELEASED /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 405442e47d9463ad9e25b502e56de0ffd307eca7. Native stage reads share the verified plan and skip duplicate terminal checks. Dated balances and bounded stock changes use existing facts and the publication fence. No durable contract change. Verified build, documentation guard, formal models, regenerated assurance, check and full test run (3,135 Vitest cases). No open implementation blocker. Next step is full review of the new head.

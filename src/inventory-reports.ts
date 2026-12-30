@@ -29,21 +29,52 @@ export interface InventoryOncePhysicalStock {
 /** Current physical balances grouped by item, including requested items with no stock. */
 export type InventoryOnceStockOverview = ReadonlyMap<string, InventoryOncePhysicalStock>;
 
+/** One current physical position with a known lot or inherited placement cutoff. */
+export interface InventoryOnceDatedPosition {
+  /** Exact item, revision and physical location. */
+  readonly key: InventoryStockPosition["key"];
+  /** Earliest applicable use-by instant. */
+  readonly effectiveUseByEpochMs: number;
+  /** Deficits never represent expired physical stock. */
+  readonly expired: boolean;
+}
+
 /** Reports available together on one published revision. */
 export interface InventoryOnceReports {
   /** Revision backing this attempt, including any other façade reads made during it. */
   readonly worldRevision: number;
   /** Last journal record included in this publication. */
   readonly recordSequence: number;
+  /** Items to refresh for an unchanged selection and time, or undefined if coverage is incomplete. */
+  stockChangesSince(revision: number): ReadonlySet<string> | undefined;
+  /** Dated balances only, without revision totals or catalogue hydration. */
+  datedPositions(itemIds: readonly string[], atEpochMs?: number): Promise<readonly InventoryOnceDatedPosition[]>;
   /** Physical totals and inherited expiry without reservation or journal replay. */
   stockOverview(itemIds: readonly string[], atEpochMs?: number): Promise<InventoryOnceStockOverview>;
   /** All retained count sheets and reservations for one item. */
   itemWork(itemId: string): Promise<InventoryOnceItemWork>;
 }
 
+/** The effective date includes all placement ancestors. Only physical stock can expire. */
+function expiredAt(position: InventoryStockPosition, useBy: number | undefined, at: number): boolean {
+  return useBy !== undefined && useBy <= at && !inventoryPositionIsDeficit(position);
+}
+
+/** Select dated rows without loading revision definitions or computing stock totals. */
+export function inventoryDatedPositions(rows: Iterable<InventoryScopedStockPosition>, atEpochMs: number): readonly InventoryOnceDatedPosition[] {
+  assertInventoryEpochMilliseconds(atEpochMs, "atEpochMs");
+  const result: InventoryOnceDatedPosition[] = [];
+  for (const { position, effectiveUseByEpochMs } of rows) {
+    if (effectiveUseByEpochMs !== undefined) result.push({
+      key: position.key, effectiveUseByEpochMs, expired: expiredAt(position, effectiveUseByEpochMs, atEpochMs),
+    });
+  }
+  return result;
+}
+
 /** Use one expiry and quantity calculation for indexed readers and frozen worlds. */
 function summarizeStockOverview(
-  catalog: InventoryCatalogLookup, itemIds: ReadonlySet<string>, rows: readonly InventoryScopedStockPosition[], atEpochMs: number,
+  catalog: InventoryCatalogLookup, itemIds: ReadonlySet<string>, rows: Iterable<InventoryScopedStockPosition>, atEpochMs: number,
 ): InventoryOnceStockOverview {
   const byItem = new Map<string, InventoryOncePhysicalStock["positions"][number][]>();
   for (const itemId of itemIds) byItem.set(itemId, []);
@@ -51,7 +82,7 @@ function summarizeStockOverview(
     byItem.get(position.key.itemId)!.push({
       position,
       ...(effectiveUseByEpochMs === undefined ? {} : { effectiveUseByEpochMs }),
-      expired: !inventoryPositionIsDeficit(position) && effectiveUseByEpochMs !== undefined && effectiveUseByEpochMs <= atEpochMs,
+      expired: expiredAt(position, effectiveUseByEpochMs, atEpochMs),
     });
   }
   const result = new Map<string, InventoryOncePhysicalStock>();
@@ -65,16 +96,18 @@ function summarizeStockOverview(
   return result;
 }
 
+/** Stream just the requested projection buckets without replaying the journal. */
+export function* inventoryWorldStockRows(world: InventoryWorldState, ids: ReadonlySet<string>): Iterable<InventoryScopedStockPosition> {
+  for (const itemId of ids) yield* inventoryStockPoolRowsFromProjection(world.projection, { itemId });
+}
+
 /** Read exact item buckets from a canonical projection without revisiting the journal. */
 export function inventoryWorldStockOverview(
   world: InventoryWorldState, catalog: InventoryCatalog, itemIds: readonly string[], atEpochMs: number,
 ): InventoryOnceStockOverview {
   assertInventoryEpochMilliseconds(atEpochMs, "atEpochMs");
   const ids = new Set(itemIds);
-  const rows: InventoryScopedStockPosition[] = [];
-  for (const itemId of ids) {
-    for (const row of inventoryStockPoolRowsFromProjection(world.projection, { itemId })) rows.push(row);
-  }
+  const rows = inventoryWorldStockRows(world, ids);
   return summarizeStockOverview(catalog, ids, rows, atEpochMs);
 }
 

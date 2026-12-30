@@ -466,8 +466,10 @@ export interface InventoryOnceItemWork {
 /** Read-only stock capabilities fenced by one native publication, with optional report indexes. */
 export type InventoryOnceReadSnapshot = Pick<InventoryDurableStorage, "guarantee"> &
   Omit<InventorySegmentedStockPlanningCapability, "commitSegmentedStockEvent"> & {
-  /** Signed balances with inherited lot and placement expiry, excluding claims. */
-  readStockOverviewRows?(itemIds: ReadonlySet<string>): Promise<readonly InventoryScopedStockPosition[]>;
+  /** A complete superset of changed item ids since this revision, or undefined for a full refresh. */
+  stockChangesSince?(revision: number): ReadonlySet<string> | undefined;
+  /** Signed balances excluding claims. A dated query may omit rows with no inherited expiry. */
+  readStockOverviewRows?(itemIds: ReadonlySet<string>, datedOnly?: boolean): Promise<readonly InventoryScopedStockPosition[]>;
   /** Complete lifecycle rows selected by item identity. */
   readItemWork?(itemId: string): Promise<InventoryOnceItemWork>;
 };

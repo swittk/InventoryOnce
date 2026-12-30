@@ -1,6 +1,6 @@
-import { inventoryIndexedStockOverview, inventoryWorldStockOverview, type InventoryOnceReports, type InventoryOnceStockOverview } from "./inventory-reports.js";
+import { inventoryDatedPositions, inventoryWorldStockRows, type InventoryOnceDatedPosition, inventoryIndexedStockOverview, inventoryWorldStockOverview, type InventoryOnceReports, type InventoryOnceStockOverview } from "./inventory-reports.js";
 import type { InventoryOnceItemWork } from "./storage.js";
-export type { InventoryOnceReports, InventoryOnceStockOverview, InventoryOncePhysicalStock } from "./inventory-reports.js";
+export type { InventoryOnceDatedPosition, InventoryOnceReports, InventoryOnceStockOverview, InventoryOncePhysicalStock } from "./inventory-reports.js";
 export type { InventoryOnceItemWork } from "./storage.js";
 import { InventoryPlacementGenealogyRole } from "./scoped-transformation-admission.js";
 import { planInventoryTransformationPreview, readInventoryScopedTransformationPlan } from "./scoped-transformation-preview.js";
@@ -1980,6 +1980,8 @@ export interface InventoryOnceReadSnapshotApi {
   readonly worldRevision: number;
   /** Last retained record in this frozen journal. */
   readonly recordSequence: number;
+  /** Current positions with a known lot or placement cutoff. */
+  datedPositions(itemIds: readonly string[], atEpochMs?: number): readonly InventoryOnceDatedPosition[];
   /** Physical totals and expiry at this publication, including zero balances. */
   stockOverview(itemIds: readonly string[], atEpochMs?: number): InventoryOnceStockOverview;
   /** Retained count sheets and reservations from this publication. */
@@ -2055,7 +2057,7 @@ export interface InventoryOnceReadSnapshotApi {
 }
 
 /** Read-only current/history query surface. */
-export interface InventoryOnceReadApi extends Pick<InventoryOnceReports, "stockOverview" | "itemWork"> {
+export interface InventoryOnceReadApi extends Pick<InventoryOnceReports, "stockOverview" | "itemWork" | "datedPositions"> {
   /** Retry a read-only callback if the publication changes. Await all reads inside the callback. */
   withRevision<T>(read: (reports: InventoryOnceReports) => Promise<T>): Promise<T>;
   /** Freeze one coherent public read surface from exactly one published world. */
@@ -11602,6 +11604,11 @@ class InventoryOnceReadSnapshotImplementation
     this.recordSequence = world.projection.lastRecordSequence;
   }
 
+  /** Select dated positions from the same projection as the stock overview. */
+  datedPositions(itemIds: readonly string[], atEpochMs = this.defaultAtEpochMs): readonly InventoryOnceDatedPosition[] {
+    return inventoryDatedPositions(inventoryWorldStockRows(this.world, new Set(itemIds)), atEpochMs);
+  }
+
   /** Resolve the requested physical balances and expiry from this frozen projection. */
   stockOverview(itemIds: readonly string[], atEpochMs = this.defaultAtEpochMs): InventoryOnceStockOverview {
     return inventoryWorldStockOverview(this.world, this.catalog, itemIds, atEpochMs);
@@ -11896,6 +11903,13 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
         return read({
           worldRevision: head.worldRevision,
           recordSequence: head.recordSequence,
+          /** The adapter must cover every intervening revision or report a gap. */
+          stockChangesSince: (revision) => revision === head.worldRevision ? new Set<string>() : snapshot.stockChangesSince?.(revision),
+          /** Skip totals, revision definitions and provably undated balances. */
+          datedPositions: async (itemIds, atEpochMs = now) => {
+            if (!snapshot.readStockOverviewRows) return (await (fallback ??= this.snapshot())).datedPositions(itemIds, atEpochMs);
+            return inventoryDatedPositions(await snapshot.readStockOverviewRows(new Set(itemIds), true), atEpochMs);
+          },
           /** Use active pointers even when the item has no current balance. */
           stockOverview: async (itemIds, atEpochMs = now) => {
             assertInventoryEpochMilliseconds(atEpochMs, "atEpochMs");
@@ -11919,6 +11933,10 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
         const result = await read({
           worldRevision,
           recordSequence: snapshot.recordSequence,
+          /** A frozen world has no local repair history. */
+          stockChangesSince: (revision) => revision === worldRevision ? new Set<string>() : undefined,
+          /** Select expiry without materializing revision totals. */
+          datedPositions: async (ids, at) => snapshot.datedPositions(ids, at),
           /** Reuse this attempt's immutable catalogue and balances. */
           stockOverview: async (ids, at) => snapshot.stockOverview(ids, at),
           /** Select work from the same publication as the balances. */
@@ -11931,6 +11949,14 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
       }
     }
     throw new Error("Inventory reads could not capture a stable publication.");
+  }
+
+  /** Select dated balances at one publication without loading an entire stock overview. */
+  async datedPositions(itemIds: readonly string[], atEpochMs?: number): Promise<readonly InventoryOnceDatedPosition[]> {
+    if (!requireInventoryOnceInternals(this.owner).storage.withInventoryReadSnapshot) {
+      return (await this.snapshot()).datedPositions(itemIds, atEpochMs);
+    }
+    return this.withRevision(/** Select just the dated balances. */ (reports) => reports.datedPositions(itemIds, atEpochMs));
   }
 
   /** Read physical balances in one batch without opening a caller-managed scope. */

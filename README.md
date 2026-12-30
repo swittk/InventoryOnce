@@ -490,7 +490,9 @@ second mutable authority.
 
 Use `inventory.read.stockOverview(itemIds, atEpochMs)` for physical totals and expiry by item,
 including items with no balance. Use `inventory.read.itemWork(itemId)` for retained counts and
-reservations, including closed work. Both are also available on a frozen snapshot. The document
+reservations, including closed work. For expiry alone, `inventory.read.datedPositions(itemIds, atEpochMs)`
+returns keys with their effective use-by and expired flag, without calculating totals.
+All three are available on a frozen snapshot. The document
 adapter reads current rows and keyed definitions. Storage without those indexes uses the published world.
 
 For a report and related reads at the same revision, await all reads in a read-only callback.
@@ -503,6 +505,14 @@ const result = await inventory.read.withRevision(async reports => ({
   latest: await inventory.read.events({ limit: 8, direction: InventoryEventQueryDirection.Descending }),
 }));
 ```
+
+To refresh a previously accepted report, call `reports.stockChangesSince(previousRevision)`
+inside the callback. For the same inventory and selection, refresh the returned item IDs.
+An empty set means no stock changed. An `undefined` result requires a full refresh, for
+example after a missed peer publication or placement change. Time moves independently of
+writes. Refresh expired flags when crossing a use-by instant in either direction. Retain
+the new report only after `withRevision` resolves. The change history is bounded and local
+to the document adapter. It adds no durable records.
 
 Sorting and flow/search work still scales with the selected candidate/claim set. Exact reservation and
 fungibility search retain deterministic safety ceilings and fail closed on adversarially large constrained

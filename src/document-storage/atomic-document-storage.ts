@@ -169,6 +169,7 @@ import {
   inventoryOnceStatePlan,
   inventoryOncePositionFact,
   inventoryOncePlacementFact,
+  INVENTORY_STATE_PAGE_SIZE,
   inventoryOnceStateFact,
   inventoryOnceCountFacts,
   inventoryOnceTransferFacts,
@@ -878,8 +879,10 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       };
       const snapshot: InventoryOnceDocumentReadSnapshot = {
         guarantee: this.guarantee,
-        readStockOverviewRows: /** Bind current balances and inherited expiry to this publication. */ (itemIds) =>
-          readers.stockOverviewRows(itemIds),
+        stockChangesSince: /** A missed publication makes the local change history insufficient. */ (after) =>
+          this.changedStockItems(after, head.revision),
+        readStockOverviewRows: /** Bind current balances and inherited expiry to this publication. */ (itemIds, datedOnly) =>
+          readers.stockOverviewRows(itemIds, datedOnly),
         readItemWork: /** Decode each indexed lifecycle fact once without per-row head or operation reads. */ async (itemId) => {
           const [counts, reservations] = await Promise.all([
             this.state.facts({ recordKind: StateKind.Count, itemId }),
@@ -2700,6 +2703,10 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       const history = await this.readOperationHistory(operationId);
       return history === undefined ? undefined : operationFromHistory(history);
     }
+    // The claim checked terminal identity before acquiring this epoch. A later
+    // completion cannot invalidate this observation, and stage writes still CAS.
+    if (observed.fenceKind === InventoryOnceFenceKind.Operation && observed.fenceId === operationId &&
+        !observed.abortClaimed && !observed.worldPublished) return this.operationFromHead(observed);
     await this.compactTerminalFence(observed);
     const history = await this.readOperationHistory(operationId);
     if (history !== undefined) return operationFromHistory(history);
@@ -2780,21 +2787,11 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
 
   /** Stage the immutable event component. */
   async writeEvent(operationId: string): Promise<InventoryDurableOperation> {
-    const operation = await this.requireApplyingOperation(operationId);
-    if (operation.eventWritten) return operation;
-    if (operation.event === undefined) {
-      throw new Error('Inventory operation plan has no event to write.');
-    }
     return this.writeOperationFlag(operationId, 'eventWritten', InventoryStorageWriteStage.Event);
   }
 
   /** Stage the event-derived projection delta. */
   async writeProjection(operationId: string): Promise<InventoryDurableOperation> {
-    const operation = await this.requireApplyingOperation(operationId);
-    if (operation.projectionWritten) return operation;
-    if (operation.event === undefined) {
-      throw new Error('Inventory operation without an event has no projection write.');
-    }
     return this.writeOperationFlag(
       operationId,
       'projectionWritten',
@@ -2828,15 +2825,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
   /** Publish one fully staged operation, then compact its replay history. */
   async complete(operationId: string): Promise<InventoryOperationReceipt> {
     await this.ready;
-    await this.compactTerminalFence();
-    const history = await this.readOperationHistory(operationId);
-    if (history?.state === InventoryDurableOperationState.Completed) {
-      return structuredClone(history.receipt);
-    }
-    if (history?.state === InventoryDurableOperationState.Aborted) {
-      throw new Error('Aborted inventory operation cannot complete.');
-    }
-    const current = await this.readOperationHeadOrHistory(operationId);
+    const current = await this.readOperationHeadOrHistory(operationId, true);
     if ('history' in current) return this.completedOperationReceipt(current.history);
     let head = current.head;
     {
@@ -2941,7 +2930,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     await this.fire(InventoryStorageWriteStage.CompactOperation, 'after', operationId);
     await this.publicationDocuments.releaseTerminalFence(receiptEvidence, head);
     await this.fire(InventoryStorageWriteStage.Complete, 'after', operationId);
-    return structuredClone(plan.receipt);
+    return plan.receipt;
   }
 
   /** Publish a fully staged native operation without loading or checkpointing the world. */
@@ -3020,7 +3009,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     await this.fire(InventoryStorageWriteStage.CompactOperation, 'after', operationId);
     await this.publicationDocuments.releaseTerminalFence(receiptEvidence, head);
     await this.fire(InventoryStorageWriteStage.Complete, 'after', operationId);
-    return structuredClone(plan.receipt);
+    return plan.receipt;
   }
 
   /** Claim and abort one unpublished operation without racing world publication. */
@@ -3473,14 +3462,9 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     stage: InventoryStorageWriteStage
   ): Promise<InventoryDurableOperation> {
     await this.ready;
-    const history = await this.readOperationHistory(operationId);
-    if (history?.state === InventoryDurableOperationState.Completed) {
-      return operationFromHistory(history);
-    }
-    if (history?.state === InventoryDurableOperationState.Aborted) {
-      throw new Error('Aborted inventory operation cannot be written.');
-    }
-    const retained = await this.readOperationHeadOrHistory(operationId);
+    // Eventless plans set both event flags at claim time. One owner read
+    // covers stage eligibility, retries and the subsequent CAS expectation.
+    const retained = await this.readOperationHeadOrHistory(operationId, true);
     if ('history' in retained) {
       if (retained.history.state === InventoryDurableOperationState.Aborted) {
         throw new Error('Aborted inventory operation cannot be written.');
@@ -3519,18 +3503,6 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     return current;
   }
 
-  /** Read the current or retained operation before staging another component. */
-  private async requireApplyingOperation(operationId: string): Promise<InventoryDurableOperation> {
-    const operation = await this.readOperation(operationId);
-    if (operation === undefined) {
-      throw new Error(`Unknown inventory durable operation '${operationId}'.`);
-    }
-    if (operation.state === InventoryDurableOperationState.Aborted) {
-      throw new Error('Aborted inventory operation cannot be written.');
-    }
-    return operation;
-  }
-
   /** Materialize one applying public operation from the head and immutable plan. */
   private async operationFromHead(
     head: InventoryOnceHeadState
@@ -3546,8 +3518,8 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
       recordedAtEpochMs: head.fenceRecordedAt,
       state: InventoryDurableOperationState.Applying,
       ...(plan.format === 'inventoryonce-segmented-plan-v1' ? { segmentedPlan: plan } : { plan }),
-      receipt: structuredClone(plan.receipt),
-      ...(plan.event === undefined ? {} : { event: structuredClone(plan.event) }),
+      receipt: plan.receipt,
+      ...(plan.event === undefined ? {} : { event: plan.event }),
       eventWritten: head.eventWritten,
       projectionWritten: head.projectionWritten,
       reservationsWritten: head.reservationsWritten,
@@ -3589,6 +3561,14 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     };
   }
 
+  /** One verified content address, shared only by stages of the same immutable native plan. */
+  private verifiedPlan: {
+    /** Immutable address selected by the observed fence. */
+    readonly id: string;
+    /** Decoded native evidence, never a cached head or progress flag. */
+    readonly value: InventoryOnceSegmentedOperationPlan;
+  } | undefined;
+
   /** Load one required frozen operation plan. */
   private async requireOperationPlan(
     head: InventoryOnceHeadState
@@ -3596,7 +3576,12 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     if (head.fenceKind !== InventoryOnceFenceKind.Operation || head.fencePlanBlobId.length === 0) {
       throw new Error('InventoryOnce operation fence has no frozen plan blob.');
     }
-    return this.blobs.get<InventoryOnceOperationPlan>(head.fencePlanBlobId, 'operation-plan-v1');
+    const id = head.fencePlanBlobId;
+    if (this.verifiedPlan?.id === id) return this.verifiedPlan.value;
+    const value = await this.blobs.get<InventoryOnceOperationPlan>(id, 'operation-plan-v1');
+    if (!head.worldPublished && !head.abortClaimed && value.format === 'inventoryonce-segmented-plan-v1')
+      this.verifiedPlan = { id, value };
+    return value;
   }
 
   /** Load one required frozen migration plan. */
@@ -3867,6 +3852,22 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     return this.statePlans.put(plan, this.extension?.beforeStatePage ? this.capturePagePredecessors.bind(this) : undefined);
   }
 
+  /** Short local log of complete native repairs. Missing revisions require an authoritative refresh. */
+  private readonly stockChanges = new Map<number, ReadonlySet<string>>();
+
+  /** Include deletions and lot edits. An ancestor or catalogue change can affect any item. */
+  private changedStockItems(after: number, revision: number): ReadonlySet<string> | undefined {
+    if (!Number.isSafeInteger(after) || after < 0 || after > revision || revision - after > this.stockChanges.size)
+      return undefined;
+    const items = new Set<string>();
+    for (let next = after + 1; next <= revision; next++) {
+      const changed = this.stockChanges.get(next);
+      if (!changed) return undefined;
+      for (const id of changed) items.add(id);
+    }
+    return items;
+  }
+
   /** Replay the immutable plan and record app projection changes before overwriting their rows. */
   private async applyPublishedState(head: InventoryOnceHeadState): Promise<void> {
     let plan: InventoryOnceStatePlan | InventoryOnceStatePlanManifest<InventoryOnceStateRoots>;
@@ -3882,6 +3883,9 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     } else {
       throw new Error('InventoryOnce current state has no published repair evidence.');
     }
+    // Only contiguous native appends have a known predecessor and item-scoped deltas.
+    let changed = head.worldDeltaHeadId && head.stateIndexedRevision === head.revision - 1
+      ? new Set<string>() : undefined;
     const beforeStatePage = this.extension?.beforeStatePage;
     await applyInventoryDocumentStatePlan<InventoryOnceStateRoots, InventoryOnceStateFact, InventoryOnceStatePlanPageReference>({
       revision: head.revision,
@@ -3892,14 +3896,36 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
         beforeApply: /** Capture host evidence from the immutable predecessors. */ (revision, page, rows, previousRows) =>
           beforeStatePage.call(this.extension, revision, page, rows, pagePredecessor(previousRows)),
       } : {}),
-      apply: /** Apply the verified page against the selected revision. */ (revision, roots, rows) => this.state.apply({ roots, rows }, revision),
+      apply: /** Include every verified page, even when a peer has already applied its rows. */ (revision, roots, rows) => {
+        if (changed) for (const row of rows) {
+          const kind = row.recordKind;
+          if (kind === StateKind.Placement || kind === StateKind.PlacementDefinition || kind === StateKind.CatalogRecord) {
+            changed = undefined;
+            break;
+          }
+          if (kind !== StateKind.Position && kind !== StateKind.Lot) continue;
+          if (row.itemId) changed.add(row.itemId);
+          if (!row.itemId || changed.size > INVENTORY_STATE_PAGE_SIZE) {
+            changed = undefined;
+            break;
+          }
+        }
+        return this.state.apply({ roots, rows }, revision);
+      },
     });
+    if (changed) {
+      this.stockChanges.set(head.revision, changed);
+      if (this.stockChanges.size > 32) this.stockChanges.delete(this.stockChanges.keys().next().value!);
+    }
   }
 
   /** Read the published head after completing any interrupted committed journal publication. */
   private async readHead(): Promise<InventoryOnceHeadState> {
     await this.ready;
-    return this.publicationRepair.repair(await this.readHeadUninitialized());
+    const head = await this.publicationRepair.repair(await this.readHeadUninitialized());
+    if (this.verifiedPlan && (head.worldPublished || head.fencePlanBlobId !== this.verifiedPlan.id))
+      this.verifiedPlan = undefined;
+    return head;
   }
 
   /** Read and parse the singleton head without awaiting its own initializer. */
@@ -3915,9 +3941,16 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
 
   /** Recheck only the requested terminal record when another worker has released its fence. */
   private async readOperationHeadOrHistory(
-    operationId: string
+    operationId: string,
+    settleTerminal = false
   ): Promise<InventoryOnceOperationHeadOrHistory> {
-    const head = await this.readHead();
+    let head = await this.readHead();
+    // A retained receipt can coexist with its unreleased fence only after
+    // publication or an abort claim. Keep recovery on that uncommon path.
+    if (settleTerminal && (head.worldPublished || head.abortClaimed)) {
+      await this.compactTerminalFence(head);
+      head = await this.readHead();
+    }
     if (head.fenceKind === InventoryOnceFenceKind.Operation && head.fenceId === operationId) {
       return { head };
     }
@@ -3935,7 +3968,7 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     if (history.state === InventoryDurableOperationState.Aborted) {
       throw new Error('Aborted inventory operation cannot complete.');
     }
-    return structuredClone(history.receipt);
+    return history.receipt;
   }
 
   /** Recheck only the selected migration receipt if another writer clears its fence. */
@@ -4377,8 +4410,8 @@ function operationFromHistory(
     baseRevision: history.baseRevision,
     recordedAtEpochMs: history.recordedAtEpochMs,
     state: history.state,
-    receipt: structuredClone(history.receipt),
-    ...(history.event === undefined ? {} : { event: structuredClone(history.event) }),
+    receipt: history.receipt,
+    ...(history.event === undefined ? {} : { event: history.event }),
     eventWritten: history.eventWritten,
     projectionWritten: history.projectionWritten,
     reservationsWritten: history.reservationsWritten,

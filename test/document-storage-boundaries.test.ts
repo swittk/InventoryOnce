@@ -683,11 +683,14 @@ it.each([8, 128])('bounds journal hydration with %i receipts on one balance', as
     await writer.stock.receive({ operationId: 'receipt-' + index, occurredAtEpochMs: 4,
       to: { itemId: 'item', placementNodeId: 'source' }, amount: stockAmount('1', 'piece') });
   }
+  const revision = await writer.read.withRevision(async reports => reports.worldRevision);
   const countId = 'sheet';
   await writer.counts.start({ countId, operationId: 'open', selector, startedAtEpochMs: 5 });
   await writer.counts.observe({ countId, operationId: 'observe', observedAtEpochMs: 6, observations: [] });
+  expect(await writer.read.withRevision(async reports => reports.stockChangesSince(revision))).toEqual(new Set());
   const cold = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId });
   const reader = createInventoryOnce({ storage: cold, clock });
+  expect(await reader.read.withRevision(async reports => reports.stockChangesSince(revision))).toBeUndefined();
   const world = vi.spyOn(cold, 'readWorld').mockRejectedValue(new Error('Report loaded the complete world.'));
   const batches = vi.spyOn(port, 'readMany');
   const postings = vi.spyOn(port, 'readJournalPostings');
@@ -837,12 +840,17 @@ it('retains canonical publication when a stock replacement omits a lot master', 
   const { storage, catalog } = await compactInventoryFixture('history-lot-master', port);
   const inventory = createInventoryOnce({ storage, catalog, clock: clockAt(30) });
   const to = { itemId: 'item', placementNodeId: 'source', lotId: 'lot' };
+  const before = await inventory.read.withRevision(async reports => reports.worldRevision);
   const received = await inventory.stock.receive({ operationId: 'receive-with-lot', occurredAtEpochMs: 4,
     to, amount: stockAmount('2', 'piece'), lot: { expiresAtEpochMs: 500 } });
+  expect(await inventory.read.withRevision(async reports => reports.stockChangesSince(before))).toEqual(new Set(['item']));
+  expect(await inventory.read.datedPositions(['item'], 500)).toEqual((await inventory.read.snapshot()).datedPositions(['item'], 500));
+  expect(await inventory.read.datedPositions(['item'], 499)).toMatchObject([{ effectiveUseByEpochMs: 500, expired: false }]);
   const begin = vi.spyOn(storage, 'begin');
   await inventory.stock.correct({ operationId: 'remove-definition', correctsEventId: received.event.eventId,
     occurredAtEpochMs: 7, reason: 'Lot evidence retracted',
     replaceWith: plans => plans.receive({ occurredAtEpochMs: 4, to, amount: stockAmount('2', 'piece') }) });
+  expect(await inventory.read.datedPositions(['item'], 500)).toEqual([]);
   expect(begin).toHaveBeenCalledTimes(1);
   expect(Object.values((await storage.readWorld()).projection.lots)).toHaveLength(0);
 });

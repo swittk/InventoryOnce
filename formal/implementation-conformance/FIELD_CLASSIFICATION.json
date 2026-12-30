@@ -4,14 +4,14 @@
     "callableFields": 25,
     "callbackArgumentFields": 542,
     "callbackResultFields": 496,
-    "fields": 3351,
+    "fields": 3354,
     "inputFields": 2671,
     "nullableFields": 9,
     "optionalFields": 1279,
-    "outputFields": 1381,
+    "outputFields": 1384,
     "recursiveTypeReferences": 6,
     "truncatedTypes": 0,
-    "types": 596,
+    "types": 597,
     "undefinedFields": 16
   },
   "entries": {
@@ -43052,6 +43052,75 @@
       "optional": false,
       "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
     },
+    "InventoryOnceDatedPosition.effectiveUseByEpochMs": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "abstract-semantic",
+      "declaration": "src/inventory-reports.ts",
+      "directions": [
+        "output"
+      ],
+      "discoveredType": "number",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "InventoryOperation",
+        "PublishedHeadCAS"
+      ],
+      "gaps": [],
+      "optional": false,
+      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
+    },
+    "InventoryOnceDatedPosition.expired": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "abstract-semantic",
+      "declaration": "src/inventory-reports.ts",
+      "directions": [
+        "output"
+      ],
+      "discoveredType": "boolean",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "InventoryOperation",
+        "PublishedHeadCAS"
+      ],
+      "gaps": [],
+      "optional": false,
+      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
+    },
+    "InventoryOnceDatedPosition.key": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "abstract-semantic",
+      "declaration": "src/inventory-reports.ts",
+      "directions": [
+        "output"
+      ],
+      "discoveredType": "InventoryStockPositionKey",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "InventoryOperation",
+        "PublishedHeadCAS"
+      ],
+      "gaps": [],
+      "optional": false,
+      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
+    },
     "InventoryOnceDefineLotInput.actorId": {
       "allowsNull": false,
       "allowsUndefined": false,
@@ -80745,5 +80814,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "d454f59d3116a0002cc300f9c15e0c672aa761b5cdd4b6f1118da3774f2f1843"
+  "surfaceSha256": "dddb43cf7fb30fe1930ffcdd430b09545bc99beffbf5e45b6aa6b2508aabb57d"
 }

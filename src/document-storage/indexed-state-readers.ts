@@ -666,8 +666,39 @@ export class InventoryOnceIndexedReaders {
   }
 
   /** Fetch only current physical rows. A catalogue report needs one pass, not one query per item. */
-  async stockOverviewRows(itemIds: ReadonlySet<string>): Promise<InventoryScopedStockPool['positions']> {
+  async stockOverviewRows(itemIds: ReadonlySet<string>, datedOnly = false): Promise<InventoryScopedStockPool['positions']> {
     if (!itemIds.size || !this.roots.position.count) return [];
+    if (datedOnly) {
+      // A date can only come from a lot or a placement definition. Inspect at
+      // most one bounded sample of each and require proof of exhaustion even
+      // for short pages. Larger sets use the normal scoped stock reader.
+      const candidates = new Set<string>();
+      let complete = true;
+      for (const recordKind of [Kind.PlacementDefinition, Kind.Lot]) {
+        const page = await this.state.page({ recordKind, limit: 32 });
+        if (!page.length) continue;
+        if ((await this.state.page({ recordKind, afterKey: page[page.length - 1]!.recordKey, limit: 1 })).length) {
+          complete = false;
+          break;
+        }
+        for (const row of page) {
+          if (recordKind === Kind.PlacementDefinition) {
+            if ((JSON.parse(row.payloadJson) as InventoryProjectedPlacementNodeDefinition).definition.useByEpochMs !== undefined) {
+              complete = false;
+              break;
+            }
+          } else {
+            const lot = (JSON.parse(row.payloadJson) as InventoryProjectedLotDefinition).definition;
+            if (lot.expiresAtEpochMs !== undefined && itemIds.has(lot.itemId)) candidates.add(lot.itemId);
+          }
+        }
+        if (!complete) break;
+      }
+      if (complete) {
+        if (!candidates.size) return [];
+        itemIds = candidates;
+      }
+    }
     const rows: InventoryOnceIndexedPosition[] = [];
     // Prefer exact item postings when they cost fewer requests than paging all current balances.
     if (itemIds.size === 1 || itemIds.size * INVENTORY_STATE_PAGE_SIZE < this.roots.position.count) {
