@@ -488,8 +488,10 @@ touched by the atomic event. The indexes are included in content-root/conformanc
 from the immutable event stream in replay tests, so they remain cache/projection truth rather than a
 second mutable authority.
 
-Use `inventory.read.stockOverview(itemIds, atEpochMs)` for physical totals and expiry by item,
-including items with no balance. Use `inventory.read.itemWork(itemId)` for retained counts and
+Use `inventory.read.stockOverview(itemIds, atEpochMs)` for signed `revisionTotals` and
+positions with expiry by item, including items with no balance. For physical and
+deficit totals and groupings by location, lot, owner and other dimensions, use
+`inventory.read.summary(selector)`. Use `inventory.read.itemWork(itemId)` for retained counts and
 reservations, including closed work. For expiry alone, `inventory.read.datedPositions(itemIds, atEpochMs)`
 returns keys with their effective use-by and expired flag, without calculating totals.
 All three are available on a frozen snapshot. The document
@@ -701,6 +703,16 @@ A port must make conditional head updates atomic across processes and preserve
 the visibility of immutable writes before head publication. Repair finishes the
 contiguous journal first and then the corresponding current-state pages; a stale
 or interrupted process must never advance a cursor past incomplete writes.
+
+For stock reports, index live facts by namespace, kind, item ID and record key.
+The document writer also derives two searchable columns from the current payload.
+Index `hasUseBy` on lot and placement definitions and `lotIdentity` on balances.
+A dated placement selects descendants through current parent links. A move never
+requires copying the inherited use-by to each balance. These columns stay outside
+journal entries, repair plans and stock roots. When installing indexes over
+existing current facts, derive the columns with `inventoryOnceStockIndexFields`
+before serving reads. Empty identity lists match nothing. Apply all filters
+before limiting the page.
 
 For an adapter driver, pin point, batch, and indexed reads to the primary (or
 equivalent consistency with the repaired head). Indexed pages are ordered by

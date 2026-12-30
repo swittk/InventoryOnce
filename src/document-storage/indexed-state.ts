@@ -15,6 +15,9 @@ import type {
 import {
   InventoryReservationStatus,
   InventoryTraceabilityRelationKind,
+  inventoryLotIdentity,
+  type InventoryProjectedLotDefinition,
+  type InventoryProjectedPlacementNodeDefinition,
   inventoryTraceabilityNodeIdentity,
   inventoryTraceabilityRelationIdentity,
   type InventoryPlacementRelation,
@@ -42,6 +45,24 @@ import {
   inventoryOnceReservationNodeKey,
   inventoryOnceReservationTrees,
 } from './indexed-reservation-tree.js';
+
+/** Derive secondary search columns from the same published payload during repair or index creation. */
+export function inventoryOnceStockIndexFields(recordKind: string, payloadJson: string) {
+  // Deletion markers have no payload. Only the owning record kind defines its payload shape.
+  let lotIdentity = '';
+  let hasUseBy = false;
+  if (payloadJson) {
+    if (recordKind === Kind.Position) {
+      const { itemId, lotId } = (JSON.parse(payloadJson) as InventoryOnceIndexedPosition).position.key;
+      if (lotId !== undefined) lotIdentity = inventoryLotIdentity(itemId, lotId);
+    } else if (recordKind === Kind.Lot) {
+      hasUseBy = (JSON.parse(payloadJson) as InventoryProjectedLotDefinition).definition.expiresAtEpochMs !== undefined;
+    } else if (recordKind === Kind.PlacementDefinition) {
+      hasUseBy = (JSON.parse(payloadJson) as InventoryProjectedPlacementNodeDefinition).definition.useByEpochMs !== undefined;
+    }
+  }
+  return { lotIdentity, hasUseBy };
+}
 
 /** One exact stored stock row and its native positive-layer provenance. */
 export interface InventoryOnceIndexedPosition {
@@ -668,8 +689,9 @@ export class InventoryOnceIndexedState {
     objectId: string,
     observed: InventoryOnceAtomicDocument | undefined
   ): Promise<void> {
-    const document: InventoryOnceStateRecordType = {
+    const document = {
       ...fact,
+      ...inventoryOnceStockIndexFields(fact.recordKind, fact.payloadJson),
       namespaceId: this.namespaceId,
       revision,
     };

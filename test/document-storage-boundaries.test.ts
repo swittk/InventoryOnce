@@ -74,6 +74,10 @@ function shortPagePort() {
             input.parentNodeId !== undefined && input.parentNodeId !== row.parentNodeId ||
             input.placementNodeIds && !input.placementNodeIds.includes(String(row.placementNodeId)) ||
             input.itemId !== undefined && input.itemId !== row.itemId ||
+            input.itemIds && !input.itemIds.includes(String(row.itemId)) ||
+            input.lotIdentities && !input.lotIdentities.includes(String(row.lotIdentity)) ||
+            input.hasUseBy && row.hasUseBy !== true ||
+            input.parentNodeIds && !input.parentNodeIds.includes(String(row.parentNodeId)) ||
             input.itemRevisionIds && !input.itemRevisionIds.includes(String(row.itemRevisionId)) ||
             input.serialId !== undefined && input.serialId !== row.serialId ||
             input.positionIds && !input.positionIds.includes(String(row.positionId)) ||
@@ -695,7 +699,9 @@ it.each([8, 128])('bounds journal hydration with %i receipts on one balance', as
   const writer = createInventoryOnce({ storage, catalog, clock });
   const selector = { itemId: 'item' };
   const empty = await writer.read.stockOverview(['item'], 30);
-  expect(empty.get('item')?.summary).toEqual(await writer.read.summary(selector));
+  expect(empty.get('item')?.revisionTotals).toEqual((await writer.read.summary(selector)).revisions.map(
+    ({ itemRevisionId, total }) => ({ itemRevisionId, measurements: total })
+  ));
   for (let index = 0; index < depth; index++) {
     await writer.stock.receive({ operationId: 'receipt-' + index, occurredAtEpochMs: 4,
       to: { itemId: 'item', placementNodeId: 'source' }, amount: stockAmount('1', 'piece') });
@@ -716,7 +722,9 @@ it.each([8, 128])('bounds journal hydration with %i receipts on one balance', as
   const overview = await reader.read.stockOverview(['item'], 30);
   const work = await reader.read.itemWork('item');
   expect(work.counts.map(count => count.countId)).toEqual([countId]);
-  expect(overview.get('item')?.summary).toEqual(await writer.read.summary(selector));
+  expect(overview.get('item')?.revisionTotals).toEqual((await writer.read.summary(selector)).revisions.map(
+    ({ itemRevisionId, total }) => ({ itemRevisionId, measurements: total })
+  ));
   expect(overview.get('item')?.positions).toHaveLength(1);
   expect(postings.mock.calls.map(([query]) => query.limit)).toEqual([2]);
   expect(batches.mock.calls.filter(([family]) => family === 'journal-event')).toHaveLength(0);
@@ -863,6 +871,13 @@ it('retains canonical publication when a stock replacement omits a lot master', 
   expect(await inventory.read.withRevision(async reports => reports.stockChangesSince(before))).toEqual(new Set(['item']));
   expect(await inventory.read.datedPositions(['item'], 500)).toEqual((await inventory.read.snapshot()).datedPositions(['item'], 500));
   expect(await inventory.read.datedPositions(['item'], 499)).toMatchObject([{ effectiveUseByEpochMs: 500, expired: false }]);
+  await inventory.placement.define({ operationId: 'outer', occurredAtEpochMs: 5, nodeId: 'outer',
+    placementNode: { acceptsPlacement: true, useByEpochMs: 400 } });
+  await inventory.placement.move({ operationId: 'inside', occurredAtEpochMs: 6, nodeId: 'source', into: 'outer' });
+  // The same balance now qualifies twice. Its ancestor wins until the container moves out.
+  expect(await inventory.read.datedPositions(['item'], 450)).toMatchObject([{ effectiveUseByEpochMs: 400, expired: true }]);
+  await inventory.placement.move({ operationId: 'outside', occurredAtEpochMs: 6, nodeId: 'source', into: 'yard' });
+  expect(await inventory.read.datedPositions(['item'], 450)).toMatchObject([{ effectiveUseByEpochMs: 500, expired: false }]);
   const begin = vi.spyOn(storage, 'begin');
   await inventory.stock.correct({ operationId: 'remove-definition', correctsEventId: received.event.eventId,
     occurredAtEpochMs: 7, reason: 'Lot evidence retracted',

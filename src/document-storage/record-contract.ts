@@ -116,6 +116,10 @@ export const InventoryOnceStateRecordFields: InventoryOnceAtomicClassFields = {
   positionId: "String",
   genealogyFromNodeIdentity: "String",
   catalogIndexBucket: "String",
+  // Secondary columns only. They are derived when writing the current index,
+  // never serialized into an immutable plan or used to compute a stock root.
+  lotIdentity: "String",
+  hasUseBy: "Boolean",
   activeFrom: "Number",
   activeThrough: "Number",
   payloadJson: "String",

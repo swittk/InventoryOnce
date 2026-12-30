@@ -665,54 +665,79 @@ export class InventoryOnceIndexedReaders {
     return { positions, reservations: await this.claims(input, positions) };
   }
 
-  /** Fetch only current physical rows. A catalogue report needs one pass, not one query per item. */
+  /** Read item postings in bounded unions. A small selection must never become a whole-stock scan. */
   async stockOverviewRows(itemIds: ReadonlySet<string>, datedOnly = false): Promise<InventoryScopedStockPool['positions']> {
     if (!itemIds.size || !this.roots.position.count) return [];
-    if (datedOnly) {
-      // A date can only come from a lot or a placement definition. Inspect at
-      // most one bounded sample of each and require proof of exhaustion even
-      // for short pages. Larger sets use the normal scoped stock reader.
-      const candidates = new Set<string>();
-      let complete = true;
-      for (const recordKind of [Kind.PlacementDefinition, Kind.Lot]) {
-        const page = await this.state.page({ recordKind, limit: 32 });
-        if (!page.length) continue;
-        if ((await this.state.page({ recordKind, afterKey: page[page.length - 1]!.recordKey, limit: 1 })).length) {
-          complete = false;
-          break;
-        }
-        for (const row of page) {
-          if (recordKind === Kind.PlacementDefinition) {
-            if ((JSON.parse(row.payloadJson) as InventoryProjectedPlacementNodeDefinition).definition.useByEpochMs !== undefined) {
-              complete = false;
-              break;
-            }
-          } else {
-            const lot = (JSON.parse(row.payloadJson) as InventoryProjectedLotDefinition).definition;
-            if (lot.expiresAtEpochMs !== undefined && itemIds.has(lot.itemId)) candidates.add(lot.itemId);
-          }
-        }
-        if (!complete) break;
-      }
-      if (complete) {
-        if (!candidates.size) return [];
-        itemIds = candidates;
-      }
-    }
+    const ids = [...itemIds];
+    if (datedOnly) return this.datedStockRows(ids);
     const rows: InventoryOnceIndexedPosition[] = [];
-    // Prefer exact item postings when they cost fewer requests than paging all current balances.
-    if (itemIds.size === 1 || itemIds.size * INVENTORY_STATE_PAGE_SIZE < this.roots.position.count) {
-      for (const itemId of itemIds) {
-        for (const row of await this.state.facts({ recordKind: Kind.Position, itemId })) {
-          rows.push(JSON.parse(row.payloadJson) as InventoryOnceIndexedPosition);
-        }
-      }
-    } else {
-      for (const row of await this.state.facts({ recordKind: Kind.Position })) {
-        if (row.itemId !== undefined && itemIds.has(row.itemId)) rows.push(JSON.parse(row.payloadJson) as InventoryOnceIndexedPosition);
-      }
+    for (let offset = 0; offset < ids.length; offset += INVENTORY_STATE_PAGE_SIZE) {
+      const batch = ids.slice(offset, offset + INVENTORY_STATE_PAGE_SIZE);
+      const facts = await this.state.facts({
+        recordKind: Kind.Position,
+        ...(batch.length === 1 ? { itemId: batch[0]! } : { itemIds: batch }),
+      });
+      for (const row of facts) rows.push(JSON.parse(row.payloadJson) as InventoryOnceIndexedPosition);
     }
     return this.stockRows(rows, false);
+  }
+
+  /** Join dated lot and placement definitions to current balances without loading undated stock. */
+  private async datedStockRows(ids: readonly string[]): Promise<InventoryScopedStockPool['positions']> {
+    const placementNodes = createInventorySparseRecord<InventoryProjectedPlacementNodeDefinition>();
+    const nodes = new Set<string>();
+    for (const row of await this.state.facts({ recordKind: Kind.PlacementDefinition, hasUseBy: true })) {
+      placementNodes[row.recordKey] = JSON.parse(row.payloadJson) as InventoryProjectedPlacementNodeDefinition;
+      nodes.add(row.recordKey);
+    }
+    // A move changes one direct edge. No descendant balances or inherited dates need rewriting.
+    const placements = [...nodes];
+    for (let offset = 0; offset < placements.length && this.roots.placement.count > 0;) {
+      const parentNodeIds = placements.slice(offset, offset + INVENTORY_STATE_PAGE_SIZE);
+      offset += parentNodeIds.length;
+      for (const child of await this.state.facts({ recordKind: Kind.Placement, parentNodeIds })) {
+        if (nodes.has(child.recordKey)) continue;
+        nodes.add(child.recordKey);
+        placements.push(child.recordKey);
+      }
+    }
+
+    const lots = createInventorySparseRecord<InventoryProjectedLotDefinition>();
+    // A balance can qualify through both its lot and its placement. Decode it once.
+    const selected = new Map<string, InventoryOnceIndexedPosition>();
+    const anchors = new Set<string>();
+    const collect = /** Keep exact position identity across both indexes. */ (facts: readonly InventoryOnceStateFact[]) => {
+      for (const row of facts) {
+        if (selected.has(row.recordKey)) continue;
+        selected.set(row.recordKey, JSON.parse(row.payloadJson) as InventoryOnceIndexedPosition);
+        if (nodes.has(row.placementNodeId)) anchors.add(row.placementNodeId);
+      }
+    };
+    for (let offset = 0; offset < ids.length; offset += INVENTORY_STATE_PAGE_SIZE) {
+      const itemIds = ids.slice(offset, offset + INVENTORY_STATE_PAGE_SIZE);
+      const datedLots = await this.state.facts({ recordKind: Kind.Lot, itemIds, hasUseBy: true });
+      for (let start = 0; start < datedLots.length; start += INVENTORY_STATE_PAGE_SIZE) {
+        const lotIdentities: string[] = [];
+        for (const row of datedLots.slice(start, start + INVENTORY_STATE_PAGE_SIZE)) {
+          lots[row.recordKey] = JSON.parse(row.payloadJson) as InventoryProjectedLotDefinition;
+          lotIdentities.push(row.recordKey);
+        }
+        collect(await this.state.facts({ recordKind: Kind.Position, lotIdentities }));
+      }
+      for (let start = 0; start < placements.length; start += INVENTORY_STATE_PAGE_SIZE) {
+        collect(await this.state.facts({
+          recordKind: Kind.Position, itemIds, placementNodeIds: placements.slice(start, start + INVENTORY_STATE_PAGE_SIZE),
+        }));
+      }
+    }
+    // Parent capture validates optimistic reads and includes any earlier cutoff above a nested root.
+    const ancestors = await this.capturePlacementParents(anchors);
+    const readRow = inventoryStockPoolRowReader({
+      lots, placementNodes, placementNodeIdByEmbodiedSerialIdentity: createInventorySparseRecord<string>(),
+    }, /** Follow the captured path to the earliest applicable cutoff. */ id => ancestors.get(id)?.parentNodeId);
+    const positions: InventoryScopedStockPool['positions'][number][] = [];
+    for (const { position, layerStartedAtEpochMs } of selected.values()) positions.push(readRow(position, layerStartedAtEpochMs));
+    return positions;
   }
 
   /** Resolve inherited metadata once per selected pool. Only planners need embodiment lookup. */

@@ -5,7 +5,7 @@ import { assertInventoryEpochMilliseconds } from "./events.js";
 import { InventoryCatalogRecordKind, type InventoryCatalogKey } from "./keyed-catalog-contract.js";
 import type { InventoryStockPosition } from "./model.js";
 import { inventoryStockPoolRowsFromProjection } from "./picking.js";
-import { summarizeInventoryStockPositions, type InventoryStockSummary } from "./read-model.js";
+import { inventoryStockRevisionTotals } from "./read-model.js";
 import { inventoryCatalogBootstrapIsAvailable } from "./scoped-catalog-context.js";
 import type { InventoryScopedStockPosition } from "./stock-scope.js";
 import type { InventoryOnceItemWork, InventoryOnceReadSnapshot, InventorySegmentedStockHead } from "./storage.js";
@@ -14,7 +14,12 @@ import type { InventoryWorldState } from "./world.js";
 /** Physical signed stock with inherited expiry, independent of reservation feasibility. */
 export interface InventoryOncePhysicalStock {
   /** Revision totals include the active revision even with no current balance. */
-  readonly summary: InventoryStockSummary;
+  readonly revisionTotals: readonly {
+    /** Exact retained revision of these quantities. */
+    readonly itemRevisionId: string;
+    /** Signed net quantities in the revision's units. */
+    readonly measurements: InventoryStockPosition["measurements"];
+  }[];
   /** Current rows with their physical expiry at the requested time. */
   readonly positions: readonly {
     /** Signed balance at one exact position. */
@@ -87,11 +92,11 @@ function summarizeStockOverview(
   }
   const result = new Map<string, InventoryOncePhysicalStock>();
   for (const [itemId, positions] of byItem) {
-    const summary = summarizeInventoryStockPositions({
+    const revisionTotals = inventoryStockRevisionTotals({
       catalog, selector: { itemId },
       positions: positions.map(/** Use the signed rows for revision totals. */ (row) => row.position),
     });
-    result.set(itemId, { summary, positions });
+    result.set(itemId, { revisionTotals, positions });
   }
   return result;
 }

@@ -1,7 +1,7 @@
 {
   "counts": {
-    "callables": 9245,
-    "edges": 27792,
+    "callables": 9255,
+    "edges": 27811,
     "publicEntries": 749,
     "publicEntriesWithTargets": 749,
     "publicEntriesWithWitnesses": 749,
@@ -5285,10 +5285,10 @@
                 "column": 75,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:54665:<anonymous@936>",
+                "id": "test/document-storage-boundaries.test.ts:55935:<anonymous@951>",
                 "kind": "ArrowFunction",
-                "line": 936,
-                "name": "<anonymous@936>",
+                "line": 951,
+                "name": "<anonymous@951>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -5518,10 +5518,10 @@
                 "column": 96,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:31974:<anonymous@570>",
+                "id": "test/document-storage-boundaries.test.ts:32292:<anonymous@574>",
                 "kind": "ArrowFunction",
-                "line": 570,
-                "name": "<anonymous@570>",
+                "line": 574,
+                "name": "<anonymous@574>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -7548,10 +7548,10 @@
                 "column": 96,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:31974:<anonymous@570>",
+                "id": "test/document-storage-boundaries.test.ts:32292:<anonymous@574>",
                 "kind": "ArrowFunction",
-                "line": 570,
-                "name": "<anonymous@570>",
+                "line": 574,
+                "name": "<anonymous@574>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -9454,10 +9454,10 @@
                 "column": 95,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:88606:<anonymous@1555>",
+                "id": "test/document-storage-boundaries.test.ts:89876:<anonymous@1570>",
                 "kind": "ArrowFunction",
-                "line": 1555,
-                "name": "<anonymous@1555>",
+                "line": 1570,
+                "name": "<anonymous@1570>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -9525,10 +9525,10 @@
                 "column": 95,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:88606:<anonymous@1555>",
+                "id": "test/document-storage-boundaries.test.ts:89876:<anonymous@1570>",
                 "kind": "ArrowFunction",
-                "line": 1555,
-                "name": "<anonymous@1555>",
+                "line": 1570,
+                "name": "<anonymous@1570>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -9738,10 +9738,10 @@
                 "column": 83,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:93300:<anonymous@1629>",
+                "id": "test/document-storage-boundaries.test.ts:94570:<anonymous@1644>",
                 "kind": "ArrowFunction",
-                "line": 1629,
-                "name": "<anonymous@1629>",
+                "line": 1644,
+                "name": "<anonymous@1644>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -10266,10 +10266,10 @@
                 "column": 83,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:93300:<anonymous@1629>",
+                "id": "test/document-storage-boundaries.test.ts:94570:<anonymous@1644>",
                 "kind": "ArrowFunction",
-                "line": 1629,
-                "name": "<anonymous@1629>",
+                "line": 1644,
+                "name": "<anonymous@1644>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -11249,10 +11249,10 @@
                 "column": 100,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:13619:<anonymous@230>",
+                "id": "test/document-storage-boundaries.test.ts:13937:<anonymous@234>",
                 "kind": "ArrowFunction",
-                "line": 230,
-                "name": "<anonymous@230>",
+                "line": 234,
+                "name": "<anonymous@234>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -13883,10 +13883,10 @@
                 "column": 96,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:31974:<anonymous@570>",
+                "id": "test/document-storage-boundaries.test.ts:32292:<anonymous@574>",
                 "kind": "ArrowFunction",
-                "line": 570,
-                "name": "<anonymous@570>",
+                "line": 574,
+                "name": "<anonymous@574>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -14187,10 +14187,10 @@
                 "column": 96,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:31974:<anonymous@570>",
+                "id": "test/document-storage-boundaries.test.ts:32292:<anonymous@574>",
                 "kind": "ArrowFunction",
-                "line": 570,
-                "name": "<anonymous@570>",
+                "line": 574,
+                "name": "<anonymous@574>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -14593,10 +14593,10 @@
                 "column": 100,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:13619:<anonymous@230>",
+                "id": "test/document-storage-boundaries.test.ts:13937:<anonymous@234>",
                 "kind": "ArrowFunction",
-                "line": 230,
-                "name": "<anonymous@230>",
+                "line": 234,
+                "name": "<anonymous@234>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -15242,10 +15242,10 @@
                 "column": 96,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:31974:<anonymous@570>",
+                "id": "test/document-storage-boundaries.test.ts:32292:<anonymous@574>",
                 "kind": "ArrowFunction",
-                "line": 570,
-                "name": "<anonymous@570>",
+                "line": 574,
+                "name": "<anonymous@574>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -16338,10 +16338,10 @@
                 "column": 102,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:127138:<anonymous@2214>",
+                "id": "test/document-storage-boundaries.test.ts:128408:<anonymous@2229>",
                 "kind": "ArrowFunction",
-                "line": 2214,
-                "name": "<anonymous@2214>",
+                "line": 2229,
+                "name": "<anonymous@2229>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -21283,10 +21283,10 @@
                 "column": 101,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:8102:<anonymous@135>",
+                "id": "test/document-storage-boundaries.test.ts:8420:<anonymous@139>",
                 "kind": "ArrowFunction",
-                "line": 135,
-                "name": "<anonymous@135>",
+                "line": 139,
+                "name": "<anonymous@139>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -22468,10 +22468,10 @@
                 "column": 101,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:8102:<anonymous@135>",
+                "id": "test/document-storage-boundaries.test.ts:8420:<anonymous@139>",
                 "kind": "ArrowFunction",
-                "line": 135,
-                "name": "<anonymous@135>",
+                "line": 139,
+                "name": "<anonymous@139>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -22529,10 +22529,10 @@
                 "column": 101,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:8102:<anonymous@135>",
+                "id": "test/document-storage-boundaries.test.ts:8420:<anonymous@139>",
                 "kind": "ArrowFunction",
-                "line": 135,
-                "name": "<anonymous@135>",
+                "line": 139,
+                "name": "<anonymous@139>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -22884,10 +22884,10 @@
                 "column": 93,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:98022:<anonymous@1703>",
+                "id": "test/document-storage-boundaries.test.ts:99292:<anonymous@1718>",
                 "kind": "ArrowFunction",
-                "line": 1703,
-                "name": "<anonymous@1703>",
+                "line": 1718,
+                "name": "<anonymous@1718>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -23459,9 +23459,9 @@
           "column": 1,
           "file": "src/read-model.ts",
           "hasBody": true,
-          "id": "src/read-model.ts:10993:listInventoryPackagingRevisions",
+          "id": "src/read-model.ts:12135:listInventoryPackagingRevisions",
           "kind": "FunctionDeclaration",
-          "line": 253,
+          "line": 275,
           "name": "listInventoryPackagingRevisions"
         }
       ],
@@ -23472,9 +23472,9 @@
             "column": 1,
             "file": "src/read-model.ts",
             "hasBody": true,
-            "id": "src/read-model.ts:10993:listInventoryPackagingRevisions",
+            "id": "src/read-model.ts:12135:listInventoryPackagingRevisions",
             "kind": "FunctionDeclaration",
-            "line": 253,
+            "line": 275,
             "name": "listInventoryPackagingRevisions"
           },
           "witness": {
@@ -23512,9 +23512,9 @@
                 "column": 1,
                 "file": "src/read-model.ts",
                 "hasBody": true,
-                "id": "src/read-model.ts:10993:listInventoryPackagingRevisions",
+                "id": "src/read-model.ts:12135:listInventoryPackagingRevisions",
                 "kind": "FunctionDeclaration",
-                "line": 253,
+                "line": 275,
                 "name": "listInventoryPackagingRevisions",
                 "reason": "resolved-call"
               }
@@ -23695,10 +23695,10 @@
                 "column": 100,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:13619:<anonymous@230>",
+                "id": "test/document-storage-boundaries.test.ts:13937:<anonymous@234>",
                 "kind": "ArrowFunction",
-                "line": 230,
-                "name": "<anonymous@230>",
+                "line": 234,
+                "name": "<anonymous@234>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -23847,10 +23847,10 @@
                 "column": 100,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:13619:<anonymous@230>",
+                "id": "test/document-storage-boundaries.test.ts:13937:<anonymous@234>",
                 "kind": "ArrowFunction",
-                "line": 230,
-                "name": "<anonymous@230>",
+                "line": 234,
+                "name": "<anonymous@234>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -24556,10 +24556,10 @@
                 "column": 101,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:8102:<anonymous@135>",
+                "id": "test/document-storage-boundaries.test.ts:8420:<anonymous@139>",
                 "kind": "ArrowFunction",
-                "line": 135,
-                "name": "<anonymous@135>",
+                "line": 139,
+                "name": "<anonymous@139>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -25763,10 +25763,10 @@
                 "column": 79,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:38272:<anonymous@690>",
+                "id": "test/document-storage-boundaries.test.ts:38590:<anonymous@694>",
                 "kind": "ArrowFunction",
-                "line": 690,
-                "name": "<anonymous@690>",
+                "line": 694,
+                "name": "<anonymous@694>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -26047,10 +26047,10 @@
                 "column": 100,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:13619:<anonymous@230>",
+                "id": "test/document-storage-boundaries.test.ts:13937:<anonymous@234>",
                 "kind": "ArrowFunction",
-                "line": 230,
-                "name": "<anonymous@230>",
+                "line": 234,
+                "name": "<anonymous@234>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -27132,10 +27132,10 @@
                 "column": 96,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:31974:<anonymous@570>",
+                "id": "test/document-storage-boundaries.test.ts:32292:<anonymous@574>",
                 "kind": "ArrowFunction",
-                "line": 570,
-                "name": "<anonymous@570>",
+                "line": 574,
+                "name": "<anonymous@574>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -27477,10 +27477,10 @@
                 "column": 96,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:31974:<anonymous@570>",
+                "id": "test/document-storage-boundaries.test.ts:32292:<anonymous@574>",
                 "kind": "ArrowFunction",
-                "line": 570,
-                "name": "<anonymous@570>",
+                "line": 574,
+                "name": "<anonymous@574>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -27680,10 +27680,10 @@
                 "column": 96,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:31974:<anonymous@570>",
+                "id": "test/document-storage-boundaries.test.ts:32292:<anonymous@574>",
                 "kind": "ArrowFunction",
-                "line": 570,
-                "name": "<anonymous@570>",
+                "line": 574,
+                "name": "<anonymous@574>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -28096,10 +28096,10 @@
                 "column": 96,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:31974:<anonymous@570>",
+                "id": "test/document-storage-boundaries.test.ts:32292:<anonymous@574>",
                 "kind": "ArrowFunction",
-                "line": 570,
-                "name": "<anonymous@570>",
+                "line": 574,
+                "name": "<anonymous@574>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -30327,10 +30327,10 @@
                 "column": 102,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:127138:<anonymous@2214>",
+                "id": "test/document-storage-boundaries.test.ts:128408:<anonymous@2229>",
                 "kind": "ArrowFunction",
-                "line": 2214,
-                "name": "<anonymous@2214>",
+                "line": 2229,
+                "name": "<anonymous@2229>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -33599,9 +33599,9 @@
           "column": 1,
           "file": "src/read-model.ts",
           "hasBody": true,
-          "id": "src/read-model.ts:10993:listInventoryPackagingRevisions",
+          "id": "src/read-model.ts:12135:listInventoryPackagingRevisions",
           "kind": "FunctionDeclaration",
-          "line": 253,
+          "line": 275,
           "name": "listInventoryPackagingRevisions"
         }
       ],
@@ -33612,9 +33612,9 @@
             "column": 1,
             "file": "src/read-model.ts",
             "hasBody": true,
-            "id": "src/read-model.ts:10993:listInventoryPackagingRevisions",
+            "id": "src/read-model.ts:12135:listInventoryPackagingRevisions",
             "kind": "FunctionDeclaration",
-            "line": 253,
+            "line": 275,
             "name": "listInventoryPackagingRevisions"
           },
           "witness": {
@@ -33652,9 +33652,9 @@
                 "column": 1,
                 "file": "src/read-model.ts",
                 "hasBody": true,
-                "id": "src/read-model.ts:10993:listInventoryPackagingRevisions",
+                "id": "src/read-model.ts:12135:listInventoryPackagingRevisions",
                 "kind": "FunctionDeclaration",
-                "line": 253,
+                "line": 275,
                 "name": "listInventoryPackagingRevisions",
                 "reason": "resolved-call"
               }
@@ -33764,10 +33764,10 @@
                 "column": 100,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:13619:<anonymous@230>",
+                "id": "test/document-storage-boundaries.test.ts:13937:<anonymous@234>",
                 "kind": "ArrowFunction",
-                "line": 230,
-                "name": "<anonymous@230>",
+                "line": 234,
+                "name": "<anonymous@234>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -33916,10 +33916,10 @@
                 "column": 100,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:13619:<anonymous@230>",
+                "id": "test/document-storage-boundaries.test.ts:13937:<anonymous@234>",
                 "kind": "ArrowFunction",
-                "line": 230,
-                "name": "<anonymous@230>",
+                "line": 234,
+                "name": "<anonymous@234>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -35579,10 +35579,10 @@
                 "column": 100,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:13619:<anonymous@230>",
+                "id": "test/document-storage-boundaries.test.ts:13937:<anonymous@234>",
                 "kind": "ArrowFunction",
-                "line": 230,
-                "name": "<anonymous@230>",
+                "line": 234,
+                "name": "<anonymous@234>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -36735,10 +36735,10 @@
                 "column": 100,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:13619:<anonymous@230>",
+                "id": "test/document-storage-boundaries.test.ts:13937:<anonymous@234>",
                 "kind": "ArrowFunction",
-                "line": 230,
-                "name": "<anonymous@230>",
+                "line": 234,
+                "name": "<anonymous@234>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -36816,20 +36816,20 @@
                 "column": 103,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:108545:<anonymous@1879>",
+                "id": "test/document-storage-boundaries.test.ts:109815:<anonymous@1894>",
                 "kind": "ArrowFunction",
-                "line": 1879,
-                "name": "<anonymous@1879>",
+                "line": 1894,
+                "name": "<anonymous@1894>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 88,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:108642:<anonymous@1880>",
+                "id": "test/document-storage-boundaries.test.ts:109912:<anonymous@1895>",
                 "kind": "ArrowFunction",
-                "line": 1880,
-                "name": "<anonymous@1880>",
+                "line": 1895,
+                "name": "<anonymous@1895>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -37059,10 +37059,10 @@
                 "column": 100,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:13619:<anonymous@230>",
+                "id": "test/document-storage-boundaries.test.ts:13937:<anonymous@234>",
                 "kind": "ArrowFunction",
-                "line": 230,
-                "name": "<anonymous@230>",
+                "line": 234,
+                "name": "<anonymous@234>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -37211,10 +37211,10 @@
                 "column": 100,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:13619:<anonymous@230>",
+                "id": "test/document-storage-boundaries.test.ts:13937:<anonymous@234>",
                 "kind": "ArrowFunction",
-                "line": 230,
-                "name": "<anonymous@230>",
+                "line": 234,
+                "name": "<anonymous@234>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -37302,10 +37302,10 @@
                 "column": 100,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:13619:<anonymous@230>",
+                "id": "test/document-storage-boundaries.test.ts:13937:<anonymous@234>",
                 "kind": "ArrowFunction",
-                "line": 230,
-                "name": "<anonymous@230>",
+                "line": 234,
+                "name": "<anonymous@234>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -37383,10 +37383,10 @@
                 "column": 100,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:13619:<anonymous@230>",
+                "id": "test/document-storage-boundaries.test.ts:13937:<anonymous@234>",
                 "kind": "ArrowFunction",
-                "line": 230,
-                "name": "<anonymous@230>",
+                "line": 234,
+                "name": "<anonymous@234>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -37474,10 +37474,10 @@
                 "column": 100,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:13619:<anonymous@230>",
+                "id": "test/document-storage-boundaries.test.ts:13937:<anonymous@234>",
                 "kind": "ArrowFunction",
-                "line": 230,
-                "name": "<anonymous@230>",
+                "line": 234,
+                "name": "<anonymous@234>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -39076,10 +39076,10 @@
                 "column": 73,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:62864:<anonymous@1088>",
+                "id": "test/document-storage-boundaries.test.ts:64134:<anonymous@1103>",
                 "kind": "ArrowFunction",
-                "line": 1088,
-                "name": "<anonymous@1088>",
+                "line": 1103,
+                "name": "<anonymous@1103>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -39096,9 +39096,9 @@
                 "column": 1,
                 "file": "src/document-storage/indexed-state.ts",
                 "hasBody": true,
-                "id": "src/document-storage/indexed-state.ts:8560:inventoryOnceCountFacts",
+                "id": "src/document-storage/indexed-state.ts:9653:inventoryOnceCountFacts",
                 "kind": "FunctionDeclaration",
-                "line": 232,
+                "line": 253,
                 "name": "inventoryOnceCountFacts",
                 "reason": "resolved-call"
               },
@@ -40171,19 +40171,19 @@
                 "column": 84,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:37380:<anonymous@673>",
+                "id": "test/document-storage-boundaries.test.ts:37698:<anonymous@677>",
                 "kind": "ArrowFunction",
-                "line": 673,
-                "name": "<anonymous@673>",
+                "line": 677,
+                "name": "<anonymous@677>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 1,
                 "file": "src/document-storage/indexed-state.ts",
                 "hasBody": true,
-                "id": "src/document-storage/indexed-state.ts:20351:inventoryOnceStatePlanFromWorlds",
+                "id": "src/document-storage/indexed-state.ts:21444:inventoryOnceStatePlanFromWorlds",
                 "kind": "FunctionDeclaration",
-                "line": 500,
+                "line": 521,
                 "name": "inventoryOnceStatePlanFromWorlds",
                 "reason": "resolved-call"
               },
@@ -40191,9 +40191,9 @@
                 "column": 1,
                 "file": "src/document-storage/indexed-state.ts",
                 "hasBody": true,
-                "id": "src/document-storage/indexed-state.ts:11972:worldFacts",
+                "id": "src/document-storage/indexed-state.ts:13065:worldFacts",
                 "kind": "FunctionDeclaration",
-                "line": 321,
+                "line": 342,
                 "name": "worldFacts",
                 "reason": "resolved-call"
               },
@@ -40201,9 +40201,9 @@
                 "column": 1,
                 "file": "src/document-storage/indexed-state.ts",
                 "hasBody": true,
-                "id": "src/document-storage/indexed-state.ts:10976:inventoryOnceReservationFacts",
+                "id": "src/document-storage/indexed-state.ts:12069:inventoryOnceReservationFacts",
                 "kind": "FunctionDeclaration",
-                "line": 291,
+                "line": 312,
                 "name": "inventoryOnceReservationFacts",
                 "reason": "resolved-call"
               },
@@ -40262,10 +40262,10 @@
                 "column": 79,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:38272:<anonymous@690>",
+                "id": "test/document-storage-boundaries.test.ts:38590:<anonymous@694>",
                 "kind": "ArrowFunction",
-                "line": 690,
-                "name": "<anonymous@690>",
+                "line": 694,
+                "name": "<anonymous@694>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -41082,10 +41082,10 @@
                 "column": 90,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:10671:<anonymous@182>",
+                "id": "test/document-storage-boundaries.test.ts:10989:<anonymous@186>",
                 "kind": "ArrowFunction",
-                "line": 182,
-                "name": "<anonymous@182>",
+                "line": 186,
+                "name": "<anonymous@186>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -41163,10 +41163,10 @@
                 "column": 100,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:13619:<anonymous@230>",
+                "id": "test/document-storage-boundaries.test.ts:13937:<anonymous@234>",
                 "kind": "ArrowFunction",
-                "line": 230,
-                "name": "<anonymous@230>",
+                "line": 234,
+                "name": "<anonymous@234>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -41193,9 +41193,9 @@
                 "column": 1,
                 "file": "src/document-storage/indexed-state.ts",
                 "hasBody": true,
-                "id": "src/document-storage/indexed-state.ts:9608:inventoryOnceTransferFacts",
+                "id": "src/document-storage/indexed-state.ts:10701:inventoryOnceTransferFacts",
                 "kind": "FunctionDeclaration",
-                "line": 258,
+                "line": 279,
                 "name": "inventoryOnceTransferFacts",
                 "reason": "resolved-call"
               },
@@ -41406,10 +41406,10 @@
                 "column": 87,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:60168:<anonymous@1040>",
+                "id": "test/document-storage-boundaries.test.ts:61438:<anonymous@1055>",
                 "kind": "ArrowFunction",
-                "line": 1040,
-                "name": "<anonymous@1040>",
+                "line": 1055,
+                "name": "<anonymous@1055>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -41477,10 +41477,10 @@
                 "column": 100,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:13619:<anonymous@230>",
+                "id": "test/document-storage-boundaries.test.ts:13937:<anonymous@234>",
                 "kind": "ArrowFunction",
-                "line": 230,
-                "name": "<anonymous@230>",
+                "line": 234,
+                "name": "<anonymous@234>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -41548,10 +41548,10 @@
                 "column": 100,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:13619:<anonymous@230>",
+                "id": "test/document-storage-boundaries.test.ts:13937:<anonymous@234>",
                 "kind": "ArrowFunction",
-                "line": 230,
-                "name": "<anonymous@230>",
+                "line": 234,
+                "name": "<anonymous@234>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -42025,10 +42025,10 @@
                 "column": 95,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:27429:<anonymous@479>",
+                "id": "test/document-storage-boundaries.test.ts:27747:<anonymous@483>",
                 "kind": "ArrowFunction",
-                "line": 479,
-                "name": "<anonymous@479>",
+                "line": 483,
+                "name": "<anonymous@483>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -42086,10 +42086,10 @@
                 "column": 92,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:29829:<anonymous@523>",
+                "id": "test/document-storage-boundaries.test.ts:30147:<anonymous@527>",
                 "kind": "ArrowFunction",
-                "line": 523,
-                "name": "<anonymous@523>",
+                "line": 527,
+                "name": "<anonymous@527>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -42157,10 +42157,10 @@
                 "column": 87,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:60168:<anonymous@1040>",
+                "id": "test/document-storage-boundaries.test.ts:61438:<anonymous@1055>",
                 "kind": "ArrowFunction",
-                "line": 1040,
-                "name": "<anonymous@1040>",
+                "line": 1055,
+                "name": "<anonymous@1055>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -43485,10 +43485,10 @@
                 "column": 79,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:38272:<anonymous@690>",
+                "id": "test/document-storage-boundaries.test.ts:38590:<anonymous@694>",
                 "kind": "ArrowFunction",
-                "line": 690,
-                "name": "<anonymous@690>",
+                "line": 694,
+                "name": "<anonymous@694>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -45339,19 +45339,19 @@
                 "column": 81,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:49579:<anonymous@855>",
+                "id": "test/document-storage-boundaries.test.ts:50107:<anonymous@863>",
                 "kind": "ArrowFunction",
-                "line": 855,
-                "name": "<anonymous@855>",
+                "line": 863,
+                "name": "<anonymous@863>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 3,
                 "file": "src/inventory-reports.ts",
                 "hasBody": false,
-                "id": "src/inventory-reports.ts:2775:datedPositions",
+                "id": "src/inventory-reports.ts:2963:datedPositions",
                 "kind": "MethodSignature",
-                "line": 51,
+                "line": 56,
                 "name": "datedPositions",
                 "reason": "resolved-call"
               },
@@ -45491,10 +45491,10 @@
                 "column": 79,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:38272:<anonymous@690>",
+                "id": "test/document-storage-boundaries.test.ts:38590:<anonymous@694>",
                 "kind": "ArrowFunction",
-                "line": 690,
-                "name": "<anonymous@690>",
+                "line": 694,
+                "name": "<anonymous@694>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -45562,19 +45562,19 @@
                 "column": 79,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:38272:<anonymous@690>",
+                "id": "test/document-storage-boundaries.test.ts:38590:<anonymous@694>",
                 "kind": "ArrowFunction",
-                "line": 690,
-                "name": "<anonymous@690>",
+                "line": 694,
+                "name": "<anonymous@694>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 3,
                 "file": "src/inventory-reports.ts",
                 "hasBody": false,
-                "id": "src/inventory-reports.ts:3142:itemWork",
+                "id": "src/inventory-reports.ts:3330:itemWork",
                 "kind": "MethodSignature",
-                "line": 55,
+                "line": 60,
                 "name": "itemWork",
                 "reason": "resolved-call"
               },
@@ -46596,10 +46596,10 @@
                 "column": 81,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:49579:<anonymous@855>",
+                "id": "test/document-storage-boundaries.test.ts:50107:<anonymous@863>",
                 "kind": "ArrowFunction",
-                "line": 855,
-                "name": "<anonymous@855>",
+                "line": 863,
+                "name": "<anonymous@863>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -46667,19 +46667,19 @@
                 "column": 79,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:38272:<anonymous@690>",
+                "id": "test/document-storage-boundaries.test.ts:38590:<anonymous@694>",
                 "kind": "ArrowFunction",
-                "line": 690,
-                "name": "<anonymous@690>",
+                "line": 694,
+                "name": "<anonymous@694>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 3,
                 "file": "src/inventory-reports.ts",
                 "hasBody": false,
-                "id": "src/inventory-reports.ts:2974:stockOverview",
+                "id": "src/inventory-reports.ts:3162:stockOverview",
                 "kind": "MethodSignature",
-                "line": 53,
+                "line": 58,
                 "name": "stockOverview",
                 "reason": "resolved-call"
               },
@@ -46738,10 +46738,10 @@
                 "column": 79,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:38272:<anonymous@690>",
+                "id": "test/document-storage-boundaries.test.ts:38590:<anonymous@694>",
                 "kind": "ArrowFunction",
-                "line": 690,
-                "name": "<anonymous@690>",
+                "line": 694,
+                "name": "<anonymous@694>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -46961,10 +46961,10 @@
                 "column": 79,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:38272:<anonymous@690>",
+                "id": "test/document-storage-boundaries.test.ts:38590:<anonymous@694>",
                 "kind": "ArrowFunction",
-                "line": 690,
-                "name": "<anonymous@690>",
+                "line": 694,
+                "name": "<anonymous@694>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -47498,10 +47498,10 @@
                 "column": 3,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:143587:<anonymous@2509>",
+                "id": "test/document-storage-boundaries.test.ts:144857:<anonymous@2524>",
                 "kind": "ArrowFunction",
-                "line": 2509,
-                "name": "<anonymous@2509>",
+                "line": 2524,
+                "name": "<anonymous@2524>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -47640,10 +47640,10 @@
                 "column": 75,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:54665:<anonymous@936>",
+                "id": "test/document-storage-boundaries.test.ts:55935:<anonymous@951>",
                 "kind": "ArrowFunction",
-                "line": 936,
-                "name": "<anonymous@936>",
+                "line": 951,
+                "name": "<anonymous@951>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -48055,10 +48055,10 @@
                 "column": 81,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:49579:<anonymous@855>",
+                "id": "test/document-storage-boundaries.test.ts:50107:<anonymous@863>",
                 "kind": "ArrowFunction",
-                "line": 855,
-                "name": "<anonymous@855>",
+                "line": 863,
+                "name": "<anonymous@863>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -48389,19 +48389,19 @@
                 "column": 79,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:38272:<anonymous@690>",
+                "id": "test/document-storage-boundaries.test.ts:38590:<anonymous@694>",
                 "kind": "ArrowFunction",
-                "line": 690,
-                "name": "<anonymous@690>",
+                "line": 694,
+                "name": "<anonymous@694>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 3,
                 "file": "src/inventory-reports.ts",
                 "hasBody": false,
-                "id": "src/inventory-reports.ts:3142:itemWork",
+                "id": "src/inventory-reports.ts:3330:itemWork",
                 "kind": "MethodSignature",
-                "line": 55,
+                "line": 60,
                 "name": "itemWork",
                 "reason": "resolved-call"
               },
@@ -49442,19 +49442,19 @@
                 "column": 79,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:38272:<anonymous@690>",
+                "id": "test/document-storage-boundaries.test.ts:38590:<anonymous@694>",
                 "kind": "ArrowFunction",
-                "line": 690,
-                "name": "<anonymous@690>",
+                "line": 694,
+                "name": "<anonymous@694>",
                 "reason": "external-callback-dispatch"
               },
               {
                 "column": 3,
                 "file": "src/inventory-reports.ts",
                 "hasBody": false,
-                "id": "src/inventory-reports.ts:2974:stockOverview",
+                "id": "src/inventory-reports.ts:3162:stockOverview",
                 "kind": "MethodSignature",
-                "line": 53,
+                "line": 58,
                 "name": "stockOverview",
                 "reason": "resolved-call"
               },
@@ -52481,10 +52481,10 @@
                 "column": 93,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:98022:<anonymous@1703>",
+                "id": "test/document-storage-boundaries.test.ts:99292:<anonymous@1718>",
                 "kind": "ArrowFunction",
-                "line": 1703,
-                "name": "<anonymous@1703>",
+                "line": 1718,
+                "name": "<anonymous@1718>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -53018,10 +53018,10 @@
                 "column": 105,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:69885:<anonymous@1231>",
+                "id": "test/document-storage-boundaries.test.ts:71155:<anonymous@1246>",
                 "kind": "ArrowFunction",
-                "line": 1231,
-                "name": "<anonymous@1231>",
+                "line": 1246,
+                "name": "<anonymous@1246>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -53872,10 +53872,10 @@
                 "column": 100,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:13619:<anonymous@230>",
+                "id": "test/document-storage-boundaries.test.ts:13937:<anonymous@234>",
                 "kind": "ArrowFunction",
-                "line": 230,
-                "name": "<anonymous@230>",
+                "line": 234,
+                "name": "<anonymous@234>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -54172,10 +54172,10 @@
                 "column": 92,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:29829:<anonymous@523>",
+                "id": "test/document-storage-boundaries.test.ts:30147:<anonymous@527>",
                 "kind": "ArrowFunction",
-                "line": 523,
-                "name": "<anonymous@523>",
+                "line": 527,
+                "name": "<anonymous@527>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -54297,10 +54297,10 @@
                 "column": 87,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:60168:<anonymous@1040>",
+                "id": "test/document-storage-boundaries.test.ts:61438:<anonymous@1055>",
                 "kind": "ArrowFunction",
-                "line": 1040,
-                "name": "<anonymous@1040>",
+                "line": 1055,
+                "name": "<anonymous@1055>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -54422,10 +54422,10 @@
                 "column": 100,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:13619:<anonymous@230>",
+                "id": "test/document-storage-boundaries.test.ts:13937:<anonymous@234>",
                 "kind": "ArrowFunction",
-                "line": 230,
-                "name": "<anonymous@230>",
+                "line": 234,
+                "name": "<anonymous@234>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -54492,10 +54492,10 @@
                 "column": 96,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:31974:<anonymous@570>",
+                "id": "test/document-storage-boundaries.test.ts:32292:<anonymous@574>",
                 "kind": "ArrowFunction",
-                "line": 570,
-                "name": "<anonymous@570>",
+                "line": 574,
+                "name": "<anonymous@574>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -54567,10 +54567,10 @@
                 "column": 96,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:31974:<anonymous@570>",
+                "id": "test/document-storage-boundaries.test.ts:32292:<anonymous@574>",
                 "kind": "ArrowFunction",
-                "line": 570,
-                "name": "<anonymous@570>",
+                "line": 574,
+                "name": "<anonymous@574>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -54722,10 +54722,10 @@
                 "column": 87,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:60168:<anonymous@1040>",
+                "id": "test/document-storage-boundaries.test.ts:61438:<anonymous@1055>",
                 "kind": "ArrowFunction",
-                "line": 1040,
-                "name": "<anonymous@1040>",
+                "line": 1055,
+                "name": "<anonymous@1055>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -54837,10 +54837,10 @@
                 "column": 73,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:62864:<anonymous@1088>",
+                "id": "test/document-storage-boundaries.test.ts:64134:<anonymous@1103>",
                 "kind": "ArrowFunction",
-                "line": 1088,
-                "name": "<anonymous@1088>",
+                "line": 1103,
+                "name": "<anonymous@1103>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -55157,10 +55157,10 @@
                 "column": 96,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:31974:<anonymous@570>",
+                "id": "test/document-storage-boundaries.test.ts:32292:<anonymous@574>",
                 "kind": "ArrowFunction",
-                "line": 570,
-                "name": "<anonymous@570>",
+                "line": 574,
+                "name": "<anonymous@574>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -55272,10 +55272,10 @@
                 "column": 100,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:13619:<anonymous@230>",
+                "id": "test/document-storage-boundaries.test.ts:13937:<anonymous@234>",
                 "kind": "ArrowFunction",
-                "line": 230,
-                "name": "<anonymous@230>",
+                "line": 234,
+                "name": "<anonymous@234>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -55387,10 +55387,10 @@
                 "column": 100,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:13619:<anonymous@230>",
+                "id": "test/document-storage-boundaries.test.ts:13937:<anonymous@234>",
                 "kind": "ArrowFunction",
-                "line": 230,
-                "name": "<anonymous@230>",
+                "line": 234,
+                "name": "<anonymous@234>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -55448,10 +55448,10 @@
                 "column": 90,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:10671:<anonymous@182>",
+                "id": "test/document-storage-boundaries.test.ts:10989:<anonymous@186>",
                 "kind": "ArrowFunction",
-                "line": 182,
-                "name": "<anonymous@182>",
+                "line": 186,
+                "name": "<anonymous@186>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -55583,10 +55583,10 @@
                 "column": 95,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:27429:<anonymous@479>",
+                "id": "test/document-storage-boundaries.test.ts:27747:<anonymous@483>",
                 "kind": "ArrowFunction",
-                "line": 479,
-                "name": "<anonymous@479>",
+                "line": 483,
+                "name": "<anonymous@483>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -55718,10 +55718,10 @@
                 "column": 95,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:27429:<anonymous@479>",
+                "id": "test/document-storage-boundaries.test.ts:27747:<anonymous@483>",
                 "kind": "ArrowFunction",
-                "line": 479,
-                "name": "<anonymous@479>",
+                "line": 483,
+                "name": "<anonymous@483>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -55808,10 +55808,10 @@
                 "column": 96,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:31974:<anonymous@570>",
+                "id": "test/document-storage-boundaries.test.ts:32292:<anonymous@574>",
                 "kind": "ArrowFunction",
-                "line": 570,
-                "name": "<anonymous@570>",
+                "line": 574,
+                "name": "<anonymous@574>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -55883,10 +55883,10 @@
                 "column": 96,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:31974:<anonymous@570>",
+                "id": "test/document-storage-boundaries.test.ts:32292:<anonymous@574>",
                 "kind": "ArrowFunction",
-                "line": 570,
-                "name": "<anonymous@570>",
+                "line": 574,
+                "name": "<anonymous@574>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -56028,10 +56028,10 @@
                 "column": 95,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:27429:<anonymous@479>",
+                "id": "test/document-storage-boundaries.test.ts:27747:<anonymous@483>",
                 "kind": "ArrowFunction",
-                "line": 479,
-                "name": "<anonymous@479>",
+                "line": 483,
+                "name": "<anonymous@483>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -56173,10 +56173,10 @@
                 "column": 95,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:27429:<anonymous@479>",
+                "id": "test/document-storage-boundaries.test.ts:27747:<anonymous@483>",
                 "kind": "ArrowFunction",
-                "line": 479,
-                "name": "<anonymous@479>",
+                "line": 483,
+                "name": "<anonymous@483>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -56308,10 +56308,10 @@
                 "column": 95,
                 "file": "test/document-storage-boundaries.test.ts",
                 "hasBody": true,
-                "id": "test/document-storage-boundaries.test.ts:27429:<anonymous@479>",
+                "id": "test/document-storage-boundaries.test.ts:27747:<anonymous@483>",
                 "kind": "ArrowFunction",
-                "line": 479,
-                "name": "<anonymous@479>",
+                "line": 483,
+                "name": "<anonymous@483>",
                 "reason": "external-callback-dispatch"
               },
               {
@@ -56352,5 +56352,5 @@
     }
   },
   "schemaVersion": 1,
-  "surfaceSha256": "dddb43cf7fb30fe1930ffcdd430b09545bc99beffbf5e45b6aa6b2508aabb57d"
+  "surfaceSha256": "0ab3e1a96d80f30ce50f9e2b0311a1d818c88f09bc5f7f7089982da78a0629de"
 }

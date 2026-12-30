@@ -84,6 +84,7 @@ export {
 } from './document-storage/read-snapshot.js';
 export {
   inventoryOnceStateFact,
+  inventoryOnceStockIndexFields,
   inventoryOncePositionFact,
   inventoryOncePlacementFact,
   inventoryOnceStatePlan,
@@ -94,7 +95,7 @@ export {
   type InventoryOnceStatePlan as InventoryOnceIndexedStatePlan,
   type InventoryOnceStateRoots,
 } from './document-storage/indexed-state.js';
-export { InventoryOnceStateRecordKind } from './document-storage/record-contract.js';
+export { InventoryOnceStateRecordKind, INVENTORY_ONCE_STATE_RECORD_FAMILY } from './document-storage/record-contract.js';
 export type { InventoryOncePhysicalStock } from "./inventory-reports.js";
 export { InventoryOnceIndexedReaders } from './document-storage/indexed-state-readers.js';
 export { InventoryOnceIndexedReservations } from './document-storage/indexed-reservations.js';

@@ -4436,3 +4436,9 @@ A native applying owner now returns after its fence intent matches, and the coor
 - Stages of one native operation now reuse a cached plan, and operation reads return parts of it. A write through a returned event changed what later stages published. The adapter freezes the plan once when it is cached, like the memory adapter, so reads still need no copies. No durable contract change.
 - The rejected report case now also checks that its closing read ran exactly once.
 - Passed build, check, formal, regenerated assurance, 39 script checks and 3136 of 3136 Vitest cases. The new plan case fails on the 14eb975 source.
+
+### 2026-12-30 Indexed expiry and compact stock reports
+
+- ACTIVE /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 433f883631e0fd9016ac0961c36f0621bfbb94d1. Replace report sampling and page heuristics with indexed selection and skip unused groupings.
+
+- RELEASED /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 433f883631e0fd9016ac0961c36f0621bfbb94d1. Read selected item unions and dated lot or placement postings from the current index. Derive secondary keys from published payloads without changing repair plans or roots. Stock overview exposes signed revisionTotals. Keep detailed buckets on read.summary. Build, formal, regenerated assurance, check, 39 script checks and 3,136 Vitest cases passed. Next step is review of the new head.

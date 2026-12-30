@@ -4,14 +4,14 @@
     "callableFields": 25,
     "callbackArgumentFields": 542,
     "callbackResultFields": 496,
-    "fields": 3354,
+    "fields": 3356,
     "inputFields": 2671,
     "nullableFields": 9,
     "optionalFields": 1279,
-    "outputFields": 1384,
+    "outputFields": 1386,
     "recursiveTypeReferences": 6,
     "truncatedTypes": 0,
-    "types": 597,
+    "types": 598,
     "undefinedFields": 16
   },
   "entries": {
@@ -48028,7 +48028,7 @@
       "optional": false,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "InventoryOncePhysicalStock.summary": {
+    "InventoryOncePhysicalStock.revisionTotals": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -48038,7 +48038,7 @@
       "directions": [
         "output"
       ],
-      "discoveredType": "InventoryStockSummary",
+      "discoveredType": "readonly { readonly itemRevisionId: string; readonly measurements: InventoryStockPosition[\"measurements\"]; }[]",
       "executableEvidence": [
         "test/formal-implementation-refinement.test.ts",
         "test/formal-implementation-conformance.test.ts"
@@ -80391,7 +80391,53 @@
       "optional": false,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/inventory-reports.ts:19:32.effectiveUseByEpochMs": {
+    "anonymous@src/inventory-reports.ts:17:37.itemRevisionId": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "identity/retry-semantic",
+      "declaration": "src/inventory-reports.ts",
+      "directions": [
+        "output"
+      ],
+      "discoveredType": "string",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "InventoryOperation",
+        "PublishedHeadCAS"
+      ],
+      "gaps": [],
+      "optional": false,
+      "rationale": "Exact identity, revision, token, sequence, digest, or replay field selects/fences a modeled fact and prevents changed-intent aliasing."
+    },
+    "anonymous@src/inventory-reports.ts:17:37.measurements": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "abstract-semantic",
+      "declaration": "src/inventory-reports.ts",
+      "directions": [
+        "output"
+      ],
+      "discoveredType": "InventoryMeasurementVector",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "InventoryOperation",
+        "PublishedHeadCAS"
+      ],
+      "gaps": [],
+      "optional": false,
+      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
+    },
+    "anonymous@src/inventory-reports.ts:24:32.effectiveUseByEpochMs": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -80414,7 +80460,7 @@
       "optional": true,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/inventory-reports.ts:19:32.expired": {
+    "anonymous@src/inventory-reports.ts:24:32.expired": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -80437,7 +80483,7 @@
       "optional": false,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
-    "anonymous@src/inventory-reports.ts:19:32.position": {
+    "anonymous@src/inventory-reports.ts:24:32.position": {
       "allowsNull": false,
       "allowsUndefined": false,
       "callSignatures": [],
@@ -80814,5 +80860,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "dddb43cf7fb30fe1930ffcdd430b09545bc99beffbf5e45b6aa6b2508aabb57d"
+  "surfaceSha256": "0ab3e1a96d80f30ce50f9e2b0311a1d818c88f09bc5f7f7089982da78a0629de"
 }
