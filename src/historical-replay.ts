@@ -95,6 +95,8 @@ export interface InventoryHistoricalRootReplacement {
 export type InventoryHistoricalSource = {
   /** Published current state and its event indexes. */
   readonly projection: InventoryProjectionState;
+  /** Absent because the projection already retains every event. */
+  readonly historyEvents?: undefined;
 } | {
   /** Global durable order remains authoritative even for a sparse component. */
   readonly projection: Pick<InventoryProjectionState, "lastRecordSequence">;
@@ -117,6 +119,8 @@ export type ReplayInventoryHistoricalScenarioInput = {
 } & ({
   /** Complete event and traceability authority when no component was selected. */
   readonly projection: InventoryProjectionState;
+  /** Absent because the projection already retains every event. */
+  readonly sourceEvents?: undefined;
 } | {
   /** Head captured before loading the indexed closure. */
   readonly projection: Pick<InventoryProjectionState, "lastRecordSequence">;
@@ -157,7 +161,7 @@ export function replayInventoryHistoricalScenario(
   input: ReplayInventoryHistoricalScenarioInput
 ): InventoryHistoricalReplayResult {
   const { catalog, deficitPolicy, rootReplacement, assertions = [], omittedAssertionIds = [] } = input;
-  const ordered = "sourceEvents" in input
+  const ordered = input.sourceEvents !== undefined
     ? [...input.sourceEvents].sort(
         /** Replay one indexed component in exact durable order. */
         (left, right) => left.recordSequence - right.recordSequence
@@ -225,7 +229,7 @@ export function replayInventoryHistoricalScenario(
     }
     actualProjection = projectEffectiveInventoryEvents(catalog, actualEvents);
     // Reuse complete published authority; selected components reconstruct only their durable graph.
-    actualTraceability = "sourceEvents" in input
+    actualTraceability = input.sourceEvents !== undefined
       ? projectInventoryTraceabilityEvents(ordered) : input.projection.traceability;
     desired = projectEffectiveInventoryEvents(catalog, effectiveEvents);
   } catch (error) {

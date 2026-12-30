@@ -1960,6 +1960,8 @@ describe("late historical repair", () => {
     const replay = replayInventoryHistoricalScenario({
       catalog,
       projection,
+      // An explicitly undefined history still selects the complete projection.
+      sourceEvents: undefined,
       deficitPolicy: InventoryDeficitPolicy.Reject,
       rootReplacement: {
         rootEventId: early.eventId,
@@ -1992,6 +1994,7 @@ describe("late historical repair", () => {
       createInventoryCorrectionEvent({
         catalog,
         projection,
+        historyEvents: undefined,
         operationId: "metadata-replay-root-correction",
         occurredAtEpochMs: time3,
         correctsEventId: early.eventId,
@@ -3959,6 +3962,7 @@ describe("late historical repair", () => {
         {
           catalog,
           projection: preRepairProjection,
+          historyEvents: undefined,
           operationId: "anchored-a-on-b",
           occurredAtEpochMs: time3,
           recordedAtEpochMs: time3,

@@ -1068,6 +1068,26 @@ describe("indexed physical count lifecycle", () => {
     expect((await inventory.counts.reconcile(command)).replayed).toBe(true);
   });
 
+  it.each(["indexed", "canonical"] as const)("rejects a %s preview when a peer completes its operation after the first lookup", async route => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(route === "indexed" ? storage : canonicalForwardingStorage(storage));
+    const peer = createTestInventory(storage);
+    const command = { operationId: "finish", countId: "sheet", completedAtEpochMs: time3 };
+    const position = { ...loosePosition("store"), itemRevisionId: "item-a-v2" };
+    await inventory.stock.receive({ operationId: "supply", occurredAtEpochMs: time0, to: loosePosition("store"), amount: stockAmount("4", "piece") });
+    await inventory.counts.start({ operationId: "start", countId: "sheet", selector: { itemId: "item-a" }, startedAtEpochMs: time1 });
+    await inventory.counts.observe({ operationId: "observe", countId: "sheet", observedAtEpochMs: time2,
+      observations: [{ position, measurements: observed("3") }] });
+    vi.spyOn(storage, "readOperation").mockImplementationOnce(async () => {
+      await peer.counts.reconcile(command);
+      return undefined;
+    });
+    await expect(inventory.counts.planReconciliation(command)).rejects.toThrow(/unused operationId/);
+    expect((await inventory.counts.reconcile(command)).replayed).toBe(true);
+    const [row] = await inventory.read.positions({ itemId: "item-a" });
+    expect(row?.measurements).toEqual(observed("3"));
+  });
+
   it("publishes a matching count as three eventless lifecycle receipts", async () => {
     const storage = createInMemoryInventoryDurableStorage();
     const inventory = createTestInventory(storage);

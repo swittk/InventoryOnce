@@ -204,12 +204,17 @@ export interface InventoryCountReconciliationPreview {
   readonly event?: InventoryEventDraft;
 }
 
+/** A preview never resumes or reports work that already owns its operation identity. */
+const COUNT_PREVIEW_USED_OPERATION_MESSAGE = "Count preview requires an unused operationId.";
+
 /** Return the original observed count without publishing the proposed terminal row. */
 function reconciliationPreview(
   book: InventoryCountBook,
   logical: InventoryCountOperationPlan,
   basedOnWorldRevision: number
 ): InventoryCountReconciliationPreview {
+  // A peer can finish this operation after the first lookup but before the count book is read.
+  if (logical.countResult.replayed) throw new Error(COUNT_PREVIEW_USED_OPERATION_MESSAGE);
   const count = inventorySparseRecordValue(book.counts, logical.countId);
   if (count === undefined) throw new Error("Unknown inventory count.");
   return { basedOnWorldRevision, count, ...(logical.event === undefined ? {} : { event: logical.event }) };
@@ -236,7 +241,7 @@ export async function runInventoryCountOperation(
     /** Resolve exact retries before consulting current physical quantities or the clock. */
     const replay = async (retained: InventoryDurableOperation | undefined): Promise<CommitInventoryCountOperationResult | undefined> => {
       if (retained === undefined) return undefined;
-      if (mode === "preview") throw new Error("Count preview requires an unused operationId.");
+      if (mode === "preview") throw new Error(COUNT_PREVIEW_USED_OPERATION_MESSAGE);
       if (retained.intentFingerprint !== intentFingerprint) throw new Error("Inventory operationId was retried with changed intent.");
       const receipt = await resumeInventoryDurableOperation(storage, operationId);
       const state = await storage.readSegmentedCountState({ countId, operationId });
@@ -412,7 +417,7 @@ export async function runInventoryCountOperation(
     });
   };
   if (mode === "preview") {
-    if (await storage.readOperation(operationId) !== undefined) throw new Error("Count preview requires an unused operationId.");
+    if (await storage.readOperation(operationId) !== undefined) throw new Error(COUNT_PREVIEW_USED_OPERATION_MESSAGE);
     const world = await storage.readWorld();
     const recordedAtEpochMs = clock.nowEpochMs();
     assertInventoryEpochMilliseconds(recordedAtEpochMs, "inventory durable record time");

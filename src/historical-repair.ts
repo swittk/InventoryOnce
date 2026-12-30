@@ -86,7 +86,7 @@ export function createInventoryHistoricalRepairEvent(
       })
     ),
     omittedAssertionIds: input.omittedAssertionIds ?? [],
-    ...("historyEvents" in input
+    ...(input.historyEvents !== undefined
       ? { projection: input.projection, sourceEvents: input.historyEvents }
       : { projection: input.projection }),
   });

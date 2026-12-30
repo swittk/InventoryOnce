@@ -62,7 +62,7 @@ export function createInventoryCorrectionEvent(
   if (correctionReason === undefined || correctionReason.trim().length === 0) {
     throw new Error("Inventory correction needs an explicit reason.");
   }
-  const original = "historyEvents" in input
+  const original = input.historyEvents !== undefined
     ? input.historyEvents.find(
         /** Embedded assertion identities are never independent correction roots. */
         (event) => event.eventId === input.correctsEventId
@@ -100,7 +100,7 @@ export function createInventoryCorrectionEvent(
   }
   /** Every correction is indexed under its root, including zero-delta supersessions. */
   let currentCorrectionEventId: string | undefined;
-  if ("historyEvents" in input) {
+  if (input.historyEvents !== undefined) {
     let latestSequence = 0;
     for (const event of input.historyEvents) {
       if (event.correction?.correctsEventId === input.correctsEventId && event.recordSequence > latestSequence) {
@@ -152,7 +152,7 @@ export function createInventoryCorrectionEvent(
       rootEventId: original.eventId,
       ...(replacement === undefined ? {} : { replacement }),
     },
-    ...("historyEvents" in input
+    ...(input.historyEvents !== undefined
       ? { projection: input.projection, sourceEvents: input.historyEvents }
       : { projection: input.projection }),
   });
