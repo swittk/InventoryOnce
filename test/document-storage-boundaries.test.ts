@@ -476,6 +476,23 @@ it('fills and continues a logical catalogue bucket across conforming short physi
   expect(last.nextAfterRevisionId).toBeUndefined();
 });
 
+it('publishes the frozen event after a repair reader tries to change its applying operation', async () => {
+  const { port } = shortPagePort();
+  const namespaceId = 'applying-read-isolation';
+  const { storage, draft } = await compactInventoryFixture(namespaceId, port);
+  const paused = createAtomicDocumentInventoryOnceDurableStorage({ documents: port, namespaceId,
+    failpoint({ stage, timing }) {
+      if (stage === InventoryStorageWriteStage.Begin && timing === 'after') throw new Error('pause after claim');
+    },
+  });
+  await expect(paused.commitSegmentedStockEvent(draft)).rejects.toThrow('pause after claim');
+  const event = (await storage.readOperation(draft.operationId))?.event;
+  if (!event) throw new Error('The applying receipt must retain its event.');
+  Reflect.set(event, 'occurredAtEpochMs', 999);
+  await resumeInventoryDurableOperation(storage, draft.operationId);
+  expect((await storage.readOperation(draft.operationId))?.event?.occurredAtEpochMs).toBe(3);
+});
+
 it('retains stage flags that a peer wrote immediately before the abort claim', async () => {
   const { port } = shortPagePort();
   const namespaceId = 'abort-observes-stage';
@@ -1149,10 +1166,14 @@ it('expires the leased reader before verifying a rejected callback’s publicati
 it.each(['document', 'canonical'] as const)('keeps a rejected report error when the %s closing read fails', async route => {
   const { port } = shortPagePort();
   let failHead = false;
+  let closingFailures = 0;
   const storage = createAtomicDocumentInventoryOnceDurableStorage({ namespaceId: 'rejected-report', documents: {
     ...port,
     async read(family, id) {
-      if (failHead && family === INVENTORY_ONCE_HEAD_CLASS) throw new Error('closing read failed');
+      if (failHead && family === INVENTORY_ONCE_HEAD_CLASS) {
+        closingFailures++;
+        throw new Error('closing read failed');
+      }
       return port.read(family, id);
     },
   } });
@@ -1163,6 +1184,7 @@ it.each(['document', 'canonical'] as const)('keeps a rejected report error when 
     failHead = true;
     throw expected;
   })).rejects.toBe(expected);
+  expect(closingFailures).toBe(1);
 });
 
 it('keeps a staged stock plan eligible when an unrelated abort changes only the fence epoch', async () => {

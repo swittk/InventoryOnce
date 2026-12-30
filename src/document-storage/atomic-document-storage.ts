@@ -1,6 +1,6 @@
 import type { InventoryEventDraft } from '../events.js';
 import type { InventoryReservationBook } from '../reservations.js';
-import { cloneInventorySparseRecord, setInventorySparseRecordValue } from '../sparse-record.js';
+import { cloneInventorySparseRecord, freezeInventoryOwnedValue, setInventorySparseRecordValue } from '../sparse-record.js';
 import { retainedInventoryOperation, stampInventoryOperationReplay } from '../operation-replay.js';
 import { InventoryDocumentPublicationRepair } from './publication-repair.js';
 import { applyInventoryDocumentStatePlan } from './state-plan-repair.js';
@@ -3580,7 +3580,8 @@ export class AtomicDocumentInventoryOnceDurableStorage<CountEvidence = never>
     if (this.verifiedPlan?.id === id) return this.verifiedPlan.value;
     const value = await this.blobs.get<InventoryOnceOperationPlan>(id, 'operation-plan-v1');
     if (!head.worldPublished && !head.abortClaimed && value.format === 'inventoryonce-segmented-plan-v1')
-      this.verifiedPlan = { id, value };
+      // Operation reads return parts of this plan, so later stages must not share writable values.
+      this.verifiedPlan = { id, value: freezeInventoryOwnedValue(value) };
     return value;
   }
 

@@ -3,15 +3,15 @@
     "authorityMethods": 14,
     "callAndConstructSignatures": 749,
     "classMethods": 137,
-    "compilerCallGraphCallables": 9243,
-    "compilerCallGraphEdges": 27784,
+    "compilerCallGraphCallables": 9245,
+    "compilerCallGraphEdges": 27792,
     "compilerCallGraphTestRoots": 87,
     "compilerCallGraphUnresolvedApis": 0,
     "compilerCallGraphWitnessedApis": 749,
-    "directExecutableApis": 371,
+    "directExecutableApis": 372,
     "explicitGapApis": 4,
     "facadeMethods": 150,
-    "indirectCallChainApis": 374,
+    "indirectCallChainApis": 373,
     "kernelCallables": 223,
     "maximumTypeDepth": 14,
     "migrationCallables": 15,
@@ -12395,10 +12395,10 @@
               "column": 75,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:53673:<anonymous@919>",
+              "id": "test/document-storage-boundaries.test.ts:54665:<anonymous@936>",
               "kind": "ArrowFunction",
-              "line": 919,
-              "name": "<anonymous@919>",
+              "line": 936,
+              "name": "<anonymous@936>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -13215,10 +13215,10 @@
               "column": 96,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:30982:<anonymous@553>",
+              "id": "test/document-storage-boundaries.test.ts:31974:<anonymous@570>",
               "kind": "ArrowFunction",
-              "line": 553,
-              "name": "<anonymous@553>",
+              "line": 570,
+              "name": "<anonymous@570>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -18367,10 +18367,10 @@
               "column": 96,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:30982:<anonymous@553>",
+              "id": "test/document-storage-boundaries.test.ts:31974:<anonymous@570>",
               "kind": "ArrowFunction",
-              "line": 553,
-              "name": "<anonymous@553>",
+              "line": 570,
+              "name": "<anonymous@570>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -23371,10 +23371,10 @@
               "column": 95,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:87507:<anonymous@1533>",
+              "id": "test/document-storage-boundaries.test.ts:88606:<anonymous@1555>",
               "kind": "ArrowFunction",
-              "line": 1533,
-              "name": "<anonymous@1533>",
+              "line": 1555,
+              "name": "<anonymous@1555>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -23819,10 +23819,10 @@
               "column": 95,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:87507:<anonymous@1533>",
+              "id": "test/document-storage-boundaries.test.ts:88606:<anonymous@1555>",
               "kind": "ArrowFunction",
-              "line": 1533,
-              "name": "<anonymous@1533>",
+              "line": 1555,
+              "name": "<anonymous@1555>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -24323,10 +24323,10 @@
               "column": 83,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:92201:<anonymous@1607>",
+              "id": "test/document-storage-boundaries.test.ts:93300:<anonymous@1629>",
               "kind": "ArrowFunction",
-              "line": 1607,
-              "name": "<anonymous@1607>",
+              "line": 1629,
+              "name": "<anonymous@1629>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -25897,10 +25897,10 @@
               "column": 83,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:92201:<anonymous@1607>",
+              "id": "test/document-storage-boundaries.test.ts:93300:<anonymous@1629>",
               "kind": "ArrowFunction",
-              "line": 1607,
-              "name": "<anonymous@1607>",
+              "line": 1629,
+              "name": "<anonymous@1629>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -28301,7 +28301,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:57432:commitSegmentedStockEvent",
+              "id": "src/document-storage/atomic-document-storage.ts:57459:commitSegmentedStockEvent",
               "kind": "MethodDeclaration",
               "line": 1230,
               "name": "commitSegmentedStockEvent",
@@ -28311,7 +28311,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:95154:stockEventStatePlan",
+              "id": "src/document-storage/atomic-document-storage.ts:95181:stockEventStatePlan",
               "kind": "MethodDeclaration",
               "line": 2070,
               "name": "stockEventStatePlan",
@@ -33420,10 +33420,10 @@
               "column": 96,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:30982:<anonymous@553>",
+              "id": "test/document-storage-boundaries.test.ts:31974:<anonymous@570>",
               "kind": "ArrowFunction",
-              "line": 553,
-              "name": "<anonymous@553>",
+              "line": 570,
+              "name": "<anonymous@570>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -33983,10 +33983,10 @@
               "column": 96,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:30982:<anonymous@553>",
+              "id": "test/document-storage-boundaries.test.ts:31974:<anonymous@570>",
               "kind": "ArrowFunction",
-              "line": 553,
-              "name": "<anonymous@553>",
+              "line": 570,
+              "name": "<anonymous@570>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -36072,10 +36072,10 @@
               "column": 96,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:30982:<anonymous@553>",
+              "id": "test/document-storage-boundaries.test.ts:31974:<anonymous@570>",
               "kind": "ArrowFunction",
-              "line": 553,
-              "name": "<anonymous@553>",
+              "line": 570,
+              "name": "<anonymous@570>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -38355,10 +38355,10 @@
               "column": 102,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:126039:<anonymous@2192>",
+              "id": "test/document-storage-boundaries.test.ts:127138:<anonymous@2214>",
               "kind": "ArrowFunction",
-              "line": 2192,
-              "name": "<anonymous@2192>",
+              "line": 2214,
+              "name": "<anonymous@2214>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -51396,10 +51396,10 @@
               "column": 93,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:96923:<anonymous@1681>",
+              "id": "test/document-storage-boundaries.test.ts:98022:<anonymous@1703>",
               "kind": "ArrowFunction",
-              "line": 1681,
-              "name": "<anonymous@1681>",
+              "line": 1703,
+              "name": "<anonymous@1703>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -57301,10 +57301,10 @@
               "column": 79,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:37280:<anonymous@673>",
+              "id": "test/document-storage-boundaries.test.ts:38272:<anonymous@690>",
               "kind": "ArrowFunction",
-              "line": 673,
-              "name": "<anonymous@673>",
+              "line": 690,
+              "name": "<anonymous@690>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -60032,10 +60032,10 @@
               "column": 96,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:30982:<anonymous@553>",
+              "id": "test/document-storage-boundaries.test.ts:31974:<anonymous@570>",
               "kind": "ArrowFunction",
-              "line": 553,
-              "name": "<anonymous@553>",
+              "line": 570,
+              "name": "<anonymous@570>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -60658,10 +60658,10 @@
               "column": 96,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:30982:<anonymous@553>",
+              "id": "test/document-storage-boundaries.test.ts:31974:<anonymous@570>",
               "kind": "ArrowFunction",
-              "line": 553,
-              "name": "<anonymous@553>",
+              "line": 570,
+              "name": "<anonymous@570>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -61049,10 +61049,10 @@
               "column": 96,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:30982:<anonymous@553>",
+              "id": "test/document-storage-boundaries.test.ts:31974:<anonymous@570>",
               "kind": "ArrowFunction",
-              "line": 553,
-              "name": "<anonymous@553>",
+              "line": 570,
+              "name": "<anonymous@570>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -61852,10 +61852,10 @@
               "column": 96,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:30982:<anonymous@553>",
+              "id": "test/document-storage-boundaries.test.ts:31974:<anonymous@570>",
               "kind": "ArrowFunction",
-              "line": 553,
-              "name": "<anonymous@553>",
+              "line": 570,
+              "name": "<anonymous@570>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -66332,10 +66332,10 @@
               "column": 102,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:126039:<anonymous@2192>",
+              "id": "test/document-storage-boundaries.test.ts:127138:<anonymous@2214>",
               "kind": "ArrowFunction",
-              "line": 2192,
-              "name": "<anonymous@2192>",
+              "line": 2214,
+              "name": "<anonymous@2214>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -79431,7 +79431,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:57432:commitSegmentedStockEvent",
+              "id": "src/document-storage/atomic-document-storage.ts:57459:commitSegmentedStockEvent",
               "kind": "MethodDeclaration",
               "line": 1230,
               "name": "commitSegmentedStockEvent",
@@ -79441,9 +79441,9 @@
               "column": 1,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:194771:assertHeadCanClaimOperation",
+              "id": "src/document-storage/atomic-document-storage.ts:194932:assertHeadCanClaimOperation",
               "kind": "FunctionDeclaration",
-              "line": 4227,
+              "line": 4228,
               "name": "assertHeadCanClaimOperation",
               "reason": "resolved-call"
             },
@@ -79608,20 +79608,20 @@
               "column": 103,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:107446:<anonymous@1857>",
+              "id": "test/document-storage-boundaries.test.ts:108545:<anonymous@1879>",
               "kind": "ArrowFunction",
-              "line": 1857,
-              "name": "<anonymous@1857>",
+              "line": 1879,
+              "name": "<anonymous@1879>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 88,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:107543:<anonymous@1858>",
+              "id": "test/document-storage-boundaries.test.ts:108642:<anonymous@1880>",
               "kind": "ArrowFunction",
-              "line": 1858,
-              "name": "<anonymous@1858>",
+              "line": 1880,
+              "name": "<anonymous@1880>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -80174,7 +80174,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:57432:commitSegmentedStockEvent",
+              "id": "src/document-storage/atomic-document-storage.ts:57459:commitSegmentedStockEvent",
               "kind": "MethodDeclaration",
               "line": 1230,
               "name": "commitSegmentedStockEvent",
@@ -80184,9 +80184,9 @@
               "column": 1,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:194771:assertHeadCanClaimOperation",
+              "id": "src/document-storage/atomic-document-storage.ts:194932:assertHeadCanClaimOperation",
               "kind": "FunctionDeclaration",
-              "line": 4227,
+              "line": 4228,
               "name": "assertHeadCanClaimOperation",
               "reason": "resolved-call"
             },
@@ -80497,7 +80497,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:124621:readWorld",
+              "id": "src/document-storage/atomic-document-storage.ts:124648:readWorld",
               "kind": "MethodDeclaration",
               "line": 2677,
               "name": "readWorld",
@@ -80507,9 +80507,9 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:167467:readWorldFromHead",
+              "id": "src/document-storage/atomic-document-storage.ts:167628:readWorldFromHead",
               "kind": "MethodDeclaration",
-              "line": 3627,
+              "line": 3628,
               "name": "readWorldFromHead",
               "reason": "resolved-call"
             },
@@ -80517,9 +80517,9 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:168583:materializeWorld",
+              "id": "src/document-storage/atomic-document-storage.ts:168744:materializeWorld",
               "kind": "MethodDeclaration",
-              "line": 3651,
+              "line": 3652,
               "name": "materializeWorld",
               "reason": "resolved-call"
             },
@@ -80656,7 +80656,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:57432:commitSegmentedStockEvent",
+              "id": "src/document-storage/atomic-document-storage.ts:57459:commitSegmentedStockEvent",
               "kind": "MethodDeclaration",
               "line": 1230,
               "name": "commitSegmentedStockEvent",
@@ -80666,7 +80666,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:95154:stockEventStatePlan",
+              "id": "src/document-storage/atomic-document-storage.ts:95181:stockEventStatePlan",
               "kind": "MethodDeclaration",
               "line": 2070,
               "name": "stockEventStatePlan",
@@ -80802,7 +80802,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:131398:complete",
+              "id": "src/document-storage/atomic-document-storage.ts:131425:complete",
               "kind": "MethodDeclaration",
               "line": 2826,
               "name": "complete",
@@ -80962,7 +80962,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:57432:commitSegmentedStockEvent",
+              "id": "src/document-storage/atomic-document-storage.ts:57459:commitSegmentedStockEvent",
               "kind": "MethodDeclaration",
               "line": 1230,
               "name": "commitSegmentedStockEvent",
@@ -80972,7 +80972,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:95154:stockEventStatePlan",
+              "id": "src/document-storage/atomic-document-storage.ts:95181:stockEventStatePlan",
               "kind": "MethodDeclaration",
               "line": 2070,
               "name": "stockEventStatePlan",
@@ -84226,17 +84226,17 @@
               "column": 73,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:61872:<anonymous@1071>",
+              "id": "test/document-storage-boundaries.test.ts:62864:<anonymous@1088>",
               "kind": "ArrowFunction",
-              "line": 1071,
-              "name": "<anonymous@1071>",
+              "line": 1088,
+              "name": "<anonymous@1088>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:84582:commitSegmentedCountOperation",
+              "id": "src/document-storage/atomic-document-storage.ts:84609:commitSegmentedCountOperation",
               "kind": "MethodDeclaration",
               "line": 1831,
               "name": "commitSegmentedCountOperation",
@@ -86343,10 +86343,10 @@
               "column": 84,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:36388:<anonymous@656>",
+              "id": "test/document-storage-boundaries.test.ts:37380:<anonymous@673>",
               "kind": "ArrowFunction",
-              "line": 656,
-              "name": "<anonymous@656>",
+              "line": 673,
+              "name": "<anonymous@673>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -86502,10 +86502,10 @@
               "column": 79,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:37280:<anonymous@673>",
+              "id": "test/document-storage-boundaries.test.ts:38272:<anonymous@690>",
               "kind": "ArrowFunction",
-              "line": 673,
-              "name": "<anonymous@673>",
+              "line": 690,
+              "name": "<anonymous@690>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -88401,7 +88401,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:57432:commitSegmentedStockEvent",
+              "id": "src/document-storage/atomic-document-storage.ts:57459:commitSegmentedStockEvent",
               "kind": "MethodDeclaration",
               "line": 1230,
               "name": "commitSegmentedStockEvent",
@@ -88411,7 +88411,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:95154:stockEventStatePlan",
+              "id": "src/document-storage/atomic-document-storage.ts:95181:stockEventStatePlan",
               "kind": "MethodDeclaration",
               "line": 2070,
               "name": "stockEventStatePlan",
@@ -88836,17 +88836,17 @@
               "column": 87,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:59176:<anonymous@1023>",
+              "id": "test/document-storage-boundaries.test.ts:60168:<anonymous@1040>",
               "kind": "ArrowFunction",
-              "line": 1023,
-              "name": "<anonymous@1023>",
+              "line": 1040,
+              "name": "<anonymous@1040>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:143483:beginMigrationManifest",
+              "id": "src/document-storage/atomic-document-storage.ts:143510:beginMigrationManifest",
               "kind": "MethodDeclaration",
               "line": 3088,
               "name": "beginMigrationManifest",
@@ -88980,7 +88980,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:131398:complete",
+              "id": "src/document-storage/atomic-document-storage.ts:131425:complete",
               "kind": "MethodDeclaration",
               "line": 2826,
               "name": "complete",
@@ -89115,7 +89115,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:57432:commitSegmentedStockEvent",
+              "id": "src/document-storage/atomic-document-storage.ts:57459:commitSegmentedStockEvent",
               "kind": "MethodDeclaration",
               "line": 1230,
               "name": "commitSegmentedStockEvent",
@@ -89125,7 +89125,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:95154:stockEventStatePlan",
+              "id": "src/document-storage/atomic-document-storage.ts:95181:stockEventStatePlan",
               "kind": "MethodDeclaration",
               "line": 2070,
               "name": "stockEventStatePlan",
@@ -90150,32 +90150,22 @@
           "chain": [
             {
               "column": 1,
-              "file": "test/containers.test.ts",
+              "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test-root:test/containers.test.ts",
+              "id": "test-root:test/document-storage-boundaries.test.ts",
               "kind": "TestRoot",
               "line": 1,
-              "name": "test/containers.test.ts"
+              "name": "test/document-storage-boundaries.test.ts"
             },
             {
-              "column": 176,
-              "file": "test/containers.test.ts",
+              "column": 95,
+              "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/containers.test.ts:1394:<anonymous@44>",
+              "id": "test/document-storage-boundaries.test.ts:27429:<anonymous@479>",
               "kind": "ArrowFunction",
-              "line": 44,
-              "name": "<anonymous@44>",
+              "line": 479,
+              "name": "<anonymous@479>",
               "reason": "external-callback-dispatch"
-            },
-            {
-              "column": 3,
-              "file": "src/storage.ts",
-              "hasBody": true,
-              "id": "src/storage.ts:101125:commitSegmentedStockEvent",
-              "kind": "MethodDeclaration",
-              "line": 1792,
-              "name": "commitSegmentedStockEvent",
-              "reason": "resolved-call"
             },
             {
               "column": 1,
@@ -90197,12 +90187,16 @@
             "line": 741,
             "name": "resumeInventoryDurableOperation"
           },
-          "test": "test/containers.test.ts"
+          "test": "test/document-storage-boundaries.test.ts"
         }
       ],
-      "directExecutableEntrypoints": [],
-      "directExecutableEvidence": [],
-      "evidenceMode": "indirect-call-chain",
+      "directExecutableEntrypoints": [
+        "test/document-storage-boundaries.test.ts"
+      ],
+      "directExecutableEvidence": [
+        "test/document-storage-boundaries.test.ts"
+      ],
+      "evidenceMode": "direct-executable",
       "executableEvidence": [
         "test/formal-storage-refinement.test.ts",
         "test/storage-conformance.test.ts",
@@ -90343,17 +90337,17 @@
               "column": 92,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:28837:<anonymous@506>",
+              "id": "test/document-storage-boundaries.test.ts:29829:<anonymous@523>",
               "kind": "ArrowFunction",
-              "line": 506,
-              "name": "<anonymous@506>",
+              "line": 523,
+              "name": "<anonymous@523>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:127792:begin",
+              "id": "src/document-storage/atomic-document-storage.ts:127819:begin",
               "kind": "MethodDeclaration",
               "line": 2741,
               "name": "begin",
@@ -90492,17 +90486,17 @@
               "column": 87,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:59176:<anonymous@1023>",
+              "id": "test/document-storage-boundaries.test.ts:60168:<anonymous@1040>",
               "kind": "ArrowFunction",
-              "line": 1023,
-              "name": "<anonymous@1023>",
+              "line": 1040,
+              "name": "<anonymous@1040>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:143483:beginMigrationManifest",
+              "id": "src/document-storage/atomic-document-storage.ts:143510:beginMigrationManifest",
               "kind": "MethodDeclaration",
               "line": 3088,
               "name": "beginMigrationManifest",
@@ -93809,10 +93803,10 @@
               "column": 79,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:37280:<anonymous@673>",
+              "id": "test/document-storage-boundaries.test.ts:38272:<anonymous@690>",
               "kind": "ArrowFunction",
-              "line": 673,
-              "name": "<anonymous@673>",
+              "line": 690,
+              "name": "<anonymous@690>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -95236,7 +95230,7 @@
           "path": "src/counts.ts"
         },
         {
-          "occurrences": 198,
+          "occurrences": 199,
           "path": "src/document-storage/atomic-document-storage.ts"
         },
         {
@@ -98327,10 +98321,10 @@
               "column": 81,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:48587:<anonymous@838>",
+              "id": "test/document-storage-boundaries.test.ts:49579:<anonymous@855>",
               "kind": "ArrowFunction",
-              "line": 838,
-              "name": "<anonymous@838>",
+              "line": 855,
+              "name": "<anonymous@855>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -98910,10 +98904,10 @@
               "column": 79,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:37280:<anonymous@673>",
+              "id": "test/document-storage-boundaries.test.ts:38272:<anonymous@690>",
               "kind": "ArrowFunction",
-              "line": 673,
-              "name": "<anonymous@673>",
+              "line": 690,
+              "name": "<anonymous@690>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -99272,10 +99266,10 @@
               "column": 79,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:37280:<anonymous@673>",
+              "id": "test/document-storage-boundaries.test.ts:38272:<anonymous@690>",
               "kind": "ArrowFunction",
-              "line": 673,
-              "name": "<anonymous@673>",
+              "line": 690,
+              "name": "<anonymous@690>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -102333,10 +102327,10 @@
               "column": 81,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:48587:<anonymous@838>",
+              "id": "test/document-storage-boundaries.test.ts:49579:<anonymous@855>",
               "kind": "ArrowFunction",
-              "line": 838,
-              "name": "<anonymous@838>",
+              "line": 855,
+              "name": "<anonymous@855>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -102588,10 +102582,10 @@
               "column": 79,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:37280:<anonymous@673>",
+              "id": "test/document-storage-boundaries.test.ts:38272:<anonymous@690>",
               "kind": "ArrowFunction",
-              "line": 673,
-              "name": "<anonymous@673>",
+              "line": 690,
+              "name": "<anonymous@690>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -102755,10 +102749,10 @@
               "column": 79,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:37280:<anonymous@673>",
+              "id": "test/document-storage-boundaries.test.ts:38272:<anonymous@690>",
               "kind": "ArrowFunction",
-              "line": 673,
-              "name": "<anonymous@673>",
+              "line": 690,
+              "name": "<anonymous@690>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -103328,10 +103322,10 @@
               "column": 79,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:37280:<anonymous@673>",
+              "id": "test/document-storage-boundaries.test.ts:38272:<anonymous@690>",
               "kind": "ArrowFunction",
-              "line": 673,
-              "name": "<anonymous@673>",
+              "line": 690,
+              "name": "<anonymous@690>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -104606,10 +104600,10 @@
               "column": 3,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:142488:<anonymous@2487>",
+              "id": "test/document-storage-boundaries.test.ts:143587:<anonymous@2509>",
               "kind": "ArrowFunction",
-              "line": 2487,
-              "name": "<anonymous@2487>",
+              "line": 2509,
+              "name": "<anonymous@2509>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -104948,10 +104942,10 @@
               "column": 75,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:53673:<anonymous@919>",
+              "id": "test/document-storage-boundaries.test.ts:54665:<anonymous@936>",
               "kind": "ArrowFunction",
-              "line": 919,
-              "name": "<anonymous@919>",
+              "line": 936,
+              "name": "<anonymous@936>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -105925,10 +105919,10 @@
               "column": 81,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:48587:<anonymous@838>",
+              "id": "test/document-storage-boundaries.test.ts:49579:<anonymous@855>",
               "kind": "ArrowFunction",
-              "line": 838,
-              "name": "<anonymous@838>",
+              "line": 855,
+              "name": "<anonymous@855>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -107017,10 +107011,10 @@
               "column": 79,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:37280:<anonymous@673>",
+              "id": "test/document-storage-boundaries.test.ts:38272:<anonymous@690>",
               "kind": "ArrowFunction",
-              "line": 673,
-              "name": "<anonymous@673>",
+              "line": 690,
+              "name": "<anonymous@690>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -109617,10 +109611,10 @@
               "column": 79,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:37280:<anonymous@673>",
+              "id": "test/document-storage-boundaries.test.ts:38272:<anonymous@690>",
               "kind": "ArrowFunction",
-              "line": 673,
-              "name": "<anonymous@673>",
+              "line": 690,
+              "name": "<anonymous@690>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -115791,10 +115785,10 @@
               "column": 93,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:96923:<anonymous@1681>",
+              "id": "test/document-storage-boundaries.test.ts:98022:<anonymous@1703>",
               "kind": "ArrowFunction",
-              "line": 1681,
-              "name": "<anonymous@1681>",
+              "line": 1703,
+              "name": "<anonymous@1703>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -116888,10 +116882,10 @@
               "column": 105,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:68786:<anonymous@1209>",
+              "id": "test/document-storage-boundaries.test.ts:69885:<anonymous@1231>",
               "kind": "ArrowFunction",
-              "line": 1209,
-              "name": "<anonymous@1209>",
+              "line": 1231,
+              "name": "<anonymous@1231>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -118480,7 +118474,7 @@
           "path": "src/counts.ts"
         },
         {
-          "occurrences": 198,
+          "occurrences": 199,
           "path": "src/document-storage/atomic-document-storage.ts"
         },
         {
@@ -118881,7 +118875,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:140249:abort",
+              "id": "src/document-storage/atomic-document-storage.ts:140276:abort",
               "kind": "MethodDeclaration",
               "line": 3016,
               "name": "abort",
@@ -118892,7 +118886,7 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:140249:abort",
+            "id": "src/document-storage/atomic-document-storage.ts:140276:abort",
             "kind": "MethodDeclaration",
             "line": 3016,
             "name": "abort"
@@ -118940,7 +118934,7 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:140249:abort",
+          "id": "src/document-storage/atomic-document-storage.ts:140276:abort",
           "kind": "MethodDeclaration",
           "line": 3016,
           "name": "abort"
@@ -119152,7 +119146,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:151762:abortMigrationManifest",
+              "id": "src/document-storage/atomic-document-storage.ts:151789:abortMigrationManifest",
               "kind": "MethodDeclaration",
               "line": 3266,
               "name": "abortMigrationManifest",
@@ -119163,7 +119157,7 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:151762:abortMigrationManifest",
+            "id": "src/document-storage/atomic-document-storage.ts:151789:abortMigrationManifest",
             "kind": "MethodDeclaration",
             "line": 3266,
             "name": "abortMigrationManifest"
@@ -119205,7 +119199,7 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:151762:abortMigrationManifest",
+          "id": "src/document-storage/atomic-document-storage.ts:151789:abortMigrationManifest",
           "kind": "MethodDeclaration",
           "line": 3266,
           "name": "abortMigrationManifest"
@@ -119353,17 +119347,17 @@
               "column": 92,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:28837:<anonymous@506>",
+              "id": "test/document-storage-boundaries.test.ts:29829:<anonymous@523>",
               "kind": "ArrowFunction",
-              "line": 506,
-              "name": "<anonymous@506>",
+              "line": 523,
+              "name": "<anonymous@523>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:127792:begin",
+              "id": "src/document-storage/atomic-document-storage.ts:127819:begin",
               "kind": "MethodDeclaration",
               "line": 2741,
               "name": "begin",
@@ -119374,7 +119368,7 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:127792:begin",
+            "id": "src/document-storage/atomic-document-storage.ts:127819:begin",
             "kind": "MethodDeclaration",
             "line": 2741,
             "name": "begin"
@@ -119422,7 +119416,7 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:127792:begin",
+          "id": "src/document-storage/atomic-document-storage.ts:127819:begin",
           "kind": "MethodDeclaration",
           "line": 2741,
           "name": "begin"
@@ -119590,17 +119584,17 @@
               "column": 87,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:59176:<anonymous@1023>",
+              "id": "test/document-storage-boundaries.test.ts:60168:<anonymous@1040>",
               "kind": "ArrowFunction",
-              "line": 1023,
-              "name": "<anonymous@1023>",
+              "line": 1040,
+              "name": "<anonymous@1040>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:143483:beginMigrationManifest",
+              "id": "src/document-storage/atomic-document-storage.ts:143510:beginMigrationManifest",
               "kind": "MethodDeclaration",
               "line": 3088,
               "name": "beginMigrationManifest",
@@ -119611,7 +119605,7 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:143483:beginMigrationManifest",
+            "id": "src/document-storage/atomic-document-storage.ts:143510:beginMigrationManifest",
             "kind": "MethodDeclaration",
             "line": 3088,
             "name": "beginMigrationManifest"
@@ -119659,7 +119653,7 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:143483:beginMigrationManifest",
+          "id": "src/document-storage/atomic-document-storage.ts:143510:beginMigrationManifest",
           "kind": "MethodDeclaration",
           "line": 3088,
           "name": "beginMigrationManifest"
@@ -119821,7 +119815,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:131398:complete",
+              "id": "src/document-storage/atomic-document-storage.ts:131425:complete",
               "kind": "MethodDeclaration",
               "line": 2826,
               "name": "complete",
@@ -119832,7 +119826,7 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:131398:complete",
+            "id": "src/document-storage/atomic-document-storage.ts:131425:complete",
             "kind": "MethodDeclaration",
             "line": 2826,
             "name": "complete"
@@ -119880,7 +119874,7 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:131398:complete",
+          "id": "src/document-storage/atomic-document-storage.ts:131425:complete",
           "kind": "MethodDeclaration",
           "line": 2826,
           "name": "complete"
@@ -120259,10 +120253,10 @@
               "column": 96,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:30982:<anonymous@553>",
+              "id": "test/document-storage-boundaries.test.ts:31974:<anonymous@570>",
               "kind": "ArrowFunction",
-              "line": 553,
-              "name": "<anonymous@553>",
+              "line": 570,
+              "name": "<anonymous@570>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -120332,10 +120326,10 @@
               "column": 96,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:30982:<anonymous@553>",
+              "id": "test/document-storage-boundaries.test.ts:31974:<anonymous@570>",
               "kind": "ArrowFunction",
-              "line": 553,
-              "name": "<anonymous@553>",
+              "line": 570,
+              "name": "<anonymous@570>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -120372,7 +120366,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:148686:completeMigrationManifest",
+              "id": "src/document-storage/atomic-document-storage.ts:148713:completeMigrationManifest",
               "kind": "MethodDeclaration",
               "line": 3203,
               "name": "completeMigrationManifest",
@@ -120383,7 +120377,7 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:148686:completeMigrationManifest",
+            "id": "src/document-storage/atomic-document-storage.ts:148713:completeMigrationManifest",
             "kind": "MethodDeclaration",
             "line": 3203,
             "name": "completeMigrationManifest"
@@ -120425,7 +120419,7 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:148686:completeMigrationManifest",
+          "id": "src/document-storage/atomic-document-storage.ts:148713:completeMigrationManifest",
           "kind": "MethodDeclaration",
           "line": 3203,
           "name": "completeMigrationManifest"
@@ -120577,17 +120571,17 @@
               "column": 87,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:59176:<anonymous@1023>",
+              "id": "test/document-storage-boundaries.test.ts:60168:<anonymous@1040>",
               "kind": "ArrowFunction",
-              "line": 1023,
-              "name": "<anonymous@1023>",
+              "line": 1040,
+              "name": "<anonymous@1040>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:142901:listApplyingMigrationManifests",
+              "id": "src/document-storage/atomic-document-storage.ts:142928:listApplyingMigrationManifests",
               "kind": "MethodDeclaration",
               "line": 3073,
               "name": "listApplyingMigrationManifests",
@@ -120598,7 +120592,7 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:142901:listApplyingMigrationManifests",
+            "id": "src/document-storage/atomic-document-storage.ts:142928:listApplyingMigrationManifests",
             "kind": "MethodDeclaration",
             "line": 3073,
             "name": "listApplyingMigrationManifests"
@@ -120646,7 +120640,7 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:142901:listApplyingMigrationManifests",
+          "id": "src/document-storage/atomic-document-storage.ts:142928:listApplyingMigrationManifests",
           "kind": "MethodDeclaration",
           "line": 3073,
           "name": "listApplyingMigrationManifests"
@@ -120788,17 +120782,17 @@
               "column": 73,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:61872:<anonymous@1071>",
+              "id": "test/document-storage-boundaries.test.ts:62864:<anonymous@1088>",
               "kind": "ArrowFunction",
-              "line": 1071,
-              "name": "<anonymous@1071>",
+              "line": 1088,
+              "name": "<anonymous@1088>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:127185:listApplyingOperations",
+              "id": "src/document-storage/atomic-document-storage.ts:127212:listApplyingOperations",
               "kind": "MethodDeclaration",
               "line": 2724,
               "name": "listApplyingOperations",
@@ -120809,7 +120803,7 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:127185:listApplyingOperations",
+            "id": "src/document-storage/atomic-document-storage.ts:127212:listApplyingOperations",
             "kind": "MethodDeclaration",
             "line": 2724,
             "name": "listApplyingOperations"
@@ -120857,7 +120851,7 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:127185:listApplyingOperations",
+          "id": "src/document-storage/atomic-document-storage.ts:127212:listApplyingOperations",
           "kind": "MethodDeclaration",
           "line": 2724,
           "name": "listApplyingOperations"
@@ -121089,7 +121083,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:115030:readInventoryCatalogSnapshot",
+              "id": "src/document-storage/atomic-document-storage.ts:115057:readInventoryCatalogSnapshot",
               "kind": "MethodDeclaration",
               "line": 2461,
               "name": "readInventoryCatalogSnapshot",
@@ -121100,7 +121094,7 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:115030:readInventoryCatalogSnapshot",
+            "id": "src/document-storage/atomic-document-storage.ts:115057:readInventoryCatalogSnapshot",
             "kind": "MethodDeclaration",
             "line": 2461,
             "name": "readInventoryCatalogSnapshot"
@@ -121142,7 +121136,7 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:115030:readInventoryCatalogSnapshot",
+          "id": "src/document-storage/atomic-document-storage.ts:115057:readInventoryCatalogSnapshot",
           "kind": "MethodDeclaration",
           "line": 2461,
           "name": "readInventoryCatalogSnapshot"
@@ -121294,17 +121288,17 @@
               "column": 96,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:30982:<anonymous@553>",
+              "id": "test/document-storage-boundaries.test.ts:31974:<anonymous@570>",
               "kind": "ArrowFunction",
-              "line": 553,
-              "name": "<anonymous@553>",
+              "line": 570,
+              "name": "<anonymous@570>",
               "reason": "external-callback-dispatch"
             },
             {
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:142175:readMigrationManifest",
+              "id": "src/document-storage/atomic-document-storage.ts:142202:readMigrationManifest",
               "kind": "MethodDeclaration",
               "line": 3057,
               "name": "readMigrationManifest",
@@ -121315,7 +121309,7 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:142175:readMigrationManifest",
+            "id": "src/document-storage/atomic-document-storage.ts:142202:readMigrationManifest",
             "kind": "MethodDeclaration",
             "line": 3057,
             "name": "readMigrationManifest"
@@ -121363,7 +121357,7 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:142175:readMigrationManifest",
+          "id": "src/document-storage/atomic-document-storage.ts:142202:readMigrationManifest",
           "kind": "MethodDeclaration",
           "line": 3057,
           "name": "readMigrationManifest"
@@ -121519,7 +121513,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:125532:readOperation",
+              "id": "src/document-storage/atomic-document-storage.ts:125559:readOperation",
               "kind": "MethodDeclaration",
               "line": 2698,
               "name": "readOperation",
@@ -121530,7 +121524,7 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:125532:readOperation",
+            "id": "src/document-storage/atomic-document-storage.ts:125559:readOperation",
             "kind": "MethodDeclaration",
             "line": 2698,
             "name": "readOperation"
@@ -121578,7 +121572,7 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:125532:readOperation",
+          "id": "src/document-storage/atomic-document-storage.ts:125559:readOperation",
           "kind": "MethodDeclaration",
           "line": 2698,
           "name": "readOperation"
@@ -121750,7 +121744,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:124621:readWorld",
+              "id": "src/document-storage/atomic-document-storage.ts:124648:readWorld",
               "kind": "MethodDeclaration",
               "line": 2677,
               "name": "readWorld",
@@ -121761,7 +121755,7 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:124621:readWorld",
+            "id": "src/document-storage/atomic-document-storage.ts:124648:readWorld",
             "kind": "MethodDeclaration",
             "line": 2677,
             "name": "readWorld"
@@ -121809,7 +121803,7 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:124621:readWorld",
+          "id": "src/document-storage/atomic-document-storage.ts:124648:readWorld",
           "kind": "MethodDeclaration",
           "line": 2677,
           "name": "readWorld"
@@ -121970,7 +121964,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:38973:withInventoryReadSnapshot",
+              "id": "src/document-storage/atomic-document-storage.ts:39000:withInventoryReadSnapshot",
               "kind": "MethodDeclaration",
               "line": 839,
               "name": "withInventoryReadSnapshot",
@@ -121981,7 +121975,7 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:38973:withInventoryReadSnapshot",
+            "id": "src/document-storage/atomic-document-storage.ts:39000:withInventoryReadSnapshot",
             "kind": "MethodDeclaration",
             "line": 839,
             "name": "withInventoryReadSnapshot"
@@ -122014,7 +122008,7 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:38973:withInventoryReadSnapshot",
+          "id": "src/document-storage/atomic-document-storage.ts:39000:withInventoryReadSnapshot",
           "kind": "MethodDeclaration",
           "line": 839,
           "name": "withInventoryReadSnapshot"
@@ -122153,32 +122147,22 @@
           "chain": [
             {
               "column": 1,
-              "file": "test/containers.test.ts",
+              "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test-root:test/containers.test.ts",
+              "id": "test-root:test/document-storage-boundaries.test.ts",
               "kind": "TestRoot",
               "line": 1,
-              "name": "test/containers.test.ts"
+              "name": "test/document-storage-boundaries.test.ts"
             },
             {
-              "column": 176,
-              "file": "test/containers.test.ts",
+              "column": 95,
+              "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/containers.test.ts:1394:<anonymous@44>",
+              "id": "test/document-storage-boundaries.test.ts:27429:<anonymous@479>",
               "kind": "ArrowFunction",
-              "line": 44,
-              "name": "<anonymous@44>",
+              "line": 479,
+              "name": "<anonymous@479>",
               "reason": "external-callback-dispatch"
-            },
-            {
-              "column": 3,
-              "file": "src/storage.ts",
-              "hasBody": true,
-              "id": "src/storage.ts:101125:commitSegmentedStockEvent",
-              "kind": "MethodDeclaration",
-              "line": 1792,
-              "name": "commitSegmentedStockEvent",
-              "reason": "resolved-call"
             },
             {
               "column": 1,
@@ -122204,7 +122188,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:130888:writeCounts",
+              "id": "src/document-storage/atomic-document-storage.ts:130915:writeCounts",
               "kind": "MethodDeclaration",
               "line": 2812,
               "name": "writeCounts",
@@ -122215,12 +122199,12 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:130888:writeCounts",
+            "id": "src/document-storage/atomic-document-storage.ts:130915:writeCounts",
             "kind": "MethodDeclaration",
             "line": 2812,
             "name": "writeCounts"
           },
-          "test": "test/containers.test.ts"
+          "test": "test/document-storage-boundaries.test.ts"
         }
       ],
       "directExecutableEntrypoints": [
@@ -122261,7 +122245,7 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:130888:writeCounts",
+          "id": "src/document-storage/atomic-document-storage.ts:130915:writeCounts",
           "kind": "MethodDeclaration",
           "line": 2812,
           "name": "writeCounts"
@@ -122392,32 +122376,22 @@
           "chain": [
             {
               "column": 1,
-              "file": "test/containers.test.ts",
+              "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test-root:test/containers.test.ts",
+              "id": "test-root:test/document-storage-boundaries.test.ts",
               "kind": "TestRoot",
               "line": 1,
-              "name": "test/containers.test.ts"
+              "name": "test/document-storage-boundaries.test.ts"
             },
             {
-              "column": 176,
-              "file": "test/containers.test.ts",
+              "column": 95,
+              "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/containers.test.ts:1394:<anonymous@44>",
+              "id": "test/document-storage-boundaries.test.ts:27429:<anonymous@479>",
               "kind": "ArrowFunction",
-              "line": 44,
-              "name": "<anonymous@44>",
+              "line": 479,
+              "name": "<anonymous@479>",
               "reason": "external-callback-dispatch"
-            },
-            {
-              "column": 3,
-              "file": "src/storage.ts",
-              "hasBody": true,
-              "id": "src/storage.ts:101125:commitSegmentedStockEvent",
-              "kind": "MethodDeclaration",
-              "line": 1792,
-              "name": "commitSegmentedStockEvent",
-              "reason": "resolved-call"
             },
             {
               "column": 1,
@@ -122443,7 +122417,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:130118:writeEvent",
+              "id": "src/document-storage/atomic-document-storage.ts:130145:writeEvent",
               "kind": "MethodDeclaration",
               "line": 2789,
               "name": "writeEvent",
@@ -122454,12 +122428,12 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:130118:writeEvent",
+            "id": "src/document-storage/atomic-document-storage.ts:130145:writeEvent",
             "kind": "MethodDeclaration",
             "line": 2789,
             "name": "writeEvent"
           },
-          "test": "test/containers.test.ts"
+          "test": "test/document-storage-boundaries.test.ts"
         }
       ],
       "directExecutableEntrypoints": [
@@ -122500,7 +122474,7 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:130118:writeEvent",
+          "id": "src/document-storage/atomic-document-storage.ts:130145:writeEvent",
           "kind": "MethodDeclaration",
           "line": 2789,
           "name": "writeEvent"
@@ -122599,10 +122573,10 @@
               "column": 96,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:30982:<anonymous@553>",
+              "id": "test/document-storage-boundaries.test.ts:31974:<anonymous@570>",
               "kind": "ArrowFunction",
-              "line": 553,
-              "name": "<anonymous@553>",
+              "line": 570,
+              "name": "<anonymous@570>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -122672,10 +122646,10 @@
               "column": 96,
               "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/document-storage-boundaries.test.ts:30982:<anonymous@553>",
+              "id": "test/document-storage-boundaries.test.ts:31974:<anonymous@570>",
               "kind": "ArrowFunction",
-              "line": 553,
-              "name": "<anonymous@553>",
+              "line": 570,
+              "name": "<anonymous@570>",
               "reason": "external-callback-dispatch"
             },
             {
@@ -122712,7 +122686,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:146323:writeMigrationWorld",
+              "id": "src/document-storage/atomic-document-storage.ts:146350:writeMigrationWorld",
               "kind": "MethodDeclaration",
               "line": 3151,
               "name": "writeMigrationWorld",
@@ -122723,7 +122697,7 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:146323:writeMigrationWorld",
+            "id": "src/document-storage/atomic-document-storage.ts:146350:writeMigrationWorld",
             "kind": "MethodDeclaration",
             "line": 3151,
             "name": "writeMigrationWorld"
@@ -122765,7 +122739,7 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:146323:writeMigrationWorld",
+          "id": "src/document-storage/atomic-document-storage.ts:146350:writeMigrationWorld",
           "kind": "MethodDeclaration",
           "line": 3151,
           "name": "writeMigrationWorld"
@@ -122896,32 +122870,22 @@
           "chain": [
             {
               "column": 1,
-              "file": "test/containers.test.ts",
+              "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test-root:test/containers.test.ts",
+              "id": "test-root:test/document-storage-boundaries.test.ts",
               "kind": "TestRoot",
               "line": 1,
-              "name": "test/containers.test.ts"
+              "name": "test/document-storage-boundaries.test.ts"
             },
             {
-              "column": 176,
-              "file": "test/containers.test.ts",
+              "column": 95,
+              "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/containers.test.ts:1394:<anonymous@44>",
+              "id": "test/document-storage-boundaries.test.ts:27429:<anonymous@479>",
               "kind": "ArrowFunction",
-              "line": 44,
-              "name": "<anonymous@44>",
+              "line": 479,
+              "name": "<anonymous@479>",
               "reason": "external-callback-dispatch"
-            },
-            {
-              "column": 3,
-              "file": "src/storage.ts",
-              "hasBody": true,
-              "id": "src/storage.ts:101125:commitSegmentedStockEvent",
-              "kind": "MethodDeclaration",
-              "line": 1792,
-              "name": "commitSegmentedStockEvent",
-              "reason": "resolved-call"
             },
             {
               "column": 1,
@@ -122947,7 +122911,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:130351:writeProjection",
+              "id": "src/document-storage/atomic-document-storage.ts:130378:writeProjection",
               "kind": "MethodDeclaration",
               "line": 2794,
               "name": "writeProjection",
@@ -122958,12 +122922,12 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:130351:writeProjection",
+            "id": "src/document-storage/atomic-document-storage.ts:130378:writeProjection",
             "kind": "MethodDeclaration",
             "line": 2794,
             "name": "writeProjection"
           },
-          "test": "test/containers.test.ts"
+          "test": "test/document-storage-boundaries.test.ts"
         }
       ],
       "directExecutableEntrypoints": [
@@ -123004,7 +122968,7 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:130351:writeProjection",
+          "id": "src/document-storage/atomic-document-storage.ts:130378:writeProjection",
           "kind": "MethodDeclaration",
           "line": 2794,
           "name": "writeProjection"
@@ -123145,32 +123109,22 @@
           "chain": [
             {
               "column": 1,
-              "file": "test/containers.test.ts",
+              "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test-root:test/containers.test.ts",
+              "id": "test-root:test/document-storage-boundaries.test.ts",
               "kind": "TestRoot",
               "line": 1,
-              "name": "test/containers.test.ts"
+              "name": "test/document-storage-boundaries.test.ts"
             },
             {
-              "column": 176,
-              "file": "test/containers.test.ts",
+              "column": 95,
+              "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/containers.test.ts:1394:<anonymous@44>",
+              "id": "test/document-storage-boundaries.test.ts:27429:<anonymous@479>",
               "kind": "ArrowFunction",
-              "line": 44,
-              "name": "<anonymous@44>",
+              "line": 479,
+              "name": "<anonymous@479>",
               "reason": "external-callback-dispatch"
-            },
-            {
-              "column": 3,
-              "file": "src/storage.ts",
-              "hasBody": true,
-              "id": "src/storage.ts:101125:commitSegmentedStockEvent",
-              "kind": "MethodDeclaration",
-              "line": 1792,
-              "name": "commitSegmentedStockEvent",
-              "reason": "resolved-call"
             },
             {
               "column": 1,
@@ -123196,7 +123150,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:131108:writeReceipt",
+              "id": "src/document-storage/atomic-document-storage.ts:131135:writeReceipt",
               "kind": "MethodDeclaration",
               "line": 2817,
               "name": "writeReceipt",
@@ -123207,12 +123161,12 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:131108:writeReceipt",
+            "id": "src/document-storage/atomic-document-storage.ts:131135:writeReceipt",
             "kind": "MethodDeclaration",
             "line": 2817,
             "name": "writeReceipt"
           },
-          "test": "test/containers.test.ts"
+          "test": "test/document-storage-boundaries.test.ts"
         }
       ],
       "directExecutableEntrypoints": [
@@ -123253,7 +123207,7 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:131108:writeReceipt",
+          "id": "src/document-storage/atomic-document-storage.ts:131135:writeReceipt",
           "kind": "MethodDeclaration",
           "line": 2817,
           "name": "writeReceipt"
@@ -123384,32 +123338,22 @@
           "chain": [
             {
               "column": 1,
-              "file": "test/containers.test.ts",
+              "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test-root:test/containers.test.ts",
+              "id": "test-root:test/document-storage-boundaries.test.ts",
               "kind": "TestRoot",
               "line": 1,
-              "name": "test/containers.test.ts"
+              "name": "test/document-storage-boundaries.test.ts"
             },
             {
-              "column": 176,
-              "file": "test/containers.test.ts",
+              "column": 95,
+              "file": "test/document-storage-boundaries.test.ts",
               "hasBody": true,
-              "id": "test/containers.test.ts:1394:<anonymous@44>",
+              "id": "test/document-storage-boundaries.test.ts:27429:<anonymous@479>",
               "kind": "ArrowFunction",
-              "line": 44,
-              "name": "<anonymous@44>",
+              "line": 479,
+              "name": "<anonymous@479>",
               "reason": "external-callback-dispatch"
-            },
-            {
-              "column": 3,
-              "file": "src/storage.ts",
-              "hasBody": true,
-              "id": "src/storage.ts:101125:commitSegmentedStockEvent",
-              "kind": "MethodDeclaration",
-              "line": 1792,
-              "name": "commitSegmentedStockEvent",
-              "reason": "resolved-call"
             },
             {
               "column": 1,
@@ -123435,7 +123379,7 @@
               "column": 3,
               "file": "src/document-storage/atomic-document-storage.ts",
               "hasBody": true,
-              "id": "src/document-storage/atomic-document-storage.ts:130615:writeReservations",
+              "id": "src/document-storage/atomic-document-storage.ts:130642:writeReservations",
               "kind": "MethodDeclaration",
               "line": 2803,
               "name": "writeReservations",
@@ -123446,12 +123390,12 @@
             "column": 3,
             "file": "src/document-storage/atomic-document-storage.ts",
             "hasBody": true,
-            "id": "src/document-storage/atomic-document-storage.ts:130615:writeReservations",
+            "id": "src/document-storage/atomic-document-storage.ts:130642:writeReservations",
             "kind": "MethodDeclaration",
             "line": 2803,
             "name": "writeReservations"
           },
-          "test": "test/containers.test.ts"
+          "test": "test/document-storage-boundaries.test.ts"
         }
       ],
       "directExecutableEntrypoints": [
@@ -123492,7 +123436,7 @@
           "column": 3,
           "file": "src/document-storage/atomic-document-storage.ts",
           "hasBody": true,
-          "id": "src/document-storage/atomic-document-storage.ts:130615:writeReservations",
+          "id": "src/document-storage/atomic-document-storage.ts:130642:writeReservations",
           "kind": "MethodDeclaration",
           "line": 2803,
           "name": "writeReservations"

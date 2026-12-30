@@ -4430,3 +4430,9 @@ A native applying owner now returns after its fence intent matches, and the coor
 - ACTIVE /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 405442e47d9463ad9e25b502e56de0ffd307eca7. Optimize report refresh and count plan reads.
 
 - RELEASED /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 405442e47d9463ad9e25b502e56de0ffd307eca7. Native stage reads share the verified plan and skip duplicate terminal checks. Dated balances and bounded stock changes use existing facts and the publication fence. No durable contract change. Verified build, documentation guard, formal models, regenerated assurance, check and full test run (3,135 Vitest cases). No open implementation blocker. Next step is full review of the new head.
+
+### 2026-12-30 Freeze the shared operation plan
+
+- Stages of one native operation now reuse a cached plan, and operation reads return parts of it. A write through a returned event changed what later stages published. The adapter freezes the plan once when it is cached, like the memory adapter, so reads still need no copies. No durable contract change.
+- The rejected report case now also checks that its closing read ran exactly once.
+- Passed build, check, formal, regenerated assurance, 39 script checks and 3136 of 3136 Vitest cases. The new plan case fails on the 14eb975 source.
