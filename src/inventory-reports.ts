@@ -7,7 +7,7 @@ import type { InventoryStockPosition } from "./model.js";
 import { inventoryStockPoolRowsFromProjection } from "./picking.js";
 import { inventoryStockRevisionTotals } from "./read-model.js";
 import { inventoryCatalogBootstrapIsAvailable } from "./scoped-catalog-context.js";
-import type { InventoryScopedStockPosition } from "./stock-scope.js";
+import type { InventoryStockReportRow } from "./stock-scope.js";
 import type { InventoryOnceItemWork, InventoryOnceReadSnapshot, InventorySegmentedStockHead } from "./storage.js";
 import type { InventoryWorldState } from "./world.js";
 
@@ -66,7 +66,7 @@ function expiredAt(position: InventoryStockPosition, useBy: number | undefined, 
 }
 
 /** Select dated rows without loading revision definitions or computing stock totals. */
-export function inventoryDatedPositions(rows: Iterable<InventoryScopedStockPosition>, atEpochMs: number): readonly InventoryOnceDatedPosition[] {
+export function inventoryDatedPositions(rows: Iterable<InventoryStockReportRow>, atEpochMs: number): readonly InventoryOnceDatedPosition[] {
   assertInventoryEpochMilliseconds(atEpochMs, "atEpochMs");
   const result: InventoryOnceDatedPosition[] = [];
   for (const { position, effectiveUseByEpochMs } of rows) {
@@ -79,7 +79,7 @@ export function inventoryDatedPositions(rows: Iterable<InventoryScopedStockPosit
 
 /** Use one expiry and quantity calculation for indexed readers and frozen worlds. */
 function summarizeStockOverview(
-  catalog: InventoryCatalogLookup, itemIds: ReadonlySet<string>, rows: Iterable<InventoryScopedStockPosition>, atEpochMs: number,
+  catalog: InventoryCatalogLookup, itemIds: ReadonlySet<string>, rows: Iterable<InventoryStockReportRow>, atEpochMs: number,
 ): InventoryOnceStockOverview {
   const byItem = new Map<string, InventoryOncePhysicalStock["positions"][number][]>();
   for (const itemId of itemIds) byItem.set(itemId, []);
@@ -102,7 +102,7 @@ function summarizeStockOverview(
 }
 
 /** Stream just the requested projection buckets without replaying the journal. */
-export function* inventoryWorldStockRows(world: InventoryWorldState, ids: ReadonlySet<string>): Iterable<InventoryScopedStockPosition> {
+export function* inventoryWorldStockRows(world: InventoryWorldState, ids: ReadonlySet<string>): Iterable<InventoryStockReportRow> {
   for (const itemId of ids) yield* inventoryStockPoolRowsFromProjection(world.projection, { itemId });
 }
 
@@ -118,7 +118,7 @@ export function inventoryWorldStockOverview(
 
 /** Load just the active pointers and signed balance revisions under the captured catalogue root. */
 export async function inventoryIndexedStockOverview(
-  snapshot: InventoryOnceReadSnapshot, head: InventorySegmentedStockHead, rows: readonly InventoryScopedStockPosition[],
+  snapshot: InventoryOnceReadSnapshot, head: InventorySegmentedStockHead, rows: readonly InventoryStockReportRow[],
   itemIds: ReadonlySet<string>, atEpochMs: number, configuredCatalog?: InventoryCatalog,
 ): Promise<InventoryOnceStockOverview> {
   if (configuredCatalog && inventoryCatalogBootstrapIsAvailable(head.catalogRoot, head.recordSequence)) {

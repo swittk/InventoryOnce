@@ -21,7 +21,7 @@ import type { CommitInventorySegmentedCatalogOperationInput, InventoryCatalogPub
 import { resumeInventoryDurableOperation } from "./coordinator.js";
 import type { CommitInventoryCountOperationResult, CommitInventorySegmentedCountOperationInput, InventorySegmentedCountState, ReadInventorySegmentedCountStateInput } from "./scoped-counts.js";
 import { stampInventoryOperationReplay } from "./operation-replay.js";
-import { inventoryStockPoolRowReader, type InventoryScopedStockPool, type InventoryScopedStockPosition } from "./stock-scope.js";
+import { inventoryStockPoolRowReader, type InventoryScopedStockPool, type InventoryScopedStockPosition, type InventoryStockReportRow } from "./stock-scope.js";
 import { assertInventoryStockPlacementAcceptsStock } from "./placement-contents.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { compareInventoryIdentityText } from "./ordering.js";
@@ -469,7 +469,7 @@ export type InventoryOnceReadSnapshot = Pick<InventoryDurableStorage, "guarantee
   /** A complete superset of changed item ids since this revision, or undefined for a full refresh. */
   stockChangesSince?(revision: number): ReadonlySet<string> | undefined;
   /** Signed balances excluding claims. A dated query may omit rows with no inherited expiry. */
-  readStockOverviewRows?(itemIds: ReadonlySet<string>, datedOnly?: boolean): Promise<readonly InventoryScopedStockPosition[]>;
+  readStockOverviewRows?(itemIds: ReadonlySet<string>, datedOnly?: boolean): Promise<readonly InventoryStockReportRow[]>;
   /** Complete lifecycle rows selected by item identity. */
   readItemWork?(itemId: string): Promise<InventoryOnceItemWork>;
 };

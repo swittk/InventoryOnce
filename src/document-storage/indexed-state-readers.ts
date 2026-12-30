@@ -41,7 +41,7 @@ import {
 } from './indexed-state.js';
 import type { InventoryOnceStateRecordQuery } from './document-port.js';
 import { InventoryOnceIndexedReservations } from './indexed-reservations.js';
-import { inventoryStockPoolRowReader } from '../stock-scope.js';
+import { inventoryStockPoolRowReader, type InventoryStockReportRow } from '../stock-scope.js';
 
 /** One revision-bound indexed reader; public planners recheck its revision after reading. */
 export class InventoryOnceIndexedReaders {
@@ -666,7 +666,7 @@ export class InventoryOnceIndexedReaders {
   }
 
   /** Read item postings in bounded unions. A small selection must never become a whole-stock scan. */
-  async stockOverviewRows(itemIds: ReadonlySet<string>, datedOnly = false): Promise<InventoryScopedStockPool['positions']> {
+  async stockOverviewRows(itemIds: ReadonlySet<string>, datedOnly = false): Promise<readonly InventoryStockReportRow[]> {
     if (!itemIds.size || !this.roots.position.count) return [];
     const ids = [...itemIds];
     if (datedOnly) return this.datedStockRows(ids);
@@ -683,7 +683,7 @@ export class InventoryOnceIndexedReaders {
   }
 
   /** Join dated lot and placement definitions to current balances without loading undated stock. */
-  private async datedStockRows(ids: readonly string[]): Promise<InventoryScopedStockPool['positions']> {
+  private async datedStockRows(ids: readonly string[]): Promise<readonly InventoryStockReportRow[]> {
     const placementNodes = createInventorySparseRecord<InventoryProjectedPlacementNodeDefinition>();
     const nodes = new Set<string>();
     for (const row of await this.state.facts({ recordKind: Kind.PlacementDefinition, hasUseBy: true })) {
@@ -736,7 +736,7 @@ export class InventoryOnceIndexedReaders {
     const readRow = inventoryStockPoolRowReader({
       lots, placementNodes, placementNodeIdByEmbodiedSerialIdentity: createInventorySparseRecord<string>(),
     }, /** Follow the captured path to the earliest applicable cutoff. */ id => ancestors.get(id)?.parentNodeId);
-    const positions: InventoryScopedStockPool['positions'][number][] = [];
+    const positions: InventoryStockReportRow[] = [];
     for (const { position, layerStartedAtEpochMs } of selected.values()) positions.push(readRow(position, layerStartedAtEpochMs));
     return positions;
   }

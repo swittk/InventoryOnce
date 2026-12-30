@@ -4464,3 +4464,6 @@ A native applying owner now returns after its fence intent matches, and the coor
 - ACTIVE /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 2abedf2e4181da4b168152c9c3c12dc8a292dd91. Preview a revision transition against proposed definitions using selected keys and stock only.
 
 - RELEASED /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 2abedf2e4181da4b168152c9c3c12dc8a292dd91. Reused admission and keyed lookups for read-only proposed revision previews. Build, formal, assurance, check, 39 script checks and 3140 tests passed. No blockers. Continue full review on new head.
+
+- PR #11 review of 10035fa: report rows now use `InventoryStockReportRow`, which omits `embodiedPlacementNodeId`. The full pool row says an absent binding means no live node, but report reads never look it up. Rejected loading the binding because no report uses it. Types only, no storage or runtime change.
+- Passed build, check, formal, regenerated assurance, 39 script checks and 3140 of 3140 Vitest cases. No test added because behavior is unchanged.
