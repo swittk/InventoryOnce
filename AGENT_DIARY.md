@@ -4460,3 +4460,7 @@ A native applying owner now returns after its fence intent matches, and the coor
 - Dated stock rows now capture parents for every returned row. Rows matched only by a dated lot had lost their undated ancestors, which the scoped row contract includes. Undated balances are still not loaded.
 - The overlapping reader case also compares event contents.
 - Passed build, check, formal, regenerated assurance, 39 script checks and 3138 of 3138 Vitest cases. The new receipt and ancestry checks fail on the f0c7fd0 source.
+
+- ACTIVE /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 2abedf2e4181da4b168152c9c3c12dc8a292dd91. Preview a revision transition against proposed definitions using selected keys and stock only.
+
+- RELEASED /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 2abedf2e4181da4b168152c9c3c12dc8a292dd91. Reused admission and keyed lookups for read-only proposed revision previews. Build, formal, assurance, check, 39 script checks and 3140 tests passed. No blockers. Continue full review on new head.

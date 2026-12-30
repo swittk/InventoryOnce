@@ -62,6 +62,28 @@ const request = {
 };
 
 describe("indexed revision transition", () => {
+  it.each([false, true])("previews a proposed active unit without publishing it (canonical=%s)", async canonical => {
+    const { oldInventory, storage, secondCatalog } = await revisionFixture(canonical);
+    await oldInventory.stock.receive({ operationId: "pieces", occurredAtEpochMs: time1,
+      to: { itemId: "subject", placementNodeId: "room" }, amount: stockAmount("20", "piece") });
+    const before = await storage.readSegmentedStockHead();
+    const worlds = vi.spyOn(storage, "readWorld");
+    const extension = {
+      /** New definition for this preview only. */
+      itemRevisions: [secondCatalog.itemRevision(request.toRevisionId)],
+      /** Switch the selected pointer in the preview. */
+      activeItemRevisionIds: { subject: request.toRevisionId },
+    };
+    const preview = await oldInventory.stock.planRevisionTransition(request, extension);
+    expect(preview.applicable).toBe(true);
+    expect(preview.lines).toHaveLength(1);
+    if (!canonical) expect(worlds).not.toHaveBeenCalled();
+    expect(await storage.readSegmentedStockHead()).toEqual(before);
+    expect((await oldInventory.catalog.activeItem("subject")).revisionId).toBe(request.fromRevisionId);
+    await oldInventory.catalog.extend({ operationId: "publish-boxes", occurredAtEpochMs: time1, extension });
+    expect((await oldInventory.stock.planRevisionTransition(request)).lines).toEqual(preview.lines);
+  });
+
   it("preserves revision preview failure when the diagnostic head read fails", async () => {
     const { inventory, storage } = await revisionFixture();
     await inventory.catalog.publish({

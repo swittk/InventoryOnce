@@ -4,10 +4,10 @@
     "callableFields": 25,
     "callbackArgumentFields": 542,
     "callbackResultFields": 496,
-    "fields": 3356,
-    "inputFields": 2671,
+    "fields": 3357,
+    "inputFields": 2672,
     "nullableFields": 9,
-    "optionalFields": 1279,
+    "optionalFields": 1280,
     "outputFields": 1386,
     "recursiveTypeReferences": 6,
     "truncatedTypes": 0,
@@ -75469,6 +75469,33 @@
       "optional": false,
       "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
     },
+    "PrepareInventoryScopedCatalogInput.proposedExtension": {
+      "allowsNull": false,
+      "allowsUndefined": false,
+      "callSignatures": [],
+      "callable": false,
+      "classification": "abstract-semantic",
+      "declaration": "src/scoped-catalog-context.ts",
+      "directions": [
+        "input"
+      ],
+      "discoveredType": "InventoryCatalogExtension",
+      "executableEvidence": [
+        "test/formal-implementation-refinement.test.ts",
+        "test/formal-implementation-conformance.test.ts"
+      ],
+      "formalModels": [
+        "CatalogPublication",
+        "PackagingIdentity",
+        "CompositionRevision",
+        "InventoryOperation",
+        "PublishedHeadCAS",
+        "RepairLiveness"
+      ],
+      "gaps": [],
+      "optional": true,
+      "rationale": "This field changes or observes the abstract catalogue, resource, reservation, count, traceability, migration, authority, or publication state."
+    },
     "PrepareInventoryScopedCatalogInput.storage": {
       "allowsNull": false,
       "allowsUndefined": false,
@@ -80860,5 +80887,5 @@
     ],
     "truncatedTypes": []
   },
-  "surfaceSha256": "0ab3e1a96d80f30ce50f9e2b0311a1d818c88f09bc5f7f7089982da78a0629de"
+  "surfaceSha256": "62775f16cd1de1df8dbce918591d8b83cb0a57a12763382d28c6469bf733a9bc"
 }

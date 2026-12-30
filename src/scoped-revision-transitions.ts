@@ -1,6 +1,6 @@
-import type { InventoryCatalog } from "./catalog.js";
+import { extendInventoryCatalog, type InventoryCatalog } from "./catalog.js";
 import { commitInventoryEvent, type InventoryEventDraft } from "./events.js";
-import { InventoryCatalogRecordKind, InventoryCatalogRevisionConflictError, type InventoryCatalogKey } from "./keyed-catalog-contract.js";
+import { InventoryCatalogRecordKind, InventoryCatalogRevisionConflictError, type InventoryCatalogKey, type InventoryCatalogExtension } from "./keyed-catalog-contract.js";
 import { inventoryStockPositionIdentity } from "./model.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import type { InventoryDeficitPolicy } from "./projection.js";
@@ -129,6 +129,8 @@ export interface ReadInventoryScopedRevisionTransitionPlanInput {
   readonly storage: InventoryDurableStorage;
   /** Complete definitions only for an intentionally configured revision-zero bootstrap. */
   readonly configuredCatalog?: InventoryCatalog;
+  /** Proposed definitions visible only to this preview. */
+  readonly proposedExtension?: InventoryCatalogExtension;
   /** Exact item revisions, equivalence and physical scope chosen by the caller. */
   readonly request: InventoryRevisionTransitionRequest;
 }
@@ -141,7 +143,8 @@ export async function readInventoryScopedRevisionTransitionPlan(
   if (!inventoryStorageSupportsScopedRevisionTransitions(storage)) {
     // The shared bootstrap owner chooses definitions from this same captured canonical world.
     const world = await storage.readWorld();
-    const catalog = inventoryCatalogForCapturedWorld(world, input.configuredCatalog);
+    const current = inventoryCatalogForCapturedWorld(world, input.configuredCatalog);
+    const catalog = input.proposedExtension ? extendInventoryCatalog({ ...input.proposedExtension, catalog: current }) : current;
     return planInventoryRevisionTransitionInContext({
       request, context: inventoryRevisionTransitionContextFromWorld(world, request, catalog),
     });
@@ -151,6 +154,7 @@ export async function readInventoryScopedRevisionTransitionPlan(
       storage,
       ...(input.configuredCatalog === undefined ? {} : { configuredCatalog: input.configuredCatalog }),
       keys: inventoryRevisionTransitionCatalogKeys(request),
+      ...(input.proposedExtension && { proposedExtension: input.proposedExtension }),
     });
     try {
       const context = await readInventoryScopedRevisionTransitionContext({ storage, catalogContext, request });

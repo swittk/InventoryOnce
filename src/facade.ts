@@ -1771,9 +1771,10 @@ export interface InventoryOnceStockApi {
   reclassifyMany(
     input: InventoryOnceReclassifyManyInput
   ): Promise<InventoryOnceEventResult>;
-  /** Preview a prospective stock-definition transition without modifying stock or definitions. */
+  /** Preview stock against published or proposed definitions. After publishing an extension, plan again before committing. */
   planRevisionTransition(
-    request: InventoryRevisionTransitionRequest
+    request: InventoryRevisionTransitionRequest,
+    proposedExtension?: InventoryCatalogExtension,
   ): Promise<InventoryRevisionTransitionPlan>;
   /** Atomically apply a reviewed exact world-fenced definition transition as a distinct accounting fact. */
   transitionRevision(
@@ -3385,11 +3386,12 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
 
   /** Preview the current complete old-revision rows and dependent blockers. */
   async planRevisionTransition(
-    request: InventoryRevisionTransitionRequest
+    request: InventoryRevisionTransitionRequest,
+    proposedExtension?: InventoryCatalogExtension,
   ): Promise<InventoryRevisionTransitionPlan> {
     const { storage, configuredCatalog } = requireInventoryOnceInternals(this.owner);
     return readInventoryScopedRevisionTransitionPlan({
-      storage, request, ...(configuredCatalog === undefined ? {} : { configuredCatalog }),
+      storage, request, ...(proposedExtension && { proposedExtension }), ...(configuredCatalog === undefined ? {} : { configuredCatalog }),
     });
   }
 
