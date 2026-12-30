@@ -1,3 +1,7 @@
+import { inventoryDatedPositions, inventoryWorldStockRows, type InventoryOnceDatedPosition, inventoryIndexedStockOverview, inventoryWorldStockOverview, type InventoryOnceReports, type InventoryOnceStockOverview } from "./inventory-reports.js";
+import type { InventoryOnceItemWork } from "./storage.js";
+export type { InventoryOnceDatedPosition, InventoryOnceReports, InventoryOnceStockOverview, InventoryOncePhysicalStock } from "./inventory-reports.js";
+export type { InventoryOnceItemWork } from "./storage.js";
 import { InventoryPlacementGenealogyRole } from "./scoped-transformation-admission.js";
 import { planInventoryTransformationPreview, readInventoryScopedTransformationPlan } from "./scoped-transformation-preview.js";
 import { readInventoryScopedCollectionSummary, readInventoryScopedFungibilitySummary, readInventoryScopedStockSummary } from "./scoped-summaries.js";
@@ -19,7 +23,8 @@ import { prepareInventoryCompositionOpen, inventoryStorageSupportsSegmentedCompo
 export type { InventoryCompositionOpenPreview } from "./scoped-compositions.js";
 import { commitInventoryCatalogOperation, inventoryCatalogExtensionIntentFingerprint, inventoryStorageSupportsSegmentedCatalog, type InventoryCatalogPublicationResult } from "./scoped-catalog.js";
 export type { InventoryCatalogPublicationResult } from "./scoped-catalog.js";
-import { commitInventoryCountOperation, inventoryStorageSupportsSegmentedCounts } from "./scoped-counts.js";
+import { runInventoryCountOperation, inventoryStorageSupportsSegmentedCounts, type CommitInventoryCountOperationInput, type InventoryCountReconciliationPreview } from "./scoped-counts.js";
+export type { InventoryCountReconciliationPreview } from "./scoped-counts.js";
 import { readInventoryScopedAvailability, type InventoryOnceScopedReadInput, type InventoryOnceScopedReadResult } from "./scoped-availability.js";
 import { readInventoryScopedWhereabouts } from "./scoped-whereabouts.js";
 import type { InventoryWhereaboutsPositionReadState, InventoryWhereaboutsReadState } from "./whereabouts.js";
@@ -94,7 +99,7 @@ import {
 import {
   abandonInventoryCount,
   completeInventoryCount,
-  createInventoryCountReconciliationPlan,
+  planInventoryCountReconciliation,
   observeInventoryCount,
   startInventoryCount,
   type AbandonInventoryCountInput,
@@ -179,7 +184,13 @@ import {
   createInventoryHistoricalRepairEvent,
   InventoryHistoricalRepairMetadataError,
 } from "./historical-repair.js";
-import { loadInventoryHistoricalDependencies } from "./historical-dependencies.js";
+import {
+  captureInventoryHistoricalContext,
+  inventoryHistoricalContextFromWorld,
+  prepareInventoryHistoricalReplay,
+  type InventoryHistoricalDependencies,
+  type InventoryHistoricalPlanningContext,
+} from "./historical-dependencies.js";
 import {
   queryInventoryProjectionEvents,
   type InventoryEventPage,
@@ -301,6 +312,7 @@ import {
   type InventoryStockSummary,
   type ListInventoryPackagingRevisionsInput,
 } from "./read-model.js";
+import { readAfterInventoryFailure } from "./read-after-failure.js";
 import {
   createInventorySparseRecord,
   inventorySparseRecordValue,
@@ -1759,9 +1771,10 @@ export interface InventoryOnceStockApi {
   reclassifyMany(
     input: InventoryOnceReclassifyManyInput
   ): Promise<InventoryOnceEventResult>;
-  /** Preview a prospective stock-definition transition without modifying stock or definitions. */
+  /** Preview stock against published or proposed definitions. After publishing an extension, plan again before committing. */
   planRevisionTransition(
-    request: InventoryRevisionTransitionRequest
+    request: InventoryRevisionTransitionRequest,
+    proposedExtension?: InventoryCatalogExtension,
   ): Promise<InventoryRevisionTransitionPlan>;
   /** Atomically apply a reviewed exact world-fenced definition transition as a distinct accounting fact. */
   transitionRevision(
@@ -1922,6 +1935,8 @@ export interface InventoryOnceCountsApi {
   observe(
     input: InventoryOnceObserveCountInput
   ): Promise<InventoryOnceCountResult>;
+  /** Preview the observed discrepancy using a fresh reconciliation intent. Nothing is reserved or written. */
+  planReconciliation(input: InventoryOnceReconcileCountInput): Promise<InventoryCountReconciliationPreview>;
   /** Reconcile only the discrepancy that existed at observation time. */
   reconcile(
     input: InventoryOnceReconcileCountInput
@@ -1964,6 +1979,14 @@ export interface InventoryOnceWhereaboutsQuery {
 export interface InventoryOnceReadSnapshotApi {
   /** Exact published world revision backing every method on this snapshot. */
   readonly worldRevision: number;
+  /** Last retained record in this frozen journal. */
+  readonly recordSequence: number;
+  /** Current positions with a known lot or placement cutoff. */
+  datedPositions(itemIds: readonly string[], atEpochMs?: number): readonly InventoryOnceDatedPosition[];
+  /** Physical totals and expiry at this publication, including zero balances. */
+  stockOverview(itemIds: readonly string[], atEpochMs?: number): InventoryOnceStockOverview;
+  /** Retained count sheets and reservations from this publication. */
+  itemWork(itemId: string): InventoryOnceItemWork;
   /** Read current positions matching one broad selector. */
   positions(
     selector: InventoryStockSelector
@@ -2035,7 +2058,9 @@ export interface InventoryOnceReadSnapshotApi {
 }
 
 /** Read-only current/history query surface. */
-export interface InventoryOnceReadApi {
+export interface InventoryOnceReadApi extends Pick<InventoryOnceReports, "stockOverview" | "itemWork" | "datedPositions"> {
+  /** Retry a read-only callback if the publication changes. Await all reads inside the callback. */
+  withRevision<T>(read: (reports: InventoryOnceReports) => Promise<T>): Promise<T>;
   /** Freeze one coherent public read surface from exactly one published world. */
   snapshot(): Promise<InventoryOnceReadSnapshotApi>;
   /** Read the latest fully published world revision. */
@@ -2325,6 +2350,36 @@ function inventoryRetainedPackagePositions(event: InventoryEventDraft | undefine
   return positions;
 }
 
+/** Reuse the same assertion, omission and anchor closure across preview and publication. */
+function inventoryRepairDependencies(
+  assertions: readonly InventoryHistoricalAssertion[],
+  omittedAssertionIds: readonly string[]
+): InventoryHistoricalDependencies {
+  return {
+    seedEvents: assertions.map(
+      /** Seed the component with every new physical assertion. */
+      (assertion) => assertion.event
+    ),
+    assertionIds: omittedAssertionIds,
+    proposedAssertionIds: assertions.map(
+      /** Check active assertion identities even in otherwise unrelated pools. */
+      (assertion) => assertion.assertionId
+    ),
+    afterEventIds: collectHistoricalAfterEventIds(assertions),
+  };
+}
+
+/** Select the retained root, every supersession and the proposed replacement's own resources. */
+function inventoryCorrectionDependencies(
+  correctsEventId: string,
+  replacement: InventoryEventDraft | undefined
+): InventoryHistoricalDependencies {
+  return {
+    seedEvents: replacement === undefined ? [] : [replacement],
+    reverseAnchorEventIds: [correctsEventId],
+  };
+}
+
 /**
  * Try one state-dependent correction/repair envelope through adapter-native stock/journal state.
  * Exact world and journal fences make a stale plan decline cleanly to normal coordinator replanning.
@@ -2333,10 +2388,11 @@ async function commitInventorySegmentedHistoricalEventIfEligible(
   owner: InventoryOnce,
   operationId: string,
   intentFingerprint: string,
+  dependencies: InventoryHistoricalDependencies,
   planEvent: (
-    world: InventoryWorldState,
+    context: InventoryHistoricalPlanningContext,
     recordedAtEpochMs: number
-  ) => Promise<InventoryEventDraft>
+  ) => InventoryEventDraft
 ): Promise<InventoryOnceEventResult | undefined> {
   const internals = requireInventoryOnceInternals(owner);
   const retained = await internals.storage.readOperation(operationId);
@@ -2355,25 +2411,29 @@ async function commitInventorySegmentedHistoricalEventIfEligible(
   ) {
     return undefined;
   }
-  const world = await internals.storage.readWorld();
-  const catalog = inventoryCatalogForPublishedWorld(world, internals.configuredCatalog);
-  const recordedAtEpochMs = internals.clock.nowEpochMs();
+  /** Definitions and history captured at the exact head fencing this publication. */
+  let context: InventoryHistoricalPlanningContext;
+  /** One recording time shared by the planned event and its publication. */
+  let recordedAtEpochMs: number;
   let event: InventoryEventDraft;
   try {
-    event = await planEvent(world, recordedAtEpochMs);
+    context = await prepareInventoryHistoricalReplay(internals, dependencies);
+    recordedAtEpochMs = internals.clock.nowEpochMs();
+    event = planEvent(context, recordedAtEpochMs);
   } catch (error) {
-    // The matching operation may publish before either newer catalogue or assertion evidence is read.
-    if (await internals.storage.readOperation(operationId) !== undefined) return undefined;
+    // The matching operation may publish while its catalogue or journal evidence is being read or replayed.
+    if (await readConcurrentInventoryOperation(internals.storage, operationId, error) !== undefined) return undefined;
     throw error;
   }
+  const { head, catalog } = context;
   const committed = await internals.storage.commitSegmentedStockEvent({
-    catalogRoot: world.catalogCommitment,
-    ...(inventoryCatalogBootstrapIsAvailable(world.catalogCommitment, world.projection.lastRecordSequence) ? { initialCatalog: inventoryCatalogSnapshot(catalog) } : {}),
+    catalogRoot: head.catalogRoot,
+    ...(inventoryCatalogBootstrapIsAvailable(head.catalogRoot, head.recordSequence) ? { initialCatalog: inventoryCatalogSnapshot(catalog) } : {}),
     operationId,
     intentFingerprint,
     recordedAtEpochMs,
-    expectedWorldRevision: world.revision,
-    expectedRecordSequence: world.projection.lastRecordSequence,
+    expectedWorldRevision: head.worldRevision,
+    expectedRecordSequence: head.recordSequence,
     deficitPolicy: internals.deficitPolicy,
     event,
   });
@@ -3326,11 +3386,12 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
 
   /** Preview the current complete old-revision rows and dependent blockers. */
   async planRevisionTransition(
-    request: InventoryRevisionTransitionRequest
+    request: InventoryRevisionTransitionRequest,
+    proposedExtension?: InventoryCatalogExtension,
   ): Promise<InventoryRevisionTransitionPlan> {
     const { storage, configuredCatalog } = requireInventoryOnceInternals(this.owner);
     return readInventoryScopedRevisionTransitionPlan({
-      storage, request, ...(configuredCatalog === undefined ? {} : { configuredCatalog }),
+      storage, request, ...(proposedExtension && { proposedExtension }), ...(configuredCatalog === undefined ? {} : { configuredCatalog }),
     });
   }
 
@@ -3459,30 +3520,18 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
     input: InventoryOnceHistoricalRepairInput
   ): Promise<InventoryOnceHistoricalRepairPlan> {
     const internals = requireInventoryOnceInternals(this.owner);
-    const world = await internals.storage.readWorld();
-    const catalog = inventoryCatalogForPublishedWorld(world, internals.configuredCatalog);
-    const assertions = buildInventoryHistoricalAssertions(
-      catalog,
-      input
-    );
+    const captured = await captureInventoryHistoricalContext(internals);
+    /** Preserve the chosen defaults if a publication races dependency capture. */
+    const selectedPlans: InventoryOnceReplacementPlan[] = [];
+    const assertions = buildInventoryHistoricalAssertions(captured.catalog, input, undefined, selectedPlans);
     const omittedAssertionIds = normalizeHistoricalAssertionIds(
       input.omittedAssertionIds ?? [],
       "omitted historical assertionId"
     );
-    const historyEvents = await loadInventoryHistoricalDependencies({
-      storage: internals.storage,
-      projection: world.projection,
-      seedEvents: assertions.map(
-        /** Select one embedded assertion event as a dependency seed. */
-        (assertion) => assertion.event
-      ),
-      assertionIds: omittedAssertionIds,
-      proposedAssertionIds: assertions.map(
-        /** Check each proposed identity through the forward-only assertion index. */
-        (assertion) => assertion.assertionId
-      ),
-      afterEventIds: collectHistoricalAfterEventIds(assertions),
-    });
+    const { catalog, head, history } = await prepareInventoryHistoricalReplay(
+      internals, inventoryRepairDependencies(assertions, omittedAssertionIds), captured
+    );
+    for (const plan of selectedPlans) assertReplacementPlanRevisionSelectionCurrent(plan, catalog);
     try {
       const planned = createInventoryHistoricalRepairEvent(
         {
@@ -3500,12 +3549,11 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
             : { sourceReference: input.sourceReference }),
           ...(input.reason === undefined ? {} : { reason: input.reason }),
           ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
-          catalog: catalog,
-          projection: world.projection,
+          catalog,
+          ...history,
           recordedAtEpochMs: internals.clock.nowEpochMs(),
           assertions,
           omittedAssertionIds,
-          ...(historyEvents === undefined ? {} : { historyEvents }),
         },
         internals.deficitPolicy
       );
@@ -3514,7 +3562,7 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
       }
       return {
         valid: true,
-        basedOnWorldRevision: world.revision,
+        basedOnWorldRevision: head.worldRevision,
         event: planned.event,
         impact: planned.event.historicalImpact,
       };
@@ -3522,14 +3570,14 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
       if (error instanceof InventoryHistoricalReplayConflictError) {
         return {
           valid: false,
-          basedOnWorldRevision: world.revision,
+          basedOnWorldRevision: head.worldRevision,
           conflict: error.conflict,
         };
       }
       if (error instanceof InventoryHistoricalRepairMetadataError) {
         return {
           valid: false,
-          basedOnWorldRevision: world.revision,
+          basedOnWorldRevision: head.worldRevision,
           conflict: { code: "invalid-history", message: error.message },
         };
       }
@@ -3574,28 +3622,13 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
       omittedAssertionIds,
       inventoryMetadataFingerprint(input.metadata),
     ]);
-    /** Rebuild one exact repair envelope against a supplied published head. */
-    const planEvent = async (
-      world: InventoryWorldState,
+    const dependencies = inventoryRepairDependencies(assertions, omittedAssertionIds);
+    /** Validate captured choices at the exact replay head, including coordinator retries. */
+    const planEvent = (
+      { catalog, history }: InventoryHistoricalPlanningContext,
       recordedAtEpochMs: number
-    ): Promise<InventoryEventDraft> => {
-      /** Validate captured default choices at every native or canonical planning head. */
-      const catalog = inventoryCatalogForPublishedWorld(world, internals.configuredCatalog);
+    ): InventoryEventDraft => {
       for (const plan of selectedPlans) assertReplacementPlanRevisionSelectionCurrent(plan, catalog);
-      const historyEvents = await loadInventoryHistoricalDependencies({
-        storage: internals.storage,
-        projection: world.projection,
-        seedEvents: assertions.map(
-          /** Select one embedded assertion event as a dependency seed. */
-          (assertion) => assertion.event
-        ),
-        assertionIds: omittedAssertionIds,
-        proposedAssertionIds: assertions.map(
-          /** Check each proposed identity through the forward-only assertion index. */
-          (assertion) => assertion.assertionId
-        ),
-        afterEventIds: collectHistoricalAfterEventIds(assertions),
-      });
       return createInventoryHistoricalRepairEvent(
         {
           operationId: input.operationId,
@@ -3613,11 +3646,10 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
           ...(input.reason === undefined ? {} : { reason: input.reason }),
           ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
           catalog,
-          projection: world.projection,
+          ...history,
           recordedAtEpochMs,
           assertions,
           omittedAssertionIds,
-          ...(historyEvents === undefined ? {} : { historyEvents }),
         },
         internals.deficitPolicy
       ).event;
@@ -3627,6 +3659,7 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
         this.owner,
         input.operationId,
         intentFingerprint,
+        dependencies,
         planEvent
       );
     if (segmented !== undefined) return segmented;
@@ -3640,7 +3673,9 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
       deficitPolicy: internals.deficitPolicy,
       /** Replan the exact dependency cone against the won published revision. */
       plan: async ({ world, recordedAtEpochMs }) => ({
-        event: await planEvent(world, recordedAtEpochMs),
+        event: planEvent(await prepareInventoryHistoricalReplay(
+          internals, dependencies, inventoryHistoricalContextFromWorld(internals, world)
+        ), recordedAtEpochMs),
       }),
     });
     return createInventoryOnceEventResult(result);
@@ -3651,35 +3686,24 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
     input: InventoryOnceCorrectInput
   ): Promise<InventoryOnceCorrectionPlan> {
     const internals = requireInventoryOnceInternals(this.owner);
-    const world = await internals.storage.readWorld();
-    const catalog = inventoryCatalogForPublishedWorld(world, internals.configuredCatalog);
+    const captured = await captureInventoryHistoricalContext(internals);
     const replacementPlans = new InventoryOnceReplacementPlansImplementation(
-      catalog,
+      captured.catalog,
       `${input.operationId}:replacement`
     );
     const opaqueReplacement = input.replaceWith(replacementPlans);
     const replacement = readReplacementEventDraft(opaqueReplacement);
-    const root = inventorySparseRecordValue(
-      world.projection.events,
-      input.correctsEventId
+    const { catalog, head, history } = await prepareInventoryHistoricalReplay(
+      internals, inventoryCorrectionDependencies(input.correctsEventId, replacement), captured
     );
-    const historyEvents = await loadInventoryHistoricalDependencies({
-      storage: internals.storage,
-      projection: world.projection,
-      seedEvents: [
-        ...(root === undefined ? [] : [root]),
-        ...(replacement === undefined ? [] : [replacement]),
-      ],
-      reverseAnchorEventIds: [input.correctsEventId],
-    });
+    assertReplacementPlanRevisionSelectionCurrent(opaqueReplacement, catalog);
     try {
       const event = createInventoryCorrectionEvent(
         {
-          catalog: catalog,
-          projection: world.projection,
+          catalog,
+          ...history,
           correctsEventId: input.correctsEventId,
           ...(replacement === undefined ? {} : { replacement }),
-          ...(historyEvents === undefined ? {} : { historyEvents }),
           operationId: input.operationId,
           occurredAtEpochMs: input.occurredAtEpochMs,
           ...(input.actorId === undefined ? {} : { actorId: input.actorId }),
@@ -3702,7 +3726,7 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
       }
       return {
         valid: true,
-        basedOnWorldRevision: world.revision,
+        basedOnWorldRevision: head.worldRevision,
         event,
         impact: event.historicalImpact,
       };
@@ -3710,7 +3734,7 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
       if (error instanceof InventoryHistoricalReplayConflictError) {
         return {
           valid: false,
-          basedOnWorldRevision: world.revision,
+          basedOnWorldRevision: head.worldRevision,
           conflict: error.conflict,
         };
       }
@@ -3744,34 +3768,19 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
       inventoryMetadataFingerprint(input.metadata),
       readReplacementAuthoredIntent(opaqueReplacement),
     ]);
-    /** Rebuild one exact correction envelope against a supplied published head. */
-    const planEvent = async (
-      world: InventoryWorldState,
+    const dependencies = inventoryCorrectionDependencies(input.correctsEventId, replacement);
+    /** Validate captured choices at the exact replay head, including coordinator retries. */
+    const planEvent = (
+      { catalog, history }: InventoryHistoricalPlanningContext,
       _recordedAtEpochMs: number
-    ): Promise<InventoryEventDraft> => {
-      /** Exact identities remain valid; a captured active default must still select the same revision. */
-      const catalog = inventoryCatalogForPublishedWorld(world, internals.configuredCatalog);
+    ): InventoryEventDraft => {
       assertReplacementPlanRevisionSelectionCurrent(opaqueReplacement, catalog);
-      const root = inventorySparseRecordValue(
-        world.projection.events,
-        input.correctsEventId
-      );
-      const historyEvents = await loadInventoryHistoricalDependencies({
-        storage: internals.storage,
-        projection: world.projection,
-        seedEvents: [
-          ...(root === undefined ? [] : [root]),
-          ...(replacement === undefined ? [] : [replacement]),
-        ],
-        reverseAnchorEventIds: [input.correctsEventId],
-      });
       return createInventoryCorrectionEvent(
         {
           catalog,
-          projection: world.projection,
+          ...history,
           correctsEventId: input.correctsEventId,
           ...(replacement === undefined ? {} : { replacement }),
-          ...(historyEvents === undefined ? {} : { historyEvents }),
           operationId: input.operationId,
           occurredAtEpochMs: input.occurredAtEpochMs,
           ...(input.actorId === undefined ? {} : { actorId: input.actorId }),
@@ -3795,6 +3804,7 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
         this.owner,
         input.operationId,
         intentFingerprint,
+        dependencies,
         planEvent
       );
     if (segmented !== undefined) return segmented;
@@ -3808,7 +3818,9 @@ class InventoryOnceStockImplementation implements InventoryOnceStockApi {
       deficitPolicy: internals.deficitPolicy,
       /** Recalculate the exact dependency cone against the won published revision. */
       plan: async ({ world, recordedAtEpochMs }) => ({
-        event: await planEvent(world, recordedAtEpochMs),
+        event: planEvent(await prepareInventoryHistoricalReplay(
+          internals, dependencies, inventoryHistoricalContextFromWorld(internals, world)
+        ), recordedAtEpochMs),
       }),
     });
     return createInventoryOnceEventResult(result);
@@ -6960,6 +6972,20 @@ function inventoryRetainedOperationEvent(operation: InventoryDurableOperation): 
   return operation.event ?? operation.plan?.event ?? operation.segmentedPlan?.event;
 }
 
+/** Look for a peer that retained this operation while planning failed, without hiding the original failure. */
+async function readConcurrentInventoryOperation(
+  storage: InventoryDurableStorage,
+  operationId: string,
+  planningError: unknown,
+): Promise<InventoryDurableOperation | undefined> {
+  try {
+    return await storage.readOperation(operationId);
+  } catch {
+    // A failed diagnostic lookup cannot establish a retained winner or replace the planning error.
+    throw planningError;
+  }
+}
+
 /** Capture callback intent before mutable planning; a racing retained publication remains authoritative for retry. */
 async function prepareInventoryHistoricalCallback<T>(
   internals: InventoryOnceInternals,
@@ -6969,16 +6995,10 @@ async function prepareInventoryHistoricalCallback<T>(
   const retained = await internals.storage.readOperation(operationId);
   if (retained !== undefined) return build({ retained: inventoryRetainedOperationEvent(retained) });
   try {
-    const world = await internals.storage.readWorld();
-    return build({ catalog: inventoryCatalogForPublishedWorld(world, internals.configuredCatalog) });
+    const { catalog } = await captureInventoryHistoricalContext(internals);
+    return build({ catalog });
   } catch (error) {
-    /** A failed diagnostic lookup cannot establish a retained winner or replace the planning error. */
-    let concurrent: InventoryDurableOperation | undefined;
-    try {
-      concurrent = await internals.storage.readOperation(operationId);
-    } catch {
-      throw error;
-    }
+    const concurrent = await readConcurrentInventoryOperation(internals.storage, operationId, error);
     if (concurrent !== undefined) return build({ retained: inventoryRetainedOperationEvent(concurrent) });
     throw error;
   }
@@ -10467,7 +10487,7 @@ class InventoryOnceCountsImplementation implements InventoryOnceCountsApi {
       input.sourceReference ?? null,
       inventoryMetadataFingerprint(input.metadata),
     ]);
-    const result = await commitInventoryCountOperation({
+    const result = await runInventoryCountOperation({
       ...(internals.configuredCatalog === undefined ? {} : { catalog: internals.configuredCatalog }),
       storage: internals.storage,
       catalogKeys: [...inventoryCatalogKeysForSelector(selector), ...(input.itemRevisionId === undefined ? [] : [{ kind: InventoryCatalogRecordKind.ItemRevision, id: input.itemRevisionId }])],
@@ -10521,7 +10541,7 @@ class InventoryOnceCountsImplementation implements InventoryOnceCountsApi {
       input.observedAtEpochMs,
       observations.map(countObservationFingerprint),
     ]);
-    const result = await commitInventoryCountOperation({
+    const result = await runInventoryCountOperation({
       ...(internals.configuredCatalog === undefined ? {} : { catalog: internals.configuredCatalog }),
       storage: internals.storage,
       catalogKeys: inventoryCatalogKeysForStockLines(observations.map(/** Pin observed stock to its exact counted revision. */ ({ position }) => ({ position, itemRevisionId: position.itemRevisionId }))),
@@ -10555,10 +10575,20 @@ class InventoryOnceCountsImplementation implements InventoryOnceCountsApi {
     return result;
   }
 
+  /** Review the same command against a coherent publication without completing the sheet. */
+  async planReconciliation(input: InventoryOnceReconcileCountInput): Promise<InventoryCountReconciliationPreview> {
+    return runInventoryCountOperation(this.reconciliationCommand(input), "preview");
+  }
+
   /** Reconcile only the discrepancy that existed at physical observation time. */
   async reconcile(
     input: InventoryOnceReconcileCountInput
   ): Promise<InventoryOnceCountResult> {
+    return runInventoryCountOperation(this.reconciliationCommand(input));
+  }
+
+  /** Share timing, exact scope, historical replay and prepared-discrepancy checks across both paths. */
+  private reconciliationCommand(input: InventoryOnceReconcileCountInput): CommitInventoryCountOperationInput {
     const internals = requireInventoryOnceInternals(this.owner);
     const fingerprint = inventoryIntentFingerprint([
       "count-reconcile",
@@ -10567,7 +10597,7 @@ class InventoryOnceCountsImplementation implements InventoryOnceCountsApi {
       input.actorId ?? null,
       input.reason ?? null,
     ]);
-    const result = await commitInventoryCountOperation({
+    return {
       ...(internals.configuredCatalog === undefined ? {} : { catalog: internals.configuredCatalog }),
       storage: internals.storage,
       countId: input.countId,
@@ -10576,7 +10606,7 @@ class InventoryOnceCountsImplementation implements InventoryOnceCountsApi {
       clock: internals.clock,
       deficitPolicy: internals.deficitPolicy,
       /** Derive and freeze the observation-time discrepancy plus terminal count row together. */
-      plan: async ({ catalogForEvents, book, events, recordedAtEpochMs }) => {
+      plan: async ({ reconciliationEvidence, book, recordedAtEpochMs }) => {
         assertInventoryLifecycleTimeWasRecorded(
           input.completedAtEpochMs,
           recordedAtEpochMs,
@@ -10584,13 +10614,8 @@ class InventoryOnceCountsImplementation implements InventoryOnceCountsApi {
         );
         const count = inventorySparseRecordValue(book.counts, input.countId);
         if (count === undefined) throw new Error("Unknown inventory count.");
-        /** Published count state owns exact scope even when an eventless start receipt is no longer retained. */
-        const exactPosition = count.absolutePosition;
-        const relevantEvents = await events(count.selector, exactPosition);
-        const catalog = await catalogForEvents(relevantEvents);
-        const plan = createInventoryCountReconciliationPlan({
-          catalog,
-          events: relevantEvents,
+        const plan = planInventoryCountReconciliation({
+          ...await reconciliationEvidence(count),
           deficitPolicy: internals.deficitPolicy,
           book,
           operationId: input.operationId,
@@ -10620,8 +10645,7 @@ class InventoryOnceCountsImplementation implements InventoryOnceCountsApi {
           countId: input.countId,
         };
       },
-    });
-    return result;
+    };
   }
 
   /** Abandon one non-terminal count without changing physical stock. */
@@ -10635,7 +10659,7 @@ class InventoryOnceCountsImplementation implements InventoryOnceCountsApi {
       input.occurredAtEpochMs,
       input.reason,
     ]);
-    const result = await commitInventoryCountOperation({
+    const result = await runInventoryCountOperation({
       ...(internals.configuredCatalog === undefined ? {} : { catalog: internals.configuredCatalog }),
       storage: internals.storage,
       countId: input.countId,
@@ -10687,7 +10711,7 @@ async function commitAbsoluteCountStart({
   intentFingerprint,
 }: CommitAbsoluteCountStartInput): Promise<InventoryOnceCountResult> {
   const startOperationId = input.operationId;
-  const result = await commitInventoryCountOperation({
+  const result = await runInventoryCountOperation({
     ...(internals.configuredCatalog === undefined ? {} : { catalog: internals.configuredCatalog }),
     storage: internals.storage,
     catalogKeys: [...inventoryCatalogKeysForSelector(requestedSelector),
@@ -10703,7 +10727,7 @@ async function commitAbsoluteCountStart({
     clock: internals.clock,
     deficitPolicy: internals.deficitPolicy,
     /** Resolve the exact bucket against the same world revision the count start publishes from. */
-    plan: async ({ catalog, catalogForPositions, catalogForEvents, book, recordSequence, placementAncestry, positions, events, prepareStartMetadata, recordedAtEpochMs }) => {
+    plan: async ({ catalog, catalogForPositions, reconciliationEvidence, book, recordSequence, placementAncestry, positions, prepareStartMetadata, recordedAtEpochMs }) => {
       assertInventoryLifecycleTimeWasRecorded(
         input.occurredAtEpochMs,
         recordedAtEpochMs,
@@ -10808,11 +10832,8 @@ async function commitAbsoluteCountStart({
         input.operationId,
         "reconcile"
       );
-      const relevantEvents = await events(exactSelector, observedPosition);
-      catalog = await catalogForEvents(relevantEvents);
-      const reconciliation = createInventoryCountReconciliationPlan({
-        catalog,
-        events: relevantEvents,
+      const reconciliation = planInventoryCountReconciliation({
+        ...await reconciliationEvidence(observed.count),
         deficitPolicy: internals.deficitPolicy,
         book: observed.book,
         operationId: reconcileOperationId,
@@ -11563,6 +11584,8 @@ class InventoryOnceReadSnapshotImplementation
 {
   /** Exact published world revision backing this object. */
   readonly worldRevision: number;
+  /** Last retained journal record in the same published world. */
+  readonly recordSequence: number;
   /** Fully published world frozen for every method. */
   private readonly world: InventoryWorldState;
   /** Exact retained catalogue from the same published world. */
@@ -11580,6 +11603,30 @@ class InventoryOnceReadSnapshotImplementation
     this.catalog = catalog;
     this.defaultAtEpochMs = defaultAtEpochMs;
     this.worldRevision = world.revision;
+    this.recordSequence = world.projection.lastRecordSequence;
+  }
+
+  /** Select dated positions from the same projection as the stock overview. */
+  datedPositions(itemIds: readonly string[], atEpochMs = this.defaultAtEpochMs): readonly InventoryOnceDatedPosition[] {
+    return inventoryDatedPositions(inventoryWorldStockRows(this.world, new Set(itemIds)), atEpochMs);
+  }
+
+  /** Resolve the requested physical balances and expiry from this frozen projection. */
+  stockOverview(itemIds: readonly string[], atEpochMs = this.defaultAtEpochMs): InventoryOnceStockOverview {
+    return inventoryWorldStockOverview(this.world, this.catalog, itemIds, atEpochMs);
+  }
+
+  /** Select lifecycle rows without copying the retained records. */
+  itemWork(itemId: string): InventoryOnceItemWork {
+    const counts: InventoryCount[] = [];
+    const reservations: InventoryReservation[] = [];
+    for (const count of Object.values(this.world.counts.counts)) {
+      if (count.selector.itemId === itemId) counts.push(count);
+    }
+    for (const reservation of Object.values(this.world.reservations.reservations)) {
+      if (reservation.selector.itemId === itemId) reservations.push(reservation);
+    }
+    return { counts, reservations };
   }
 
   /** Read current positions matching one broad selector. */
@@ -11845,6 +11892,89 @@ class InventoryOnceReadImplementation implements InventoryOnceReadApi {
   async world(): Promise<InventoryWorldState> {
     const internals = requireInventoryOnceInternals(this.owner);
     return internals.storage.readWorld();
+  }
+
+  /** Keep report evidence and any accompanying façade reads on one published revision. */
+  async withRevision<T>(read: (reports: InventoryOnceReports) => Promise<T>): Promise<T> {
+    const { storage, clock, configuredCatalog } = requireInventoryOnceInternals(this.owner);
+    if (storage.withInventoryReadSnapshot) {
+      return storage.withInventoryReadSnapshot(/** Rebuild the report view on each native retry. */ async (snapshot) => {
+        const head = await snapshot.readSegmentedStockHead();
+        const now = clock.nowEpochMs();
+        let fallback: Promise<InventoryOnceReadSnapshotApi> | undefined;
+        return read({
+          worldRevision: head.worldRevision,
+          recordSequence: head.recordSequence,
+          /** The adapter must cover every intervening revision or report a gap. */
+          stockChangesSince: (revision) => revision === head.worldRevision ? new Set<string>() : snapshot.stockChangesSince?.(revision),
+          /** Skip totals, revision definitions and provably undated balances. */
+          datedPositions: async (itemIds, atEpochMs = now) => {
+            if (!snapshot.readStockOverviewRows) return (await (fallback ??= this.snapshot())).datedPositions(itemIds, atEpochMs);
+            return inventoryDatedPositions(await snapshot.readStockOverviewRows(new Set(itemIds), true), atEpochMs);
+          },
+          /** Use active pointers even when the item has no current balance. */
+          stockOverview: async (itemIds, atEpochMs = now) => {
+            assertInventoryEpochMilliseconds(atEpochMs, "atEpochMs");
+            if (!snapshot.readStockOverviewRows) return (await (fallback ??= this.snapshot())).stockOverview(itemIds, atEpochMs);
+            const ids = new Set(itemIds);
+            const rows = await snapshot.readStockOverviewRows(ids);
+            return inventoryIndexedStockOverview(snapshot, head, rows, ids, atEpochMs, configuredCatalog);
+          },
+          /** The publication fence covers the lifecycle books and the caller's follow-up reads. */
+          itemWork: async (itemId) => snapshot.readItemWork
+            ? snapshot.readItemWork(itemId)
+            : (await (fallback ??= this.snapshot())).itemWork(itemId),
+        });
+      });
+    }
+    // The callback can also issue independent reads, so confirm the revision even on errors.
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const snapshot = await this.snapshot();
+      const { worldRevision } = snapshot;
+      try {
+        const result = await read({
+          worldRevision,
+          recordSequence: snapshot.recordSequence,
+          /** A frozen world has no local repair history. */
+          stockChangesSince: (revision) => revision === worldRevision ? new Set<string>() : undefined,
+          /** Select expiry without materializing revision totals. */
+          datedPositions: async (ids, at) => snapshot.datedPositions(ids, at),
+          /** Reuse this attempt's immutable catalogue and balances. */
+          stockOverview: async (ids, at) => snapshot.stockOverview(ids, at),
+          /** Select work from the same publication as the balances. */
+          itemWork: async (id) => snapshot.itemWork(id),
+        });
+        if ((await storage.readWorld()).revision === worldRevision) return result;
+      } catch (error) {
+        const current = await readAfterInventoryFailure(error, /** Recheck the published world. */ () => storage.readWorld());
+        if (current.revision === worldRevision) throw error;
+      }
+    }
+    throw new Error("Inventory reads could not capture a stable publication.");
+  }
+
+  /** Select dated balances at one publication without loading an entire stock overview. */
+  async datedPositions(itemIds: readonly string[], atEpochMs?: number): Promise<readonly InventoryOnceDatedPosition[]> {
+    if (!requireInventoryOnceInternals(this.owner).storage.withInventoryReadSnapshot) {
+      return (await this.snapshot()).datedPositions(itemIds, atEpochMs);
+    }
+    return this.withRevision(/** Select just the dated balances. */ (reports) => reports.datedPositions(itemIds, atEpochMs));
+  }
+
+  /** Read physical balances in one batch without opening a caller-managed scope. */
+  async stockOverview(itemIds: readonly string[], atEpochMs?: number): Promise<InventoryOnceStockOverview> {
+    if (!requireInventoryOnceInternals(this.owner).storage.withInventoryReadSnapshot) {
+      return (await this.snapshot()).stockOverview(itemIds, atEpochMs);
+    }
+    return this.withRevision(/** Select just this published overview. */ (reports) => reports.stockOverview(itemIds, atEpochMs));
+  }
+
+  /** Read a single item's retained count and reservation books. */
+  async itemWork(itemId: string): Promise<InventoryOnceItemWork> {
+    if (!requireInventoryOnceInternals(this.owner).storage.withInventoryReadSnapshot) {
+      return (await this.snapshot()).itemWork(itemId);
+    }
+    return this.withRevision(/** Select just this item's work. */ (reports) => reports.itemWork(itemId));
   }
 
   /** Read matching positions from one coherent publication; reject after three unstable indexed attempts. */

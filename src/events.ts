@@ -1,6 +1,6 @@
 import type { InventoryCatalogLookup } from "./catalog-lookup.js";
 import type { InventoryCatalogDelta } from "./keyed-catalog-contract.js";
-import { cloneInventoryRetainedData, snapshotInventoryOwnedValue } from "./sparse-record.js";
+import { snapshotInventoryOwnedValue } from "./sparse-record.js";
 import { compareInventoryIdentityText } from "./ordering.js";
 import {
   addInventoryMeasurementTotals,
@@ -562,7 +562,7 @@ function normalizeInventoryHistoricalRepairEvidence(
   }
   const omittedAssertionIds = [...omitted];
   omittedAssertionIds.sort(compareInventoryIdentityText);
-  return cloneInventoryRetainedData({
+  return snapshotInventoryOwnedValue({
     assertions, omittedAssertionIds,
     // Lifetime authority is derived by the historical planner from its accepted replay.
     ...(evidence.embodimentRetirements === undefined || evidence.embodimentRetirements.length === 0
@@ -673,7 +673,7 @@ function normalizeInventoryHistoricalImpact(
         );
     }
   );
-  return cloneInventoryRetainedData({
+  return snapshotInventoryOwnedValue({
     affectedEventIds,
     whereaboutsIds: orderedWhereaboutsIds,
     deficits,
@@ -920,7 +920,7 @@ export function defineInventoryEvent({
     placementNodeDefinitions
   );
   // Snapshot the complete validated intent, not a hand-maintained subset of optional fact fields.
-  return snapshotInventoryEvent({
+  return snapshotInventoryOwnedValue({
     ...event,
     stockEffects,
     ...(unwitnessed === undefined ? {} : { unwitnessedStockMovements: unwitnessed.movements }),
@@ -937,12 +937,6 @@ export function defineInventoryEvent({
     ...(historicalRepair === undefined ? {} : { historicalRepair }),
     ...(historicalImpact === undefined ? {} : { historicalImpact }),
   });
-}
-
-/** Retain the admitted catalogue graph without recopying its immutable definition delta. */
-function snapshotInventoryEvent<T extends InventoryEventDraft>(event: T): T {
-  return event.catalogDelta === undefined ? cloneInventoryRetainedData(event) :
-    snapshotInventoryOwnedValue(event);
 }
 
 /** Assign durable record time/order after storage has won the operation commit. */
@@ -988,7 +982,7 @@ export function commitInventoryEvent(
   if (!Number.isSafeInteger(recordSequence) || recordSequence <= 0) {
     throw new Error("recordSequence must be a positive safe integer.");
   }
-  return snapshotInventoryEvent({ ...event, recordedAtEpochMs, recordSequence });
+  return snapshotInventoryOwnedValue({ ...event, recordedAtEpochMs, recordSequence });
 }
 
 /** Stable deterministic fingerprint for exact idempotency comparison. */

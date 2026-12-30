@@ -1,20 +1,13 @@
-import type {
-  InventoryDurableStorage,
-  InventorySegmentedStockPlanningCapability,
-} from '../storage-api.js';
+import type { InventoryDurableStorage, InventoryOnceReadSnapshot } from '../storage.js';
 import { inventoryStorageSupportsSegmentedStockPlanning } from '../storage-api.js';
+export type { InventoryOnceReadSnapshot } from '../storage.js';
 
-/** Read-only capabilities; only a native snapshot scope fences them together at one revision. */
-export type InventoryOnceReadSnapshot = Pick<InventoryDurableStorage, 'guarantee'> &
-  Omit<InventorySegmentedStockPlanningCapability, 'commitSegmentedStockEvent'>;
+/** Document snapshots always supply both indexed report readers. */
+export type InventoryOnceDocumentReadSnapshot = InventoryOnceReadSnapshot &
+  Required<Pick<InventoryOnceReadSnapshot, 'readStockOverviewRows' | 'readItemWork'>>;
 
 /** Storage that can fence multiple native reads against one publication revision. */
-export interface InventoryOnceReadSnapshotStorage {
-  /** Await all reads inside the callback and return materialized values, not the live snapshot or readers. */
-  withInventoryReadSnapshot<T>(
-    read: (snapshot: InventoryOnceReadSnapshot) => Promise<T>
-  ): Promise<T>;
-}
+export type InventoryOnceReadSnapshotStorage = Required<Pick<InventoryDurableStorage, 'withInventoryReadSnapshot'>>;
 
 /** Discover the complete advertised read subset; stock-pool support alone does not imply it. */
 function supportsSnapshotReads(storage: InventoryDurableStorage): storage is InventoryDurableStorage & InventoryOnceReadSnapshot {
@@ -30,8 +23,7 @@ export async function withInventoryReadSnapshot<T>(
   read: (snapshot: InventoryOnceReadSnapshot) => Promise<T>
 ): Promise<T> {
   // The optional native scope supplies its own complete reader, not necessarily methods on its host.
-  const scoped = storage as InventoryDurableStorage & Partial<InventoryOnceReadSnapshotStorage>;
-  if (typeof scoped.withInventoryReadSnapshot === 'function') return scoped.withInventoryReadSnapshot(read);
+  if (storage.withInventoryReadSnapshot) return storage.withInventoryReadSnapshot(read);
   if (!supportsSnapshotReads(storage)) {
     throw new Error('Inventory read snapshot requires all indexed stock planning reads.');
   }

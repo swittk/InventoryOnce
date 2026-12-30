@@ -24,6 +24,9 @@ export interface InventoryScopedStockPosition {
   readonly embodiedPlacementNodeId?: string;
 }
 
+/** Signed balance for physical reports, which do not look up serial embodiment. */
+export type InventoryStockReportRow = Omit<InventoryScopedStockPosition, "embodiedPlacementNodeId">;
+
 /**
  * Lifecycle and exact-hold evidence for a scoped stock read, not a complete reservation.
  * Allocations may include only positions in the pool. An empty list denotes a genuine

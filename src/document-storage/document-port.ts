@@ -73,6 +73,14 @@ export interface InventoryOnceStateRecordQuery {
   readonly recordKind: string;
   /** Exact item identity when the requested facts are item-scoped. */
   readonly itemId?: string;
+  /** Union of exact item postings, intersected with other supplied filters. */
+  readonly itemIds?: readonly string[];
+  /** Exact item-qualified lot identities on current positions. */
+  readonly lotIdentities?: readonly string[];
+  /** Only definitions with an explicit lot or placement cutoff. */
+  readonly hasUseBy?: true;
+  /** Direct children of any selected placement parent. */
+  readonly parentNodeIds?: readonly string[];
   /** Selected retained item revisions. */
   readonly itemRevisionIds?: readonly string[];
   /** Selected direct placements. */

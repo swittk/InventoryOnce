@@ -10,7 +10,7 @@ import { inventoryReservationRevisionDependencyKeys, inventoryCountRevisionDepen
 import { prepareInventoryCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
 import { inventoryCatalogBootstrapIsAvailable, inventoryCatalogKeysForEvent, inventoryStorageSupportsKeyedCatalog } from "./scoped-catalog-context.js";
 import { InMemoryInventoryKeyedCatalogStore, inventoryCatalogRootFromSnapshot } from "./keyed-catalog-store.js";
-import { InventoryCatalogRecordKind, type InventoryCatalogKeyedReader, type ReadInventoryCatalogRecordsInput, type QueryInventoryCatalogRecordsInput, type InventoryCatalogRecord, type InventoryCatalogRecordPage } from "./keyed-catalog-contract.js";
+import { InventoryCatalogRevisionConflictError, InventoryCatalogRecordKind, type InventoryCatalogKeyedReader, type ReadInventoryCatalogRecordsInput, type QueryInventoryCatalogRecordsInput, type InventoryCatalogRecord, type InventoryCatalogRecordPage } from "./keyed-catalog-contract.js";
 import { assertInventoryScopedTransformationAdmission, type InventoryScopedTransformationRelationDelta } from "./scoped-transformation-admission.js";
 import { inventoryTraceabilityRelationIdentity, type InventoryTraceabilityRelation } from "./traceability.js";
 import { inventoryTraceabilityNodeIdentity, type InventoryTraceabilityNodeRef } from "./model.js";
@@ -21,7 +21,7 @@ import type { CommitInventorySegmentedCatalogOperationInput, InventoryCatalogPub
 import { resumeInventoryDurableOperation } from "./coordinator.js";
 import type { CommitInventoryCountOperationResult, CommitInventorySegmentedCountOperationInput, InventorySegmentedCountState, ReadInventorySegmentedCountStateInput } from "./scoped-counts.js";
 import { stampInventoryOperationReplay } from "./operation-replay.js";
-import { inventoryStockPoolRowReader, type InventoryScopedStockPool, type InventoryScopedStockPosition } from "./stock-scope.js";
+import { inventoryStockPoolRowReader, type InventoryScopedStockPool, type InventoryScopedStockPosition, type InventoryStockReportRow } from "./stock-scope.js";
 import { assertInventoryStockPlacementAcceptsStock } from "./placement-contents.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { compareInventoryIdentityText } from "./ordering.js";
@@ -455,12 +455,35 @@ export interface ListApplyingInventoryOperationsInput {
   readonly limit: number;
 }
 
+/** Retained count sheets and reservations for one item, including closed work. */
+export interface InventoryOnceItemWork {
+  /** Count sheets in every lifecycle state. */
+  readonly counts: readonly InventoryCount[];
+  /** Active and closed reservations. */
+  readonly reservations: readonly InventoryReservation[];
+}
+
+/** Read-only stock capabilities fenced by one native publication, with optional report indexes. */
+export type InventoryOnceReadSnapshot = Pick<InventoryDurableStorage, "guarantee"> &
+  Omit<InventorySegmentedStockPlanningCapability, "commitSegmentedStockEvent"> & {
+  /** A complete superset of changed item ids since this revision, or undefined for a full refresh. */
+  stockChangesSince?(revision: number): ReadonlySet<string> | undefined;
+  /** Signed balances excluding claims. A dated query may omit rows with no inherited expiry. */
+  readStockOverviewRows?(itemIds: ReadonlySet<string>, datedOnly?: boolean): Promise<readonly InventoryStockReportRow[]>;
+  /** Complete lifecycle rows selected by item identity. */
+  readItemWork?(itemId: string): Promise<InventoryOnceItemWork>;
+};
+
 /** Generic durable adapter contract; inventory semantics stay outside the adapter. */
 export interface InventoryDurableStorage {
+  /** Retry the callback if the publication changes before its reads finish. */
+  withInventoryReadSnapshot?<T>(read: (snapshot: InventoryOnceReadSnapshot) => Promise<T>): Promise<T>;
   /** Adapter's real transaction/publication guarantee. */
   readonly guarantee: InventoryStorageGuarantee;
   /** Read the latest fully published world; staged plans are invisible. */
   readWorld(): Promise<InventoryWorldState>;
+  /** Read complete definitions for synchronous historical callbacks without projecting the journal. */
+  readInventoryCatalogSnapshot?(catalogRoot: string): InventorySegmentedResult<InventoryCatalogSnapshot>;
   /** Read one durable operation row for replay/repair. */
   readOperation(
     operationId: string
@@ -931,7 +954,7 @@ export class InMemoryInventoryDurableStorage
       revision: () => this.positionSegment.revision(),
       /** Read the authenticated root of current exact positions. */
       contentRoot: () => this.positionSegment.contentRoot(),
-      /** Read one defensive copy by exact identity. */
+      /** Borrow the published position by exact identity. */
       position: (positionId: string) =>
         this.positionSegment.position(positionId),
       /** Read one positive serialized row through the exact serial index. */
@@ -949,7 +972,7 @@ export class InMemoryInventoryDurableStorage
       /** Query one indexed direct-position selector. */
       queryPositions: (selector: InventoryStockSelector) =>
         this.positionSegment.queryPositions(selector, this.placementSegment),
-      /** Explicitly clone the complete canonical position/index view. */
+      /** Materialize the complete index with the same published positions. */
       materialize: () => this.positionSegment.materialize(),
     });
     this.placementSegment = createInMemoryInventorySegmentedPlacementStore({
@@ -973,6 +996,13 @@ export class InMemoryInventoryDurableStorage
   /** Read the published indexed segment without exposing its mutable store. */
   readPositionSegment(): InMemoryInventoryPublishedPositionReader {
     return this.publishedPositionReader;
+  }
+
+  /** Resolve a complete catalogue at the requested publication without flushing pending stock. */
+  readInventoryCatalogSnapshot(catalogRoot: string): InventoryCatalogSnapshot {
+    const current = this.catalogStore.root();
+    if (current !== catalogRoot) throw new InventoryCatalogRevisionConflictError(catalogRoot, current);
+    return this.world.catalogCommitment === current ? this.world.catalog : this.catalogStore.materialize();
   }
 
   /** Read exact committed catalogue rows through the captured root fence. */
@@ -1215,6 +1245,11 @@ export class InMemoryInventoryDurableStorage
     };
   }
 
+
+  /** A direct count can use current stock when the entire observed prefix fits its physical cut. */
+  readInventoryOccurrenceBound(sequence: number): number | undefined {
+    return this.eventJournal.occurrenceBoundThrough(sequence);
+  }
 
   /** Read one published count and one immutable lifecycle operation without traversing count history. */
   readSegmentedCountState(input: ReadInventorySegmentedCountStateInput): InventorySegmentedCountState {
@@ -2415,7 +2450,7 @@ export class InMemoryInventoryDurableStorage
       return completed.receipt;
     }
     if (stored.value.state === InventoryDurableOperationState.Completed) {
-      return structuredClone(stored.value.receipt);
+      return stored.value.receipt;
     }
     if (stored.value.state === InventoryDurableOperationState.Aborted) {
       throw new Error("Aborted inventory operation cannot complete.");
@@ -2514,7 +2549,7 @@ export class InMemoryInventoryDurableStorage
       operationId
     );
     await this.fire(InventoryStorageWriteStage.Complete, "after", operationId);
-    return structuredClone(plan.receipt);
+    return plan.receipt;
   }
 
   /** Publish only event-touched stock rows into the indexed hot-state position segment. */
@@ -2566,9 +2601,8 @@ export class InMemoryInventoryDurableStorage
     if (operation === undefined) return retainedEvent === undefined ? undefined : null;
     assertSameInventoryOperationIntent(operation, intentFingerprint);
     if (operation.state !== InventoryDurableOperationState.Completed) return null;
-    /** A completed exact retry needs a defensive payload copy; changed or applying retries do not. */
-    const event = stored === undefined ? retainedEvent
-      : stored.event === undefined ? this.eventJournal.eventByOperation(operationId) : structuredClone(stored.event);
+    /** A compact operation can leave the immutable event in the journal alone. */
+    const event = stored === undefined ? retainedEvent : stored.event ?? this.eventJournal.eventByOperation(operationId);
     if (event === undefined) return null;
     return {
       worldRevision: operation.receipt.worldRevision,
@@ -2756,7 +2790,7 @@ export class InMemoryInventoryDurableStorage
     return {
       worldRevision: receipt.worldRevision,
       recordedAtEpochMs: input.recordedAtEpochMs,
-      event: structuredClone(event),
+      event,
       replayed: false,
     };
   }
@@ -2914,7 +2948,7 @@ export class InMemoryInventoryDurableStorage
     return {
       worldRevision: receipt.worldRevision,
       recordedAtEpochMs: input.recordedAtEpochMs,
-      event: structuredClone(event),
+      event,
       replayed: false,
     };
   }

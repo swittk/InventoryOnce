@@ -1,3 +1,4 @@
+import { extendInventoryOccurrenceBound } from '../stock-age.js';
 import type {
   InventoryCommittedEvent,
   InventoryEventPage,
@@ -32,6 +33,7 @@ export const INVENTORY_ONCE_JOURNAL_POSTING_FAMILY = 'journal-posting';
 /** Fields of the original committed-event document encoding. */
 const eventFields: InventoryOnceAtomicClassFields = {
   namespaceId: 'String', recordSequence: 'Number', eventJson: 'String', eventDigest: 'String',
+  occurrenceBound: 'Number',
 };
 /** Fields of the original journal posting document encoding. */
 const postingFields: InventoryOnceAtomicClassFields = {
@@ -77,6 +79,22 @@ interface JournalWindow {
 
 /** Persist only committed events. The publication head fences visibility of all journal pages. */
 export class InventoryOnceIndexedJournal {
+  /** Remember only the last successfully stored prefix so sequential appends require no extra read. */
+  private indexedThrough = 0;
+  /** Even negative epoch timestamps are valid. Sequence zero has no limiting occurrence. */
+  private occurrenceBound = Number.MIN_SAFE_INTEGER;
+
+  /** Resolve one immutable prefix after a reopen or a peer append. Every committed row carries its prefix bound. */
+  async occurrenceBoundThrough(sequence: number): Promise<number> {
+    if (sequence === 0) return Number.MIN_SAFE_INTEGER;
+    if (sequence === this.indexedThrough) return this.occurrenceBound;
+    const row = await this.documents.read(INVENTORY_ONCE_JOURNAL_EVENT_FAMILY, this.eventId(sequence));
+    if (row?.namespaceId !== this.namespaceId || row.recordSequence !== sequence ||
+        typeof row.occurrenceBound !== 'number' || !Number.isSafeInteger(row.occurrenceBound))
+      throw new Error('InventoryOnce journal occurrence bound is unavailable at the published sequence.');
+    return row.occurrenceBound;
+  }
+
   /** Bind the posting index to one portable document namespace. */
   constructor(
     /** Portable row storage with bounded posting reads. */
@@ -258,13 +276,19 @@ export class InventoryOnceIndexedJournal {
       for (const key of inventoryEventResourceKeys(assertion.event)) keys.add(key);
       for (const key of inventoryEventDependencyIndexKeys(assertion.event)) keys.add(key);
     }
+    // Never infer the entire prefix from the last event. A late receipt can predate any earlier row.
+    const previous = await this.occurrenceBoundThrough(event.recordSequence - 1);
+    const occurrenceBound = extendInventoryOccurrenceBound(previous, event);
     const eventJson = JSON.stringify(event);
     await this.createRow(INVENTORY_ONCE_JOURNAL_EVENT_FAMILY, this.eventId(event.recordSequence), {
       namespaceId: this.namespaceId,
       recordSequence: event.recordSequence,
       eventJson,
       eventDigest: inventoryOnceDurableDigest(eventJson),
+      occurrenceBound,
     });
+    this.indexedThrough = event.recordSequence;
+    this.occurrenceBound = occurrenceBound;
     // Keep bounded parallel writes for independent postings from the same event.
     const postings: Promise<void>[] = [];
     for (const key of keys) {
@@ -289,8 +313,11 @@ export class InventoryOnceIndexedJournal {
   /** Yield bounded pages of exact retained event rows; postings identify only relevant sequences. */
   private async *pages(
     window: JournalWindow,
+    limit: number,
     resourceKeys?: readonly string[]
   ): AsyncGenerator<readonly InventoryCommittedEvent[]> {
+    // Fetch the requested window plus the cursor witness. Grow only when filtering is sparse.
+    let pageSize = Math.min(JOURNAL_PAGE_SIZE, limit + 1);
     let first = window.first;
     while (window.step === 1 ? first <= window.last : first >= window.last) {
       const sequences: number[] = [];
@@ -301,7 +328,7 @@ export class InventoryOnceIndexedJournal {
           from: Math.min(first, window.last),
           through: Math.max(first, window.last),
           direction: window.step,
-          limit: JOURNAL_PAGE_SIZE,
+          limit: pageSize,
         });
         for (const document of postings) {
           const row = readJournalPosting(document);
@@ -315,7 +342,7 @@ export class InventoryOnceIndexedJournal {
       } else {
         for (
           let sequence = first;
-          sequences.length < JOURNAL_PAGE_SIZE &&
+          sequences.length < pageSize &&
           (window.step === 1 ? sequence <= window.last : sequence >= window.last);
           sequence += window.step
         ) {
@@ -330,6 +357,7 @@ export class InventoryOnceIndexedJournal {
       for (let index = 0; index < sequences.length; index++)
         events.push(this.decode(rows[index], sequences[index]!));
       yield events;
+      pageSize = Math.min(JOURNAL_PAGE_SIZE, pageSize * 2);
       first = sequences[sequences.length - 1]! + window.step;
     }
   }
@@ -377,6 +405,7 @@ export class InventoryOnceIndexedJournal {
         last: window.lastRecordSequence,
         step: window.step,
       },
+      query.limit,
       keys
     )) {
       for (const event of page) {
@@ -414,7 +443,7 @@ export class InventoryOnceIndexedJournal {
       throw new Error('Invalid InventoryOnce resource event query.');
     const keys = [...new Set(input.resourceKeys)];
     const events: InventoryCommittedEvent[] = [];
-    for await (const page of this.pages({ first: after + 1, last: through, step: 1 }, keys)) {
+    for await (const page of this.pages({ first: after + 1, last: through, step: 1 }, limit, keys)) {
       for (const event of page) {
         if (events.length === limit) {
           return {

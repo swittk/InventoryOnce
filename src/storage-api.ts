@@ -1,5 +1,5 @@
 /** Retained-event resource and dependency postings shared by native journals and scoped readers. */
-export { inventoryEventResourceKeys, inventoryEventDependencyIndexKeys, inventoryWhereaboutsItemEventKey, inventoryOutgoingGenealogyEventKey } from "./event-query.js";
+export { inventoryEventResourceKeys, inventoryEventDependencyIndexKeys, inventoryWhereaboutsItemEventKey, inventoryOutgoingGenealogyEventKey, inventoryOutgoingLotEventKey } from "./event-query.js";
 export * from "./keyed-catalog-contract.js";
 export {
   prepareInventoryCatalogDelta, inventoryCatalogRecordDigest, inventoryCatalogKeyIdentity,
@@ -33,7 +33,7 @@ export * from "./integrity.js";
 export * from "./world.js";
 
 /** Exact signed stock and claim evidence returned by indexed planning adapters. */
-export type { InventoryScopedStockPool, InventoryScopedStockPosition, InventoryScopedReservationEvidence } from "./stock-scope.js";
+export type { InventoryScopedStockPool, InventoryScopedStockPosition, InventoryStockReportRow, InventoryScopedReservationEvidence } from "./stock-scope.js";
 
 /** Scoped physical availability for indexed stock/lot readers. */
 export { readInventoryScopedStockAvailability, type ReadInventoryScopedStockAvailabilityInput } from "./scoped-availability.js";

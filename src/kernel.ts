@@ -18,7 +18,15 @@ export * from "./canonical.js";
 /** Declarative command -> event-draft constructors. */
 export * from "./commands.js";
 /** Movement-safe physical-count state machine. */
-export * from "./counts.js";
+export {
+  InventoryCountStatus, InventoryCountOperationKind, emptyInventoryCountBook,
+  startInventoryCount, observeInventoryCount, createInventoryCountReconciliationPlan,
+  completeInventoryCount, abandonInventoryCount,
+  type InventoryCountObservationLine, type InventoryCount, type InventoryCountOperation,
+  type InventoryCountBook, type InventoryCountBookResult, type StartInventoryCountInput,
+  type ObserveInventoryCountInput, type CreateInventoryCountReconciliationPlanInput,
+  type InventoryCountReconciliationPlan, type CompleteInventoryCountInput, type AbandonInventoryCountInput,
+} from "./counts.js";
 /** Append-only event-correction planner. */
 export * from "./corrections.js";
 /** Shared corrected/late historical replay planner. */

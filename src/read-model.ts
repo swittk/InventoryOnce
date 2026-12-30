@@ -168,10 +168,11 @@ interface SummarizeInventoryStockPositionsInput {
   readonly positions: readonly InventoryStockPosition[];
 }
 
-/** Aggregate rows already selected at one published stock revision. */
-export function summarizeInventoryStockPositions({
-  catalog, selector, positions,
-}: SummarizeInventoryStockPositionsInput): InventoryStockSummary {
+/** Group once in revision order, preserving the active revision even when it has no balance. */
+function mapStockRevisions<T>(
+  { catalog, selector, positions }: SummarizeInventoryStockPositionsInput,
+  summarize: (item: InventoryItemDefinitionRevision, rows: readonly InventoryStockPosition[]) => T,
+): T[] {
   const positionsByRevision = new Map<
     ItemRevisionId,
     InventoryStockPosition[]
@@ -194,7 +195,7 @@ export function summarizeInventoryStockPositions({
   const orderedRevisionIds = [...revisionIds];
   orderedRevisionIds.sort();
 
-  const revisions: InventoryStockRevisionSummary[] = [];
+  const revisions: T[] = [];
   for (const revisionId of orderedRevisionIds) {
     const item = catalog.itemRevision(revisionId);
     if (item.itemId !== selector.itemId) {
@@ -203,7 +204,28 @@ export function summarizeInventoryStockPositions({
       );
     }
     const revisionPositions = positionsByRevision.get(revisionId) ?? [];
-    revisions.push({
+    revisions.push(summarize(item, revisionPositions));
+  }
+  return revisions;
+}
+
+/** Signed quantities per revision for an overview, without the detailed stock dimension buckets. */
+export function inventoryStockRevisionTotals(input: SummarizeInventoryStockPositionsInput) {
+  return mapStockRevisions(input, /** Use the same exact working digits as the full report. */ (item, rows) => {
+    const total = inventoryMeasurementTotalsFromVector(zeroInventoryMeasurementsForItem(item));
+    for (const row of rows) addInventoryMeasurementTotals(total, row.measurements);
+    return {
+      itemRevisionId: item.revisionId,
+      measurements: materializeInventoryMeasurementTotals(total, item.primaryAxis.axisId),
+    };
+  });
+}
+
+/** Aggregate rows already selected at one published stock revision. */
+export function summarizeInventoryStockPositions(input: SummarizeInventoryStockPositionsInput): InventoryStockSummary {
+  const revisions = mapStockRevisions(input,
+    /** Detailed item reads require all physical, deficit and dimension totals. */
+    (item, revisionPositions) => ({
       itemId: item.itemId,
       itemRevisionId: item.revisionId,
       ...sumRevisionMeasurements(item, revisionPositions),
@@ -244,9 +266,9 @@ export function summarizeInventoryStockPositions({
         (position) => position.key.dispositionAuthorityId
       ),
       qualifiedDimensions: summarizeQualifiedDimensions(revisionPositions),
-    });
-  }
-  return { selector, revisions };
+    })
+  );
+  return { selector: input.selector, revisions };
 }
 
 /** List retained package revisions for one item, optionally restricted to one exact item revision. */

@@ -1,6 +1,20 @@
 import { InventoryEventKind, InventoryTransferLifecycleAction, type InventoryCommittedEvent } from "./events.js";
 import { inventoryStockPositionIdentity } from "./model.js";
 
+/**
+ * Extend a journal prefix's physical time bound without assuming record order is physical order.
+ * An anchor can delay an assertion only as far as another occurrence in this same prefix.
+ * Retaining the maximum across superseded facts can cost a replay but can never hide a later fact.
+ */
+export function extendInventoryOccurrenceBound(previous: number, event: InventoryCommittedEvent): number {
+  let latest = Math.max(previous, event.occurredAtEpochMs);
+  if (event.correctionReplacement) latest = Math.max(latest, event.correctionReplacement.occurredAtEpochMs);
+  for (const assertion of event.historicalRepair?.assertions ?? []) {
+    latest = Math.max(latest, assertion.event.occurredAtEpochMs);
+  }
+  return latest;
+}
+
 /** Internal replay marker for histories that can omit source age or the stock behind a count debit. */
 export const replayEffectiveStockAge = Symbol("replayEffectiveStockAge");
 

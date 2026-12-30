@@ -1,6 +1,8 @@
 # Prospective item-definition revision transitions
 
 InventoryOnce retains every immutable item-definition revision. Publishing a new active revision does not change earlier receipts or current stock buckets. Applications can now preview and perform an explicit **prospective revision transition** for existing stock, without falsely recording production or physical transformation.
+Before publishing a new unit, call `inventory.stock.planRevisionTransition(request, extension)`. This validates the proposed definitions and active pointer against the captured catalogue without saving them. Indexed adapters read the selected stock and dependencies. After `inventory.catalog.extend`, plan again against the published revision before committing the stock change.
+
 
 ## Example: 100 pieces become 10 boxes
 

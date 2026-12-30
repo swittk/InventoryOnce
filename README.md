@@ -195,9 +195,11 @@ The façade groups are:
 - `lots`: define and append-only correct item-scoped lot metadata.
 - `transfers`: prepare, dispatch, partially/fully receive, or release one time-separated physical transfer.
 - `reservations`: reserve, refine, allocate, release, expire, and consume.
-- `counts`: replace one exact absolute bucket or use the longer start/observe/reconcile/abandon lifecycle.
+- `counts` supports both single-position replacement and count sessions. After observing a sheet, call `counts.planReconciliation(input)` with a fresh reconciliation command. It returns the observed `count`, the `basedOnWorldRevision` and an optional adjustment `event`. A matching sheet has no adjustment. Preview uses the same indexed history selection and physical observation time as `counts.reconcile(input)`. It leaves the operation ID available. Reconciliation plans again against current stock. Callers requiring approval of an exact revision must compare the returned revision at publication.
 - `traceability`: associate and disassociate; transformation genealogy comes from `stock.transform`.
 - `read`: scoped physical availability, summaries, allocation previews, positions, whereabouts/history, placement topology, catalogue revisions, events, reservations, counts, global availability/feasibility, and coherent whole-world snapshots.
+
+Treat journal events and stock positions as read-only. Readers may share immutable records across pages and snapshots. Make a copy only if your application needs to edit a result.
 
 The same `operationId` always freezes the same complete intent. An exact retry returns the earlier result. A changed retry fails before planning or writing.
 
@@ -216,6 +218,10 @@ On indexed storage, moving direct contents reads the source's exact rows and imm
 ### Corrections and late historical evidence
 
 Normal applications keep using the existing verbs. Historical capabilities are additive and do not run on ordinary current reads/writes.
+
+On an indexed adapter, previews and eligible native writes read the events connected to the proposed changes. That includes earlier corrections, dependent assertions and graph evidence. Synchronous authoring callbacks can choose any item, so their first use at a new catalogue root may load all definitions. The stock journal remains scoped. A heavily connected history can still require substantial replay.
+
+An adapter can implement `readInventoryCatalogSnapshot(catalogRoot)` alongside the keyed catalogue, published head and resource event readers. Return the complete definitions for that root or signal a catalogue revision conflict. The planner can use a complete published world when capabilities are missing or a concurrent publication changes the captured head. An eligible native write checks the world revision and journal sequence again at publication.
 
 ```ts
 const correction = await inventory.stock.planCorrection({
@@ -482,6 +488,34 @@ touched by the atomic event. The indexes are included in content-root/conformanc
 from the immutable event stream in replay tests, so they remain cache/projection truth rather than a
 second mutable authority.
 
+Use `inventory.read.stockOverview(itemIds, atEpochMs)` for signed `revisionTotals` and
+positions with expiry by item, including items with no balance. For physical and
+deficit totals and groupings by location, lot, owner and other dimensions, use
+`inventory.read.summary(selector)`. Use `inventory.read.itemWork(itemId)` for retained counts and
+reservations, including closed work. For expiry alone, `inventory.read.datedPositions(itemIds, atEpochMs)`
+returns keys with their effective use-by and expired flag, without calculating totals.
+All three are available on a frozen snapshot. The document
+adapter reads current rows and keyed definitions. Storage without those indexes uses the published world.
+
+For a report and related reads at the same revision, await all reads in a read-only callback.
+InventoryOnce retries the callback if another writer publishes before it finishes.
+
+```ts
+const result = await inventory.read.withRevision(async reports => ({
+  revision: reports.worldRevision,
+  overview: await reports.stockOverview(itemIds, atEpochMs),
+  latest: await inventory.read.events({ limit: 8, direction: InventoryEventQueryDirection.Descending }),
+}));
+```
+
+To refresh a previously accepted report, call `reports.stockChangesSince(previousRevision)`
+inside the callback. For the same inventory and selection, refresh the returned item IDs.
+An empty set means no stock changed. An `undefined` result requires a full refresh, for
+example after a missed peer publication or placement change. Time moves independently of
+writes. Refresh expired flags when crossing a use-by instant in either direction. Retain
+the new report only after `withRevision` resolves. The change history is bounded and local
+to the document adapter. It adds no durable records.
+
 Sorting and flow/search work still scales with the selected candidate/claim set. Exact reservation and
 fungibility search retain deterministic safety ceilings and fail closed on adversarially large constrained
 assignments rather than hiding an unbounded operation behind a convenient API. For deliberate full-world
@@ -608,6 +642,9 @@ Opening-snapshot migration treats the current `InventoryStock` and lot state as 
 
 ### Document-backed durable storage
 
+Concurrent full-world reads on one adapter share a reconstruction only when they capture the same publication. A later read can extend its last verified checkpoint with the new immutable journal suffix. A cold open still reads the checkpoint and its entire suffix. Verification of indexed state roots also depends on the size of the published state.
+
+
 This is one optional adapter, not a prerequisite for using InventoryOnce.
 Keep an existing `InventoryDurableStorage` implementation, or use the in-memory
 adapter for a local session. Import document-specific helpers only at the
@@ -666,6 +703,14 @@ A port must make conditional head updates atomic across processes and preserve
 the visibility of immutable writes before head publication. Repair finishes the
 contiguous journal first and then the corresponding current-state pages; a stale
 or interrupted process must never advance a cursor past incomplete writes.
+
+For stock reports, index live facts by namespace, kind, item ID and record key.
+The document writer also derives two searchable columns from the current payload.
+Index `hasUseBy` on lot and placement definitions and `lotIdentity` on balances.
+A dated placement selects descendants through current parent links. A move never
+requires copying the inherited use-by to each balance. These columns stay outside
+journal entries, repair plans and stock roots. Empty identity lists match
+nothing. Apply all filters before limiting the page.
 
 For an adapter driver, pin point, batch, and indexed reads to the primary (or
 equivalent consistency with the repaired head). Indexed pages are ordered by

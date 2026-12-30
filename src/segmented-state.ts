@@ -28,7 +28,7 @@ import {
   type InventoryEventDraft,
 } from "./events.js";
 import {
-  cloneInventoryRetainedData,
+  snapshotInventoryOwnedValue,
   createInventorySparseRecord,
   setInventorySparseRecordValue,
 } from "./sparse-record.js";
@@ -440,7 +440,7 @@ export class InMemoryInventorySegmentedPositionStore
     }
     this.currentRevision = revision;
     for (const position of input.positions ?? []) {
-      const retained = cloneInventoryRetainedData(position);
+      const retained = snapshotInventoryOwnedValue(position);
       const identity = inventoryStockPositionIdentity(retained.key);
       if (this.positions.has(identity)) {
         throw new Error(
@@ -472,12 +472,9 @@ export class InMemoryInventorySegmentedPositionStore
     );
   }
 
-  /** Read one exact row without exposing the store's retained mutable alias. */
+  /** Borrow the published row. A later upsert replaces the entire value. */
   position(positionId: string): InventoryStockPosition | undefined {
-    const position = this.positions.get(positionId);
-    return position === undefined
-      ? undefined
-      : cloneInventoryRetainedData(position);
+    return this.positions.get(positionId);
   }
 
   /** Read one exact positive serialized row through the serial index. */
@@ -663,7 +660,7 @@ export class InMemoryInventorySegmentedPositionStore
         const nodeId = position.key.placementNodeId;
         if (nodeId === undefined || !inventorySegmentedNodeIsInSubtree(nodeId, placement, subtreeMembership)) continue;
       }
-      result.push(cloneInventoryRetainedData(position));
+      result.push(position);
     }
     return result;
   }
@@ -709,7 +706,7 @@ export class InMemoryInventorySegmentedPositionStore
 
     const upserts = new Map<string, InventoryStockPosition>();
     for (const rawPosition of input.upsertPositions ?? []) {
-      const position = cloneInventoryRetainedData(rawPosition);
+      const position = snapshotInventoryOwnedValue(rawPosition);
       const positionId = inventoryStockPositionIdentity(position.key);
       if (upserts.has(positionId)) {
         throw new Error(
@@ -921,7 +918,7 @@ export class InMemoryInventorySegmentedPositionStore
       setInventorySparseRecordValue(
         positions,
         identity,
-        cloneInventoryRetainedData(position)
+        position
       );
     }
     return {
@@ -959,7 +956,7 @@ export class InMemoryInventorySegmentedPositionStore
           `Inventory segmented index references missing position '${identity}'.`
         );
       }
-      result.push(cloneInventoryRetainedData(position));
+      result.push(position);
     }
     return result;
   }

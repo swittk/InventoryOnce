@@ -1,10 +1,11 @@
-import { inventoryCatalogFromSnapshot, inventoryCatalogSnapshot, type InventoryCatalog, type InventoryCatalogSnapshot, type InventoryCompositionDefinitionRevision } from "./catalog.js";
+import { extendInventoryCatalog, inventoryCatalogFromSnapshot, inventoryCatalogSnapshot, type InventoryCatalog, type InventoryCatalogSnapshot, type InventoryCompositionDefinitionRevision } from "./catalog.js";
 import { prepareInventoryExtensibleCatalogLookup, type InventoryCatalogLookup } from "./catalog-lookup.js";
-import { INVENTORY_EMPTY_CATALOG_ROOT } from "./keyed-catalog-admission.js";
+import { INVENTORY_EMPTY_CATALOG_ROOT, prepareInventoryCatalogDelta } from "./keyed-catalog-admission.js";
 import {
   InventoryCatalogQueryIndex,
   InventoryCatalogRecordKind,
   InventoryCatalogRevisionConflictError,
+  type InventoryCatalogExtension,
   type InventoryCatalogKey,
   type InventoryCatalogKeyedReader,
   type QueryInventoryCatalogRecordsInput,
@@ -37,6 +38,8 @@ export interface PrepareInventoryScopedCatalogInput {
   readonly storage: InventoryDurableStorage;
   /** Deliberate complete bootstrap/canonical catalogue, never synthesized for a keyed runtime. */
   readonly configuredCatalog?: InventoryCatalog;
+  /** Validate proposed definitions for a read-only preview at this head. */
+  readonly proposedExtension?: InventoryCatalogExtension;
   /** Exact requested definitions, active pointers or source-package owners. */
   readonly keys: readonly InventoryCatalogKey[];
   /** Complete selected relationship buckets needed by this operation. */
@@ -93,7 +96,8 @@ export async function captureInventoryScopedCatalog(input: CaptureInventoryScope
   if (!inventoryStorageSupportsKeyedCatalog(storage)) {
     // A caller that deliberately binds a complete canonical adapter supplies its real world.
     const world = await storage.readWorld();
-    const catalog = inventoryCatalogForCapturedWorld(world, input.configuredCatalog);
+    const current = inventoryCatalogForCapturedWorld(world, input.configuredCatalog);
+    const catalog = input.proposedExtension ? extendInventoryCatalog({ ...input.proposedExtension, catalog: current }) : current;
     return {
       catalog,
       /** Keep canonical lookup requests on this captured complete catalogue. */
@@ -110,7 +114,9 @@ export async function captureInventoryScopedCatalog(input: CaptureInventoryScope
         // Eventless stock revisions may advance while the same configured genesis remains available.
         if (!inventoryCatalogBootstrapIsAvailable(after.catalogRoot, after.recordSequence) ||
             (input.requireStockFence && !inventoryPublicationHeadsMatch(head, after))) continue;
-        const catalog = input.configuredCatalog;
+        const catalog = input.proposedExtension
+          ? extendInventoryCatalog({ ...input.proposedExtension, catalog: input.configuredCatalog })
+          : input.configuredCatalog;
         return {
           catalog,
           /** Reuse the configured catalogue throughout this captured genesis attempt. */
@@ -119,7 +125,12 @@ export async function captureInventoryScopedCatalog(input: CaptureInventoryScope
           initialCatalog: inventoryCatalogSnapshot(catalog),
         };
       }
+      // Apply the same admission rules as catalog.extend without advancing the published root.
+      const delta = input.proposedExtension && await prepareInventoryCatalogDelta({
+        reader: storage, catalogRoot: head.catalogRoot, extension: input.proposedExtension,
+      });
       const prepared = await prepareInventoryExtensibleCatalogLookup({
+        ...(delta && { admittedRecords: delta.records }),
         reader: storage, catalogRoot: head.catalogRoot, keys: input.keys,
         ...(input.indexes === undefined ? {} : { indexes: input.indexes }),
       });
@@ -273,6 +284,11 @@ export function inventoryCatalogKeysForStockLines(lines: readonly InventoryCatal
 
 /** Collect immutable references needed to validate a built physical event at the current catalogue root. */
 export function inventoryCatalogKeysForEvent(event: InventoryEventDraft): readonly InventoryCatalogKey[] {
+  return inventoryCatalogKeysForEvents([event]);
+}
+
+/** Collect one set of definition keys across a complete selected history, including embedded facts. */
+export function inventoryCatalogKeysForEvents(events: readonly InventoryEventDraft[]): readonly InventoryCatalogKey[] {
   /** Deduplicate exact dependencies while preserving their original first-seen order. */
   const keys = new Map<string, InventoryCatalogKey>();
   /** Every retained physical position names its exact item and optional package definitions. */
@@ -281,7 +297,7 @@ export function inventoryCatalogKeysForEvent(event: InventoryEventDraft): readon
     if (position.packagingRevisionId !== undefined) addCatalogKey(keys, InventoryCatalogRecordKind.PackagingRevision, position.packagingRevisionId);
   }
   /** Embedded historical assertions carry the same exact dependencies as ordinary events. */
-  const pending = [event];
+  const pending = [...events];
   for (const current of pending) {
     // Evidence package references precede physical keys in the existing first-seen dependency order.
     for (const effect of current.stockEffects) {
@@ -328,8 +344,8 @@ export function inventoryCatalogKeysForSelector(selector: InventoryStockSelector
 
 /** Retain one exact namespace-aware catalogue requirement once. */
 function addCatalogKey(keys: Map<string, InventoryCatalogKey>, kind: InventoryCatalogRecordKind, id: string): void {
-  const key = { kind, id };
-  keys.set(JSON.stringify([kind, id]), key);
+  const identity = JSON.stringify([kind, id]);
+  if (!keys.has(identity)) keys.set(identity, { kind, id });
 }
 
 /** Compare every authority component before accepting reads from one published state. */

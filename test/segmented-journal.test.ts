@@ -102,6 +102,49 @@ function benchmarkJournalAppend(
 }
 
 describe("segmented inventory event journal", () => {
+  it("uses one retained event for lookups, public pages and dependency pages", () => {
+    const journal = createInMemoryInventorySegmentedEventJournal();
+    const fact = committedEvent(1, { whereaboutsId: "batch" });
+    journal.append(fact);
+    const retained = journal.event(fact.eventId);
+    expect(retained).toEqual(fact);
+    expect(journal.queryEvents({}).events[0]).toBe(retained);
+    expect(journal.queryEventsByResourceKeys({ resourceKeys: ["event:" + fact.eventId] }).events[0]).toBe(retained);
+    expect(journal.materialize().events[fact.eventId]).toBe(retained);
+  });
+
+  it("retains the maximum physical time at each prefix across late receipts", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    const journal = createInMemoryInventorySegmentedEventJournal();
+    for (const occurredAtEpochMs of [time0, time2, time1]) {
+      const result = await inventory.stock.receive({
+        operationId: "prefix-" + occurredAtEpochMs, occurredAtEpochMs,
+        to: loosePosition("store"), amount: stockAmount("1", "piece"),
+      });
+      journal.append(result.event);
+    }
+    const bounds = [Number.MIN_SAFE_INTEGER, time0, time2, time2, undefined];
+    for (const [sequence, expected] of bounds.entries()) {
+      expect(journal.occurrenceBoundThrough(sequence)).toBe(expected);
+      expect(storage.readInventoryOccurrenceBound(sequence)).toBe(expected);
+    }
+  });
+
+  it("shares the committed stock event across a fresh receipt, its retry and a journal read", async () => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    const receipt = {
+      operationId: "reuse-committed-event", occurredAtEpochMs: time0,
+      to: loosePosition("store"), amount: stockAmount("3", "piece"),
+    };
+    const first = await inventory.stock.receive(receipt);
+    const again = await inventory.stock.receive(receipt);
+    expect(again.replayed).toBe(true);
+    expect(again.event).toBe(first.event);
+    expect((await storage.queryInventoryEvents({})).events[0]).toBe(first.event);
+  });
+
   /** Intersect selected resource dimensions before loading their retained event bodies. */
   it("rejects disjoint posting groups without hydrating events and preserves matching pages", async () => {
     /** Two real item namespaces make each filter common while their conjunction is empty. */

@@ -9,6 +9,7 @@ import {
   type InventoryEventDraft,
 } from "./events.js";
 import {
+  InventoryTraceabilityNodeKind,
   assertInventoryIdentity,
   inventoryLotIdentity,
   inventorySerialIdentity,
@@ -17,7 +18,6 @@ import {
   type InventoryStockPositionKey,
   type InventoryTraceabilityNodeRef,
 } from "./model.js";
-import { cloneInventoryRetainedData } from "./sparse-record.js";
 import { inventoryTraceabilityRelationIdentity } from "./traceability.js";
 import type { InventoryProjectionState } from "./projection.js";
 
@@ -335,7 +335,7 @@ export function inventoryEventQuerySequenceWindow(
   };
 }
 
-/** Build one immutable public page and bind its continuation to this snapshot. */
+/** Borrow the selected immutable facts and bind the continuation to this publication. */
 export function createInventoryEventPage(
   query: NormalizedInventoryEventQuery,
   currentRecordSequence: number,
@@ -344,7 +344,7 @@ export function createInventoryEventPage(
 ): InventoryEventPage {
   const window = inventoryEventQuerySequenceWindow(query, currentRecordSequence);
   const last = events[events.length - 1];
-  return cloneInventoryRetainedData({
+  return {
     throughRecordSequence: window.throughRecordSequence,
     events,
     ...(hasMore && last !== undefined
@@ -358,7 +358,7 @@ export function createInventoryEventPage(
           }),
         }
       : {}),
-  });
+  };
 }
 
 /** Query one canonical projection without depending on object insertion order. */
@@ -623,10 +623,19 @@ function collectOneEventResourceKeys(
       keys.add("relation:" + inventoryTraceabilityRelationIdentity(change.kind, change.from, change.to));
       keys.add("trace-node:" + JSON.stringify([change.from.kind, change.from.id]));
       keys.add("trace-node:" + JSON.stringify([change.to.kind, change.to.id]));
+      if (change.from.kind === InventoryTraceabilityNodeKind.Lot && change.from.itemId !== undefined) keys.add(inventoryOutgoingLotEventKey(change.from.itemId));
       if (change.kind === InventoryTraceabilityRelationKind.Genealogy) keys.add(inventoryOutgoingGenealogyEventKey(change.from));
     }
     if (event.correction !== undefined) keys.add("event:" + event.correction.correctsEventId);
   }
+}
+
+/** Retained outgoing links for all lots of one item, including removed links. */
+export const inventoryOutgoingLotEventKey = (itemId: string): string => "trace-lot-item:" + itemId;
+
+/** Index only the corrections and repairs that rewrite facts of one immutable item revision. */
+export function inventoryRewrittenRevisionEventKey(itemRevisionId: string): string {
+  return "dep:rewritten-revision:" + itemRevisionId;
 }
 
 /** Narrow keys requested while expanding one historical dependency closure. */
@@ -675,8 +684,11 @@ function inventoryEventDependencyKeysForMode(
       keys.add("dep:whereabouts:" + whereaboutsId);
     }
   }
+  /** Edits stay discoverable by revision even when their numeric stock effect is empty. */
+  const rewritesHistory = mode === "index" && (event.correction !== undefined || event.historicalRepair !== undefined);
   for (const assertion of inventoryEventEffectiveAssertions(event)) {
     for (const effect of assertion.stockEffects) {
+      if (rewritesHistory) keys.add(inventoryRewrittenRevisionEventKey(effect.itemRevisionId));
       addInventoryStockPositionDependencyKeys(
         keys,
         effect.itemRevisionId,

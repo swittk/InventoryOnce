@@ -10,16 +10,7 @@ repo = pkg
 # Nested pnpm must not inherit CI=true because repository validation semantics require normal pnpm behavior.
 child_env = os.environ.copy()
 child_env.pop('CI', None)
-# Cached discovered public surface reused by all later assurance-expansion steps.
-surface = json.loads(
-    subprocess.check_output(
-        ["pnpm", "exec", "node", "scripts/formal-implementation-surface.cjs"],
-        cwd=pkg,
-        text=True,
-        env=child_env,
-    )
-)
-# Cached compiler call graph reused by later witness and traceability checks.
+# The graph already resolves its targets from the public surface. Use that same discovery for the manifests.
 call_graph = json.loads(
     subprocess.check_output(
         ["pnpm", "exec", "node", "scripts/formal-implementation-callgraph.cjs"],
@@ -28,6 +19,8 @@ call_graph = json.loads(
         env=child_env,
     )
 )
+surface = call_graph.pop("surface")
+
 # Build one assurance-family declaration with exact model, behavior, and evidence mappings.
 def create_assurance_family(models,invariants,input_mapping,state_projection,result_mapping,retry_relation,rejection_relation,evidence,adapters,status='covered',gaps=()):
  return {'models':models,'invariants':invariants,'inputMapping':input_mapping,'stateProjection':state_projection,'resultMapping':result_mapping,'retryRelation':retry_relation,'rejectionRelation':rejection_relation,'executableEvidence':evidence,'adapterCoverage':adapters,'status':status,'gaps':list(gaps)}
@@ -69,6 +62,7 @@ families['scrap']=create_assurance_family(['RecordedDeficit','InventoryOperation
 families['correction']=create_assurance_family(['CorrectionHistory','InventoryOperation','PublishedHeadCAS'],['OriginalHistoryIsNeverErased','PartialCorrectionDoesNotRewriteCurrentTruth','CorrectedVisibilityRequiresBothNewFacts','VisibleProjectionMatchesLogicalRecordVersion','PartialWritesStayInvisible'],'Corrected root/event reference and replacement plans map to append-only compensating facts, never deletion or mutation of retained history.',['abstractInventoryState','abstractTraceabilityState','abstractOperationResult'],'Result exposes the correction event, retained root chain, revised projection, revision, and replay.','Exact correction intent replays once; changed replacement/supersession under one ID rejects.','Unknown root, correction cycles, over-correction, invalid replacement, or stale base rejects atomically.',[M,'test/traceability-corrections.test.ts','test/projection-index-scale.test.ts',S],['memory','all-operation-failpoints'],gaps=['GAP-COUNT-CORRECTION-HISTORY-REPLAY'])
 families['historical-repair']=create_assurance_family(['HistoricalRepair','CorrectionHistory','RecordedDeficit','InventoryOperation','PublishedHeadCAS'],['OriginalHistoryIsNeverErased','HistoricalRepairIsAtomic','RejectedRepairPreservesCurrentTruth','SerializedConflictNeverPublishes','RejectPolicyNeverPublishesDeficit','RecordedDeficitRemainsExplicit','PublishedRepairAdvancesOneRevision','PartialWritesStayInvisible'],'Stable assertion identities, ordinary physical-event plans, optional durable anchors, and omitted assertion identities map to one deterministic effective-history repair bundle.',['abstractInventoryState','abstractTraceabilityState','abstractOperationResult'],'Plan/commit results expose one atomic repair envelope, exact current delta, retained embedded assertions, affected event/cohort identities, historical deficit intervals, revision, and replay.','Exact repair intent replays the same envelope/result; changed assertion order/content/omission under one operation ID rejects.','Unknown anchor/assertion, duplicate identity, serialized deficit, Reject-mode deficit, invalid downstream history, stale head, or partial publication rejects atomically.',[M,'test/historical-repair.test.ts','test/historical-repair-scale.test.ts','test/event-query.test.ts',S,D],['memory','segmented-memory','all-operation-failpoints'])
 families['read-history']=create_assurance_family(['HistoricalRepair','CorrectionHistory','PublishedHeadCAS'],['OriginalHistoryIsNeverErased','HistoricalRepairIsAtomic','HeadReferencesCompleteWorld'],'Resource/time/kind/correction-lineage filters and a durable-sequence cursor map to one stable retained-event index query.',['abstractInventoryState'],'Result is one ascending durable event page from one published head, including matching embedded historical assertions without rewriting event envelopes.','Read-only query; repeated calls against one head and cursor are equal.','Empty/invalid filters, reversed ranges, malformed cursor/limit, corrupt index, or incoherent adapter head rejects/falls back without state change.',[M,'test/event-query.test.ts','test/historical-repair-scale.test.ts'],['memory','segmented-memory'])
+families['journal-index-key']=create_assurance_family(['HistoricalRepair','CorrectionHistory'],['OriginalHistoryIsNeverErased','HistoricalRepairIsAtomic'],'Item, traceability node, or retained event facts map to the journal keys that select matching history.',['abstractInventoryState'],'Result is one deterministic journal index key, or the distinct keys of one event including its embedded assertions.','Pure helper; equal inputs return equal keys.','Total over typed inputs; it reads and writes no state.',[M,'test/event-query.test.ts','test/segmented-journal.test.ts'],['memory'])
 families['placement-command']=create_assurance_family(['PlacementGraph','ResourceDimensions','UseByReservation','CorrectionHistory','InventoryOperation'],['DirectContentsPublishesTogether','PlacementIsAcyclic','PlacementTargetsAcceptContents','AncestorMovePreservesDirectStockAnchors','ResourceAccounting','ReportMatchesCurrentTruth','OriginalHistoryIsNeverErased'],'Generic node identity/metadata, one direct-parent transition, or an explicit subtree-content action maps to one placement/metadata/resource event.',['abstractInventoryState','abstractOperationResult'],'A topology move changes one parent edge and preserves descendant stock identities. Direct contents publishes immediate child edges and stock rows together, preserving nested anchors. Subtree stock actions retain exact claims and can leave a reported shortage.','Exact placement intent replays once; changed metadata/action/destination rejects.','Unknown node, cycle, rejecting target, optimistic-parent mismatch, or invalid correction rejects atomically.',[M,'test/containers.test.ts','test/traceability-corrections.test.ts','test/projection-index-scale.test.ts',S],['memory','all-operation-failpoints'])
 families['lot-command']=create_assurance_family(['UseByReservation','CorrectionHistory','InventoryOperation'],['ReportMatchesCurrentTruth','OrdinaryAllocationWasUsable','OriginalHistoryIsNeverErased','VisibleProjectionMatchesLogicalRecordVersion'],'Item/lot identity and asserted/corrected metadata map to one immutable lot master chain.',['abstractInventoryState','abstractOperationResult'],'Result exposes effective lot metadata, retained correction provenance, event, revision, and replay without changing quantity.','Exact lot command replays once; changed metadata under one operation identity rejects.','Cross-item lot identity, invalid time, correction cycle, or stale root rejects.',[M,'test/indexed-lot-receipts.test.ts','test/lots.test.ts','test/traceability-corrections.test.ts',S],['memory','all-operation-failpoints'])
 families['reservation']=create_assurance_family(['ReservationSafety','ReservationScope','UseByReservation','InventoryOperation'],['NoOverReservation','NoDoubleConsume','AllocatedClaimsRespectScope','ShortageRequiresCapacityReduction','ConsumedClaimHasEvidence','ReleasedOrExpiredWasNeverConsumed'],'Reservation identity, revision, broad selector, requested quantity, lifecycle time, allocations, and fulfillment map to one claim lifecycle transition.',['abstractInventoryState','abstractReservationState','abstractOperationResult'],'Result maps to exact reservation state/allocations, optional issue event, revision, and replay. Reserve/refine/allocate require full feasibility of the affected competition component formed from old/new claim footprints; unrelated shortages remain globally reported. Admission evidence is in reservation-closure-shortage; the generic lifecycle abstraction does not independently check the component solver.','Exact lifecycle intent replays once; changed claim/request/allocation/fulfillment under the same operation ID rejects.','Infeasible affected competition component, out-of-scope source, double consume, invalid lifecycle time, or terminal transition rejects.',[M,'test/reservations-counts.test.ts','test/review-hardening.test.ts','test/reservation-closure-shortage.test.ts',S],['memory','all-operation-failpoints'])
@@ -179,8 +173,8 @@ def root_family(name,decl):
 def storage_export_family(name):
  # Native publication applies the same retained transfer lifecycle reducer.
  if name == 'applyInventoryTransferLifecycleEvent': return 'transfer-lifecycle'
- # Generic postings and scoped cohort discovery share retained-history semantics.
- if name in {'inventoryEventResourceKeys','inventoryEventDependencyIndexKeys','inventoryWhereaboutsItemEventKey','inventoryOutgoingGenealogyEventKey'}: return 'read-history'
+ # Posting helpers only name journal keys; the event query owns page results.
+ if name in {'inventoryEventResourceKeys','inventoryEventDependencyIndexKeys','inventoryWhereaboutsItemEventKey','inventoryOutgoingGenealogyEventKey','inventoryOutgoingLotEventKey'}: return 'journal-index-key'
  # Exact query matching and evidence selection are observations at one lifecycle cut.
  if name in {'inventoryReservationMatchesQuery','inventoryReservationExactEvidenceForPool'}: return 'read-current'
  # Consumption admission still owns its exact issue and non-worsening shortage rules.
@@ -265,7 +259,11 @@ def kernel_family(name,decl):
  if decl in {'src/canonical.ts','src/model.ts','src/selectors.ts'}: return 'identity-normalization'
  if decl == 'src/catalog.ts': return 'catalog-definition'
  if decl in {'src/allocation.ts','src/picking.ts'}: return 'allocation-helper'
- if decl == 'src/counts.ts': return 'count'
+ # The kernel exposes the count lifecycle and keeps planner evidence private.
+ if decl == 'src/counts.ts' or (decl == 'src/kernel.ts' and name in {
+  'emptyInventoryCountBook', 'startInventoryCount', 'observeInventoryCount',
+  'createInventoryCountReconciliationPlan', 'completeInventoryCount', 'abandonInventoryCount',
+ }): return 'count'
  if decl == 'src/corrections.ts': return 'correction'
  # The kernel explicitly keeps its reservation API separate from working-digit helpers.
  if decl == 'src/reservations.ts' or (decl == 'src/kernel.ts' and name in {
@@ -455,6 +453,7 @@ helper_trace_families = {
  'TRACE-CATALOG-PUBLICATION-REPLAY':'catalog-publication-draft',
  'TRACE-BOUNDED-FACADE-METAMORPHIC-CORPUS':'placement-candidates',
  'TRACE-COUNT-ABSOLUTE-OBSERVATION-MOVEMENT':'placement-candidates',
+ 'TRACE-HISTORICAL-REPAIR-ATOMIC':'journal-index-key',
  'TRACE-PROJECTION-INDEX-SCALE-LOCALITY':'placement-candidates',
  'TRACE-PUBLIC-SURFACE-CALLGRAPH-COMPLETION':'placement-candidates',
  'TRACE-READ-SNAPSHOT-COHERENCE':'placement-candidates',

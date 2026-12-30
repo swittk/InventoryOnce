@@ -4329,3 +4329,141 @@ A native applying owner now returns after its fence intent matches, and the coor
 - One decision point, `requiresWorldProjection`, serves the catalogue, reservation and count publishers. Events still need a world only when the host has no event projector or it declines one.
 - Full-world publication diffs projected facts between the previous and next world. It does not repair a row left stale by a false promise; do not document it as recovery.
 - Whole-world replay of published deltas must not revalidate reservation refinements: containment depends on the topology of the admitting revision. Retain the digest-verified rows. The old replay failed after a descendant refinement, with or without an extension.
+
+## 2026-12-29 Count review on the public counts API
+
+- Started from release 28f9cf7 in InventoryOnce-count-preview on feat/count-reconciliation-preview. The earlier scoped preview branches addressed other verbs. The existing count publication planner already selects relevant history and handles canonical stores.
+- InventoryStory was loading the entire world and ordering its journal before calling the count reducer. On a temporary SQLite inventory with 1,000 items and 5,000 receipts, three first reviews after writes took 1.80–1.90 s. World materialization accounted for 1.46–1.58 s.
+- counts.planReconciliation takes the same fresh command as reconcile. Both use reconciliationCommand and runInventoryCountOperation. Review exits after the closing revision check and before publication. It neither resumes an applying operation nor owns a receipt. For canonical storage the same planner consumes one published world. Approval still needs a revision precondition if the operator must approve the exact preview.
+- With the local package linked in an isolated InventoryStory API copy, the same SQLite sheet reviewed in 3.46 ms median and 7.86 ms p95 over 30 trials with unrelated writes. No whole-world reads occurred during the measured previews and commit. Including reopening the organization gave 51.57 ms median. The in-memory indexed fixture retained one relevant receipt among 5k, 50k and 100k events, with medians near 0.65 ms. These are local measurements on a shared machine.
+- This optimization skips unrelated history. With 5,000 receipts for the same item at the same direct location, preview still replays all 5,000 and took 1.12 s median in memory. Preserve physical occurrence cuts, late records, corrections and placement dependencies in any further optimization. Never substitute today's balance.
+- Other measured costs remain separate. planCorrection and planHistorical start with readWorld even for narrow edits. InventoryStory's dashboard requests snapshot and world concurrently, the overview uses a full snapshot, and annual reports require effective journal history. No change to those paths in this branch.
+- Checkpoint RELEASED for InventoryOnce-count-preview on feat/count-reconciliation-preview at base 28f9cf7. The package build, check, API evidence regeneration and audit, documentation tests and formal models passed. The full test run passed 3,097 of 3,099 cases within their time budgets. The two timeouts passed separately in disposable copies with longer time budgets. The reservation test also timed out on unchanged 0.1.5. No repository timeouts were relaxed. The locally linked consumer passed all 37 API tests, including an intervening receipt and stale approval. A SQLite write during preview forced a fresh plan, and commit matched the new discrepancy.
+- No active implementation blocker. No release or consumer dependency changes. After package release, update the InventoryStory dependency and replace its manual reviewCount replay with counts.planReconciliation, retaining item scope checks and the reviewed revision fence.
+
+## 2026-12-29 Indexed historical replay and shared document reads
+
+- ACTIVE in /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 28f9cf75a8b7d33628e4390d581857cfc1b8b53b. Resume the same count preview lane at 0e03372 for the owner's expanded performance request and a draft PR.
+- Both historical preview calls and eligible native writes now resolve synchronous callback definitions at a catalogue root and query a complete transitive journal component. Include the target root itself, superseding corrections, reverse anchors and omitted assertions. Use a real published world if the capture races or a capability is absent. Check selected defaults again after a race without invoking application callbacks twice.
+- Whole-world readers share only the same immutable publication. A verified frozen prefix can supply the previous projection only if its checkpoint and the suffix predecessor agree. Keep the root check. A retired checkpoint at the same revision must still take the cold verification path, as the operation and migration failure-injection cases showed.
+- A direct count of independent movements needs signed observation-time quantities. Use exact vector addition after applying the physical cut. Serial, topology, provenance and corrected histories still use replay. Lookup omitted positions by identity to avoid rescanning every expected position for each missing row.
+- The initial focused runtime rerun passed 799 tests. Rechecking the stronger type contract plus overlap, suffix and parity fixtures before final evidence generation.
+
+- The expanded focused run passed 804 tests including overlap, cross-writer prefix reuse, a raced correction and direct/subtree count parity. Profiling found a second deep copy before the public page detached the same rows. Leave detachment at the page boundary and collect catalogue keys once per selected history.
+
+### 2026-12-29 Follow through from historical previews to SQLite publication
+
+- A direct SQLite probe on 5,000 receipts still took seconds to save either reviewed change. The document adapter declined every historical envelope despite having the required exact position reducer. A stock-only correction or addition now checks both fences, prior metadata owners and selected positions, including FIFO start changes with no quantity difference. Full-world host projectors, metadata and graph changes, serial lifetimes and historical assertion removals retain their original coordinator.
+- Stock-only document appends can leave an observed count open. Reconciliation sees the corrected evidence through its normal occurrence-time replay. Tests cover FIFO-only corrections, supersession, an open count, cold versus incremental reconstruction, retry, changed intent and original lot-master removal.
+- The full intermediate run exposed 12 catalogue-race tests that injected publication only at readWorld. The indexed path no longer calls that method. Interleave at the actual head capture on indexed adapters and retain the original world interleave for canonical adapters. All 152 catalogue, document and documentation tests passed with the new publication path. The linked SQLite probe saved both changes in about 20 ms without reading the world, verified exact retries and rebuilt the world from the resulting journal.
+
+### 2026-12-29 Historical and count performance checkpoint
+
+- RELEASED /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 28f9cf75a8b7d33628e4390d581857cfc1b8b53b. All remaining source, tests, documentation and generated evidence go into the commit containing this entry. No implementation blocker or other pending edit.
+- On a shared Xeon with an isolated SQLite consumer, 1,000 items and 5,000 seeded receipts, manual sheet review on 0.1.5 took 2,036 ms median. The preview took 1.50 ms median and 2.10 ms p95 after unrelated writes. Correction and late-entry planning took 2.82 and 4.36 ms median. Saving each on fresh copies went from 8,540 and 5,991 ms to 21.99 and 19.28 ms with zero whole-world reads. Concurrent world and snapshot took 148 ms after an append. Cold full reads and broad reports still depend on total state.
+- A single matching receipt among 100,000 took 0.32 ms median to review in memory. With 5,000 relevant receipts at one position, in-memory preview dropped from 1,123 ms to 174 ms. The dense SQLite probe still took about 451 ms. A 48-operation SQLite comparison with full-world storage matched through six cold reopens, corrections, additions and omissions.
+- Passed pnpm build, test type checking, pnpm assurance:generate, pnpm assurance --write-report, pnpm check, pnpm formal, the documentation guard, and pnpm test --maxWorkers=4 --testTimeout=120000 (all script self-tests and 3,109 tests in 87 files). The linked consumer passed pnpm check including 37 tests and build.
+- Next step is draft review on master. After an approved release, InventoryStory can use the published preview with its existing authorization and revision checks. No consumer version or release changes here.
+
+### 2026-12-29 Retained-operation recovery around dependency reads
+
+- Review of 4bb9faf found that the native historical commit prepared its journal component outside the guarded planning block. Before the indexed rewrite those dependency queries ran inside it. A failed query could therefore hide a matching operation that a peer had just completed. Preparation is back inside the guard, and the original error still surfaces when no operation was retained.
+- Repair and correction tests publish a peer during a failed journal query, and separately check that an unpublished failure leaves nothing behind and can be retried. The two peer cases fail on 4bb9faf.
+- Passed build, source and test type checks, assurance generation, report and audit, formal, and all 39 script self-tests. The sharded full run passed 3,112 of 3,113 cases. The connected-claim-group reservation test hit its own 20-second limit on a loaded machine and then passed three separate reruns within that limit. No timeout changes.
+
+### 2026-12-29 Dense count review and journal ownership
+
+- ACTIVE /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 9f68c4841732a4dd6ca5a82ad5a71879f9e22202. Continuing the owner's work on this PR after the retained-operation fix. One direct count of 5,001 receipts in one position read 10,213 rows and about 8.49 MB. The query page cloned freshly decoded event graphs. Check the timestamp proof before using already published positions, and retain the occurrence-cut path whenever the proof does not hold.
+
+### 2026-12-30 Dense count review and journal ownership checkpoint
+
+- RELEASED /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 9f68c4841732a4dd6ca5a82ad5a71879f9e22202. This checkpoint and all edits travel in one commit for draft PR #11. No package release.
+- Reuse committed events, receipts and stock rows across reads, writes and retries. Retain mutable input only at ownership boundaries. Expose the unchanged kernel count API explicitly so a caller cannot inject its own balance evidence.
+- Direct counts can use selected positions when the journal's upper time bound proves coverage. The short history after a sheet may contain both later movements and earlier facts recorded late. Undo only the later ones. Crossing zero can erase decimal scale and a large intermediate can overflow. Keep forward replay whenever exact reversal is uncertain, including dependent histories, missing evidence and subtree counts.
+- At one position with 5,001 receipts, 18 interleaved warm SQLite reviews per configuration measured 604.62 ms median on the previous preview, 390.94 ms with redundant core copies removed and replay forced, and 3.08 ms with the time bound. These three used the same consumer adapter. The separately optimized adapter brought the last result to 2.67 ms. Direct review read 14 rows versus 10,213 on replay. A 144-case comparison matched the complete adjustment events from canonical replay.
+- Passed pnpm build, pnpm formal (29 models and registered negative cases), documentation guard, pnpm assurance:generate, pnpm assurance --write-report and pnpm check. All 39 script self-tests passed. The four-worker run passed 3,118 of 3,120 tests. Reservation planning passed in isolation. The compiler audit ran a redundant TypeScript discovery pass and hit 90 seconds. The audit now shares the declaration pass with the call graph. All five regenerated evidence files remained byte-identical, and the focused tests passed with the original limits. The linked consumer passed its build and 38 tests. No outstanding edits. Next, continue the configured draft review and adopt the preview in the consumer after publication.
+
+### 2026-12-30 Rewritten decimal digits and recovery errors
+
+- Review of b4e5fb3 found that the direct count shortcut can return different digits from replay after a correction. Restating a receipt of 3.00 as 3 has no stock effect, so the stored row keeps 3.00 while replay uses 3. The adjustment and its expected-balance evidence then depended on the route. The reverse restatement also broke the reversible suffix path. A time bound proves when facts happened, never how their quantities were written.
+- Corrections and repairs now add `dep:rewritten-revision:<revision>` to the shared dependency index keys. The planner makes one exact lookup and uses replay for a revision with any such edit. A revision filter combined with event kinds was rejected because the document journal walks every receipt of the revision to answer it. Counts of a corrected revision can again need canonical replay, as they did before the shortcut.
+- A failed recovery lookup no longer replaces the original historical planning error. Both recovery sites share one helper.
+- Passed build, source and test type checks, assurance generation, report and audit, formal, all 39 script self-tests and all 3,129 tests. The conformance file first ran against evidence that was still being regenerated and failed on the old surface hash. It passed after generation finished. Nine tests fail when run against the b4e5fb3 source.
+
+### 2026-12-30 Scoped read performance audit
+
+- ACTIVE /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 2d3e34590f57f4bd4f3f536b4c78e4b4374220fc. Audit selected reads and dense histories, add work budgets, verify InventoryStory and ShineBright against the local package before release. Preserve the correction precision fix and publication fences.
+- Direct counts that encounter exceptional history now seed the historical dependency closure by revision. The rewrite/precision oracle refuses a whole-world read. Item work, batch placement ancestry and physical overview reads share the document publication fence. Lot-origin postings isolate traceability lookups by item.
+- Added cold 8/128-receipt tests for bounded journal hydration and stable count/report semantics. A three-event page reads four rows. Existing race and deep ancestry checks caught a first attempt at batching and pass after preserving singleton lookups and one relation resolution per node.
+- Passed pnpm build, formal, assurance:generate, assurance --write-report, check and test (39 script checks and 3,131 Vitest tests). Rebuilt the evidence after the final traversal edit. Downstream qualification uses this build before release.
+- RELEASED /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 2d3e34590f57f4bd4f3f536b4c78e4b4374220fc. No local blockers. Continue PR #11 review on the new head, then recheck consumers if it changes. No package published.
+
+- ACTIVE /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base e03efb991d2237016092236073952e54e5e40a68. Keep one document journal format while qualifying the undeployed ShineBright consumer. Use existing coverage.
+- Current writers emit a numeric cumulative occurrence bound on every committed document, including replacement and assertion times. Keep the document contract strict. Adapters without the optional indexed capability still use their normal scoped replay.
+- RELEASED /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base e03efb991d2237016092236073952e54e5e40a68. Build, formal, generated assurance and check passed. All 39 script checks passed. Vitest ran 3,131 cases and timed out on one existing 20-second reservation case under concurrent load. The entire 477-case file then passed with unchanged limits, including that case in 19.34 seconds. No new test cases for this change. No local blockers. Keep PR #11 under review and pin both integrations to this build until release.
+
+- ACTIVE /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base ee8eff9aa6a5daeb94f2ffd3581b2f88b2c6023b. The 129 disconnected reservations fixture spent most samples on competition clauses when a single logical claim was already the whole selected book. Keep the capacity checks and skip that redundant traversal.
+- With no competing identity a changed reservation is already the entire component. Preserve the solver, historical reservation selection, diagnostic edges and physical seed edges. The existing 1,024-position, 129-claim case took 18.85 s before and 6.21 s after in focused runs without changing the test.
+- RELEASED /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base ee8eff9aa6a5daeb94f2ffd3581b2f88b2c6023b. Build, formal, focused reservation test, generated evidence and conformance report passed. Check the running full test and typecheck results before completion, then verify both consumers against this commit. No outstanding source edits or package release.
+
+### 2026-12-30 Public inventory reports
+
+- ACTIVE /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base c2837acc8247cc67908069acfdbcc2f767392f8a. Move stock overview and item work to the grouped read API, retain the publication fence for combined reads and reuse the existing dense-history benchmark.
+- The document adapter supplies signed rows, inherited expiry and item-indexed lifecycle records. Core now prepares the exact active and retained item keys and shares the totals with canonical snapshots. Public read.withRevision retries the caller's combined report on a concurrent publication.
+- Reused the 8/128-receipt benchmark through the public methods. Forced a concurrent receipt on SQLite and memory and confirmed the retry, inherited expiry, configured genesis and frozen snapshot parity. InventoryStory passed both 5,000-receipt runs with zero world reads. ShineBright passed backend typecheck and 19 scoped SQLite checks.
+- RELEASED /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base c2837acc8247cc67908069acfdbcc2f767392f8a. Build, formal, regenerated assurance, check, documentation guard and full tests passed (39 script checks, 3,131 Vitest cases). Initial suite read the previous manifest during generation. Full rerun passed after generation. No outstanding edits or local blockers. Continue PR #11 review before release.
+
+### 2026-12-30 Review fixes for count previews and explicit undefined history
+
+- A count preview now rejects when a peer finishes the same operation between the first lookup and the count book read. The planner reports that completion as a replay, and the shared preview helper refuses it on the indexed and canonical routes. A committing call still returns the retained result.
+- Historical replay, correction and repair choose a sparse history only when one is supplied. The complete-projection input types declare the field as optional undefined, so an explicit undefined means the same as leaving it out.
+- Two count cases and three existing historical calls cover this. All four affected tests fail on the 58f9b09 source. Build, check, formal, regenerated assurance, 39 script checks and 3133 of 3133 Vitest cases passed.
+
+### 2026-12-30 Keep the original read error when the closing check fails
+
+- `read.withRevision` rereads the publication after a callback error to decide whether to retry. If that reread also failed, its error replaced the caller's. The document adapter had the same flaw in its snapshot scope, indexed reads, planners and catalogue reads. They now share one helper that keeps the original error. Retries and typed conflicts after a real publication change are unchanged.
+- The scoped planners already followed this rule, so they are untouched. One parameterized case covers the document and canonical `withRevision` routes. Both variants fail on the 1b7e05a source.
+- Passed build, check, formal, regenerated assurance, 39 script checks and 3135 of 3135 Vitest cases.
+
+### 2026-12-30 Incremental report and count I/O
+
+- ACTIVE /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 405442e47d9463ad9e25b502e56de0ffd307eca7. Optimize report refresh and count plan reads.
+
+- RELEASED /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 405442e47d9463ad9e25b502e56de0ffd307eca7. Native stage reads share the verified plan and skip duplicate terminal checks. Dated balances and bounded stock changes use existing facts and the publication fence. No durable contract change. Verified build, documentation guard, formal models, regenerated assurance, check and full test run (3,135 Vitest cases). No open implementation blocker. Next step is full review of the new head.
+
+### 2026-12-30 Freeze the shared operation plan
+
+- Stages of one native operation now reuse a cached plan, and operation reads return parts of it. A write through a returned event changed what later stages published. The adapter freezes the plan once when it is cached, like the memory adapter, so reads still need no copies. No durable contract change.
+- The rejected report case now also checks that its closing read ran exactly once.
+- Passed build, check, formal, regenerated assurance, 39 script checks and 3136 of 3136 Vitest cases. The new plan case fails on the 14eb975 source.
+
+### 2026-12-30 Indexed expiry and compact stock reports
+
+- ACTIVE /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 433f883631e0fd9016ac0961c36f0621bfbb94d1. Replace report sampling and page heuristics with indexed selection and skip unused groupings.
+
+- RELEASED /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 433f883631e0fd9016ac0961c36f0621bfbb94d1. Read selected item unions and dated lot or placement postings from the current index. Derive secondary keys from published payloads without changing repair plans or roots. Stock overview exposes signed revisionTotals. Keep detailed buckets on read.summary. Build, formal, regenerated assurance, check, 39 script checks and 3,136 Vitest cases passed. Next step is review of the new head.
+
+### 2026-12-30 Current document contract only
+
+- ACTIVE /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 98a3c96fd9bded60af3369680a01c6782dfac944. Keep stock index projection private to the current document writer.
+
+- RELEASED /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 98a3c96fd9bded60af3369680a01c6782dfac944. Secondary key derivation stays private to current state writes. Build, formal, regenerated assurance, check and full tests passed. No blockers. Next step is full review.
+
+### 2026-12-30 Describe journal key helpers in assurance
+
+- Five storage exports that only build journal index keys were recorded with the event-page contract. They now have their own family in the assurance generator. No source, API or stored format change.
+- Passed build, check, formal, regenerated assurance, 39 script checks and 3136 of 3136 Vitest cases.
+
+### 2026-12-30 Recheck preview operation identity and keep dated ancestry
+
+- A count preview now looks up its operation again after planning, on the indexed and canonical routes. The earlier replay check only saw a peer finishing the same count. A peer stock command could use the identity first and leave a preview that approval would refuse. The lookup covers both, so it replaces that check.
+- Dated stock rows now capture parents for every returned row. Rows matched only by a dated lot had lost their undated ancestors, which the scoped row contract includes. Undated balances are still not loaded.
+- The overlapping reader case also compares event contents.
+- Passed build, check, formal, regenerated assurance, 39 script checks and 3138 of 3138 Vitest cases. The new receipt and ancestry checks fail on the f0c7fd0 source.
+
+- ACTIVE /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 2abedf2e4181da4b168152c9c3c12dc8a292dd91. Preview a revision transition against proposed definitions using selected keys and stock only.
+
+- RELEASED /home/server/Documents/Projects/InventoryOnce-count-preview on feat/count-reconciliation-preview, base 2abedf2e4181da4b168152c9c3c12dc8a292dd91. Reused admission and keyed lookups for read-only proposed revision previews. Build, formal, assurance, check, 39 script checks and 3140 tests passed. No blockers. Continue full review on new head.
+
+- PR #11 review of 10035fa: report rows now use `InventoryStockReportRow`, which omits `embodiedPlacementNodeId`. The full pool row says an absent binding means no live node, but report reads never look it up. Rejected loading the binding because no report uses it. Types only, no storage or runtime change.
+- Passed build, check, formal, regenerated assurance, 39 script checks and 3140 of 3140 Vitest cases. No test added because behavior is unchanged.

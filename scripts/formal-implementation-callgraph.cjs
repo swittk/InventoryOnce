@@ -861,6 +861,8 @@ console.log(
   JSON.stringify(
     {
       schemaVersion: 1,
+      // Return the exact declarations used to resolve these targets so the audit needs one discovery pass.
+      surface,
       counts: {
         callables: callables.size,
         edges: [...edges.values()].reduce(

@@ -61,9 +61,11 @@ function requiredReplaySequence(sequences: ReadonlyMap<string, number>, identity
 
 describe("late historical repair", () => {
 
-  it.each(["historical", "correction"])("preserves the historical planning error when replay lookup fails (%s)", async (kind) => {
+  it.each([
+    ["historical", true], ["historical", false], ["correction", true], ["correction", false],
+  ] as const)("preserves the historical planning error when replay lookup fails (%s, canonical=%s)", async (kind, canonical) => {
     const storage = createInMemoryInventoryDurableStorage();
-    const inventory = createTestInventory(storage);
+    const inventory = createTestInventory(canonical ? canonicalForwardingStorage(storage) : storage);
     const original = await inventory.stock.receive({
       operationId: "diagnostic-receipt", occurredAtEpochMs: time0,
       to: loosePosition("diagnostic-store"), amount: stockAmount("5", "piece"),
@@ -73,7 +75,9 @@ describe("late historical repair", () => {
     const probeError = new Error("Concurrent operation lookup unavailable.");
     /** The first lookup is absent; only the recovery lookup fails. */
     const operation = vi.spyOn(storage, "readOperation").mockResolvedValueOnce(undefined).mockRejectedValue(probeError);
-    const world = vi.spyOn(storage, "readWorld").mockRejectedValue(planningError);
+    /** Fail whichever source supplies the definitions, before authoring or replay. */
+    const definitions = canonical ? vi.spyOn(storage, "readWorld").mockRejectedValue(planningError)
+      : vi.spyOn(storage, "readInventoryCatalogSnapshot").mockImplementation(() => { throw planningError; });
     /** A failed definition capture cannot invoke either application callback. */
     let callbacks = 0;
     try {
@@ -98,10 +102,10 @@ describe("late historical repair", () => {
         });
       await expect(result).rejects.toBe(planningError);
       expect(operation).toHaveBeenCalledTimes(2);
-      expect(world).toHaveBeenCalledTimes(1);
+      expect(definitions).toHaveBeenCalledTimes(1);
       expect(callbacks).toBe(0);
     } finally {
-      operation.mockRestore(); world.mockRestore();
+      operation.mockRestore(); definitions.mockRestore();
     }
     expect(await storage.readWorld()).toEqual(before);
   });
@@ -352,7 +356,7 @@ describe("late historical repair", () => {
       /** The public plan must pass its accepted indexed component to the replay owner. */
       const plannedInput = planner.mock.lastCall?.[0];
       expect(plannedInput?.operationId).toBe(input.operationId);
-      const historyEvents = plannedInput?.historyEvents;
+      const historyEvents = plannedInput && "historyEvents" in plannedInput ? plannedInput.historyEvents : undefined;
       if (historyEvents === undefined) throw new Error("Repair planner discarded the indexed history component.");
       const plannedEventIds = historyEvents.map((event) => event.eventId);
       expect(plannedEventIds).toContain(creator.event.eventId);
@@ -1646,6 +1650,63 @@ describe("late historical repair", () => {
       .toEqual(parseQuantity("1", "piece"));
   });
 
+  /** Dependency reads belong to the same retained-operation recovery as planning. */
+  it.each([
+    ["historical", true], ["historical", false], ["correction", true], ["correction", false],
+  ] as const)("recovers only a published peer when dependency lookup fails (%s, published=%s)", async (kind, published) => {
+    const storage = createInMemoryInventoryDurableStorage();
+    const inventory = createTestInventory(storage);
+    const original = await inventory.stock.receive({
+      operationId: "lookup-receipt", occurredAtEpochMs: time0,
+      to: loosePosition("lookup-store"), amount: stockAmount("5", "piece"),
+    });
+    /** Repeat the same durable intent for the caller, its peer and the later exact retry. */
+    const execute = () => kind === "historical"
+      ? inventory.stock.recordHistorical({
+          operationId: "lookup-command", occurredAtEpochMs: time2, reason: "Record a missed issue.",
+          assertions: [{ assertionId: "lookup-issue", assert: (plan) => plan.issue({
+            occurredAtEpochMs: time1, from: loosePosition("lookup-store"), amount: stockAmount("1", "piece"),
+          }) }],
+        })
+      : inventory.stock.correct({
+          operationId: "lookup-command", occurredAtEpochMs: time2, reason: "Correct the received amount.",
+          correctsEventId: original.event.eventId,
+          replaceWith: (plan) => plan.receive({
+            occurredAtEpochMs: time0, to: loosePosition("lookup-store"), amount: stockAmount("4", "piece"),
+          }),
+        });
+    const lookupError = new Error("Journal lookup unavailable.");
+    /** The peer's receipt exists only when it completed during the failed read. */
+    let peer: Awaited<ReturnType<typeof execute>> | undefined;
+    const lookup = vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementationOnce(async () => {
+      if (published) peer = await execute();
+      throw lookupError;
+    });
+    try {
+      if (published) {
+        const recovered = await execute();
+        expect(peer?.replayed).toBe(false);
+        expect(recovered).toEqual({ ...peer, replayed: true });
+      } else {
+        await expect(execute()).rejects.toBe(lookupError);
+        expect(await storage.readOperation("lookup-command")).toBeUndefined();
+        /** The callback and native admission reads succeed. Only the recovery lookup fails as well. */
+        const operation = vi.spyOn(storage, "readOperation").mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined)
+          .mockRejectedValue(new Error("Concurrent operation lookup unavailable."));
+        lookup.mockImplementationOnce(() => { throw lookupError; });
+        await expect(execute()).rejects.toBe(lookupError);
+        expect(operation).toHaveBeenCalledTimes(3);
+        operation.mockRestore();
+        expect((await execute()).replayed).toBe(false);
+      }
+      expect(lookup).toHaveBeenCalled();
+    } finally {
+      lookup.mockRestore();
+    }
+    expect((await inventory.read.positions({ itemId: "item-a", placementNodeIds: ["lookup-store"] }))[0]?.measurements.primary.quantity)
+      .toEqual(parseQuantity("4", "piece"));
+  });
+
   it.each([
     [false, "none"], [true, "none"],
     [false, "receipt"], [true, "receipt"],
@@ -1899,6 +1960,8 @@ describe("late historical repair", () => {
     const replay = replayInventoryHistoricalScenario({
       catalog,
       projection,
+      // An explicitly undefined history still selects the complete projection.
+      sourceEvents: undefined,
       deficitPolicy: InventoryDeficitPolicy.Reject,
       rootReplacement: {
         rootEventId: early.eventId,
@@ -1931,6 +1994,7 @@ describe("late historical repair", () => {
       createInventoryCorrectionEvent({
         catalog,
         projection,
+        historyEvents: undefined,
         operationId: "metadata-replay-root-correction",
         occurredAtEpochMs: time3,
         correctsEventId: early.eventId,
@@ -3898,6 +3962,7 @@ describe("late historical repair", () => {
         {
           catalog,
           projection: preRepairProjection,
+          historyEvents: undefined,
           operationId: "anchored-a-on-b",
           occurredAtEpochMs: time3,
           recordedAtEpochMs: time3,

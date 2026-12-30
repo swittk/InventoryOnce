@@ -29,6 +29,7 @@ import {
 import { emptyInventoryWorldState } from "../src/world.js";
 import { inventoryWhereaboutsLifecycles } from "../src/whereabouts.js";
 import {
+  canonicalForwardingStorage,
   clockAt,
   createTabletCatalog,
   createTestInventory,
@@ -276,6 +277,73 @@ async function benchmarkOrdinaryAppend(positionCount: number) {
 }
 
 describe("historical repair and event-query scale boundaries", () => {
+  it("previews and publishes connected history without materializing unrelated stock", async () => {
+    const { storage, inventory, rootEventId } = createHistoricalScaleWarehouse(64, "2");
+    const canonical = createTestInventory(canonicalForwardingStorage(storage), createTabletCatalog(), clockAt(time3));
+    const correction: Parameters<typeof inventory.stock.correct>[0] = {
+      operationId: "first", occurredAtEpochMs: time3, correctsEventId: rootEventId, reason: "Correct quantity",
+      replaceWith: plans => plans.receive({
+        occurredAtEpochMs: time0, to: loosePosition("scale-target-store"), amount: stockAmount("3", "piece"),
+      }),
+    };
+    const repair: Parameters<typeof inventory.stock.recordHistorical>[0] = {
+      operationId: "add", occurredAtEpochMs: time3, reason: "Late issue",
+      assertions: [{ assertionId: "late", afterEventId: rootEventId, assert: plans => plans.issue({
+        occurredAtEpochMs: time1, from: loosePosition("scale-target-store"), amount: stockAmount("1", "piece"),
+      }) }],
+    };
+    const expected = await canonical.stock.planCorrection(correction);
+    const world = vi.spyOn(storage, "readWorld");
+    try {
+      expect(await inventory.stock.planCorrection(correction)).toEqual(expected);
+      const first = await inventory.stock.correct(correction);
+      expect(world).not.toHaveBeenCalled();
+      const expectedRepair = await canonical.stock.planHistorical(repair);
+      world.mockClear();
+      expect(await inventory.stock.planHistorical(repair)).toEqual(expectedRepair);
+      const issued = await inventory.stock.recordHistorical(repair);
+      expect(issued.event.stockEffects[0]?.measurementsDelta.primary.quantity.amountMinor).toBe(-1);
+      expect(world).not.toHaveBeenCalled();
+      const supersede = { ...correction, operationId: "second" };
+      const expectedSupersession = await canonical.stock.planCorrection(supersede);
+      world.mockClear();
+      const plan = await inventory.stock.planCorrection(supersede);
+      expect(plan).toEqual(expectedSupersession);
+      if (!plan.valid) throw new Error("Expected an admissible correction.");
+      expect(plan.event.correction?.supersedesCorrectionEventId).toBe(first.event.eventId);
+      expect(world).not.toHaveBeenCalled();
+    } finally {
+      world.mockRestore();
+    }
+  });
+
+  it("replans a raced indexed correction from a coherent head without repeating authoring", async () => {
+    const { storage, inventory, rootEventId } = createHistoricalScaleWarehouse(8, "2");
+    const query = storage.queryInventoryEventsByResourceKeys.bind(storage);
+    const intercepted = vi.spyOn(storage, "queryInventoryEventsByResourceKeys").mockImplementationOnce(async input => {
+      const page = await query(input);
+      await inventory.stock.issue({ operationId: "race", occurredAtEpochMs: time1,
+        from: loosePosition("scale-target-store"), amount: stockAmount("2", "piece") });
+      return page;
+    });
+    let callbacks = 0;
+    try {
+      const plan = await inventory.stock.planCorrection({
+        operationId: "reduce", occurredAtEpochMs: time3, correctsEventId: rootEventId, reason: "Correct quantity",
+        replaceWith: plans => {
+          callbacks += 1;
+          return plans.receive({ occurredAtEpochMs: time0, to: loosePosition("scale-target-store"), amount: stockAmount("1", "piece") });
+        },
+      });
+      expect(plan).toMatchObject({ valid: false, conflict: { code: "negative-stock" },
+        basedOnWorldRevision: storage.readSegmentedStockHead().worldRevision });
+      expect(callbacks).toBe(1);
+      expect(await storage.readOperation("reduce")).toBeUndefined();
+    } finally {
+      intercepted.mockRestore();
+    }
+  });
+
   /** An ordinary sequence of overlapping two-bin receipts can form a backward dependency cone. */
   it("expands a backward warehouse dependency chain without repeatedly probing every prior event", () => {
     const catalog = createTabletCatalog();
