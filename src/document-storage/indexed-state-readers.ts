@@ -710,7 +710,8 @@ export class InventoryOnceIndexedReaders {
       for (const row of facts) {
         if (selected.has(row.recordKey)) continue;
         selected.set(row.recordKey, JSON.parse(row.payloadJson) as InventoryOnceIndexedPosition);
-        if (nodes.has(row.placementNodeId)) anchors.add(row.placementNodeId);
+        // Every returned row carries its full ancestry, even when only its lot is dated.
+        if (row.placementNodeId) anchors.add(row.placementNodeId);
       }
     };
     for (let offset = 0; offset < ids.length; offset += INVENTORY_STATE_PAGE_SIZE) {

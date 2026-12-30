@@ -208,13 +208,15 @@ export interface InventoryCountReconciliationPreview {
 const COUNT_PREVIEW_USED_OPERATION_MESSAGE = "Count preview requires an unused operationId.";
 
 /** Return the original observed count without publishing the proposed terminal row. */
-function reconciliationPreview(
+async function reconciliationPreview(
+  storage: InventoryDurableStorage,
+  operationId: string,
   book: InventoryCountBook,
   logical: InventoryCountOperationPlan,
   basedOnWorldRevision: number
-): InventoryCountReconciliationPreview {
-  // A peer can finish this operation after the first lookup but before the count book is read.
-  if (logical.countResult.replayed) throw new Error(COUNT_PREVIEW_USED_OPERATION_MESSAGE);
+): Promise<InventoryCountReconciliationPreview> {
+  // A peer can use this identity for any command after the first lookup but before the revision is captured.
+  if (await storage.readOperation(operationId) !== undefined) throw new Error(COUNT_PREVIEW_USED_OPERATION_MESSAGE);
   const count = inventorySparseRecordValue(book.counts, logical.countId);
   if (count === undefined) throw new Error("Unknown inventory count.");
   return { basedOnWorldRevision, count, ...(logical.event === undefined ? {} : { event: logical.event }) };
@@ -336,7 +338,7 @@ export async function runInventoryCountOperation(
         const currentHead = await storage.readSegmentedStockHead();
         if (currentHead.worldRevision !== head.worldRevision || currentHead.recordSequence !== head.recordSequence) continue;
         // A preview stops after the same closing head check as a real write.
-        if (mode === "preview") return reconciliationPreview(book, logical, head.worldRevision);
+        if (mode === "preview") return await reconciliationPreview(storage, operationId, book, logical, head.worldRevision);
         const delta = createInventoryCountBookDelta(book, logical.countResult.book, operationId, countId);
         if (delta === undefined) throw new Error("A count lifecycle operation must retain its count delta.");
         publicationAttempted = true;
@@ -421,7 +423,7 @@ export async function runInventoryCountOperation(
     const world = await storage.readWorld();
     const recordedAtEpochMs = clock.nowEpochMs();
     assertInventoryEpochMilliseconds(recordedAtEpochMs, "inventory durable record time");
-    return reconciliationPreview(world.counts, await planFromWorld(world, recordedAtEpochMs), world.revision);
+    return reconciliationPreview(storage, operationId, world.counts, await planFromWorld(world, recordedAtEpochMs), world.revision);
   }
   const result = await commitInventoryOperation({
     catalog: catalogForWorld, storage, operationId, intentFingerprint, clock, deficitPolicy,

@@ -4453,3 +4453,10 @@ A native applying owner now returns after its fence intent matches, and the coor
 
 - Five storage exports that only build journal index keys were recorded with the event-page contract. They now have their own family in the assurance generator. No source, API or stored format change.
 - Passed build, check, formal, regenerated assurance, 39 script checks and 3136 of 3136 Vitest cases.
+
+### 2026-12-30 Recheck preview operation identity and keep dated ancestry
+
+- A count preview now looks up its operation again after planning, on the indexed and canonical routes. The earlier replay check only saw a peer finishing the same count. A peer stock command could use the identity first and leave a preview that approval would refuse. The lookup covers both, so it replaces that check.
+- Dated stock rows now capture parents for every returned row. Rows matched only by a dated lot had lost their undated ancestors, which the scoped row contract includes. Undated balances are still not loaded.
+- The overlapping reader case also compares event contents.
+- Passed build, check, formal, regenerated assurance, 39 script checks and 3138 of 3138 Vitest cases. The new receipt and ancestry checks fail on the f0c7fd0 source.

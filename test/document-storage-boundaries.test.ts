@@ -406,7 +406,10 @@ it('keeps an earlier reader isolated while a newer revision finishes first', asy
     const later = await reader.readWorld();
     expect(later.revision).toBe(head.worldRevision + 1);
     unblock();
-    expect((await earlier).revision).toBe(head.worldRevision);
+    const old = await earlier;
+    expect(old.revision).toBe(head.worldRevision);
+    expect(old.projection.events[draft.event.eventId]).toBeUndefined();
+    expect(later.projection.events[draft.event.eventId]).toBeDefined();
     expect(await reader.readWorld()).toBe(later);
   } finally {
     unblock();
@@ -877,6 +880,8 @@ it('retains canonical publication when a stock replacement omits a lot master', 
   // The same balance now qualifies twice. Its ancestor wins until the container moves out.
   expect(await inventory.read.datedPositions(['item'], 450)).toMatchObject([{ effectiveUseByEpochMs: 400, expired: true }]);
   await inventory.placement.move({ operationId: 'outside', occurredAtEpochMs: 6, nodeId: 'source', into: 'yard' });
+  expect(await withInventoryReadSnapshot(storage, async snapshot => snapshot.readStockOverviewRows?.(new Set(['item']), true)))
+    .toMatchObject([{ ancestry: ['source', 'yard'], effectiveUseByEpochMs: 500 }]);
   expect(await inventory.read.datedPositions(['item'], 450)).toMatchObject([{ effectiveUseByEpochMs: 500, expired: false }]);
   const begin = vi.spyOn(storage, 'begin');
   await inventory.stock.correct({ operationId: 'remove-definition', correctsEventId: received.event.eventId,
